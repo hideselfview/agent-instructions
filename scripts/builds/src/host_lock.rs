@@ -1,0 +1,147 @@
+//! A lock on a resource of one host that every repo's builds share: its
+//! windows and displays (window_lock.rs) or its iOS simulator
+//! (simulator_lock.rs). The lock is a file in the build volume's root, and its
+//! descriptor stays open in every process the step starts, so the lock lasts
+//! as long as the step's processes do. An exclusive holder writes what it runs
+//! to `<host>.run` beside the lock file, for a waiter to name.
+
+use std::fs::File;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::fail;
+use crate::fail::{Context, Result};
+use crate::output::note;
+
+/// How a step uses a host's resource.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Access {
+    /// A step that uses the resource beside others: a window capture on the
+    /// harness's shared display.
+    Shared,
+    /// A step that uses the resource alone.
+    Exclusive,
+}
+
+/// One host's lock on one resource.
+pub struct HostLock<'a> {
+    /// The lock file: `<root>/<folder>/<host>`.
+    pub file: PathBuf,
+    pub host: &'a str,
+    /// What the lock guards, after the host's name: "display", "simulator".
+    pub resource: &'static str,
+}
+
+/// What the run that holds a lock runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Holder {
+    pid: i32,
+    /// "<repo>'s <checkout>, step <step>".
+    what: String,
+}
+
+/// A host's lock, held until this value drops.
+pub struct Held {
+    /// Dropped after `drop` runs, so the lock outlasts the run file.
+    _lock: File,
+    run_file: Option<PathBuf>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // Removed while the lock is still held, so a waiter never reads the
+        // record of a run that has ended.
+        if let Some(run_file) = &self.run_file
+            && let Err(error) = std::fs::remove_file(run_file)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            note(format!(
+                "could not remove {}, so a waiting run may name a run that ended: {error}",
+                run_file.display()
+            ));
+        }
+    }
+}
+
+impl HostLock<'_> {
+    fn holder_file(&self) -> PathBuf {
+        self.file.with_file_name(format!("{}.run", self.host))
+    }
+
+    /// What the run holding the lock exclusively runs, when there is one that
+    /// still lives.
+    pub fn holder(&self) -> Result<Option<String>> {
+        holder_in(&self.holder_file())
+    }
+
+    /// Takes the lock with <access> for the step <what> describes. While
+    /// another run holds it, `take` gives <announce> the words that name that
+    /// run, then waits for the lock to free. Returns None when <stopped> says
+    /// a takeover stopped this build while it waited.
+    pub fn take(
+        &self,
+        what: &str,
+        access: Access,
+        announce: &dyn Fn(&str),
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Option<Held>> {
+        let file = &self.file;
+        let dir = file.parent().expect("a lock file has a folder");
+        std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
+        let mode = match access {
+            Access::Shared => libc::LOCK_SH,
+            Access::Exclusive => libc::LOCK_EX,
+        };
+        let held_by = format!("{}'s {}", self.host, self.resource);
+        let lock = match crate::flock::try_lock_creating(file, mode)? {
+            Some(lock) => lock,
+            None => {
+                let other = self.holder()?.unwrap_or_else(|| "another run".to_string());
+                announce(&format!("waiting for {other} to release {held_by}"));
+                match crate::lock_wake::wait_for_lock_mode(file, &held_by, stopped, mode)? {
+                    Some(lock) => lock,
+                    None => return Ok(None),
+                }
+            }
+        };
+        // Keep the resource locked while the step's processes still use it.
+        if let Err(error) = crate::flock::inherit(lock.as_raw_fd()) {
+            fail!(
+                "Builds could not pass the lock at {} to the step: {error}",
+                file.display()
+            );
+        }
+        let held = Held {
+            _lock: lock,
+            run_file: (access == Access::Exclusive).then(|| self.holder_file()),
+        };
+        if let Some(run_file) = &held.run_file {
+            let holder = Holder {
+                pid: std::process::id() as i32,
+                what: what.to_string(),
+            };
+            crate::whole_file::write(
+                run_file,
+                serde_json::to_vec(&holder).expect("a holder serializes"),
+            )?;
+        }
+        Ok(Some(held))
+    }
+}
+
+/// What the run whose holder record is <file> runs, when there is one that
+/// still lives.
+fn holder_in(file: &Path) -> Result<Option<String>> {
+    let text = match std::fs::read(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => fail!("reading {}: {error}", file.display()),
+    };
+    let holder: Holder = match serde_json::from_slice(&text) {
+        Ok(holder) => holder,
+        Err(error) => fail!("reading {}: {error}", file.display()),
+    };
+    Ok(crate::procs::runs(holder.pid).then_some(holder.what))
+}

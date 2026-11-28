@@ -118,6 +118,7 @@ mod host_hold;
 mod host_installed;
 mod host_linux;
 mod host_load;
+mod host_lock;
 mod host_memory;
 mod host_platform;
 mod host_sample;

@@ -52,7 +52,7 @@ fn a_second_window_run_on_one_host_waits_for_the_first_and_names_it() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        holder_of(&places, "m1").unwrap().unwrap(),
+        lock_of(&places, "m1").holder().unwrap().unwrap(),
         format!("demo's {}, step test one", first_held.checkout)
     );
 
@@ -88,7 +88,7 @@ fn a_second_window_run_on_one_host_waits_for_the_first_and_names_it() {
     drop(first);
     heard.recv_timeout(Duration::from_secs(10)).unwrap();
     waiter.join().unwrap();
-    assert_eq!(holder_of(&places, "m1").unwrap(), None);
+    assert_eq!(lock_of(&places, "m1").holder().unwrap(), None);
     first_held.release();
 }
 
