@@ -476,6 +476,67 @@ fn record_and_amend_skip_the_states_check_for_a_range_that_changes_no_drawing() 
     assert!(refused.contains("asked"), "{refused}");
 }
 
+/// A change whose range changes a shared source lists MacRow, a component
+/// the range does not change, as one whose drawing the source changes. An
+/// amend that names app work for the board alone keeps MacRow and the
+/// approval.
+#[test]
+fn an_amend_that_names_app_work_keeps_the_components_a_source_changes_and_the_approval() {
+    let w = world("design-amend-keeps-affected");
+    let (board, row) = ("design/mocks/A.dc.html", "design/system/components/MacRow/");
+    w.commit(&["design/system/components/MacRow/preview.html"]);
+    git(&w.dir, &["tag", "row"]);
+    w.commit(&[board, "design/system/components/src/10-mac.js"]);
+    let wt = w.worktree();
+    let mut request = base_request(&w, json!({ board: null, row: null }));
+    request["range"] = json!("row..HEAD");
+    w.request(request).unwrap();
+    w.approve(1);
+    let approved = w.state().designs[0].approved.clone();
+    assert!(approved.is_some());
+    let out = w
+        .amend(
+            1,
+            json!({ "worktree": wt, "range": "row..HEAD", "places": { board: { "matches": "the app shows it" } } }),
+        )
+        .unwrap();
+    assert!(out.contains("approval stays"), "{out}");
+    let design = &w.state().designs[0];
+    assert!(design.places.contains_key(row), "{:?}", design.places);
+    assert_eq!(design.approved, approved);
+}
+
+#[test]
+fn an_amend_that_answers_places_with_new_and_open_items_keeps_the_approval() {
+    let w = world("design-amend-app-work-kinds");
+    let (board, row) = ("design/mocks/A.dc.html", "design/system/components/MacRow/");
+    w.commit(&[board, "design/system/components/MacRow/preview.html"]);
+    let wt = w.worktree();
+    w.request(base_request(&w, json!({ board: null, row: null })))
+        .unwrap();
+    w.approve(1);
+    let approved = w.state().designs[0].approved.clone();
+    let out = w
+        .amend(
+            1,
+            json!({ "worktree": wt, "range": "base..HEAD", "places": { row: { "new": draft("Build the row the board shows") } } }),
+        )
+        .unwrap();
+    assert!(out.contains("approval stays"), "{out}");
+    let item = w.state().designs[0].places[row].clone();
+    let Some(Resolution::Item(item)) = item else {
+        panic!("{item:?}")
+    };
+    let out = w
+        .amend(
+            1,
+            json!({ "worktree": wt, "range": "base..HEAD", "places": { board: { "item": item.0 } } }),
+        )
+        .unwrap();
+    assert!(out.contains("approval stays"), "{out}");
+    assert_eq!(w.state().designs[0].approved, approved);
+}
+
 /// Landing needs each place to name its app work: the design session gives
 /// it after the person approves, and giving it keeps the approval.
 #[test]

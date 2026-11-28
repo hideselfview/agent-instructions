@@ -304,15 +304,18 @@ fn request_scope(tool: &Tool, args: &Args, request: &DesignRequest) -> Result<Sc
     scope(tool, args, checkout, shas)
 }
 
-/// The request's places that are no place the range changes but name a
+/// The <listed> places that are no place the range changes but name a
 /// component folder that holds a component at the range's tip
 /// (`holds_component`): the components a changed shared source changes the
 /// drawing of. A name that is neither, such as a folder of sources, is left
 /// for the record to refuse as stray.
-fn affected_components(scope: &Scope, request: &DesignRequest) -> Result<BTreeSet<String>> {
+fn affected_components<'a>(
+    scope: &Scope,
+    listed: impl IntoIterator<Item = &'a String>,
+) -> Result<BTreeSet<String>> {
     let changed = scope.changes.resolvable();
     let mut affected = BTreeSet::new();
-    for path in request.places.keys().filter(|p| !changed.contains(*p)) {
+    for path in listed.into_iter().filter(|p| !changed.contains(*p)) {
         if PlaceKind::of(path) == PlaceKind::Component
             && scope.globs.names_place(path)
             && design_paths::holds_component(&scope.checkout.top, &scope.tip, path)?
@@ -490,7 +493,7 @@ fn record(
     let scope = request_scope(tool, args, &request)?;
     require_drafts(tool, &scope, &request)?;
     require_review_boards(&scope, &request)?;
-    let affected = affected_components(&scope, &request)?;
+    let affected = affected_components(&scope, request.places.keys())?;
     require_states_shown(tool, &scope)?;
     let stamp = Stamp::resolve(tool.now, args, cwd)?;
     let repo = scope.checkout.repo();
@@ -578,7 +581,17 @@ fn amend(
     let scope = request_scope(tool, args, &request)?;
     require_drafts(tool, &scope, &request)?;
     require_review_boards(&scope, &request)?;
-    let affected = affected_components(&scope, &request)?;
+    // A component the change lists because a changed source changes its
+    // drawing stays while the range still changes a source, whether or not
+    // the request names it again, as every place the request leaves out
+    // keeps its app work.
+    let stored = match scope.lists.design(id) {
+        Some(design) if !scope.changes.sources.is_empty() => {
+            design.places.keys().cloned().collect()
+        }
+        _ => BTreeSet::new(),
+    };
+    let affected = affected_components(&scope, request.places.keys().chain(&stored))?;
     require_states_shown(tool, &scope)?;
     let stamp = Stamp::resolve(tool.now, args, cwd)?;
     let repo = scope.checkout.repo();
