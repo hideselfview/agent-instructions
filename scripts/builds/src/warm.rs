@@ -359,7 +359,7 @@ pub(crate) fn match_times(source_top: &Path, dest_top: &Path) -> Result<()> {
 pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
     let Some(entry) = build_dirs(&checkout.top)?
         .into_iter()
-        .find(|entry| entry.path == "target" && entry.lane.is_none())
+        .find(|entry| entry.path == "target" && entry.lanes.is_none())
     else {
         return Ok(());
     };

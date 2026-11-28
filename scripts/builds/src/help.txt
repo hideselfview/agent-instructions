@@ -376,12 +376,16 @@ repo, and a `macos` line for the repo's packages that only a Mac builds:
   <path> <cap>              the folder and its size cap
   <path> <cap> app <cap>    a second cap, for the folder in the repo's app
                             checkouts
-  ... lane <app>      after the caps: only that lane's app checkout
-                            builds into the folder, keeps it built and takes
-                            its app cap; in the other lane's app checkout it
-                            is an ordinary side worktree's folder. A folder
-                            with no lane (host target) is every app
-                            checkout's
+  ... lane <app>,...         after the caps: the lanes that build into the
+                            folder, one or more, comma-separated, each an app
+                            the `.app-build` names. Their app checkouts keep
+                            the folder built and give it its app cap; in any
+                            other checkout it is an ordinary side worktree's
+                            folder. Two lanes write bae's
+                            BaeKit/Frameworks (the xcframework's macOS slice
+                            and its iOS slices), so its line names `lane
+                            mac,ios`. A folder with no lane (host target) is
+                            every app checkout's
   keep <path>               a build inside a folder that never ages out in
                             main and the app checkouts, where the person runs
                             the app built there (bae:

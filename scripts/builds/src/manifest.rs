@@ -22,19 +22,40 @@ pub struct BuildDir {
     /// field): its cargo builds run without incremental compilation (see
     /// `cargo_run`), so a full build there takes less.
     app_cap_kib: Option<u64>,
-    /// The app lane that builds into the folder (a `lane <lane>` field): only
-    /// that lane's app checkout keeps it warm and takes the app cap. None for
+    /// The app lanes that build into the folder (a `lane <lane>,...` field):
+    /// only their app checkouts keep it warm and give it the app cap. None for
     /// a folder every lane's builds write to (host `target`).
-    pub lane: Option<Lane>,
+    pub lanes: Option<Lanes>,
+}
+
+/// The lanes a `lane` field names: one or more, each once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lanes(Vec<Lane>);
+
+impl Lanes {
+    /// <lanes>, when it is a list a `lane` field can name: not empty, and no
+    /// lane twice.
+    fn new(lanes: Vec<Lane>) -> Option<Lanes> {
+        let repeats = lanes
+            .iter()
+            .enumerate()
+            .any(|(at, lane)| lanes[..at].contains(lane));
+        (!lanes.is_empty() && !repeats).then_some(Lanes(lanes))
+    }
+
+    pub fn contains(&self, lane: Lane) -> bool {
+        self.0.contains(&lane)
+    }
 }
 
 impl BuildDir {
     /// Is the folder an app checkout's, one that stays warm: in <checkout_lane>,
     /// the lane the checkout is the app checkout of (None for any other
-    /// checkout)? A folder of the other lane is not: nothing builds into it
-    /// there.
+    /// checkout)? A folder that names other lanes is not: nothing builds into
+    /// it there.
     pub fn is_app_in(&self, checkout_lane: Option<Lane>) -> bool {
-        checkout_lane.is_some_and(|lane| self.lane.is_none_or(|own| own == lane))
+        checkout_lane
+            .is_some_and(|lane| self.lanes.as_ref().is_none_or(|lanes| lanes.contains(lane)))
     }
 
     /// The folder's cap in an app checkout (<app>, from `is_app_in`) or in any
@@ -266,21 +287,15 @@ fn parse(top: &Path) -> Result<Manifest> {
             continue;
         }
         let cap = fields.next().unwrap_or("");
-        let (mut app_cap, mut lane) = (None, None);
+        let (mut app_cap, mut lanes) = (None, None);
         while let Some(field) = fields.next() {
             match (field, fields.next()) {
                 ("app", Some(cap)) if app_cap.is_none() => app_cap = Some(cap),
-                ("lane", Some(word)) if lane.is_none() => {
-                    match Lane::parse_in(&apps_beside(&file)?, word) {
-                        Some(parsed) => lane = Some(parsed),
-                        None => fail!(
-                            "{}: '{line}' names the lane '{word}', which no .app-build app names",
-                            file.display()
-                        ),
-                    }
+                ("lane", Some(words)) if lanes.is_none() => {
+                    lanes = Some(lanes_of(words, line, &file)?);
                 }
                 _ => fail!(
-                    "{}: '{line}' takes a path, a cap and at most 'app <cap>' and 'lane <lane>'",
+                    "{}: '{line}' takes a path, a cap and at most 'app <cap>' and 'lane <lane>,...'",
                     file.display()
                 ),
             }
@@ -297,10 +312,37 @@ fn parse(top: &Path) -> Result<Manifest> {
             path: path.to_string(),
             cap_kib,
             app_cap_kib,
-            lane,
+            lanes,
         });
     }
     Ok(manifest)
+}
+
+/// The lanes of <words>, the comma-separated value of <line>'s `lane` field
+/// in the manifest <file>: each an app that the `.app-build` beside it names.
+fn lanes_of(words: &str, line: &str, file: &Path) -> Result<Lanes> {
+    let apps = apps_beside(file)?;
+    let mut lanes = Vec::new();
+    for word in words.split(',') {
+        match Lane::parse_in(&apps, word) {
+            Some(lane) => lanes.push(lane),
+            None if word.is_empty() => fail!(
+                "{}: '{line}' names an empty lane in '{words}'",
+                file.display()
+            ),
+            None => fail!(
+                "{}: '{line}' names the lane '{word}', which no .app-build app names",
+                file.display()
+            ),
+        }
+    }
+    match Lanes::new(lanes) {
+        Some(lanes) => Ok(lanes),
+        None => fail!(
+            "{}: '{line}' names a lane twice in '{words}'",
+            file.display()
+        ),
+    }
 }
 
 /// <cap> (20G, 500M) in KiB; fails naming <what> when it is neither.
@@ -444,19 +486,19 @@ mod tests {
                     path: "target".into(),
                     cap_kib: 30 * GIB,
                     app_cap_kib: Some(12 * GIB),
-                    lane: None
+                    lanes: None
                 },
                 BuildDir {
                     path: "bae/.build".into(),
                     cap_kib: 2 * GIB,
                     app_cap_kib: None,
-                    lane: None
+                    lanes: None
                 },
                 BuildDir {
                     path: "last".into(),
                     cap_kib: 1024,
                     app_cap_kib: None,
-                    lane: None
+                    lanes: None
                 },
             ]
         );
@@ -466,15 +508,15 @@ mod tests {
         for (bad, says) in [
             (
                 "target 1G extra\n",
-                "takes a path, a cap and at most 'app <cap>' and 'lane <lane>'",
+                "takes a path, a cap and at most 'app <cap>' and 'lane <lane>,...'",
             ),
             (
                 "target 1G app\n",
-                "takes a path, a cap and at most 'app <cap>' and 'lane <lane>'",
+                "takes a path, a cap and at most 'app <cap>' and 'lane <lane>,...'",
             ),
             (
                 "target 1G app 1G more\n",
-                "takes a path, a cap and at most 'app <cap>' and 'lane <lane>'",
+                "takes a path, a cap and at most 'app <cap>' and 'lane <lane>,...'",
             ),
             (
                 "target 1G app 1X\n",
@@ -504,8 +546,15 @@ mod tests {
         )
         .unwrap();
         let entries = build_dirs(&dir).unwrap();
-        let lanes: Vec<Option<Lane>> = entries.iter().map(|entry| entry.lane).collect();
-        assert_eq!(lanes, vec![None, Some(Lane::MAC), Some(Lane::ANDROID)]);
+        let lanes: Vec<Option<Lanes>> = entries.iter().map(|entry| entry.lanes.clone()).collect();
+        assert_eq!(
+            lanes,
+            vec![
+                None,
+                Some(Lanes(vec![Lane::MAC])),
+                Some(Lanes(vec![Lane::ANDROID]))
+            ]
+        );
         assert_eq!(entries[2].cap_kib(true), GIB);
         // The host folder is every app checkout's; a lane's folder its lane's.
         assert!(entries[0].is_app_in(Some(Lane::MAC)) && entries[0].is_app_in(Some(Lane::ANDROID)));
@@ -527,6 +576,36 @@ mod tests {
         ] {
             std::fs::write(dir.join(MANIFEST), bad).unwrap();
             assert!(build_dirs(&dir).is_err(), "{bad} passed");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_lane_field_names_each_lane_that_builds_into_the_folder() {
+        let dir =
+            std::env::temp_dir().join(format!("builds-manifest-lanes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(MANIFEST), "x 1G lane mac,android\n").unwrap();
+        let entries = build_dirs(&dir).unwrap();
+        assert!(entries[0].is_app_in(Some(Lane::MAC)) && entries[0].is_app_in(Some(Lane::ANDROID)));
+        assert!(!entries[0].is_app_in(Some(Lane::WEB)) && !entries[0].is_app_in(None));
+        for (bad, says) in [
+            (
+                "x 1G lane mac,mac\n",
+                "'x 1G lane mac,mac' names a lane twice",
+            ),
+            ("x 1G lane mac,\n", "'x 1G lane mac,' names an empty lane"),
+            ("x 1G lane ,mac\n", "'x 1G lane ,mac' names an empty lane"),
+            (
+                "x 1G lane mac lane android\n",
+                "'x 1G lane mac lane android' takes a path, a cap",
+            ),
+        ] {
+            std::fs::write(dir.join(MANIFEST), bad).unwrap();
+            match build_dirs(&dir) {
+                Err(fail::Fail::Message(message)) => assert!(message.contains(says), "{message}"),
+                other => panic!("{bad}: {other:?}"),
+            }
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -573,7 +652,7 @@ mod tests {
                 path: "bae/.build".into(),
                 cap_kib: 2 * GIB,
                 app_cap_kib: None,
-                lane: None
+                lanes: None
             }]
         );
         assert_eq!(
