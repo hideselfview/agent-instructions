@@ -448,6 +448,13 @@ fn a_spec_file_deleted_or_edited_above_its_first_heading_is_one_place() {
 }
 
 #[test]
+fn a_folder_whose_files_a_source_glob_takes_names_no_place() {
+    let g = full_globs();
+    assert!(!g.names_place("design/system/components/src/"));
+    assert!(g.names_place("design/system/components/MacRow/"));
+}
+
+#[test]
 fn a_key_names_a_place_only_in_the_form_the_glob_gives_it() {
     let g = full_globs();
     assert!(g.names_place("design/system/components/MacRow/"));

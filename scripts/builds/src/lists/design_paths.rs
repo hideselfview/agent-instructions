@@ -168,9 +168,16 @@ impl Globs {
     }
 
     /// Does <key> name a design place of these globs: a board file, or a
-    /// component folder with its trailing `/`?
+    /// component folder with its trailing `/`? A key is a place when its own
+    /// file, the board or the component's preview, is one, as `classify`
+    /// counts it: a source glob that matches the file makes it a source.
     pub fn names_place(&self, key: &str) -> bool {
+        let file = match PlaceKind::of(key) {
+            PlaceKind::Component => format!("{key}preview.html"),
+            _ => key.to_string(),
+        };
         self.places.iter().any(|glob| Glob::parse(glob).names(key))
+            && classify(self, &[file]).places.contains(key)
     }
 
     /// Is <path> a design file: a board or component file of a place, a
