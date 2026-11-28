@@ -13,8 +13,6 @@ Dropbox, OneDrive or iCloud.
   builds).
 - Never write to the person's keychain from a test, bench or probe, and never
   read it unless the person asks (Making a change, Checking a change).
-- Never build anything for iOS: not the app, the bridge or BaeKit (Crates and
-  apps, bae has four apps).
 - Never write a list id or a mention of the lists in a commit, a repo file or
   code (How work is tracked, Decision stack and work queue).
 - Never put a real artist, album or song name in a file that lasts
@@ -40,13 +38,8 @@ bae has four apps:
 
 - bae-android is the Android app. It is in development.
 
-- bae-ios is the iOS app. It is paused until macOS and Android are done: it is a
-  launch shell with no screens.
-
-  - Don't build anything for iOS locally: not the app, the bridge, or BaeKit.
-  - Don't add iOS screens or iOS versions of macOS views. Work that would touch
-    iOS stops at macOS and Android.
-  - CI's iOS jobs still run. When one fails, fix it then.
+- bae-ios is the iOS app. It is in development: it is a launch shell with no
+  screens yet.
 
 - bae-avalonia is the Windows and Linux app. It is paused until macOS and
   Android are done: it is a launch shell with no screens.
