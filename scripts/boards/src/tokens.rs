@@ -10,14 +10,20 @@
 //!   theme's block on `:root` too. A color token's value is one value for
 //!   every theme, or an object of one value per theme id;
 //! - one `:root` block holding every token of the other families (`spacing`,
-//!   `radius` and the like, in the file's order), a `--font-<key>` property
-//!   per font stack in `type.families`, and for each text style of
-//!   `type.groups` its `--type-<style>-size`, `--type-<style>-weight` and,
-//!   where the style names one, `--type-<style>-line-height`, so that a
-//!   component's CSS takes its text metrics from a style;
+//!   `radius` and the like, in the file's order), each followed by
+//!   `--<token>-ios` where the token gives its iOS length in `ios`, a
+//!   `--font-<key>` property per font stack in `type.families`, and for each
+//!   text style of `type.groups` its `--type-<style>-size`,
+//!   `--type-<style>-weight` and, where the style names one,
+//!   `--type-<style>-line-height`, so that a component's CSS takes its text
+//!   metrics from a style. A style whose `ios` names one of Apple's iOS text
+//!   styles also gets `--type-<style>-ios-size`, `-ios-weight` and
+//!   `-ios-line-height`, from that iOS style's metrics at the default (Large)
+//!   Dynamic Type size (`IOS_TEXT_STYLES`);
 //! - one class per text style, in the font family its group names unless the
 //!   style names its own, which sets the style's metrics from those
-//!   properties.
+//!   properties, and for a style with iOS metrics a class `.<style>-ios`
+//!   that sets those in the same font family and letter spacing.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -125,6 +131,9 @@ struct Family {
 struct Token {
     name: String,
     value: Scalar,
+    /// The token's length on iOS, where it differs from the Mac's or the
+    /// design system names it.
+    ios: Option<Scalar>,
 }
 
 #[derive(Deserialize)]
@@ -148,40 +157,116 @@ struct Style {
     font_weight: Scalar,
     line_height: Option<Scalar>,
     letter_spacing: Option<Scalar>,
+    /// The name of the iOS text style the style is drawn in on iOS, a key
+    /// of `IOS_TEXT_STYLES`.
+    ios: Option<String>,
     /// The words the design system shows the style in.
     sample: Option<String>,
     usage: Option<String>,
 }
 
-impl Style {
-    /// The style's text metrics, each as the CSS property it sets, the
-    /// suffix of its `--type-<style>-` custom property, and its value.
-    fn metrics(&self) -> Vec<(&'static str, &'static str, &Scalar)> {
-        let mut metrics = vec![
-            ("font-size", "size", &self.font_size),
-            ("font-weight", "weight", &self.font_weight),
-        ];
-        if let Some(height) = &self.line_height {
-            metrics.push(("line-height", "line-height", height));
-        }
-        metrics
-    }
+/// One of Apple's iOS text styles at the default (Large) Dynamic Type size:
+/// its name as UIKit and SwiftUI give it, and its size, weight and line
+/// height in points.
+pub struct IosTextStyle {
+    pub name: &'static str,
+    pub size: u32,
+    pub weight: u32,
+    pub line_height: u32,
+}
 
-    /// The custom property that holds the style's metric <suffix>.
+/// Apple's iOS text styles at the default (Large) Dynamic Type size.
+pub const IOS_TEXT_STYLES: [IosTextStyle; 11] = [
+    ios_style("largeTitle", 34, 400, 41),
+    ios_style("title", 28, 400, 34),
+    ios_style("title2", 22, 400, 28),
+    ios_style("title3", 20, 400, 25),
+    ios_style("headline", 17, 600, 22),
+    ios_style("body", 17, 400, 22),
+    ios_style("callout", 16, 400, 21),
+    ios_style("subheadline", 15, 400, 20),
+    ios_style("footnote", 13, 400, 18),
+    ios_style("caption", 12, 400, 16),
+    ios_style("caption2", 11, 400, 13),
+];
+
+const fn ios_style(name: &'static str, size: u32, weight: u32, line_height: u32) -> IosTextStyle {
+    IosTextStyle {
+        name,
+        size,
+        weight,
+        line_height,
+    }
+}
+
+/// One set of a text style's metrics as the stylesheet writes it: the name
+/// of the class that sets them, which also names their custom properties
+/// (`--type-<name>-size`), and each metric as the CSS property it sets, the
+/// suffix of its custom property, and its value.
+struct Face {
+    name: String,
+    metrics: Vec<(&'static str, &'static str, String)>,
+}
+
+impl Face {
+    /// The custom property that holds the metric <suffix>.
     fn property(&self, suffix: &str) -> String {
         format!("--type-{}-{suffix}", self.name)
     }
+}
 
-    /// The style's CSS declarations, with <font_family> as its font-family's
-    /// value and <metric> giving each metric's value from its suffix and
-    /// value.
+impl Style {
+    /// The style's sets of metrics: the Mac's, then, when the style names
+    /// an iOS text style, that style's. Fails when `ios` names no iOS text
+    /// style.
+    fn faces(&self) -> Result<Vec<Face>> {
+        let mut metrics = vec![
+            ("font-size", "size", self.font_size.to_string()),
+            ("font-weight", "weight", self.font_weight.to_string()),
+        ];
+        if let Some(height) = &self.line_height {
+            metrics.push(("line-height", "line-height", height.to_string()));
+        }
+        let mut faces = vec![Face {
+            name: self.name.clone(),
+            metrics,
+        }];
+        if let Some(ios) = &self.ios {
+            let Some(found) = IOS_TEXT_STYLES.iter().find(|style| style.name == ios) else {
+                let names: Vec<&str> = IOS_TEXT_STYLES.iter().map(|style| style.name).collect();
+                fail!(
+                    "text style {} names the iOS text style {ios}, which is none of Apple's: {}",
+                    self.name,
+                    names.join(", ")
+                );
+            };
+            faces.push(Face {
+                name: format!("{}-ios", self.name),
+                metrics: vec![
+                    ("font-size", "size", format!("{}px", found.size)),
+                    ("font-weight", "weight", found.weight.to_string()),
+                    (
+                        "line-height",
+                        "line-height",
+                        format!("{}px", found.line_height),
+                    ),
+                ],
+            });
+        }
+        Ok(faces)
+    }
+
+    /// The CSS declarations of <face>, one of the style's sets of metrics,
+    /// with <font_family> as its font-family's value and <metric> giving
+    /// each metric's value from its suffix and value.
     fn declarations(
         &self,
+        face: &Face,
         font_family: String,
-        metric: impl Fn(&str, &Scalar) -> String,
+        metric: impl Fn(&str, &str) -> String,
     ) -> Vec<String> {
         let mut declarations = vec![format!("font-family: {font_family}")];
-        for (css, suffix, value) in self.metrics() {
+        for (css, suffix, value) in &face.metrics {
             declarations.push(format!("{css}: {}", metric(suffix, value)));
         }
         if let Some(spacing) = &self.letter_spacing {
@@ -266,32 +351,37 @@ pub fn tokens_css(json: &str) -> Result<String> {
     for family in tokens.families()? {
         for token in &family.tokens {
             root.push(format!("  --{}: {};", token.name, token.value));
+            if let Some(ios) = &token.ios {
+                root.push(format!("  --{}-ios: {ios};", token.name));
+            }
         }
     }
     for (key, stack) in &tokens.text.families.0 {
         root.push(format!("  --font-{key}: {stack};"));
     }
-    for style in tokens.text.groups.iter().flat_map(|group| &group.styles) {
-        for (_, suffix, value) in style.metrics() {
-            root.push(format!("  {}: {value};", style.property(suffix)));
+    let mut classes = Vec::new();
+    for group in &tokens.text.groups {
+        for style in &group.styles {
+            let family = style.family.as_ref().unwrap_or(&group.family);
+            for face in style.faces()? {
+                for (_, suffix, value) in &face.metrics {
+                    root.push(format!("  {}: {value};", face.property(suffix)));
+                }
+                classes.push(format!(
+                    ".{} {{ {}; }}",
+                    face.name,
+                    style
+                        .declarations(&face, format!("var(--font-{family})"), |suffix, _| {
+                            format!("var({})", face.property(suffix))
+                        })
+                        .join("; ")
+                ));
+            }
         }
     }
     root.push("}".to_string());
     out.push(root.join("\n"));
-    for group in &tokens.text.groups {
-        for style in &group.styles {
-            let family = style.family.as_ref().unwrap_or(&group.family);
-            out.push(format!(
-                ".{} {{ {}; }}",
-                style.name,
-                style
-                    .declarations(format!("var(--font-{family})"), |suffix, _| {
-                        format!("var({})", style.property(suffix))
-                    })
-                    .join("; ")
-            ));
-        }
-    }
+    out.extend(classes);
     Ok(out.join("\n") + "\n")
 }
 
@@ -355,9 +445,10 @@ pub fn color_values(json: &str) -> Result<ColorValues> {
     })
 }
 
-/// The specimen of the text styles in <json>, the text of a tokens.json.
-/// Fails where `tokens_css` does, and on a text style whose family names no
-/// font stack.
+/// The specimen of the text styles in <json>, the text of a tokens.json:
+/// each style in its Mac metrics, then, for a style that names an iOS text
+/// style, in its iOS metrics as `<style>-ios`. Fails where `tokens_css`
+/// does, and on a text style whose family names no font stack.
 pub fn specimen(json: &str) -> Result<Specimen> {
     let tokens = parse(json)?;
     let mut styles = Vec::new();
@@ -371,17 +462,20 @@ pub fn specimen(json: &str) -> Result<Specimen> {
                     style.name
                 );
             };
-            styles.push(TextSpecimen {
-                name: style.name.clone(),
-                css: style
-                    .declarations(stack.clone(), |_, value| value.to_string())
-                    .join("; "),
-                words: style
-                    .sample
-                    .clone()
-                    .or_else(|| style.usage.clone())
-                    .unwrap_or_else(|| style.name.clone()),
-            });
+            let words = style
+                .sample
+                .clone()
+                .or_else(|| style.usage.clone())
+                .unwrap_or_else(|| style.name.clone());
+            for face in style.faces()? {
+                styles.push(TextSpecimen {
+                    css: style
+                        .declarations(&face, stack.clone(), |_, value| value.to_string())
+                        .join("; "),
+                    name: face.name,
+                    words: words.clone(),
+                });
+            }
         }
     }
     Ok(Specimen { styles })

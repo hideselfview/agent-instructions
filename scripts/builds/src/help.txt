@@ -3864,8 +3864,11 @@ STATUS, HEALTH AND THE DASHBOARD
                               scene in the tone, accent or theme it picks. A
                               color in no group or in two, or a name that is
                               no color, shows as that problem. Then the tab
-                              shows its text styles, and its components in the
-                              sections that design/system/groups.json lists,
+                              shows its text styles, with a second row
+                              (<style>-ios) in the iOS metrics of each style
+                              that names an iOS text style, and its
+                              components in the sections that
+                              design/system/groups.json lists,
                               such as Shared, macOS, Android and iOS, each
                               with its groups and each group with its
                               subgroups, in that order and each under the line

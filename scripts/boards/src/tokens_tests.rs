@@ -105,6 +105,71 @@ fn the_specimen_gives_each_style_with_its_font_stack() {
     );
 }
 
+/// `TOKENS` with `body` drawn as the iOS text style headline and
+/// `space-edge` 20px long on iOS; `code` and `radius-card` give no iOS value.
+fn ios_tokens() -> String {
+    TOKENS
+        .replace(
+            r#""lineHeight": "1.45" }"#,
+            r#""lineHeight": "1.45", "ios": "headline" }"#,
+        )
+        .replace(
+            r#"{ "name": "space-edge", "value": "16px" }"#,
+            r#"{ "name": "space-edge", "value": "16px", "ios": "20px" }"#,
+        )
+}
+
+#[test]
+fn a_token_with_an_ios_value_gets_ios_properties_and_a_style_an_ios_class() {
+    assert_eq!(
+        tokens_css(&ios_tokens()).unwrap(),
+        r#"/* demo: builds design tokens-css writes this file from tokens.json */
+:root, [data-theme="dark"] {
+  --background: #111111;
+  --danger: #FF0000;
+}
+[data-theme="light"] {
+  --background: #EEEEEE;
+  --danger: #FF0000;
+}
+:root {
+  --space-edge: 16px;
+  --space-edge-ios: 20px;
+  --radius-card: 12px;
+  --radius-chip: 999px;
+  --font-sans: Inter, sans-serif;
+  --font-mono: Menlo, monospace;
+  --type-body-size: 14px;
+  --type-body-weight: 400;
+  --type-body-line-height: 1.45;
+  --type-body-ios-size: 17px;
+  --type-body-ios-weight: 600;
+  --type-body-ios-line-height: 22px;
+  --type-code-size: 13px;
+  --type-code-weight: 500;
+}
+.body { font-family: var(--font-sans); font-size: var(--type-body-size); font-weight: var(--type-body-weight); line-height: var(--type-body-line-height); }
+.body-ios { font-family: var(--font-sans); font-size: var(--type-body-ios-size); font-weight: var(--type-body-ios-weight); line-height: var(--type-body-ios-line-height); }
+.code { font-family: var(--font-mono); font-size: var(--type-code-size); font-weight: var(--type-code-weight); letter-spacing: 0.01em; }
+"#
+    );
+    let specimen = specimen(&ios_tokens()).unwrap();
+    let names: Vec<&str> = specimen.styles.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["body", "body-ios", "code"]);
+    assert_eq!(
+        specimen.styles[1].css,
+        "font-family: Inter, sans-serif; font-size: 17px; font-weight: 600; line-height: 22px"
+    );
+}
+
+#[test]
+fn a_style_that_names_no_ios_text_style_fails_with_both_names() {
+    let wrong = ios_tokens().replace(r#""ios": "headline""#, r#""ios": "headling""#);
+    let why = "text style body names the iOS text style headling, which is none of Apple's: largeTitle, title, title2, title3, headline, body, callout, subheadline, footnote, caption, caption2";
+    assert_eq!(tokens_css(&wrong).unwrap_err().text(), why);
+    assert_eq!(specimen(&wrong).unwrap_err().text(), why);
+}
+
 #[test]
 fn the_color_values_are_the_themes_each_color_in_the_file_order_and_the_other_tokens() {
     let values = color_values(TOKENS).unwrap();

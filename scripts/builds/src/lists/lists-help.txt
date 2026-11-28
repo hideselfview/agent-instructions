@@ -882,12 +882,19 @@ session that recorded the change has ended. builds sends no second message.
   {design tokens-css}
       Writes worktree DIR's design/system/tokens.css from its tokens.json: a
       block of color properties per theme of `color.themes`, the first on
-      :root too; one :root block of the other families' tokens, a
+      :root too; one :root block of the other families' tokens, each followed
+      by --<token>-ios where the token gives its iOS length in `ios`, a
       --font-<key> property per stack of `type.families`, and each text
-      style's --type-<style>-size, --type-<style>-weight and, where the
-      style names one, --type-<style>-line-height, which a component's CSS
-      takes its text metrics from; and a class per text style of
-      `type.groups`, which sets the style's metrics from those properties.
+      style's --type-<style>-size, --type-<style>-weight and, where the style
+      names one, --type-<style>-line-height, which a component's CSS takes its
+      text metrics from; and a class per text style of `type.groups`, which
+      sets the style's metrics from those properties. A text style whose `ios`
+      names one of Apple's iOS text styles (largeTitle, title, title2, title3,
+      headline, body, callout, subheadline, footnote, caption, caption2) also
+      gets --type-<style>-ios-size, -ios-weight and -ios-line-height, that iOS
+      style's metrics at the default (Large) Dynamic Type size, and a class
+      .<style>-ios that sets them in the style's font family and letter
+      spacing. A name that is none of Apple's fails the command.
       builds draws boards with the same stylesheet; this command writes it
       for other tools that load it, such as a repo's screenshot checks.
       Reads no store.
