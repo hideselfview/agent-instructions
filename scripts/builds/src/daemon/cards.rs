@@ -158,6 +158,7 @@ fn run_title(run: BranchRun) -> &'static str {
 fn lane_title(lane: Lane) -> String {
     match lane {
         Lane::MAC => "Mac".to_string(),
+        Lane::IOS => "iOS".to_string(),
         Lane::ANDROID => "Android".to_string(),
         Lane::WEB => "Web".to_string(),
         other => other.word().to_string(),

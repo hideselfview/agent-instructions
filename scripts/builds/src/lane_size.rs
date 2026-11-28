@@ -82,6 +82,10 @@ pub fn checkout_kib(lane: Lane) -> u64 {
     const GIB: u64 = 1024 * 1024;
     match lane.platform() {
         Platform::Mac => 22 * GIB,
+        // An estimate from the caps of bae's .build-dirs, not a measurement:
+        // target-ios 12, bae-ios/bae/.build 5, BaeKit/Frameworks 1.9 and
+        // target 0.7.
+        Platform::Ios => 20 * GIB,
         Platform::Android => 10 * GIB,
         // A web app's checkout builds what the repo builds on this Mac, with
         // no Xcode or Gradle folders: measured with the cargo target alone.
@@ -102,6 +106,9 @@ pub fn cloned_kib(lane: Lane) -> u64 {
     const GIB_TENTHS: u64 = 1024 * 1024 / 10;
     match lane.platform() {
         Platform::Mac => 97 * GIB_TENTHS,
+        // An estimate from the same caps as `checkout_kib`'s: target-ios 12
+        // and target 0.7.
+        Platform::Ios => 127 * GIB_TENTHS,
         Platform::Android => 87 * GIB_TENTHS,
         Platform::Web => 7 * GIB_TENTHS,
     }
@@ -151,14 +158,10 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Option<String>> {
         return Ok(None);
     }
     let probes = host::probe_all(places, ssh, hosts);
-    let refusing: Vec<String> = if crate::app_platform::of(lane).builds_with_xcode() {
-        host::refusing_mac_builds(places)?
-            .into_iter()
-            .map(|refusal| refusal.host)
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let refusing: Vec<String> = host::refusing_builds_of(places, lane)?
+        .into_iter()
+        .map(|refusal| refusal.host)
+        .collect();
     let queue = Queue::of(places, repo, lane);
     let lane_guard = queue.guard()?;
     let mut set = places.app_checkouts_recorded(repo, lane)?;

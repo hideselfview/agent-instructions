@@ -14,16 +14,21 @@
 //! probe that finds the host answering and git running removes the record, so
 //! the next pick may choose the host again.
 //!
-//! A host refuses mac app builds when its Xcode cannot start (xcode.rs): an
-//! app build whose step failed that way records the host, this Mac included,
-//! in the folder `host-xcode-failures` the same way, and the mac lane skips
-//! the host's app checkouts. No probe can find out whether Xcode starts
+//! A host refuses the app builds of lanes that build with Xcode (mac, ios)
+//! when its Xcode cannot start (xcode.rs): an app build whose step failed that
+//! way records the host, this Mac included, in the folder
+//! `host-xcode-failures` the same way, and those lanes skip the host's app
+//! checkouts. No probe can find out whether Xcode starts
 //! again, so the record stays until `builds host clear-xcode` removes it,
 //! once someone has run the fix xcodebuild named on the host. An app build
 //! whose step timed out turning on automation mode for UI tests records the
 //! host in the folder `host-ui-automation-failures`, with the same effect,
 //! until `builds host setup` finds the settings that UI tests need in place there
-//! (ui_test_settings.rs).
+//! (ui_test_settings.rs). An app build of a lane that uses the iOS simulator
+//! whose host has no iOS runtime it can use (simulator.rs `Unusable`) records
+//! the host in the folder `host-simulator-failures`, and those lanes skip
+//! its app checkouts until `builds host setup` sets up its runtime
+//! (host_setup.rs).
 //!
 //! host_installed.rs checks what each host has set up for builds' jobs, and
 //! host_setup.rs sets a host up to take jobs.
@@ -509,10 +514,18 @@ pub enum Refused {
     /// Mac app builds: its UI tests timed out turning on automation mode,
     /// which asks for a password there (ui_test_settings.rs).
     UiAutomation,
+    /// The app builds of lanes that use the iOS simulator: it has no iOS
+    /// runtime they can use (simulator.rs `Unusable`).
+    Simulator,
 }
 
 impl Refused {
-    const ALL: [Refused; 3] = [Refused::Jobs, Refused::Xcode, Refused::UiAutomation];
+    const ALL: [Refused; 4] = [
+        Refused::Jobs,
+        Refused::Xcode,
+        Refused::UiAutomation,
+        Refused::Simulator,
+    ];
 
     /// The folder of its records, beside the hosts file.
     fn dir(self, places: &Places) -> PathBuf {
@@ -520,17 +533,29 @@ impl Refused {
             Refused::Jobs => "host-refusals",
             Refused::Xcode => "host-xcode-failures",
             Refused::UiAutomation => "host-ui-automation-failures",
+            Refused::Simulator => "host-simulator-failures",
         })
     }
 
-    /// The reason a host recorded this way moves the mac lane to another
-    /// host (host_display.rs), or None for a kind that leaves mac app builds
-    /// alone.
-    pub fn move_reason(self) -> Option<crate::host_display::MoveReason> {
+    /// Whether a host recorded this way refuses <lane>'s app builds, by the
+    /// facts of the lane's platform (app_platform.rs).
+    pub fn refuses(self, lane: crate::lane::Lane) -> bool {
+        let row = crate::app_platform::of(lane);
         match self {
-            Refused::Jobs => None,
-            Refused::Xcode => Some(crate::host_display::MoveReason::XcodeCannotStart),
-            Refused::UiAutomation => Some(crate::host_display::MoveReason::UiAutomationTimesOut),
+            Refused::Jobs => false,
+            Refused::Xcode | Refused::UiAutomation => row.builds_with_xcode(),
+            Refused::Simulator => row.uses_simulator(),
+        }
+    }
+
+    /// The words that say why a host recorded this way, having said <said>,
+    /// refuses app builds, after the host's name: "its Xcode cannot start".
+    pub fn words(self, said: &str) -> String {
+        match self {
+            Refused::Jobs => format!("it refuses jobs: {said}"),
+            Refused::Xcode => crate::host_display::MoveReason::XcodeCannotStart.words(),
+            Refused::UiAutomation => crate::host_display::MoveReason::UiAutomationTimesOut.words(),
+            Refused::Simulator => said.to_string(),
         }
     }
 }
@@ -586,12 +611,19 @@ pub fn refusals(places: &Places) -> Result<Vec<Refusal>> {
     Ok(found)
 }
 
-/// The records of hosts whose reason (`Refused::move_reason`) moves the mac
-/// lane to another host.
-pub fn refusing_mac_builds(places: &Places) -> Result<Vec<Refusal>> {
+impl Refusal {
+    /// Why the host refuses app builds, after its name.
+    pub fn words(&self) -> String {
+        self.refused.words(&self.said)
+    }
+}
+
+/// The records of hosts that refuse <lane>'s app builds
+/// (`Refused::refuses`), so the lane runs on another host.
+pub fn refusing_builds_of(places: &Places, lane: crate::lane::Lane) -> Result<Vec<Refusal>> {
     Ok(refusals(places)?
         .into_iter()
-        .filter(|refusal| refusal.refused.move_reason().is_some())
+        .filter(|refusal| refusal.refused.refuses(lane))
         .collect())
 }
 
@@ -661,6 +693,12 @@ pub fn refusal_finding(refusal: &Refusal) -> crate::health::Advice {
             )
         }
         Refused::UiAutomation => crate::ui_test_settings::finding(name, Some(refusal), None),
+        Refused::Simulator => crate::health::Advice::run(
+            format!(
+                "host {name} cannot run iOS simulator runs (since {at}): {said}. App builds of lanes that use the simulator skip its app checkouts. To install the iOS runtime of its Xcode, delete every other iOS runtime and their devices, and use {name} again, run"
+            ),
+            format!("builds host setup {name}"),
+        ),
     }
 }
 
@@ -1357,7 +1395,7 @@ pub fn cmd_clear_xcode(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     }
     clear_refusal(&tool.places, Refused::Xcode, name)?;
     crate::output::say(format!(
-        "mac app builds use the app checkouts on host {name} again"
+        "mac and ios app builds use the app checkouts on host {name} again"
     ));
     Ok(())
 }

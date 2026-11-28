@@ -292,7 +292,7 @@ fn a_host_that_lacks_a_setting_is_a_finding_that_names_the_commands() {
 
 /// A host whose UI tests timed out gets one line, with what xcodebuild
 /// printed and, when builds read its settings, the commands for the ones it
-/// lacks; `builds host setup` lets mac app builds use it again.
+/// lacks; `builds host setup` lets mac and ios app builds use it again.
 #[test]
 fn a_host_whose_ui_tests_timed_out_is_one_finding_with_its_settings() {
     let other = Refusal {
@@ -309,20 +309,20 @@ fn a_host_whose_ui_tests_timed_out_is_one_finding_with_its_settings() {
                 .starts_with("host m1 cannot run steps that open windows: its UI tests time out turning on automation mode (since ")
                 && found[0]
                     .text
-                    .contains("the step printed: Timed out while enabling automation mode). Mac app builds skip its app checkouts"),
+                    .contains("the step printed: Timed out while enabling automation mode). Mac and iOS app builds skip its app checkouts"),
             "{found:?}"
         );
         found[0].text.clone()
     };
     let lacking = line(&[installed("m1", settings(&[Setting::AutomationMode]))]);
     assert!(
-        lacking.contains("Host m1 lacks Automation Mode without a password. To run `sudo automationmodetool enable-automationmode-without-authentication` there through sudo and then let mac app builds use host m1 again, run this from a terminal:"),
+        lacking.contains("Host m1 lacks Automation Mode without a password. To run `sudo automationmodetool enable-automationmode-without-authentication` there through sudo and then let mac and ios app builds use host m1 again, run this from a terminal:"),
         "{lacking}"
     );
     let all_on = line(&[installed("m1", settings(&[]))]);
     assert!(
         all_on.ends_with(
-            "Host m1 has the settings that UI tests need now. Let mac app builds use it again with"
+            "Host m1 has the settings that UI tests need now. Let mac and ios app builds use it again with"
         ),
         "{all_on}"
     );

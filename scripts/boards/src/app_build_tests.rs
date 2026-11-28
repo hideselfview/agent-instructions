@@ -42,7 +42,7 @@ fn a_shots_declared_line_that_the_shots_program_would_refuse_is_an_error() {
     for (line, why) in [
         ("shots-declared", "names no app"),
         (
-            "shots-declared ios a",
+            "shots-declared tv a",
             "names no app (an app line or a platform's word gives one)",
         ),
         ("shots-declared mac", "names its app and nothing else"),
@@ -80,6 +80,19 @@ fn an_app_named_for_a_platform_needs_no_line_and_another_name_needs_one() {
 }
 
 #[test]
+fn an_app_line_can_name_the_ios_platform() {
+    let apps = Apps::read("app phone ios\n").unwrap();
+    assert_eq!(
+        apps.get("phone"),
+        Some(App {
+            name: "phone".to_string(),
+            platform: Platform::Ios
+        })
+    );
+    assert_eq!(apps.get("ios"), Some(App::named_for(Platform::Ios)));
+}
+
+#[test]
 fn two_apps_on_one_platform_declare_their_own_folders() {
     let text = "app windows web\napp linux web\n\
                 shots-declared windows app/windows\nshots-declared linux app/linux\n";
@@ -102,8 +115,8 @@ fn an_app_line_that_is_wrong_is_an_error() {
         ),
         ("app windows", "names its app and nothing else"),
         (
-            "app windows ios",
-            "names a platform other than mac, android or web",
+            "app windows tv",
+            "names a platform other than mac, ios, android or web",
         ),
         (
             "app windows web x",

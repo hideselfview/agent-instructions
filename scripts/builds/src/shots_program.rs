@@ -29,6 +29,7 @@ use crate::tool::Tool;
 pub static CHECKER: LazyLock<CheckerVersions> = LazyLock::new(|| CheckerVersions {
     boards: env!("BOARDS_SOURCE").to_string(),
     mac: env!("CAPTURE_MAC_SOURCE").to_string(),
+    ios: env!("CAPTURE_IOS_SOURCE").to_string(),
     android: env!("CAPTURE_ANDROID_SOURCE").to_string(),
     web: env!("CAPTURE_WEB_SOURCE").to_string(),
     comparison: env!("COMPARISON_SOURCE").to_string(),
@@ -37,7 +38,7 @@ pub static CHECKER: LazyLock<CheckerVersions> = LazyLock::new(|| CheckerVersions
 /// The versions that make the runs of <platform>, which each run's
 /// findings.json names and builds keys them on.
 pub fn versions(platform: Platform) -> &'static Versions {
-    static EACH: LazyLock<[Versions; 3]> =
+    static EACH: LazyLock<[Versions; 4]> =
         LazyLock::new(|| Platform::ALL.map(|platform| CHECKER.of(platform)));
     let at = Platform::ALL
         .iter()

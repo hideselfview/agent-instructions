@@ -15,7 +15,7 @@ use crate::output::note;
 use crate::tool::Tool;
 
 /// The lane of <repo> that takes the shots of <scene>, named by the app its
-/// name starts with: a mac, android or web app.
+/// name starts with: a mac, ios, android or web app.
 fn lane_of(places: &crate::places::Places, repo: &str, scene: &str) -> Result<Lane> {
     shots::Prefix::parse(scene).map_err(|error| crate::fail::Fail::Message(error.to_string()))?;
     let (app, _) = scene.split_once('.').expect("a parsed scene holds a dot");

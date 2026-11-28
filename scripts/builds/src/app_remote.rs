@@ -989,7 +989,7 @@ impl Drop for ListFile {
 fn ensure_script(host: &Host, repo: &str, name: &str, sha: &str, lane: Lane) -> String {
     let android = match lane.platform() {
         Platform::Android => ANDROID_SETUP,
-        Platform::Mac | Platform::Web => "",
+        Platform::Mac | Platform::Ios | Platform::Web => "",
     };
     ENSURE
         .replace("@MARK_LANE@", MARK_LANE)

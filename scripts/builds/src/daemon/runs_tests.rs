@@ -271,7 +271,7 @@ fn a_build_a_stop_signal_ended_is_stopped_not_failed() {
 fn a_request_for_something_that_isnt_there_starts_nothing() {
     let s = setup("runs-invalid");
     for (repo, lane, reference) in [
-        ("demo", "ios", None),
+        ("demo", "tv", None),
         ("../demo", "mac", None),
         ("", "mac", None),
         ("other", "mac", None),

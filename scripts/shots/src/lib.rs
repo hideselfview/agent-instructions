@@ -69,6 +69,7 @@ pub struct CheckerVersions {
     pub boards: String,
     /// Each platform's capture version.
     pub mac: String,
+    pub ios: String,
     pub android: String,
     pub web: String,
     pub comparison: String,
@@ -86,6 +87,7 @@ impl CheckerVersions {
     fn capture(&self, platform: Platform) -> &str {
         match platform {
             Platform::Mac => &self.mac,
+            Platform::Ios => &self.ios,
             Platform::Android => &self.android,
             Platform::Web => &self.web,
         }
@@ -156,7 +158,7 @@ impl Selection {
                 .map(|name| {
                     settings.app(name).ok_or_else(|| {
                         format!(
-                            "{name} is no app: .app-build names an app with an `app` line, and mac, android and web need none"
+                            "{name} is no app: .app-build names an app with an `app` line, and mac, ios, android and web need none"
                         )
                     })
                 })
@@ -708,6 +710,7 @@ mod tests {
         let versions = CheckerVersions {
             boards: "c".to_string(),
             mac: "c".to_string(),
+            ios: "c".to_string(),
             android: "c".to_string(),
             web: "c".to_string(),
             comparison: "k".to_string(),
@@ -804,7 +807,7 @@ mod tests {
             names(&selection(&["windows", "mac"], &["mac.a."])).unwrap(),
             ["mac", "windows"]
         );
-        let error = names(&selection(&[], &["ios.main."])).unwrap_err();
-        assert!(error.contains("ios is no app"), "{error}");
+        let error = names(&selection(&[], &["tv.main."])).unwrap_err();
+        assert!(error.contains("tv is no app"), "{error}");
     }
 }

@@ -92,12 +92,15 @@
 //! stores meanwhile, its run reaches the store through the installed builds
 //! (handed_runs.rs).
 //!
-//! When a step of the mac lane fails after xcodebuild printed that it cannot
-//! start (xcode.rs), or after XCTest printed that it timed out turning on
-//! automation mode (ui_test_settings.rs), the host caused the failure, not
-//! the code. The lane then records the host as refusing mac app builds
-//! (host.rs), and `builds health` lists the host with what fixes it: the fix
-//! xcodebuild named, or the commands that turn on the settings that UI tests need.
+//! When a step of a lane that builds with Xcode fails after xcodebuild printed
+//! that it cannot start (xcode.rs), or after XCTest printed that it timed out
+//! turning on automation mode (ui_test_settings.rs), the host caused the
+//! failure, not the code. The lane then records the host as refusing mac and
+//! ios app builds (host.rs), and `builds health` lists the host with what
+//! fixes it: the fix xcodebuild named, or the commands that turn on the
+//! settings that UI tests need. An ios lane whose host has no iOS simulator
+//! runtime it can use (simulator.rs) records the host as refusing ios app
+//! builds the same way, with `builds host setup` as the fix.
 //! The lane runs again from its place in the queue, in a checkout on another
 //! host, because the lane's lock skips checkouts on hosts recorded this way.
 
@@ -434,6 +437,9 @@ fn lane_steps_with(
     } else {
         chosen(config, lane, names)?
     };
+    // The parser gives every lane that uses the simulator and has a test or
+    // shots line its device type, and no other lane one.
+    let simulator = config.simulator_of(lane);
     let mut runs: Vec<PickRun> = Vec::new();
     for pick in picks.iter().filter(|pick| pick.lane() == lane) {
         let kind = pick.kind();
@@ -472,7 +478,9 @@ fn lane_steps_with(
         if captures_once && kind == PickKind::Shots && !captured {
             captured = true;
             if !folder_caches {
-                steps.push(capture_step(lane, run.picker, &prefixes, windowed)?);
+                steps.push(capture_step(
+                    lane, run.picker, &prefixes, windowed, simulator,
+                )?);
             }
         }
         let mut command = run.picker.command_for(&run.args);
@@ -497,6 +505,8 @@ fn lane_steps_with(
                 PickKind::Class => run.picker.opens_windows.then_some(Access::Exclusive),
             },
             ci_only: false,
+            // A run that reads its shots from the picture folder runs no app.
+            simulator: simulator.filter(|_| !reads_pictures).map(str::to_string),
         });
     }
     Ok(steps)
@@ -545,13 +555,15 @@ pub fn is_capture(name: &str) -> bool {
 /// The step that takes the shots of all of <prefixes> into the picture folder
 /// in one run of the lane's `shots` line <picker>, which the runs of the
 /// prefixes then read (`lane_steps`). It opens windows when a prefix
-/// selects a scene shown in its window (<windowed>), and its limit grows with
-/// the scenes of every prefix.
+/// selects a scene shown in its window (<windowed>), runs in the host's
+/// simulator device of the type <simulator> when the lane has one, and its
+/// limit grows with the scenes of every prefix.
 fn capture_step(
     lane: Lane,
     picker: &Picker,
     prefixes: &[&str],
     windowed: &[(String, Access)],
+    simulator: Option<&str>,
 ) -> Result<Step> {
     let mut command = picker.command_repeating(prefixes)?;
     let scenes = shots_scenes(&command);
@@ -565,6 +577,7 @@ fn capture_step(
         place: lock::Where::Anywhere,
         window: window_access(prefixes, windowed),
         ci_only: false,
+        simulator: simulator.map(str::to_string),
     })
 }
 
@@ -670,8 +683,10 @@ enum Ended {
     Finished,
     /// A takeover stopped a step.
     Stopped,
-    /// A step failed after printing a line that says the host failed it
-    /// (`HOST_FAULTS`): what the host refuses from now on, and the line.
+    /// The host failed the lane, not the code: a step failed after printing
+    /// a line that says so (`HOST_FAULTS`), or the host has no iOS simulator
+    /// runtime the lane can use (simulator.rs `Unusable`). What the host
+    /// refuses from now on, and what it said.
     HostFault(Refused, String),
 }
 
@@ -752,17 +767,42 @@ trait StepRunner {
     /// The number of scenes <count> prints when it runs in the checkout.
     fn scenes(&mut self, count: &[String]) -> Result<usize>;
 
-    /// Runs <step> (of <kind>) for at most <limit>, watching for a line of
-    /// `HOST_FAULTS` when given where to keep it, and giving each line of its
-    /// output to the reader.
+    /// Makes the checkout's host's simulator device of <device_type> and
+    /// boots it (simulator.rs `ready`): its id, or why the host cannot run
+    /// it.
+    fn ready_simulator(
+        &mut self,
+        device_type: &str,
+    ) -> Result<std::result::Result<String, crate::simulator::Unusable>>;
+
+    /// Runs <step> (of <kind>) for at most <limit>, in the simulator device
+    /// <simulator> when given, watching for a line of `HOST_FAULTS` when
+    /// given where to keep it, and giving each line of its output to the
+    /// reader.
     fn run(
         &mut self,
         step: &Step,
         limit: Duration,
         kind: StepKind,
+        simulator: Option<&str>,
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> Result<Within>;
+}
+
+/// <command>, given the id of the simulator device <simulator> its run uses
+/// in `BUILDS_SIMULATOR` when it has one.
+fn in_simulator(command: Vec<String>, simulator: Option<&str>) -> Vec<String> {
+    match simulator {
+        Some(udid) => [
+            "env".to_string(),
+            format!("{}={udid}", crate::simulator::VARIABLE),
+        ]
+        .into_iter()
+        .chain(command)
+        .collect(),
+        None => command,
+    }
 }
 
 /// The steps that run in the checkout <top> here, with the Xcode settings file
@@ -785,6 +825,19 @@ impl StepRunner for LocalSteps<'_> {
         count_scenes(self.top, count, self.checkout)
     }
 
+    fn ready_simulator(
+        &mut self,
+        device_type: &str,
+    ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
+        let system = self.system;
+        crate::simulator::ready(
+            &mut |script, what| {
+                crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
+            },
+            device_type,
+        )
+    }
+
     /// A shots run compares with its before run, read where the cache holds
     /// it, takes the board pictures earlier runs drew from the cache's picture
     /// folder, and caches the findings it printed. While the shots program
@@ -795,6 +848,7 @@ impl StepRunner for LocalSteps<'_> {
         step: &Step,
         limit: Duration,
         kind: StepKind,
+        simulator: Option<&str>,
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> Result<Within> {
@@ -810,6 +864,7 @@ impl StepRunner for LocalSteps<'_> {
         if step.window.is_some() {
             command = crate::app_remote::keeping_display_on(self.system, step.lane, &command)?;
         }
+        let command = in_simulator(command, simulator);
         let outcome = run_command_keeping(
             top,
             &command,
@@ -845,15 +900,36 @@ impl StepRunner for RemoteSteps<'_, '_> {
         parse_scene_count(&said)
     }
 
+    fn ready_simulator(
+        &mut self,
+        device_type: &str,
+    ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
+        let remote = &mut *self.remote;
+        crate::simulator::ready(
+            &mut |script, what| remote.on_host(script, what),
+            device_type,
+        )
+    }
+
     fn run(
         &mut self,
         step: &Step,
         limit: Duration,
         kind: StepKind,
+        simulator: Option<&str>,
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> Result<Within> {
-        run_remote_step(self.remote, step, limit, kind, self.with, fault, read)
+        run_remote_step(
+            self.remote,
+            step,
+            limit,
+            kind,
+            simulator,
+            self.with,
+            fault,
+            read,
+        )
     }
 }
 
@@ -890,6 +966,29 @@ fn run_steps_with(
         } else {
             None
         };
+        // A run in the simulator holds the host's simulator lock while it
+        // readies the device and runs.
+        let (_simulator, device) = match &step.simulator {
+            Some(device_type) => {
+                let Some(lock) = held.take_simulator(&step.name)? else {
+                    return Ok(Ended::Stopped);
+                };
+                match runner.ready_simulator(device_type)? {
+                    Ok(udid) => {
+                        note(format!(
+                            "step {} runs in the simulator device {} ({udid})",
+                            step.name,
+                            crate::simulator::DEVICE
+                        ));
+                        (Some(lock), Some(udid))
+                    }
+                    Err(unusable) => {
+                        return Ok(Ended::HostFault(Refused::Simulator, unusable.words()));
+                    }
+                }
+            }
+            None => (None, None),
+        };
         lock::refuse_when_stopped(&format!("was to start step {}", step.name))?;
         note(format!("step {}", step.name));
         held.runs(&step.name)?;
@@ -923,7 +1022,14 @@ fn run_steps_with(
             failures(text);
             pictures(text);
         });
-        let outcome = runner.run(step, limit, kind, watch.then_some(&found), &each);
+        let outcome = runner.run(
+            step,
+            limit,
+            kind,
+            device.as_deref(),
+            watch.then_some(&found),
+            &each,
+        );
         let failed_pairs =
             kind == StepKind::Shots && !read.failure().failed.is_empty() && !read.host_failed();
         let stopped_by = lock::stop_signal();
@@ -1113,7 +1219,7 @@ struct StepsWith<'a> {
 }
 
 /// Runs <step> (of <kind>) in the checkout on a host under the build's
-/// programs there, watching for a line of `HOST_FAULTS` in <fault> and
+/// programs there, in the simulator device <simulator> when given, watching for a line of `HOST_FAULTS` in <fault> and
 /// giving each line to <read>; <with> gives what it runs with. A shots run
 /// compares with its before run, which the run copies to a temporary
 /// file on the host and deletes after, and keeps its findings here. Then
@@ -1121,11 +1227,13 @@ struct StepsWith<'a> {
 /// written the reports its reader needs most. A copy that fails fails a step
 /// that passed; after a step that failed, the run notes the copy's error and
 /// keeps the step's own result.
+#[allow(clippy::too_many_arguments)]
 fn run_remote_step(
     remote: &mut RemoteApp,
     step: &Step,
     limit: Duration,
     kind: StepKind,
+    simulator: Option<&str>,
     with: &StepsWith,
     fault: Option<&Found>,
     read: &lock::EachLine,
@@ -1153,6 +1261,7 @@ fn run_remote_step(
         ),
         _ => step.command.clone(),
     };
+    let command = in_simulator(command, simulator);
     let mut held = remote.with_programs(with.programs, &command)?;
     // A step that opens windows holds the host's display on while it runs.
     if step.window.is_some() {
@@ -2191,13 +2300,14 @@ fn build_lane(
             Ended::HostFault(refused, said) => {
                 let host = site.host().name;
                 crate::host::record_refusal(places, refused, &host, &said)?;
+                let words = refused.words(&said);
                 note(format!(
-                    "on host {host}, {}, so the build failed there and the code did not cause it. builds health now lists {host} with what fixes it, mac app builds skip its app checkouts, and {commit} builds again in a checkout on another host. The step printed: {said}",
-                    refused
-                        .move_reason()
-                        .expect("after every host fault, the host refuses mac app builds")
-                        .words()
+                    "on host {host}, {words}, so the build failed there and the code did not cause it. builds health now lists {host} with what fixes it, {} app builds skip its app checkouts, and {commit} builds again in a checkout on another host",
+                    lane.word()
                 ));
+                if said != words {
+                    note(format!("{host} said: {said}"));
+                }
             }
         }
         drop(site);
@@ -2272,7 +2382,10 @@ impl<'a> LaneBuild<'a> {
         } = self.request;
         // The host software that draws the shots keys the runs and the
         // pictures this lane makes and reads, and is read from the host now.
-        let environment = site.environment(lane)?;
+        let environment = match site.environment(lane)? {
+            Ok(environment) => environment,
+            Err(unusable) => return Ok(Ended::HostFault(Refused::Simulator, unusable.words())),
+        };
         note(format!(
             "the shots of this build are drawn in environment {environment}"
         ));

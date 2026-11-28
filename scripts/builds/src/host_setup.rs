@@ -4,8 +4,9 @@
 //! program's sources, host_linux.rs), running the host's sccache server under
 //! its service manager, measuring the speed of its cores against this Mac's,
 //! and on a Mac turning on the settings that UI tests need there
-//! (ui_test_settings.rs) and turning off Spotlight's indexing of its build
-//! volume (spotlight.rs).
+//! (ui_test_settings.rs), turning off Spotlight's indexing of its build
+//! volume (spotlight.rs) and leaving it with the one iOS simulator runtime its
+//! Xcode builds for (simulator.rs).
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -206,7 +207,8 @@ pub fn send(ssh: &Ssh, host: &Host, name: &str, bytes: &[u8], script: &str) -> R
 /// there, and on a Mac then turns on the settings that UI tests need
 /// (`ui_test_settings::set_up`) and turns off Spotlight's indexing of the
 /// build volume (`spotlight::set_up`) and of its file events
-/// (`fsevents_log::set_up`). A sudo command runs only when a person
+/// (`fsevents_log::set_up`), and leaves it with the one iOS simulator runtime
+/// its Xcode builds for (`simulator::set_up`). A sudo command runs only when a person
 /// is at this terminal. For this Mac (`local`), the command only does the
 /// sudo steps, because `builds install` sets up everything else.
 pub fn cmd_setup(tool: &Tool, ssh: &Ssh, name: &str) -> Result<()> {
@@ -241,6 +243,19 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, name: &str) -> Result<()> {
         let said = crate::spotlight::set_up(&tool.places, ssh, &host, at_terminal)?;
         crate::output::say(format!("host {name}: {said}"));
         let said = crate::fsevents_log::set_up(&tool.places, ssh, &host, at_terminal)?;
+        crate::output::say(format!("host {name}: {said}"));
+        let transport = crate::remote::Transport {
+            places: &tool.places,
+            ssh,
+            host: &host,
+        };
+        let said = crate::simulator::set_up(
+            &tool.places,
+            name,
+            at_terminal,
+            &mut |script, what| transport.capture(script, what),
+            &mut |script| host::run_at_terminal(ssh, &host, script),
+        )?;
         crate::output::say(format!("host {name}: {said}"));
     }
     Ok(())

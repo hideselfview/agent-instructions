@@ -74,8 +74,8 @@ WRITE ONE BRIEF PER ITEM
     for a refactor, the existing tests that prove it.
   - Checks: the exact cargo commands through the repo's wrapper
     (scripts/cargo.sh), the hook, and for a Swift or Kotlin change `builds
-    app-build <repo> <branch>`. Never a UI test suite, an iOS build or the
-    Android emulator.
+    app-build <repo> <branch>`. Never a UI test suite or the Android
+    emulator.
   - Spec: the spec text that states each behavior the change touches, with
     file and line, and the sections to edit in the same commit, or "none"
     with why. Name each behavior that the work changes or that the spec

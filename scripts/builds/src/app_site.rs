@@ -74,8 +74,9 @@ impl<'a> Site<'a> {
     }
 
     /// The environment <lane>'s shots are drawn in on the checkout's host
-    /// (app_platform.rs), read from the host now.
-    pub fn environment(&self, lane: Lane) -> Result<String> {
+    /// (app_platform.rs), read from the host now, or why the host cannot
+    /// build the lane.
+    pub fn environment(&self, lane: Lane) -> Result<crate::app_platform::Reading> {
         crate::app_platform::of(lane).environment(&mut |script, what| self.print_of(script, what))
     }
 

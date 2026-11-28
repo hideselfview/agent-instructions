@@ -3560,7 +3560,7 @@ esac"#,
     }
 
     /// A host whose Xcode cannot start is a finding that names the fix
-    /// xcodebuild named and the command that lets mac app builds use the host
+    /// xcodebuild named and the command that lets mac and ios app builds use the host
     /// again.
     #[test]
     fn a_host_whose_xcode_cannot_start_names_the_fix_and_how_to_use_it_again() {
@@ -3581,7 +3581,7 @@ esac"#,
         assert!(
             line.starts_with(
                 "host m1 cannot run steps that open windows: its Xcode cannot start (since "
-            ) && line.contains("Mac app builds skip its app checkouts")
+            ) && line.contains("Mac and iOS app builds skip its app checkouts")
                 && line.contains("Run sudo xcodebuild -runFirstLaunch on m1"),
             "{line}"
         );

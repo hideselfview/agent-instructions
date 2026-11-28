@@ -268,7 +268,11 @@ fn a_name_starts_with_an_app_that_an_app_line_or_a_platforms_word_gives() {
         Name::parse("mac.main.home", &apps).unwrap().platform(),
         Platform::Mac
     );
-    let error = Name::parse("ios.main.home", &apps).unwrap_err().to_string();
+    let error = Name::parse("tv.main.home", &apps).unwrap_err().to_string();
+    assert_eq!(
+        Name::parse("ios.main.home", &apps).unwrap().platform(),
+        Platform::Ios
+    );
     assert!(error.contains("starts with no app"), "{error}");
     assert!(Name::parse("windows.main.home", &Apps::default()).is_err());
 }

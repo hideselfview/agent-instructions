@@ -9,7 +9,7 @@
 //! terminal; `builds health` reads it with what the host
 //! has installed (host_installed.rs) and lists each host that lacks one; and
 //! an app build whose step timed out turning on automation mode records the
-//! host as refusing mac app builds (host.rs), which setup removes once the
+//! host as refusing mac and ios app builds (host.rs), which setup removes once the
 //! settings are in place.
 
 use crate::fail;
@@ -204,7 +204,7 @@ fn set_up_with(
 /// builds recorded as timing out turning on automation mode (<refusals>,
 /// which may hold other kinds). Each names the commands to run on the host
 /// when <reads> know them, and `builds host setup`, which runs them through
-/// sudo and lets mac app builds use the host again.
+/// sudo and lets mac and ios app builds use the host again.
 pub fn findings(refusals: &[Refusal], reads: &[HostInstalled]) -> Vec<Advice> {
     let mut names: Vec<&str> = refusals
         .iter()
@@ -253,17 +253,17 @@ pub fn finding(name: &str, refusal: Option<&Refusal>, settings: Option<&UiTestSe
     };
     let next = match (lacking, settings) {
         (Some(settings), _) => format!(
-            "{} lacks {}. To run {} there through sudo and then let mac app builds use {place} again, run this from a terminal:",
+            "{} lacks {}. To run {} there through sudo and then let mac and ios app builds use {place} again, run this from a terminal:",
             capitalized(&place),
             settings.whats(),
             host::shown_commands(&settings.commands())
         ),
         (None, Some(_)) => format!(
-            "{} has the settings that UI tests need now. Let mac app builds use it again with",
+            "{} has the settings that UI tests need now. Let mac and ios app builds use it again with",
             capitalized(&place)
         ),
         (None, None) => format!(
-            "To check the settings that UI tests need on {place}, turn on the ones that are off through sudo and then let mac app builds use {place} again, run this from a terminal:"
+            "To check the settings that UI tests need on {place}, turn on the ones that are off through sudo and then let mac and ios app builds use {place} again, run this from a terminal:"
         ),
     };
     crate::host_display::finding(

@@ -141,7 +141,8 @@ pub enum WaitReason {
     ChromeCannotStart { why: String },
 }
 
-/// A reason builds runs the mac lane on another host.
+/// A reason builds runs the lanes that build with Xcode (mac, ios) on
+/// another host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveReason {
     /// Its Xcode cannot start, so every xcodebuild run there fails.
@@ -197,7 +198,7 @@ impl Reason {
                 place(name)
             ),
             Reason::MovesLane(_) => {
-                "Mac app builds skip its app checkouts until builds is told it is fixed."
+                "Mac and iOS app builds skip its app checkouts until builds is told it is fixed."
                     .to_string()
             }
         }

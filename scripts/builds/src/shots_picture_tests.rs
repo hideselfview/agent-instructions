@@ -98,7 +98,7 @@ fn the_scene_names_its_lane() {
     assert_eq!(lane("android.playlists.playlist").unwrap(), Lane::ANDROID);
     assert_eq!(lane("mac.welcome.library-details").unwrap(), Lane::MAC);
     assert_eq!(lane("web.dashboard.page").unwrap(), Lane::WEB);
-    assert!(lane("ios.welcome.home").is_err());
+    assert!(lane("tv.welcome.home").is_err());
     assert!(lane("welcome").is_err());
 }
 

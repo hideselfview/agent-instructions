@@ -86,8 +86,9 @@ impl Target {
             }
             Install::OnDevice => Ok(Where::Here),
             Install::None => fail!(
-                "{} is a web app, which has no build-app: its shots stage their pages",
-                self.word()
+                "{} is an app on the {} platform, which has no build-app",
+                self.word(),
+                self.lane.platform().word()
             ),
         }
     }

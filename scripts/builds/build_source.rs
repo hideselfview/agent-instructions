@@ -74,6 +74,7 @@ pub fn files(roots: &[(String, PathBuf)]) -> Vec<(String, PathBuf)> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Taker {
     Mac,
+    Ios,
     Android,
     Web,
 }

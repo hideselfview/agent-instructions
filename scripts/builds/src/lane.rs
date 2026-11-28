@@ -88,6 +88,11 @@ impl Lane {
         platform: Platform::Mac,
         name: Name::of("mac"),
     };
+    /// The app named `ios`, which runs on the ios platform.
+    pub const IOS: Lane = Lane {
+        platform: Platform::Ios,
+        name: Name::of("ios"),
+    };
     /// The app named `android`, which runs on the android platform.
     pub const ANDROID: Lane = Lane {
         platform: Platform::Android,
@@ -113,6 +118,7 @@ impl Lane {
     pub fn named_for(word: &str) -> Option<Lane> {
         match Platform::parse(word)? {
             Platform::Mac => Some(Lane::MAC),
+            Platform::Ios => Some(Lane::IOS),
             Platform::Android => Some(Lane::ANDROID),
             Platform::Web => Some(Lane::WEB),
         }
@@ -396,7 +402,8 @@ mod tests {
     #[test]
     fn a_lane_is_found_by_its_word() {
         assert_eq!(Lane::named_for("android"), Some(Lane::ANDROID));
-        assert_eq!(Lane::named_for("ios"), None);
+        assert_eq!(Lane::named_for("ios"), Some(Lane::IOS));
+        assert_eq!(Lane::named_for("tv"), None);
         assert!(is_lane_file("app-android.locks") && is_lane_file("app-mac-checkouts"));
         assert!(
             !is_lane_file("app.queue")

@@ -93,7 +93,7 @@ fn each_reason_says_what_builds_does_about_it() {
     ] {
         let line = effect(Reason::MovesLane(reason));
         assert!(
-            line.contains("Mac app builds skip its app checkouts"),
+            line.contains("Mac and iOS app builds skip its app checkouts"),
             "{line}"
         );
     }

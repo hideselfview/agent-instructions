@@ -138,6 +138,7 @@ fn steps_stop_at_the_first_failure() {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        simulator: None,
     };
     let steps = [
         step("a", &["touch", "a"]),
@@ -196,6 +197,7 @@ fn a_step_that_fails_after_xcodebuild_said_it_cannot_start_is_the_hosts_failure(
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        simulator: None,
     };
     let broken = step(format!("echo building; echo \"{said}\" >&2; exit 70"));
     assert_eq!(
@@ -273,6 +275,7 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        simulator: None,
     };
     let after = Step {
         name: "after".to_string(),
@@ -283,6 +286,7 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        simulator: None,
     };
     let started = std::time::Instant::now();
     let Err(Fail::Message(message)) = run_steps(
@@ -458,13 +462,13 @@ fn a_flag_needs_a_lane_and_an_argument_that_is_one_plain_word() {
     for bad in [
         &["--test"][..],
         &["--test", "mac"],
-        &["--test", "ios", "X"],
+        &["--test", "tv", "X"],
         &["--test", "mac", "--run-only"],
         &["--test", "mac", "A B"],
         &["--test", "mac", ""],
         &["--shots"],
         &["--shots", "mac"],
-        &["--shots", "ios", "mac.x."],
+        &["--shots", "tv", "mac.x."],
         &["--shots", "mac", "--windows"],
         &["--shots", "mac", "a b"],
         &["--shots", "mac", "mac.Upper"],
@@ -530,7 +534,7 @@ fn all_shots_asks_a_lanes_process_for_every_shot_of_the_lane_and_reads_back_the_
     lane_words.extend(words);
     assert_eq!(split_picks(&lane_words).unwrap(), (Vec::new(), picks));
     assert!(split_picks(&args(&["--all-shots"])).is_err());
-    assert!(split_picks(&args(&["--all-shots", "ios"])).is_err());
+    assert!(split_picks(&args(&["--all-shots", "tv"])).is_err());
 }
 
 #[test]
@@ -618,6 +622,40 @@ fn a_lane_runs_its_steps_then_each_test_line_once_and_only_the_picks_when_no_ste
     assert_eq!(
         names(&lane_steps(&config, Lane::MAC, &[], &[], &[], &|_| Ok(None)).unwrap()),
         vec!["one"]
+    );
+}
+
+#[test]
+fn an_ios_lanes_test_and_shots_runs_use_its_simulator_and_its_steps_do_not() {
+    let phone = "com.apple.CoreSimulator.SimDeviceType.iPhone-17";
+    let config = parse_config(&format!(
+        "step ios build ./b\ntest ios ./t {{class}}\nshots ios ./s --select {{select}}\nsimulator ios {phone}\n"
+    ))
+    .unwrap();
+    let prefix = |text| Pick::Shots(Lane::IOS, shots::Prefix::parse(text).unwrap());
+    let picks = [
+        Pick::Class(Lane::IOS, "A".to_string()),
+        prefix("ios.welcome."),
+        prefix("ios.settings."),
+    ];
+    let steps = lane_steps(&config, Lane::IOS, &args(&["build"]), &picks, &[], &|_| {
+        Ok(None)
+    })
+    .unwrap();
+    let simulators: Vec<(&str, Option<&str>)> = steps
+        .iter()
+        .map(|step| (step.name.as_str(), step.simulator.as_deref()))
+        .collect();
+    assert_eq!(
+        simulators,
+        [
+            ("build", None),
+            ("test A", Some(phone)),
+            ("capture shots ios.welcome. ios.settings.", Some(phone)),
+            ("shots ios.welcome.", None),
+            ("shots ios.settings.", None),
+        ],
+        "a shots run that reads the capture step's shots runs no app"
     );
 }
 
@@ -1022,6 +1060,7 @@ fn fake(name: &str, command: &[&str], limit: Option<Duration>) -> Step {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        simulator: None,
     }
 }
 
@@ -2044,6 +2083,7 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_no_run(
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        simulator: None,
     };
     let command = store.local_command(&step);
     let at = command.iter().position(|word| word == "--empty-before");

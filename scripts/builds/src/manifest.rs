@@ -569,7 +569,7 @@ mod tests {
             "another checkout has no app folders"
         );
         for bad in [
-            "x 1G lane ios\n",
+            "x 1G lane tv\n",
             "x 1G lane\n",
             "x 1G lane mac lane android\n",
             "x 1G app 1G app 2G\n",

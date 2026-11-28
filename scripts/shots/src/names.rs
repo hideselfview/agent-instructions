@@ -56,7 +56,7 @@ impl Name {
             return Err(invalid("every segment is lower-case words joined by '-'"));
         }
         let app = find(segments[0]).ok_or_else(|| {
-            invalid("it starts with no app (an app line of .app-build, or mac, android, web)")
+            invalid("it starts with no app (an app line of .app-build, or mac, ios, android, web)")
         })?;
         match segments[1..] {
             ["component", thing, state] => Ok(Self::Component(ComponentName {

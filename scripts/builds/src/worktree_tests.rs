@@ -165,7 +165,7 @@ fn a_checkout_is_the_app_checkout_of_one_lane_only() {
             &crate::testing::no_ssh(),
             &crate::args::Args::of(
                 crate::command::Command::AppCheckout(crate::command::app_checkout::Add),
-                &["ios".to_string(), arg]
+                &["tv".to_string(), arg]
             )
             .unwrap()
         ))

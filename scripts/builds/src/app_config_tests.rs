@@ -58,6 +58,7 @@ fn a_config_names_each_platforms_build() {
             rules: Vec::new(),
             needs: Vec::new(),
             sources: Vec::new(),
+            simulators: Vec::new(),
         }
     );
 }
@@ -157,6 +158,7 @@ fn step_lines_name_a_command_each_in_the_order_written() {
         place: Where::Anywhere,
         window: None,
         ci_only: false,
+        simulator: None,
     };
     assert_eq!(
         config.steps,
@@ -223,7 +225,7 @@ fn a_step_names_its_lane_first() {
         "a name where the lane goes"
     );
     assert!(
-        parse_config("step ios a ./a\n").is_err(),
+        parse_config("step tv a ./a\n").is_err(),
         "a lane there is none of"
     );
     assert!(parse_config("step android\n").is_err(), "no name");
@@ -434,7 +436,7 @@ fn results_lines_name_the_folders_a_lane_copies_back() {
     assert_eq!(config.results_of(Lane::MAC), vec!["shots"]);
     for refused in [
         "results android",
-        "results ios shots",
+        "results tv shots",
         "results android /etc",
         "results android ../up",
     ] {
@@ -553,7 +555,7 @@ fn a_rule_naming_a_step_the_config_lacks_or_the_other_lane_is_refused() {
     assert!(parse_config("step mac a ./a\nneeds mac nope\n").is_err());
     assert!(parse_config("step android b ./b\nneeds mac b\n").is_err());
     assert!(parse_config("on app/\n").is_err());
-    assert!(parse_config("sources ios app\n").is_err());
+    assert!(parse_config("sources tv app\n").is_err());
     assert!(parse_config("sources mac ../app\n").is_err());
 }
 
@@ -681,11 +683,69 @@ fn a_line_naming_an_app_no_line_names_is_refused() {
     assert!(wrong.contains("a step starts with its app"), "{wrong}");
     let web_build = parse_config("web build ./run.sh\n").unwrap_err().text();
     assert!(
-        web_build.contains("a web app has no build-app"),
+        web_build.contains("an app on the web platform has no build-app"),
         "{web_build}"
     );
     let shared = parse_config("shared-shot-display android\n")
         .unwrap_err()
         .text();
     assert!(shared.contains("shared-shot-display <app>"), "{shared}");
+}
+
+const PHONE: &str = "com.apple.CoreSimulator.SimDeviceType.iPhone-17";
+
+#[test]
+fn an_ios_app_names_its_simulator_device_type_and_needs_no_build_line() {
+    let config = parse_config(&format!(
+        "step ios ios-build ./bae-ios/test.sh --build-only\n\
+         test ios ./bae-ios/test.sh --run-only {{class}}\n\
+         simulator ios {PHONE}\n"
+    ))
+    .unwrap();
+    assert_eq!(config.lanes, [Lane::IOS]);
+    assert_eq!(config.simulator_of(Lane::IOS), Some(PHONE));
+    assert_eq!(config.simulator_of(Lane::MAC), None);
+    assert!(config.test_app_of(Lane::IOS).is_none());
+    let build = parse_config("ios build ./run.sh\n").unwrap_err().text();
+    assert!(
+        build.contains("an app on the ios platform has no build-app"),
+        "{build}"
+    );
+}
+
+#[test]
+fn a_simulator_line_that_is_wrong_is_refused() {
+    for (text, says) in [
+        (
+            format!("simulator mac {PHONE}\n"),
+            "mac runs on the mac platform, which uses no simulator",
+        ),
+        (
+            format!("simulator ios {PHONE}\nsimulator ios {PHONE}\n"),
+            "two simulator lines for ios",
+        ),
+        (
+            "simulator ios iPhone-17\n".to_string(),
+            "a simulator line names its app and one device type id",
+        ),
+        (
+            "simulator ios\n".to_string(),
+            "a simulator line names its app and one device type id",
+        ),
+        (
+            format!("simulator tv {PHONE}\n"),
+            "a simulator line starts with its app",
+        ),
+        (
+            "test ios ./t.sh {class}\n".to_string(),
+            "ios has a test line and no `simulator ios <device type id>` line",
+        ),
+        (
+            "shots ios builds shots run --app ios --select {select}\n".to_string(),
+            "ios has a shots line and no `simulator ios <device type id>` line",
+        ),
+    ] {
+        let error = parse_config(&text).unwrap_err().text();
+        assert!(error.contains(says), "{text}: {error}");
+    }
 }

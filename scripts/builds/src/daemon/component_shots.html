@@ -61,7 +61,7 @@ document.getElementById("at").append("main at ", short(data.commit));
 const back = document.getElementById("back");
 back.href = data.designs + "#system";
 back.textContent = "All of " + data.project + "'s designs";
-const LANES = {mac: "Mac", android: "Android", web: "Web"};
+const LANES = {mac: "Mac", ios: "iOS", android: "Android", web: "Web"};
 function minute(at) {
   return new Date(at * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false});
 }

@@ -198,6 +198,8 @@ mod shots_in_use;
 mod shots_picture;
 mod shots_program;
 mod side_git;
+mod simulator;
+mod simulator_lock;
 mod sizes;
 mod sleeps;
 mod spotlight;

@@ -120,7 +120,7 @@ fn a_platform_the_config_lacks_is_refused() {
         ["./a.sh".to_string()]
     );
     assert!(Target::of(Lane::MAC).build(&config).is_err());
-    assert!(Target::parse(&config, "ios").is_err());
+    assert!(Target::parse(&config, "tv").is_err());
 }
 
 #[test]

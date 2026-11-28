@@ -264,7 +264,7 @@ fn refusals_keep_the_first_time_and_go_with_their_host() {
     record_refusal(&places, Refused::Jobs, "m1", "first").unwrap();
     record_refusal(&places, Refused::Jobs, "m1", "second").unwrap();
     record_refusal(&places, Refused::Xcode, "m1", "plugin").unwrap();
-    // `refusals` lists this Mac's record of refusing mac app builds too,
+    // `refusals` lists this Mac's record of refusing mac and ios app builds too,
     // because this Mac is always a host.
     record_refusal(&places, Refused::Xcode, LOCAL, "plugin here").unwrap();
     // A record of a host that is not recorded is not listed.
@@ -283,14 +283,22 @@ fn refusals_keep_the_first_time_and_go_with_their_host() {
         ]
     );
     assert!(found[0].at > 0);
-    let mac = |places: &Places| -> Vec<(String, Refused)> {
-        refusing_mac_builds(places)
+    let lane = |places: &Places, lane| -> Vec<(String, Refused)> {
+        refusing_builds_of(places, lane)
             .unwrap()
             .into_iter()
             .map(|refusal| (refusal.host, refusal.refused))
             .collect()
     };
+    let mac = |places: &Places| lane(places, crate::lane::Lane::MAC);
     record_refusal(&places, Refused::UiAutomation, "m1", "timed out").unwrap();
+    record_refusal(
+        &places,
+        Refused::Simulator,
+        "m1",
+        "it has no iOS simulator runtime",
+    )
+    .unwrap();
     assert_eq!(
         mac(&places),
         [
@@ -298,8 +306,19 @@ fn refusals_keep_the_first_time_and_go_with_their_host() {
             ("m1".to_string(), Refused::Xcode),
             ("m1".to_string(), Refused::UiAutomation),
         ],
-        "refusing_mac_builds lists Xcode and UI automation records but not job records"
+        "the mac lane skips Xcode and UI automation records but not job or simulator records"
     );
+    assert_eq!(
+        lane(&places, crate::lane::Lane::IOS),
+        [
+            (LOCAL.to_string(), Refused::Xcode),
+            ("m1".to_string(), Refused::Xcode),
+            ("m1".to_string(), Refused::UiAutomation),
+            ("m1".to_string(), Refused::Simulator),
+        ],
+        "the ios lane builds with Xcode and uses the simulator"
+    );
+    assert!(lane(&places, crate::lane::Lane::ANDROID).is_empty());
     clear_refusal(&places, Refused::Jobs, "m1").unwrap();
     assert_eq!(mac(&places).len(), 3, "clearing one kind leaves the others");
     remove(&places, "m1").unwrap();

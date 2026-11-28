@@ -92,9 +92,9 @@ worktree, is the unit of work.
     - An agent that meets this refusal in a worktree it used before has lost
       that worktree to another agent: it works nothing there and gets its own
       from `builds item take --repo` or `builds new --for`.
-  - App checkouts keep the app builds built. Each lane (mac, android) has its
-    own app checkouts and queue, and agents take turns in them through
-    `builds app-build`. builds adds and removes app checkouts as the queues
+  - App checkouts keep the app builds built. Each lane (mac, ios, android)
+    has its own app checkouts and queue, and agents take turns in them
+    through `builds app-build`. builds adds and removes app checkouts as the queues
     need, so nobody adds one by hand (`builds help`, APP BUILDS).
   - agent-instructions, which holds builds, works the same way, in side
     worktrees from `builds new ~/dev/agent-instructions --for <who> --project

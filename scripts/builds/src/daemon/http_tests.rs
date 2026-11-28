@@ -208,7 +208,7 @@ fn the_page_starts_one_build_per_lane_and_a_failed_one_shows_failed_with_its_out
     let (status, body) = s.own(MAC);
     assert_eq!(status, 409, "{body}");
     assert!(body.contains("already queued or running"), "{body}");
-    assert_eq!(s.own(r#"{"repo":"demo","lane":"ios"}"#).0, 400);
+    assert_eq!(s.own(r#"{"repo":"demo","lane":"tv"}"#).0, 400);
     assert_eq!(s.own("not json").0, 400);
 
     std::fs::write(s.scratch.dir.join("gate"), "").unwrap();

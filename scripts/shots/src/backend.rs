@@ -73,12 +73,14 @@ pub(crate) trait Backend {
 pub(crate) fn of(platform: Platform) -> &'static dyn Backend {
     match platform {
         Platform::Mac => &Mac,
+        Platform::Ios => &Ios,
         Platform::Android => &Android,
         Platform::Web => &Web,
     }
 }
 
 struct Mac;
+struct Ios;
 struct Android;
 struct Web;
 
@@ -124,6 +126,37 @@ impl Backend for Mac {
             spanning_title_box: true,
             window_corners: true,
         }
+    }
+}
+
+impl Backend for Ios {
+    fn file_word(&self) -> &'static str {
+        "ios"
+    }
+    fn holds_capture_code(&self) -> bool {
+        true
+    }
+    fn declaring_extension(&self) -> &'static str {
+        "swift"
+    }
+    // The mac reader: an iOS scene declares no window or focus marker, and
+    // the reader reads the rest of a Swift scene as on mac.
+    fn declared_in(&self, file: &Path, app: &App) -> Result<Vec<Declared>, DeclaredError> {
+        crate::declared::declared_in_swift(file, app)
+    }
+    fn test_runner_copies(&self) -> bool {
+        true
+    }
+    fn harness(&self) -> Option<&'static Harness> {
+        None
+    }
+    // The web row's reading and allowances, which hold with no platform
+    // branch, until the iOS harness lists what its shots record.
+    fn reading(&self) -> Reading {
+        Web.reading()
+    }
+    fn allowances(&self) -> Allowances {
+        Web.allowances()
     }
 }
 

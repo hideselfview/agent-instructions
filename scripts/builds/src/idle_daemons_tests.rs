@@ -75,6 +75,25 @@ fn a_running_or_recent_build_keeps_its_lanes_daemons() {
     assert!(judge(found(), &recent, NOW).is_empty());
 }
 
+/// A booted simulator is the ios lane's: a mac build keeps none, and an ios
+/// build keeps them all.
+#[test]
+fn a_simulator_is_idle_by_the_ios_lanes_use() {
+    let mac_building = |lane| match lane {
+        Platform::Mac => LaneUse::Building,
+        _ => LaneUse::LastBuild(Some(NOW - 2 * HOUR)),
+    };
+    assert_eq!(
+        pids(&judge(found(), &mac_building, NOW)),
+        [4101, 4102, 4106, 4107]
+    );
+    let ios_building = |lane| match lane {
+        Platform::Ios => LaneUse::Building,
+        _ => LaneUse::LastBuild(Some(NOW - 2 * HOUR)),
+    };
+    assert_eq!(pids(&judge(found(), &ios_building, NOW)), [4101, 4102]);
+}
+
 /// With no build on record, the daemon's own age decides.
 #[test]
 fn a_host_with_no_build_on_record_judges_by_the_daemons_age() {
@@ -119,7 +138,7 @@ fn stops_say_what_they_stopped_and_shut_down_simulators_once() {
         [
             "host m1 is under memory pressure warning, 6% free, swap 7500M used: stopped the Gradle daemon (pid 4101) because no android lane build used host m1 for 6h30m",
             "host m1 is under memory pressure warning, 6% free, swap 7500M used: stopping the Kotlin compile daemon (pid 4102) failed: no such process",
-            "host m1 is under memory pressure warning, 6% free, swap 7500M used: stopped the simulator (pid 4106) because no mac lane build used host m1 for 3h00m",
+            "host m1 is under memory pressure warning, 6% free, swap 7500M used: stopped the simulator (pid 4106) because no ios lane build used host m1 for 3h00m",
         ]
     );
 }

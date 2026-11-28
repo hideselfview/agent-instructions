@@ -180,7 +180,7 @@ fn all_shots_names_its_lane_and_picks_every_shot_of_it_where_the_refusal_says_so
         ]
     );
     assert!(picks_of(&["--all-shots"]).is_err());
-    assert!(picks_of(&["--all-shots", "ios"]).is_err());
+    assert!(picks_of(&["--all-shots", "tv"]).is_err());
     let refused = picks_of(&["--shots", "mac."]).unwrap_err().text();
     assert!(refused.contains("--all-shots mac"), "{refused}");
 }

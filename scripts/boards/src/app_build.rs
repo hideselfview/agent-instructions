@@ -15,17 +15,19 @@ use crate::segment::is_segment;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Platform {
     Mac,
+    Ios,
     Android,
     Web,
 }
 
 impl Platform {
     /// Every platform.
-    pub const ALL: [Platform; 3] = [Self::Mac, Self::Android, Self::Web];
+    pub const ALL: [Platform; 4] = [Self::Mac, Self::Ios, Self::Android, Self::Web];
 
     pub fn parse(word: &str) -> Option<Self> {
         match word {
             "mac" => Some(Self::Mac),
+            "ios" => Some(Self::Ios),
             "android" => Some(Self::Android),
             "web" => Some(Self::Web),
             _ => None,
@@ -36,6 +38,7 @@ impl Platform {
     pub fn word(self) -> &'static str {
         match self {
             Self::Mac => "mac",
+            Self::Ios => "ios",
             Self::Android => "android",
             Self::Web => "web",
         }
@@ -46,6 +49,7 @@ impl Platform {
     pub fn component_prefix(self) -> &'static str {
         match self {
             Self::Mac => "Mac",
+            Self::Ios => "Ios",
             Self::Android => "Android",
             Self::Web => "Web",
         }
@@ -120,7 +124,7 @@ impl Apps {
                 return Err(bad("names its app and nothing else"));
             };
             let platform = Platform::parse(platform)
-                .ok_or_else(|| bad("names a platform other than mac, android or web"))?;
+                .ok_or_else(|| bad("names a platform other than mac, ios, android or web"))?;
             if words.next().is_some() {
                 return Err(bad("gives more than an app and its platform"));
             }

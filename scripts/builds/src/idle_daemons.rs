@@ -6,7 +6,7 @@
 //! holds back dispatch for work that only wants a quiet host.
 //!
 //! A daemon belongs to the lane of the builds that use it (Gradle and Kotlin
-//! to the android lane, simulators to the mac lane), and is idle when no build
+//! to the android lane, simulators to the ios lane), and is idle when no build
 //! of that lane has used the host for `IDLE_MINUTES` (the time builds already
 //! uses to remove a checkout it added). The last build comes from the lane's
 //! locks and run records here, which cover every checkout on the host,
@@ -45,7 +45,7 @@ impl Kind {
     fn platform(self) -> Platform {
         match self {
             Kind::Gradle | Kind::KotlinCompile => Platform::Android,
-            Kind::Simulator => Platform::Mac,
+            Kind::Simulator => Platform::Ios,
         }
     }
 
@@ -291,13 +291,16 @@ pub fn stop_on(
     }
     // One reading of each lane, taken after the listing, so a build that
     // started since the listing keeps its daemons.
-    let android = lane_use(places, ssh, host, Platform::Android).map_err(|fault| fault.text())?;
-    let mac = lane_use(places, ssh, host, Platform::Mac).map_err(|fault| fault.text())?;
-    let web = lane_use(places, ssh, host, Platform::Web).map_err(|fault| fault.text())?;
-    let use_of = |platform: Platform| match platform {
-        Platform::Android => android,
-        Platform::Mac => mac,
-        Platform::Web => web,
+    let mut uses = Vec::new();
+    for platform in Platform::ALL {
+        let used = lane_use(places, ssh, host, platform).map_err(|fault| fault.text())?;
+        uses.push((platform, used));
+    }
+    let use_of = |platform: Platform| {
+        uses.iter()
+            .find(|(own, _)| *own == platform)
+            .map(|(_, used)| *used)
+            .expect("the uses hold every platform")
     };
     let idle = judge(found, &use_of, now);
     Ok(stop(

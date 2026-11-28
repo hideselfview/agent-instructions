@@ -57,6 +57,12 @@
 //! lock while it runs (window_lock.rs), on this Mac as on a host. A lane's build takes a checkout
 //! where all its steps may run.
 //!
+//! A `simulator <app> <device type id>` line names the device type
+//! (`com.apple.CoreSimulator.SimDeviceType.iPhone-17`) of the iOS simulator
+//! device that the test and shots runs of an app on a platform that uses the
+//! simulator (app_platform.rs) run in (simulator.rs). Such an app with a
+//! `test` or `shots` line has one, and no other app has one.
+//!
 //! A `ci-only <step>...` line names steps that only CI runs, such as a whole
 //! test suite: `builds app-build` refuses such a step when a caller names it,
 //! leaves it out when it runs every step of a lane, and refuses an `on` or
@@ -146,6 +152,8 @@ pub struct Config {
     pub needs: Vec<(Lane, Vec<String>)>,
     /// The `sources` lines: the folders that declare the lane's tests.
     pub sources: Vec<Source>,
+    /// The `simulator` lines: each lane's simulator device type.
+    pub simulators: Vec<(Lane, String)>,
 }
 
 /// An `on <pattern> <step>...` line.
@@ -169,6 +177,15 @@ impl Config {
     /// The lines that say how to build <lane>'s test app, when it has them.
     pub fn test_app_of(&self, lane: Lane) -> Option<&TestApp> {
         self.test_apps.iter().find(|install| install.lane == lane)
+    }
+
+    /// The device type of the simulator device <lane>'s runs use, when its
+    /// platform uses the simulator and it has a `test` or `shots` line.
+    pub fn simulator_of(&self, lane: Lane) -> Option<&str> {
+        self.simulators
+            .iter()
+            .find(|(own, _)| *own == lane)
+            .map(|(_, device_type)| device_type.as_str())
     }
 
     /// The folders of <lane>'s checkout that its picks write.
@@ -421,18 +438,19 @@ impl TestAppLines {
     /// The test app the lines make, or an error that names the lines the
     /// app's platform needs.
     fn whole(self) -> Result<TestApp> {
-        let needs = match self.lane.platform() {
-            boards::app_build::Platform::Mac => "build, app and bundle lines",
-            boards::app_build::Platform::Android => "a build line, and no more",
-            boards::app_build::Platform::Web => {
-                "no build, app or bundle line: a web app has no build-app"
-            }
+        use crate::app_platform::Install;
+        let install = crate::app_platform::of(self.lane).install();
+        let needs = match install {
+            Install::CopiedApp => "build, app and bundle lines".to_string(),
+            Install::OnDevice => "a build line, and no more".to_string(),
+            Install::None => format!(
+                "no build, app or bundle line: an app on the {} platform has no build-app",
+                self.lane.platform().word()
+            ),
         };
-        let copied = match (self.lane.platform(), self.app, self.bundle) {
-            (boards::app_build::Platform::Mac, Some(app), Some(bundle)) => {
-                Some(CopiedApp { app, bundle })
-            }
-            (boards::app_build::Platform::Android, None, None) => None,
+        let copied = match (install, self.app, self.bundle) {
+            (Install::CopiedApp, Some(app), Some(bundle)) => Some(CopiedApp { app, bundle }),
+            (Install::OnDevice, None, None) => None,
             _ => fail!("{CONFIG}: {} needs {needs}", self.lane.word()),
         };
         if self.build.is_empty() {
@@ -467,6 +485,10 @@ pub struct Step {
     /// True for a step a `ci-only` line names: only CI runs it, and
     /// `builds app-build` refuses it.
     pub ci_only: bool,
+    /// The device type of the host's iOS simulator device that the step's
+    /// run uses, when it runs in the simulator: it holds the host's
+    /// simulator lock and gets the device builds keeps (simulator.rs).
+    pub simulator: Option<String>,
 }
 
 impl Step {
@@ -581,6 +603,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut rules: Vec<Rule> = Vec::new();
     let mut needs: Vec<(Lane, Vec<String>)> = Vec::new();
     let mut sources: Vec<Source> = Vec::new();
+    let mut simulators: Vec<(Lane, String)> = Vec::new();
     for line in text
         .lines()
         .map(str::trim)
@@ -635,6 +658,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     place: Where::Anywhere,
                     window: None,
                     ci_only: false,
+                    simulator: None,
                 });
             }
             (keyword @ ("test" | "shots"), _) => {
@@ -783,6 +807,30 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     results.push((lane, path));
                 }
             }
+            ("simulator", _) => {
+                let Some(lane) = Lane::parse_in(&apps, name) else {
+                    fail!("{CONFIG}: {line:?}: a simulator line starts with its app, not {name:?}");
+                };
+                if !crate::app_platform::of(lane).uses_simulator() {
+                    fail!(
+                        "{CONFIG}: {line:?}: {name} runs on the {} platform, which uses no simulator",
+                        lane.platform().word()
+                    );
+                }
+                if value.is_empty()
+                    || value.contains(char::is_whitespace)
+                    || !value.starts_with(crate::simulator::DEVICE_TYPE_PREFIX)
+                {
+                    fail!(
+                        "{CONFIG}: {line:?}: a simulator line names its app and one device type id, {}<type>",
+                        crate::simulator::DEVICE_TYPE_PREFIX
+                    );
+                }
+                if simulators.iter().any(|(own, _)| *own == lane) {
+                    fail!("{CONFIG}: two simulator lines for {name}");
+                }
+                simulators.push((lane, value.to_string()));
+            }
             ("limit", _) => {
                 let Some(limit) = parse_duration(value) else {
                     fail!("{CONFIG}: {line:?} needs a step and a time like 90s, 30m or 2h");
@@ -862,6 +910,23 @@ pub fn parse_config(text: &str) -> Result<Config> {
             fail!("{CONFIG}: sources for {named}, which has no `test {named}` line");
         }
     }
+    for picker in &pickers {
+        let lane = picker.lane;
+        if crate::app_platform::of(lane).uses_simulator()
+            && !simulators.iter().any(|(own, _)| *own == lane)
+        {
+            fail!(
+                "{CONFIG}: {} has a {} line and no `simulator {} <device type id>` line to name the simulator device its runs use",
+                lane.word(),
+                if picker.kind == PickKind::Class {
+                    "test"
+                } else {
+                    "shots"
+                },
+                lane.word()
+            );
+        }
+    }
     let installs = installs
         .into_iter()
         .map(TestAppLines::whole)
@@ -872,6 +937,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
     mentioned.extend(needs.iter().map(|(lane, _)| *lane));
     mentioned.extend(sources.iter().map(|source| source.lane));
     mentioned.extend(installs.iter().map(|install| install.lane));
+    mentioned.extend(simulators.iter().map(|(lane, _)| *lane));
     lanes.extend(mentioned);
     lanes.sort();
     lanes.dedup();
@@ -885,6 +951,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
         rules,
         needs,
         sources,
+        simulators,
     })
 }
 

@@ -81,6 +81,7 @@ fn the_shots_checker_is_hashed_from_its_own_crates() {
     for side in [
         Side::Boards,
         Side::Capture(Taker::Mac),
+        Side::Capture(Taker::Ios),
         Side::Capture(Taker::Android),
         Side::Capture(Taker::Web),
         Side::Comparison,
@@ -231,6 +232,7 @@ fn every_file_of_the_shots_crate_is_in_a_list() {
     for side in [
         Side::Boards,
         Side::Capture(Taker::Mac),
+        Side::Capture(Taker::Ios),
         Side::Capture(Taker::Android),
         Side::Capture(Taker::Web),
         Side::Comparison,

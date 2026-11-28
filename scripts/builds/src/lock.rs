@@ -351,6 +351,19 @@ impl Held {
         Ok(ready.then_some(window))
     }
 
+    /// Takes the simulator lock of this checkout's host for <step>, waiting
+    /// while another run in the simulator holds it (simulator_lock.rs). None
+    /// when a takeover or an install stopped this build while it waited.
+    pub fn take_simulator(&self, step: &str) -> Result<Option<crate::simulator_lock::Simulator>> {
+        crate::simulator_lock::take(
+            &self.places,
+            host_of(&self.checkout),
+            &format!("{}'s {}, step {step}", self.repo, self.checkout),
+            &|words| note(words),
+            &|| STOPPED.load(Ordering::SeqCst),
+        )
+    }
+
     /// Writes the record of this build's run beside its lock, naming <step>
     /// as the step it runs now.
     fn record(&self, step: Option<RunningStep>) -> Result<()> {
@@ -572,8 +585,8 @@ fn by_load(loads: &mut Loads, entries: Vec<String>) -> (Vec<String>, Vec<String>
 }
 
 /// Takes the first free lock among the lane's app checkouts <allowed> lets in,
-/// the less loaded host's first and none on a host recorded as refusing mac
-/// app builds (`host::refusing_mac_builds`) when the lane builds with Xcode,
+/// the less loaded host's first and none on a host recorded as refusing the
+/// lane's app builds (`host::refusing_builds_of`),
 /// waiting for one to free when the builds ahead
 /// have not yet taken theirs or a stopped build is still going down; returns
 /// it with the checkout's name. The lane's queue lets in as many as there are
@@ -621,17 +634,12 @@ fn take_free_lock(
                 allowed.checkouts()
             );
         }
-        let broken = if crate::app_platform::of(lane).builds_with_xcode() {
-            host::refusing_mac_builds(places)?
-        } else {
-            Vec::new()
-        };
+        let broken = host::refusing_builds_of(places, lane)?;
         let cause_on = |entry: &str| {
             broken
                 .iter()
                 .find(|refusal| refusal.host == host_of(entry))
-                .and_then(|refusal| refusal.refused.move_reason())
-                .map(|reason| reason.words())
+                .map(|refusal| refusal.words())
         };
         let (on_broken, checkouts): (Vec<String>, Vec<String>) = checkouts
             .into_iter()

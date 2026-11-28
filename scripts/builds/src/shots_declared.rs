@@ -67,7 +67,7 @@ pub fn windowed_prefixes(
     use crate::window_lock::Access;
     let shares = |lane: Lane| config.shared_shot_display.contains(&lane);
     let adds_display = |lane: Lane| {
-        lane.platform() == boards::app_build::Platform::Mac
+        crate::app_platform::of(lane).opens_windows()
             && config
                 .picker_in(lane, crate::app_config::PickKind::Shots, None)
                 .is_some_and(|picker| picker.opens_windows)

@@ -43,6 +43,7 @@ fn main() {
     for (variable, side) in [
         ("BOARDS_SOURCE", Side::Boards),
         ("CAPTURE_MAC_SOURCE", Side::Capture(Taker::Mac)),
+        ("CAPTURE_IOS_SOURCE", Side::Capture(Taker::Ios)),
         ("CAPTURE_ANDROID_SOURCE", Side::Capture(Taker::Android)),
         ("CAPTURE_WEB_SOURCE", Side::Capture(Taker::Web)),
         ("COMPARISON_SOURCE", Side::Comparison),
