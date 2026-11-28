@@ -132,7 +132,7 @@ use crate::checkout::Checkout;
 use crate::claim::Claim;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::host::{Refused, Ssh};
+use crate::host::{AppFault, Refused, Ssh};
 use crate::install_gate;
 use crate::lane::Lane;
 use crate::lock::{self, Found, Keep, Ran, Within};
@@ -687,16 +687,16 @@ enum Ended {
     /// a line that says so (`HOST_FAULTS`), or the host has no iOS simulator
     /// runtime the lane can use (simulator.rs `Unusable`). What the host
     /// refuses from now on, and what it said.
-    HostFault(Refused, String),
+    HostFault(AppFault, String),
 }
 
 /// The lines a mac lane step prints when the host failed it, not the code,
 /// each with what the host refuses once a step failed after printing it.
-const HOST_FAULTS: [(&str, Refused); 2] = [
-    (crate::xcode::CANNOT_START, Refused::Xcode),
+const HOST_FAULTS: [(&str, AppFault); 2] = [
+    (crate::xcode::CANNOT_START, AppFault::Xcode),
     (
         crate::ui_test_settings::AUTOMATION_TIMED_OUT,
-        Refused::UiAutomation,
+        AppFault::UiAutomation,
     ),
 ];
 
@@ -705,7 +705,7 @@ const HOST_FAULT_TEXTS: &[&str] = &[HOST_FAULTS[0].0, HOST_FAULTS[1].0];
 
 /// What the host refuses after a step failed having printed <said>, a line
 /// that holds one of `HOST_FAULT_TEXTS`.
-fn refused_after(said: &str) -> Refused {
+fn refused_after(said: &str) -> AppFault {
     HOST_FAULTS
         .iter()
         .find(|(text, _)| said.contains(text))
@@ -968,7 +968,7 @@ fn run_steps_with(
         };
         // A run in the simulator holds the host's simulator lock while it
         // readies the device and runs.
-        let (_simulator, device) = match &step.simulator {
+        let simulator = match &step.simulator {
             Some(device_type) => {
                 let Some(lock) = held.take_simulator(&step.name)? else {
                     return Ok(Ended::Stopped);
@@ -980,14 +980,14 @@ fn run_steps_with(
                             step.name,
                             crate::simulator::DEVICE
                         ));
-                        (Some(lock), Some(udid))
+                        Some((lock, udid))
                     }
                     Err(unusable) => {
-                        return Ok(Ended::HostFault(Refused::Simulator, unusable.words()));
+                        return Ok(Ended::HostFault(AppFault::Simulator, unusable.words()));
                     }
                 }
             }
-            None => (None, None),
+            None => None,
         };
         lock::refuse_when_stopped(&format!("was to start step {}", step.name))?;
         note(format!("step {}", step.name));
@@ -1026,7 +1026,7 @@ fn run_steps_with(
             step,
             limit,
             kind,
-            device.as_deref(),
+            simulator.as_ref().map(|(_, udid)| udid.as_str()),
             watch.then_some(&found),
             &each,
         );
@@ -2297,10 +2297,10 @@ fn build_lane(
                     "the build was stopped for a takeover; building {commit} again after it"
                 ));
             }
-            Ended::HostFault(refused, said) => {
+            Ended::HostFault(fault, said) => {
                 let host = site.host().name;
-                crate::host::record_refusal(places, refused, &host, &said)?;
-                let words = refused.words(&said);
+                crate::host::record_refusal(places, Refused::AppBuilds(fault), &host, &said)?;
+                let words = fault.words(&said);
                 note(format!(
                     "on host {host}, {words}, so the build failed there and the code did not cause it. builds health now lists {host} with what fixes it, {} app builds skip its app checkouts, and {commit} builds again in a checkout on another host",
                     lane.word()
@@ -2384,7 +2384,7 @@ impl<'a> LaneBuild<'a> {
         // pictures this lane makes and reads, and is read from the host now.
         let environment = match site.environment(lane)? {
             Ok(environment) => environment,
-            Err(unusable) => return Ok(Ended::HostFault(Refused::Simulator, unusable.words())),
+            Err(unusable) => return Ok(Ended::HostFault(AppFault::Simulator, unusable.words())),
         };
         note(format!(
             "the shots of this build are drawn in environment {environment}"

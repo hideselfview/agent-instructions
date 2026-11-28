@@ -918,11 +918,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
             fail!(
                 "{CONFIG}: {} has a {} line and no `simulator {} <device type id>` line to name the simulator device its runs use",
                 lane.word(),
-                if picker.kind == PickKind::Class {
-                    "test"
-                } else {
-                    "shots"
-                },
+                picker.kind.line(),
                 lane.word()
             );
         }

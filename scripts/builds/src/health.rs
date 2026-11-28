@@ -1876,7 +1876,10 @@ pub fn host_findings(
                 .iter()
                 // ui_test_settings::findings writes these with the host's
                 // settings.
-                .filter(|refusal| refusal.refused != crate::host::Refused::UiAutomation)
+                .filter(|refusal| {
+                    refusal.refused
+                        != crate::host::Refused::AppBuilds(crate::host::AppFault::UiAutomation)
+                })
                 .map(crate::host::refusal_finding)
                 .chain(crate::host_installed::installed_findings(installed))
                 .chain(crate::ui_test_settings::findings(refusals, installed))
@@ -3566,7 +3569,7 @@ esac"#,
     fn a_host_whose_xcode_cannot_start_names_the_fix_and_how_to_use_it_again() {
         let refusal = crate::host::Refusal {
             host: "m1".to_string(),
-            refused: crate::host::Refused::Xcode,
+            refused: crate::host::Refused::AppBuilds(crate::host::AppFault::Xcode),
             at: 1_800_000_000,
             said: "A required plugin failed to load. Please ensure system content is up-to-date, try running 'xcodebuild -runFirstLaunch'.".to_string(),
         };
@@ -3593,7 +3596,7 @@ esac"#,
     fn a_host_whose_ui_tests_timed_out_is_one_finding() {
         let refusal = crate::host::Refusal {
             host: "m1".to_string(),
-            refused: crate::host::Refused::UiAutomation,
+            refused: crate::host::Refused::AppBuilds(crate::host::AppFault::UiAutomation),
             at: 1_800_000_000,
             said: "Timed out while enabling automation mode.".to_string(),
         };

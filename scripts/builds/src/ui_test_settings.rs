@@ -195,7 +195,11 @@ fn set_up_with(
         )?;
         format!("turned on {}", settings.whats())
     };
-    host::clear_refusal(places, Refused::UiAutomation, name)?;
+    host::clear_refusal(
+        places,
+        Refused::AppBuilds(crate::host::AppFault::UiAutomation),
+        name,
+    )?;
     Ok(said)
 }
 
@@ -208,7 +212,9 @@ fn set_up_with(
 pub fn findings(refusals: &[Refusal], reads: &[HostInstalled]) -> Vec<Advice> {
     let mut names: Vec<&str> = refusals
         .iter()
-        .filter(|refusal| refusal.refused == Refused::UiAutomation)
+        .filter(|refusal| {
+            refusal.refused == Refused::AppBuilds(crate::host::AppFault::UiAutomation)
+        })
         .map(|refusal| refusal.host.as_str())
         .chain(reads.iter().filter_map(|read| {
             let settings = &read.read.as_ref().ok()?.mac.as_ref()?.ui_tests;
@@ -220,9 +226,10 @@ pub fn findings(refusals: &[Refusal], reads: &[HostInstalled]) -> Vec<Advice> {
     names
         .into_iter()
         .map(|name| {
-            let refusal = refusals
-                .iter()
-                .find(|refusal| refusal.refused == Refused::UiAutomation && refusal.host == name);
+            let refusal = refusals.iter().find(|refusal| {
+                refusal.refused == Refused::AppBuilds(crate::host::AppFault::UiAutomation)
+                    && refusal.host == name
+            });
             let settings = reads
                 .iter()
                 .find(|read| read.host == name)

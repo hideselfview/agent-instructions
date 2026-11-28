@@ -263,10 +263,22 @@ fn refusals_keep_the_first_time_and_go_with_their_host() {
     std::fs::write(&file, "m1 u@m1 10\n").unwrap();
     record_refusal(&places, Refused::Jobs, "m1", "first").unwrap();
     record_refusal(&places, Refused::Jobs, "m1", "second").unwrap();
-    record_refusal(&places, Refused::Xcode, "m1", "plugin").unwrap();
+    record_refusal(
+        &places,
+        Refused::AppBuilds(crate::host::AppFault::Xcode),
+        "m1",
+        "plugin",
+    )
+    .unwrap();
     // `refusals` lists this Mac's record of refusing mac and ios app builds too,
     // because this Mac is always a host.
-    record_refusal(&places, Refused::Xcode, LOCAL, "plugin here").unwrap();
+    record_refusal(
+        &places,
+        Refused::AppBuilds(crate::host::AppFault::Xcode),
+        LOCAL,
+        "plugin here",
+    )
+    .unwrap();
     // A record of a host that is not recorded is not listed.
     record_refusal(&places, Refused::Jobs, "old", "gone").unwrap();
     let found = refusals(&places).unwrap();
@@ -277,9 +289,17 @@ fn refusals_keep_the_first_time_and_go_with_their_host() {
     assert_eq!(
         listed,
         vec![
-            (LOCAL, Refused::Xcode, "plugin here"),
+            (
+                LOCAL,
+                Refused::AppBuilds(crate::host::AppFault::Xcode),
+                "plugin here"
+            ),
             ("m1", Refused::Jobs, "first"),
-            ("m1", Refused::Xcode, "plugin"),
+            (
+                "m1",
+                Refused::AppBuilds(crate::host::AppFault::Xcode),
+                "plugin"
+            ),
         ]
     );
     assert!(found[0].at > 0);
@@ -287,14 +307,20 @@ fn refusals_keep_the_first_time_and_go_with_their_host() {
         refusing_builds_of(places, lane)
             .unwrap()
             .into_iter()
-            .map(|refusal| (refusal.host, refusal.refused))
+            .map(|refusal| (refusal.host, Refused::AppBuilds(refusal.fault)))
             .collect()
     };
     let mac = |places: &Places| lane(places, crate::lane::Lane::MAC);
-    record_refusal(&places, Refused::UiAutomation, "m1", "timed out").unwrap();
     record_refusal(
         &places,
-        Refused::Simulator,
+        Refused::AppBuilds(crate::host::AppFault::UiAutomation),
+        "m1",
+        "timed out",
+    )
+    .unwrap();
+    record_refusal(
+        &places,
+        Refused::AppBuilds(crate::host::AppFault::Simulator),
         "m1",
         "it has no iOS simulator runtime",
     )
@@ -302,19 +328,40 @@ fn refusals_keep_the_first_time_and_go_with_their_host() {
     assert_eq!(
         mac(&places),
         [
-            (LOCAL.to_string(), Refused::Xcode),
-            ("m1".to_string(), Refused::Xcode),
-            ("m1".to_string(), Refused::UiAutomation),
+            (
+                LOCAL.to_string(),
+                Refused::AppBuilds(crate::host::AppFault::Xcode)
+            ),
+            (
+                "m1".to_string(),
+                Refused::AppBuilds(crate::host::AppFault::Xcode)
+            ),
+            (
+                "m1".to_string(),
+                Refused::AppBuilds(crate::host::AppFault::UiAutomation)
+            ),
         ],
         "the mac lane skips Xcode and UI automation records but not job or simulator records"
     );
     assert_eq!(
         lane(&places, crate::lane::Lane::IOS),
         [
-            (LOCAL.to_string(), Refused::Xcode),
-            ("m1".to_string(), Refused::Xcode),
-            ("m1".to_string(), Refused::UiAutomation),
-            ("m1".to_string(), Refused::Simulator),
+            (
+                LOCAL.to_string(),
+                Refused::AppBuilds(crate::host::AppFault::Xcode)
+            ),
+            (
+                "m1".to_string(),
+                Refused::AppBuilds(crate::host::AppFault::Xcode)
+            ),
+            (
+                "m1".to_string(),
+                Refused::AppBuilds(crate::host::AppFault::UiAutomation)
+            ),
+            (
+                "m1".to_string(),
+                Refused::AppBuilds(crate::host::AppFault::Simulator)
+            ),
         ],
         "the ios lane builds with Xcode and uses the simulator"
     );
@@ -325,7 +372,10 @@ fn refusals_keep_the_first_time_and_go_with_their_host() {
     std::fs::write(&file, "m1 u@m1 10\n").unwrap();
     assert_eq!(
         mac(&places),
-        [(LOCAL.to_string(), Refused::Xcode)],
+        [(
+            LOCAL.to_string(),
+            Refused::AppBuilds(crate::host::AppFault::Xcode)
+        )],
         "removing m1 removed its records"
     );
 }

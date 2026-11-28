@@ -151,7 +151,7 @@ impl Backend for Ios {
         None
     }
     // The web row's reading and allowances, which hold with no platform
-    // branch, until the iOS harness lists what its shots record.
+    // branch.
     fn reading(&self) -> Reading {
         Web.reading()
     }

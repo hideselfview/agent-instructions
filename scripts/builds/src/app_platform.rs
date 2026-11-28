@@ -186,12 +186,7 @@ impl Host for Web {
 
 /// The row of <lane>'s platform.
 pub fn of(lane: Lane) -> &'static dyn Host {
-    of_platform(lane.platform())
-}
-
-/// The row of <platform>.
-pub fn of_platform(platform: Platform) -> &'static dyn Host {
-    match platform {
+    match lane.platform() {
         Platform::Mac => &Mac,
         Platform::Ios => &Ios,
         Platform::Android => &Android,

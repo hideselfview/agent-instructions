@@ -15,7 +15,7 @@
 //!
 //! A host with no iOS runtime, with more than one, or whose runtime lacks the
 //! device type cannot take the runs (`Unusable`): builds records the host
-//! (host.rs `Refused::Simulator`). `builds host setup` (`set_up`) installs
+//! (host.rs `Refused::AppBuilds(crate::host::AppFault::Simulator)`). `builds host setup` (`set_up`) installs
 //! the iOS runtime of the host's Xcode when the host lacks it, deletes every
 //! other iOS runtime and its devices, and then removes the record.
 
@@ -55,7 +55,7 @@ pub struct Runtime {
     /// `18.5`.
     pub version: String,
     pub platform: String,
-    #[serde(rename = "supportedDeviceTypes", default)]
+    #[serde(rename = "supportedDeviceTypes")]
     device_types: Vec<DeviceType>,
 }
 
@@ -404,7 +404,11 @@ pub fn set_up(
             unusable.words()
         ),
     }
-    crate::host::clear_refusal(places, crate::host::Refused::Simulator, name)?;
+    crate::host::clear_refusal(
+        places,
+        crate::host::Refused::AppBuilds(crate::host::AppFault::Simulator),
+        name,
+    )?;
     Ok(if did.is_empty() {
         format!("has one iOS simulator runtime, iOS {sdk}, the one its Xcode builds for")
     } else {

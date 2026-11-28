@@ -132,7 +132,7 @@ fn timed_out(scratch: &Scratch) -> Places {
     std::fs::write(&file, "m1 u@m1 10\n").unwrap();
     record_refusal(
         &places,
-        Refused::UiAutomation,
+        Refused::AppBuilds(crate::host::AppFault::UiAutomation),
         "m1",
         "Timed out while enabling automation mode.",
     )
@@ -185,7 +185,10 @@ fn setup_with_no_one_at_the_terminal_fails_naming_the_commands() {
     );
     assert_eq!(
         recorded(&places),
-        [("m1".to_string(), Refused::UiAutomation)]
+        [(
+            "m1".to_string(),
+            Refused::AppBuilds(crate::host::AppFault::UiAutomation)
+        )]
     );
 }
 
@@ -240,7 +243,10 @@ fn setup_fails_when_sudo_fails() {
     );
     assert_eq!(
         recorded(&places),
-        [("m1".to_string(), Refused::UiAutomation)]
+        [(
+            "m1".to_string(),
+            Refused::AppBuilds(crate::host::AppFault::UiAutomation)
+        )]
     );
 }
 
@@ -259,7 +265,7 @@ fn installed(name: &str, ui_tests: UiTestSettings) -> HostInstalled {
 fn refusal(name: &str) -> Refusal {
     Refusal {
         host: name.to_string(),
-        refused: Refused::UiAutomation,
+        refused: Refused::AppBuilds(crate::host::AppFault::UiAutomation),
         at: 1_800_000_000,
         said: "Timed out while enabling automation mode.".to_string(),
     }
@@ -296,7 +302,7 @@ fn a_host_that_lacks_a_setting_is_a_finding_that_names_the_commands() {
 #[test]
 fn a_host_whose_ui_tests_timed_out_is_one_finding_with_its_settings() {
     let other = Refusal {
-        refused: Refused::Xcode,
+        refused: Refused::AppBuilds(crate::host::AppFault::Xcode),
         ..refusal("m1")
     };
     let line = |reads: &[HostInstalled]| {

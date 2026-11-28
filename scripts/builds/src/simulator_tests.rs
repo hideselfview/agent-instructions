@@ -210,7 +210,7 @@ fn setup_installs_the_runtime_through_sudo_and_clears_the_hosts_record() {
     std::fs::create_dir_all(&places.home).unwrap();
     crate::host::record_refusal(
         &places,
-        crate::host::Refused::Simulator,
+        crate::host::Refused::AppBuilds(crate::host::AppFault::Simulator),
         crate::host::LOCAL,
         "it has no iOS simulator runtime",
     )
