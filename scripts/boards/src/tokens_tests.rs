@@ -143,7 +143,7 @@ fn a_token_with_an_ios_value_gets_ios_properties_and_a_style_an_ios_class() {
   --type-body-weight: 400;
   --type-body-line-height: 1.45;
   --type-body-ios-size: 17px;
-  --type-body-ios-weight: 600;
+  --type-body-ios-weight: 400;
   --type-body-ios-line-height: 22px;
   --type-code-size: 13px;
   --type-code-weight: 500;
@@ -158,7 +158,7 @@ fn a_token_with_an_ios_value_gets_ios_properties_and_a_style_an_ios_class() {
     assert_eq!(names, ["body", "body-ios", "code"]);
     assert_eq!(
         specimen.styles[1].css,
-        "font-family: Inter, sans-serif; font-size: 17px; font-weight: 600; line-height: 22px"
+        "font-family: Inter, sans-serif; font-size: 17px; font-weight: 400; line-height: 22px"
     );
 }
 

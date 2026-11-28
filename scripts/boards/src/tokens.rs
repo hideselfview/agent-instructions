@@ -17,9 +17,10 @@
 //!   `--type-<style>-weight` and, where the style names one,
 //!   `--type-<style>-line-height`, so that a component's CSS takes its text
 //!   metrics from a style. A style whose `ios` names one of Apple's iOS text
-//!   styles also gets `--type-<style>-ios-size`, `-ios-weight` and
-//!   `-ios-line-height`, from that iOS style's metrics at the default (Large)
-//!   Dynamic Type size (`IOS_TEXT_STYLES`);
+//!   styles also gets `--type-<style>-ios-size` and `-ios-line-height`, from
+//!   that iOS style's metrics at the default (Large) Dynamic Type size
+//!   (`IOS_TEXT_STYLES`), and `--type-<style>-ios-weight`, the style's own
+//!   weight, since the apps draw iOS text at the style's weight;
 //! - one class per text style, in the font family its group names unless the
 //!   style names its own, which sets the style's metrics from those
 //!   properties, and for a style with iOS metrics a class `.<style>-ios`
@@ -166,35 +167,33 @@ struct Style {
 }
 
 /// One of Apple's iOS text styles at the default (Large) Dynamic Type size:
-/// its name as UIKit and SwiftUI give it, and its size, weight and line
-/// height in points.
+/// its name as UIKit and SwiftUI give it, and its size and line height in
+/// points.
 pub struct IosTextStyle {
     pub name: &'static str,
     pub size: u32,
-    pub weight: u32,
     pub line_height: u32,
 }
 
 /// Apple's iOS text styles at the default (Large) Dynamic Type size.
 pub const IOS_TEXT_STYLES: [IosTextStyle; 11] = [
-    ios_style("largeTitle", 34, 400, 41),
-    ios_style("title", 28, 400, 34),
-    ios_style("title2", 22, 400, 28),
-    ios_style("title3", 20, 400, 25),
-    ios_style("headline", 17, 600, 22),
-    ios_style("body", 17, 400, 22),
-    ios_style("callout", 16, 400, 21),
-    ios_style("subheadline", 15, 400, 20),
-    ios_style("footnote", 13, 400, 18),
-    ios_style("caption", 12, 400, 16),
-    ios_style("caption2", 11, 400, 13),
+    ios_style("largeTitle", 34, 41),
+    ios_style("title", 28, 34),
+    ios_style("title2", 22, 28),
+    ios_style("title3", 20, 25),
+    ios_style("headline", 17, 22),
+    ios_style("body", 17, 22),
+    ios_style("callout", 16, 21),
+    ios_style("subheadline", 15, 20),
+    ios_style("footnote", 13, 18),
+    ios_style("caption", 12, 16),
+    ios_style("caption2", 11, 13),
 ];
 
-const fn ios_style(name: &'static str, size: u32, weight: u32, line_height: u32) -> IosTextStyle {
+const fn ios_style(name: &'static str, size: u32, line_height: u32) -> IosTextStyle {
     IosTextStyle {
         name,
         size,
-        weight,
         line_height,
     }
 }
@@ -217,8 +216,8 @@ impl Face {
 
 impl Style {
     /// The style's sets of metrics: the Mac's, then, when the style names
-    /// an iOS text style, that style's. Fails when `ios` names no iOS text
-    /// style.
+    /// an iOS text style, that style's size and line height at the style's
+    /// own weight. Fails when `ios` names no iOS text style.
     fn faces(&self) -> Result<Vec<Face>> {
         let mut metrics = vec![
             ("font-size", "size", self.font_size.to_string()),
@@ -244,7 +243,7 @@ impl Style {
                 name: format!("{}-ios", self.name),
                 metrics: vec![
                     ("font-size", "size", format!("{}px", found.size)),
-                    ("font-weight", "weight", found.weight.to_string()),
+                    ("font-weight", "weight", self.font_weight.to_string()),
                     (
                         "line-height",
                         "line-height",

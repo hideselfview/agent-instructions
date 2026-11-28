@@ -891,10 +891,11 @@ session that recorded the change has ended. builds sends no second message.
       sets the style's metrics from those properties. A text style whose `ios`
       names one of Apple's iOS text styles (largeTitle, title, title2, title3,
       headline, body, callout, subheadline, footnote, caption, caption2) also
-      gets --type-<style>-ios-size, -ios-weight and -ios-line-height, that iOS
-      style's metrics at the default (Large) Dynamic Type size, and a class
-      .<style>-ios that sets them in the style's font family and letter
-      spacing. A name that is none of Apple's fails the command.
+      gets --type-<style>-ios-size and -ios-line-height, that iOS style's
+      metrics at the default (Large) Dynamic Type size, and
+      --type-<style>-ios-weight, the style's own weight, as the apps draw
+      it; and a class .<style>-ios that sets them in the style's font family
+      and letter spacing. A name that is none of Apple's fails the command.
       builds draws boards with the same stylesheet; this command writes it
       for other tools that load it, such as a repo's screenshot checks.
       Reads no store.
