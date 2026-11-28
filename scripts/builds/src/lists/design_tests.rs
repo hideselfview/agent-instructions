@@ -462,13 +462,16 @@ fn record_and_amend_refuse_a_change_that_adds_a_component_state_no_preview_row_s
 fn record_and_amend_skip_the_states_check_for_a_range_that_changes_no_drawing() {
     let mut w = world("design-record-states-readme");
     let component = "design/system/components/MacHairline/";
+    w.commit(&["design/system/components/MacHairline/preview.html"]);
     w.commit(&["design/system/components/MacHairline/README.md"]);
     w.tool.program = w.scratch.script("states-asked", "echo asked >&2; exit 1");
-    let request = base_request(&w, json!({ component: null }));
+    let mut request = base_request(&w, json!({ component: null }));
+    request["range"] = json!("HEAD~1..HEAD");
     w.request(request.clone()).unwrap();
     w.amend(1, request.clone()).unwrap();
 
     w.commit(&["design/system/components/MacHairline/preview.html"]);
+    request["range"] = json!("HEAD~2..HEAD");
     let refused = message(w.amend(1, request));
     assert!(refused.contains("asked"), "{refused}");
 }
@@ -2232,6 +2235,25 @@ fn a_component_the_range_does_not_change_is_listed_only_when_it_changes_a_shared
     let refused = message(w.request(request));
     assert!(
         refused.contains("only when it changes shared design-system sources"),
+        "{refused}"
+    );
+    assert_eq!(w.bytes(), before);
+}
+
+#[test]
+fn a_folder_of_sources_is_no_component_whose_drawing_a_source_changes() {
+    let w = world("design-affected-sources-folder");
+    w.commit(&["design/system/components/MacRow/preview.html"]);
+    w.commit(&["design/system/components/src/10-mac.js"]);
+    let mut request = base_request(
+        &w,
+        json!({ "design/system/components/src/": { "matches": "x" } }),
+    );
+    request["range"] = json!("HEAD~1..HEAD");
+    let before = w.bytes();
+    let refused = message(w.request(request));
+    assert!(
+        refused.contains("design/system/components/src/"),
         "{refused}"
     );
     assert_eq!(w.bytes(), before);

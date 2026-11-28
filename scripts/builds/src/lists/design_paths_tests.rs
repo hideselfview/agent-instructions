@@ -253,8 +253,7 @@ fn a_component_the_commits_delete_is_listed_as_deleted_and_is_no_place() {
     assert!(changes.deleted.is_empty() && changes.places.is_empty());
 }
 
-/// Globs that take every folder of the components' folder as a place, as
-/// bae's did before its sources had a glob of their own.
+/// The globs take every folder of the components' folder as a place.
 #[test]
 fn a_component_folder_that_holds_no_preview_is_no_place_and_its_files_are_sources() {
     let scratch = Scratch::new("design-paths-no-preview");

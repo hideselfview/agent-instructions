@@ -24,7 +24,7 @@ use std::process::Command;
 
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::lists::design_paths::{Drawing, PlaceKind, holds_component};
+use crate::lists::design_paths::{Drawing, PlaceKind};
 
 /// Draws boards and component previews at two commits.
 pub trait Renders: Send + Sync {
@@ -293,11 +293,6 @@ pub struct Sameness {
     /// Each board or component place the change holds, and whether it draws
     /// alike; empty when every file was identical, so nothing was drawn.
     drawn: BTreeMap<String, bool>,
-    /// The component folder places the change holds that hold a preview at
-    /// neither commit, such as a folder of sources: each draws nothing at
-    /// both, so it draws the same, and it shows no drawing that a shared
-    /// file could change.
-    empty: BTreeSet<String>,
     /// The design-system sources among the paths compared: shared files that
     /// are judged by every place of the change.
     sources: BTreeSet<String>,
@@ -329,31 +324,20 @@ impl Sameness {
             .map(|path| path.to_string())
             .collect();
         let mut drawn = BTreeMap::new();
-        let mut empty = BTreeSet::new();
         if identical.len() < paths.len()
             && names_design_system(top, before.0)?
             && after.names_design_system(top)?
         {
-            let mut places = BTreeSet::new();
-            for place in held {
-                match PlaceKind::of(place) {
-                    PlaceKind::Board => {
-                        places.insert(place.clone());
-                    }
-                    // A folder that holds a preview at neither commit, such
-                    // as one of sources, draws nothing at both.
-                    PlaceKind::Component => {
-                        if holds_component(top, before.0, place)?
-                            || holds_component(top, after.rev, place)?
-                        {
-                            places.insert(place.clone());
-                        } else {
-                            empty.insert(place.clone());
-                        }
-                    }
-                    PlaceKind::CanvasIndex | PlaceKind::Spec => {}
-                }
-            }
+            let places: BTreeSet<String> = held
+                .iter()
+                .filter(|place| {
+                    matches!(
+                        PlaceKind::of(place),
+                        PlaceKind::Board | PlaceKind::Component
+                    )
+                })
+                .cloned()
+                .collect();
             if !places.is_empty() {
                 let alike = renders.alike(top, before.0, after.rev, &places)?;
                 for place in places {
@@ -365,17 +349,13 @@ impl Sameness {
         Ok(Sameness {
             identical,
             drawn,
-            empty,
             sources: sources.clone(),
         })
     }
 
     /// Does <path> draw the same at both commits?
     pub fn path(&self, path: &str) -> bool {
-        if self.identical.contains(path)
-            || self.drawn.get(path) == Some(&true)
-            || self.empty.contains(path)
-        {
+        if self.identical.contains(path) || self.drawn.get(path) == Some(&true) {
             return true;
         }
         let shared = PlaceKind::of(path) == PlaceKind::CanvasIndex || self.sources.contains(path);

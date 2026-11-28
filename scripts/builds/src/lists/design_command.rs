@@ -305,16 +305,17 @@ fn request_scope(tool: &Tool, args: &Args, request: &DesignRequest) -> Result<Sc
 }
 
 /// The request's places that are no place the range changes but name a
-/// component folder that exists at the range's tip: the components a changed
-/// shared source changes the drawing of. A name that is neither is left for
-/// the record to refuse as stray.
+/// component folder that holds a component at the range's tip
+/// (`holds_component`): the components a changed shared source changes the
+/// drawing of. A name that is neither, such as a folder of sources, is left
+/// for the record to refuse as stray.
 fn affected_components(scope: &Scope, request: &DesignRequest) -> Result<BTreeSet<String>> {
     let changed = scope.changes.resolvable();
     let mut affected = BTreeSet::new();
     for path in request.places.keys().filter(|p| !changed.contains(*p)) {
         if PlaceKind::of(path) == PlaceKind::Component
             && scope.globs.names_place(path)
-            && boards::exists_in(&scope.checkout.top, &scope.tip, path.trim_end_matches('/'))?
+            && design_paths::holds_component(&scope.checkout.top, &scope.tip, path)?
         {
             affected.insert(path.clone());
         }
