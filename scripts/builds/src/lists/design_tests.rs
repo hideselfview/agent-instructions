@@ -742,6 +742,64 @@ fn amend_holds_a_change_to_what_its_new_range_changes_so_a_board_renamed_before_
     );
 }
 
+/// A change stores the component place Pad/, and then the globs make Pad's
+/// folder a shared source, so Pad/ is no place. The shots checker fails when
+/// asked to draw Pad, as it does for a name no commit draws.
+#[test]
+fn amend_drops_a_stored_place_the_globs_no_longer_name_and_draws_none_of_it() {
+    let mut w = world("design-amend-stale-place");
+    let (board, pad) = ("design/mocks/A.dc.html", "design/system/components/Pad/");
+    w.commit(&[board, "design/system/components/Pad/preview.html"]);
+    w.draws("alike");
+    w.request(base_request(
+        &w,
+        json!({ board: { "matches": "x" }, pad: { "matches": "y" } }),
+    ))
+    .unwrap();
+    w.approve(1);
+    w.store
+        .write(&stamp(NOON), "lists design-globs demo", |db| {
+            crate::lists::project::set_design_globs(
+                db,
+                crate::lists::project::GlobKind::Source,
+                &std::collections::BTreeMap::from([(
+                    "bae".to_string(),
+                    vec![
+                        "design/system/components/src/".to_string(),
+                        "design/system/components/Pad/".to_string(),
+                        "design/system/tokens.json".to_string(),
+                    ],
+                )]),
+            )
+        })
+        .unwrap();
+    w.commit(&[board]);
+    w.tool.program = w.scratch.script(
+        "draws-no-pad",
+        r#"if [ "$2" = draws ]; then
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --board) echo "alike board $2"; shift;;
+      --component) echo "component $2 exists at neither commit" >&2; exit 1;;
+    esac
+    shift
+  done
+fi
+exit 0"#,
+    );
+    let request = json!({ "worktree": w.worktree(), "range": "base..HEAD",
+                          "places": { board: { "matches": "x" } },
+                          "no_app_place": "Pad's folder is a source now",
+                          "review": review_of(&[board]) });
+    let out = w.amend(1, request).unwrap();
+    let design = &w.state().designs[0];
+    assert!(!design.places.contains_key(pad), "{:?}", design.places);
+    assert!(design.places.contains_key(board));
+    // The change no longer holds what the person approved.
+    assert!(out.contains("approval is cleared"), "{out}");
+    assert!(design.approved.is_none());
+}
+
 #[test]
 fn amend_answers_the_places_of_a_new_range_and_drops_those_it_no_longer_changes() {
     let w = world("design-amend");
