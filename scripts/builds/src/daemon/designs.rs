@@ -438,7 +438,7 @@ fn group_of(group: Group) -> ComponentsGroup {
 fn cards_of(cards: Vec<Card>) -> Vec<ComponentCard> {
     cards
         .into_iter()
-        .map(|card| match card.height {
+        .map(|card| match card.height() {
             Ok(height) => ComponentCard::Drawn {
                 name: card.name,
                 height,

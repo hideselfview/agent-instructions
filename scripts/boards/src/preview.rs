@@ -108,14 +108,31 @@ pub struct GroupName {
     pub group: String,
 }
 
-/// A component's card: its folder's name, the card's height or why the
-/// card has none, and the group that its preview's first line names; None
-/// when the line names no section and group.
+/// A component's card: its folder's name, and its preview's first line as
+/// the card reads it, or why the card can't read it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Card {
     pub name: String,
+    pub line: std::result::Result<CardLine, String>,
+}
+
+/// What a preview's first line gives its card: the card's height or why it
+/// gives none, and the group the line names; None when it names no section
+/// and no group.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CardLine {
     pub height: std::result::Result<u64, String>,
     pub group: Option<GroupName>,
+}
+
+impl Card {
+    /// The card's height, or why it has none.
+    pub fn height(&self) -> std::result::Result<u64, String> {
+        match &self.line {
+            Ok(line) => line.height.clone(),
+            Err(why) => Err(why.clone()),
+        }
+    }
 }
 
 /// The path in the repo of component <name>'s preview page.
@@ -196,8 +213,11 @@ fn place(listed: Vec<ListedSection>, cards: Vec<Card>) -> Contents {
                     "{GROUPS} lists {name} in {first} and again in {place}."
                 ));
             } else if let Some(card) = left.remove(&name) {
-                if card.group.as_ref() != Some(owner) {
-                    let given = match &card.group {
+                // A card whose line can't be read shows why on its own.
+                if let Ok(line) = &card.line
+                    && line.group.as_ref() != Some(owner)
+                {
+                    let given = match &line.group {
                         Some(named) => format!(
                             "gives section=\"{}\" group=\"{}\"",
                             named.section, named.group
@@ -334,66 +354,90 @@ fn cards_in(top: &Path) -> Result<Vec<Card>> {
     let mut cards = Vec::new();
     for name in preview_folders(top)? {
         let preview = top.join(preview_path(&name));
-        let card = if is_component_name(&name) {
+        let line = if is_component_name(&name) {
             let text = std::fs::read_to_string(&preview)
                 .context(|| format!("reading {}", preview_path(&name)))?;
-            let attributes = card_attributes(text.lines().next().unwrap_or("")).unwrap_or_default();
-            let named = |key: &str| {
-                attributes
-                    .iter()
-                    .find(|(name, _)| *name == key)
-                    .map(|(_, value)| value.to_string())
-            };
-            let height = named("height")
-                .and_then(|value| value.parse().ok())
-                .ok_or_else(|| {
-                    format!(
-                        "The first line of {} gives its card no height, as <!-- @dsCard height=N --> does.",
-                        preview_path(&name)
-                    )
-                });
-            let group = match (named("section"), named("group")) {
-                (Some(section), Some(group)) => Some(GroupName { section, group }),
-                _ => None,
-            };
-            Card {
-                name,
-                height,
-                group,
-            }
+            card_line(text.lines().next().unwrap_or(""))
+                .map_err(|why| format!("The first line of {} {why}.", preview_path(&name)))
         } else {
-            Card {
-                height: Err(format!(
-                    "{COMPONENTS}/{name} holds a preview.html, and its folder's name is no component name: a component's name is letters and digits."
-                )),
-                name,
-                group: None,
-            }
+            Err(format!(
+                "{COMPONENTS}/{name} holds a preview.html, and its folder's name is no component name: a component's name is letters and digits."
+            ))
         };
-        cards.push(card);
+        cards.push(Card { name, line });
     }
     Ok(cards)
 }
 
+/// What <line>, a preview's first line, gives its card, or, when it is no
+/// `@dsCard` comment or names a section with no group or a group with no
+/// section, why, as the end of a sentence about the line.
+fn card_line(line: &str) -> std::result::Result<CardLine, String> {
+    let attributes = card_attributes(line)?;
+    let named = |key: &str| {
+        attributes
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value.to_string())
+    };
+    let height = match named("height") {
+        None => Err("gives its card no height, as <!-- @dsCard height=N --> does".to_string()),
+        Some(value) => value
+            .parse()
+            .map_err(|_| format!("gives its card the height {value}, which is no whole number")),
+    };
+    let group = match (named("section"), named("group")) {
+        (Some(section), Some(group)) => Some(GroupName { section, group }),
+        (None, None) => None,
+        (Some(section), None) => {
+            return Err(format!(
+                "gives section=\"{section}\" and no group, as <!-- @dsCard section=\"S\" group=\"G\" height=N --> does"
+            ));
+        }
+        (None, Some(group)) => {
+            return Err(format!(
+                "gives group=\"{group}\" and no section, as <!-- @dsCard section=\"S\" group=\"G\" height=N --> does"
+            ));
+        }
+    };
+    Ok(CardLine { height, group })
+}
+
 /// The attributes of <line>, a preview's first line, when it is an
 /// `@dsCard` comment: each `name=value` or `name="value"` in order, a quoted
-/// value without its quotes. None when the line is no such comment or an
-/// attribute has no value.
-fn card_attributes(line: &str) -> Option<Vec<(&str, &str)>> {
-    let marker = line.trim().strip_prefix("<!--")?.strip_suffix("-->")?;
-    let mut rest = marker.trim().strip_prefix("@dsCard")?;
+/// value without its quotes. When it is no such comment, why, as the end of
+/// a sentence about the line.
+fn card_attributes(line: &str) -> std::result::Result<Vec<(&str, &str)>, String> {
+    const FORM: &str = "<!-- @dsCard section=\"S\" group=\"G\" height=N -->";
+    let rest = line
+        .trim()
+        .strip_prefix("<!--")
+        .map(str::trim_start)
+        .and_then(|marker| marker.strip_prefix("@dsCard"))
+        .ok_or_else(|| format!("is no @dsCard comment, as {FORM} is"))?;
+    let mut rest = rest
+        .strip_suffix("-->")
+        .ok_or_else(|| "opens an @dsCard comment and does not close it with -->".to_string())?;
     let mut attributes = Vec::new();
     loop {
         rest = rest.trim_start();
         if rest.is_empty() {
-            return Some(attributes);
+            return Ok(attributes);
         }
-        let (name, after) = rest.split_once('=')?;
-        if name.is_empty() || name.contains(char::is_whitespace) {
-            return None;
-        }
+        let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let Some((name, after)) = rest
+            .split_once('=')
+            .filter(|(name, _)| !name.is_empty() && name.len() < word_end)
+        else {
+            return Err(format!(
+                "gives {} with no value, as {FORM} gives each",
+                &rest[..word_end]
+            ));
+        };
         let (value, next) = match after.strip_prefix('"') {
-            Some(quoted) => quoted.split_once('"')?,
+            Some(quoted) => quoted
+                .split_once('"')
+                .ok_or_else(|| format!("opens the quoted value of {name} and does not close it"))?,
             None => after.split_at(after.find(char::is_whitespace).unwrap_or(after.len())),
         };
         attributes.push((name, value));

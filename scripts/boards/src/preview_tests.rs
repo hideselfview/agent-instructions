@@ -3,8 +3,8 @@ use crate::testing::{Scratch, commit, git, repo};
 
 /// A repo with components `Row` (a card 120 high in the group "Lists and
 /// rows" of the section macOS), `Tall` (a card 300 high whose first line
-/// names a section and no group), `Bare` (a preview whose first line gives
-/// no height), `Mac-Row` (a preview in a folder whose name is no component
+/// names no section and no group), `Bare` (a preview whose first line is no
+/// `@dsCard` comment), `Mac-Row` (a preview in a folder whose name is no component
 /// name) and `notes` (a folder with no preview).
 fn components(scratch: &Scratch) -> std::path::PathBuf {
     let dir = scratch.dir.join("repo");
@@ -15,10 +15,7 @@ fn components(scratch: &Scratch) -> std::path::PathBuf {
             "Row",
             "<!-- @dsCard section=\"macOS\" group=\"Lists and rows\" height=120 -->\n<!doctype html>",
         ),
-        (
-            "Tall",
-            "<!-- @dsCard height=300 section=\"macOS\" -->\n<!doctype html>",
-        ),
+        ("Tall", "<!-- @dsCard height=300 -->\n<!doctype html>"),
         ("Bare", "<!doctype html>"),
         ("Mac-Row", "<!-- @dsCard height=90 -->\n<!doctype html>"),
     ] {
@@ -49,26 +46,28 @@ fn each_component_with_a_preview_has_a_card_of_its_height_at_a_folder_and_a_comm
             [
                 Card {
                     name: "Bare".into(),
-                    height: Err("The first line of design/system/components/Bare/preview.html gives its card no height, as <!-- @dsCard height=N --> does.".into()),
-                    group: None,
+                    line: Err("The first line of design/system/components/Bare/preview.html is no @dsCard comment, as <!-- @dsCard section=\"S\" group=\"G\" height=N --> is.".into()),
                 },
                 Card {
                     name: "Mac-Row".into(),
-                    height: Err("design/system/components/Mac-Row holds a preview.html, and its folder's name is no component name: a component's name is letters and digits.".into()),
-                    group: None,
+                    line: Err("design/system/components/Mac-Row holds a preview.html, and its folder's name is no component name: a component's name is letters and digits.".into()),
                 },
                 Card {
                     name: "Row".into(),
-                    height: Ok(120),
-                    group: Some(GroupName {
-                        section: "macOS".into(),
-                        group: "Lists and rows".into(),
+                    line: Ok(CardLine {
+                        height: Ok(120),
+                        group: Some(GroupName {
+                            section: "macOS".into(),
+                            group: "Lists and rows".into(),
+                        }),
                     }),
                 },
                 Card {
                     name: "Tall".into(),
-                    height: Ok(300),
-                    group: None,
+                    line: Ok(CardLine {
+                        height: Ok(300),
+                        group: None,
+                    }),
                 },
             ]
         );
@@ -99,22 +98,64 @@ fn the_loads_go_right_after_the_head_tag_and_a_page_with_no_head_has_none() {
 }
 
 #[test]
-fn a_card_reads_each_attribute_of_the_dscard_comment_and_no_other_line() {
+fn a_card_reads_each_attribute_of_the_dscard_comment_and_says_why_another_line_is_none() {
+    let form = r#"<!-- @dsCard section="S" group="G" height=N -->"#;
     assert_eq!(
-        card_attributes(
-            r#"<!-- @dsCard section="Shared" group="Buttons and choices" height=40 -->"#
-        ),
-        Some(vec![
-            ("section", "Shared"),
-            ("group", "Buttons and choices"),
-            ("height", "40"),
-        ])
+        card_line(r#"<!-- @dsCard section="Shared" group="Buttons and choices" height=40 -->"#),
+        Ok(CardLine {
+            height: Ok(40),
+            group: Some(GroupName {
+                section: "Shared".into(),
+                group: "Buttons and choices".into(),
+            }),
+        })
     );
-    assert_eq!(card_attributes("<!-- @dsCard -->"), Some(vec![]));
-    assert_eq!(card_attributes("<!-- @dsCard height=40"), None);
-    assert_eq!(card_attributes(r#"<!-- @dsCard group="Open -->"#), None);
-    assert_eq!(card_attributes("<!-- @dsCard height -->"), None);
-    assert_eq!(card_attributes("<!-- card height=40 -->"), None);
+    assert_eq!(
+        card_line("<!-- @dsCard -->"),
+        Ok(CardLine {
+            height: Err("gives its card no height, as <!-- @dsCard height=N --> does".into()),
+            group: None,
+        })
+    );
+    assert_eq!(
+        card_line("<!-- @dsCard height=tall -->"),
+        Ok(CardLine {
+            height: Err("gives its card the height tall, which is no whole number".into()),
+            group: None,
+        })
+    );
+    for (line, why) in [
+        (
+            "<!-- card height=40 -->".to_string(),
+            format!("is no @dsCard comment, as {form} is"),
+        ),
+        (
+            r#"<!-- @dsCard group="G" height=40"#.to_string(),
+            "opens an @dsCard comment and does not close it with -->".to_string(),
+        ),
+        (
+            r#"<!-- @dsCard group="Open height=40 -->"#.to_string(),
+            "opens the quoted value of group and does not close it".to_string(),
+        ),
+        (
+            "<!-- @dsCard tall height=40 -->".to_string(),
+            format!("gives tall with no value, as {form} gives each"),
+        ),
+        (
+            "<!-- @dsCard =40 -->".to_string(),
+            format!("gives =40 with no value, as {form} gives each"),
+        ),
+        (
+            r#"<!-- @dsCard section="macOS" height=40 -->"#.to_string(),
+            format!("gives section=\"macOS\" and no group, as {form} does"),
+        ),
+        (
+            r#"<!-- @dsCard group="Rows" height=40 -->"#.to_string(),
+            format!("gives group=\"Rows\" and no section, as {form} does"),
+        ),
+    ] {
+        assert_eq!(card_line(&line), Err(why), "{line}");
+    }
 }
 
 /// A repo whose components `Row`, `Box`, `Tip`, `Key`, `Pad`, `Odd` and
@@ -123,8 +164,10 @@ fn a_card_reads_each_attribute_of_the_dscard_comment_and_no_other_line() {
 /// and `Row` and `Tip` in subgroups of its Rows, `Row` twice, a `Gone` that
 /// has no preview, an empty subgroup and Rows twice. macOS lists `Key` and
 /// `Odd` in its Buttons and `Pad` in a group Pads. `Odd`'s first line names
-/// Shared's Buttons and `Pad`'s names no group. groups.json lists macOS a
-/// second time with no groups, and leaves out `Stray`.
+/// Shared's Buttons and `Pad`'s names no group. Pads also lists `Mac-Pad`,
+/// whose folder's name is no component name, so the reader reads no line
+/// of it. groups.json lists macOS a second time with no groups, and leaves
+/// out `Stray`.
 #[test]
 fn contents_puts_each_card_in_its_listed_section_and_group_and_names_each_disagreement() {
     let scratch = Scratch::new("preview-contents");
@@ -146,12 +189,14 @@ fn contents_puts_each_card_in_its_listed_section_and_group_and_names_each_disagr
         )
         .unwrap();
     }
-    std::fs::create_dir_all(dir.join(COMPONENTS).join("Pad")).unwrap();
-    std::fs::write(
-        dir.join(preview_path("Pad")),
-        "<!-- @dsCard height=50 -->\n<!doctype html>",
-    )
-    .unwrap();
+    for name in ["Pad", "Mac-Pad"] {
+        std::fs::create_dir_all(dir.join(COMPONENTS).join(name)).unwrap();
+        std::fs::write(
+            dir.join(preview_path(name)),
+            "<!-- @dsCard height=50 -->\n<!doctype html>",
+        )
+        .unwrap();
+    }
     let cache = scratch.dir.join("cache");
     let error = contents(&Source::Dir(&dir), &cache).unwrap_err().text();
     assert!(
@@ -172,7 +217,7 @@ fn contents_puts_each_card_in_its_listed_section_and_group_and_names_each_disagr
             ] },
             { "name": "macOS", "about": "The Mac's own.", "groups": [
                 { "name": "Buttons", "about": "The Mac's buttons.", "components": ["Key", "Odd"] },
-                { "name": "Pads", "about": "The Mac's pads.", "components": ["Pad"] },
+                { "name": "Pads", "about": "The Mac's pads.", "components": ["Pad", "Mac-Pad"] },
             ] },
             { "name": "macOS", "about": "The Mac again.", "groups": [] },
         ])
@@ -181,10 +226,12 @@ fn contents_puts_each_card_in_its_listed_section_and_group_and_names_each_disagr
     .unwrap();
     let card = |name: &str, section: &str, group: &str| Card {
         name: name.into(),
-        height: Ok(50),
-        group: Some(GroupName {
-            section: section.into(),
-            group: group.into(),
+        line: Ok(CardLine {
+            height: Ok(50),
+            group: Some(GroupName {
+                section: section.into(),
+                group: group.into(),
+            }),
         }),
     };
     let found = contents(&Source::Dir(&dir), &cache).unwrap();
@@ -248,11 +295,19 @@ fn contents_puts_each_card_in_its_listed_section_and_group_and_names_each_disagr
                         Group {
                             name: "Pads".into(),
                             about: "The Mac's pads.".into(),
-                            cards: vec![Card {
-                                name: "Pad".into(),
-                                height: Ok(50),
-                                group: None,
-                            }],
+                            cards: vec![
+                                Card {
+                                    name: "Pad".into(),
+                                    line: Ok(CardLine {
+                                        height: Ok(50),
+                                        group: None,
+                                    }),
+                                },
+                                Card {
+                                    name: "Mac-Pad".into(),
+                                    line: Err("design/system/components/Mac-Pad holds a preview.html, and its folder's name is no component name: a component's name is letters and digits.".into()),
+                                },
+                            ],
                             subgroups: vec![],
                         },
                     ],
