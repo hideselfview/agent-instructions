@@ -680,6 +680,9 @@ pub struct LaneJson {
     pub added_by_builds: Vec<LaneChange>,
     /// The checkouts builds removed from the lane lately, oldest first.
     pub removed_by_builds: Vec<LaneChange>,
+    /// Whether the lane's platform has a build-app (app_platform.rs
+    /// `Install`), the person's own build of the lane's app.
+    pub build_app: bool,
 }
 
 /// A checkout builds added to a lane or removed from it, when (seconds since
@@ -882,6 +885,8 @@ pub fn lanes_of(places: &Places, repo: &str) -> Result<Vec<LaneJson>> {
                 app_locks,
                 added_by_builds,
                 removed_by_builds,
+                build_app: crate::app_platform::of(lane).install()
+                    != crate::app_platform::Install::None,
             });
         }
     }

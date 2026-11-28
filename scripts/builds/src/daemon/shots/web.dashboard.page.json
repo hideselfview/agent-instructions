@@ -1312,6 +1312,7 @@
      "app_builds": [
       {
        "lane": "mac",
+       "build_app": true,
        "checkouts": [
         {
          "checkout": "side-1",
@@ -1418,6 +1419,7 @@
       },
       {
        "lane": "android",
+       "build_app": true,
        "checkouts": [
         {
          "checkout": "side-31",

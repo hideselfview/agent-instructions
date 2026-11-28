@@ -829,7 +829,7 @@ function laneTop(repo, al) {
     h("span", {class: "lane-menu"}, more,
       menuOpen ? h("div", {class: "lane-menu-pop", role: "menu"},
         item("Stats…", "stats", true, "The lane's wait times"),
-        item("Build…", "build", here, here ? "builds build-app " + repo.name + " " + al.lane + " [ref]: build a ref here, default origin/main" : "Build: " + ONLY_HERE.toLowerCase()),
+        al.build_app ? item("Build…", "build", here, here ? "builds build-app " + repo.name + " " + al.lane + " [ref]: build a ref here, default origin/main" : "Build: " + ONLY_HERE.toLowerCase()) : null,
         item("Scale logs…", "logs", true, "When and why builds added or removed a checkout")) : null));
 }
 // When and why builds added or removed a checkout of a lane, as a sentence:

@@ -82,6 +82,9 @@ pub struct AppLane {
     pub waiting: Vec<Waiting>,
     /// The checkouts builds removed from the lane lately, oldest first.
     pub removed_by_builds: Vec<LaneChange>,
+    /// Whether the lane's platform has a build-app, which the lane's menu
+    /// offers as Build….
+    pub build_app: bool,
 }
 
 /// What an `app-build` or `build-app` command line asks for.
@@ -467,6 +470,7 @@ pub fn build(repo: &RepoPage) -> Result<Vec<AppLane>> {
             checkouts,
             waiting: waiting_in(repo, word),
             removed_by_builds: recorded.removed_by_builds.clone(),
+            build_app: recorded.build_app,
         });
     }
     Ok(found)

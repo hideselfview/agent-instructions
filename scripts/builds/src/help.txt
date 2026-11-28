@@ -2613,8 +2613,9 @@ built again.
                               nothing. An app on the ios or web platform has
                               no build-app, and the command refuses its lane.
                               This is the person's own build; the dashboard
-                              runs it from the Build… item in each lane's
-                              menu, one run per lane at a time
+                              runs it from the Build… item in the menu of
+                              each lane whose platform has a build-app (mac
+                              and android), one run per lane at a time
   {lock}
                               wait for one of the app's locks, then run the
                               command holding it,

@@ -115,6 +115,7 @@ fn repo(checkouts: Vec<CheckoutPage>, locks: Vec<LockHealth>, queue: Vec<Queued>
             app_locks: Vec::new(),
             added_by_builds: Vec::new(),
             removed_by_builds: Vec::new(),
+            build_app: true,
         })
         .filter(|recorded| !recorded.app_checkouts.is_empty())
         .collect();
@@ -600,6 +601,7 @@ fn a_checkout_builds_added_says_why_and_the_lane_lists_what_builds_removed() {
         app_locks: Vec::new(),
         added_by_builds: vec![change("m1:builds-mac-1", "2 builds waited")],
         removed_by_builds: vec![change("m1:builds-mac-2", "no build used it for 61 minutes")],
+        build_app: true,
     }];
     let lanes = build(&page).unwrap();
     let added: Vec<Option<&str>> = lanes[0]

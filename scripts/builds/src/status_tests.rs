@@ -63,3 +63,30 @@ fn a_capped_store_shows_its_size_against_its_cap_and_says_when_it_is_over() {
     let line = capped_line(&tool, &dir, "demo (a store)", 100).unwrap();
     assert!(line.contains("OVER CAP"), "{line}");
 }
+
+#[test]
+fn a_lane_says_whether_its_platform_has_a_build_app() {
+    let scratch = crate::testing::Scratch::new("status-lane-build-app");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.root.join("demo")).unwrap();
+    for lane in [
+        crate::lane::Lane::MAC,
+        crate::lane::Lane::IOS,
+        crate::lane::Lane::WEB,
+    ] {
+        std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
+    }
+    let lanes: Vec<(String, bool)> = lanes_of(&places, "demo")
+        .unwrap()
+        .into_iter()
+        .map(|lane| (lane.lane, lane.build_app))
+        .collect();
+    assert_eq!(
+        lanes,
+        [
+            ("mac".to_string(), true),
+            ("ios".to_string(), false),
+            ("web".to_string(), false)
+        ]
+    );
+}
