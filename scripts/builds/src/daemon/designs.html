@@ -72,10 +72,14 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var
 .dz-filter:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ds-groups { display: flex; flex-direction: column; gap: 32px; }
 .ds-group { display: flex; flex-direction: column; gap: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-.ds-group > h3, .ds-sub > h4 { position: sticky; z-index: 2; margin: 0; background: var(--bg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ds-group > h3 { top: var(--bar, 0px); height: var(--h3, 32px); font: 600 18px/var(--h3, 32px) var(--sans); }
+.ds-parts { display: flex; flex-direction: column; gap: 48px; }
+.ds-part { display: flex; flex-direction: column; gap: 14px; padding-top: 12px; border-top: 2px solid var(--line); }
+.ds-group > h3, .ds-part > h3, .ds-group > h4, .ds-sub > h5 { position: sticky; z-index: 2; margin: 0; background: var(--bg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-group > h3, .ds-part > h3 { top: var(--bar, 0px); height: var(--h3, 32px); font: 600 18px/var(--h3, 32px) var(--sans); }
+.ds-part > h3 { font-size: 20px; }
+.ds-group > h4 { top: calc(var(--bar, 0px) + var(--h3, 32px)); height: var(--h4, 30px); font: 600 16px/var(--h4, 30px) var(--sans); }
 .ds-sub { display: flex; flex-direction: column; gap: 10px; }
-.ds-sub > h4 { top: calc(var(--bar, 0px) + var(--h3, 32px)); height: 28px; font: 600 14px/28px var(--sans); }
+.ds-sub > h5 { top: calc(var(--bar, 0px) + var(--h3, 32px) + var(--h4, 30px)); height: 28px; font: 600 14px/28px var(--sans); }
 .ds-about { margin: -6px 0 0; color: var(--muted); max-width: 760px; }
 .ds-cards { display: flex; flex-wrap: wrap; gap: 20px 24px; align-items: flex-start; }
 .ds-comp { flex: none; display: flex; flex-direction: column; gap: 6px; max-width: 100%; color: inherit; text-decoration: none; }
@@ -285,8 +289,8 @@ function pageView(page) {
 }
 
 // The design system: its colors in the groups its colors.json lists, its
-// text styles, and its components in the groups and subgroups its
-// groups.json lists, each group under the line that introduces it. Each
+// text styles, and its components in the sections, groups and subgroups its
+// groups.json lists, each under the line that introduces it. Each
 // group of colors is a frame that draws its swatches and its scene
 // (color_group.rs), as wide as the tab, and tells the page its height. The
 // colors' comparison, above the groups, is a frame that draws its scene once
@@ -318,10 +322,14 @@ function cardView(card) {
 }
 const cardsView = cards => cards.length ? h("div", {class: "ds-cards"}, cards.map(cardView)) : null;
 function groupView(group) {
-  return h("section", {class: "ds-group"}, h("h3", {}, group.name), h("p", {class: "ds-about"}, group.about),
+  return h("section", {class: "ds-group"}, h("h4", {}, group.name), h("p", {class: "ds-about"}, group.about),
     cardsView(group.cards),
-    group.subgroups.map(sub => h("div", {class: "ds-sub"}, h("h4", {}, sub.name), h("p", {class: "ds-about"}, sub.about),
+    group.subgroups.map(sub => h("div", {class: "ds-sub"}, h("h5", {}, sub.name), h("p", {class: "ds-about"}, sub.about),
       cardsView(sub.cards))));
+}
+function partView(section) {
+  return h("section", {class: "ds-part"}, h("h3", {}, section.name), h("p", {class: "ds-about"}, section.about),
+    h("div", {class: "ds-groups"}, section.groups.map(groupView)));
 }
 // The width a frame has room for: its row of components, less its border.
 function sendRoom(frame) {
@@ -429,10 +437,10 @@ function systemView() {
   }
   const c = data.components;
   if (c.error) out.push(h("div", {class: "problem"}, c.error));
-  else if (c.groups.length || c.problems.length) {
-    const groups = h("div", {class: "ds-groups"}, c.groups.map(groupView));
+  else if (c.sections.length || c.problems.length) {
+    const parts = h("div", {class: "ds-parts"}, c.sections.map(partView));
     out.push(h("section", {class: "ds-sec", "data-lift": ""}, h("h2", {}, "Components"),
-      c.problems.map(p => h("div", {class: "problem"}, p)), groups));
+      c.problems.map(p => h("div", {class: "problem"}, p)), parts));
   }
   if (!out.length) out.push(h("div", {class: "dz-sub"}, "The design system has no colors, text styles or components."));
   return out;

@@ -3788,12 +3788,18 @@ STATUS, HEALTH AND THE DASHBOARD
                               scene in the tone, accent or theme it picks. A
                               color in no group or in two, or a name that is
                               no color, shows as that problem. Then the tab
-                              shows its text styles,
-                              and its components in the groups and
-                              subgroups that
-                              design/system/groups.json lists, in that
-                              order, each under the line that introduces
-                              it. Each component's preview draws at its own
+                              shows its text styles, and its components in the
+                              sections that design/system/groups.json lists,
+                              such as Shared, macOS, Android and iOS, each
+                              with its groups and each group with its
+                              subgroups, in that order and each under the line
+                              that introduces it. Two sections may each have a
+                              group of one name, so the tab knows a group by
+                              its section and its name. The first line of each
+                              component's preview names the component's group
+                              within its section (<!-- @dsCard section="macOS"
+                              group="Buttons" height=N -->).
+                              Each component's preview draws at its own
                               size, up to the tab's width, and a preview
                               taller than 640 pixels lets its rows sit side
                               by side when that makes it shorter. The
@@ -3805,11 +3811,15 @@ STATUS, HEALTH AND THE DASHBOARD
                               it, and the text styles and components whose
                               names hold it), and keeps its text when the
                               person
-                              switches tabs. A component
-                              that groups.json leaves out or lists twice,
-                              a name it lists that no component has, and
-                              a group or subgroup it gives no components
-                              each show as that problem above the groups.
+                              switches tabs. A component that groups.json
+                              leaves out or lists twice, a name it lists that
+                              no component has, a section it gives no groups,
+                              a group or subgroup it gives no components, a
+                              section it lists twice, a group it lists twice
+                              in one section, and a preview whose first line
+                              names another section and group than the ones
+                              that list its component each show as that
+                              problem above the sections.
                               Each component links to the page of its shots,
                               /designs/<project>/component/<Component>,
                               which shows the commit origin/main names: on

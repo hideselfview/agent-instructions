@@ -4769,29 +4769,35 @@
     ]
    },
    "components": {
-    "groups": [
+    "sections": [
      {
-      "name": "Components",
-      "about": "The pieces boards are built from.",
-      "cards": [
+      "name": "Shared",
+      "about": "What every platform shares.",
+      "groups": [
        {
-        "name": "MacStorageChip",
-        "height": 120
-       },
-       {
-        "name": "MacStorageBand",
-        "height": 120
-       },
-       {
-        "name": "MacAlbumTile",
-        "height": 120
-       },
-       {
-        "name": "AndroidRow",
-        "height": 120
+        "name": "Components",
+        "about": "The pieces boards are built from.",
+        "cards": [
+         {
+          "name": "MacStorageChip",
+          "height": 120
+         },
+         {
+          "name": "MacStorageBand",
+          "height": 120
+         },
+         {
+          "name": "MacAlbumTile",
+          "height": 120
+         },
+         {
+          "name": "AndroidRow",
+          "height": 120
+         }
+        ],
+        "subgroups": []
        }
-      ],
-      "subgroups": []
+      ]
      }
     ],
     "problems": []

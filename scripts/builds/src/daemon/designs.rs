@@ -19,9 +19,9 @@
 //! switches, then one switch for each table that names one and one for the
 //! theme, which redraw every group's frame.
 //!
-//! The Design system tab shows the components in the groups and subgroups
-//! that the design system's `groups.json` lists, each under the line that
-//! introduces it (`boards::preview::contents`). Each component's
+//! The Design system tab shows the components in the sections, groups and
+//! subgroups that the design system's `groups.json` lists, each under the
+//! line that introduces it (`boards::preview::contents`). Each component's
 //! frame draws its preview at the preview's own size, up to the width of the
 //! tab (`design_render/preview_fit.js`).
 //!
@@ -35,7 +35,7 @@ use std::path::Path;
 
 use boards::colors;
 use boards::colors::{Comparison, Switch};
-use boards::preview::{Card, contents};
+use boards::preview::{Card, Group, contents};
 use boards::tokens::{Specimen, Theme as ColorTheme, specimen};
 use boards::{BOARD_SUFFIX, CANVAS, Source, TOKENS_JSON, canvas_place, canvas_size};
 use serde_json::Value;
@@ -197,9 +197,18 @@ pub enum Components {
         error: String,
     },
     Read {
-        groups: Vec<ComponentsGroup>,
+        sections: Vec<ComponentsSection>,
         problems: Vec<String>,
     },
+}
+
+/// A section of components, with its groups.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentsSection {
+    pub name: String,
+    pub about: String,
+    pub groups: Vec<ComponentsGroup>,
 }
 
 /// A group of components, with the cards it holds itself and its subgroups.
@@ -347,22 +356,13 @@ pub fn data(
     };
     let components = match contents(&from, cache) {
         Ok(contents) => Components::Read {
-            groups: contents
-                .groups
+            sections: contents
+                .sections
                 .into_iter()
-                .map(|group| ComponentsGroup {
-                    name: group.name,
-                    about: group.about,
-                    cards: cards_of(group.cards),
-                    subgroups: group
-                        .subgroups
-                        .into_iter()
-                        .map(|sub| ComponentsSubgroup {
-                            name: sub.name,
-                            about: sub.about,
-                            cards: cards_of(sub.cards),
-                        })
-                        .collect(),
+                .map(|section| ComponentsSection {
+                    name: section.name,
+                    about: section.about,
+                    groups: section.groups.into_iter().map(group_of).collect(),
                 })
                 .collect(),
             problems: contents.problems,
@@ -413,6 +413,24 @@ pub fn fill_page(data: &DesignsData) -> String {
             ("CONTENTS", CONTENTS),
         ],
     )
+}
+
+/// <group> as the page's data holds it.
+fn group_of(group: Group) -> ComponentsGroup {
+    ComponentsGroup {
+        name: group.name,
+        about: group.about,
+        cards: cards_of(group.cards),
+        subgroups: group
+            .subgroups
+            .into_iter()
+            .map(|sub| ComponentsSubgroup {
+                name: sub.name,
+                about: sub.about,
+                cards: cards_of(sub.cards),
+            })
+            .collect(),
+    }
 }
 
 /// <cards> as the page's data holds them: each card's name, and its

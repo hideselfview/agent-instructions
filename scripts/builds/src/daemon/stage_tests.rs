@@ -42,14 +42,18 @@ fn designs() -> Value {
             "groups": [{ "name": "Text", "about": "Words.", "colors": ["text"] }],
         },
         "components": {
-            "groups": [{
-                "name": "Controls",
-                "about": "Buttons.",
-                "cards": [{ "name": "Button", "height": 40 }],
-                "subgroups": [{
-                    "name": "Rows",
-                    "about": "Lists.",
-                    "cards": [{ "name": "Row", "error": "no preview" }],
+            "sections": [{
+                "name": "Shared",
+                "about": "What every platform shares.",
+                "groups": [{
+                    "name": "Controls",
+                    "about": "Buttons.",
+                    "cards": [{ "name": "Button", "height": 40 }],
+                    "subgroups": [{
+                        "name": "Rows",
+                        "about": "Lists.",
+                        "cards": [{ "name": "Row", "error": "no preview" }],
+                    }],
                 }],
             }],
             "problems": [],
@@ -293,7 +297,10 @@ fn a_fixture_with_the_wrong_shape_inside_a_section_fails_to_load() {
         ("/designs/pages/0/headings/0/boards", json!("A")),
         ("/designs/system/styles/0/css", json!(1)),
         ("/designs/colors/groups/0/colors", json!("text")),
-        ("/designs/components/groups/0/cards/0/height", json!("tall")),
+        (
+            "/designs/components/sections/0/groups/0/cards/0/height",
+            json!("tall"),
+        ),
         ("/designs/components/problems", json!("none")),
         ("/designs/publish", json!({ "canvas": "yes" })),
         ("/designs/scratch/boards/0/link", json!(1)),

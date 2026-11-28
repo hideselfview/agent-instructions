@@ -33,8 +33,8 @@ function rowBox(row) {
 
 // The entries of the design system tab under <main>: each section that shows
 // (Colors with its groups, Type) and, in place of the Components section, each
-// of its groups that shows with its subgroups. A part that the Filter field
-// hides has no entry. An entry has the `section` that holds it and the
+// of its sections (such as Shared, macOS) that shows with its groups. A part
+// that the Filter field hides has no entry. An entry has the `section` that holds it and the
 // `heading` that a click scrolls to.
 function systemEntries(main) {
   const entry = (section, subs) => ({
@@ -43,10 +43,10 @@ function systemEntries(main) {
     heading: section.querySelector(":scope > h2, :scope > h3, :scope > h4"),
     subs: subs.filter(s => !s.section.hidden),
   });
-  const group = g => entry(g, [...g.querySelectorAll(":scope > .ds-sub")].map(s => entry(s, [])));
+  const part = p => entry(p, [...p.querySelectorAll(":scope > .ds-groups > .ds-group")].map(g => entry(g, [])));
   const shown = parts => parts.filter(p => !p.hidden);
   return shown([...main.querySelectorAll(":scope > .ds-sec")]).flatMap(sec => sec.hasAttribute("data-lift")
-    ? shown([...sec.querySelectorAll(":scope > .ds-groups > .ds-group")]).map(group)
+    ? shown([...sec.querySelectorAll(":scope > .ds-parts > .ds-part")]).map(part)
     : [entry(sec, [...sec.querySelectorAll(":scope > .ds-group, :scope > .ds-groups > .ds-group")].map(g => entry(g, [])))]);
 }
 // The top, in the window, that <entry>'s heading sticks at, or <bar> (the

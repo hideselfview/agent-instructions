@@ -43,11 +43,14 @@ fn designs_repo(scratch: &Scratch) -> (PathBuf, String) {
     );
     write(
         "design/system/components/Row/preview.html",
-        "<!-- @dsCard group=\"Mac\" height=120 -->\n<!doctype html>\n<html><head><title>Row</title></head><body><script>draw()</script></body></html>",
+        "<!-- @dsCard section=\"macOS\" group=\"Rows\" height=120 -->\n<!doctype html>\n<html><head><title>Row</title></head><body><script>draw()</script></body></html>",
     );
     write(
         "design/system/groups.json",
-        &json!([{ "name": "Rows", "about": "The rows.", "components": ["Row"] }]).to_string(),
+        &json!([{ "name": "macOS", "about": "The Mac's own.", "groups": [
+            { "name": "Rows", "about": "The rows.", "components": ["Row"] },
+        ] }])
+        .to_string(),
     );
     for name in ["A", "B", "C", "D"] {
         write(
@@ -147,8 +150,10 @@ fn the_page_has_each_page_of_the_index_with_its_boards_at_their_canvas_places_at
     assert_eq!(
         data["components"],
         json!({
-            "groups": [{ "name": "Rows", "about": "The rows.",
-                "cards": [{ "name": "Row", "height": 120 }], "subgroups": [] }],
+            "sections": [{ "name": "macOS", "about": "The Mac's own.", "groups": [
+                { "name": "Rows", "about": "The rows.",
+                  "cards": [{ "name": "Row", "height": 120 }], "subgroups": [] },
+            ] }],
             "problems": [],
         })
     );
@@ -196,7 +201,7 @@ fn a_design_system_that_cannot_be_read_shows_its_problem_and_a_bad_index_fails_t
     let error = data["colors"]["error"].as_str().unwrap();
     assert!(error.contains("design/system/colors.json"), "{error}");
     assert_eq!(
-        data["components"]["groups"][0]["cards"][0]["name"],
+        data["components"]["sections"][0]["groups"][0]["cards"][0]["name"],
         json!("Row")
     );
 }
@@ -348,29 +353,35 @@ fn the_page_offers_publishing_only_where_canvases_toml_names_the_artifacts() {
 }
 
 #[test]
-fn the_system_tab_gets_the_groups_and_subgroups_in_the_order_groups_json_lists_them() {
+fn the_system_tab_gets_the_sections_groups_and_subgroups_in_the_order_groups_json_lists_them() {
     let scratch = Scratch::new("designs-groups");
     let (dir, _) = designs_repo(&scratch);
     git(&dir, &["checkout", "-q", "origin/main"]);
-    let preview = |name: &str, height: u64| {
+    let preview = |name: &str, section: &str, group: &str, height: u64| {
         let path = dir.join(format!("design/system/components/{name}/preview.html"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             path,
-            format!("<!-- @dsCard group=\"Mac\" height={height} -->\n<!doctype html>"),
+            format!("<!-- @dsCard section=\"{section}\" group=\"{group}\" height={height} -->\n<!doctype html>"),
         )
         .unwrap();
     };
-    preview("Button", 60);
-    preview("Avatar", 90);
-    preview("Orphan", 30);
+    preview("Button", "macOS", "Alpha", 60);
+    preview("Avatar", "macOS", "Alpha", 90);
+    preview("AndroidButton", "Android", "Alpha", 40);
+    preview("Orphan", "macOS", "Rows", 30);
     std::fs::write(
         dir.join("design/system/groups.json"),
         json!([
-            { "name": "Zeta", "about": "Listed first.", "components": ["Row"] },
-            { "name": "Alpha", "about": "Listed second.", "subgroups": [
-                { "name": "Second", "about": "Listed first in Alpha.", "components": ["Button"] },
-                { "name": "First", "about": "Listed last in Alpha.", "components": ["Avatar"] },
+            { "name": "macOS", "about": "The Mac's own.", "groups": [
+                { "name": "Rows", "about": "Listed first.", "components": ["Row"] },
+                { "name": "Alpha", "about": "Listed second.", "subgroups": [
+                    { "name": "Second", "about": "Listed first in Alpha.", "components": ["Button"] },
+                    { "name": "First", "about": "Listed last in Alpha.", "components": ["Avatar"] },
+                ] },
+            ] },
+            { "name": "Android", "about": "Android's own.", "groups": [
+                { "name": "Alpha", "about": "Android's Alpha.", "components": ["AndroidButton"] },
             ] },
         ])
         .to_string(),
@@ -393,14 +404,20 @@ fn the_system_tab_gets_the_groups_and_subgroups_in_the_order_groups_json_lists_t
     assert_eq!(
         data["components"],
         json!({
-            "groups": [
-                { "name": "Zeta", "about": "Listed first.",
-                  "cards": [{ "name": "Row", "height": 120 }], "subgroups": [] },
-                { "name": "Alpha", "about": "Listed second.", "cards": [], "subgroups": [
-                    { "name": "Second", "about": "Listed first in Alpha.",
-                      "cards": [{ "name": "Button", "height": 60 }] },
-                    { "name": "First", "about": "Listed last in Alpha.",
-                      "cards": [{ "name": "Avatar", "height": 90 }] },
+            "sections": [
+                { "name": "macOS", "about": "The Mac's own.", "groups": [
+                    { "name": "Rows", "about": "Listed first.",
+                      "cards": [{ "name": "Row", "height": 120 }], "subgroups": [] },
+                    { "name": "Alpha", "about": "Listed second.", "cards": [], "subgroups": [
+                        { "name": "Second", "about": "Listed first in Alpha.",
+                          "cards": [{ "name": "Button", "height": 60 }] },
+                        { "name": "First", "about": "Listed last in Alpha.",
+                          "cards": [{ "name": "Avatar", "height": 90 }] },
+                    ] },
+                ] },
+                { "name": "Android", "about": "Android's own.", "groups": [
+                    { "name": "Alpha", "about": "Android's Alpha.",
+                      "cards": [{ "name": "AndroidButton", "height": 40 }], "subgroups": [] },
                 ] },
             ],
             "problems": ["design/system/groups.json lists no group for Orphan."],
@@ -431,10 +448,12 @@ const rows = [item("Row"), item("Button"), item("Avatar")];
 const sub = new Node(["ds-sub"], undefined, [new Node(["ds-cards"], undefined, [rows[1]])]);
 const first = new Node(["ds-group"], undefined, [new Node(["ds-cards"], undefined, [rows[0]])]);
 const second = new Node(["ds-group"], undefined, [sub, new Node(["ds-cards"], undefined, [rows[2]])]);
-const main = new Node(["ds-sec"], undefined, [first, second]);
+const shared = new Node(["ds-part"], undefined, [first]);
+const mac = new Node(["ds-part"], undefined, [second]);
+const main = new Node(["ds-sec"], undefined, [shared, mac]);
 const none = () => { const n = new Node(["dz-sub"]); n.attrs.none = ""; return n; };
 const shownNames = () => rows.filter(r => !r.hidden).map(r => r.dataset.name);
-const groupsShown = () => [first, second, sub].map(p => !p.hidden);
+const groupsShown = () => [shared, first, mac, second, sub].map(p => !p.hidden);
 "#;
 
 fn filter_run(steps: &str) -> Value {
@@ -446,7 +465,7 @@ fn filter_run(steps: &str) -> Value {
 }
 
 #[test]
-fn the_filter_keeps_the_components_whose_names_hold_the_text_and_hides_empty_groups() {
+fn the_filter_keeps_the_components_whose_names_hold_the_text_and_hides_empty_groups_and_sections() {
     let steps = r#"
       filterParts(main, "", none);
       out.push([shownNames(), groupsShown()]);
@@ -460,10 +479,10 @@ fn the_filter_keeps_the_components_whose_names_hold_the_text_and_hides_empty_gro
     assert_eq!(
         filter_run(steps),
         json!([
-            [["Row", "Button", "Avatar"], [true, true, true]],
-            [["Button"], [false, true, true]],
-            [["Row"], [true, false, false]],
-            [["Row", "Button", "Avatar"], [true, true, true]],
+            [["Row", "Button", "Avatar"], [true, true, true, true, true]],
+            [["Button"], [false, false, true, true, true]],
+            [["Row"], [true, true, false, false, false]],
+            [["Row", "Button", "Avatar"], [true, true, true, true, true]],
         ])
     );
 }
