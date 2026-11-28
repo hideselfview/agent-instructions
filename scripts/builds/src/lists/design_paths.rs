@@ -173,7 +173,7 @@ impl Globs {
     /// counts it: a source glob that matches the file makes it a source.
     pub fn names_place(&self, key: &str) -> bool {
         let file = match PlaceKind::of(key) {
-            PlaceKind::Component => format!("{key}preview.html"),
+            PlaceKind::Component => preview_of(key),
             _ => key.to_string(),
         };
         self.places.iter().any(|glob| Glob::parse(glob).names(key))
@@ -225,11 +225,13 @@ pub fn changes_no_drawing(path: &str) -> bool {
 /// of the components' folder that holds none, such as one of the components'
 /// sources, holds no component and draws nothing.
 pub fn holds_component(top: &Path, rev: &str, place: &str) -> Result<bool> {
-    Ok(boards::exists_in(
-        top,
-        rev,
-        &format!("{place}preview.html"),
-    )?)
+    Ok(boards::exists_in(top, rev, &preview_of(place))?)
+}
+
+/// The path of the preview page of the component folder place <place>
+/// (`path/`), which makes the folder a component.
+fn preview_of(place: &str) -> String {
+    format!("{place}preview.html")
 }
 
 /// What a place is, read from how its key is written.
