@@ -30,7 +30,7 @@ header .state.bad { color: var(--bad); }
     <button type="button" data-zoom="2" aria-pressed="false">200%</button>
   </div>
 </header>
-<main><div class="pair" id="pair"></div></main>
+<main><div class="pair" id="pair" aria-busy="true"></div></main>
 <script type="application/json" id="data">@@DATA@@</script>
 <script>
 @@FRAMES@@
@@ -68,7 +68,9 @@ const FIT_HEIGHT = 600;
 // side alone. Each `drawing` event loads both frames again: the worktree's
 // files may have changed, and origin/main may have moved since the last load.
 // A redraw loads into a second frame, hidden, which takes the first one's
-// place once it has drawn.
+// place once it has drawn. The pair is busy (aria-busy) until the first
+// `drawing` event, and each side while a frame of it loads, so that a
+// picture of the page (`builds web picture`) waits for the drawing.
 const sides = {
   now: {label: "Now (origin/main)"},
   worktree: {label: "The files of " + data.worktree},
@@ -92,6 +94,7 @@ function show(name, d) {
   const side = sides[name];
   side.el.hidden = !!d.absent;
   if (d.absent || d.error) {
+    side.el.removeAttribute("aria-busy");
     side.box = side.shown = side.loading = null;
     side.body.replaceChildren(...(d.error ? [h("div", {class: "problem"}, d.error)] : []));
     return;
@@ -105,6 +108,8 @@ function show(name, d) {
   // A redraw that has not drawn yet gives way to this one.
   if (side.loading) side.loading.frame.remove();
   side.loading = entry;
+  side.el.setAttribute("aria-busy", "true");
+  if (!side.shown) say("Drawing…");
   made.frame.addEventListener("load", () => {
     if (fit) made.frame.contentWindow.postMessage({designSize: true}, "*");
     else ready(side, entry);
@@ -125,6 +130,7 @@ function ready(side, entry) {
   entry.frame.classList.remove("loading");
   side.shown = entry;
   side.loading = null;
+  side.el.removeAttribute("aria-busy");
   say("Drawn at " + new Date().toLocaleTimeString() + ".");
   layout();
 }
@@ -145,6 +151,7 @@ window.addEventListener("message", e => {
 });
 function draw() {
   if (!last) return;
+  pair.removeAttribute("aria-busy");
   show("now", last.now);
   show("worktree", last.worktree);
   document.getElementById("absent").textContent = last.now.absent ? "origin/main has no file of this board." : "";
