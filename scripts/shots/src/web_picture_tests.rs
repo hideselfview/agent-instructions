@@ -186,3 +186,16 @@ fn a_page_that_animates_forever_is_pictured_at_the_limit_as_not_settled() {
     assert!(started.elapsed() >= SETTLE_LIMIT);
     assert_eq!(*pixels(&taken).get_pixel(0, 0), RED);
 }
+
+#[test]
+fn a_page_that_says_a_part_is_busy_is_pictured_once_nothing_is() {
+    // The page stays the same while it waits, longer than a still page needs
+    // to settle, as a page that loads a frame after its own load does.
+    let site = fading(
+        "",
+        "box.setAttribute('aria-busy', 'true'); \
+         setTimeout(() => { box.style.opacity = '1'; box.removeAttribute('aria-busy'); }, 1500)",
+    );
+    let url = format!("{}/index.html", serve(site.path().to_path_buf()));
+    assert_eq!(*pictured(&url, 390, false).get_pixel(0, 0), RED);
+}

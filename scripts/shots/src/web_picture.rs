@@ -21,10 +21,12 @@ const STILL_FOR: Duration = Duration::from_millis(500);
 pub const SETTLE_LIMIT: Duration = Duration::from_secs(10);
 /// The pause between two looks at a page that has not settled.
 const LOOK_AGAIN_AFTER: Duration = Duration::from_millis(100);
-/// Whether a CSS animation, a CSS transition or another animation of the
-/// document is running, one that waits out its delay included.
-const ANIMATING: &str =
-    "document.getAnimations().some((animation) => animation.playState === 'running')";
+/// Whether the document is still changing: a CSS animation, a CSS
+/// transition or another animation of it is running, one that waits out its
+/// delay included, or an element says that the page is still loading it
+/// (`aria-busy="true"`), such as a frame the page adds after its own load.
+const CHANGING: &str = "document.getAnimations().some((animation) => animation.playState === 'running') \
+     || document.querySelector('[aria-busy=\"true\"]') !== null";
 
 /// The web page to picture, and how much of it.
 #[derive(Debug, PartialEq, Eq)]
@@ -99,18 +101,19 @@ async fn draw(tab: &DrawPage, page: &WebPage<'_>) -> Result<WebPicture, String> 
 }
 
 /// Pictures <page>, loaded in <tab>, until it has settled: no animation is
-/// running and its pictures have stayed the same for `STILL_FOR`. A picture
-/// that stays the same shows no change of layout or paint, whatever makes
-/// the page change, such as a script that draws each frame of a fade. A page
-/// that has not settled at `SETTLE_LIMIT` gives the last picture taken.
+/// running, no element is busy (`CHANGING`) and its pictures have stayed the
+/// same for `STILL_FOR`. A picture that stays the same shows no change of
+/// layout or paint, whatever makes the page change, such as a script that
+/// draws each frame of a fade. A page that has not settled at `SETTLE_LIMIT`
+/// gives the last picture taken.
 async fn once_settled(tab: &DrawPage, page: &WebPage<'_>) -> Result<WebPicture, String> {
     let limit = Instant::now() + SETTLE_LIMIT;
-    // The picture the page has shown with no animation running, and when it
+    // The picture the page has shown while it was not changing, and when it
     // was first taken.
     let mut still: Option<(Instant, Vec<u8>)> = None;
     loop {
-        let animating: bool = tab
-            .evaluate(ANIMATING)
+        let changing: bool = tab
+            .evaluate(CHANGING)
             .await
             .map_err(|e| e.to_string())?
             .into_value()
@@ -121,11 +124,11 @@ async fn once_settled(tab: &DrawPage, page: &WebPage<'_>) -> Result<WebPicture, 
             Some((since, before)) if *before == png => *since,
             _ => taken,
         };
-        let settled = !animating && taken - since >= STILL_FOR;
+        let settled = !changing && taken - since >= STILL_FOR;
         if settled || Instant::now() >= limit {
             return Ok(WebPicture { png, settled });
         }
-        still = (!animating).then_some((since, png));
+        still = (!changing).then_some((since, png));
         tokio::time::sleep(LOOK_AGAIN_AFTER).await;
     }
 }

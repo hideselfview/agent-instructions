@@ -2726,8 +2726,10 @@ as a 404, is a page like any other.
 builds pictures the page as a person sees it once the page has settled, so a
 page that fades its content in shows the content. Once the page's load event
 has fired and its fonts have loaded, builds waits until no CSS animation or
-transition of the page is running, one that waits out its delay included, and
-the picture has stayed the same for 500 milliseconds. When a page has not
+transition of the page is running, one that waits out its delay included, no
+element of the page says the page still loads it (`aria-busy="true"`, which
+the dashboard's scratch view sets on each side until its frame has drawn),
+and the picture has stayed the same for 500 milliseconds. When a page has not
 settled after 10 seconds, such as a page that animates forever, builds
 pictures the page as it is then. The command prints that the page had not
 settled, then the PNG's path, and succeeds.
