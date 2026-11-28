@@ -34,9 +34,11 @@ the pink accent, the ones a new installation starts with, in Dark and Light;
 - Secondary text draws in the design system's `text-secondary` on every
   platform, macOS included. The Mac app and the Mac boards never use the
   system's own secondary label colour (NSColor.secondaryLabelColor).
-- The text styles are macOS points. iOS follows Dynamic Type, and the Android
-  components set Android's sizes. No font files ship: each platform uses its own
-  face. `title`, `hero` and `display` are for pages and the welcome screen, not
-  settings.
+- The text styles are macOS points. On iOS each style takes the size and line
+  height of the Dynamic Type style its `ios` names, at the default size, and
+  keeps its own weight; the iOS components draw in those values
+  (`--type-<style>-ios-size`). The Android components set Android's sizes. No
+  font files ship: each platform uses its own face. `title`, `hero` and
+  `display` are for pages and the welcome screen, not settings.
 - A headline wraps balanced, so it never leaves one word alone on its last line,
   in any language, and a line under it wraps the same way.
