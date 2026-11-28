@@ -636,11 +636,9 @@ fn amend(
 /// same as that commit does (`Sameness`, which <renders> draws when files
 /// differ); None when the range's last commit draws one of these paths
 /// differently, or the change keeps no last commit. An amend keeps the
-/// person's approval only then (`design::amend`). The amend holds the places
-/// the range changes and <affected>, so a stored place that is neither (one
-/// the range no longer changes, or that the globs no longer call a place)
-/// drops out: the change no longer holds what the person approved, and
-/// nothing is drawn.
+/// person's approval only then (`design::amend`). When the amend drops a
+/// stored place (`DesignChange::dropped_by`), the change no longer holds
+/// what the person approved, and nothing is drawn.
 fn drawn_the_same(
     scope: &Scope,
     id: Id,
@@ -656,14 +654,10 @@ fn drawn_the_same(
     if design.repo != scope.checkout.repo() {
         return Ok(None);
     }
-    let held = design.drawn_places();
-    let kept = scope.changes.resolvable();
-    if held
-        .iter()
-        .any(|place| !kept.contains(place) && !affected.contains(place))
-    {
+    if !design.dropped_by(&scope.changes, affected).is_empty() {
         return Ok(None);
     }
+    let held = design.drawn_places();
     let paths: BTreeSet<&String> = held.iter().chain(scope.changes.drawn()).collect();
     let top = &scope.checkout.top;
     let before = design_paths::drawing_at(top, tip, paths.iter().copied())?;

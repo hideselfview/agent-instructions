@@ -385,6 +385,19 @@ impl DesignChange {
             .collect()
     }
 
+    /// The stored places an amend over a range drops: each that is no
+    /// place <changes> holds (a board renamed before landing, or a path the
+    /// globs no longer call a place) and none of <affected>, the components
+    /// a changed shared source changes the drawing of.
+    pub fn dropped_by(&self, changes: &Changes, affected: &BTreeSet<String>) -> BTreeSet<String> {
+        let changed = changes.resolvable();
+        self.places
+            .keys()
+            .filter(|p| !changed.contains(*p) && !affected.contains(*p))
+            .cloned()
+            .collect()
+    }
+
     /// The places the change holds that a drawing shows: every place but a
     /// spec section.
     pub fn drawn_places(&self) -> BTreeSet<String> {
@@ -627,12 +640,7 @@ fn resolve(
     // The change holds what the range changes: a stored place it no longer
     // touches (a board renamed before landing) leaves with its board and its
     // place on the review page.
-    let dropped: BTreeSet<String> = design
-        .places
-        .keys()
-        .filter(|p| !changed.contains(*p) && !affected.contains(*p))
-        .cloned()
-        .collect();
+    let dropped = design.dropped_by(changes, affected);
     design.places.retain(|path, _| !dropped.contains(path));
     if let Some(section) = &mut design.review {
         section.boards.retain(|entry| match &entry.shown {
