@@ -396,3 +396,112 @@ fn an_answer_that_said_differs_is_kept_too_and_a_failure_is_not() {
         "the failure drew once, `differs` once"
     );
 }
+
+/// Says every place it is asked about draws alike, and fails, as the shots
+/// checker does, on a component folder that holds no preview.
+struct Checker {
+    asked: std::sync::Mutex<Vec<BTreeSet<String>>>,
+}
+
+impl Renders for Checker {
+    fn alike(
+        &self,
+        top: &Path,
+        before: &str,
+        after: &str,
+        places: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>> {
+        for place in places {
+            let preview = format!("{place}preview.html");
+            if PlaceKind::of(place) == PlaceKind::Component
+                && !boards::exists_in(top, before, &preview)?
+                && !boards::exists_in(top, after, &preview)?
+            {
+                fail!("component {place} exists at neither {before} nor {after}");
+            }
+        }
+        self.asked.lock().unwrap().push(places.clone());
+        Ok(places.clone())
+    }
+}
+
+#[test]
+fn a_held_component_folder_that_holds_no_preview_draws_nothing_at_both_commits() {
+    const ROW: &str = "design/system/components/Row/";
+    const SRC: &str = "design/system/components/src/";
+    const CSS: &str = "design/system/components/src/ios.css";
+    let scratch = Scratch::new("design-drawn-no-preview");
+    let dir = scratch.dir.join("repo");
+    repo(&dir, "target 1\n");
+    for (path, text) in [
+        (CANVAS, canvas_or(CANVAS, true, "one")),
+        (&format!("{ROW}preview.html") as &str, "row".to_string()),
+        (CSS, "one".to_string()),
+    ] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        git(&dir, &["add", path]);
+    }
+    git(&dir, &["commit", "-q", "-m", "before"]);
+    std::fs::write(dir.join(CSS), "two").unwrap();
+    git(&dir, &["commit", "-q", "-am", "after"]);
+    let paths = set(&[ROW, SRC, CSS]);
+    let asked: BTreeSet<&String> = paths.iter().collect();
+    let before = drawing_at(&dir, "HEAD~1", asked.iter().copied()).unwrap();
+    let after = drawing_at(&dir, "HEAD", asked.iter().copied()).unwrap();
+    let checker = Checker {
+        asked: std::sync::Mutex::new(Vec::new()),
+    };
+    let same = Sameness::between(
+        &checker,
+        &dir,
+        ("HEAD~1", &before),
+        &TipDrawing::new("HEAD", &after),
+        &set(&[ROW, SRC]),
+        &set(&[CSS]),
+        &asked,
+    )
+    .unwrap();
+    assert!(same.path(ROW) && same.path(SRC) && same.path(CSS));
+    assert_eq!(*checker.asked.lock().unwrap(), [set(&[ROW])]);
+}
+
+#[test]
+fn a_change_whose_only_component_folder_holds_no_preview_shows_no_drawing_a_source_could_change() {
+    const SRC: &str = "design/system/components/src/";
+    let scratch = Scratch::new("design-drawn-only-sources");
+    let dir = scratch.dir.join("repo");
+    repo(&dir, "target 1\n");
+    for (path, text) in [
+        (CANVAS, canvas_or(CANVAS, true, "one")),
+        (TOKENS, "one".to_string()),
+        ("design/system/components/src/ios.css", "one".to_string()),
+    ] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        git(&dir, &["add", path]);
+    }
+    git(&dir, &["commit", "-q", "-m", "before"]);
+    std::fs::write(dir.join(TOKENS), "two").unwrap();
+    git(&dir, &["commit", "-q", "-am", "after"]);
+    let paths = set(&[SRC, TOKENS]);
+    let asked: BTreeSet<&String> = paths.iter().collect();
+    let before = drawing_at(&dir, "HEAD~1", asked.iter().copied()).unwrap();
+    let after = drawing_at(&dir, "HEAD", asked.iter().copied()).unwrap();
+    let renders = says(&[]);
+    let same = Sameness::between(
+        &renders,
+        &dir,
+        ("HEAD~1", &before),
+        &TipDrawing::new("HEAD", &after),
+        &set(&[SRC]),
+        &set(&[TOKENS]),
+        &asked,
+    )
+    .unwrap();
+    assert!(same.path(SRC));
+    assert!(!same.path(TOKENS));
+    assert_eq!(renders.asked.load(Ordering::SeqCst), 0);
+}

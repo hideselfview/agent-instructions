@@ -166,7 +166,7 @@ fn changes_come_from_each_commit_and_a_range_names_its_commits() {
     let b = commit(
         &dir,
         &[
-            ("design/system/components/MacRow/a.html", "1"),
+            ("design/system/components/MacRow/preview.html", "1"),
             ("design/theme.toml", "t"),
         ],
         "component",
@@ -251,6 +251,48 @@ fn a_component_the_commits_delete_is_listed_as_deleted_and_is_no_place() {
     let removed = full_sha(&dir, "HEAD").unwrap();
     let changes = changes_of(&dir, &globs(), &[added, removed]).unwrap();
     assert!(changes.deleted.is_empty() && changes.places.is_empty());
+}
+
+/// Globs that take every folder of the components' folder as a place, as
+/// bae's did before its sources had a glob of their own.
+#[test]
+fn a_component_folder_that_holds_no_preview_is_no_place_and_its_files_are_sources() {
+    let scratch = Scratch::new("design-paths-no-preview");
+    let dir = scratch.dir.join("bae");
+    repo(&dir, "target 1\n");
+    commit(
+        &dir,
+        &[
+            ("design/system/components/Row/preview.html", "1"),
+            ("design/system/components/src/shared/a.css", "1"),
+            ("design/system/components/Gone/preview.html", "1"),
+            ("design/system/components/Gone/Gone.jsx", "1"),
+        ],
+        "components",
+    );
+    git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(
+        &dir,
+        &["rm", "-q", "design/system/components/Gone/preview.html"],
+    );
+    let changed = commit(
+        &dir,
+        &[
+            ("design/system/components/Row/preview.html", "2"),
+            ("design/system/components/src/ios/b.css", "1"),
+            ("design/system/components/Gone/Gone.jsx", "2"),
+        ],
+        "sources",
+    );
+    let changes = changes_of(&dir, &globs(), &[changed]).unwrap();
+    assert_eq!(changes.places, set(&["design/system/components/Row/"]));
+    assert_eq!(
+        changes.sources,
+        set(&["design/system/components/src/ios/b.css"])
+    );
+    // A component whose preview the commits delete is deleted, though its
+    // folder keeps other files.
+    assert_eq!(changes.deleted, set(&["design/system/components/Gone/"]));
 }
 
 #[test]

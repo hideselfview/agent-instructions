@@ -565,7 +565,10 @@ design-globs`:
 
   --design-places   a board file (design/mocks/*.dc.html) is a place, and so
                     is a component folder (design/system/components/*/),
-                    counted once however many of its files change
+                    counted once however many of its files change; a folder
+                    the glob matches that holds no preview.html, such as
+                    one of the components' sources, holds no component, and
+                    its changed files count as sources
   --design-sources  the shared design-system sources (the component sources,
                     tokens.json); a path that matches both counts as a
                     source, not a place, and a change to one can change any

@@ -14,7 +14,11 @@
 //! component.
 //!
 //! A board file the commits delete is no place that needs an answer: it is
-//! listed as deleted. Three more kinds of path belong to a design change. A source glob names
+//! listed as deleted, and so is a component folder whose preview they delete.
+//! A folder a component glob matches holds a component only when it holds a
+//! preview (`holds_component`): the changed files of one that holds none at
+//! either end, such as a folder of the components' sources, are shared
+//! sources. Three more kinds of path belong to a design change. A source glob names
 //! the shared design-system sources (the component sources, the tokens): any
 //! of them can change any component's drawing, so they are listed apart and
 //! the design change names the components that change. A spec glob names the
@@ -207,6 +211,18 @@ pub fn board_scene(path: &str) -> Option<&str> {
 /// documents a component, and draws nothing.
 pub fn changes_no_drawing(path: &str) -> bool {
     path.rsplit('/').next() == Some("README.md")
+}
+
+/// Does commit <rev> of the checkout at <top> hold a component in the
+/// component folder place <place> (`path/`): a preview page there? A folder
+/// of the components' folder that holds none, such as one of the components'
+/// sources, holds no component and draws nothing.
+pub fn holds_component(top: &Path, rev: &str, place: &str) -> Result<bool> {
+    Ok(boards::exists_in(
+        top,
+        rev,
+        &format!("{place}preview.html"),
+    )?)
 }
 
 /// What a place is, read from how its key is written.
@@ -586,9 +602,13 @@ pub fn changes_of(top: &Path, globs: &Globs, shas: &[String]) -> Result<Changes>
             .collect();
         let mut main: Option<String> = None;
         for place in drawn {
-            // A component place is a folder with a trailing `/`.
-            let path = place.trim_end_matches('/');
-            if !boards::exists_in(top, tip, path)? {
+            // A board is its file. A component place is a folder with a
+            // trailing `/`, which holds a component when it holds a preview.
+            let holds = |rev: &str| match PlaceKind::of(&place) {
+                PlaceKind::Component => holds_component(top, rev, &place),
+                _ => Ok(boards::exists_in(top, rev, &place)?),
+            };
+            if !holds(tip)? {
                 changes.places.remove(&place);
                 // A board or component the range adds and deletes again was
                 // never on origin/main, so the change deletes nothing.
@@ -596,8 +616,18 @@ pub fn changes_of(top: &Path, globs: &Globs, shas: &[String]) -> Result<Changes>
                     main = Some(main_commit(top)?);
                 }
                 let on_main = main.as_deref().expect("resolved above");
-                if boards::exists_in(top, on_main, path)? {
+                if holds(on_main)? {
                     changes.deleted.insert(place);
+                } else if PlaceKind::of(&place) == PlaceKind::Component {
+                    // A folder that holds no component at either end, such
+                    // as one of the components' sources: its files are
+                    // shared sources, which can change any component.
+                    changes.sources.extend(
+                        paths
+                            .iter()
+                            .filter(|path| path.starts_with(&place))
+                            .cloned(),
+                    );
                 }
             }
         }

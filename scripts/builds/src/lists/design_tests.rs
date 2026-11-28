@@ -324,7 +324,7 @@ fn places_prints_each_place_once_and_nothing_when_there_are_none() {
     let w = world("design-places");
     let a = w.commit(&[
         "design/mocks/A.dc.html",
-        "design/system/components/MacRow/a.html",
+        "design/system/components/MacRow/preview.html",
         "src/x.rs",
     ]);
     let b = w.commit(&[
@@ -385,7 +385,7 @@ fn record_stores_each_changed_place_with_no_app_work() {
         "design/mocks/B.dc.html",
         "design/system/components/MacRow/",
     );
-    w.commit(&[a, b, "design/system/components/MacRow/a.html"]);
+    w.commit(&[a, b, "design/system/components/MacRow/preview.html"]);
     let out = w
         .request(base_request(&w, json!({ a: null, b: null, row: null })))
         .unwrap();
@@ -539,7 +539,7 @@ fn record_resolves_places_by_item_new_item_and_matches() {
     w.commit(&[
         "design/mocks/A.dc.html",
         "design/mocks/B.dc.html",
-        "design/system/components/MacRow/a.html",
+        "design/system/components/MacRow/preview.html",
     ]);
     let out = w
         .request(base_request(
@@ -751,7 +751,7 @@ fn amend_answers_the_places_of_a_new_range_and_drops_those_it_no_longer_changes(
     let first = w.sha("HEAD");
     w.commit(&[
         "design/mocks/B.dc.html",
-        "design/system/components/Sym/a.html",
+        "design/system/components/Sym/preview.html",
     ]);
     let mut request = json!({ "worktree": w.worktree(), "range": format!("{first}..HEAD"),
                               "places": { "design/mocks/B.dc.html": { "new": draft("Build the grid the board shows") } },
@@ -776,7 +776,7 @@ fn check_compares_by_path_so_a_rebased_commit_still_checks() {
     let w = world("design-check");
     let original = w.commit(&[
         "design/mocks/A.dc.html",
-        "design/system/components/MacRow/a.html",
+        "design/system/components/MacRow/preview.html",
     ]);
     w.request(base_request(
         &w,
