@@ -316,3 +316,92 @@ fn under_the_floor_a_job_worktree_goes_unless_a_job_claims_it() {
         "the folder of a job worktree a job claims was deleted"
     );
 }
+
+/// Two app checkouts of demo's mac lane on this Mac, app-1 used an hour
+/// before app-2, each with 2 MiB in its lane's folder nothing wrote to for
+/// two hours.
+fn two_app_checkouts(scratch: &Scratch, tool: &Tool) {
+    let main = scratch.dir.join("demo");
+    repo(&main, "target 1G\nxcode 1G lane mac\n");
+    std::fs::create_dir_all(tool.places.root.join("demo")).unwrap();
+    std::fs::write(
+        tool.places.app_checkouts_file("demo", Lane::MAC),
+        "app-1\napp-2\n",
+    )
+    .unwrap();
+    for (n, side) in ["app-1", "app-2"].into_iter().enumerate() {
+        let dir = scratch.dir.join("demo-worktrees").join(side);
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                &dir.display().to_string(),
+            ],
+        );
+        let checkout = Checkout::find(&dir.display().to_string()).unwrap();
+        crate::setup::setup(tool, &crate::testing::no_ssh(), &checkout).unwrap();
+        let xcode = checkout.build_root(&tool.places).join("xcode");
+        fill(&xcode.join("blob"), 2048);
+        age_all(&xcode, 2);
+        let ended = tool.places.app_lock_ended_file("demo", Lane::MAC, side);
+        std::fs::create_dir_all(ended.parent().unwrap()).unwrap();
+        std::fs::write(&ended, format!("{}\n", tool.now - 7200 + n as i64 * 3600)).unwrap();
+    }
+}
+
+/// Under the floor, when every folder the floor deleted before is gone or
+/// kept warm, prune deletes the shared caches nothing wrote to lately, then
+/// removes the app checkout no build used for longest, and keeps the lane's
+/// last one, saying why.
+#[test]
+fn under_the_floor_prune_shrinks_the_caches_then_removes_an_app_checkout() {
+    let scratch = Scratch::new("floor-capacity");
+    let tool = scratch.tool(0);
+    two_app_checkouts(&scratch, &tool);
+    let caches = tool.places.caches();
+    fill(&caches.join("gradle/files/blob"), 2048);
+    fill(&caches.join("sccache/a/b/old"), 2048);
+    age_all(&caches, 2);
+    fill(&caches.join("sccache/a/c/new"), 64);
+    let tool = scratch.tool(1 << 30);
+    let roots = all_roots(&tool.places).unwrap();
+    keep_floor(&tool, &roots, Pruner::Prune, Run::Real).unwrap();
+    assert!(
+        !caches.join("gradle/files/blob").exists(),
+        "an idle shared cache was kept"
+    );
+    assert!(
+        !caches.join("sccache/a/b/old").exists(),
+        "sccache's idle output was kept"
+    );
+    assert!(
+        caches.join("sccache/a/c/new").exists(),
+        "sccache's output written lately was deleted"
+    );
+    assert_eq!(
+        tool.places.app_checkouts_of("demo", Lane::MAC).unwrap(),
+        ["app-2"],
+        "the checkout no build used for longest goes, and the lane keeps its last"
+    );
+    assert!(!scratch.dir.join("demo-worktrees/app-1").exists());
+    assert!(!tool.places.root.join("demo/app-1").exists());
+    assert!(tool.places.root.join("demo/app-2/xcode/blob").exists());
+}
+
+/// Setup never removes an app checkout: only prune takes lane capacity away.
+#[test]
+fn setup_under_the_floor_keeps_every_app_checkout() {
+    let scratch = Scratch::new("floor-capacity-setup");
+    let tool = scratch.tool(0);
+    two_app_checkouts(&scratch, &tool);
+    let tool = scratch.tool(1 << 30);
+    let roots = all_roots(&tool.places).unwrap();
+    keep_floor(&tool, &roots, Pruner::Setup, Run::Real).unwrap();
+    assert_eq!(
+        tool.places.app_checkouts_of("demo", Lane::MAC).unwrap(),
+        ["app-1", "app-2"]
+    );
+}

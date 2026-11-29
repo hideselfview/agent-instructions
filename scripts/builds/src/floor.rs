@@ -8,23 +8,27 @@
 //! every checkout, then whole idle folders of the side worktrees no agent
 //! claims and of a host's job worktrees no job claims, least recently written
 //! first, never main's or an app checkout's own lane's, whose builds stay warm
-//! on purpose. It goes on until the volume has the floor plus its margin
+//! on purpose. Then it deletes what the shared caches hold that nothing wrote
+//! to lately, and last, in prune only, it removes the app checkouts no build
+//! holds, the one no build used for longest first, keeping each lane's last:
+//! a removed checkout is lane capacity that builds adds again only on a host
+//! with room. It goes on until the volume has the floor plus its margin
 //! free, so the next build's writes don't take the volume under the floor
 //! again at once. If it can't reach the floor it warns, naming the biggest
-//! folders, and the build goes on: whoever runs the agents frees space or
-//! runs fewer of them. Only under the hard floor does setup fail, rather than
-//! let the build run out of space halfway. It never deletes a shared cache.
+//! folders and the next app checkout it would remove and why it did not,
+//! and the build goes on. Only under the hard floor does setup fail, rather
+//! than let the build run out of space halfway.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::checkout::{Checkout, Root};
-use crate::evict::{Recreate, Removal};
+use crate::evict::{Evicted, Recreate, Removal};
 use crate::fail::{Fail, Result};
-use crate::manifest::{SHARED_CACHES, build_dirs};
+use crate::manifest::{SHARED_CACHES, SharedCache, build_dirs};
 use crate::output::note;
 use crate::places::{FLOOR_IDLE_MINUTES, FLOOR_INCREMENTAL_IDLE_MINUTES};
-use crate::prune::{Pruner, Run, delete_folder, derived_data};
+use crate::prune::{Pruner, Run, delete_folder, derived_data, replace_cache};
 use crate::text::{counted, human, human_bytes, local_minute};
 use crate::tool::Tool;
 use crate::units::OpenFiles;
@@ -202,13 +206,304 @@ fn delete_idle_increments(tool: &Tool, roots: &[Root], free: &mut Free, target: 
     Ok(())
 }
 
+/// The shared cache that bounds its own size and treats a missing output
+/// file as a miss, so the floor deletes its files one by one.
+const SCCACHE: &str = "sccache";
+
+/// How much the floor deletes from sccache before it reads the free space
+/// again: 1 GiB.
+const SCCACHE_BATCH_KIB: u64 = 1024 * 1024;
+
+/// Deletes what the shared caches hold that nothing wrote to in
+/// FLOOR_IDLE_MINUTES, the biggest cache first, until the volume has <target>
+/// free: sccache's output files, oldest first, and each other cache whole,
+/// keeping its settings (`prune::replace_cache`), since a Gradle cache or a
+/// compilation store with some of its files gone can break the next build.
+fn shrink_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
+    let caches = tool.places.caches();
+    let present: Vec<&SharedCache> = SHARED_CACHES
+        .iter()
+        .filter(|cache| caches.join(cache.name).is_dir())
+        .collect();
+    let dirs: Vec<PathBuf> = present
+        .iter()
+        .map(|cache| caches.join(cache.name))
+        .collect();
+    let measured = tool.measure_all(&dirs)?;
+    let mut order: Vec<_> = present.into_iter().zip(dirs).zip(measured).collect();
+    order.sort_by_key(|entry| std::cmp::Reverse(entry.1.kib));
+    for ((cache, dir), measured) in order {
+        if free.kib >= target {
+            break;
+        }
+        if cache.name == SCCACHE {
+            trim_sccache(tool, &dir, free, target)?;
+            continue;
+        }
+        if tool.written_within(&measured, FLOOR_IDLE_MINUTES) {
+            note(format!(
+                "kept the shared cache {}: something wrote to it in the last {FLOOR_IDLE_MINUTES}m",
+                dir.display()
+            ));
+            continue;
+        }
+        let why = format!(
+            "{}, last write {}; a shared cache, which each checkout fills again as it builds",
+            human(measured.kib),
+            local_minute(measured.newest.unwrap_or(0))
+        );
+        if free.run.dry() {
+            note(format!("would delete {} ({why})", dir.display()));
+            free.freed(measured.kib)?;
+            continue;
+        }
+        match free.pruner.after_move(replace_cache(tool, cache, &dir))? {
+            Some(Evicted::Deleted) => {
+                note(format!("deleted {} ({why})", dir.display()));
+                // The old contents hold their space until the trash is empty.
+                crate::trash::empty_now(&tool.places)?;
+                free.freed(measured.kib)?;
+            }
+            Some(Evicted::InUse) => note(format!(
+                "kept the shared cache {}: a process holds its files",
+                dir.display()
+            )),
+            Some(Evicted::Gone) | None => {}
+        }
+    }
+    Ok(())
+}
+
+/// Deletes sccache's output files in <dir> that nothing wrote to in
+/// FLOOR_IDLE_MINUTES, oldest first, until the volume has <target> free.
+fn trim_sccache(tool: &Tool, dir: &Path, free: &mut Free, target: u64) -> Result<()> {
+    let before = tool.now - (FLOOR_IDLE_MINUTES * 60) as i64;
+    let mut files = Vec::new();
+    collect_files(dir, &mut files)?;
+    files.retain(|(written, _, _)| *written < before);
+    files.sort();
+    let (mut count, mut bytes, mut batch) = (0usize, 0u64, 0u64);
+    for (_, size, path) in files {
+        if free.kib >= target {
+            break;
+        }
+        if !free.run.dry() {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(Fail::Message(format!(
+                        "deleting {}: {error}",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        count += 1;
+        bytes += size;
+        batch += size / 1024;
+        if batch >= SCCACHE_BATCH_KIB {
+            free.freed(batch)?;
+            batch = 0;
+        }
+    }
+    if batch > 0 {
+        free.freed(batch)?;
+    }
+    if count > 0 {
+        note(format!(
+            "{} {} of sccache's that nothing wrote to in {FLOOR_IDLE_MINUTES}m from {} ({}); sccache compiles them again when a build needs them",
+            free.run.deleted(),
+            counted(count, "output file", "output files"),
+            dir.display(),
+            human_bytes(bytes)
+        ));
+    }
+    Ok(())
+}
+
+/// Adds each file under <dir> to <files>, with when it was last written, in
+/// seconds since 1970, and its size in bytes.
+fn collect_files(dir: &Path, files: &mut Vec<(i64, u64, PathBuf)>) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(Fail::Message(format!("listing {}: {error}", dir.display()))),
+    };
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| Fail::Message(format!("listing {}: {error}", dir.display())))?;
+        let path = entry.path();
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(Fail::Message(format!(
+                    "reading {}: {error}",
+                    path.display()
+                )));
+            }
+        };
+        if meta.is_dir() {
+            collect_files(&path, files)?;
+        } else if meta.is_file() {
+            files.push((meta.mtime(), meta.len(), path));
+        }
+    }
+    Ok(())
+}
+
+/// An app checkout on this Mac that the floor may remove.
+struct AppCandidate {
+    root: PathBuf,
+    checkout: Checkout,
+    repo: String,
+    lane: crate::lane::Lane,
+    /// When a build last used it, in seconds since 1970; 0 when none has.
+    used: i64,
+    kib: u64,
+}
+
+/// Removes the app checkouts on this Mac that no build holds, the one no
+/// build used for longest first, until the volume has <target> free: takes
+/// each out of its lane, removes its worktree and deletes its build root, as
+/// `lane_size::shrink` removes one builds added on a host. Each lane keeps
+/// its last checkout, so it can still build. Returns why it kept the first
+/// checkout it kept while the volume was still under the target, which the
+/// warning names.
+fn remove_app_checkouts(
+    tool: &Tool,
+    roots: &[Root],
+    free: &mut Free,
+    target: u64,
+) -> Result<Option<String>> {
+    let ssh = tool.ssh();
+    let mut found = Vec::new();
+    for root in roots {
+        let Some(checkout) = &root.live else { continue };
+        let Some(lane) = root.app_lane(&tool.places)? else {
+            continue;
+        };
+        let repo = checkout.repo();
+        let at = crate::lane_size::RepoLane {
+            places: &tool.places,
+            ssh: &ssh,
+            repo: &repo,
+            lane,
+        };
+        let used = crate::lane_size::last_use(at, &checkout.name())?.unwrap_or(0);
+        found.push((root.path.clone(), checkout.clone(), repo, lane, used));
+    }
+    let paths: Vec<PathBuf> = found.iter().map(|found| found.0.clone()).collect();
+    let mut candidates: Vec<AppCandidate> = found
+        .into_iter()
+        .zip(tool.measure_all(&paths)?)
+        .map(
+            |((root, checkout, repo, lane, used), measured)| AppCandidate {
+                root,
+                checkout,
+                repo,
+                lane,
+                used,
+                kib: measured.kib,
+            },
+        )
+        .collect();
+    candidates.sort_by(|a, b| a.used.cmp(&b.used).then_with(|| a.root.cmp(&b.root)));
+    let mut kept = None;
+    for candidate in candidates {
+        if free.kib >= target {
+            break;
+        }
+        let name = candidate.checkout.name();
+        let shown = format!(
+            "{} from {}'s {} app checkouts",
+            candidate.checkout.top.display(),
+            candidate.repo,
+            candidate.lane.word()
+        );
+        let keep = |why: String, kept: &mut Option<String>| {
+            note(format!("kept {shown}: {why}"));
+            kept.get_or_insert(format!("{shown}, but {why}"));
+        };
+        if tool
+            .places
+            .app_checkouts_of(&candidate.repo, candidate.lane)?
+            .len()
+            <= 1
+        {
+            keep("it is the lane's last app checkout".to_string(), &mut kept);
+            continue;
+        }
+        let Some(lock) =
+            crate::lane_size::lock_checkout(&tool.places, &candidate.repo, candidate.lane, &name)?
+        else {
+            keep("a build holds it".to_string(), &mut kept);
+            continue;
+        };
+        let why = format!(
+            "{}; the build volume had {} free, under the target of {}, and no build used it since {}",
+            human(candidate.kib),
+            human(free.kib),
+            human(target),
+            local_minute(candidate.used)
+        );
+        if free.run.dry() {
+            note(format!("would remove {shown} ({why})"));
+            free.freed(candidate.kib)?;
+            continue;
+        }
+        let top = candidate.checkout.top.display().to_string();
+        let removed = boards::git(&candidate.checkout.main)
+            .args(["worktree", "remove", "--force", &top])
+            .output();
+        match removed {
+            Ok(output) if output.status.success() => {}
+            Ok(output) => {
+                keep(
+                    format!(
+                        "git could not remove its worktree: {}",
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ),
+                    &mut kept,
+                );
+                continue;
+            }
+            Err(error) => {
+                keep(format!("git did not start: {error}"), &mut kept);
+                continue;
+            }
+        }
+        let removal = crate::lane::Removed {
+            at: tool.now,
+            entry: name.clone(),
+            why: why.clone(),
+        };
+        crate::lane_size::take_out(
+            &tool.places,
+            &candidate.repo,
+            candidate.lane,
+            &lock,
+            Some(removal),
+        )?;
+        note(format!(
+            "removed {shown}, its worktree and its build root ({why})"
+        ));
+        free.freed(candidate.kib)?;
+    }
+    Ok(kept)
+}
+
 /// Brings the volume's free space up to the target, the floor plus its
 /// margin, once <pruner> finds it under where that pruner starts (`Pruner`),
 /// waiting for each deletion so the next free-space reading counts it: the
 /// trash, the roots of checkouts that are gone, DerivedData's entries, every
 /// checkout's idle incremental folders, then whole folders of the other
-/// checkouts, each least recently written first and only when nothing is
-/// using it or wrote to it lately. Says what it deleted and the free space
+/// checkouts, then the shared caches' idle contents (`shrink_caches`), each
+/// least recently written first and only when nothing is using it or wrote
+/// to it lately, and last, in prune only, the app checkouts no build holds
+/// (`remove_app_checkouts`). Says what it deleted and the free space
 /// after. When everything left is in use, freshly written or kept and the
 /// volume is still under the floor, it warns, naming the biggest folders, and
 /// setup fails under the hard floor. A dry <run> deletes nothing and says
@@ -238,8 +533,14 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
     } else {
         "deleting"
     };
+    let last = match pruner {
+        Pruner::Prune => {
+            ", then the app checkouts no build holds, the one no build used for longest first, keeping each lane's last"
+        }
+        Pruner::Setup => "",
+    };
     note(format!(
-        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then incremental folders nothing wrote to in {FLOOR_INCREMENTAL_IDLE_MINUTES}m, then idle build folders of unclaimed side and job worktrees, least recently written first, until it has {} free",
+        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then incremental folders nothing wrote to in {FLOOR_INCREMENTAL_IDLE_MINUTES}m, then idle build folders of unclaimed side and job worktrees, least recently written first, then what the shared caches hold that nothing wrote to in {FLOOR_IDLE_MINUTES}m{last}, until it has {} free",
         human(start),
         human(target)
     ));
@@ -311,6 +612,14 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
         );
         free.delete(&candidate.path, candidate.measured.kib, Recreate::Yes, &why)?;
     }
+    if free.kib < target {
+        shrink_caches(tool, &mut free, target)?;
+    }
+    let kept_app = if pruner == Pruner::Prune && free.kib < target {
+        remove_app_checkouts(tool, roots, &mut free, target)?
+    } else {
+        None
+    };
     let free = free.kib;
     note(format!(
         "{} {}; the build volume {} {} free, against a target of {}",
@@ -403,13 +712,18 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
             path.display()
         ));
     }
-    lines.push("Shared caches, which only their caps delete:".to_string());
+    lines.push(format!(
+        "Shared caches, whose contents the floor deletes once nothing wrote to them for {FLOOR_IDLE_MINUTES}m:"
+    ));
     for dir in &caches {
         lines.push(format!(
             "    {}  {}",
             human(kib.next().expect("measured")),
             dir.display()
         ));
+    }
+    if let Some(kept) = kept_app {
+        lines.push(format!("The next app checkout prune would remove: {kept}."));
     }
     lines.push(
         "Retire finished side worktrees (builds retire), or delete idle build folders (builds prune --idle <minutes>)."

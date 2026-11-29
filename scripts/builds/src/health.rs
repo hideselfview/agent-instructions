@@ -2214,8 +2214,21 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
                     return crate::prune::cmd_prune(tool, &none).map_err(|fault| fault.text());
                 }
                 crate::host_setup::ask_builds_there(&tool.places, &ssh, host, "prune", "pruning")
-                    .map_err(|fault| fault.text())?
-                    .map(|_| ())
+                    .map_err(|fault| fault.text())??;
+                // The host's own prune cannot remove its app checkouts: the
+                // lanes' sets are on this Mac.
+                let relieved = crate::lane_size::relieve_host(
+                    &tool.places,
+                    &ssh,
+                    host,
+                    tool.rules.floor_kib,
+                    crate::prune::Run::Real,
+                )
+                .map_err(|fault| fault.text())?;
+                for line in relieved {
+                    crate::output::note(line);
+                }
+                Ok(())
             },
             probe: &|host| crate::host::probe(&tool.places, &ssh, host),
             measure: &|host| {

@@ -320,6 +320,15 @@ fn copy_settings(
     Ok(())
 }
 
+/// Replaces the shared cache <cache> at <dir> with an otherwise empty folder
+/// holding its settings, as `prune_caches` does once a cache is over its cap;
+/// the old contents go to the trash.
+pub(crate) fn replace_cache(tool: &Tool, cache: &SharedCache, dir: &Path) -> Result<Evicted> {
+    crate::evict::replace(&tool.places, &tool.system, dir, &|live, replacement| {
+        copy_settings(live, replacement, cache.settings, &copy_preserving)
+    })
+}
+
 /// `cp -Rp <from> <to>`: the files with their modes and times.
 fn copy_preserving(from: &Path, to: &Path) -> Result<()> {
     let status = Command::new("cp")
@@ -825,8 +834,9 @@ fn naming_texts(tops: &[&Path], files: &[String]) -> std::result::Result<Vec<Str
 
 /// `builds prune [--dry-run] [--idle <minutes> [--include-warm]]`. Also
 /// retires the free side worktrees, removes the
-/// worktrees on the hosts that no checkout's jobs use, and runs each host's
-/// own prune with the same options (`prune_hosts`). A prune that
+/// worktrees on the hosts that no checkout's jobs use, runs each host's
+/// own prune with the same options (`prune_hosts`), and then removes app
+/// checkouts on a host still under the floor (`lane_size::relieve_hosts`). A prune that
 /// deletes holds the prune lock while it runs and records when it finished
 /// (prune_schedule.rs).
 pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
@@ -869,6 +879,7 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     crate::remote_worktrees::prune(&tool.places, &ssh, run, job_idle)?;
     crate::lane_size::shrink_all(&tool.places, &ssh, run, crate::app_timing::now())?;
     prune_hosts(&tool.places, &ssh, args.words())?;
+    crate::lane_size::relieve_hosts(&tool.places, &ssh, tool.rules.floor_kib, run)?;
     let roots = tool.roots()?;
     for root in &roots {
         let Some(checkout) = &root.live else {

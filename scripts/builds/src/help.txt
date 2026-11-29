@@ -1291,7 +1291,7 @@ host, builds removes the new checkout, so the next build makes it again.
 A build that joins a lane's queue, and `builds prune`, remove each
 checkout builds added that no build has used for 60 minutes, with its worktree
 and build folders on the host. A checkout a person added stays until a person
-removes it. builds reads and changes a lane's set of checkouts, and a build
+removes it, or until prune removes it under the free-space floor (DISK). builds reads and changes a lane's set of checkouts, and a build
 takes a checkout's lock, only under the lane's queue lock, so two builds never
 add the same checkout and no build takes one that builds is removing. `builds
 queue` and the dashboard show when and why builds added or removed each one.
@@ -3359,17 +3359,28 @@ when the volume has less free than the floor, and `prune` starts as soon as
 the volume has less free than the target. Each finishes emptying the trash,
 then deletes the build roots of checkouts that are gone, DerivedData's idle
 entries, then the incremental folders nothing wrote inside for 60 minutes in
-every checkout (claimed ones, main and the app checkouts included), and then
+every checkout (claimed ones, main and the app checkouts included), then
 the whole folders that nothing wrote to for 30 minutes in the side worktrees no
 agent claims, in a host's job worktrees no job claims and, but for the
-folders its own lane builds into, in every app checkout, never in main. Each
-kind goes least recently written first, until the volume has the target free. builds says what it deletes and why, and
-a last line gives the space it freed and the free space after. If builds can't
-reach the floor, it warns, naming the free space and the biggest folders, and
-the build goes on: whoever runs the agents stops starting more. Only under the
+folders its own lane builds into, in every app checkout, never in main. Then
+it deletes what the shared caches hold that nothing wrote to for 30 minutes,
+the biggest cache first: sccache's output files, oldest first, and each other
+cache whole but for the settings it holds. Last, and only in prune, it removes
+the app checkouts no build holds, the one no build used for longest first,
+each lane's last checkout excepted: it takes the checkout out of its lane and
+deletes its worktree and build folders, which costs the lane a checkout until
+a waiting build adds one on a host with room (APP BUILDS). An app checkout goes
+last because a lane with fewer checkouts runs fewer builds at once. For a host,
+the host's own prune does all but the last step, and this Mac's prune, or
+`builds health`, removes the host's app checkouts while its volume stays under
+the floor, asking the host for its free space after each. Each kind goes least
+recently written first, until the volume has the target free. builds says what
+it deletes and why, and a last line gives the space it freed and the free space
+after. If builds can't reach the floor, it warns, naming the free space, the
+biggest folders and the next app checkout prune would remove and why it did
+not, and the build goes on: whoever runs the agents stops starting more. Only under the
 hard floor of 10 GiB (BUILDS_HARD_FLOOR_GIB) does setup fail, before the build
-starts, rather than let the build run out of space halfway. These deletions
-never touch a shared cache.
+starts, rather than let the build run out of space halfway.
 
 DerivedData. bae passes -derivedDataPath into a .build folder in the checkout
 (scripts/xcode-trees.sh is its one definition, and a pre-commit check refuses
@@ -3566,6 +3577,11 @@ a toolchain upgrade is fine.
                               own prune with the same options, which keeps
                               the host's app checkouts warm, and prints what
                               each host's prune says behind the host's name.
+                              Then, for a host whose volume is still under
+                              the floor, it removes the host's app checkouts
+                              no build holds, the one no build used for
+                              longest first, each lane's last excepted, until
+                              the host has the floor free (Free-space floor).
                               A host that does not answer, or whose prune
                               fails, does not stop the other hosts' prunes.
                               Last, when the volume has less free than the

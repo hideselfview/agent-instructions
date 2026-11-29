@@ -21,7 +21,8 @@
 //! (`shrink`): its worktree and build folders on the host first, holding its
 //! lock so no build takes it meanwhile, then its line in the set, with a line
 //! in the lane's removal record that says why. A checkout a person added
-//! stays until a person removes it.
+//! stays until a person removes it, or until the free-space floor takes it
+//! (`relieve_host`, floor.rs), the floor's last step.
 //!
 //! Every read and change of the set that decides which checkouts there are
 //! happens under the lane's queue guard (queue.rs `Queue::guard`), as does
@@ -566,6 +567,119 @@ pub fn take_out(
     }
     drop(guard);
     queue::repoint(places, repo, lane)
+}
+
+/// Removes the app checkouts on <host> that no build holds, the one no build
+/// used for longest first, while the host's build volume has less free than
+/// <floor_kib>, after its own prune deleted everything else it may: the
+/// floor's last step (floor.rs), which only this Mac can take for a host,
+/// since the lanes' sets are here. Each lane keeps its last checkout. After
+/// each removal it asks the host for its free space again. With <run> dry, it
+/// says which checkout it would remove first. Returns one line for each
+/// checkout it removed or kept, for `builds health` to show.
+pub fn relieve_host(
+    places: &Places,
+    ssh: &Ssh,
+    host: &Host,
+    floor_kib: u64,
+    run: Run,
+) -> Result<Vec<String>> {
+    let mut lines = Vec::new();
+    let mut free_kib = match host::probe(places, ssh, host) {
+        Ok(probe) => probe.free_kib,
+        Err(said) => {
+            lines.push(format!("kept host {}'s app checkouts: {said}", host.name));
+            return Ok(lines);
+        }
+    };
+    if free_kib >= floor_kib {
+        return Ok(lines);
+    }
+    let mut found = Vec::new();
+    for repo in places.repo_folder_names()? {
+        for lane in crate::repo_lanes::with_files(places, &repo)? {
+            for entry in places.app_checkouts_of(&repo, lane)? {
+                if split(&entry).is_none_or(|(on, _)| on != host.name) {
+                    continue;
+                }
+                let at = RepoLane {
+                    places,
+                    ssh,
+                    repo: &repo,
+                    lane,
+                };
+                let used = last_use(at, &entry)?.unwrap_or(0);
+                found.push((used, repo.clone(), lane, entry));
+            }
+        }
+    }
+    found.sort();
+    for (used, repo, lane, entry) in found {
+        if free_kib >= floor_kib {
+            break;
+        }
+        let shown = format!("{entry} from {repo}'s {} app checkouts", lane.word());
+        if places.app_checkouts_of(&repo, lane)?.len() <= 1 {
+            lines.push(format!("kept {shown}: it is the lane's last app checkout"));
+            continue;
+        }
+        let Some(lock) = lock_checkout(places, &repo, lane, &entry)? else {
+            lines.push(format!("kept {shown}: a build holds it"));
+            continue;
+        };
+        let why = format!(
+            "host {} had {} free, under the floor of {}, after its own prune, and no build used it for {} minutes",
+            host.name,
+            human(free_kib),
+            human(floor_kib),
+            minutes_since(crate::app_timing::now(), used)
+        );
+        if run.dry() {
+            lines.push(format!("would remove {shown} ({why})"));
+            break;
+        }
+        let removed_there =
+            match RemoteApp::find(places, ssh, &repo, lane, &entry, lock.reservation()) {
+                Ok(Some(remote)) => remote.remove(),
+                Ok(None) => Err(format!("{entry} is not on a host")),
+                Err(error) => Err(error.text()),
+            };
+        if let Err(said) = removed_there {
+            lines.push(format!("kept {shown}: {said}"));
+            continue;
+        }
+        let removal = Removed {
+            at: crate::app_timing::now(),
+            entry: entry.clone(),
+            why: why.clone(),
+        };
+        take_out(places, &repo, lane, &lock, Some(removal))?;
+        lines.push(format!(
+            "removed {shown} and its worktree and build folders on the host: {why}"
+        ));
+        match host::probe(places, ssh, host) {
+            Ok(probe) => free_kib = probe.free_kib,
+            Err(said) => {
+                lines.push(format!(
+                    "host {} did not answer after the removal: {said}",
+                    host.name
+                ));
+                break;
+            }
+        }
+    }
+    Ok(lines)
+}
+
+/// `relieve_host` for every recorded host, for `builds prune`, after each
+/// host's own prune: prints what it did.
+pub fn relieve_hosts(places: &Places, ssh: &Ssh, floor_kib: u64, run: Run) -> Result<()> {
+    for host in host::read_remote(places)? {
+        for line in relieve_host(places, ssh, &host, floor_kib, run)? {
+            note(line);
+        }
+    }
+    Ok(())
 }
 
 /// `shrink` for every lane of every repo on the volume, for `builds prune`.

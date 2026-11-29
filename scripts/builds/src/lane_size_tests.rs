@@ -389,3 +389,45 @@ fn a_host_with_a_checkout_to_clone_needs_only_what_the_clone_does_not_share() {
     assert!(ios > 8 * GIB && ios < 9 * GIB, "{ios}");
     assert!(android > GIB && android < 2 * GIB, "{android}");
 }
+
+/// A host under the floor after its own prune loses the app checkout no
+/// build used for longest, a person's as well as one builds added, and keeps
+/// its lane's last; a host over the floor loses none.
+#[test]
+fn a_host_under_the_floor_loses_its_least_used_app_checkout_but_a_lanes_last() {
+    const GIB: u64 = 1024 * 1024;
+    let world = World::new("size-floor", "m1:app-1\nm1:app-2\n");
+    let places = &world.places;
+    std::fs::create_dir_all(places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
+    for (entry, hours) in [("m1:app-1", 3), ("m1:app-2", 1)] {
+        std::fs::write(
+            places.app_lock_ended_file("demo", Lane::ANDROID, entry),
+            hours_ago(hours).to_string(),
+        )
+        .unwrap();
+    }
+    let host_home = world.scratch.dir.join("host-home");
+    let worktree = host_home.join("dev/demo-worktrees/app-1");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let host = crate::host::read_remote(places).unwrap().remove(0);
+
+    world.host_has(10, 2.0, 40 * GIB);
+    let lines = relieve_host(places, &world.ssh, &host, 30 * GIB, Run::Real).unwrap();
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(world.entries(), ["m1:app-1", "m1:app-2"]);
+
+    world.host_has(10, 2.0, 10 * GIB);
+    let lines = relieve_host(places, &world.ssh, &host, 30 * GIB, Run::Dry).unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("would remove m1:app-1"), "{lines:?}");
+    assert_eq!(world.entries(), ["m1:app-1", "m1:app-2"]);
+
+    let lines = relieve_host(places, &world.ssh, &host, 30 * GIB, Run::Real).unwrap();
+    assert_eq!(world.entries(), ["m1:app-2"]);
+    assert!(!worktree.exists());
+    assert!(lines[0].starts_with("removed m1:app-1"), "{lines:?}");
+    assert_eq!(
+        lines[1],
+        "kept m1:app-2 from demo's android app checkouts: it is the lane's last app checkout"
+    );
+}
