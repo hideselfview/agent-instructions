@@ -3036,10 +3036,10 @@ builds use its checkouts again.
                               `builds health` aims to keep host <name> in
                               (`local` is this Mac), as the line `band <name>
                               <low> <high>` in `hosts`; `clear` removes it.
-                              Health says to start agents while the load is
-                              under <low> and the host's CPU sits 5% idle or
-                              more, and to start nothing new while the load
-                              is over <high>. A host with no band has 0.75
+                              Health lists the host while its load is under
+                              <low>, its CPU sits 5% idle or more and the
+                              queue holds open work, and says to start
+                              nothing new while the load is over <high>. A host with no band has 0.75
                               to 1.25 times its cores. `band` takes the host
                               name `band` for itself, so `add` refuses it.
                               `setup` on a Mac host copies this Mac's builds
@@ -3783,12 +3783,14 @@ STATUS, HEALTH AND THE DASHBOARD
                               has installed, with what went wrong; this Mac
                               or a host under its load band (HOSTS), its
                               5-minute load under the band's low end, while
-                              items of any project are ready to dispatch
-                              (`builds next`),
-                              when `builds cargo` can run there and its CPU
-                              sat 5% idle or more over a second of `top`
-                              (on Linux, of the counters in /proc/stat)
-                              (start agents), when its CPU sat under 5% idle
+                              the queue of any project holds coordinator
+                              items that run, are ready or wait (the line
+                              counts each), when `builds cargo` can run
+                              there and its CPU sat 5% idle or more over a
+                              second of `top` (on Linux, of the counters in
+                              /proc/stat) (find what holds the work back:
+                              `builds help workflow`, DISPATCH), when its
+                              CPU sat under 5% idle
                               (it has no room: start nothing new, as for a
                               host over its band), and when `builds cargo`
                               cannot run there, the reason it

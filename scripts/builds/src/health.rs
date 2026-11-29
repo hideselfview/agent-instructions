@@ -73,8 +73,8 @@ pub enum FindingKind {
     /// A project's main checkout whose main lacks commits that origin/main
     /// has (main_checkout.rs).
     MainCheckout,
-    /// A host whose cores sit idle while items are ready, or whose load is
-    /// well over its cores (host_load.rs).
+    /// A host whose cores sit idle while the queue holds open work, or whose
+    /// load is over its band (host_load.rs).
     Load,
     /// A host near its limit of processes per user (proc_limit.rs).
     ProcessLimit,
@@ -2324,9 +2324,9 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
     health
         .findings
         .extend(crate::fsevents_log::finding(&tool.places));
-    let ready = crate::host_load::ready_items(&loaded);
+    let queue = crate::host_load::queue(&loaded);
     health.findings.extend(
-        crate::host_load::findings(&measured, ready, tool.rules.floor_kib)
+        crate::host_load::findings(&measured, queue, tool.rules.floor_kib)
             .into_iter()
             .map(|advice| Finding::new(FindingKind::Load, advice)),
     );

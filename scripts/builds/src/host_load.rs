@@ -1,11 +1,13 @@
-//! Whether the build hosts' cores do the work that waits. While items are
-//! ready to dispatch, the coordinator keeps every host's load in its band, and
-//! while every host that takes cargo work is over its band, it starts nothing
-//! new, except items of project builds. `builds health` lists a host whose
-//! load is under its band while items are ready, and a host over its band,
-//! under "needs action", and every ready item of project builds that no agent
-//! runs. A host over its band holds nothing back while another host that takes
-//! cargo work is under its band, because `builds cargo` sends the work there.
+//! Whether the build hosts' cores do the work that waits. While the queue
+//! holds open work, every build host is busy: a host under its band then
+//! means something holds the work back, whether the items run, are ready or
+//! wait, and `builds health` lists such a host under "needs action" with the
+//! queue's counts, so that the coordinator finds what holds the work and
+//! fixes it (`builds help workflow`, DISPATCH). While every host that takes
+//! cargo work is over its band, the coordinator starts nothing new, except
+//! items of project builds, and health lists each host over its band. A host
+//! over its band holds nothing back while another host that takes cargo work
+//! is under its band, because `builds cargo` sends the work there.
 //!
 //! A host's band is the one `builds host band` set (host_band.rs), or the
 //! shares of its cores when it has none. A host whose kernel reports memory
@@ -16,15 +18,17 @@
 //! reads it over one second) has no room, whatever its load: processes that
 //! wait on the disk or on a lock add to the load average without using a
 //! core, so a load under the band does not mean that cores sit idle. Such a
-//! host is never under its band, and while items are ready its line says it
-//! has no room in place of "start agents". Each line says the host's idle
-//! share next to its load.
+//! host is never under its band, and while the queue holds open work its line
+//! says it has no room in place of what to find. Each line says the host's
+//! idle share next to its load.
 //!
 //! Both judge the 5-minute load average: health runs every 5 minutes, and the
 //! 1-minute average rises and falls with each build's steps.
 
 use crate::health::Advice;
 use crate::host::{Host, PassedOver, Probe};
+use crate::lists::Audience;
+use crate::lists::derive::ItemState;
 use crate::lists::store::Loaded;
 
 /// A host whose CPU sits idle less than this share, as a percentage, has no
@@ -57,14 +61,54 @@ impl Measured {
     }
 }
 
-/// The lines for <hosts> while <ready> items are ready to dispatch: each host
-/// that did not answer, each host over its band, and each host under its
-/// band while items are ready. A host that `builds cargo` can give work to
-/// (`host::takes_cargo`, with <floor_kib> of free disk) gets "start agents"
-/// when its CPU has room, and the line that says it has none when its CPU is
+/// The coordinator's open items, by what each does now: an agent runs it, it
+/// can start (`builds next`), or it waits. Backlog items and the design
+/// session's items are left out, since no coordinator starts them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Queue {
+    pub running: usize,
+    pub ready: usize,
+    pub waiting: usize,
+}
+
+impl Queue {
+    fn open(&self) -> usize {
+        self.running + self.ready + self.waiting
+    }
+
+    /// `the queue holds 3 open items (2 running, 1 waiting)`, naming only the
+    /// states some item is in.
+    fn text(&self) -> String {
+        let states: Vec<String> = [
+            (self.running, "running"),
+            (self.ready, "ready"),
+            (self.waiting, "waiting"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, state)| format!("{count} {state}"))
+        .collect();
+        format!(
+            "the queue holds {} ({})",
+            crate::text::counted(self.open(), "open item", "open items"),
+            states.join(", ")
+        )
+    }
+}
+
+/// What an idle host's line tells the coordinator to do.
+const FIND: &str = "find what holds the work back and fix it (builds help workflow, DISPATCH)";
+
+/// The lines for <hosts> while <queue> holds the coordinator's open items:
+/// each host that did not answer, each host over its band, and each host
+/// under its band while the queue holds open work. A host that `builds
+/// cargo` can give work to (`host::takes_cargo`, with <floor_kib> of free
+/// disk) gets the line that says to find what holds the work back when its
+/// CPU has room, and the line that says it has none when its CPU is
 /// saturated; any other gets the reason `builds cargo` passes it over and the
 /// fix, because agents started for its cores would build elsewhere.
-pub fn findings(hosts: &[Measured], ready: usize, floor_kib: u64) -> Vec<Advice> {
+pub fn findings(hosts: &[Measured], queue: Queue, floor_kib: u64) -> Vec<Advice> {
+    let open = queue.open() > 0;
     let mut found = Vec::new();
     // The hosts `builds cargo` can give work to whose 5-minute load is under
     // their band and whose CPU has room, each with its place: while one
@@ -113,10 +157,10 @@ pub fn findings(hosts: &[Measured], ready: usize, floor_kib: u64) -> Vec<Advice>
             } else {
                 "is over its band".to_string()
             })
-        } else if ready > 0 && five < band.low && measured.saturated() {
+        } else if open && five < band.low && measured.saturated() {
             Some(format!(
                 "is under its band by load, but its CPU sits under {SATURATED_IDLE_PERCENT:.0}% idle, so it has no room while {}",
-                crate::text::counted(ready, "item is ready", "items are ready")
+                queue.text()
             ))
         } else {
             None
@@ -137,11 +181,11 @@ pub fn findings(hosts: &[Measured], ready: usize, floor_kib: u64) -> Vec<Advice>
                     elsewhere.join(" and ")
                 )
             }));
-        } else if ready > 0 && five < band.low {
-            let items = crate::text::counted(ready, "item is ready", "items are ready");
+        } else if open && five < band.low {
+            let items = queue.text();
             match crate::host::takes_cargo(host, probe, floor_kib) {
                 Ok(_) => found.push(Advice::said(format!(
-                    "{place} is under its band while {items}: {load}; start agents"
+                    "{place} is under its band while {items}: {load}; {FIND}"
                 ))),
                 Err(why) => found.push(passed_over(&place, &items, &why)),
             }
@@ -172,17 +216,26 @@ fn passed_over(place: &str, items: &str, why: &PassedOver) -> Advice {
     }
 }
 
-/// The items ready to dispatch (`builds next`) in every project whose store
-/// loads. `lists::running::findings` names each store that fails to load.
-pub fn ready_items(loaded: &std::result::Result<Vec<Loaded>, String>) -> usize {
-    loaded
-        .iter()
-        .flatten()
-        .filter_map(|store| store.lists.as_ref().ok())
-        .map(|lists| {
-            crate::lists::derive::dispatch_order(lists, crate::lists::Audience::Coordinator).len()
-        })
-        .sum()
+/// The coordinator's open items in every project whose store loads.
+/// `lists::running::findings` names each store that fails to load.
+pub fn queue(loaded: &std::result::Result<Vec<Loaded>, String>) -> Queue {
+    let mut queue = Queue::default();
+    let stores = loaded.iter().flatten();
+    for lists in stores.filter_map(|store| store.lists.as_ref().ok()) {
+        for item in lists
+            .items
+            .iter()
+            .filter(|item| item.r#for == Audience::Coordinator)
+        {
+            match crate::lists::derive::item_state(lists, item) {
+                ItemState::Running => queue.running += 1,
+                ItemState::Ready => queue.ready += 1,
+                ItemState::Waiting => queue.waiting += 1,
+                ItemState::Backlog | ItemState::DesignSession => {}
+            }
+        }
+    }
+    queue
 }
 
 #[cfg(test)]

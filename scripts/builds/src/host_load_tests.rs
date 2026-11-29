@@ -59,64 +59,106 @@ fn measured(hosts: &[(Host, std::result::Result<Probe, String>)]) -> Vec<Measure
         .collect()
 }
 
-fn lines(hosts: &[(Host, std::result::Result<Probe, String>)], ready: usize) -> Vec<String> {
-    lines_of(&measured(hosts), ready)
+/// A queue of <ready> items that can start, and none that run or wait.
+fn ready(ready: usize) -> Queue {
+    Queue {
+        ready,
+        ..Queue::default()
+    }
 }
 
-fn lines_of(hosts: &[Measured], ready: usize) -> Vec<String> {
-    findings(hosts, ready, 50)
+fn lines(hosts: &[(Host, std::result::Result<Probe, String>)], queue: Queue) -> Vec<String> {
+    lines_of(&measured(hosts), queue)
+}
+
+fn lines_of(hosts: &[Measured], queue: Queue) -> Vec<String> {
+    findings(hosts, queue, 50)
         .iter()
         .map(Advice::line)
         .collect()
 }
 
+/// The end of a line for an idle host while the queue holds open work.
+const FIND: &str = "find what holds the work back and fix it (builds help workflow, DISPATCH)";
+
 const DEFAULT_BAND: &str = "7.5 to 12.5";
 
 /// A host with no band is under it while its 5-minute load is under three
-/// quarters of its cores and items are ready: health names the host and the
-/// ready items.
+/// quarters of its cores, and while the queue holds open work health names
+/// the host and the queue, and says to find what holds the work back.
 #[test]
-fn a_host_under_its_band_while_items_are_ready_asks_for_agents() {
+fn a_host_under_its_band_while_items_are_ready_asks_to_find_what_holds_them() {
     let hosts = [
         (host(LOCAL, Some(1.0)), loaded(2.0)),
         (host("m1", Some(0.8)), loaded(7.4)),
     ];
     assert_eq!(
-        lines(&hosts, 3),
+        lines(&hosts, ready(3)),
         [
             format!(
-                "this Mac is under its band while 3 items are ready: {}; start agents",
+                "this Mac is under its band while the queue holds 3 open items (3 ready): {}; {FIND}",
                 load("2.0", DEFAULT_BAND)
             ),
             format!(
-                "host m1 is under its band while 3 items are ready: {}; start agents",
+                "host m1 is under its band while the queue holds 3 open items (3 ready): {}; {FIND}",
                 load("7.4", DEFAULT_BAND)
             ),
         ]
     );
     assert_eq!(
-        lines(&[(host("m1", Some(0.8)), loaded(2.0))], 1),
+        lines(&[(host("m1", Some(0.8)), loaded(2.0))], ready(1)),
         [format!(
-            "host m1 is under its band while 1 item is ready: {}; start agents",
+            "host m1 is under its band while the queue holds 1 open item (1 ready): {}; {FIND}",
             load("2.0", DEFAULT_BAND)
         )]
     );
 }
 
-/// Nothing ready needs nothing, and a host loaded inside its band needs
+/// Items that run or wait leave the hosts' cores as much to do as items that
+/// are ready: an idle host while the queue holds any of them is a fault, and
+/// its line counts each kind that the queue holds.
+#[test]
+fn a_host_under_its_band_while_items_run_or_wait_asks_to_find_what_holds_them() {
+    let hosts = [(host("m1", Some(0.8)), loaded(2.0))];
+    let running = Queue {
+        running: 3,
+        ..Queue::default()
+    };
+    assert_eq!(
+        lines(&hosts, running),
+        [format!(
+            "host m1 is under its band while the queue holds 3 open items (3 running): {}; {FIND}",
+            load("2.0", DEFAULT_BAND)
+        )]
+    );
+    let mixed = Queue {
+        running: 2,
+        ready: 0,
+        waiting: 1,
+    };
+    assert_eq!(
+        lines(&hosts, mixed),
+        [format!(
+            "host m1 is under its band while the queue holds 3 open items (2 running, 1 waiting): {}; {FIND}",
+            load("2.0", DEFAULT_BAND)
+        )]
+    );
+}
+
+/// An empty queue needs nothing, and a host loaded inside its band needs
 /// nothing either.
 #[test]
-fn a_host_under_its_band_with_nothing_ready_or_inside_it_needs_nothing() {
-    assert!(lines(&[(host(LOCAL, Some(1.0)), loaded(0.0))], 0).is_empty());
+fn a_host_under_its_band_with_an_empty_queue_or_inside_it_needs_nothing() {
+    assert!(lines(&[(host(LOCAL, Some(1.0)), loaded(0.0))], ready(0)).is_empty());
     let busy = [
         (host(LOCAL, Some(1.0)), loaded(7.5)),
         (host("m1", Some(0.8)), loaded(12.5)),
     ];
-    assert!(lines(&busy, 4).is_empty());
+    assert!(lines(&busy, ready(4)).is_empty());
 }
 
 /// A host whose 5-minute load is over its band is over it, whether or not
-/// items are ready, and holds the queue back when no other host that takes
+/// the queue holds work, and holds the queue back when no other host that takes
 /// cargo work is under its band.
 #[test]
 fn a_host_over_its_band_asks_to_start_nothing_new() {
@@ -128,12 +170,12 @@ fn a_host_over_its_band_asks_to_start_nothing_new() {
         "this Mac is over its band: {}; start nothing new, except builds items, which this does not hold back",
         load("12.6", DEFAULT_BAND)
     );
-    assert_eq!(lines(&hosts, 2), std::slice::from_ref(&said));
-    assert_eq!(lines(&hosts, 0), [said]);
+    assert_eq!(lines(&hosts, ready(2)), std::slice::from_ref(&said));
+    assert_eq!(lines(&hosts, ready(0)), [said]);
 }
 
 /// This Mac over its band while m1 is under its own: builds cargo sends the
-/// work to m1, so health says to start agents for m1 and does not hold the
+/// work to m1, so health names m1's idle cores and does not hold the
 /// queue.
 #[test]
 fn a_host_over_its_band_holds_nothing_back_while_another_host_is_under_its_band() {
@@ -142,14 +184,14 @@ fn a_host_over_its_band_holds_nothing_back_while_another_host_is_under_its_band(
         (host("m1", Some(0.8)), loaded(2.0)),
     ];
     assert_eq!(
-        lines(&hosts, 2),
+        lines(&hosts, ready(2)),
         [
             format!(
                 "this Mac is over its band: {}; builds cargo sends its work to host m1, which is under its band, so this holds nothing back",
                 load("12.6", DEFAULT_BAND)
             ),
             format!(
-                "host m1 is under its band while 2 items are ready: {}; start agents",
+                "host m1 is under its band while the queue holds 2 open items (2 ready): {}; {FIND}",
                 load("2.0", DEFAULT_BAND)
             ),
         ]
@@ -159,7 +201,7 @@ fn a_host_over_its_band_holds_nothing_back_while_another_host_is_under_its_band(
         (host(LOCAL, Some(1.0)), loaded(12.6)),
         (host("m1", None), loaded(2.0)),
     ];
-    assert!(lines(&hosts, 0)[0].contains("start nothing new"));
+    assert!(lines(&hosts, ready(0))[0].contains("start nothing new"));
 }
 
 /// A host's own band replaces the shares of its cores: this Mac aims for 25
@@ -173,20 +215,20 @@ fn a_hosts_band_sets_where_it_is_under_and_over() {
         ]
     };
     // Inside both bands, and exactly on their edges: nothing to say.
-    assert!(lines(&hosts(25.0, 20.0), 3).is_empty());
-    assert!(lines(&hosts(30.0, 25.0), 3).is_empty());
+    assert!(lines(&hosts(25.0, 20.0), ready(3)).is_empty());
+    assert!(lines(&hosts(30.0, 25.0), ready(3)).is_empty());
     // A load that the default shares would call over is under this band.
     assert_eq!(
-        lines(&hosts(24.9, 25.0), 1),
+        lines(&hosts(24.9, 25.0), ready(1)),
         [format!(
-            "this Mac is under its band while 1 item is ready: {}; start agents",
+            "this Mac is under its band while the queue holds 1 open item (1 ready): {}; {FIND}",
             load("24.9", "25 to 30")
         )]
     );
     // Over the high end of m1's band while this Mac has room: nothing new
     // waits on m1.
     assert_eq!(
-        lines(&hosts(27.0, 25.1), 0),
+        lines(&hosts(27.0, 25.1), ready(0)),
         [format!(
             "host m1 is over its band: {}; start nothing new, except builds items, which this does not hold back",
             load("25.1", "20 to 25")
@@ -210,26 +252,26 @@ fn a_host_under_memory_pressure_is_over_its_band_whatever_its_load() {
     };
     let memory = "memory pressure warning, 4% free, swap 2048M used";
     assert_eq!(
-        lines(&[(host(LOCAL, Some(1.0)), swapping(9.0))], 0),
+        lines(&[(host(LOCAL, Some(1.0)), swapping(9.0))], ready(0)),
         [format!(
             "this Mac is under memory pressure, which puts it over its band whatever its load: its 5-minute load is 9.0 on 10 cores, against a band of {DEFAULT_BAND}; CPU 50% idle; {memory}; start nothing new, except builds items, which this does not hold back"
         )]
     );
     // A load over the band says so first.
     assert!(
-        lines(&[(host(LOCAL, Some(1.0)), swapping(13.0))], 0)[0]
+        lines(&[(host(LOCAL, Some(1.0)), swapping(13.0))], ready(0))[0]
             .starts_with("this Mac is over its band: ")
     );
     // A host with swap in use but normal pressure is judged by its load.
     let mut calm = loaded(1.0).unwrap();
     calm.memory.swap_used_mib = 2400.0;
-    assert!(lines(&[(host(LOCAL, Some(1.0)), Ok(calm))], 0).is_empty());
+    assert!(lines(&[(host(LOCAL, Some(1.0)), Ok(calm))], ready(0)).is_empty());
     // A host under pressure is never idle, however low its load.
     let hosts = [
         (host(LOCAL, Some(1.0)), swapping(1.0)),
         (host("m1", Some(0.8)), loaded(9.0)),
     ];
-    let said = lines(&hosts, 2);
+    let said = lines(&hosts, ready(2));
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
         said[0].starts_with("this Mac is under memory pressure"),
@@ -237,10 +279,10 @@ fn a_host_under_memory_pressure_is_over_its_band_whatever_its_load() {
     );
 }
 
-/// A host whose CPU sits under 5% idle has no room while items are ready,
-/// though its load is under its band: the line says so in place of "start
-/// agents", and the host gives no room to another over its band. Inside its
-/// band, or with nothing ready, it needs nothing. An idle share health could
+/// A host whose CPU sits under 5% idle has no room while the queue holds open
+/// work, though its load is under its band: the line says so in place of
+/// what to find, and the host gives no room to another over its band. Inside
+/// its band, or with an empty queue, it needs nothing. An idle share health could
 /// not read leaves the host judged by its load, and the line says why.
 #[test]
 fn a_host_whose_cpu_sits_idle_under_5_percent_has_no_room() {
@@ -249,40 +291,40 @@ fn a_host_whose_cpu_sits_idle_under_5_percent_has_no_room() {
         probe: loaded(17.9),
         idle,
     };
-    let saturated = "host m1 is under its band by load, but its CPU sits under 5% idle, so it has no room while 3 items are ready: its 5-minute load is 17.9 on 10 cores, against a band of 20 to 25; CPU 0% idle; memory pressure normal, 80% free, swap 0M used";
+    let saturated = "host m1 is under its band by load, but its CPU sits under 5% idle, so it has no room while the queue holds 3 open items (3 ready): its 5-minute load is 17.9 on 10 cores, against a band of 20 to 25; CPU 0% idle; memory pressure normal, 80% free, swap 0M used";
     assert_eq!(
-        lines_of(&[m1(Ok(0.4))], 3),
+        lines_of(&[m1(Ok(0.4))], ready(3)),
         [format!(
             "{saturated}; start nothing new, except builds items, which this does not hold back"
         )]
     );
-    assert!(lines_of(&[m1(Ok(0.4))], 0).is_empty());
+    assert!(lines_of(&[m1(Ok(0.4))], ready(0)).is_empty());
     let over_here = Measured {
         host: host(LOCAL, Some(1.0)),
         probe: loaded(12.6),
         idle: Ok(30.0),
     };
-    let said = lines_of(&[over_here, m1(Ok(0.4))], 3);
+    let said = lines_of(&[over_here, m1(Ok(0.4))], ready(3));
     assert!(
         said[0].ends_with("start nothing new, except builds items, which this does not hold back"),
         "{said:?}"
     );
     assert!(said[1].starts_with(saturated), "{said:?}");
-    let unknown = lines_of(&[m1(Err("top failed".to_string()))], 3);
+    let unknown = lines_of(&[m1(Err("top failed".to_string()))], ready(3));
     assert_eq!(
         unknown,
-        [
-            "host m1 is under its band while 3 items are ready: its 5-minute load is 17.9 on 10 cores, against a band of 20 to 25; CPU idle share unknown (top failed); memory pressure normal, 80% free, swap 0M used; start agents"
-        ]
+        [format!(
+            "host m1 is under its band while the queue holds 3 open items (3 ready): its 5-minute load is 17.9 on 10 cores, against a band of 20 to 25; CPU idle share unknown (top failed); memory pressure normal, 80% free, swap 0M used; {FIND}"
+        )]
     );
     let inside = Measured {
         probe: loaded(22.0),
         ..m1(Ok(0.0))
     };
-    assert!(lines_of(&[inside], 3).is_empty());
+    assert!(lines_of(&[inside], ready(3)).is_empty());
 }
 
-/// Idle cores that `builds cargo` never uses ask for no agents. Health says
+/// Idle cores that `builds cargo` never uses ask for no work. Health says
 /// why `builds cargo` passes the host over and what fixes it: a host under the
 /// free-disk floor, one whose git fails, and one with no measured core speed.
 #[test]
@@ -308,32 +350,32 @@ fn a_host_that_takes_no_cargo_job_says_why_and_how_to_fix_it() {
         (host("new", None), Ok(roomy)),
     ];
     let floor_kib = 30 * 1024 * 1024;
-    let lines: Vec<String> = findings(&measured(&hosts), 5, floor_kib)
+    let lines: Vec<String> = findings(&measured(&hosts), ready(5), floor_kib)
         .iter()
         .map(Advice::line)
         .collect();
     assert_eq!(
         lines,
         [
-            "host refusing is under its band while 5 items are ready, but builds cargo passes it over: refusing refuses jobs (git fails there: no license). Fix git on refusing",
-            "host full is under its band while 5 items are ready, but builds cargo passes it over: full has 29.0G free, under the floor of 30.0G. Free disk there (builds help, DISK), starting with `builds prune`",
-            "host new is under its band while 5 items are ready, but builds cargo passes it over: new has no measured core speed (`builds host setup new`)",
+            "host refusing is under its band while the queue holds 5 open items (5 ready), but builds cargo passes it over: refusing refuses jobs (git fails there: no license). Fix git on refusing",
+            "host full is under its band while the queue holds 5 open items (5 ready), but builds cargo passes it over: full has 29.0G free, under the floor of 30.0G. Free disk there (builds help, DISK), starting with `builds prune`",
+            "host new is under its band while the queue holds 5 open items (5 ready), but builds cargo passes it over: new has no measured core speed (`builds host setup new`)",
         ]
     );
 }
 
 /// A host `builds cargo` passes over gets no line while it is busy or while
-/// no item is ready, as for any other host.
+/// the queue is empty, as for any other host.
 #[test]
-fn a_host_that_takes_no_cargo_job_needs_nothing_unless_idle_with_items_ready() {
+fn a_host_that_takes_no_cargo_job_needs_nothing_unless_idle_with_open_work() {
     let full = |five| {
         Ok(Probe {
             free_kib: 10,
             ..loaded(five).unwrap()
         })
     };
-    assert!(lines(&[(host("full", Some(1.0)), full(0.0))], 0).is_empty());
-    assert!(lines(&[(host("full", Some(1.0)), full(8.0))], 5).is_empty());
+    assert!(lines(&[(host("full", Some(1.0)), full(0.0))], ready(0)).is_empty());
+    assert!(lines(&[(host("full", Some(1.0)), full(8.0))], ready(5)).is_empty());
 }
 
 /// A host that does not say its load is a finding that names the host and
@@ -346,9 +388,58 @@ fn a_host_whose_probe_fails_is_named_with_the_error() {
         (host("m1", Some(0.8)), Err("ssh to u@m1 failed".to_string())),
     ];
     assert_eq!(
-        lines(&hosts, 0),
+        lines(&hosts, ready(0)),
         [
             "host m1 did not say its load, so health cannot tell whether it is under or over its band: ssh to u@m1 failed"
         ]
     );
+}
+
+/// The queue counts each coordinator item by what it does now, in every
+/// project whose store loads: an item an agent runs, one that can start, and
+/// one that waits. A backlog item and a design session's item give a
+/// coordinator nothing to start, so neither counts.
+#[test]
+fn the_queue_counts_the_coordinators_open_items_by_state() {
+    use crate::lists::fixtures::{NOON, db, item, question, read, set_audience, stamp};
+    use crate::lists::{Audience, Running, Wait};
+    let db = db();
+    let asked = question(&db);
+    item(&db, vec![]);
+    item(&db, vec![Wait::Question(asked)]);
+    let running = item(&db, vec![]);
+    crate::lists::running::start(
+        &db,
+        &[running],
+        &[Running {
+            worktree: "/d/bae-worktrees/side-1".into(),
+            branch: "b".into(),
+            brief: "p".into(),
+            since: stamp(NOON),
+            tier: crate::model_tier::Tier::Implementation,
+        }],
+    )
+    .unwrap();
+    let later = item(&db, vec![]);
+    crate::lists::item::move_to_backlog(&db, &[(later, "later".to_string())], &stamp(NOON))
+        .unwrap();
+    let drawn = item(&db, vec![]);
+    set_audience(&db, drawn, Audience::DesignSession);
+    let store = |project: &str| Loaded {
+        project: project.into(),
+        lists: Ok(read(&db)),
+    };
+    let broken = Loaded {
+        project: "broken".into(),
+        lists: Err("unreadable".into()),
+    };
+    assert_eq!(
+        queue(&Ok(vec![store("alpha"), store("beta"), broken])),
+        Queue {
+            running: 2,
+            ready: 2,
+            waiting: 2,
+        }
+    );
+    assert_eq!(queue(&Err("no lists".into())), Queue::default());
 }

@@ -813,8 +813,9 @@ processes only with `--stop-junk`. The lines below are what remains to act on.
     agent at its next clean point and continue the item with an agent of
     that tier.
   - Disk under the floor: hold the queue.
-  - A host under its band while items are ready: start agents on the next
-    ready items (`builds next`).
+  - A host under its band while the queue holds open work, with how many
+    items run, are ready and wait: find what holds the work back and fix it
+    (DISPATCH).
   - Every host that takes cargo work over its band, under memory pressure, or
     with no room on its CPU: start nothing new until one host is back under
     the high end of its band, with normal memory pressure and its CPU 5% idle
