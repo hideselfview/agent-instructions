@@ -78,7 +78,6 @@ final class ShotRunnerTests: XCTestCase {
                 "text Hello -",
                 "button Press -",
                 "toggle Wi-Fi on",
-                "text Wi-Fi -",
                 "field Password \u{2022}\u{2022}\u{2022}",
             ]
         )
@@ -91,13 +90,22 @@ final class ShotRunnerTests: XCTestCase {
         for element in named {
             XCTAssertTrue(screen.contains(element.bounds.rect), element.summary)
         }
-        let toggle = try XCTUnwrap(named.first { $0.role == "toggle" })
-        let words = try XCTUnwrap(named.first { $0.summary == "text Wi-Fi -" })
-        XCTAssertTrue(toggle.bounds.rect.contains(words.bounds.rect))
+        let toggle = try XCTUnwrap(
+            list.elements.firstIndex { $0.role == "toggle" }
+        )
+        XCTAssertFalse(
+            list.elements.contains { $0.parent == toggle },
+            "VoiceOver reaches the toggle as one element"
+        )
+    }
+
+    func testAControlIsListedWithoutTheGlyphsAndTextsItDraws() throws {
+        try capture("=ios.harness.glyphs")
+        let list = try list("ios.harness.glyphs")
+        let named = list.elements.filter { $0.label != nil }
         XCTAssertEqual(
-            list.elements.filter { $0.role == "toggle" }.count,
-            1,
-            "the switch the toggle holds is the toggle"
+            named.map(\.summary).filter { !$0.hasPrefix("other ") },
+            ["button Back -", "button Storage -"]
         )
     }
 
@@ -222,6 +230,7 @@ private struct List: Decodable {
         let value: String?
         let placeholder: String?
         let bounds: Bounds
+        let parent: Int?
 
         var summary: String {
             "\(role) \(label ?? placeholder ?? "-") \(value ?? "-")"

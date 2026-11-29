@@ -13,6 +13,7 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.harness.form") { ShotStage(Fields()) },
         ShotScene(id: "ios.harness.alert") { ShotStage(Fields(alert: true)) },
         ShotScene(id: "ios.harness.broken") { throw Broken() },
+        ShotScene(id: "ios.harness.glyphs") { ShotStage(Glyphs()) },
         ShotScene(id: "ios.harness.keyboard") { ShotStage(Typing()) },
         ShotScene(id: "ios.component.harness-label", frame: .component) {
             ShotStage(Text("Label").padding(12).background(Color.yellow))
@@ -37,6 +38,30 @@ struct Fields: View {
         .alert("Delete?", isPresented: .constant(alert)) {
             Button("Delete", role: .destructive) {}
             Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+/// A button that draws a glyph beside its words, and one that draws a glyph
+/// the view hides from VoiceOver, as a row that opens a screen does.
+struct Glyphs: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            Button {
+            } label: {
+                HStack {
+                    Image(systemName: "chevron.backward")
+                    Text("Back")
+                }
+            }
+            Button {
+            } label: {
+                HStack {
+                    Text("Storage")
+                    Image(systemName: "chevron.forward")
+                        .accessibilityHidden(true)
+                }
+            }
         }
     }
 }

@@ -8,18 +8,22 @@ private enum ElementKey: String, CodingKey {
     case parent
 }
 
-/// What a shot holds, as the app's accessibility tree lists it to XCUITest:
-/// each element's role, words, value and box, written beside the shot's PNG
-/// as `<board>@ios.json` for the shot check to compare with the board, in
-/// the shape the checker reads on every platform: points from the shot's
-/// top-left, `scale` PNG pixels per point, elements in the tree's order, no
-/// guesses for what the tree lacks. XCUITest gives no text style.
+/// What a shot holds, as VoiceOver reaches it in the app's accessibility
+/// tree that XCUITest reads: each element's role, words, value and box,
+/// written beside the shot's PNG as `<board>@ios.json` for the shot check to
+/// compare with the board, in the shape the checker reads on every platform:
+/// points from the shot's top-left, `scale` PNG pixels per point, elements
+/// in the tree's order, no guesses for what the tree lacks. XCUITest gives
+/// no text style.
 ///
 /// The list holds the window that shows the scene (`ShotLaunch.screen`),
-/// never the system's windows, such as the keyboard's. An alert, a sheet or
-/// a menu the scene shows hides the screen under it from the tree, as it
-/// does from VoiceOver, so the list then holds what the alert, sheet or
-/// menu shows and nothing of the screen.
+/// never the system's windows, such as the keyboard's. An element that
+/// VoiceOver reaches as one, such as a button or a text, ends its branch:
+/// XCUITest lists the glyphs and texts a control draws inside it, which
+/// VoiceOver never reaches. An alert, a sheet or a menu the scene shows
+/// hides the screen under it from the tree, as it does from VoiceOver, so
+/// the list then holds what the alert, sheet or menu shows and nothing of
+/// the screen.
 struct ShotElementList: Encodable {
     let board: String
     let platform = "ios"
@@ -102,7 +106,9 @@ struct ShotElementList: Encodable {
     /// Adds `node` and the nodes it holds to `elements`, as children of the
     /// element at `parent`. A node whose box lies wholly outside `area`, the
     /// shot's frame cut down by the scroll area that holds the node, is a
-    /// row scrolled out of view or clipped, and goes with what it holds.
+    /// row scrolled out of view or clipped, and goes with what it holds. A
+    /// node that VoiceOver reaches as one element is added without what it
+    /// holds.
     private static func add(
         _ node: XCUIElementSnapshot,
         parent: Int?,
@@ -118,13 +124,10 @@ struct ShotElementList: Encodable {
         let passed =
             scrollAreas.contains(node.elementType)
             ? area.intersection(box) : area
-        var holder = parent
-        if !isPartOfHolder(node, parent.map { elements[$0] }) {
-            elements.append(
-                try Element(node: node, origin: origin, parent: parent)
-            )
-            holder = elements.count - 1
-        }
+        let element = try Element(node: node, origin: origin, parent: parent)
+        let holder = elements.count
+        elements.append(element)
+        guard element.role == "other" else { return }
         for child in node.children {
             try add(
                 child,
@@ -145,20 +148,6 @@ struct ShotElementList: Encodable {
             || (node.elementType == .other
                 && (node.label.hasPrefix("Vertical scroll bar, ")
                     || node.label.hasPrefix("Horizontal scroll bar, ")))
-    }
-
-    /// Whether `node` is a part of the control `holder` that the tree lists
-    /// apart: a nameless element of the holder's own type, such as the
-    /// switch a SwiftUI toggle holds or the button inside a menu's button.
-    /// The holder is the one element.
-    private static func isPartOfHolder(
-        _ node: XCUIElementSnapshot,
-        _ holder: Element?
-    ) -> Bool {
-        guard let holder, node.label.isEmpty else { return false }
-        let role = Element.role(of: node.elementType)
-        return role != "other" && role != "text"
-            && holder.native == node.elementType.name
     }
 
     /// The element types whose box clips what they hold.
@@ -218,7 +207,7 @@ extension ShotElementList.Element {
     }
 
     /// The element role of the platform's element type.
-    static func role(of type: XCUIElement.ElementType) -> String {
+    private static func role(of type: XCUIElement.ElementType) -> String {
         roles[type] ?? "other"
     }
 
