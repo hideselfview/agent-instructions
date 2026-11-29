@@ -4367,6 +4367,14 @@ at, the model, prompt, answer and each finding. Builds keeps the same token
 counts as a branch review and records the price when the reviewer reports one
 (`builds help lists`, item take).
 
+take runs no check for a repo when every path of that repo that the brief names
+is in a folder no review reads (`## Paths no review reads`, below), such as
+bae's website/ folder, because the spec states what the product does. take counts a word of the brief
+as a path of the repo when its first part is a file or folder at the top of the
+worktree, after a `repo:` prefix or the worktree's own path. A brief that names
+no path of the repo, or one path outside those folders, gets the check. take
+prints one line for each repo it skips.
+
 Every review command but `review groups` without --changed reads or writes a
 project's store:
 the one --project names, else the project of the worktree or current

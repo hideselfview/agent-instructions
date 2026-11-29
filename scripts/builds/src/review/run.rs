@@ -42,12 +42,7 @@ impl Material {
         let every = rules::load(root, None)?;
         crate::review::groups::require_whole(&groups, &every)?;
         let rules = rules::load(root, Some(project))?;
-        let project_file = root.join("projects").join(format!("{project}.md"));
-        let project_text = match std::fs::read_to_string(&project_file) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(error) => fail!("reading {}: {error}", project_file.display()),
-        };
+        let (project_file, project_text) = crate::lists::project_file::text_if_any(root, project)?;
         let unread_folders =
             crate::lists::project_file::unread_folders(&project_file, &project_text)?;
         Ok(Material {
@@ -60,7 +55,7 @@ impl Material {
 
     /// The folders of <repo> that no review of the project reads.
     pub fn unread(&self, repo: &str) -> Unread {
-        Unread::new(self.unread_folders.get(repo).map_or(&[], Vec::as_slice))
+        Unread::of_repo(&self.unread_folders, repo)
     }
 
     /// The folders of the checkout at <root> whose files `load` reads: the

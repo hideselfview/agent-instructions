@@ -10,7 +10,9 @@
 //! in the spec file, reads the spec line from the file, and sets aside a
 //! finding whose quote it does not find. take records every check in the
 //! tables of spec_check.sql, which this module alone writes; take prints each
-//! finding as a spec edit for the agent's commit.
+//! finding as a spec edit for the agent's commit. A worktree whose repo's
+//! paths the brief names all lie in folders no review reads, such as a
+//! website, gets no check (`skipped`): the spec states what the product does.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,6 +29,7 @@ use crate::lists::{Id, Lists, Stamp};
 use crate::review::call::Usage;
 use crate::review::check::reviewers_map;
 use crate::review::check::{clause_in, squash};
+use crate::review::commits::Unread;
 use boards::{git, git_text};
 
 /// The rule whose text the reviewer follows and whose group's model it runs.
@@ -86,6 +89,75 @@ pub fn targets(lists: &Lists, worktrees: &[(String, PathBuf)]) -> Result<Vec<Tar
         });
     }
     Ok(targets)
+}
+
+/// The paths of <target>'s repo that <brief> names: each word, in backticks
+/// or not, that `repo:` or the worktree's own path may lead, whose first part
+/// is a file or folder at the top of the worktree's HEAD, and that has a `/` or is a
+/// file there. Another repo's paths and other absolute paths are not paths of
+/// the repo.
+fn named_paths(brief: &Brief, target: &Target) -> Result<Vec<String>> {
+    let listed = git_text(
+        git(&target.worktree).args([
+            "ls-tree",
+            "--full-tree",
+            "--format=%(objecttype) %(path)",
+            "HEAD",
+        ]),
+        "list the worktree's top files and folders",
+    )?;
+    // Each top entry's name, and whether it is a file.
+    let top: Vec<(&str, bool)> = listed
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(kind, name)| (name, kind == "blob"))
+        .collect();
+    let own = format!("{}/", target.worktree.display());
+    let mut paths: Vec<String> = Vec::new();
+    for word in brief.text.split(|c: char| c.is_whitespace() || c == '`') {
+        let word = word.trim_matches(|c: char| "()[]{}<>,.;:'\"*".contains(c));
+        let word = word.trim_start_matches("./");
+        let word = match word.split_once(':') {
+            Some((repo, rest)) if !repo.contains('/') => {
+                if repo != target.repo {
+                    continue;
+                }
+                rest
+            }
+            _ => word,
+        };
+        let word = match word.strip_prefix(&own) {
+            Some(rest) => rest,
+            None if word.starts_with('/') => continue,
+            None => word,
+        };
+        let first = word.split('/').next().unwrap_or_default();
+        let named = if word.contains('/') {
+            top.iter().any(|(name, _)| *name == first)
+        } else {
+            top.iter().any(|(name, file)| *file && *name == word)
+        };
+        if named && !paths.iter().any(|path| path == word) {
+            paths.push(word.to_string());
+        }
+    }
+    Ok(paths)
+}
+
+/// The line take prints when it skips the check of <brief> in <target>, whose
+/// repo's folders that no review reads are <unread>: when the brief names a
+/// path of the repo and each one it names is in those folders. None when the
+/// check runs.
+pub fn skipped(brief: &Brief, target: &Target, unread: &Unread) -> Result<Option<String>> {
+    let paths = named_paths(brief, target)?;
+    if paths.is_empty() || !paths.iter().all(|path| unread.covers(path)) {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "no spec check of repo {}: every path the brief names ({}) is in a folder no review reads, and the spec states what the product does",
+        target.repo,
+        paths.join(", ")
+    )))
 }
 
 /// The brief a take names: its name as given (`path` or `path#section`) and

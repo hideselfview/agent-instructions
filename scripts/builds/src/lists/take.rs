@@ -48,6 +48,7 @@ use crate::lists::{Audience, Id, Lists, Stamp};
 use crate::model_tier::Tier;
 use crate::output::note;
 use crate::review::Reviewer;
+use crate::review::commits::Unread;
 use crate::tool::Tool;
 use crate::worktree::{Handed, Start, hand_out};
 
@@ -347,8 +348,10 @@ struct Recording<'a> {
 }
 
 /// Checks <brief> against the product spec of each of <checkouts>' repos that
-/// has spec files in <lists>, records each check, and prints what the checks
-/// found. Fails when a check gave no usable answer.
+/// has spec files in <lists>, except a repo whose paths the brief names lie
+/// only in folders no review reads (`spec_check::skipped`), records each
+/// check, and prints what the checks found. Fails when a check gave no usable
+/// answer.
 fn check_spec(
     recording: Option<&Recording>,
     lists: &Lists,
@@ -360,14 +363,28 @@ fn check_spec(
         .iter()
         .map(|checkout| (checkout.repo(), checkout.top.clone()))
         .collect();
-    let targets = spec_check::targets(lists, &worktrees)?;
-    if targets.is_empty() {
+    let all = spec_check::targets(lists, &worktrees)?;
+    if all.is_empty() {
         let repos: Vec<&str> = worktrees.iter().map(|(repo, _)| repo.as_str()).collect();
         note(format!(
             "no spec check: project {} names no spec files for {}",
             lists.project,
             repos.join(" or ")
         ));
+        return Ok(());
+    }
+    let (project_file, project_text) =
+        crate::lists::project_file::text_if_any(&reviewer.rules_root, &lists.project)?;
+    let unread_folders = crate::lists::project_file::unread_folders(&project_file, &project_text)?;
+    let mut targets = Vec::new();
+    for target in all {
+        let unread = Unread::of_repo(&unread_folders, &target.repo);
+        match spec_check::skipped(brief, &target, &unread)? {
+            Some(line) => note(line),
+            None => targets.push(target),
+        }
+    }
+    if targets.is_empty() {
         return Ok(());
     }
     let setup = Setup::load(&reviewer.rules_root)?;

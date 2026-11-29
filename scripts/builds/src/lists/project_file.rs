@@ -3,7 +3,7 @@
 //! folders no review reads.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::fail;
 use crate::fail::{Context, Result};
@@ -54,6 +54,17 @@ pub fn hard_limits_if_any(rules_root: &Path, project: &str) -> Result<Option<Str
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(hard_limits(&text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => fail!("reading {}: {error}", path.display()),
+    }
+}
+
+/// The path of <project>'s file in the rules checkout at <rules_root>, and its
+/// text, empty when the project has no file.
+pub fn text_if_any(rules_root: &Path, project: &str) -> Result<(PathBuf, String)> {
+    let path = rules_root.join("projects").join(format!("{project}.md"));
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok((path, text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((path, String::new())),
         Err(error) => fail!("reading {}: {error}", path.display()),
     }
 }

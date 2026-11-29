@@ -41,6 +41,15 @@ impl Unread {
         }
     }
 
+    /// The unread folders of <repo>, of a project whose file names
+    /// <folders> per repo (`lists::project_file::unread_folders`).
+    pub fn of_repo(
+        folders: &std::collections::BTreeMap<String, Vec<String>>,
+        repo: &str,
+    ) -> Unread {
+        Unread::new(folders.get(repo).map_or(&[], Vec::as_slice))
+    }
+
     fn folders(&self) -> impl Iterator<Item = &str> {
         std::iter::once(crate::review::cases::DIR).chain(self.folders.iter().map(String::as_str))
     }
@@ -106,11 +115,9 @@ pub fn paths(repo: &Path, revs: &[String], unread: &Unread) -> Result<Vec<String
         "--format=",
     ];
     args.extend(shas.iter().map(String::as_str));
-    let rest = unread.rest();
-    args.extend(rest.iter().map(String::as_str));
     let mut all: Vec<String> = Vec::new();
     for line in crate::git::text(repo, &args)?.lines() {
-        if !line.is_empty() && !all.iter().any(|p| p == line) {
+        if !line.is_empty() && !unread.covers(line) && !all.iter().any(|p| p == line) {
             all.push(line.to_string());
         }
     }

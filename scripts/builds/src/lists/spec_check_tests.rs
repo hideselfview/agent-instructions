@@ -40,10 +40,34 @@ struct Bench {
 }
 
 fn bench(name: &str, spec_globs: bool) -> Bench {
+    bench_with(name, spec_globs, BRIEF)
+}
+
+/// The bench of <name>, whose repo also tracks website/index.html and
+/// src/main.rs, whose project file names `demo:website/` as a folder no
+/// review reads, and whose brief is <brief>.
+fn website_bench(name: &str, brief: &str) -> Bench {
+    let b = bench_with(name, true, brief);
+    std::fs::write(
+        b.fake.root.join("projects/demo.md"),
+        "# demo\n\nDemo project facts.\n\n## Paths no review reads\n\n- `demo:website/`\n",
+    )
+    .unwrap();
+    b
+}
+
+fn bench_with(name: &str, spec_globs: bool, brief_text: &str) -> Bench {
     let demo = demo(name);
-    std::fs::create_dir_all(demo.main.join("spec")).unwrap();
-    std::fs::write(demo.main.join("spec/demo.md"), SPEC).unwrap();
-    run_git(&demo.main, &["add", "spec/demo.md"]);
+    for (path, text) in [
+        ("spec/demo.md", SPEC),
+        ("website/index.html", "<h1>Demo</h1>\n"),
+        ("src/main.rs", "fn main() {}\n"),
+    ] {
+        let file = demo.main.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+        run_git(&demo.main, &["add", path]);
+    }
     run_git(&demo.main, &["commit", "-q", "-m", "spec"]);
     if spec_globs {
         demo.store
@@ -73,7 +97,7 @@ fn bench(name: &str, spec_globs: bool) -> Bench {
     )
     .unwrap();
     let brief = demo.scratch.dir.join("brief.md");
-    std::fs::write(&brief, BRIEF).unwrap();
+    std::fs::write(&brief, brief_text).unwrap();
     let fake = fake(&demo.scratch.dir);
     std::fs::write(
         fake.root.join("rules/alpha").join(format!("{RULE}.md")),
@@ -264,6 +288,46 @@ fn a_project_with_no_spec_files_skips_the_check() {
     assert_eq!(lists.items[0].running.len(), 1);
     assert!(lists.items[0].spec_checks.is_empty());
     assert!(b.prompts().is_empty(), "no reviewer ran");
+}
+
+#[test]
+fn a_brief_that_names_only_paths_no_review_reads_skips_the_check() {
+    let b = website_bench(
+        "spec-check-website",
+        "# Brief\n\nThe home page (`website/index.html`, and demo:website/style.css) shows the new title.\n",
+    );
+    b.take().unwrap();
+    let lists = b.lists();
+    assert_eq!(lists.items[0].running.len(), 1);
+    assert!(lists.items[0].spec_checks.is_empty());
+    assert!(b.prompts().is_empty(), "no reviewer ran");
+    let brief = Brief::read(&b.brief, Path::new(&b.brief)).unwrap();
+    let unread = crate::review::commits::Unread::new(&["website".to_string()]);
+    assert_eq!(
+        skipped(&brief, &b.target(), &unread).unwrap(),
+        Some(
+            "no spec check of repo demo: every path the brief names (website/index.html, website/style.css) is in a folder no review reads, and the spec states what the product does"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn a_brief_that_names_a_path_a_review_reads_or_no_path_gets_the_check() {
+    let b = website_bench(
+        "spec-check-website-and-code",
+        "# Brief\n\nThe home page (`website/index.html`) shows the title that `src/main.rs` prints.\n",
+    );
+    b.answer(json!([]), json!([]));
+    b.take().unwrap();
+    assert_eq!(b.lists().items[0].spec_checks.len(), 1);
+    assert_eq!(b.prompts().len(), 1);
+    let unread = crate::review::commits::Unread::new(&["website".to_string()]);
+    let pathless = Brief {
+        name: "b.md".to_string(),
+        text: "The website shows the new title.".to_string(),
+    };
+    assert_eq!(skipped(&pathless, &b.target(), &unread).unwrap(), None);
 }
 
 #[test]
