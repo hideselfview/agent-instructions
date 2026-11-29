@@ -351,13 +351,19 @@ impl Held {
         Ok(ready.then_some(window))
     }
 
-    /// Takes the simulator lock of this checkout's host for <step>, waiting
-    /// while another run in the simulator holds it (simulator_lock.rs). None
-    /// when a takeover or an install stopped this build while it waited.
-    pub fn take_simulator(&self, step: &str) -> Result<Option<crate::simulator_lock::Simulator>> {
+    /// Leases one of the <devices> simulator devices of this checkout's host
+    /// for <step>, waiting while other runs lease every one
+    /// (simulator_lock.rs). None when a takeover or an install stopped this
+    /// build while it waited.
+    pub fn take_simulator(
+        &self,
+        step: &str,
+        devices: usize,
+    ) -> Result<Option<crate::simulator_lock::Lease>> {
         crate::simulator_lock::take(
             &self.places,
             host_of(&self.checkout),
+            devices,
             &format!("{}'s {}, step {step}", self.repo, self.checkout),
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),

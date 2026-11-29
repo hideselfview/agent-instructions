@@ -79,13 +79,14 @@ fn devices_are_read_with_the_runtime_they_run_on() {
 }
 
 #[test]
-fn builds_uses_its_device_when_it_fits() {
+fn builds_uses_the_leased_device_when_it_fits() {
     let devices = [
         device("MINE", "iPhone 17", PHONE, RUNTIME),
-        device("A1", "builds", PHONE, RUNTIME),
+        device("A2", "builds-2", PHONE, RUNTIME),
+        device("A1", "builds-1", PHONE, RUNTIME),
     ];
     assert_eq!(
-        plan(&devices, RUNTIME, PHONE),
+        plan(&devices, "builds-1", RUNTIME, PHONE),
         Plan {
             delete: vec![],
             device: UseOrCreate::Use("A1".to_string())
@@ -94,10 +95,13 @@ fn builds_uses_its_device_when_it_fits() {
 }
 
 #[test]
-fn builds_creates_its_device_when_the_host_has_none() {
-    let devices = [device("MINE", "iPhone 17", PHONE, RUNTIME)];
+fn builds_creates_the_leased_device_when_the_host_has_none() {
+    let devices = [
+        device("MINE", "iPhone 17", PHONE, RUNTIME),
+        device("A1", "builds-1", PHONE, RUNTIME),
+    ];
     assert_eq!(
-        plan(&devices, RUNTIME, PHONE),
+        plan(&devices, "builds-2", RUNTIME, PHONE),
         Plan {
             delete: vec![],
             device: UseOrCreate::Create
@@ -106,15 +110,19 @@ fn builds_creates_its_device_when_the_host_has_none() {
 }
 
 #[test]
-fn builds_replaces_its_device_when_its_type_or_runtime_differs() {
+fn builds_replaces_the_leased_device_when_its_type_or_runtime_differs() {
     let other_runtime = "com.apple.CoreSimulator.SimRuntime.iOS-18-5";
     for wrong in [
-        device("A1", "builds", PAD, RUNTIME),
-        device("A1", "builds", PHONE, other_runtime),
+        device("A1", "builds-1", PAD, RUNTIME),
+        device("A1", "builds-1", PHONE, other_runtime),
     ] {
-        let devices = [device("MINE", "builds-not", PAD, other_runtime), wrong];
+        let devices = [
+            device("MINE", "builds-not", PAD, other_runtime),
+            device("A2", "builds-2", PAD, RUNTIME),
+            wrong,
+        ];
         assert_eq!(
-            plan(&devices, RUNTIME, PHONE),
+            plan(&devices, "builds-1", RUNTIME, PHONE),
             Plan {
                 delete: vec!["A1".to_string()],
                 device: UseOrCreate::Create
@@ -132,13 +140,16 @@ fn ready_makes_boots_and_names_the_device_on_the_host() {
             RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
             MATCHES => matches("23C55"),
             DEVICES => format!(
-                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds-2", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
             ),
             script if script.starts_with("xcrun simctl create") => "NEW\n".to_string(),
             _ => String::new(),
         })
     };
-    assert_eq!(ready(&mut run, PHONE).unwrap(), Ok("NEW".to_string()));
+    assert_eq!(
+        ready(&mut run, "builds-2", PHONE).unwrap(),
+        Ok("NEW".to_string())
+    );
     assert_eq!(
         asked,
         [
@@ -146,14 +157,14 @@ fn ready_makes_boots_and_names_the_device_on_the_host() {
             MATCHES.to_string(),
             DEVICES.to_string(),
             "xcrun simctl delete 'OLD'".to_string(),
-            format!("xcrun simctl create builds '{PHONE}' '{RUNTIME}'"),
+            format!("xcrun simctl create 'builds-2' '{PHONE}' '{RUNTIME}'"),
             "xcrun simctl bootstatus 'NEW' -b".to_string(),
         ]
     );
 }
 
 #[test]
-fn a_run_with_no_device_type_boots_the_device_builds_as_it_is() {
+fn a_run_with_no_device_type_boots_the_leased_device_as_it_is() {
     let mut asked = Vec::new();
     let mut run = |script: &str, _: &str| -> Result<String> {
         asked.push(script.to_string());
@@ -161,12 +172,15 @@ fn a_run_with_no_device_type_boots_the_device_builds_as_it_is() {
             RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
             MATCHES => matches("23C55"),
             DEVICES => format!(
-                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "MINE", "name": "iPhone 17", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "OURS", "name": "builds", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "MINE", "name": "iPhone 17", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "OTHER", "name": "builds-1", "deviceTypeIdentifier": "{PAD}"}}, {{"udid": "OURS", "name": "builds-2", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
             ),
             _ => String::new(),
         })
     };
-    assert_eq!(ready_as_it_is(&mut run).unwrap(), Ok("OURS".to_string()));
+    assert_eq!(
+        ready_as_it_is(&mut run, "builds-2").unwrap(),
+        Ok("OURS".to_string())
+    );
     assert_eq!(
         asked,
         [
@@ -179,7 +193,35 @@ fn a_run_with_no_device_type_boots_the_device_builds_as_it_is() {
 }
 
 #[test]
-fn a_run_with_no_device_type_fails_on_a_host_with_no_device_builds() {
+fn a_run_with_no_device_type_creates_the_leased_device_of_the_type_of_another_of_builds() {
+    let mut asked = Vec::new();
+    let mut run = |script: &str, _: &str| -> Result<String> {
+        asked.push(script.to_string());
+        Ok(match script {
+            RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
+            MATCHES => matches("23C55"),
+            DEVICES => format!(
+                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+            ),
+            script if script.starts_with("xcrun simctl create") => "NEW\n".to_string(),
+            _ => String::new(),
+        })
+    };
+    assert_eq!(
+        ready_as_it_is(&mut run, "builds-2").unwrap(),
+        Ok("NEW".to_string())
+    );
+    assert_eq!(
+        asked[3..],
+        [
+            format!("xcrun simctl create 'builds-2' '{PAD}' '{RUNTIME}'"),
+            "xcrun simctl bootstatus 'NEW' -b".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn a_run_with_no_device_type_fails_on_a_host_with_no_device_of_builds() {
     let mut run = |script: &str, _: &str| -> Result<String> {
         Ok(match script {
             RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
@@ -190,9 +232,11 @@ fn a_run_with_no_device_type_fails_on_a_host_with_no_device_builds() {
             other => panic!("builds touched a device: {other}"),
         })
     };
-    let error = ready_as_it_is(&mut run).unwrap_err().to_string();
+    let error = ready_as_it_is(&mut run, "builds-1")
+        .unwrap_err()
+        .to_string();
     assert!(
-        error.contains("no simulator device builds on iOS 27.2"),
+        error.contains("no simulator device of builds on iOS 27.2"),
         "{error}"
     );
     assert!(error.contains("builds app-build"), "{error}");
@@ -208,7 +252,7 @@ fn ready_names_a_runtime_that_runs_no_device_of_the_type() {
         })
     };
     assert_eq!(
-        ready(&mut run, PAD).unwrap(),
+        ready(&mut run, "builds-1", PAD).unwrap(),
         Err(Unusable::NoDeviceType {
             runtime: "iOS 27.2".to_string(),
             device_type: PAD.to_string()
@@ -225,7 +269,7 @@ fn ready_refuses_a_runtime_that_is_not_the_build_the_hosts_xcode_chose() {
             other => panic!("builds touched a device: {other}"),
         })
     };
-    let unusable = ready(&mut run, PHONE).unwrap().unwrap_err();
+    let unusable = ready(&mut run, "builds-1", PHONE).unwrap().unwrap_err();
     assert_eq!(
         unusable.words(),
         "its iOS simulator runtime is iOS 27.2 (24B91016s), not the build 24B8117 its Xcode chose"
@@ -282,22 +326,24 @@ fn setup_keeps_the_runtime_of_the_hosts_xcode_and_deletes_the_others_with_their_
     ];
     let devices = [
         device("D1", "iPhone 16", PHONE, OLD_RUNTIME),
-        device("D2", "builds", PHONE, RUNTIME),
+        device("D2", "builds-1", PHONE, RUNTIME),
     ];
     assert_eq!(
-        setup_plan(&images, &devices, "24B8117"),
+        setup_plan(&images, &devices, "24B8117", 1),
         Setup {
             download: false,
             delete_devices: vec!["D1".to_string()],
             delete_images: vec!["OLD".to_string()],
+            retire_devices: vec![],
         }
     );
     assert_eq!(
-        setup_plan(&images[..1], &devices, "24B8117"),
+        setup_plan(&images[..1], &devices, "24B8117", 1),
         Setup {
             download: true,
             delete_devices: vec!["D1".to_string()],
             delete_images: vec!["OLD".to_string()],
+            retire_devices: vec![],
         }
     );
 }
@@ -309,15 +355,46 @@ fn setup_keeps_the_devices_on_the_runtime_id_that_another_build_shares() {
         image("FALLBACK", "24B91016s", RUNTIME, PHONES),
         image("NAMED", "24B8117", RUNTIME, PHONES),
     ];
-    let devices = [device("D2", "builds", PHONE, RUNTIME)];
+    let devices = [device("D2", "builds-1", PHONE, RUNTIME)];
     assert_eq!(
-        setup_plan(&images, &devices, "24B8117"),
+        setup_plan(&images, &devices, "24B8117", 1),
         Setup {
             download: false,
             delete_devices: vec![],
             delete_images: vec!["FALLBACK".to_string()],
+            retire_devices: vec![],
         }
     );
+}
+
+#[test]
+fn setup_deletes_the_devices_builds_no_longer_keeps_and_leaves_the_persons() {
+    let images = [image("NEW", "24B8117", RUNTIME, PHONES)];
+    let devices = [
+        device("MINE", "iPhone 17", PHONE, RUNTIME),
+        device("NAMED", "builds-not", PHONE, RUNTIME),
+        device("SINGLE", "builds", PHONE, RUNTIME),
+        device("ONE", "builds-1", PHONE, RUNTIME),
+        device("TWO", "builds-2", PHONE, RUNTIME),
+        device("THREE", "builds-3", PHONE, RUNTIME),
+    ];
+    assert_eq!(
+        setup_plan(&images, &devices, "24B8117", 2).retire_devices,
+        ["SINGLE", "THREE"]
+    );
+}
+
+#[test]
+fn a_host_keeps_a_device_for_each_share_of_its_memory_and_cores_and_at_least_one() {
+    let gib = 1u64 << 30;
+    // The M1: 10 cores, 16 GB.
+    assert_eq!(device_count(&format!("10\n{}\n", 16 * gib)).unwrap(), 2);
+    // This Mac: 14 cores, 48 GB.
+    assert_eq!(device_count(&format!("14\n{}\n", 48 * gib)).unwrap(), 3);
+    assert_eq!(device_count(&format!("4\n{}\n", 8 * gib)).unwrap(), 1);
+    assert_eq!(device_count(&format!("2\n{}\n", 4 * gib)).unwrap(), 1);
+    assert!(device_count("10\n").is_err());
+    assert!(device_count("ten 16").is_err());
 }
 
 /// A host whose Xcode has the iOS SDK 24B8118 and chose the runtime build
@@ -343,6 +420,7 @@ fn set_up_host(
             IMAGES => "{}".to_string(),
             DEVICES => r#"{"devices": {}}"#.to_string(),
             RUNTIMES => runtimes_after.to_string(),
+            HARDWARE => format!("10\n{}\n", 16u64 << 30),
             "xcrun simctl runtime match set 'iphoneos27.2' '24B8117'" => {
                 *chosen.borrow_mut() = "24B8117".to_string();
                 String::new()
@@ -369,7 +447,7 @@ fn setup_installs_the_runtime_build_xcode_names_through_sudo_and_clears_the_host
     let (said, asked) = set_up_host(&places, true, &runtimes(&[("iOS", "27.2", "24B8117")]));
     assert_eq!(
         said.unwrap(),
-        "installed the iOS simulator runtime 24B8117; set 24B8117 as the runtime its Xcode chooses for iphoneos27.2"
+        "installed the iOS simulator runtime 24B8117; set 24B8117 as the runtime its Xcode chooses for iphoneos27.2; runs 2 iOS runs at once, each in a simulator device of its own"
     );
     assert!(
         asked.contains(

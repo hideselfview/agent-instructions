@@ -273,11 +273,13 @@ impl Places {
         self.root.join(".app-windows").join(host)
     }
 
-    /// The lock on <host>'s iOS simulator, which every test and shots run of
-    /// a lane that uses the simulator holds while it runs, across repos and
-    /// lanes (simulator_lock.rs).
-    pub fn app_simulator_lock_file(&self, host: &str) -> PathBuf {
-        self.root.join(".app-simulators").join(host)
+    /// The lease on <host>'s iOS simulator device <device>, which a test or
+    /// shots run of a lane that uses the simulator holds while it runs in
+    /// the device, across repos and lanes (simulator_lock.rs).
+    pub fn app_simulator_lock_file(&self, host: &str, device: &str) -> PathBuf {
+        self.root
+            .join(".app-simulators")
+            .join(format!("{host}.{device}"))
     }
 
     /// <lane>'s locks for <repo>: <root>/<repo>/app.locks for the mac lane.

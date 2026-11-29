@@ -4,55 +4,156 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 #[test]
-fn a_second_simulator_run_on_one_host_waits_for_the_first_and_names_it() {
-    let scratch = Scratch::new("simulator-one-host");
+fn two_runs_at_once_on_one_host_lease_two_devices() {
+    let scratch = Scratch::new("simulator-two-runs");
     let places = scratch.places();
-    let first = take(&places, "m1", "demo's ios-1, step test", &|_| (), &|| false)
-        .unwrap()
-        .unwrap();
+    let first = take(
+        &places,
+        "m1",
+        2,
+        "demo's ios-1, step test",
+        &|_| (),
+        &|| false,
+    )
+    .unwrap()
+    .unwrap();
+    let second = take(
+        &places,
+        "m1",
+        2,
+        "other's ios-2, step shots",
+        &|_| panic!("the second run waited with a device free"),
+        &|| false,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(
-        lock_of(&places, "m1").holder().unwrap().unwrap(),
-        "demo's ios-1, step test"
+        (first.device(), second.device()),
+        ("builds-1".to_string(), "builds-2".to_string())
     );
+}
+
+#[test]
+fn a_run_waits_while_every_device_is_leased_and_names_their_runs() {
+    let scratch = Scratch::new("simulator-all-leased");
+    let places = scratch.places();
+    let first = take(
+        &places,
+        "m1",
+        2,
+        "demo's ios-1, step test",
+        &|_| (),
+        &|| false,
+    )
+    .unwrap()
+    .unwrap();
+    let second = take(
+        &places,
+        "m1",
+        2,
+        "other's ios-2, step shots",
+        &|_| (),
+        &|| false,
+    )
+    .unwrap()
+    .unwrap();
     let (announced, waiting) = channel();
     let (took, taken) = channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let second = take(
+            let third = take(
                 &places,
                 "m1",
-                "other's ios-2, step shots",
+                2,
+                "demo's ios-3, step shots",
                 &|words| announced.send(words.to_string()).unwrap(),
                 &|| false,
             )
             .unwrap()
             .unwrap();
-            took.send(()).unwrap();
-            drop(second);
+            took.send(third.device()).unwrap();
         });
         let words = waiting.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(
             words,
-            "waiting for demo's ios-1, step test to release m1's simulator"
+            "waiting for demo's ios-1, step test and other's ios-2, step shots to release m1's simulator devices"
         );
         assert!(
             taken.recv_timeout(Duration::from_millis(300)).is_err(),
-            "the second run took the simulator while the first held it"
+            "the third run took a device while both were leased"
         );
-        drop(first);
-        taken.recv_timeout(Duration::from_secs(10)).unwrap();
+        drop(second);
+        assert_eq!(
+            taken.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "builds-2"
+        );
     });
-    assert_eq!(lock_of(&places, "m1").holder().unwrap(), None);
+    drop(first);
 }
 
 #[test]
-fn runs_on_two_hosts_hold_their_own_simulators() {
+fn runs_on_two_hosts_lease_their_own_devices() {
     let scratch = Scratch::new("simulator-two-hosts");
     let places = scratch.places();
-    let _m1 = take(&places, "m1", "a", &|_| (), &|| false)
+    let m1 = take(&places, "m1", 1, "a", &|_| (), &|| false)
         .unwrap()
         .unwrap();
-    let _local = take(&places, "local", "b", &|_| panic!("waited"), &|| false)
+    let local = take(&places, "local", 1, "b", &|_| panic!("waited"), &|| false)
         .unwrap()
         .unwrap();
+    assert_eq!(
+        (m1.device(), local.device()),
+        ("builds-1".into(), "builds-1".into())
+    );
+}
+
+#[test]
+fn a_dead_runs_device_is_free_for_the_next_run() {
+    let scratch = Scratch::new("simulator-dead-holder");
+    let places = scratch.places();
+    let file = device_file(&places, "m1", 1);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // A run in another process leases the host's one device, and dies
+    // with it leased.
+    let mut holder = std::process::Command::new("python3")
+        .args([
+            "-I",
+            "-c",
+            "import fcntl, sys\n\
+             held = open(sys.argv[1], 'a')\n\
+             fcntl.flock(held, fcntl.LOCK_EX)\n\
+             print('held', flush=True)\n\
+             sys.stdin.read()",
+        ])
+        .arg(&file)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(holder.stdout.as_mut().unwrap()),
+        &mut said,
+    )
+    .unwrap();
+    assert_eq!(said, "held\n");
+    let (took, taken) = channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let lease = take(&places, "m1", 1, "next", &|_| (), &|| false)
+                .unwrap()
+                .unwrap();
+            took.send(lease.device()).unwrap();
+        });
+        assert!(
+            taken.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the run took the device the live run leased"
+        );
+        holder.kill().unwrap();
+        holder.wait().unwrap();
+        assert_eq!(
+            taken.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "builds-1"
+        );
+    });
 }

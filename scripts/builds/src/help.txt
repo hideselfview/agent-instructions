@@ -1500,24 +1500,32 @@ command opens windows, so each remote job on a Mac holds the lock exclusively
 until it ends. Linux remote jobs and cargo jobs take no window lock.
 
 The ios lane runs its tests and shots in an iOS simulator with no window, so it
-takes no window lock and needs no display. builds keeps at most one simulator
-device on a host (DISK, iOS simulators), named `builds`, so each test run and
-each shots run of the ios lane holds the host's simulator lock,
-<root>/.app-simulators/<host>, exclusively while it runs, for every repo, as
-the window lock does, and a run that finds it held waits and names the run it
-waits for. The lane's build steps, which build for a generic simulator, take
-no simulator lock, so another checkout on the host builds while a run holds
-it. Under the lock, before the run, builds reads the host's simulator
-runtimes, the runtime build its Xcode chose and its devices (`xcrun simctl
-list runtimes --json`, `xcrun simctl runtime match list -j` and `xcrun simctl
-list devices --json`): it uses the device `builds` when it is of the device
-type the app's `simulator` line names on the host's one iOS runtime, creates
-it when the host has none, and deletes it and creates it again when its type
-or runtime differs. builds then boots the device (`xcrun simctl bootstatus
-<id> -b`) and runs the test or shots line with the device's id in
-BUILDS_SIMULATOR. builds never touches a device with another name: those are
-the person's. `builds simulator run` runs a command outside the repo's app
-build the same way, such as the tests of builds' iOS shots harness.
+takes no window lock and needs no display. builds keeps several simulator
+devices on a host (DISK, iOS simulators), named `builds-1`, `builds-2` and
+on, and each test run and each shots run of the ios lane leases one while it
+runs, for every repo, so a host runs several ios runs at once, each in a
+device of its own. A host keeps one device for each 8 GB of its memory and
+each 4 of its cores, the fewer of the two, and at least one (`sysctl -n
+hw.ncpu hw.memsize`): on 2026-11-29 one more booted device took 3.6 GB on
+the M1 and a run's own processes 0.8 GB, and a run's device took up to 3.4
+cores while it launched a scene. A run takes the first device that no run
+leases; while every device is leased, it waits for the first to free and
+names the runs it waits for. A lease is a lock on the file
+<root>/.app-simulators/<host>.<device>, which the run's processes hold, so it
+frees when the run's last process exits, a run that dies among them. The
+lane's build steps, which build for a generic simulator, lease no device, so
+another checkout on the host builds while a run uses one. Holding the lease,
+before the run, builds reads the host's simulator runtimes, the runtime
+build its Xcode chose and its devices (`xcrun simctl list runtimes --json`,
+`xcrun simctl runtime match list -j` and `xcrun simctl list devices
+--json`): it uses the leased device when it is of the device type the app's
+`simulator` line names on the host's one iOS runtime, creates it when the
+host has none, and deletes it and creates it again when its type or runtime
+differs. builds then boots the device (`xcrun simctl bootstatus <id> -b`)
+and runs the test or shots line with the device's id in BUILDS_SIMULATOR.
+builds never touches a device whose name it does not give: those are the
+person's. `builds simulator run` runs a command outside the repo's app build
+the same way, such as the tests of builds' iOS shots harness.
 
 Before each mac lane step that opens windows, after it takes the host's
 window lock, the lane reads the host's display once, this Mac included:
@@ -2717,20 +2725,24 @@ built again.
                               waits in the queue. Use this for commands outside
                               the repo's app build
   {simulator}
-                              wait for this Mac's simulator lock, then run
-                              the command holding it, with builds' simulator
-                              device booted and its id in BUILDS_SIMULATOR,
-                              as a test or shots run of the ios lane gets
-                              them; run it as a background task. When the
+                              lease one of this Mac's simulator devices,
+                              waiting while runs lease every one, then run
+                              the command holding the lease, with the device
+                              booted and its id in BUILDS_SIMULATOR, as a
+                              test or shots run of the ios lane gets them;
+                              run it as a background task. When the
                               .app-build of the repo at the current folder
                               names a device type in its `simulator` line,
                               builds readies the device as an ios lane run
                               does, and the command fails when its lines
-                              name several types, since builds keeps one
-                              device on a Mac. Otherwise builds boots its
-                              device as it is, and fails when this Mac has
-                              none, naming the app build that makes it. The lock lasts
-                              until the command's last process exits.
+                              name several types, since a run readies a
+                              device of one type. Otherwise builds boots the
+                              device as app builds left it, creates it of the
+                              type of another of builds' devices when it does
+                              not exist, and fails when this Mac has none of
+                              builds' devices, naming the app build that
+                              makes them. The lease lasts until the
+                              command's last process exits.
                               SIGTERM, SIGINT and SIGHUP go to the command's
                               whole process group and stop builds simulator
                               run too, even while it waits for the lock.
@@ -3007,8 +3019,10 @@ When the host has no runtime of that build, setup runs `sudo xcodebuild
 -downloadPlatform iOS -buildVersion <build>` there when a person is at this
 terminal; with nobody at the terminal it fails and names the command. It then
 deletes each other iOS runtime (`xcrun simctl runtime delete`) and each device
-on one (`xcrun simctl delete`), and sets the build as the one the host's Xcode
-chooses for the SDK (`xcrun simctl runtime match set <sdk> <build>`). It
+on one (`xcrun simctl delete`), deletes each device of builds' that the host
+no longer keeps (DISK, iOS simulators), and sets the build as the one the
+host's Xcode chooses for the SDK (`xcrun simctl runtime match set <sdk>
+<build>`). It
 checks that the host has the one runtime of that build, and fails naming the
 build when it has another: xcodebuild installs another build of the same iOS
 version when the download of the one it was asked for fails. It then removes
@@ -3403,16 +3417,23 @@ resolves packages and every script that builds after it must pass the same
 xcodebuild flags, -derivedDataPath above all, or the packages land where the
 later build can't find them.
 
-iOS simulators. Keep at most one iOS simulator runtime and one simulator device
-installed, since each runtime takes 8 to 20 GB of the disk the builds share.
-When you install a new runtime, delete the old runtime and its devices (`xcrun
-simctl runtime list`, `xcrun simctl runtime delete`, `xcrun simctl delete`).
-`builds host setup <name>` does that on a host: it installs the runtime build
-of the host's Xcode when the host lacks it and deletes every other iOS runtime
-and its devices (HOSTS). The ios lane's one device is named `builds`, and builds
-creates it, and deletes and creates it again when its type or runtime
-differs, only while it holds the host's simulator lock (APP BUILDS). builds
-never touches a device with another name: those are the person's.
+iOS simulators. Keep at most one iOS simulator runtime installed, since each
+runtime takes 8 to 20 GB of the disk the builds share. The runtime is a
+read-only image that every device boots from, and each device adds only its
+own data folder (its installed apps, containers and settings): on
+2026-11-29, after bae's ios shots runs, the device's folder took 3.2 GB on
+a 48 GB Mac and 3.8 GB on the M1, so the ios lane keeps several devices on a
+host (APP BUILDS). When you install a new runtime, delete the old runtime and
+its devices (`xcrun simctl runtime list`, `xcrun simctl runtime delete`,
+`xcrun simctl delete`). `builds host setup <name>` does that on a host: it
+installs the runtime build of the host's Xcode when the host lacks it,
+deletes every other iOS runtime and its devices, and deletes each device of
+builds' that the host no longer keeps: one named `builds` alone, and one
+numbered past the host's count (HOSTS). The ios lane's devices are named
+`builds-1`, `builds-2` and on, and builds creates one, and deletes and
+creates it again when its type or runtime differs, only while a run leases
+it (APP BUILDS). builds never touches a device whose name it does not give:
+those are the person's.
 
 Cargo's git checkouts. `setup` and `prune` delete each checkout in
 ~/.cargo/git/checkouts that no live checkout's Cargo.lock pins, holding cargo's

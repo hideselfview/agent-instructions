@@ -1,17 +1,20 @@
-//! The iOS simulator of a host, which the test and shots runs of a lane whose
-//! platform uses the simulator (app_platform.rs) run in. builds help (DISK,
-//! iOS simulators) keeps at most one iOS runtime and one device on a Mac, so a
-//! host that can take such runs has exactly one iOS runtime, and builds keeps
-//! one device on it, named `builds`, of the device type the repo's
-//! `.app-build` names (`simulator <app> <device type id>`, app_config.rs).
+//! The iOS simulator devices of a host, which the test and shots runs of a
+//! lane whose platform uses the simulator (app_platform.rs) run in. builds
+//! help (DISK, iOS simulators) keeps one iOS runtime on a Mac, the read-only
+//! image every device boots from, so a host that can take such runs has
+//! exactly one iOS runtime. builds keeps `device_count` devices on it, named
+//! `builds-1` to `builds-<n>`, each of the device type the repo's
+//! `.app-build` names (`simulator <app> <device type id>`, app_config.rs),
+//! and each run leases one (simulator_lock.rs), so runs on one host go at
+//! once, each in a device of its own.
 //!
-//! Under the host's simulator lock (simulator_lock.rs), before a run, builds
-//! reads the host's runtimes and devices, and `plan` decides what to do with
-//! no side effects: use the device `builds` when it is of the wanted type on
-//! the one runtime, create it when there is none, or delete it and create it
-//! again when its type or runtime differs. builds then boots the device and
-//! gives the run its id as `BUILDS_SIMULATOR`. A device with another name is
-//! the person's, and builds never touches it.
+//! Holding its lease, before a run, builds reads the host's runtimes and
+//! devices, and `plan` decides what to do with no side effects: use the
+//! leased device when it is of the wanted type on the one runtime, create it
+//! when there is none, or delete it and create it again when its type or
+//! runtime differs. builds then boots the device and gives the run its id as
+//! `BUILDS_SIMULATOR`. A device whose name builds does not give is the
+//! person's, and builds never touches it.
 //!
 //! The runtime is the build of iOS that the host's Xcode chose for its iOS
 //! SDK (`xcrun simctl runtime match list`, `XcodeChoice`), since several
@@ -40,8 +43,63 @@ pub const RUNTIMES: &str = "xcrun simctl list runtimes --json";
 pub const MATCHES: &str = "xcrun simctl runtime match list -j";
 /// The command that lists a host's simulator devices, by runtime.
 pub const DEVICES: &str = "xcrun simctl list devices --json";
-/// The name of the one device builds keeps on a host.
+/// The start of the name of each device builds keeps on a host: `builds-1`,
+/// `builds-2`. A device named `builds` alone is one an earlier builds kept,
+/// which `builds host setup` deletes.
 pub const DEVICE: &str = "builds";
+
+/// Whether <name> is the name of a device builds keeps or kept.
+fn is_builds_device(name: &str) -> bool {
+    name == DEVICE || device_number(name).is_some()
+}
+
+/// The number of the device builds keeps named <name>: 2 for `builds-2`.
+fn device_number(name: &str) -> Option<usize> {
+    let number = name.strip_prefix(DEVICE)?.strip_prefix('-')?;
+    number
+        .bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| number.parse().ok())
+        .flatten()
+        .filter(|number| *number > 0)
+}
+
+/// The command that prints a host's cores and memory in bytes, a line each.
+pub const HARDWARE: &str = "sysctl -n hw.ncpu hw.memsize";
+
+/// The memory one run in a device of its own takes, in GiB, with a share for
+/// the system and the other lanes' builds beside it. On 2026-11-29, booting
+/// one more iPhone 17 device on the M1 (16 GB, already running one) raised the
+/// memory its apps use (anonymous, wired and compressed pages) by 3.6 GiB,
+/// and the processes of a run of builds' iOS shots harness took 0.8 GiB
+/// (xcodebuild 0.5, the UI-test runner 0.14), so one run takes about 4.5
+/// GiB, and two runs leave the M1 half its memory.
+const GIB_PER_DEVICE: u64 = 8;
+
+/// The cores one run in a device of its own takes at its peak. On
+/// 2026-11-29 on a Mac of 14 cores and 48 GB, while a run of builds' iOS shots harness launched
+/// a scene, the device's processes took 3.4 cores and xcodebuild up to 0.65;
+/// between launches the device took under 0.2.
+const CORES_PER_DEVICE: u64 = 4;
+
+/// How many devices builds keeps on a host with <said>, what `HARDWARE`
+/// printed: one for each `GIB_PER_DEVICE` of its memory and each
+/// `CORES_PER_DEVICE` of its cores, the fewer of the two, and at least one.
+pub fn device_count(said: &str) -> Result<usize> {
+    let numbers: Vec<u64> = said
+        .split_whitespace()
+        .map(|word| word.parse::<u64>())
+        .collect::<std::result::Result<_, _>>()
+        .map_err(|_| {
+            crate::fail::Fail::Message(format!("`{HARDWARE}` printed {said:?}, not two numbers"))
+        })?;
+    let [cores, bytes] = numbers[..] else {
+        fail!("`{HARDWARE}` printed {said:?}, not two numbers");
+    };
+    let by_memory = bytes / (GIB_PER_DEVICE << 30);
+    let by_cores = cores / CORES_PER_DEVICE;
+    Ok(by_memory.min(by_cores).max(1) as usize)
+}
 /// The variable that gives a run the id of the booted device.
 pub const VARIABLE: &str = "BUILDS_SIMULATOR";
 /// The platform word of an iOS runtime in `simctl`'s list.
@@ -267,7 +325,7 @@ pub fn devices(said: &str) -> Result<Vec<Device>> {
 /// What builds does with the host's devices before a run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    /// The devices named `builds` to delete, by id.
+    /// The devices with the leased device's name to delete, by id.
     pub delete: Vec<String>,
     pub device: UseOrCreate,
 }
@@ -275,21 +333,21 @@ pub struct Plan {
 /// The device a run uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UseOrCreate {
-    /// The device named `builds` with this id.
+    /// The leased device, with this id.
     Use(String),
-    /// A new device named `builds`.
+    /// A new device with the leased device's name.
     Create,
 }
 
 /// What builds does with <devices> so that the run has a device named
-/// `builds` of <device_type> on the runtime <runtime>: it uses the first such
-/// device, deletes every other device named `builds`, and creates one when
-/// none is of the type and runtime. It leaves every device with another
-/// name.
-pub fn plan(devices: &[Device], runtime: &str, device_type: &str) -> Plan {
+/// <name>, the device it leased, of <device_type> on the runtime <runtime>:
+/// it uses the first such device, deletes every other device named <name>,
+/// and creates one when none is of the type and runtime. It leaves every
+/// device with another name.
+pub fn plan(devices: &[Device], name: &str, runtime: &str, device_type: &str) -> Plan {
     let mut delete = Vec::new();
     let mut device = UseOrCreate::Create;
-    for one in devices.iter().filter(|device| device.name == DEVICE) {
+    for one in devices.iter().filter(|device| device.name == name) {
         let fits = one.runtime == runtime && one.device_type == device_type;
         if fits && device == UseOrCreate::Create {
             device = UseOrCreate::Use(one.udid.clone());
@@ -300,11 +358,13 @@ pub fn plan(devices: &[Device], runtime: &str, device_type: &str) -> Plan {
     Plan { delete, device }
 }
 
-/// Makes the host's device `builds` of <device_type> on its one iOS runtime,
-/// the build its Xcode chose, and boots it, with <run>, which runs a script on the host and returns what
-/// it printed. Returns the device's id, or why the host cannot run it.
+/// Makes the host's device <name>, the device the run leased, of
+/// <device_type> on its one iOS runtime, the build its Xcode chose, and
+/// boots it, with <run>, which runs a script on the host and returns what it
+/// printed. Returns the device's id, or why the host cannot run it.
 pub fn ready(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    name: &str,
     device_type: &str,
 ) -> Result<std::result::Result<String, Unusable>> {
     let runtime = match xcodes_runtime(run)? {
@@ -318,67 +378,87 @@ pub fn ready(
         }));
     }
     let devices = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
-    let plan = plan(&devices, &runtime.identifier, device_type);
+    let plan = plan(&devices, name, &runtime.identifier, device_type);
     for udid in &plan.delete {
         run(
             &format!("xcrun simctl delete {}", sh_quote(udid)),
-            "deleting the simulator device builds replaces",
+            &format!("deleting the simulator device {name} builds replaces"),
         )?;
     }
     let udid = match plan.device {
         UseOrCreate::Use(udid) => udid,
-        UseOrCreate::Create => {
-            let said = run(
-                &format!(
-                    "xcrun simctl create {DEVICE} {} {}",
-                    sh_quote(device_type),
-                    sh_quote(&runtime.identifier)
-                ),
-                "creating the simulator device builds",
-            )?;
-            let udid = said.trim();
-            if udid.is_empty() || udid.contains(char::is_whitespace) {
-                fail!("`xcrun simctl create` printed {said:?}, which is no device id");
-            }
-            udid.to_string()
-        }
+        UseOrCreate::Create => create(run, name, device_type, &runtime)?,
     };
-    boot(run, &udid)?;
+    boot(run, name, &udid)?;
     Ok(Ok(udid))
 }
 
-/// Boots the host's device `builds` as an app build left it, of whatever
-/// type, on the host's one iOS runtime, the build its Xcode chose, with
-/// <run> as for `ready`: for a run whose repo names no device type. Returns
-/// the device's id, or why the host cannot run it, and fails when the host
-/// has no such device, naming the app build that makes it.
+/// Creates the device <name> of <device_type> on <runtime> with <run> as
+/// for `ready`, and returns its id.
+fn create(
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    name: &str,
+    device_type: &str,
+    runtime: &Runtime,
+) -> Result<String> {
+    let said = run(
+        &format!(
+            "xcrun simctl create {} {} {}",
+            sh_quote(name),
+            sh_quote(device_type),
+            sh_quote(&runtime.identifier)
+        ),
+        &format!("creating the simulator device {name}"),
+    )?;
+    let udid = said.trim();
+    if udid.is_empty() || udid.contains(char::is_whitespace) {
+        fail!("`xcrun simctl create` printed {said:?}, which is no device id");
+    }
+    Ok(udid.to_string())
+}
+
+/// Boots the host's device <name>, the device the run leased, as app builds
+/// left builds' devices, on the host's one iOS runtime, the build its Xcode
+/// chose, with <run> as for `ready`: for a run whose repo names no device
+/// type. When <name> does not exist, builds creates it of the type of
+/// another of its devices on the runtime. Returns the device's id, or why
+/// the host cannot run it, and fails when the host has none of builds'
+/// devices, naming the app build that makes them.
 pub fn ready_as_it_is(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    name: &str,
 ) -> Result<std::result::Result<String, Unusable>> {
     let runtime = match xcodes_runtime(run)? {
         Ok(runtime) => runtime,
         Err(unusable) => return Ok(Err(unusable)),
     };
     let devices = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
-    let Some(device) = devices
+    let ours: Vec<&Device> = devices
         .iter()
-        .find(|device| device.name == DEVICE && device.runtime == runtime.identifier)
-    else {
-        fail!(
-            "the host has no simulator device {DEVICE} on {}: an app build that runs tests or shots in the simulator makes it, such as `builds app-build <repo> <ref> --test <Class>` of an ios change",
-            runtime.name
-        );
+        .filter(|device| {
+            device_number(&device.name).is_some() && device.runtime == runtime.identifier
+        })
+        .collect();
+    let udid = match ours.iter().find(|device| device.name == name) {
+        Some(device) => device.udid.clone(),
+        None => match ours.first() {
+            Some(other) => create(run, name, &other.device_type, &runtime)?,
+            None => fail!(
+                "the host has no simulator device of builds on {}: an app build that runs tests or shots in the simulator makes them, such as `builds app-build <repo> <ref> --test <Class>` of an ios change",
+                runtime.name
+            ),
+        },
     };
-    boot(run, &device.udid)?;
-    Ok(Ok(device.udid.clone()))
+    boot(run, name, &udid)?;
+    Ok(Ok(udid))
 }
 
-/// Boots the device <udid>, and returns once it has booted, with <run> as
-/// for `ready`.
-fn boot(run: &mut dyn FnMut(&str, &str) -> Result<String>, udid: &str) -> Result<()> {
+/// Boots the device <name>, whose id is <udid>, and returns once it has
+/// booted, with <run> as for `ready`.
+fn boot(run: &mut dyn FnMut(&str, &str) -> Result<String>, name: &str, udid: &str) -> Result<()> {
     run(
         &format!("xcrun simctl bootstatus {} -b", sh_quote(udid)),
-        "booting the simulator device builds",
+        &format!("booting the simulator device {name}"),
     )?;
     Ok(())
 }
@@ -485,14 +565,18 @@ pub struct Setup {
     pub delete_devices: Vec<String>,
     /// The images of the other iOS runtimes, by id.
     pub delete_images: Vec<String>,
+    /// builds' devices it no longer keeps, by id: one named `builds` alone,
+    /// and one numbered past the host's count.
+    pub retire_devices: Vec<String>,
 }
 
 /// What `builds host setup` does on a host with <images> and <devices> to
-/// leave it with the iOS runtime <build>: install that build when no image
-/// is of it, and delete every other iOS image and the devices on one. A
-/// device on a runtime id that the kept image also has stays, since another
-/// build of the same iOS version has the same runtime id.
-pub fn setup_plan(images: &[Image], devices: &[Device], build: &str) -> Setup {
+/// leave it with the iOS runtime <build> and builds' <count> devices:
+/// install that build when no image is of it, delete every other iOS image
+/// and the devices on one, and delete each device of builds' it no longer
+/// keeps. A device on a runtime id that the kept image also has stays,
+/// since another build of the same iOS version has the same runtime id.
+pub fn setup_plan(images: &[Image], devices: &[Device], build: &str, count: usize) -> Setup {
     let ios: Vec<&Image> = images
         .iter()
         .filter(|image| image.platform == IMAGE_PLATFORM)
@@ -504,16 +588,26 @@ pub fn setup_plan(images: &[Image], devices: &[Device], build: &str) -> Setup {
             Some(image.identifier.as_str()) != kept.map(|kept| kept.identifier.as_str())
         })
         .collect();
+    let delete_devices: Vec<String> = devices
+        .iter()
+        .filter(|device| {
+            others.iter().any(|image| image.runtime == device.runtime)
+                && kept.is_none_or(|kept| kept.runtime != device.runtime)
+        })
+        .map(|device| device.udid.clone())
+        .collect();
     Setup {
         download: kept.is_none(),
-        delete_devices: devices
+        retire_devices: devices
             .iter()
             .filter(|device| {
-                others.iter().any(|image| image.runtime == device.runtime)
-                    && kept.is_none_or(|kept| kept.runtime != device.runtime)
+                is_builds_device(&device.name)
+                    && device_number(&device.name).is_none_or(|number| number > count)
+                    && !delete_devices.contains(&device.udid)
             })
             .map(|device| device.udid.clone())
             .collect(),
+        delete_devices,
         delete_images: others
             .iter()
             .map(|image| image.identifier.clone())
@@ -542,10 +636,12 @@ pub fn set_up(
         &run(INDEX, "reading Apple's index of simulator runtimes")?,
         &choice.sdk_build,
     )?;
+    let count = device_count(&run(HARDWARE, "reading the host's cores and memory")?)?;
     let plan = setup_plan(
         &images(&run(IMAGES, "reading the host's simulator runtime images")?)?,
         &devices(&run(DEVICES, "reading the host's simulator devices")?)?,
         &build,
+        count,
     );
     let mut did = Vec::new();
     if plan.download {
@@ -572,6 +668,22 @@ pub fn set_up(
             &format!("xcrun simctl runtime delete {}", sh_quote(image)),
             "deleting another iOS simulator runtime",
         )?;
+    }
+    for udid in &plan.retire_devices {
+        run(
+            &format!("xcrun simctl delete {}", sh_quote(udid)),
+            "deleting a simulator device builds no longer keeps",
+        )?;
+    }
+    if !plan.retire_devices.is_empty() {
+        did.push(format!(
+            "deleted {} builds no longer keeps",
+            crate::text::counted(
+                plan.retire_devices.len(),
+                "simulator device",
+                "simulator devices"
+            )
+        ));
     }
     if !plan.delete_images.is_empty() {
         did.push(format!(
@@ -622,10 +734,14 @@ pub fn set_up(
         crate::host::Refused::AppBuilds(crate::host::AppFault::Simulator),
         name,
     )?;
+    let runs = format!(
+        "runs {} at once, each in a simulator device of its own",
+        crate::text::counted(count, "iOS run", "iOS runs")
+    );
     Ok(if did.is_empty() {
-        format!("has one iOS simulator runtime, {build}, the build its Xcode chose")
+        format!("has one iOS simulator runtime, {build}, the build its Xcode chose, and {runs}")
     } else {
-        did.join("; ")
+        format!("{}; {runs}", did.join("; "))
     })
 }
 

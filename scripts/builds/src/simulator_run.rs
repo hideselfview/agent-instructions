@@ -1,12 +1,13 @@
 //! `builds simulator run -- <command> [<args>...]`: runs a command outside the
 //! repo's app build, such as the tests of builds' iOS shots harness, as a test
-//! or shots run of an ios lane runs (app_build.rs): holding this Mac's
-//! simulator lock (simulator_lock.rs), with builds' device booted and its id
-//! in `BUILDS_SIMULATOR` (simulator.rs).
+//! or shots run of an ios lane runs (app_build.rs): leasing one of this Mac's
+//! simulator devices (simulator_lock.rs), with it booted and its id in
+//! `BUILDS_SIMULATOR` (simulator.rs).
 //!
 //! The device is of the type the `simulator` line of the `.app-build` of the
 //! repo at the current folder names. A repo whose `.app-build` names none,
-//! such as agent-instructions, uses builds' device as an app build left it.
+//! such as agent-instructions, uses the device as app builds left builds'
+//! devices.
 
 use std::path::Path;
 use std::process::Command;
@@ -29,23 +30,28 @@ pub fn cmd_simulator(
     let device_type = device_type_at(&here)?;
     end_on_stop_signals();
     let what = format!("`builds simulator run` of {command} in {}", here.display());
-    let Some(_simulator) = crate::simulator_lock::take(
+    let mut run = |script: &str, what: &str| {
+        crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
+    };
+    let devices = crate::simulator::device_count(&run(
+        crate::simulator::HARDWARE,
+        "reading this Mac's cores and memory",
+    )?)?;
+    let Some(lease) = crate::simulator_lock::take(
         places,
         crate::host::LOCAL,
+        devices,
         &what,
         &|words| note(words),
         // Only a takeover stops a wait early, and nothing takes this run over.
         &|| false,
     )?
     else {
-        fail!("the wait for this Mac's simulator ended with no lock");
-    };
-    let mut run = |script: &str, what: &str| {
-        crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
+        fail!("the wait for this Mac's simulator devices ended with no lease");
     };
     let ready = match &device_type {
-        Some(device_type) => crate::simulator::ready(&mut run, device_type)?,
-        None => crate::simulator::ready_as_it_is(&mut run)?,
+        Some(device_type) => crate::simulator::ready(&mut run, &lease.device(), device_type)?,
+        None => crate::simulator::ready_as_it_is(&mut run, &lease.device())?,
     };
     let udid = match ready {
         Ok(udid) => udid,
@@ -56,7 +62,7 @@ pub fn cmd_simulator(
     };
     note(format!(
         "{command} runs in the simulator device {} ({udid})",
-        crate::simulator::DEVICE
+        lease.device()
     ));
     refuse_when_stopped(&format!("readied the simulator for {command}"))?;
     let mut start = Command::new(command);
@@ -94,7 +100,7 @@ fn device_type_at(here: &Path) -> Result<Option<String>> {
         [] => Ok(None),
         [one] => Ok(Some(one.to_string())),
         _ => fail!(
-            "{} names the simulator device types {}, and builds keeps one device on a Mac: run the command in an app build of one of its apps",
+            "{} names the simulator device types {}, and a run readies a device of one type: run the command in an app build of one of its apps",
             file.display(),
             types.join(", ")
         ),

@@ -776,11 +776,16 @@ trait StepRunner {
     /// The number of scenes <count> prints when it runs in the checkout.
     fn scenes(&mut self, count: &[String]) -> Result<usize>;
 
-    /// Makes the checkout's host's simulator device of <device_type> and
-    /// boots it (simulator.rs `ready`): its id, or why the host cannot run
-    /// it.
+    /// How many simulator devices builds keeps on the checkout's host
+    /// (simulator.rs `device_count`).
+    fn simulator_devices(&mut self) -> Result<usize>;
+
+    /// Makes the checkout's host's simulator device <device>, the one the
+    /// run leased, of <device_type> and boots it (simulator.rs `ready`): its
+    /// id, or why the host cannot run it.
     fn ready_simulator(
         &mut self,
+        device: &str,
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>>;
 
@@ -834,8 +839,19 @@ impl StepRunner for LocalSteps<'_> {
         count_scenes(self.top, count, self.checkout)
     }
 
+    fn simulator_devices(&mut self) -> Result<usize> {
+        crate::simulator::device_count(
+            &crate::host::output_of(
+                self.system.sh(crate::simulator::HARDWARE),
+                "reading this Mac's cores and memory",
+            )
+            .map_err(Fail::Message)?,
+        )
+    }
+
     fn ready_simulator(
         &mut self,
+        device: &str,
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
         let system = self.system;
@@ -843,6 +859,7 @@ impl StepRunner for LocalSteps<'_> {
             &mut |script, what| {
                 crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
             },
+            device,
             device_type,
         )
     }
@@ -909,13 +926,22 @@ impl StepRunner for RemoteSteps<'_, '_> {
         parse_scene_count(&said)
     }
 
+    fn simulator_devices(&mut self) -> Result<usize> {
+        crate::simulator::device_count(&self.remote.on_host(
+            crate::simulator::HARDWARE,
+            "reading the host's cores and memory",
+        )?)
+    }
+
     fn ready_simulator(
         &mut self,
+        device: &str,
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
         let remote = &mut *self.remote;
         crate::simulator::ready(
             &mut |script, what| remote.on_host(script, what),
+            device,
             device_type,
         )
     }
@@ -977,21 +1003,22 @@ fn run_steps_with(
         } else {
             None
         };
-        // A run in the simulator holds the host's simulator lock while it
+        // A run in the simulator leases one of the host's devices while it
         // readies the device and runs.
         let simulator = match &step.simulator {
             Some(device_type) => {
-                let Some(lock) = held.take_simulator(&step.name)? else {
+                let devices = runner.simulator_devices()?;
+                let Some(lease) = held.take_simulator(&step.name, devices)? else {
                     return Ok(Ended::Stopped);
                 };
-                match runner.ready_simulator(device_type)? {
+                match runner.ready_simulator(&lease.device(), device_type)? {
                     Ok(udid) => {
                         note(format!(
                             "step {} runs in the simulator device {} ({udid})",
                             step.name,
-                            crate::simulator::DEVICE
+                            lease.device()
                         ));
-                        Some((lock, udid))
+                        Some((lease, udid))
                     }
                     Err(unusable) => {
                         return Ok(Ended::HostFault(AppFault::Simulator, unusable.words()));

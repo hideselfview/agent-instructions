@@ -183,9 +183,6 @@ impl Wake {
     }
 }
 
-/// The number of the one wait `wait_for_lock` starts.
-const LOCK_WAIT: u64 = 1;
-
 /// Waits for the exclusive lock on <file>, which exists, and returns the
 /// locked file (closed on exec), or None as soon as <stopped> says a takeover
 /// stopped this build. A thread blocks in `flock` and reports as `block_on`
@@ -207,24 +204,44 @@ pub fn wait_for_lock_mode(
     stopped: &dyn Fn() -> bool,
     mode: libc::c_int,
 ) -> Result<Option<File>> {
+    Ok(
+        wait_for_any_lock(&[file.to_path_buf()], waiting_for, stopped, mode)?
+            .map(|(_, locked)| locked),
+    )
+}
+
+/// Waits as `wait_for_lock_mode` does for the first of <files>, which
+/// exist, that it locks in <mode>, and returns its index in <files> with
+/// the locked file. A thread blocks on each file; once one reports, a lock
+/// another thread takes later is let go at once.
+pub fn wait_for_any_lock(
+    files: &[PathBuf],
+    waiting_for: &str,
+    stopped: &dyn Fn() -> bool,
+    mode: libc::c_int,
+) -> Result<Option<(usize, File)>> {
     let wake = Wake::new(libc::SIGUSR2)?;
+    // Each file's wait is numbered by its index in <files>.
     let shared = Arc::new(Mutex::new(Shared {
-        current: std::collections::HashSet::from([LOCK_WAIT]),
+        current: (0..files.len() as u64).collect(),
         open: true,
     }));
-    wake.block_on(file.to_path_buf(), LOCK_WAIT, mode, shared.clone())?;
-    let taken = (|| -> Result<Option<File>> {
+    for (index, file) in files.iter().enumerate() {
+        wake.block_on(file.clone(), index as u64, mode, shared.clone())?;
+    }
+    let taken = (|| -> Result<Option<(usize, File)>> {
         loop {
             if stopped() {
                 return Ok(None);
             }
             crate::lock::refuse_when_stopped(&format!("waited for {waiting_for}"))?;
             if wake.wait()?.ready
-                && let Some((_, locked)) = wake.message()
+                && let Some((index, locked)) = wake.message()
             {
+                let index = index as usize;
                 return match locked {
-                    Ok(locked) => Ok(Some(locked)),
-                    Err(error) => fail!("locking {}: {error}", file.display()),
+                    Ok(locked) => Ok(Some((index, locked))),
+                    Err(error) => fail!("locking {}: {error}", files[index].display()),
                 };
             }
         }

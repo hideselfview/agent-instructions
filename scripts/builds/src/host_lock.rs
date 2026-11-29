@@ -1,9 +1,10 @@
 //! A lock on a resource of one host that every repo's builds share: its
-//! windows and displays (window_lock.rs) or its iOS simulator
+//! windows and displays (window_lock.rs) or one of its iOS simulator devices
 //! (simulator_lock.rs). The lock is a file in the build volume's root, and its
 //! descriptor stays open in every process the step starts, so the lock lasts
-//! as long as the step's processes do. An exclusive holder writes what it runs
-//! to `<host>.run` beside the lock file, for a waiter to name.
+//! as long as the step's processes do, and frees when they die. An exclusive
+//! holder writes what it runs to `<lock file>.run` beside the lock file, for
+//! a waiter to name.
 
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -27,10 +28,12 @@ pub enum Access {
 
 /// One host's lock on one resource.
 pub struct HostLock<'a> {
-    /// The lock file: `<root>/<folder>/<host>`.
+    /// The lock file: `<root>/<folder>/<host>`, or for one of several of a
+    /// host's resources, `<root>/<folder>/<host>.<resource>`.
     pub file: PathBuf,
     pub host: &'a str,
-    /// What the lock guards, after the host's name: "display", "simulator".
+    /// What the lock guards, after the host's name: "display", "simulator
+    /// device".
     pub resource: &'static str,
 }
 
@@ -67,7 +70,13 @@ impl Drop for Held {
 
 impl HostLock<'_> {
     fn holder_file(&self) -> PathBuf {
-        self.file.with_file_name(format!("{}.run", self.host))
+        let mut name = self
+            .file
+            .file_name()
+            .expect("a lock file has a name")
+            .to_owned();
+        name.push(".run");
+        self.file.with_file_name(name)
     }
 
     /// What the run holding the lock exclusively runs, when there is one that
@@ -106,11 +115,59 @@ impl HostLock<'_> {
                 }
             }
         };
+        self.hold(lock, what, access).map(Some)
+    }
+
+    /// Takes the first of <locks>, one host's locks on its resources of one
+    /// kind, that is free, exclusively, for the step <what> describes, and
+    /// returns its index with it. While every one is held, `take_one_of`
+    /// gives <announce> the words that name the runs that hold them and
+    /// <resources>, what the locks guard together ("m1's simulator
+    /// devices"), then waits for the first to free. Returns None when
+    /// <stopped> says a takeover stopped this build while it waited.
+    pub fn take_one_of(
+        locks: &[HostLock],
+        resources: &str,
+        what: &str,
+        announce: &dyn Fn(&str),
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Option<(usize, Held)>> {
+        for lock in locks {
+            let dir = lock.file.parent().expect("a lock file has a folder");
+            std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
+        }
+        for (index, lock) in locks.iter().enumerate() {
+            if let Some(file) = crate::flock::try_lock_creating(&lock.file, libc::LOCK_EX)? {
+                return Ok(Some((index, lock.hold(file, what, Access::Exclusive)?)));
+            }
+        }
+        let mut others = Vec::new();
+        for lock in locks {
+            others.push(lock.holder()?.unwrap_or_else(|| "another run".to_string()));
+        }
+        announce(&format!(
+            "waiting for {} to release {resources}",
+            crate::text::and_list(&others)
+        ));
+        let files: Vec<PathBuf> = locks.iter().map(|lock| lock.file.clone()).collect();
+        match crate::lock_wake::wait_for_any_lock(&files, resources, stopped, libc::LOCK_EX)? {
+            Some((index, file)) => Ok(Some((
+                index,
+                locks[index].hold(file, what, Access::Exclusive)?,
+            ))),
+            None => Ok(None),
+        }
+    }
+
+    /// <lock>, this lock's file locked with <access>, held for the step
+    /// <what> describes: passed to the step's processes, and for an
+    /// exclusive holder, named in the holder record.
+    fn hold(&self, lock: File, what: &str, access: Access) -> Result<Held> {
         // Keep the resource locked while the step's processes still use it.
         if let Err(error) = crate::flock::inherit(lock.as_raw_fd()) {
             fail!(
                 "Builds could not pass the lock at {} to the step: {error}",
-                file.display()
+                self.file.display()
             );
         }
         let held = Held {
@@ -127,7 +184,7 @@ impl HostLock<'_> {
                 serde_json::to_vec(&holder).expect("a holder serializes"),
             )?;
         }
-        Ok(Some(held))
+        Ok(held)
     }
 }
 
