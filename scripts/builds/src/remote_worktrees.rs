@@ -61,8 +61,8 @@ pub struct Idle {
 
 impl Idle {
     /// The whole days since <ended> when they are more than the idle days.
-    fn days_past(self, ended: Option<i64>) -> Option<i64> {
-        let ago = self.now - ended?;
+    fn days_past(self, ended: i64) -> Option<i64> {
+        let ago = self.now - ended;
         (ago > self.days as i64 * 86400).then_some(ago / 86400)
     }
 }
@@ -89,24 +89,37 @@ const LIST_SCRIPT: &str = r#"for wts in "$HOME"/dev/*-worktrees; do
   done
 done"#;
 
-/// Reads what `LIST_SCRIPT` printed.
-fn parse_list(text: &str) -> Vec<HostWorktree> {
-    text.lines()
-        .filter_map(|line| {
-            let mut words = line.strip_prefix("worktree ")?.split(' ');
-            let (repo, name, claim) = (words.next()?, words.next()?, words.next()?);
-            Some(HostWorktree {
-                repo: repo.to_string(),
-                name: name.to_string(),
-                claim: match claim {
-                    "-" => Claim::Free,
-                    "?" => Claim::Starting,
-                    id => Claim::Job(id.to_string()),
-                },
-                ended: words.next().and_then(|ended| ended.parse().ok()),
-            })
-        })
-        .collect()
+/// Reads what `LIST_SCRIPT` printed, skipping lines that are no worktree
+/// line; fails with the first worktree line it cannot read.
+fn parse_list(text: &str) -> std::result::Result<Vec<HostWorktree>, String> {
+    let mut listed = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("worktree ") else {
+            continue;
+        };
+        let words: Vec<&str> = rest.split(' ').collect();
+        let [repo, name, claim, ended] = words[..] else {
+            return Err(format!("{line:?} has no repo, name, claim and time"));
+        };
+        let ended = match ended {
+            "-" => None,
+            seconds => match seconds.parse() {
+                Ok(seconds) => Some(seconds),
+                Err(_) => return Err(format!("{line:?} gives no time in seconds")),
+            },
+        };
+        listed.push(HostWorktree {
+            repo: repo.to_string(),
+            name: name.to_string(),
+            claim: match claim {
+                "-" => Claim::Free,
+                "?" => Claim::Starting,
+                id => Claim::Job(id.to_string()),
+            },
+            ended,
+        });
+    }
+    Ok(listed)
 }
 
 /// Does the job worktree <name> belong to one of <checkouts> (the folder
@@ -132,9 +145,10 @@ enum Judged {
     Used,
     /// No job uses it again, for this reason, and prune removes it.
     Unused(String),
-    /// No job uses it again, but its claim names a job whose pid builds
-    /// cannot read. prune keeps it and says so.
-    UnreadableClaim(String),
+    /// prune keeps it, for this reason, which it says: its claim names a job
+    /// whose pid builds cannot read, or the host could not read when its
+    /// last job ended.
+    Kept(String),
 }
 
 /// What prune does with <worktree>: it removes the worktree when it belongs
@@ -148,7 +162,13 @@ fn judge(
     holder: impl Fn(&str) -> Option<Holder>,
 ) -> Judged {
     let why = if belongs(&worktree.name, checkouts) {
-        match idle.days_past(worktree.ended) {
+        let Some(ended) = worktree.ended else {
+            return Judged::Kept(
+                "the host could not read its modified time, which says when its last job ended"
+                    .to_string(),
+            );
+        };
+        match idle.days_past(ended) {
             Some(days) => format!("no job has used it for {days} days"),
             None => return Judged::Used,
         }
@@ -167,7 +187,7 @@ fn judge(
             Some(Holder::Gone) => Judged::Unused(format!(
                 "{why}, and the process of job {id}, which claimed it, is gone"
             )),
-            None => Judged::UnreadableClaim(format!(
+            None => Judged::Kept(format!(
                 "{why}, but the job id {id:?} in its claim names no pid builds can check"
             )),
         },
@@ -232,7 +252,16 @@ fn prune_host(
 ) -> Result<()> {
     let transport = Transport { places, ssh, host };
     let listed = match transport.ask(LIST_SCRIPT, "listing the job worktrees")? {
-        Ok(listed) => parse_list(&listed),
+        Ok(listed) => match parse_list(&listed) {
+            Ok(listed) => listed,
+            Err(said) => {
+                note(format!(
+                    "kept host {}'s job worktrees: its listing has a line builds cannot read: {said}",
+                    host.name
+                ));
+                return Ok(());
+            }
+        },
         Err(said) => {
             note(format!("kept host {}'s job worktrees: {said}", host.name));
             return Ok(());
@@ -258,7 +287,7 @@ fn prune_host(
         let why = match judge(&worktree, here, idle, |id| holders.holder(id)) {
             Judged::Used => continue,
             Judged::Unused(why) => why,
-            Judged::UnreadableClaim(said) => {
+            Judged::Kept(said) => {
                 note(format!("kept {shown}: {said}"));
                 continue;
             }

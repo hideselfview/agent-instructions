@@ -27,7 +27,8 @@ fn reads_what_a_host_lists() {
     assert_eq!(
         parse_list(
             "worktree bae remote-3 - 1799996400\nworktree bae remote-side-2 41-17 1799996400\nworktree coven remote-1 ? -\nnoise\n"
-        ),
+        )
+        .unwrap(),
         vec![
             worktree("remote-3", Claim::Free),
             worktree("remote-side-2", Claim::Job("41-17".to_string())),
@@ -39,6 +40,8 @@ fn reads_what_a_host_lists() {
             },
         ]
     );
+    assert!(parse_list("worktree bae remote-3 -\n").is_err());
+    assert!(parse_list("worktree bae remote-3 - soon\n").is_err());
 }
 
 /// A worktree belongs to a checkout when it is `remote-<checkout>` or one of
@@ -88,7 +91,7 @@ fn an_unused_worktree_goes_unless_a_running_job_claims_it() {
     );
     assert_eq!(
         judge(&worktree("remote-3", Claim::Job("junk".into())), &here, IDLE, runs),
-        Judged::UnreadableClaim("no checkout of bae here is named 3, but the job id \"junk\" in its claim names no pid builds can check".to_string())
+        Judged::Kept("no checkout of bae here is named 3, but the job id \"junk\" in its claim names no pid builds can check".to_string())
     );
     assert_eq!(
         judge(&worktree("remote-3", Claim::Starting), &here, IDLE, runs),
@@ -102,7 +105,7 @@ fn an_unused_worktree_goes_unless_a_running_job_claims_it() {
 
 /// A worktree of a checkout here goes once no job has used it for the idle
 /// days, as a free side worktree goes, unless a running job claims it; a
-/// worktree whose last job's end builds cannot read stays.
+/// worktree whose last job's end the host cannot read stays, and prune says why.
 #[test]
 fn an_idle_worktree_of_a_checkout_here_goes() {
     let here = names(&["side-1"]);
@@ -138,7 +141,13 @@ fn an_idle_worktree_of_a_checkout_here_goes() {
         ended: None,
         ..worktree("remote-side-1", Claim::Free)
     };
-    assert_eq!(judge(&unknown, &here, IDLE, runs), Judged::Used);
+    assert_eq!(
+        judge(&unknown, &here, IDLE, runs),
+        Judged::Kept(
+            "the host could not read its modified time, which says when its last job ended"
+                .to_string()
+        )
+    );
 }
 
 /// Adds worktree <name> of the host's clone <clone>, with a build root in the
