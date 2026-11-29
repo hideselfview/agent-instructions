@@ -43,7 +43,7 @@ struct ShotElementList: Encodable {
         let height: Double
     }
 
-    struct Element: Encodable {
+    struct Element: Encodable, Equatable {
         let role: String
         /// The name of the platform's own element type.
         let native: String
@@ -74,16 +74,31 @@ struct ShotElementList: Encodable {
         }
     }
 
-    /// The elements of the app's tree `host`, the snapshot of the shots
-    /// host app, that the scene's window shows inside `frame`, the scene's
-    /// frame on the screen, boxed in points from its top-left, which is the
-    /// shot's top-left. A tree with no window of the scene fails.
+    /// The list of the elements of the app's tree `host`, the snapshot of
+    /// the shots host app, inside `frame` (`elements`).
     static func read(
         board: String,
         host: XCUIElementSnapshot,
         frame: CGRect,
         scale: Int
     ) throws -> Self {
+        Self(
+            board: board,
+            size: Size(width: frame.width, height: frame.height),
+            scale: scale,
+            elements: try elements(board: board, host: host, frame: frame)
+        )
+    }
+
+    /// The elements of the app's tree `host`, the snapshot of the shots
+    /// host app, that the scene's window shows inside `frame`, the scene's
+    /// frame on the screen, boxed in points from its top-left, which is the
+    /// shot's top-left. A tree with no window of the scene fails.
+    static func elements(
+        board: String,
+        host: XCUIElementSnapshot,
+        frame: CGRect
+    ) throws -> [Element] {
         guard
             let window = host.children.first(where: {
                 $0.identifier == ShotLaunch.screen
@@ -99,12 +114,7 @@ struct ShotElementList: Encodable {
             origin: frame.origin,
             to: &elements
         )
-        return Self(
-            board: board,
-            size: Size(width: frame.width, height: frame.height),
-            scale: scale,
-            elements: elements
-        )
+        return elements
     }
 
     /// The element that holds a node: its index in the list and the

@@ -140,6 +140,14 @@ final class ShotRunnerTests: XCTestCase {
         )
     }
 
+    func testASceneThatTapsShootsWhatTheTapOpens() throws {
+        try capture("=ios.harness.menu")
+        let list = try list("ios.harness.menu")
+        let labels = list.elements.compactMap(\.label)
+        XCTAssertTrue(labels.contains("Albums"), "\(labels)")
+        XCTAssertTrue(labels.contains("Tracks"), "\(labels)")
+    }
+
     func testTheSystemKeyboardIsLeftOut() throws {
         let host = XCUIApplication()
         host.launchEnvironment = [

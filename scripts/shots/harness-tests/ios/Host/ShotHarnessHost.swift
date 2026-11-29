@@ -19,6 +19,9 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.harness.progress") {
             ShotStage(ProgressView("Joining", value: 0.45).padding())
         },
+        ShotScene(id: "ios.harness.menu", taps: "View") {
+            ShotStage(ViewMenu())
+        },
         ShotScene(id: "ios.harness.spinner") {
             ShotStage(ProgressView("Loading").padding())
         },
@@ -83,6 +86,17 @@ struct Typing: View {
             .focused($focused)
             .padding()
             .onAppear { focused = true }
+    }
+}
+
+/// A menu that a tap on its button opens.
+struct ViewMenu: View {
+    var body: some View {
+        Menu("View") {
+            Button("Albums") {}
+            Button("Tracks") {}
+        }
+        .padding()
     }
 }
 

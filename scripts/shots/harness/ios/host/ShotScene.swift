@@ -12,6 +12,11 @@ import UIKit
 struct ShotScene {
     let id: String
     var frame: ShotFrame = .screen
+    /// The element the runner taps once the scene has settled, to open what
+    /// the tap opens, such as a menu or a sheet, before it takes the shot:
+    /// the one element of the scene's element list with this label. Nil
+    /// for a scene shot as it first shows.
+    var taps: String? = nil
     let stage: () throws -> ShotStage
 }
 

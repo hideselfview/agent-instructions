@@ -41,6 +41,9 @@ enum ShotRunner {
             do {
                 host.launchEnvironment[ShotLaunch.scene] = id
                 let mark = try answer(of: host, for: "scene \(id)")
+                if let taps = mark.value as? String, !taps.isEmpty {
+                    try open(taps, ofScene: id, in: host, frame: mark.frame)
+                }
                 let url = request.out.appendingPathComponent("\(id)@ios.png")
                 let screenshot = XCUIScreen.main.screenshot().image
                 let elements = try ShotElementList.read(
@@ -88,6 +91,50 @@ enum ShotRunner {
             throw ShotError.hostFailed(what, mark.label)
         }
         return mark
+    }
+
+    /// Taps the middle of the one element of scene `id`'s element list in
+    /// `host` whose label is `taps`, as a person taps what VoiceOver reads
+    /// as one element, and returns once the scene's elements inside `frame`
+    /// differ from what they were before the tap and read the same twice in
+    /// a row: what the tap opens, such as a menu or a sheet, has shown and
+    /// come to rest. Fails when the list holds no such element or several,
+    /// or when the elements do not change and come to rest within the hang
+    /// guard.
+    private static func open(
+        _ taps: String,
+        ofScene id: String,
+        in host: XCUIApplication,
+        frame: CGRect
+    ) throws {
+        let read = {
+            try ShotElementList.elements(
+                board: id,
+                host: host.snapshot(),
+                frame: frame
+            )
+        }
+        let closed = try read()
+        let targets = closed.filter { $0.label == taps }
+        guard targets.count == 1, let target = targets.first?.bounds else {
+            throw ShotError.tapTarget(id, taps, targets.count)
+        }
+        host.coordinate(withNormalizedOffset: .zero)
+            .withOffset(
+                CGVector(
+                    dx: frame.minX + target.x + target.width / 2,
+                    dy: frame.minY + target.y + target.height / 2
+                )
+            )
+            .tap()
+        let end = Date().addingTimeInterval(HangGuard.seconds)
+        var last = closed
+        while Date() < end {
+            let now = try read()
+            if now != closed && now == last { return }
+            last = now
+        }
+        throw ShotError.tapOpenedNothing(id, taps)
     }
 
     /// The pixels of `screenshot` inside `frame`, in points, as PNG bytes.

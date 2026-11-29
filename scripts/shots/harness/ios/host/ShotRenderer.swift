@@ -27,6 +27,7 @@ enum ShotRenderer {
                     ShotMark.show(
                         ShotLaunch.ready,
                         saying: selected.joined(separator: "\n"),
+                        value: nil,
                         at: nil,
                         on: windowScene
                     )
@@ -46,6 +47,7 @@ enum ShotRenderer {
                 ShotMark.show(
                     ShotLaunch.ready,
                     saying: id,
+                    value: scene.taps,
                     at: frame,
                     on: windowScene
                 ),
@@ -56,6 +58,7 @@ enum ShotRenderer {
                 ShotMark.show(
                     ShotLaunch.failed,
                     saying: "\(error)",
+                    value: nil,
                     at: nil,
                     on: windowScene
                 )

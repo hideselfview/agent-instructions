@@ -7,12 +7,13 @@ import UIKit
 /// touches, so the screenshot and the scene show nothing of it.
 @MainActor
 enum ShotMark {
-    /// Shows the mark `identifier` on `windowScene`, with `label`, at
-    /// `frame` on the screen, or over the whole screen. Returns its window,
-    /// which shows the mark while it is kept.
+    /// Shows the mark `identifier` on `windowScene`, with `label` and
+    /// `value`, at `frame` on the screen, or over the whole screen. Returns
+    /// its window, which shows the mark while it is kept.
     static func show(
         _ identifier: String,
         saying label: String,
+        value: String?,
         at frame: CGRect?,
         on windowScene: UIWindowScene
     ) -> UIWindow {
@@ -27,6 +28,7 @@ enum ShotMark {
         mark.isAccessibilityElement = true
         mark.accessibilityIdentifier = identifier
         mark.accessibilityLabel = label
+        mark.accessibilityValue = value
         root.view.addSubview(mark)
         window.rootViewController = root
         window.isHidden = false
