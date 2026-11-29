@@ -683,6 +683,20 @@ export PATH
     }
 }
 
+/// The lines that set `BUILDS_ROOT` to <host>'s builds root: the root
+/// `root_script` picks there, or <places>' root on this Mac.
+pub fn builds_root_lines(places: &Places, host: &Host) -> String {
+    match host.target {
+        Some(_) => root_script(host),
+        None => local_root_lines(&places.root),
+    }
+}
+
+/// The line that sets `BUILDS_ROOT` to <root>, this Mac's builds root.
+pub fn local_root_lines(root: &Path) -> String {
+    format!("BUILDS_ROOT={}\n", sh_quote(&root.display().to_string()))
+}
+
 /// The name of the worktree on a host that jobs from the checkout <source>
 /// use: `remote-<the checkout's folder name>`, so each checkout here builds
 /// in its own worktree there, whose files and build folders stay as its last

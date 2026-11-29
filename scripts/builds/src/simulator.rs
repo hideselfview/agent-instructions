@@ -68,18 +68,15 @@ impl BuildsRoot {
     /// This Mac's builds root, <root>.
     pub fn here(root: &std::path::Path) -> BuildsRoot {
         BuildsRoot {
-            lines: format!("BUILDS_ROOT={}\n", sh_quote(&root.to_string_lossy())),
+            lines: crate::remote::local_root_lines(root),
         }
     }
 
     /// The builds root of <host>: this Mac's, <places>' root, or the one the
-    /// host's shell finds (remote.rs `root_script`).
+    /// host's shell finds (remote.rs `builds_root_lines`).
     pub fn of(places: &crate::places::Places, host: &crate::host::Host) -> BuildsRoot {
-        match host.target {
-            None => BuildsRoot::here(&places.root),
-            Some(_) => BuildsRoot {
-                lines: crate::remote::root_script(host),
-            },
+        BuildsRoot {
+            lines: crate::remote::builds_root_lines(places, host),
         }
     }
 
