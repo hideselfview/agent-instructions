@@ -15,18 +15,15 @@ enum ShotVoiceOver {
 
     /// The frames of the elements VoiceOver reaches at `object`: none when
     /// the object is hidden from it, its own when it is an element, and
-    /// otherwise those of what it contains. A view the app marks modal
-    /// (`accessibilityViewIsModal`) hides its siblings, as an alert does
-    /// the screen under it.
+    /// otherwise those of what it contains. XCUITest leaves the screen
+    /// under an alert out of its tree itself, so the walk need not.
     private static func reached(below object: NSObject) -> [CGRect] {
         if object.accessibilityElementsHidden { return [] }
         if let view = object as? UIView, view.isHidden || view.alpha == 0 {
             return []
         }
         if object.isAccessibilityElement { return [object.accessibilityFrame] }
-        let children = contents(of: object)
-        let modal = children.filter { $0.accessibilityViewIsModal }
-        return (modal.isEmpty ? children : modal).flatMap(reached(below:))
+        return contents(of: object).flatMap(reached(below:))
     }
 
     /// What `object` contains for VoiceOver: the elements it lists as an
