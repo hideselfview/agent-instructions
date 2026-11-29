@@ -2684,9 +2684,11 @@ built again.
                               .app-build of the repo at the current folder
                               names a device type in its `simulator` line,
                               builds readies the device as an ios lane run
-                              does. Otherwise builds boots its device as it
-                              is, and fails when this Mac has none, naming
-                              the app build that makes it. The lock lasts
+                              does, and the command fails when its lines
+                              name several types, since builds keeps one
+                              device on a Mac. Otherwise builds boots its
+                              device as it is, and fails when this Mac has
+                              none, naming the app build that makes it. The lock lasts
                               until the command's last process exits.
                               SIGTERM, SIGINT and SIGHUP go to the command's
                               whole process group and stop builds simulator
