@@ -495,6 +495,13 @@ const ARGS: [&str; 7] = [
     "disable-lcd-text",
 ];
 
+/// The size of the browser's window, in points. Each page sets its own
+/// viewport (`board::prepare`), so the window needs only some size. Without
+/// one, headless Chrome sizes its window from its screen of 800x600 pixels,
+/// which at more than 2 pixels a point comes out 0x0 points: Chrome then draws
+/// no frame, and a page's `requestAnimationFrame` never calls back.
+const WINDOW: (u32, u32) = (800, 600);
+
 /// What starting the pinned Chrome came to (`start`).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Start {
@@ -540,7 +547,7 @@ pub(crate) async fn start(folders: &boards::Folders) -> Start {
 
 /// Fetches the pinned build into the program's cache folder, in <folders>, when
 /// it does not hold it, starts it
-/// headless with `ARGS`, runs `work` with it and closes
+/// headless with `ARGS` and a window of `WINDOW`, runs `work` with it and closes
 /// it. The browser's events are driven alongside `work` and end with it, so
 /// no task outlives the call. The browser's window has a device scale of
 /// <scale> pixels per point, as the apps' windows have: Chrome rounds boxes and
@@ -632,6 +639,7 @@ async fn with_executable<T>(
         .user_data_dir(profile.path())
         .chrome_executable(executable)
         .viewport(None)
+        .window_size(WINDOW.0, WINDOW.1)
         .args(ARGS)
         .arg(format!("force-device-scale-factor={scale}"))
         .launch_timeout(launch_deadline)

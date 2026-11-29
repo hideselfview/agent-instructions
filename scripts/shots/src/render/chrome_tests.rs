@@ -326,3 +326,30 @@ fn each_page_has_a_browser_context_of_its_own_and_gives_it_back() {
     assert_eq!(while_open, (2, 2));
     assert_eq!(after, 0);
 }
+
+/// An iPhone's shots are three pixels a point, and a board drawn at that
+/// scale waits on frames (`board::redraw`), which Chrome draws only for a
+/// window of some size.
+#[tokio::test]
+async fn a_board_draws_at_three_pixels_a_point() {
+    use crate::design::Frame;
+    use crate::render::{board, fixture};
+    let root = fixture::tree(&[("fixture.plain", "<x-dc><div>plain</div></x-dc>")]);
+    let drawn = fixture::with_browser_at(root.path(), 3.0, async |server, chrome| {
+        let url = server.board_url("fixture.plain");
+        chrome
+            .with_page_within(
+                "board fixture.plain",
+                Duration::from_secs(20),
+                async |page| {
+                    board::render(page, "fixture.plain", &url, Frame { w: 300, h: 200 })
+                        .await
+                        .map(|rendered| rendered.png.len())
+                        .map_err(|e| e.to_string())
+                },
+            )
+            .await
+    })
+    .await;
+    assert!(drawn.is_ok(), "{drawn:?}");
+}
