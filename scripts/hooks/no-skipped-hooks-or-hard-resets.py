@@ -29,48 +29,9 @@ REASON = (
     "coordinator. The person may skip the hook or reset hard with a `!` command in the session."
 )
 
-ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-# Programs that run the command after them, with their options that take a
-# value and the number of arguments of their own.
-WRAPPERS = {
-    "nohup": (set(), 0), "exec": ({"-a"}, 0), "command": (set(), 0), "time": (set(), 0),
-    "nice": ({"-n"}, 0), "env": ({"-u", "-P", "-S"}, 0),
-    "timeout": ({"-s", "-k"}, 1), "gtimeout": ({"-s", "-k"}, 1),
-}
-# Git's own options that take a value in the next word.
-GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"}
 # `git commit` short options that take a value, in the same word or the next:
 # the rest of the word after one is that value, not more flags.
 COMMIT_VALUE_FLAGS = set("mFcCtSu")
-
-
-def program(words: list[str]) -> list[str]:
-    """The words of the program a command runs, from its name on: without the
-    variable assignments before it, the wrappers that run it and its
-    redirections."""
-    i = 0
-    while i < len(words) and ASSIGNMENT.match(words[i]):
-        i += 1
-    while i < len(words) and words[i] in WRAPPERS:
-        value_options, arguments = WRAPPERS[words[i]]
-        i += 1
-        while i < len(words) and (words[i].startswith("-") or ASSIGNMENT.match(words[i])):
-            i += 2 if words[i] in value_options else 1
-        i += arguments
-    return shell_words.without_redirections(words[i:])
-
-
-def git_subcommand(words: list[str]):
-    """(subcommand, its arguments) of a git command, or None when the words
-    are no git command or name no subcommand."""
-    if not words or Path(words[0]).name != "git":
-        return None
-    i = 1
-    while i < len(words) and words[i].startswith("-"):
-        i += 2 if words[i] in GIT_VALUE_OPTIONS else 1
-    if i >= len(words):
-        return None
-    return words[i], words[i + 1:]
 
 
 def options(arguments: list[str]) -> list[str]:
@@ -104,7 +65,7 @@ def hard_resets(subcommand: str, arguments: list[str]) -> bool:
 
 def blocked(command: str) -> bool:
     for words, _ in shell_words.commands(command):
-        found = git_subcommand(program(words))
+        found = shell_words.git_subcommand(shell_words.program(words))
         if found and (skips_hook(*found) or hard_resets(*found)):
             return True
     return False

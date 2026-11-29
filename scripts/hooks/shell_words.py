@@ -4,6 +4,7 @@ grep pattern) kept as one word and never read as a separator."""
 
 import re
 import shlex
+from pathlib import Path
 
 SEPARATOR = re.compile(r"[;&|()\n]+")
 
@@ -65,3 +66,44 @@ def without_redirections(words):
             continue
         out.append(word)
     return out
+
+
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# Programs that run the command after them, with their options that take a
+# value and the number of arguments of their own.
+WRAPPERS = {
+    "nohup": (set(), 0), "exec": ({"-a"}, 0), "command": (set(), 0), "time": (set(), 0),
+    "nice": ({"-n"}, 0), "env": ({"-u", "-P", "-S"}, 0),
+    "timeout": ({"-s", "-k"}, 1), "gtimeout": ({"-s", "-k"}, 1),
+}
+# Git's own options that take a value in the next word.
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"}
+
+
+def program(words):
+    """The words of the program a command runs, from its name on: without the
+    variable assignments before it, the wrappers that run it and its
+    redirections."""
+    i = 0
+    while i < len(words) and ASSIGNMENT.match(words[i]):
+        i += 1
+    while i < len(words) and words[i] in WRAPPERS:
+        value_options, arguments = WRAPPERS[words[i]]
+        i += 1
+        while i < len(words) and (words[i].startswith("-") or ASSIGNMENT.match(words[i])):
+            i += 2 if words[i] in value_options else 1
+        i += arguments
+    return without_redirections(words[i:])
+
+
+def git_subcommand(words):
+    """(subcommand, its arguments) of a git command, or None when the words
+    are no git command or name no subcommand."""
+    if not words or Path(words[0]).name != "git":
+        return None
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        i += 2 if words[i] in GIT_VALUE_OPTIONS else 1
+    if i >= len(words):
+        return None
+    return words[i], words[i + 1:]
