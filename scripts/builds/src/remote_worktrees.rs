@@ -5,10 +5,14 @@
 //! Once the checkout is gone from this Mac (a retired side worktree), or the
 //! worktree has a name from before builds named them after checkouts (the
 //! numbered remote-1, remote-2 and on), no job uses it again, and it keeps its
-//! build folders on the host. `builds prune` asks each host for its job
+//! build folders on the host. A worktree holds no work of its own, only the
+//! warm build for its checkout's next job, so one whose last job ended more
+//! than `BUILDS_UNUSED_DAYS` ago keeps nothing worth its disk either: the
+//! job's release sets the worktree folder's modified time as the job ends
+//! (`remote::release_script`). `builds prune` asks each host for its job
 //! worktrees and removes each one that belongs to no checkout of this Mac's
-//! clone of its repo, with its build root on the host, as it deletes a build
-//! root here whose checkout is gone.
+//! clone of its repo or that no job used for those days, with its build root
+//! on the host, as it removes a free side worktree.
 //!
 //! A job claims its worktree with the folder `<worktree>.job` (job_claim.rs).
 //! prune keeps a claimed worktree while the `builds` process on this Mac that
@@ -42,11 +46,34 @@ struct HostWorktree {
     repo: String,
     name: String,
     claim: Claim,
+    /// When its last job ended, in seconds since 1970: the worktree folder's
+    /// modified time. None when the host could not read it.
+    ended: Option<i64>,
 }
 
-/// Runs on a host to print one `worktree <repo> <name> <claim>` line for
-/// each job worktree there, where <claim> is `-` for none, `?` for a claim
-/// folder with no id yet, and the job's id otherwise.
+/// The age past which prune removes a free job worktree: <days> days before
+/// <now>, in seconds since 1970 (`BUILDS_UNUSED_DAYS`).
+#[derive(Clone, Copy, Debug)]
+pub struct Idle {
+    pub now: i64,
+    pub days: u64,
+}
+
+impl Idle {
+    /// The whole days since <ended> when they are more than the idle days.
+    fn days_past(self, ended: Option<i64>) -> Option<i64> {
+        let ago = self.now - ended?;
+        (ago > self.days as i64 * 86400).then_some(ago / 86400)
+    }
+}
+
+/// Runs on a host to print one `worktree <repo> <name> <claim> <ended>` line
+/// for each job worktree there, where <claim> is `-` for none, `?` for a
+/// claim folder with no id yet, and the job's id otherwise, and <ended> is the
+/// worktree folder's modified time in seconds since 1970, or `-` when `stat`
+/// cannot read it. GNU stat (Linux) takes `-c %Y`, and BSD stat (macOS)
+/// takes `-f %m` and refuses `-c`; GNU stat reads `-f` as its file-system
+/// flag, so `-c` goes first.
 const LIST_SCRIPT: &str = r#"for wts in "$HOME"/dev/*-worktrees; do
   [ -d "$wts" ] || continue
   repo=$(basename "$wts" -worktrees)
@@ -57,7 +84,8 @@ const LIST_SCRIPT: &str = r#"for wts in "$HOME"/dev/*-worktrees; do
       claim=$(cat "$wt.job/id" 2>/dev/null | tr -d ' \n')
       [ -n "$claim" ] || claim='?'
     fi
-    echo "worktree $repo $(basename "$wt") $claim"
+    ended=$(stat -c %Y "$wt" 2>/dev/null || stat -f %m "$wt" 2>/dev/null) || ended=-
+    echo "worktree $repo $(basename "$wt") $claim $ended"
   done
 done"#;
 
@@ -75,6 +103,7 @@ fn parse_list(text: &str) -> Vec<HostWorktree> {
                     "?" => Claim::Starting,
                     id => Claim::Job(id.to_string()),
                 },
+                ended: words.next().and_then(|ended| ended.parse().ok()),
             })
         })
         .collect()
@@ -99,31 +128,37 @@ fn belongs(name: &str, checkouts: &[String]) -> bool {
 /// What prune does with a job worktree.
 #[derive(Debug, PartialEq, Eq)]
 enum Judged {
-    /// A checkout here uses it, or a job claims it.
+    /// A checkout here used it within the idle days, or a job claims it.
     Used,
-    /// No checkout here uses it, for this reason, and prune removes it.
+    /// No job uses it again, for this reason, and prune removes it.
     Unused(String),
-    /// No checkout here uses it, but its claim names a job whose pid builds
+    /// No job uses it again, but its claim names a job whose pid builds
     /// cannot read. prune keeps it and says so.
     UnreadableClaim(String),
 }
 
 /// What prune does with <worktree>: it removes the worktree when it belongs
-/// to no checkout among <checkouts> and no running job claims it, by
-/// <holder>, which says whether the process that made a claim runs.
+/// to no checkout among <checkouts>, or its last job ended longer ago than
+/// <idle> allows, and no running job claims it, by <holder>, which says
+/// whether the process that made a claim runs.
 fn judge(
     worktree: &HostWorktree,
     checkouts: &[String],
+    idle: Idle,
     holder: impl Fn(&str) -> Option<Holder>,
 ) -> Judged {
-    if belongs(&worktree.name, checkouts) {
-        return Judged::Used;
-    }
-    let checkout = worktree
-        .name
-        .strip_prefix(JOB_WORKTREE_PREFIX)
-        .unwrap_or(&worktree.name);
-    let why = format!("no checkout of {} here is named {checkout}", worktree.repo);
+    let why = if belongs(&worktree.name, checkouts) {
+        match idle.days_past(worktree.ended) {
+            Some(days) => format!("no job has used it for {days} days"),
+            None => return Judged::Used,
+        }
+    } else {
+        let checkout = worktree
+            .name
+            .strip_prefix(JOB_WORKTREE_PREFIX)
+            .unwrap_or(&worktree.name);
+        format!("no checkout of {} here is named {checkout}", worktree.repo)
+    };
     match &worktree.claim {
         Claim::Free => Judged::Unused(why),
         Claim::Starting => Judged::Used,
@@ -177,18 +212,24 @@ fn checkouts_here(places: &Places, repo: &str) -> Result<Option<Vec<String>>> {
 }
 
 /// Removes the job worktrees on every recorded host that no checkout's jobs
-/// use (or with <run> dry, says which it would remove). When a host does not
-/// answer or a removal fails there, prune notes it and moves on to the next
-/// one.
-pub fn prune(places: &Places, ssh: &Ssh, run: Run) -> Result<()> {
+/// use or that are idle past <idle> (or with <run> dry, says which it would
+/// remove). When a host does not answer or a removal fails there, prune notes
+/// it and moves on to the next one.
+pub fn prune(places: &Places, ssh: &Ssh, run: Run, idle: Idle) -> Result<()> {
     let holders = Holders::read()?;
     for host in host::read_remote(places)? {
-        prune_host(places, ssh, &host, &holders, run)?;
+        prune_host(places, ssh, &host, (&holders, idle), run)?;
     }
     Ok(())
 }
 
-fn prune_host(places: &Places, ssh: &Ssh, host: &Host, holders: &Holders, run: Run) -> Result<()> {
+fn prune_host(
+    places: &Places,
+    ssh: &Ssh,
+    host: &Host,
+    (holders, idle): (&Holders, Idle),
+    run: Run,
+) -> Result<()> {
     let transport = Transport { places, ssh, host };
     let listed = match transport.ask(LIST_SCRIPT, "listing the job worktrees")? {
         Ok(listed) => parse_list(&listed),
@@ -214,7 +255,7 @@ fn prune_host(places: &Places, ssh: &Ssh, host: &Host, holders: &Holders, run: R
             ));
             continue;
         };
-        let why = match judge(&worktree, here, |id| holders.holder(id)) {
+        let why = match judge(&worktree, here, idle, |id| holders.holder(id)) {
             Judged::Used => continue,
             Judged::Unused(why) => why,
             Judged::UnreadableClaim(said) => {

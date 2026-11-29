@@ -3203,7 +3203,8 @@ builds use its checkouts again.
                               remote worktree between jobs, so a checkout's job
                               finds the files and build output its last job
                               left, until `builds prune` removes it once the
-                              checkout is gone. Before each job the host's
+                              checkout is gone or no job used it for
+                              BUILDS_UNUSED_DAYS days. Before each job the host's
                               `builds setup` links the worktree's build folders
                               into the host's builds root (/Volumes/Builds,
                               or ~/builds-root.noindex on a host without that
@@ -3526,9 +3527,10 @@ a toolchain upgrade is fine.
                               Then it removes each worktree on a host that no
                               checkout's jobs use (`builds remote run`), with
                               its build root there: one whose name matches no
-                              checkout of this Mac's clone of its repo, unless
-                              a job whose builds process still runs here
-                              claims it. Then it removes each app checkout
+                              checkout of this Mac's clone of its repo, or
+                              whose last job ended more than
+                              BUILDS_UNUSED_DAYS days ago, unless a job whose
+                              builds process still runs here claims it. Then it removes each app checkout
                               builds added that no build has used for 60
                               minutes, with its worktree and build folders on
                               its host (APP BUILDS). Then it runs each host's

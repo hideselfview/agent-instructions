@@ -862,7 +862,11 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     // a worktree it retires no longer use that worktree's copies on the
     // hosts.
     let ssh = tool.ssh();
-    crate::remote_worktrees::prune(&tool.places, &ssh, run)?;
+    let job_idle = crate::remote_worktrees::Idle {
+        now: tool.now,
+        days: tool.rules.unused_days,
+    };
+    crate::remote_worktrees::prune(&tool.places, &ssh, run, job_idle)?;
     crate::lane_size::shrink_all(&tool.places, &ssh, run, crate::app_timing::now())?;
     prune_hosts(&tool.places, &ssh, args.words())?;
     let roots = tool.roots()?;
