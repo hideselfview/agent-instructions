@@ -63,8 +63,6 @@ pub struct Runtime {
     pub name: String,
     /// The runtime's build: `22F77`.
     pub buildversion: String,
-    /// `18.5`.
-    pub version: String,
     pub platform: String,
     #[serde(rename = "supportedDeviceTypes")]
     device_types: Vec<DeviceType>,
@@ -178,7 +176,7 @@ fn xcode_choice(said: &str) -> Result<XcodeChoice> {
 /// The host's one iOS runtime, the build its Xcode chose, with <run>, which
 /// runs a script on the host and returns what it printed; or why the host
 /// has none it can use.
-fn xcodes_runtime(
+pub fn xcodes_runtime(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
 ) -> Result<std::result::Result<Runtime, Unusable>> {
     let runtimes = run(RUNTIMES, "reading the host's simulator runtimes")?;
@@ -189,7 +187,7 @@ fn xcodes_runtime(
 /// The host's one iOS runtime from <runtimes>, what `RUNTIMES` printed, when
 /// it is the build that <matches>, what `MATCHES` printed, names as its
 /// Xcode's choice; or why the host has none it can use.
-pub fn of_xcode(runtimes: &str, matches: &str) -> Result<std::result::Result<Runtime, Unusable>> {
+fn of_xcode(runtimes: &str, matches: &str) -> Result<std::result::Result<Runtime, Unusable>> {
     let chosen = xcode_choice(matches)?.chosen;
     Ok(match the_runtime(runtimes)? {
         Ok(runtime) if runtime.buildversion != chosen => Err(Unusable::OtherBuild {
@@ -375,7 +373,6 @@ fn download(build: &str) -> String {
 pub struct Image {
     /// The image's id, which `simctl runtime delete` takes.
     pub identifier: String,
-    pub version: String,
     /// The runtime's build: `24B8117`.
     pub build: String,
     #[serde(rename = "runtimeIdentifier")]
@@ -572,7 +569,8 @@ pub fn set_up(
             choice.sdk
         ));
     }
-    match xcodes_runtime(run)? {
+    // The host's Xcode chooses the build: setup read that choice or set it.
+    match the_runtime(&run(RUNTIMES, "reading the host's simulator runtimes")?)? {
         Ok(runtime) if runtime.buildversion == build => {}
         Ok(runtime) => fail!(
             "{} has the iOS simulator runtime {} ({}) after setup, not the build {build} of its Xcode",

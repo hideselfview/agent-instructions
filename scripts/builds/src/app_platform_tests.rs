@@ -81,27 +81,32 @@ fn each_platform_names_what_it_needs_from_the_host() {
     assert_eq!(row(Lane::ANDROID), (false, false, false, Install::OnDevice));
 }
 
-#[test]
-fn the_ios_environment_is_the_xcode_build_and_the_ios_runtime_build() {
-    use crate::simulator::tests::matches;
-    let runtimes = crate::simulator::tests::runtimes(&[("iOS", "18.5", "22F77")]);
-    assert_eq!(
-        parse_ios(XCODE_27, &runtimes, &matches("22F77")).unwrap(),
-        Ok("27B52-22F77".to_string())
-    );
+/// The ios environment of a host whose Xcode is <xcodebuild>, whose iOS
+/// runtimes are <runtimes> and whose Xcode chose the runtime build <chosen>,
+/// with the commands its read ran.
+fn ios_environment(
+    xcodebuild: &str,
+    runtimes: &[(&str, &str, &str)],
+    chosen: &str,
+) -> (Result<Reading>, Vec<String>) {
     let mut asked = Vec::new();
     let mut ios = |script: &str, _: &str| {
         asked.push(script.to_string());
         Ok(match script {
-            "xcodebuild -version" => XCODE_27.to_string(),
-            crate::simulator::MATCHES => matches("22F77"),
-            _ => runtimes.clone(),
+            "xcodebuild -version" => xcodebuild.to_string(),
+            crate::simulator::RUNTIMES => crate::simulator::tests::runtimes(runtimes),
+            crate::simulator::MATCHES => crate::simulator::tests::matches(chosen),
+            other => panic!("ran {other}"),
         })
     };
-    assert_eq!(
-        of(Lane::IOS).environment(&mut ios).unwrap(),
-        Ok("27B52-22F77".to_string())
-    );
+    let reading = of(Lane::IOS).environment(&mut ios);
+    (reading, asked)
+}
+
+#[test]
+fn the_ios_environment_is_the_xcode_build_and_the_ios_runtime_build() {
+    let (reading, asked) = ios_environment(XCODE_27, &[("iOS", "18.5", "22F77")], "22F77");
+    assert_eq!(reading.unwrap(), Ok("27B52-22F77".to_string()));
     assert_eq!(
         asked,
         [
@@ -114,34 +119,22 @@ fn the_ios_environment_is_the_xcode_build_and_the_ios_runtime_build() {
 
 #[test]
 fn a_host_with_no_ios_runtime_several_or_another_build_has_no_ios_environment() {
-    use crate::simulator::{
-        Unusable,
-        tests::{matches, runtimes},
-    };
-    let chosen = matches("24B8117");
+    use crate::simulator::Unusable;
+    let without =
+        |runtimes: &[(&str, &str, &str)]| ios_environment(XCODE_27, runtimes, "24B8117").0.unwrap();
     assert_eq!(
-        parse_ios(XCODE_27, &runtimes(&[("watchOS", "26.0", "23R1")]), &chosen).unwrap(),
+        without(&[("watchOS", "26.0", "23R1")]),
         Err(Unusable::NoRuntime)
     );
     assert_eq!(
-        parse_ios(
-            XCODE_27,
-            &runtimes(&[("iOS", "18.5", "22F77"), ("iOS", "27.2", "23C55")]),
-            &chosen
-        )
-        .unwrap(),
+        without(&[("iOS", "18.5", "22F77"), ("iOS", "27.2", "23C55")]),
         Err(Unusable::SeveralRuntimes(vec![
             "iOS 18.5".to_string(),
             "iOS 27.2".to_string()
         ]))
     );
     assert_eq!(
-        parse_ios(
-            XCODE_27,
-            &runtimes(&[("iOS", "27.2", "24B91016s")]),
-            &chosen
-        )
-        .unwrap(),
+        without(&[("iOS", "27.2", "24B91016s")]),
         Err(Unusable::OtherBuild {
             runtime: "iOS 27.2".to_string(),
             build: "24B91016s".to_string(),
@@ -149,11 +142,8 @@ fn a_host_with_no_ios_runtime_several_or_another_build_has_no_ios_environment() 
         })
     );
     assert!(
-        parse_ios(
-            "Xcode 27.2\n",
-            &runtimes(&[("iOS", "18.5", "22F77")]),
-            &matches("22F77")
-        )
-        .is_err()
+        ios_environment("Xcode 27.2\n", &[("iOS", "18.5", "22F77")], "22F77")
+            .0
+            .is_err()
     );
 }

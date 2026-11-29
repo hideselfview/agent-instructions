@@ -117,15 +117,8 @@ impl Host for Mac {
 impl Host for Ios {
     fn environment(&self, run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<Reading> {
         let xcode = run(XCODEBUILD, "reading the host's Xcode build")?;
-        let runtimes = run(
-            crate::simulator::RUNTIMES,
-            "reading the host's simulator runtimes",
-        )?;
-        let matches = run(
-            crate::simulator::MATCHES,
-            "reading the runtime builds the host's Xcode chose",
-        )?;
-        parse_ios(&xcode, &runtimes, &matches)
+        let runtime = crate::simulator::xcodes_runtime(run)?;
+        parse_ios(&xcode, runtime)
     }
 
     fn builds_with_xcode(&self) -> bool {
@@ -210,12 +203,15 @@ pub fn parse_mac(sw_vers: &str, xcodebuild: &str) -> Result<String> {
 }
 
 /// The ios environment that <xcodebuild> (what `xcodebuild -version`
-/// printed), <runtimes> (what `xcrun simctl list runtimes --json` printed)
-/// and <matches> (what `xcrun simctl runtime match list -j` printed) name,
-/// or why the host has no iOS runtime it can use.
-pub fn parse_ios(xcodebuild: &str, runtimes: &str, matches: &str) -> Result<Reading> {
+/// printed) and <runtime> (the host's one iOS runtime, the build its Xcode
+/// chose, simulator.rs `xcodes_runtime`) name, or why the host has no iOS
+/// runtime it can use.
+pub fn parse_ios(
+    xcodebuild: &str,
+    runtime: std::result::Result<crate::simulator::Runtime, crate::simulator::Unusable>,
+) -> Result<Reading> {
     let xcode = xcode_build(xcodebuild)?;
-    Ok(match crate::simulator::of_xcode(runtimes, matches)? {
+    Ok(match runtime {
         Ok(runtime) => Ok(folder_safe(&format!("{xcode}-{}", runtime.buildversion))?),
         Err(unusable) => Err(unusable),
     })

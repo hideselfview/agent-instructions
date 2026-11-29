@@ -210,10 +210,9 @@ fn the_index_names_the_preferred_runtime_build_of_an_sdk_or_its_one_build() {
     assert!(several.contains("24C2, 24C3"), "{several}");
 }
 
-fn image(id: &str, version: &str, build: &str, runtime: &str, platform: &str) -> Image {
+fn image(id: &str, build: &str, runtime: &str, platform: &str) -> Image {
     Image {
         identifier: id.to_string(),
-        version: version.to_string(),
         build: build.to_string(),
         runtime: runtime.to_string(),
         platform: platform.to_string(),
@@ -226,11 +225,10 @@ const PHONES: &str = "com.apple.platform.iphonesimulator";
 #[test]
 fn setup_keeps_the_runtime_of_the_hosts_xcode_and_deletes_the_others_with_their_devices() {
     let images = [
-        image("OLD", "18.5", "22F77", OLD_RUNTIME, PHONES),
-        image("NEW", "27.2", "24B8117", RUNTIME, PHONES),
+        image("OLD", "22F77", OLD_RUNTIME, PHONES),
+        image("NEW", "24B8117", RUNTIME, PHONES),
         image(
             "WATCH",
-            "26.0",
             "23R1",
             "watch",
             "com.apple.platform.watchsimulator",
@@ -262,8 +260,8 @@ fn setup_keeps_the_runtime_of_the_hosts_xcode_and_deletes_the_others_with_their_
 fn setup_keeps_the_devices_on_the_runtime_id_that_another_build_shares() {
     // Two builds of iOS 27.2 have the same runtime id.
     let images = [
-        image("FALLBACK", "27.2", "24B91016s", RUNTIME, PHONES),
-        image("NAMED", "27.2", "24B8117", RUNTIME, PHONES),
+        image("FALLBACK", "24B91016s", RUNTIME, PHONES),
+        image("NAMED", "24B8117", RUNTIME, PHONES),
     ];
     let devices = [device("D2", "builds", PHONE, RUNTIME)];
     assert_eq!(
@@ -345,7 +343,7 @@ fn setup_fails_naming_the_build_when_the_download_installs_another() {
     let (said, _) = set_up_host(&places, true, &runtimes(&[("iOS", "27.2", "24B91016s")]));
     let error = said.unwrap_err().text();
     assert!(
-        error.contains("runtime is iOS 27.2 (24B91016s), not the build 24B8117"),
+        error.contains("iOS 27.2 (24B91016s) after setup, not the build 24B8117"),
         "{error}"
     );
 }
