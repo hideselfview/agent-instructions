@@ -56,7 +56,10 @@ pub(crate) enum Action {
         #[arg(long, requires = "pictures")]
         app_tree: Option<String>,
         /// Fail instead of capturing when the picture folder lacks a selected
-        /// shot of the app tree: builds passes it when it built no app.
+        /// shot of the app tree: builds passes it when it built no app, and
+        /// to each prefix's run after a lane's one capture. With --base, the
+        /// run reports each shot the folder lacks as one its capture wrote no
+        /// usable shot of, since the capture before it tried every one.
         #[arg(long, requires = "app_tree")]
         no_capture: bool,
         /// Take every selected shot again, even when the picture folder keeps

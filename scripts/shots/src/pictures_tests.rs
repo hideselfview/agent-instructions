@@ -87,10 +87,11 @@ fn an_app_trees_shots_are_taken_only_when_the_folder_keeps_every_selected_one() 
         .keep_shots(&App::named_for(Platform::Mac), "tree1", &names[..1], &taken)
         .unwrap();
     let out = dir.path().join("out");
-    assert!(
-        !pictures
+    assert_eq!(
+        pictures
             .take_shots(&App::named_for(Platform::Mac), "tree1", &names, &out)
             .unwrap(),
+        names[1..],
         "the folder lacks mac.a.c"
     );
     assert!(!out.exists(), "nothing is copied when one shot is missing");
@@ -98,12 +99,14 @@ fn an_app_trees_shots_are_taken_only_when_the_folder_keeps_every_selected_one() 
         pictures
             .take_shots(&App::named_for(Platform::Mac), "tree1", &names[..1], &out)
             .unwrap()
+            .is_empty()
     );
     assert!(out.join(names[0].file_name("png")).is_file());
-    assert!(
-        !pictures
+    assert_eq!(
+        pictures
             .take_shots(&App::named_for(Platform::Mac), "tree2", &names[..1], &out)
             .unwrap(),
+        names[..1],
         "another app tree's shots never stand in"
     );
 }

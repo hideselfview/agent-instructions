@@ -1885,6 +1885,10 @@ capture step uses the strongest window access any of its prefixes needs,
 and its time limit counts the scenes of every prefix; the prefix runs
 open no window. A capture step that fails fails the build with its output, and
 a prefix run that finds a shot missing in the folder fails as --no-capture does.
+At the merge base, a capture step that fails, unless the host made it fail,
+lets the lane run the prefixes, and each prefix's run (which passes --base)
+reports each shot the folder lacks as one the capture wrote no usable shot of,
+which the branch's runs report as a pair the base never rendered.
 A lane with one prefix runs that prefix alone, as before. The merge base's runs
 (below) are made the same way, and its capture step passes no --base. The steps
 are recorded as "capture shots ..." and "shots <prefix>". For a shots run on a host,
@@ -2431,7 +2435,9 @@ built again.
                               every selected one for that app source tree,
                               and otherwise captures them and caches them
                               there; with --no-capture as well, `run`
-                              fails instead of capturing; with --capture-only
+                              fails instead of capturing, or with --base,
+                              reports each shot the folder lacks as one its
+                              capture wrote no usable shot of; with --capture-only
                               as well (it refuses --before, --no-capture and
                               --base), `run` takes every selected shot into
                               the folder, marks each prefix taken and ends,

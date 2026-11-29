@@ -1161,6 +1161,69 @@ fn a_shots_run_whose_pairs_fail_lets_the_lane_run_the_rest() {
     assert_eq!(log.len(), 2, "the test class ran after the shots run");
 }
 
+/// The capture step of a merge base whose shots do not build fails, and the
+/// prefixes' runs after it report each shot it wrote none of as one the base
+/// never rendered, which is what the branch's runs compare with. So at a
+/// merge base the lane runs them, and fails at its end with the capture's
+/// status; a branch's capture that fails stops the lane.
+#[test]
+fn a_failed_capture_at_a_merge_base_lets_the_lane_run_each_prefix() {
+    let scratch = Scratch::new("base-capture-fails");
+    let held = held_in(&scratch);
+    let steps = [
+        fake(
+            "capture shots mac.a. mac.b.",
+            &["sh", "-c", "exit 1", "sh"],
+            None,
+        ),
+        fake("shots mac.a.", &["true"], None),
+        fake("shots mac.b.", &["true"], None),
+    ];
+    let run = |store: &ShotsCache| {
+        let mut log = Vec::new();
+        let ran = run_steps(
+            &scratch.dir,
+            &held,
+            &steps,
+            &mut log,
+            store,
+            Path::new("no.xcconfig"),
+            false,
+            &scratch.system(),
+        );
+        let seen: Vec<(String, &str)> = log
+            .iter()
+            .map(|s| (s.name.clone(), s.result.word()))
+            .collect();
+        (ran, seen)
+    };
+    let mut store = any_store(&scratch);
+    store.bases = ["mac.a.", "mac.b."]
+        .map(|prefix| (prefix.to_string(), BaseRun::NotNeeded))
+        .to_vec();
+    let (ran, seen) = run(&store);
+    assert!(matches!(ran, Err(Fail::Exit(1))), "{ran:?}");
+    assert_eq!(
+        seen,
+        vec![("capture shots mac.a. mac.b.".to_string(), "failed")],
+        "a branch's capture that fails stops the lane"
+    );
+    store.base = Some(BaseHeld {
+        saved: Vec::new(),
+        declared: Vec::new(),
+    });
+    let (ran, seen) = run(&store);
+    assert!(matches!(ran, Err(Fail::Exit(1))), "{ran:?}");
+    assert_eq!(
+        seen,
+        vec![
+            ("capture shots mac.a. mac.b.".to_string(), "failed"),
+            ("shots mac.a.".to_string(), "passed"),
+            ("shots mac.b.".to_string(), "passed"),
+        ]
+    );
+}
+
 /// A shot that failed because of the host counts among the pairs that fail
 /// the run, but the run says nothing about the code: builds caches none of it,
 /// and the lane stops at it as at any failed step.

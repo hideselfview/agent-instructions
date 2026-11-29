@@ -934,9 +934,11 @@ impl StepRunner for RemoteSteps<'_, '_> {
 }
 
 /// Runs <steps> in order, each by <run>, stopping at the first that fails,
-/// except a shots run whose output names the pairs that fail it: that run
-/// did its work, so the steps after it run, and once they pass the run fails
-/// with the first such run's status.
+/// except a shots run whose output names the pairs that fail it, and the
+/// capture step of a merge base: that run did its work, and the capture's
+/// prefixes' runs report each shot it wrote none of as one the base never
+/// rendered, so the steps after it run, and once they pass the run fails
+/// with the first such step's status. A step the host failed stops the run.
 /// `run_steps_with` records each step as it starts in the record <held>
 /// keeps beside its lock (holder_run.rs), and times each step it starts into
 /// <log> (app_timing.rs), with what a step that failed or ran past its limit
@@ -952,8 +954,8 @@ fn run_steps_with(
     watch: bool,
     runner: &mut dyn StepRunner,
 ) -> Result<Ended> {
-    // The status of the first shots run whose pairs failed it.
-    let mut pairs_failed = None;
+    // The status of the first failed step the lane ran past.
+    let mut ran_past = None;
     // The lane's capture step ran: it counted the screenshots, so the shots
     // runs after it only read them from the picture folder.
     let mut capture_ran = false;
@@ -1089,19 +1091,23 @@ fn run_steps_with(
                 if let Some(said) = found.lock().expect("no thread panicked holding it").take() {
                     return Ok(Ended::HostFault(refused_after(&said), said));
                 }
-                if !failed_pairs {
+                let why = if failed_pairs {
+                    "cached its findings"
+                } else if captures && runner.shots().base.is_some() && !read.host_failed() {
+                    "is the capture of a merge base, whose prefixes' runs report each shot it wrote none of as one the base never rendered"
+                } else {
                     return Err(Fail::Exit(code));
-                }
+                };
                 note(format!(
-                    "{} cached its findings, so the lane runs its other steps",
+                    "{} {why}, so the lane runs its other steps",
                     step.name
                 ));
-                pairs_failed = pairs_failed.or(Some(code));
+                ran_past = ran_past.or(Some(code));
             }
             Err(other) => return Err(other),
         }
     }
-    match pairs_failed {
+    match ran_past {
         Some(code) => Err(Fail::Exit(code)),
         None => Ok(Ended::Finished),
     }
@@ -2743,8 +2749,9 @@ impl<'a> LaneBuild<'a> {
         let failed = match ran {
             Ok(Ended::Finished) => None,
             Ok(other) => return Ok((other, Vec::new())),
-            // A shots run whose pairs fail it cached its findings, and the
-            // steps after it ran: what matters is whether every run is cached.
+            // A shots run whose pairs fail it cached its findings, and a
+            // capture that failed let the prefixes' runs cache theirs: what
+            // matters is whether every run is cached.
             Err(Fail::Exit(code)) => Some(format!("a step failed (exit {code})")),
             Err(other) => return Err(other.into()),
         };

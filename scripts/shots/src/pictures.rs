@@ -157,22 +157,26 @@ impl Pictures {
 impl Pictures {
     /// Copies the shots <names> of <app> kept for the app source tree
     /// <tree> into <out>, and marks them used, when the folder keeps every
-    /// one; false, copying nothing, when it lacks one.
+    /// one. Returns the shots of <names> the folder lacks, and copies nothing
+    /// when there is one.
     pub(crate) fn take_shots(
         &self,
         app: &App,
         tree: &str,
         names: &[Name],
         out: &Path,
-    ) -> Result<bool, String> {
+    ) -> Result<Vec<Name>, String> {
         let dir = app_picture_tree(&self.dir, app, tree);
-        let files: Vec<String> = names
+        let files = |name: &Name| [name.file_name("json"), name.file_name("png")];
+        let lacking: Vec<Name> = names
             .iter()
-            .flat_map(|name| [name.file_name("json"), name.file_name("png")])
+            .filter(|name| !files(name).iter().all(|file| dir.join(file).is_file()))
+            .cloned()
             .collect();
-        if !files.iter().all(|file| dir.join(file).is_file()) {
-            return Ok(false);
+        if !lacking.is_empty() {
+            return Ok(lacking);
         }
+        let files: Vec<String> = names.iter().flat_map(files).collect();
         std::fs::create_dir_all(out)
             .map_err(|e| format!("cannot prepare {}: {e}", out.display()))?;
         for file in &files {
@@ -181,7 +185,7 @@ impl Pictures {
         for name in names {
             self.mark_used(&dir.join(name.file_name("png")))?;
         }
-        Ok(true)
+        Ok(Vec::new())
     }
 
     /// Marks each of <prefixes> taken for <app>'s source tree

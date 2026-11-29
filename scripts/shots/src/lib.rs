@@ -210,7 +210,12 @@ fn capture(
             )
             .map_err(|e| e.to_string())?;
             capture::clear(&out, app, &settings.apps).map_err(|e| e.to_string())?;
-            if !retake && pictures.take_shots(app, tree, &taken.names, &out)? {
+            let lacking = if retake {
+                taken.names.clone()
+            } else {
+                pictures.take_shots(app, tree, &taken.names, &out)?
+            };
+            if lacking.is_empty() {
                 crate::log::note(format_args!(
                     "took the {} {} shots of app tree {tree} from the picture folder; capturing none",
                     taken.names.len(),
@@ -222,10 +227,40 @@ fn capture(
                 continue;
             }
             if no_capture {
-                return Err(format!(
-                    "the picture folder keeps not every selected {} shot of app tree {tree}, and the run may capture none (--no-capture)",
-                    app.name
-                ));
+                if !selection.base {
+                    return Err(format!(
+                        "the picture folder keeps not every selected {} shot of app tree {tree}, and the run may capture none (--no-capture)",
+                        app.name
+                    ));
+                }
+                // At a merge base, the lane's capture before this run tried
+                // every selected shot: the folder lacks those it wrote no
+                // usable shot of, which the run reports as failed.
+                let kept: Vec<Name> = taken
+                    .names
+                    .iter()
+                    .filter(|name| !lacking.contains(name))
+                    .cloned()
+                    .collect();
+                let gone = pictures.take_shots(app, tree, &kept, &out)?;
+                if !gone.is_empty() {
+                    return Err(format!(
+                        "the picture folder stopped keeping {} of app tree {tree} while the run took it",
+                        gone.iter()
+                            .map(Name::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+                all.failed.extend(lacking.into_iter().map(|name| capture::Failed {
+                    why: format!(
+                        "the picture folder keeps no shot of {name} for app tree {tree}: the lane's capture wrote none, and this run may capture none (--no-capture)"
+                    ),
+                    name,
+                }));
+                all.names.extend(kept);
+                all.not_taken.extend(taken.not_taken);
+                continue;
             }
         }
         let taken = if backend::of(app.platform).holds_capture_code() {
@@ -785,6 +820,93 @@ mod tests {
             second.names,
             vec![Name::parse("mac.settings.b", &Apps::default()).unwrap()]
         );
+    }
+
+    /// At a merge base, the lane's one capture of several prefixes can fail
+    /// on some shots: each prefix's run reports the shots the folder lacks as
+    /// failed, so the run still caches what the branch compares with.
+    #[test]
+    fn a_merge_base_run_that_may_capture_none_fails_each_shot_the_folder_lacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::parse("shots-capture mac false\n").unwrap();
+        let versions = CheckerVersions {
+            boards: "c".to_string(),
+            mac: "c".to_string(),
+            ios: "c".to_string(),
+            android: "c".to_string(),
+            web: "c".to_string(),
+            comparison: "k".to_string(),
+        };
+        let folders = boards::Folders {
+            cache: dir.path().to_path_buf(),
+            fonts: None,
+            volume: dir.path().to_path_buf(),
+        };
+        let checker = Checker {
+            versions: &versions,
+            folders: &folders,
+        };
+        let shots = declared(&["mac.welcome.a", "mac.welcome.b"]);
+        let pictures =
+            pictures::Pictures::new(dir.path().join("pictures"), std::time::SystemTime::now());
+        let kept_shots = dir.path().join("kept");
+        std::fs::create_dir_all(&kept_shots).unwrap();
+        write_shot(&kept_shots, "mac.welcome.a");
+        let mac = App::named_for(Platform::Mac);
+        pictures
+            .keep_shots(
+                &mac,
+                "tree",
+                &[Name::parse("mac.welcome.a", &Apps::default()).unwrap()],
+                &kept_shots,
+            )
+            .unwrap();
+        let selection = |base| Selection {
+            apps: Vec::new(),
+            prefixes: vec![Prefix::parse("mac.welcome.").unwrap()],
+            only: Vec::new(),
+            windows: false,
+            base,
+        };
+        let kept = Some(Kept {
+            pictures: &pictures,
+            tree: "tree",
+            no_capture: true,
+            retake: false,
+        });
+        let out = |_: &App| dir.path().join("out");
+        let taken = capture(
+            dir.path(),
+            &checker,
+            &settings,
+            &shots,
+            &selection(true),
+            kept,
+            out,
+        )
+        .unwrap();
+        assert_eq!(
+            taken.names,
+            vec![Name::parse("mac.welcome.a", &Apps::default()).unwrap()]
+        );
+        assert_eq!(taken.failed.len(), 1);
+        assert_eq!(taken.failed[0].name.to_string(), "mac.welcome.b");
+        assert!(
+            taken.failed[0].why.contains("app tree tree"),
+            "{}",
+            taken.failed[0].why
+        );
+        let refused = capture(
+            dir.path(),
+            &checker,
+            &settings,
+            &shots,
+            &selection(false),
+            kept,
+            out,
+        )
+        .expect_err("a branch's run that may capture none fails on a shot the folder lacks");
+        assert!(refused.contains("--no-capture"), "{refused}");
     }
 
     /// A merge base whose capture fails to build writes no shot, and its run
