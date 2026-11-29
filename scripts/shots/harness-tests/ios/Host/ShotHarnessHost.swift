@@ -13,6 +13,7 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.harness.form") { ShotStage(Fields()) },
         ShotScene(id: "ios.harness.alert") { ShotStage(Fields(alert: true)) },
         ShotScene(id: "ios.harness.broken") { throw Broken() },
+        ShotScene(id: "ios.harness.keyboard") { ShotStage(Typing()) },
         ShotScene(id: "ios.component.harness-label", frame: .component) {
             ShotStage(Text("Label").padding(12).background(Color.yellow))
         },
@@ -37,6 +38,19 @@ struct Fields: View {
             Button("Delete", role: .destructive) {}
             Button("Cancel", role: .cancel) {}
         }
+    }
+}
+
+/// A field that holds the focus, so the system's keyboard shows.
+struct Typing: View {
+    @FocusState
+    private var focused: Bool
+
+    var body: some View {
+        TextField("Name", text: .constant(""))
+            .focused($focused)
+            .padding()
+            .onAppear { focused = true }
     }
 }
 

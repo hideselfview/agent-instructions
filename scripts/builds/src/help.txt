@@ -2331,10 +2331,13 @@ built again.
                               waits for the mark the host app shows once the
                               scene has settled, cuts XCUIScreen's
                               screenshot to the scene's frame and writes the
-                              elements of the host app's XCUITest snapshot.
-                              The status bar and the home indicator are in
-                              every shot of a screen, and the app's boards
-                              name them with shots-unshot. An alert, a sheet
+                              elements of the window that shows the scene,
+                              read from the host app's XCUITest snapshot.
+                              The list leaves out the system keyboard's
+                              windows. The status bar, the home indicator
+                              and the keyboard are in every shot that shows
+                              them, and the app's boards name them with
+                              shots-unshot. An alert, a sheet
                               or a menu hides the screen under it from the
                               snapshot, as from VoiceOver, so its shot lists
                               only what it shows. ShotScene.swift,

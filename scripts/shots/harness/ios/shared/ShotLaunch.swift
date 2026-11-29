@@ -20,4 +20,9 @@ enum ShotLaunch {
     /// The mark's identifier when the host could not show the scene or list
     /// the scenes. Its label says why.
     static let failed = "builds.shots.failed"
+
+    /// The identifier of the window that shows the scene, the one window of
+    /// the host whose elements the element list holds. The system's windows,
+    /// such as the keyboard's, and the mark's are left out.
+    static let screen = "builds.shots.screen"
 }

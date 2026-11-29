@@ -101,6 +101,30 @@ final class ShotRunnerTests: XCTestCase {
         )
     }
 
+    func testTheSystemKeyboardIsLeftOut() throws {
+        let host = XCUIApplication()
+        host.launchEnvironment = [
+            "BUILDS_SHOTS_OUT": out.path,
+            "BUILDS_SHOTS_BOARD_SIZES": boardSizes.path,
+            "BUILDS_SHOTS_SELECT": "=ios.harness.keyboard",
+            "BUILDS_SHOTS_SCENE": "ios.harness.keyboard",
+        ]
+        host.launch()
+        XCTAssertTrue(
+            host.keyboards.firstMatch.waitForExistence(timeout: 10),
+            "the scene shows the system keyboard"
+        )
+        host.terminate()
+        try capture("=ios.harness.keyboard")
+        let list = try list("ios.harness.keyboard")
+        XCTAssertEqual(
+            list.elements.filter { $0.label != nil || $0.placeholder != nil }
+                .map(\.role),
+            ["field"]
+        )
+        XCTAssertFalse(list.elements.contains { $0.native == "Keyboard" })
+    }
+
     func testAnAlertHidesTheScreenUnderIt() throws {
         try capture("=ios.harness.alert")
         let list = try list("ios.harness.alert")

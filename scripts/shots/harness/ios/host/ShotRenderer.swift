@@ -81,6 +81,7 @@ enum ShotRenderer {
         let stage = try scene.stage()
         let dressing = try look.dress(stage.view, framedAs: scene.frame)
         let window = UIWindow(windowScene: windowScene)
+        window.accessibilityIdentifier = ShotLaunch.screen
         let hosting = UIHostingController(
             rootView: dressing.rootView.shotStill()
         )

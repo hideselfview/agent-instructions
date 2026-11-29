@@ -15,9 +15,11 @@ private enum ElementKey: String, CodingKey {
 /// top-left, `scale` PNG pixels per point, elements in the tree's order, no
 /// guesses for what the tree lacks. XCUITest gives no text style.
 ///
-/// An alert, a sheet or a menu the scene shows hides the screen under it
-/// from the tree, as it does from VoiceOver, so the list then holds what
-/// the alert, sheet or menu shows and nothing of the screen.
+/// The list holds the window that shows the scene (`ShotLaunch.screen`),
+/// never the system's windows, such as the keyboard's. An alert, a sheet or
+/// a menu the scene shows hides the screen under it from the tree, as it
+/// does from VoiceOver, so the list then holds what the alert, sheet or
+/// menu shows and nothing of the screen.
 struct ShotElementList: Encodable {
     let board: String
     let platform = "ios"
@@ -69,9 +71,9 @@ struct ShotElementList: Encodable {
     }
 
     /// The elements of the app's tree `host`, the snapshot of the shots
-    /// host app, that show inside `frame`, the scene's frame on the screen,
-    /// boxed in points from its top-left, which is the shot's top-left. The
-    /// mark's window is the harness's, never the scene's, and is left out.
+    /// host app, that the scene's window shows inside `frame`, the scene's
+    /// frame on the screen, boxed in points from its top-left, which is the
+    /// shot's top-left.
     static func read(
         board: String,
         host: XCUIElementSnapshot,
@@ -79,7 +81,8 @@ struct ShotElementList: Encodable {
         scale: Int
     ) throws -> Self {
         var elements: [Element] = []
-        for window in host.children where !holdsMark(window) {
+        for window in host.children
+        where window.identifier == ShotLaunch.screen {
             try add(
                 window,
                 parent: nil,
@@ -131,12 +134,6 @@ struct ShotElementList: Encodable {
                 to: &elements
             )
         }
-    }
-
-    /// Whether `node` is the harness's mark or holds it.
-    private static func holdsMark(_ node: XCUIElementSnapshot) -> Bool {
-        node.identifier == ShotLaunch.ready
-            || node.children.contains(where: holdsMark)
     }
 
     /// Whether `node` is a scroll view's indicator, which UIKit lists as an
