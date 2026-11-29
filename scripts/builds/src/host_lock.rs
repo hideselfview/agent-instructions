@@ -28,12 +28,10 @@ pub enum Access {
 
 /// One host's lock on one resource.
 pub struct HostLock<'a> {
-    /// The lock file: `<root>/<folder>/<host>`, or for one of several of a
-    /// host's resources, `<root>/<folder>/<host>.<resource>`.
+    /// The lock file: `<root>/<folder>/<host>`.
     pub file: PathBuf,
     pub host: &'a str,
-    /// What the lock guards, after the host's name: "display", "simulator
-    /// device".
+    /// What the lock guards, after the host's name: "display".
     pub resource: &'static str,
 }
 
@@ -69,20 +67,10 @@ impl Drop for Held {
 }
 
 impl HostLock<'_> {
-    fn holder_file(&self) -> PathBuf {
-        let mut name = self
-            .file
-            .file_name()
-            .expect("a lock file has a name")
-            .to_owned();
-        name.push(".run");
-        self.file.with_file_name(name)
-    }
-
     /// What the run holding the lock exclusively runs, when there is one that
     /// still lives.
     pub fn holder(&self) -> Result<Option<String>> {
-        holder_in(&self.holder_file())
+        holder_of(&self.file)
     }
 
     /// Takes the lock with <access> for the step <what> describes. While
@@ -97,8 +85,7 @@ impl HostLock<'_> {
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<Held>> {
         let file = &self.file;
-        let dir = file.parent().expect("a lock file has a folder");
-        std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
+        create_folder_of(file)?;
         let mode = match access {
             Access::Shared => libc::LOCK_SH,
             Access::Exclusive => libc::LOCK_EX,
@@ -115,77 +102,94 @@ impl HostLock<'_> {
                 }
             }
         };
-        self.hold(lock, what, access).map(Some)
+        hold(file, lock, what, access).map(Some)
     }
+}
 
-    /// Takes the first of <locks>, one host's locks on its resources of one
-    /// kind, that is free, exclusively, for the step <what> describes, and
-    /// returns its index with it. While every one is held, `take_one_of`
-    /// gives <announce> the words that name the runs that hold them and
-    /// <resources>, what the locks guard together ("m1's simulator
-    /// devices"), then waits for the first to free. Returns None when
-    /// <stopped> says a takeover stopped this build while it waited.
-    pub fn take_one_of(
-        locks: &[HostLock],
-        resources: &str,
-        what: &str,
-        announce: &dyn Fn(&str),
-        stopped: &dyn Fn() -> bool,
-    ) -> Result<Option<(usize, Held)>> {
-        for lock in locks {
-            let dir = lock.file.parent().expect("a lock file has a folder");
-            std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
-        }
-        for (index, lock) in locks.iter().enumerate() {
-            if let Some(file) = crate::flock::try_lock_creating(&lock.file, libc::LOCK_EX)? {
-                return Ok(Some((index, lock.hold(file, what, Access::Exclusive)?)));
-            }
-        }
-        let mut others = Vec::new();
-        for lock in locks {
-            others.push(lock.holder()?.unwrap_or_else(|| "another run".to_string()));
-        }
-        announce(&format!(
-            "waiting for {} to release {resources}",
-            crate::text::and_list(&others)
-        ));
-        let files: Vec<PathBuf> = locks.iter().map(|lock| lock.file.clone()).collect();
-        match crate::lock_wake::wait_for_any_lock(&files, resources, stopped, libc::LOCK_EX)? {
-            Some((index, file)) => Ok(Some((
-                index,
-                locks[index].hold(file, what, Access::Exclusive)?,
-            ))),
-            None => Ok(None),
+/// Takes the first of <files>, one host's lock files on its resources of
+/// one kind, that is free, exclusively, for the step <what> describes, and
+/// returns its index with it. While every one is held, `take_one_of` gives
+/// <announce> the words that name the runs that hold them and <resources>,
+/// what the locks guard together ("m1's simulator devices"), then waits for
+/// the first to free. Returns None when <stopped> says a takeover stopped
+/// this build while it waited.
+pub fn take_one_of(
+    files: &[PathBuf],
+    resources: &str,
+    what: &str,
+    announce: &dyn Fn(&str),
+    stopped: &dyn Fn() -> bool,
+) -> Result<Option<(usize, Held)>> {
+    for file in files {
+        create_folder_of(file)?;
+    }
+    for (index, file) in files.iter().enumerate() {
+        if let Some(lock) = crate::flock::try_lock_creating(file, libc::LOCK_EX)? {
+            return Ok(Some((index, hold(file, lock, what, Access::Exclusive)?)));
         }
     }
+    let mut others = Vec::new();
+    for file in files {
+        others.push(holder_of(file)?.unwrap_or_else(|| "another run".to_string()));
+    }
+    announce(&format!(
+        "waiting for {} to release {resources}",
+        crate::text::and_list(&others)
+    ));
+    match crate::lock_wake::wait_for_any_lock(files, resources, stopped, libc::LOCK_EX)? {
+        Some((index, lock)) => Ok(Some((
+            index,
+            hold(&files[index], lock, what, Access::Exclusive)?,
+        ))),
+        None => Ok(None),
+    }
+}
 
-    /// <lock>, this lock's file locked with <access>, held for the step
-    /// <what> describes: passed to the step's processes, and for an
-    /// exclusive holder, named in the holder record.
-    fn hold(&self, lock: File, what: &str, access: Access) -> Result<Held> {
-        // Keep the resource locked while the step's processes still use it.
-        if let Err(error) = crate::flock::inherit(lock.as_raw_fd()) {
-            fail!(
-                "Builds could not pass the lock at {} to the step: {error}",
-                self.file.display()
-            );
-        }
-        let held = Held {
-            _lock: lock,
-            run_file: (access == Access::Exclusive).then(|| self.holder_file()),
+/// Creates the folder of the lock file <file>.
+fn create_folder_of(file: &Path) -> Result<()> {
+    let dir = file.parent().expect("a lock file has a folder");
+    std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))
+}
+
+/// The holder record of the lock file <file>: `<file>.run`.
+fn holder_file(file: &Path) -> PathBuf {
+    let mut name = file.file_name().expect("a lock file has a name").to_owned();
+    name.push(".run");
+    file.with_file_name(name)
+}
+
+/// What the run holding the lock file <file> exclusively runs, when there
+/// is one that still lives.
+fn holder_of(file: &Path) -> Result<Option<String>> {
+    holder_in(&holder_file(file))
+}
+
+/// <lock>, the lock file <file> locked with <access>, held for the step
+/// <what> describes: passed to the step's processes, and for an exclusive
+/// holder, named in the holder record.
+fn hold(file: &Path, lock: File, what: &str, access: Access) -> Result<Held> {
+    // Keep the resource locked while the step's processes still use it.
+    if let Err(error) = crate::flock::inherit(lock.as_raw_fd()) {
+        fail!(
+            "Builds could not pass the lock at {} to the step: {error}",
+            file.display()
+        );
+    }
+    let held = Held {
+        _lock: lock,
+        run_file: (access == Access::Exclusive).then(|| holder_file(file)),
+    };
+    if let Some(run_file) = &held.run_file {
+        let holder = Holder {
+            pid: std::process::id() as i32,
+            what: what.to_string(),
         };
-        if let Some(run_file) = &held.run_file {
-            let holder = Holder {
-                pid: std::process::id() as i32,
-                what: what.to_string(),
-            };
-            crate::whole_file::write(
-                run_file,
-                serde_json::to_vec(&holder).expect("a holder serializes"),
-            )?;
-        }
-        Ok(held)
+        crate::whole_file::write(
+            run_file,
+            serde_json::to_vec(&holder).expect("a holder serializes"),
+        )?;
     }
+    Ok(held)
 }
 
 /// What the run whose holder record is <file> runs, when there is one that

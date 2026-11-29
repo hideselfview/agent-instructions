@@ -11,7 +11,7 @@
 //! process exits, a run that dies among them.
 
 use crate::fail::Result;
-use crate::host_lock::{Held, HostLock};
+use crate::host_lock::Held;
 use crate::places::Places;
 use crate::simulator::device_name;
 
@@ -46,21 +46,17 @@ pub fn take(
     announce: &dyn Fn(&str),
     stopped: &dyn Fn() -> bool,
 ) -> Result<Option<Lease>> {
-    let locks: Vec<HostLock> = (1..=devices)
-        .map(|number| HostLock {
-            file: device_file(places, host, number),
-            host,
-            resource: "simulator device",
-        })
+    let files: Vec<std::path::PathBuf> = (1..=devices)
+        .map(|number| device_file(places, host, number))
         .collect();
     let resources = format!("{host}'s simulator devices");
     Ok(
-        HostLock::take_one_of(&locks, &resources, what, announce, stopped)?.map(|(index, held)| {
-            Lease {
+        crate::host_lock::take_one_of(&files, &resources, what, announce, stopped)?.map(
+            |(index, held)| Lease {
                 _held: held,
                 device: device_name(index + 1),
-            }
-        }),
+            },
+        ),
     )
 }
 
