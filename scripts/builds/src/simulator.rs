@@ -756,8 +756,9 @@ pub fn setup_plan(images: &[Image], devices: &[Device], build: &str, count: usiz
 /// data of each of builds' devices that keeps it in the home folder to
 /// <root>, the host's builds root, by deleting and creating the device again
 /// under its lease, and then removes the host's record of having no runtime
-/// it can use. A device that a run leases stays as it is, and setup says
-/// so. Returns what it says about the host.
+/// it can use. When a run leases such a device, setup moves the others and
+/// then fails naming it, keeping the record, since a run on that device
+/// would fail. Returns what it says about the host.
 pub fn set_up(
     places: &crate::places::Places,
     name: &str,
@@ -876,6 +877,7 @@ pub fn set_up(
             && !plan.retire_devices.contains(&device.udid)
     });
     let mut moved = Vec::new();
+    let mut held = Vec::new();
     for device in kept {
         if is_linked(run, root, &device.name, &device.udid)? {
             continue;
@@ -899,10 +901,7 @@ pub fn set_up(
                 create(run, root, &device.name, &device.device_type, &runtime)?;
                 moved.push(device.name.clone());
             }
-            Err(holder) => did.push(format!(
-                "left {}'s data in the home folder, since {holder} holds it",
-                device.name
-            )),
+            Err(holder) => held.push(format!("{} ({holder} leases it)", device.name)),
         }
     }
     if !moved.is_empty() {
@@ -910,6 +909,18 @@ pub fn set_up(
             "moved the data of {} to the build volume",
             crate::text::and_list(&moved)
         ));
+    }
+    if !held.is_empty() {
+        fail!(
+            "{}{} still keeps the data of {} in the home folder, since a run leases each: run `builds host setup {name}` again once it ends",
+            if did.is_empty() {
+                String::new()
+            } else {
+                format!("setup {}, but ", did.join("; "))
+            },
+            crate::host::place(name),
+            crate::text::and_list(&held)
+        );
     }
     crate::host::clear_refusal(
         places,

@@ -595,7 +595,7 @@ fn a_run_fails_naming_its_device_when_the_devices_data_is_in_the_home_folder() {
 }
 
 #[test]
-fn setup_moves_the_data_of_each_device_no_run_holds_to_the_builds_root() {
+fn setup_moves_the_data_of_each_device_no_run_holds_and_fails_naming_a_leased_one() {
     let scratch = crate::testing::Scratch::new("simulator-data-setup");
     let places = scratch.places();
     home_device(&scratch, "ONE");
@@ -629,7 +629,14 @@ fn setup_moves_the_data_of_each_device_no_run_holds_to_the_builds_root() {
     .unwrap();
     assert_eq!(second.device(), "builds-2");
     drop(first);
-    let said = set_up(
+    crate::host::record_refusal(
+        &places,
+        crate::host::Refused::AppBuilds(crate::host::AppFault::Simulator),
+        crate::host::LOCAL,
+        "its simulator device builds-2 keeps its data in the home folder",
+    )
+    .unwrap();
+    let error = set_up(
         &places,
         crate::host::LOCAL,
         true,
@@ -637,17 +644,18 @@ fn setup_moves_the_data_of_each_device_no_run_holds_to_the_builds_root() {
         &mut run,
         &mut |script| panic!("ran sudo {script}"),
     )
-    .unwrap();
+    .unwrap_err()
+    .text();
     assert!(
-        said.contains("moved the data of builds-1 to the build volume"),
-        "{said}"
+        error.contains("moved the data of builds-1 to the build volume"),
+        "{error}"
     );
     assert!(
-        said.contains(
-            "left builds-2's data in the home folder, since demo's ios-2, step shots holds it"
-        ),
-        "{said}"
+        error.contains("builds-2 (demo's ios-2, step shots leases it)"),
+        "{error}"
     );
+    assert!(error.contains("builds host setup local"), "{error}");
+    assert_eq!(crate::host::refusals(&places).unwrap().len(), 1);
     assert!(!device_folder(&scratch, "ONE").exists());
     assert_eq!(
         std::fs::read_link(device_folder(&scratch, "NEW").join("data")).unwrap(),

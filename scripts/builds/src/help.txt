@@ -3073,9 +3073,10 @@ build when it has another: xcodebuild installs another build of the same iOS
 version when the download of the one it was asked for fails. Next, it
 moves the data of each of builds' devices that keeps its data in the home
 folder to the build volume (DISK, iOS simulators): holding the device's
-lease, it deletes the device and creates it again. It leaves a device that a
-run leases as it is and names the run, and setup moves that device's data
-when it runs again. It then removes
+lease, it deletes the device and creates it again. When a run leases such a
+device, setup moves the others and then fails, naming the device and the
+run, and keeps the host's record, so the ios lane skips the host until
+setup runs again after that run ends. Otherwise it then removes
 the host's record of having no runtime the ios lane can use, so ios app
 builds use its checkouts again.
 
