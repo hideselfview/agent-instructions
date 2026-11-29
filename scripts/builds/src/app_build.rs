@@ -492,6 +492,11 @@ fn lane_steps_with(
         if reads_pictures {
             command.push(NO_CAPTURE.to_string());
         }
+        // A run after the capture step reports each shot that capture wrote
+        // none of as failed.
+        if captures_once && !folder_caches && kind == PickKind::Shots {
+            command.push(AFTER_CAPTURE.to_string());
+        }
         steps.push(Step {
             name: format!("{}{}", kind.step_prefix(), run.args.join(" ")),
             lane,
@@ -536,6 +541,10 @@ const CAPTURE_STEP: &str = "capture shots ";
 /// The flag of `builds shots run` that makes a run fail instead of capturing
 /// when the picture folder lacks a shot it takes.
 const NO_CAPTURE: &str = "--no-capture";
+
+/// The shots program's flag that says the lane's capture step ran before the
+/// run (`builds shots run --after-capture`).
+const AFTER_CAPTURE: &str = "--after-capture";
 
 /// The flag of `builds shots run` that takes the selected shots into the
 /// picture folder and ends there.

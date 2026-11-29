@@ -196,8 +196,7 @@ fn capture(
         if let Some(Kept {
             pictures,
             tree,
-            no_capture,
-            retake,
+            lacking: when_lacking,
         }) = kept
         {
             let taken = capture::taken(
@@ -210,7 +209,7 @@ fn capture(
             )
             .map_err(|e| e.to_string())?;
             capture::clear(&out, app, &settings.apps).map_err(|e| e.to_string())?;
-            let lacking = if retake {
+            let lacking = if when_lacking == WhenLacking::Retake {
                 taken.names.clone()
             } else {
                 pictures.take_shots(app, tree, &taken.names, &out)?
@@ -226,16 +225,16 @@ fn capture(
                 all.not_taken.extend(taken.not_taken);
                 continue;
             }
-            if no_capture {
-                if !selection.base {
-                    return Err(format!(
-                        "the picture folder keeps not every selected {} shot of app tree {tree}, and the run may capture none (--no-capture)",
-                        app.name
-                    ));
-                }
-                // At a merge base, the lane's capture before this run tried
-                // every selected shot: the folder lacks those it wrote no
-                // usable shot of, which the run reports as failed.
+            if when_lacking == WhenLacking::Refuse {
+                return Err(format!(
+                    "the picture folder keeps not every selected {} shot of app tree {tree}, and the run may capture none (--no-capture)",
+                    app.name
+                ));
+            }
+            // The capture before this run tried every selected shot: the
+            // folder lacks those it wrote no usable shot of, which the run
+            // reports as failed.
+            if when_lacking == WhenLacking::FailEach {
                 let kept: Vec<Name> = taken
                     .names
                     .iter()
@@ -254,7 +253,7 @@ fn capture(
                 }
                 all.failed.extend(lacking.into_iter().map(|name| capture::Failed {
                     why: format!(
-                        "the picture folder keeps no shot of {name} for app tree {tree}: the lane's capture wrote none, and this run may capture none (--no-capture)"
+                        "the picture folder keeps no shot of {name} for app tree {tree}: the capture before this run wrote none (--after-capture)"
                     ),
                     name,
                 }));
@@ -328,11 +327,35 @@ fn capture_only_outcome(taken: &capture::Taken) -> bool {
 struct Kept<'a> {
     pictures: &'a pictures::Pictures,
     tree: &'a str,
-    /// Fail instead of capturing when the folder lacks a selected shot.
-    no_capture: bool,
+    /// What the run does when the folder lacks a selected shot.
+    lacking: WhenLacking,
+}
+
+/// What a run does when the picture folder lacks a selected shot of the app
+/// tree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WhenLacking {
+    /// Capture every selected shot and keep them in the folder.
+    Capture,
     /// Capture every selected shot, whether or not the folder keeps it, and
-    /// replace the kept pictures.
-    retake: bool,
+    /// replace the kept pictures (`--retake`).
+    Retake,
+    /// Fail the run, capturing none (`--no-capture`).
+    Refuse,
+    /// Report each shot the folder lacks as one the capture before this run
+    /// wrote no usable shot of, capturing none (`--after-capture`).
+    FailEach,
+}
+
+impl WhenLacking {
+    fn of(no_capture: bool, after_capture: bool, retake: bool) -> Self {
+        match (no_capture, after_capture, retake) {
+            (_, true, _) => Self::FailEach,
+            (true, false, _) => Self::Refuse,
+            (false, false, true) => Self::Retake,
+            (false, false, false) => Self::Capture,
+        }
+    }
 }
 
 /// The prefixes of <app> a run of <prefixes> takes every shot of: those of the
@@ -434,6 +457,7 @@ fn run(checker: &Checker, action: Action) -> Result<bool, String> {
             pictures,
             app_tree,
             no_capture,
+            after_capture,
             retake,
             capture_only,
         } => {
@@ -466,8 +490,7 @@ fn run(checker: &Checker, action: Action) -> Result<bool, String> {
                 .map(|(pictures, tree)| Kept {
                     pictures,
                     tree,
-                    no_capture,
-                    retake,
+                    lacking: WhenLacking::of(no_capture, after_capture, retake),
                 });
             let taken = capture(
                 &root,
@@ -778,12 +801,11 @@ mod tests {
             windows: false,
             base: false,
         };
-        let kept = |no_capture| {
+        let kept = |lacking| {
             Some(Kept {
                 pictures: &pictures,
                 tree: "tree",
-                no_capture,
-                retake: false,
+                lacking,
             })
         };
         let out = |_: &App| dir.path().join("out");
@@ -793,7 +815,7 @@ mod tests {
             &settings,
             &shots,
             &selection(&["mac.welcome.", "mac.settings."]),
-            kept(false),
+            kept(WhenLacking::Capture),
             out,
         )
         .unwrap();
@@ -812,7 +834,7 @@ mod tests {
             &settings,
             &shots,
             &selection(&["mac.settings."]),
-            kept(true),
+            kept(WhenLacking::Refuse),
             out,
         )
         .unwrap();
@@ -822,11 +844,13 @@ mod tests {
         );
     }
 
-    /// At a merge base, the lane's one capture of several prefixes can fail
-    /// on some shots: each prefix's run reports the shots the folder lacks as
-    /// failed, so the run still caches what the branch compares with.
+    /// The lane's one capture of several prefixes can fail on some shots:
+    /// each prefix's run after it reports the shots the folder lacks as
+    /// failed, so a merge base's run still caches what the branch compares
+    /// with. A run with no capture before it that finds a shot missing from
+    /// the folder fails, merge base or not.
     #[test]
-    fn a_merge_base_run_that_may_capture_none_fails_each_shot_the_folder_lacks() {
+    fn a_run_after_a_capture_fails_each_shot_the_folder_lacks() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Settings::parse("shots-capture mac false\n").unwrap();
         let versions = CheckerVersions {
@@ -861,27 +885,28 @@ mod tests {
                 &kept_shots,
             )
             .unwrap();
-        let selection = |base| Selection {
+        let selection = Selection {
             apps: Vec::new(),
             prefixes: vec![Prefix::parse("mac.welcome.").unwrap()],
             only: Vec::new(),
             windows: false,
-            base,
+            base: true,
         };
-        let kept = Some(Kept {
-            pictures: &pictures,
-            tree: "tree",
-            no_capture: true,
-            retake: false,
-        });
+        let kept = |lacking| {
+            Some(Kept {
+                pictures: &pictures,
+                tree: "tree",
+                lacking,
+            })
+        };
         let out = |_: &App| dir.path().join("out");
         let taken = capture(
             dir.path(),
             &checker,
             &settings,
             &shots,
-            &selection(true),
-            kept,
+            &selection,
+            kept(WhenLacking::FailEach),
             out,
         )
         .unwrap();
@@ -901,11 +926,11 @@ mod tests {
             &checker,
             &settings,
             &shots,
-            &selection(false),
-            kept,
+            &selection,
+            kept(WhenLacking::Refuse),
             out,
         )
-        .expect_err("a branch's run that may capture none fails on a shot the folder lacks");
+        .expect_err("a run with no capture before it fails on a shot the folder lacks");
         assert!(refused.contains("--no-capture"), "{refused}");
     }
 

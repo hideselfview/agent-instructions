@@ -816,6 +816,7 @@ fn a_lane_with_several_shots_prefixes_captures_them_once_and_then_runs_each_with
                 "--select",
                 prefix,
                 "--no-capture",
+                "--after-capture",
             ])
         );
         assert_eq!(
@@ -857,6 +858,12 @@ fn a_lane_whose_picture_folder_caches_every_shot_has_no_capture_step() {
         steps
             .iter()
             .all(|step| step.command.contains(&"--no-capture".to_string()))
+    );
+    assert!(
+        steps
+            .iter()
+            .all(|step| !step.command.contains(&"--after-capture".to_string())),
+        "no capture ran before the runs, so a shot the folder lacks fails them"
     );
 }
 
