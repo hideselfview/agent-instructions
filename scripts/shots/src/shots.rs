@@ -173,7 +173,9 @@ pub(crate) fn platform_word<S: serde::Serializer>(
 pub(crate) fn platform<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Platform, D::Error> {
     let word = String::deserialize(deserializer)?;
     crate::backend::from_file_word(&word).ok_or_else(|| {
-        serde::de::Error::custom(format!("'{word}' is no platform (macos, android, web)"))
+        serde::de::Error::custom(format!(
+            "'{word}' is no platform (macos, ios, android, web)"
+        ))
     })
 }
 

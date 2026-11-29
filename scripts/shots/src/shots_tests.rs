@@ -97,6 +97,37 @@ fn a_list_reads_each_key_the_harness_writes() {
     assert_eq!(button.bounds.x, 300.0);
 }
 
+/// An element list the iOS harness wrote on the simulator, cut to the
+/// screen's named elements.
+const IOS_LIST: &str = r#"{
+  "board": "ios.harness.form",
+  "elements": [
+    {"bounds": {"height": 20.333333333333314, "width": 39, "x": 181.5, "y": 388.5}, "enabled": true, "focused": false, "label": "Hello", "native": "StaticText", "parent": null, "role": "text", "selected": false, "value": null},
+    {"bounds": {"height": 28, "width": 370, "x": 16, "y": 453.3333435058594}, "enabled": true, "focused": false, "label": "Wi-Fi", "native": "Switch", "parent": null, "role": "toggle", "selected": false, "value": "on"},
+    {"bounds": {"height": 20.333333333333314, "width": 40.666666666666664, "x": 16, "y": 456.99999999999994}, "enabled": true, "focused": false, "label": "Wi-Fi", "native": "StaticText", "parent": 1, "role": "text", "selected": false, "value": null},
+    {"bounds": {"height": 20.333333333333314, "width": 370, "x": 16, "y": 493.3333333333333}, "enabled": true, "focused": false, "label": null, "native": "SecureTextField", "parent": null, "placeholder": "Password", "role": "field", "selected": false, "value": "\u2022\u2022\u2022"}
+  ],
+  "platform": "ios",
+  "scale": 3,
+  "size": {"height": 874, "width": 402}
+}"#;
+
+#[test]
+fn a_list_the_ios_harness_writes_reads_with_the_same_reader() {
+    let list = ElementList::parse(IOS_LIST).unwrap();
+    assert_eq!(list.platform, Platform::Ios);
+    assert_eq!(list.scale, 3.0);
+    let [text, toggle, words, field] = &list.elements[..] else {
+        panic!("four elements");
+    };
+    assert_eq!(text.role, Role::Text);
+    assert!(text.text.is_none());
+    assert_eq!(toggle.value.as_deref(), Some("on"));
+    assert_eq!(words.parent, Some(1));
+    assert_eq!(field.placeholder.as_deref(), Some("Password"));
+    assert_eq!(field.value.as_deref(), Some("\u{2022}\u{2022}\u{2022}"));
+}
+
 #[test]
 fn a_key_the_platform_left_out_stays_absent() {
     let list = ElementList::parse(LIST).unwrap();
