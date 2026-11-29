@@ -24,7 +24,9 @@ counts the change as read.
 ROLES
 
 A coordinator session plans work and dispatches background agents, each with a
-brief. The agents implement, review their own branches and land them.
+brief, and its job is that the work lands: while the queue holds work, it keeps
+every build host busy (DISPATCH). The agents implement, review their own
+branches and land them.
 
 A judge session settles the findings of those reviews (REVIEW). When it starts,
 it runs `builds judge listen --project P` for each project it judges, and while
@@ -360,83 +362,79 @@ HANDOFF, AUDITS AND FLAKY TESTS
 
 DISPATCH
 
+The coordinator's job is that work lands. While the queue holds work, every
+build host is busy: a host under its load band while items wait means
+something holds the work back, and the coordinator finds it and fixes it in
+the same turn. Health shows some of what holds work back, never all of it
+(HEALTH CHECK).
+
+Each health check, and each time an agent ends:
+  - See what runs: `builds agent list` (each agent, its item, its context),
+    and the last commit in each agent's worktree. After a compaction,
+    `builds item list --running` shows each running item and its worktree.
+  - See what waits: `builds item list` (each item and what it waits on) and
+    `builds next` (what is ready).
+  - See what is slow: each running app build, how long it has run and what
+    it waits on (its lane's queue, a simulator, a review), and when each
+    project last landed. `builds queue` shows each lane's checkouts and who
+    waits, and `builds item times N` shows where an item's time went.
+  - For each queued item that is not running, know why, and start it or
+    remove what holds it. A wait that two items only share a file for, a
+    lane that has one host, a lane that runs its builds one at a time, an
+    agent waiting on a review nobody settles: each is a bottleneck to fix,
+    by batching items, adding a checkout or a host, loosening a wait,
+    unsticking an agent, or whatever else lands the work. These are
+    examples, not the options.
+
+Starting agents:
   - Give each agent one task, or several to do one after another, one commit
-    each.
-  - Send the fixes of one area, or of one agent, as one batch (WORKTREES):
-    take their items together (`builds item take N M ...`) with one brief.
-  - Give work to the agent that already knows the area: a finding goes back
-    to the agent that reported it, and an item goes to the agent that last
-    finished work there. Resume that agent with `builds agent resume`, which
-    sends the message or starts the agent again (`builds help`, AGENTS). Start
-    a new agent only when no finished agent under the handoff size knows the
-    area, or the item needs a different model.
-  - Start each agent with `builds agent run`, which gives it the items, the
-    brief whole, the project's hard limits (the `## Hard limits` section of
-    projects/<project>.md) and the commit trailer of its model (`builds help`,
-    AGENTS). A brief names none of them. The limits that hold in every
-    project stay in WORKTREES, BUILDS and LANDING, which every agent reads.
-    - A brief carries no coding rules and no workflow text: builds gives a
-      Claude Code agent each rule when it first edits a file the rule covers
-      (`builds rules-on-edit`) and every agent the workflow when it runs
-      `builds ack`, and `builds item take` refuses a brief that pastes
-      either.
-  - Critical work starts first: what the person sees in the apps (a screen, a
-    bug, a feature the person asked for), builds work that blocks or slows
-    the agents, and the cleanups the person marks critical.
-    - The coordinator places each critical item first (`--priority first`).
-    - A cleanup is critical only when the person says so: ask before placing
-      one first.
-    - The screen-reads cleanup is critical: the iOS, Windows and Linux apps
-      wait on it, so that they don't copy the ways of reading data that it
-      replaces with plain live queries.
-    - Other cleanups (rewording, deleting dead code, merging duplicate types)
-      start only when no critical item is ready.
-  - Queue a plan's items with the waits of its layers (PLAN, BRIEF,
-    EXECUTE), so that `builds next` lists each item once the items it uses
-    have landed.
-  - Take items from `builds next`, from the top: items placed first, then the
-    items that other open items wait on (most first), then the rest by area
-    and age. Mark the items running with `builds item take N --repo R --branch B
-    --by WHO`, which hands out and claims the worktree for WHO (or claim a
-    worktree you chose with `builds claim` and name it with `--worktree W
-    --branch B`), and keep the worktree's note current (`builds
-    note`) on every dispatch and handoff. When an agent stops before its work
-    lands, stop its item (`builds item stop`), which keeps the worktree and
-    branch for the item. Release a worktree by hand only when it holds
-    nothing origin/main lacks. `builds item list --running` shows what runs
-    after a compaction.
-  - Before you start an agent, run `builds item check-brief --worktree W
-    --brief P`: it runs the checks of `builds item take` (pasted text,
-    spec) on the brief and takes nothing, so you fix a refused
-    sentence before an agent starts and reads the brief.
-  - `builds item take` checks the brief against the product spec, prints each
-    behavior that the brief states otherwise than the spec or that the spec
-    doesn't state, and takes the items. Tell the agent to make each of those
-    spec edits in its commit, and fix the brief when the brief is wrong.
-  - Brief a mechanical change (moved or renamed code, generated files, a
-    codemod) as one change, and tell the agent to review it with `--kind
+    each. Send the fixes of one area as one batch (WORKTREES): take their
+    items together (`builds item take N M ...`) with one brief.
+  - Give work to the agent that already knows the area (`builds agent
+    resume`): a finding goes back to the agent that reported it, and an item
+    to the agent that last finished work there. Start a new agent (`builds
+    agent run`) only when no finished agent under the handoff size knows it,
+    or the item needs another model. `builds agent run` gives the agent its
+    items, the brief, the project's hard limits and the commit trailer; a
+    brief carries no coding rules and no workflow text, since builds gives
+    every agent both, and `builds item take` refuses a brief that pastes
+    either.
+  - Before starting an agent, run `builds item check-brief --worktree W
+    --brief P`, which runs the checks of `builds item take` and takes
+    nothing. `builds item take` prints each behavior the brief states
+    otherwise than the spec, or that the spec lacks: tell the agent to make
+    those spec edits, and fix the brief when the brief is wrong.
+  - Mark the items running with `builds item take N --repo R --branch B --by
+    WHO`, which claims a worktree for WHO (or claim a worktree you chose
+    with `builds claim` and name it with `--worktree W --branch B`), and
+    keep the worktree's note current (`builds note`) on every dispatch and
+    handoff. When an agent stops before its work lands, stop its item
+    (`builds item stop`), which keeps the worktree and branch for the item.
+    Release a worktree by hand only when it holds nothing origin/main lacks.
+  - Brief a mechanical change as one change, reviewed with `--kind
     mechanical --checked-by TEXT` (REVIEW).
+
+Order:
+  - Critical work starts first: what the person sees in the apps, builds
+    work that slows the agents, and cleanups the person marks critical,
+    placed first (`--priority first`). Ask before placing a cleanup first.
+    Other cleanups start once no critical item is ready.
+  - Queue a plan's items with the waits of its layers, and set each wait
+    only on what the item uses (PLAN, BRIEF, EXECUTE).
+  - Take items from `builds next`, from the top, in the order that `builds
+    help lists` gives under next.
+
+Limits that hold work back on purpose:
+  - Disk under the floor: start nothing new until builds prunes. Disk is
+    never a question for the person.
+  - Every host that takes cargo work over its band, under memory pressure,
+    or under 5% CPU idle: start nothing new except builds items. A host's
+    band is the 5-minute load that `builds host band` sets, or 0.75 to 1.25
+    times its cores; health shows each host's load, memory and CPU idle
+    share. While one host that takes cargo work has room, `builds cargo`
+    sends the work there, so the others hold nothing back.
   - Dead code is never a question for the person, except where
     rules/necessary-code/write-only-what-is-needed-today.md (Dead code) says.
-  - Disk is a queue limit, never a question for the person: under the floor,
-    start nothing new, and start the next work as agents finish and their
-    build folders are pruned.
-  - Keep the 5-minute load of every build host in its band while ready items
-    wait (`builds host band`; a host with none has 0.75 to 1.25 times its
-    cores).
-    - When `builds health` says a host is under its band, start agents on the
-      next ready items.
-    - While every host that takes cargo work is over its band, start nothing
-      new, except items of project builds, which start whatever the load. A
-      host over its band holds nothing back while another host that takes
-      cargo work is under its band, since `builds cargo` sends the work there.
-    - A host whose kernel reports memory pressure at warning or critical is
-      over its band whatever its load. A host whose CPU is under 5% idle has
-      no room, so start no agents for it. Health shows each host's memory and
-      CPU idle share next to its load.
-  - When an agent finishes, start the next work in the same turn, before
-    writing up anything else. The agent landed its own commits; land them
-    yourself only when the agent ended before it could.
 
 
 REVIEW
@@ -751,7 +749,13 @@ which takes it (`builds design publish take N`), publishes, and ends it with
 HEALTH CHECK
 
 The coordinator runs `builds health` every 5 minutes while health has work to
-watch. Health lists one row for each thing someone must act on: an open item,
+watch, from a schedule whose prompt says "Coordinator check: do what `builds
+help workflow` DISPATCH and HEALTH CHECK say." Each check does what DISPATCH
+says. Health shows some problems, never all of them, so the coordinator acts
+beyond its rows: on a host under its band, a slow lane, an agent that waits,
+or any other thing that holds work back.
+
+Health lists one row for each record that has stopped moving: an open item,
 claimed worktree, review, landing or install that has not moved for 30 minutes
 (BUILDS_STILL_MINUTES sets the threshold) and waits on no other record that
 health lists, with the time since it last moved. An item that waits on the
@@ -760,13 +764,12 @@ threshold, or on a record that has its own row, gets no row; the row of that
 record says how many items wait on it. A row names an agent, worktree and item,
 never the shells and cargo runs under them. Each orphan gets one row that says
 what it holds, with no command: a branch with commits origin/main lacks that no
-worktree or item names, a worktree with no claim and unlanded commits, a
-review of commits on no worktree's branch, and commits with an unrecorded
-design edit. Find out why each has stopped moving, then start it, unblock it or
-ask whoever can act on it. When
-the last line says "health schedule: can stop", delete the schedule, and create
-it again when new work opens or a hold clears. A quiet check needs no message
-to the person.
+worktree or item names, a worktree with no claim and unlanded commits, a review
+of commits on no worktree's branch, and commits with an unrecorded design edit.
+Find out why each has stopped moving, then start it, unblock it or ask whoever
+can act on it. When the last line says "health schedule: can stop", delete the
+schedule, and create it again when new work opens or a hold clears. A check that
+finds nothing the person must act on needs no message to them.
 
 Health puts `new:` before each needs-action line that the same caller's last
 `builds health` run did not print. It compares lines with their times, process
@@ -784,7 +787,8 @@ there, ends reviews whose branch has nothing left to land, retires free side
 worktrees, sends the judge again each finding that waits for a settle, forgets
 a judge whose session ended, and stops each process whose caller is gone and
 whose only work is what it prints. It never runs sudo, and stops other
-processes only with `--stop-junk`. The lines below are what remains to act on.
+processes only with `--stop-junk`. The lines below are the rows that health
+leaves to the coordinator.
 
   - sccache finished no compiles while clients wait: restart it (`launchctl
     kickstart -k gui/$(id -u)/local.sccache-server`).
