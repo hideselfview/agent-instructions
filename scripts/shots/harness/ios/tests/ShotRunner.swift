@@ -42,7 +42,12 @@ enum ShotRunner {
                 host.launchEnvironment[ShotLaunch.scene] = id
                 let mark = try answer(of: host, for: "scene \(id)")
                 if let taps = mark.value as? String, !taps.isEmpty {
-                    try open(taps, ofScene: id, in: host, frame: mark.frame)
+                    try tap(taps, ofScene: id, in: host, frame: mark.frame)
+                    _ = try self.mark(
+                        ShotLaunch.opened,
+                        of: host,
+                        for: "what scene \(id) opens on a tap of \(taps)"
+                    )
                 }
                 let url = request.out.appendingPathComponent("\(id)@ios.png")
                 let screenshot = XCUIScreen.main.screenshot().image
@@ -68,54 +73,58 @@ enum ShotRunner {
         guard failures.isEmpty else { throw Failed(failures: failures) }
     }
 
-    /// Launches `host` and returns its mark once it shows it ready; throws
-    /// what the host says when it shows it failed, or when it shows no mark
-    /// within the hang guard. `what` names what the launch is for.
+    /// Launches `host` and returns its mark once it shows it ready
+    /// (`mark`). `what` names what the launch is for.
     private static func answer(
         of host: XCUIApplication,
         for what: String
     ) throws -> XCUIElement {
         host.launch()
+        return try mark(ShotLaunch.ready, of: host, for: what)
+    }
+
+    /// The mark `identifier` of `host`, once it shows; throws what the host
+    /// says when it shows it failed instead, or when it shows neither
+    /// within the hang guard. `what` names what the mark answers.
+    private static func mark(
+        _ identifier: String,
+        of host: XCUIApplication,
+        for what: String
+    ) throws -> XCUIElement {
         let mark = host.descendants(matching: .any)
             .matching(
                 NSPredicate(
                     format: "identifier IN %@",
-                    [ShotLaunch.ready, ShotLaunch.failed]
+                    [identifier, ShotLaunch.failed]
                 )
             )
             .firstMatch
         guard mark.waitForExistence(timeout: HangGuard.seconds) else {
             throw ShotError.noMark(what)
         }
-        guard mark.identifier == ShotLaunch.ready else {
+        guard mark.identifier == identifier else {
             throw ShotError.hostFailed(what, mark.label)
         }
         return mark
     }
 
     /// Taps the middle of the one element of scene `id`'s element list in
-    /// `host` whose label is `taps`, as a person taps what VoiceOver reads
-    /// as one element, and returns once the scene's elements inside `frame`
-    /// differ from what they were before the tap and read the same twice in
-    /// a row: what the tap opens, such as a menu or a sheet, has shown and
-    /// come to rest. Fails when the list holds no such element or several,
-    /// or when the elements do not change and come to rest within the hang
-    /// guard.
-    private static func open(
+    /// `host`, inside `frame`, whose label is `taps`, as a person taps what
+    /// VoiceOver reads as one element. Fails when the list holds no such
+    /// element or several.
+    private static func tap(
         _ taps: String,
         ofScene id: String,
         in host: XCUIApplication,
         frame: CGRect
     ) throws {
-        let read = {
+        let targets =
             try ShotElementList.elements(
                 board: id,
                 host: host.snapshot(),
                 frame: frame
             )
-        }
-        let closed = try read()
-        let targets = closed.filter { $0.label == taps }
+            .filter { $0.label == taps }
         guard targets.count == 1, let target = targets.first?.bounds else {
             throw ShotError.tapTarget(id, taps, targets.count)
         }
@@ -127,14 +136,6 @@ enum ShotRunner {
                 )
             )
             .tap()
-        let end = Date().addingTimeInterval(HangGuard.seconds)
-        var last = closed
-        while Date() < end {
-            let now = try read()
-            if now != closed && now == last { return }
-            last = now
-        }
-        throw ShotError.tapOpenedNothing(id, taps)
     }
 
     /// The pixels of `screenshot` inside `frame`, in points, as PNG bytes.

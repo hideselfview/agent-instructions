@@ -24,9 +24,6 @@ enum ShotError: Error, CustomStringConvertible {
     /// The scene's element list held other than one element with the label
     /// its `taps` names: the scene, the label, and how many it held.
     case tapTarget(String, String, Int)
-    /// The scene's elements did not change and hold still after the tap,
-    /// within the hang guard: the scene and what it taps.
-    case tapOpenedNothing(String, String)
 
     var description: String {
         switch self {
@@ -61,9 +58,6 @@ enum ShotError: Error, CustomStringConvertible {
         case .tapTarget(let id, let taps, let count):
             "scene \(id) taps \(taps), and its element list holds \(count) "
                 + "elements with that label, not one"
-        case .tapOpenedNothing(let id, let taps):
-            "after scene \(id) tapped \(taps), its elements did not change "
-                + "and then stop changing within \(HangGuard.duration)"
         }
     }
 }

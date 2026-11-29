@@ -2344,16 +2344,16 @@ built again.
                               by its label: `ShotScene(id: …, taps:
                               "<label>")`. The runner then taps the middle of
                               the one element of the scene's element list
-                              with that label, and takes the shot once the
-                              scene's elements have changed and read the
-                              same twice in a row. The scene fails when its
-                              list holds no such element or several, or
-                              when its elements do not change and then stop
-                              changing within the hang guard. The list
-                              leaves out the system keyboard's windows, and
-                              the glyphs and
-                              texts that a button, a toggle or a text draws
-                              inside it. The status bar, the home indicator
+                              with that label. The host app waits until the
+                              tap changes a frame in the scene's window,
+                              settles the scene again and shows a second
+                              mark, and the runner takes the shot once that
+                              mark shows. The scene fails when its list
+                              holds no such element or several, or when the
+                              tap changes nothing within the hang guard. The
+                              list leaves out the system keyboard's windows,
+                              and the glyphs and texts that a button, a
+                              toggle or a text draws inside it. The status bar, the home indicator
                               and the keyboard are in every shot that shows
                               them, and the app's boards name them with
                               shots-unshot. An alert, a sheet or a menu hides

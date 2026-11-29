@@ -14,10 +14,15 @@ enum ShotLaunch {
     /// The mark's identifier once the host shows the scene settled, or has
     /// listed the scenes. The mark's frame is the scene's frame on the
     /// screen, and a listing's mark gives the selected scenes' ids in its
-    /// label, one a line. A scene's mark gives in its value the element
-    /// the UI test taps before it takes the shot (`ShotScene.taps`), and no
-    /// value when the scene taps none.
+    /// label, one a line. A scene's mark gives in its value the label of
+    /// the element the UI test taps before it takes the shot
+    /// (`ShotScene.taps`), and no value when the scene taps none.
     static let ready = "builds.shots.ready"
+
+    /// The identifier of a second mark of a scene that taps, which the host
+    /// shows at the scene's frame once the tap has changed the scene's
+    /// window and the scene has settled again.
+    static let opened = "builds.shots.opened"
 
     /// The mark's identifier when the host could not show the scene or list
     /// the scenes. Its label says why.

@@ -43,7 +43,7 @@ struct ShotElementList: Encodable {
         let height: Double
     }
 
-    struct Element: Encodable, Equatable {
+    struct Element: Encodable {
         let role: String
         /// The name of the platform's own element type.
         let native: String

@@ -36,19 +36,29 @@ enum ShotRenderer {
             guard let scene = scenes.first(where: { $0.id == id }) else {
                 throw ShotError.unknownScene(id)
             }
-            let (window, frame) = try await show(
+            let shown = try await show(
                 scene,
                 in: look,
                 boardSizes: try ShotBoardSizes(contentsOf: request.boardSizes),
                 on: windowScene
             )
+            let ready = ShotMark.show(
+                ShotLaunch.ready,
+                saying: id,
+                value: scene.taps,
+                at: shown.frame,
+                on: windowScene
+            )
+            guard scene.taps != nil else { return [shown.window, ready] }
+            try await settleAfterTap(shown)
             return [
-                window,
+                shown.window,
+                ready,
                 ShotMark.show(
-                    ShotLaunch.ready,
+                    ShotLaunch.opened,
                     saying: id,
-                    value: scene.taps,
-                    at: frame,
+                    value: nil,
+                    at: shown.frame,
                     on: windowScene
                 ),
             ]
@@ -66,8 +76,35 @@ enum ShotRenderer {
         }
     }
 
+    /// A scene the renderer shows, settled.
+    private struct Shown {
+        /// The window that shows the scene.
+        let window: UIWindow
+        /// The scene's frame on the screen.
+        let frame: CGRect
+        /// The hosting controller's view, which `stage` reads.
+        let host: UIView
+        let stage: ShotStage
+    }
+
+    /// Returns once the UI test's tap of what `shown` taps (`ShotScene.taps`)
+    /// has changed a frame in its window, such as by opening a menu or a
+    /// sheet, and the scene has settled again.
+    private static func settleAfterTap(_ shown: Shown) async throws {
+        let closed = frames(below: shown.window)
+        try await Wait.untilLaidOut(shown.window) {
+            frames(below: shown.window) != closed
+        }
+        try await settle(
+            shown.window,
+            host: shown.host,
+            until: shown.stage.isReady,
+            drawn: shown.stage.isDrawn
+        )
+    }
+
     /// `scene` drawn in `look` in a window of its own on `windowScene`, once
-    /// it has settled, and the scene's frame on the screen. A component is
+    /// it has settled, with the scene's frame on the screen. A component is
     /// drawn at its size in `boardSizes`, which must fit on the screen: a
     /// frame past the screen's edge would give a picture that the screenshot
     /// cuts short and an element list of the whole frame.
@@ -76,7 +113,7 @@ enum ShotRenderer {
         in look: any ShotLook,
         boardSizes: ShotBoardSizes,
         on windowScene: UIWindowScene
-    ) async throws -> (UIWindow, CGRect) {
+    ) async throws -> Shown {
         // UIKit's own transitions, such as an alert's presentation, land at
         // once, as `shotStill` makes SwiftUI's: the screenshot shows what
         // the screen draws, partway through an animation or not.
@@ -124,7 +161,12 @@ enum ShotRenderer {
             until: stage.isReady,
             drawn: stage.isDrawn
         )
-        return (window, frame)
+        return Shown(
+            window: window,
+            frame: frame,
+            host: hosting.view,
+            stage: stage
+        )
     }
 
     /// Wait until the scene says what it shows has arrived, then until no
