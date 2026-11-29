@@ -88,10 +88,11 @@ pub fn one_line(text: &str) -> String {
 }
 
 /// <items> as a sentence lists them: "a", "a and b", "a, b and c".
-pub fn and_list(items: &[String]) -> String {
-    match items {
+pub fn and_list(items: &[impl AsRef<str>]) -> String {
+    let items: Vec<&str> = items.iter().map(AsRef::as_ref).collect();
+    match &items[..] {
         [] => String::new(),
-        [one] => one.clone(),
+        [one] => one.to_string(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }

@@ -518,7 +518,7 @@ impl Command {
         if forms.is_empty() {
             fail!(
                 "builds has no command {first}. Its commands are {}.",
-                and_list(&Command::names())
+                crate::text::and_list(&Command::names())
             );
         }
         let what = match words.get(1).map(AsRef::as_ref) {
@@ -610,15 +610,6 @@ pub fn parse_line(group: &str, words: &[String]) -> Result<(Command, crate::args
 /// `usage:` and each of <lines>, one under the other.
 fn usage_text(lines: &[&str]) -> String {
     format!("usage: {}", lines.join("\n       "))
-}
-
-/// <names> as a sentence lists them: "a, b and c".
-pub fn and_list(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [only] => (*only).to_string(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    }
 }
 
 #[cfg(test)]

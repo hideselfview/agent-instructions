@@ -88,7 +88,7 @@ impl Args {
             known.dedup();
             fail!(
                 "{named} has no flag {word}. Its flags are {}.\n{usage}",
-                crate::command::and_list(&known)
+                crate::text::and_list(&known)
             );
         }
         match first_misfit {
