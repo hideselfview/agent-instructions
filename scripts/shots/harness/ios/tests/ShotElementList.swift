@@ -216,8 +216,10 @@ extension ShotElementList.Element {
     /// and any other toggle value fails. A progress bar's value, which
     /// XCUITest gives as a percent such as `"45%"`, is written as the
     /// boards give it, a whole percent with no sign, and any other bar
-    /// value fails. Any other role's value is written as the tree gives
-    /// it, a secure field's bullets among them.
+    /// value fails. A spinner has no value: XCUITest gives it 1 while it
+    /// spins, which VoiceOver reads as no amount and the boards never
+    /// state. Any other role's value is written as the tree gives it, a
+    /// secure field's bullets among them.
     private static func valueText(
         _ value: Any?,
         of type: XCUIElement.ElementType,
@@ -231,6 +233,7 @@ extension ShotElementList.Element {
         case ("toggle", _): throw ShotError.toggleValue(text)
         case ("progress", _) where type == .progressIndicator:
             return try percent(text)
+        case ("progress", _) where type == .activityIndicator: return nil
         default: return text.isEmpty ? nil : text
         }
     }

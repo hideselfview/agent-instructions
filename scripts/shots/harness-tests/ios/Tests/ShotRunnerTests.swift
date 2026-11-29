@@ -130,6 +130,16 @@ final class ShotRunnerTests: XCTestCase {
         )
     }
 
+    func testASpinnerHasNoValue() throws {
+        try capture("=ios.harness.spinner")
+        let list = try list("ios.harness.spinner")
+        XCTAssertEqual(
+            list.elements.filter { $0.role == "progress" }
+                .map { "\($0.native) \($0.value ?? "-")" },
+            ["ActivityIndicator -"]
+        )
+    }
+
     func testTheSystemKeyboardIsLeftOut() throws {
         let host = XCUIApplication()
         host.launchEnvironment = [

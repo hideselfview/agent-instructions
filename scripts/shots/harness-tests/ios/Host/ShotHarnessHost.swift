@@ -19,6 +19,9 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.harness.progress") {
             ShotStage(ProgressView("Joining", value: 0.45).padding())
         },
+        ShotScene(id: "ios.harness.spinner") {
+            ShotStage(ProgressView("Loading").padding())
+        },
         ShotScene(id: "ios.component.harness-label", frame: .component) {
             ShotStage(Text("Label").padding(12).background(Color.yellow))
         },
