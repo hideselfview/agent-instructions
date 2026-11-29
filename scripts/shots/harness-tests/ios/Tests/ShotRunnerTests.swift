@@ -120,6 +120,16 @@ final class ShotRunnerTests: XCTestCase {
         )
     }
 
+    func testAProgressBarsValueIsAWholePercentWithNoSign() throws {
+        try capture("=ios.harness.progress")
+        let list = try list("ios.harness.progress")
+        XCTAssertEqual(
+            list.elements.filter { $0.role == "progress" }
+                .map { "\($0.native) \($0.value ?? "-")" },
+            ["ProgressIndicator 45"]
+        )
+    }
+
     func testTheSystemKeyboardIsLeftOut() throws {
         let host = XCUIApplication()
         host.launchEnvironment = [

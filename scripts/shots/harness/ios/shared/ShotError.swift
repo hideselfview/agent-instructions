@@ -17,6 +17,8 @@ enum ShotError: Error, CustomStringConvertible {
     case pngEncodingFailed(String)
     /// XCUITest gave a toggle a value other than 1 or 0.
     case toggleValue(String)
+    /// XCUITest gave a progress bar a value that is no percent.
+    case progressValue(String)
     /// The host app's tree held no window with the scene's identifier.
     case noScreenWindow(String)
 
@@ -44,6 +46,9 @@ enum ShotError: Error, CustomStringConvertible {
         case .toggleValue(let value):
             "XCUITest gives a toggle the value \(value), which is neither on "
                 + "(1) nor off (0)"
+        case .progressValue(let value):
+            "XCUITest gives a progress bar the value \(value), which is no "
+                + "percent such as 45%"
         case .noScreenWindow(let id):
             "the tree of scene \(id) holds no window with the identifier "
                 + "\(ShotLaunch.screen)"

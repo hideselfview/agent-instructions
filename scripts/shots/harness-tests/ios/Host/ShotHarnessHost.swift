@@ -16,6 +16,9 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.harness.glyphs") { ShotStage(Glyphs()) },
         ShotScene(id: "ios.harness.keyboard") { ShotStage(Typing()) },
         ShotScene(id: "ios.harness.segments") { ShotStage(Segments()) },
+        ShotScene(id: "ios.harness.progress") {
+            ShotStage(ProgressView("Joining", value: 0.45).padding())
+        },
         ShotScene(id: "ios.component.harness-label", frame: .component) {
             ShotStage(Text("Label").padding(12).background(Color.yellow))
         },

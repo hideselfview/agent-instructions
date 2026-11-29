@@ -189,7 +189,12 @@ extension ShotElementList.Element {
             native: node.elementType.name,
             label: node.label.isEmpty ? nil : node.label,
             value: role == "text" || role == "radio" || role == "stepper"
-                ? nil : try Self.valueText(node.value, role: role),
+                ? nil
+                : try Self.valueText(
+                    node.value,
+                    of: node.elementType,
+                    role: role
+                ),
             placeholder: node.placeholderValue.flatMap {
                 $0.isEmpty ? nil : $0
             },
@@ -206,20 +211,36 @@ extension ShotElementList.Element {
         )
     }
 
-    /// A toggle's value 1 or 0 is written `"on"` or `"off"`, and any other
-    /// toggle value fails; any other role's value is written as the tree
-    /// gives it, a secure field's bullets among them.
-    private static func valueText(_ value: Any?, role: String) throws
-        -> String?
-    {
+    /// The value of an element of `role` whose node is of the platform's
+    /// type `type`. A toggle's value 1 or 0 is written `"on"` or `"off"`,
+    /// and any other toggle value fails. A progress bar's value, which
+    /// XCUITest gives as a percent such as `"45%"`, is written as the
+    /// boards give it, a whole percent with no sign, and any other bar
+    /// value fails. Any other role's value is written as the tree gives
+    /// it, a secure field's bullets among them.
+    private static func valueText(
+        _ value: Any?,
+        of type: XCUIElement.ElementType,
+        role: String
+    ) throws -> String? {
         guard let value else { return nil }
         let text = "\(value)"
         switch (role, text) {
         case ("toggle", "1"): return "on"
         case ("toggle", "0"): return "off"
         case ("toggle", _): throw ShotError.toggleValue(text)
+        case ("progress", _) where type == .progressIndicator:
+            return try percent(text)
         default: return text.isEmpty ? nil : text
         }
+    }
+
+    /// A progress bar's value `text`, such as `"45%"`, as a whole percent
+    /// with no sign; a value of another form fails.
+    private static func percent(_ text: String) throws -> String {
+        guard text.hasSuffix("%"), let amount = Double(text.dropLast())
+        else { throw ShotError.progressValue(text) }
+        return "\(Int(amount.rounded()))"
     }
 
     /// The element role of the platform's element type `type` inside an
