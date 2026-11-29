@@ -1254,15 +1254,13 @@ and removes the ones it added that no build uses. A build that joins a lane's
 queue and has to wait adds a checkout `builds-<lane>-<n>` on a host.
 builds picks the host with the most free cores (its cores less its one-minute
 load) among those with at least one core free, free disk above the floor
-(BUILDS_FREE_FLOOR_GIB) by one checkout of the lane (about 22 GB for mac and 10
-GB for android, as measured on the M1, and 20 GB for ios, which builds
-estimates from the caps of bae's `.build-dirs`; a host that has a checkout of
-the lane to clone from, below, needs only what the clone does not share: about
-12.3 GB for mac, 7.3 GB for ios and 1.3 GB for android), and fewer than 6 app
-checkouts in all;
-a lane has at most 4. The new checkout's first build makes it on the host, as for one `builds
-app-checkout --host` records. A build that waits adds a checkout only on a
-host. A build that may run only on this Mac (the android build-app, a mac
+(BUILDS_FREE_FLOOR_GIB) by one checkout of the lane (about 22 GB for mac, 26
+GB for ios and 10 GB for android, as measured on the M1; a host that has a
+checkout of the lane to clone from, below, needs only what the clone does not
+share: about 12.3 GB for mac, 8.2 GB for ios and 1.3 GB for android), and fewer
+than 6 app checkouts in all; a lane has at most 4. The new checkout's first
+build makes it on the host, as for one `builds app-checkout --host` records.
+A build that waits adds a checkout only on a host. A build that may run only on this Mac (the android build-app, a mac
 build-app or app-build that runs a `here` step) and finds the lane with no
 checkout on this Mac adds a new worktree of ~/dev/<repo> named
 `builds-<lane>-<n>`, set up as `builds new` sets one up and recorded in the

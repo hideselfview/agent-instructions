@@ -380,8 +380,12 @@ fn a_host_with_a_checkout_to_clone_needs_only_what_the_clone_does_not_share() {
     const GIB: u64 = 1024 * 1024;
     assert_eq!(new_checkout_kib(Lane::MAC, false), 22 * GIB);
     assert_eq!(new_checkout_kib(Lane::ANDROID, false), 10 * GIB);
+    let ios_whole = new_checkout_kib(Lane::IOS, false);
+    assert!(ios_whole > 26 * GIB && ios_whole < 27 * GIB, "{ios_whole}");
     let mac = new_checkout_kib(Lane::MAC, true);
+    let ios = new_checkout_kib(Lane::IOS, true);
     let android = new_checkout_kib(Lane::ANDROID, true);
     assert!(mac > 12 * GIB && mac < 13 * GIB, "{mac}");
+    assert!(ios > 8 * GIB && ios < 9 * GIB, "{ios}");
     assert!(android > GIB && android < 2 * GIB, "{android}");
 }

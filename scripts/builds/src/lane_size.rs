@@ -77,15 +77,16 @@ const REMOVED_KEPT_SECONDS: i64 = 12 * 3600;
 /// About how much disk one built checkout of <lane> takes. On the M1 on
 /// 2026-11-16, a mac lane checkout held 22 GiB (target-macos 9.0, bae-macos
 /// 10.1, BaeKit 1.7, target 0.7) and an android lane checkout 10 GiB
-/// (target-android 8.0, bae-android 0.9, target 0.7).
+/// (target-android 8.0, bae-android 0.9, target 0.7). The M1's first ios lane
+/// checkout held 26.2 GiB after its first build and test run (target-ios 18,
+/// bae-ios/bae/.build 5.2, BaeKit/Frameworks 3.0, and target 4 KiB, since
+/// every cargo build there goes into target-ios).
 pub fn checkout_kib(lane: Lane) -> u64 {
     const GIB: u64 = 1024 * 1024;
+    const GIB_TENTHS: u64 = GIB / 10;
     match lane.platform() {
         Platform::Mac => 22 * GIB,
-        // An estimate from the caps of bae's .build-dirs, not a measurement:
-        // target-ios 12, bae-ios/bae/.build 5, BaeKit/Frameworks 1.9 and
-        // target 0.7.
-        Platform::Ios => 20 * GIB,
+        Platform::Ios => 262 * GIB_TENTHS,
         Platform::Android => 10 * GIB,
         // A web app's checkout builds what the repo builds on this Mac, with
         // no Xcode or Gradle folders: measured with the cargo target alone.
@@ -96,7 +97,8 @@ pub fn checkout_kib(lane: Lane) -> u64 {
 /// How much of `checkout_kib` a new checkout of <lane> shares with the warmest
 /// checkout it is cloned from (warm.rs `clone_lane`): its cargo folders,
 /// target-macos 9.0 GiB and the host target 0.7 for the mac lane,
-/// target-android 8.0 and the host target 0.7 for the android lane, as
+/// target-ios 18 and the host target, which holds 4 KiB, for the ios lane,
+/// and target-android 8.0 and the host target 0.7 for the android lane, as
 /// measured with `checkout_kib`. A clone shares every block with its source
 /// until a build rewrites it, and a new checkout's first build rewrites only
 /// the units of the crates that changed, so the clone adds none of these
@@ -106,9 +108,7 @@ pub fn cloned_kib(lane: Lane) -> u64 {
     const GIB_TENTHS: u64 = 1024 * 1024 / 10;
     match lane.platform() {
         Platform::Mac => 97 * GIB_TENTHS,
-        // An estimate from the same caps as `checkout_kib`'s: target-ios 12
-        // and target 0.7.
-        Platform::Ios => 127 * GIB_TENTHS,
+        Platform::Ios => 180 * GIB_TENTHS,
         Platform::Android => 87 * GIB_TENTHS,
         Platform::Web => 7 * GIB_TENTHS,
     }
