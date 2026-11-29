@@ -1694,9 +1694,9 @@ the boards library's files among them, and the versions of the packages the
 checker uses. A platform's capture version is a hash of those and of the files
 that take only that platform's shots: the harness sources the checker holds for
 mac, ios or android and the file that lists them, and for web the file that
-takes a page's shots in Chrome. The tests of a harness (scripts/shots/harness-tests)
-are in no version. The comparison
-version is a hash of the files that compare a shot with its board and write the
+takes a page's shots in Chrome. No version hashes the tests of a harness
+(scripts/shots/harness-tests). The comparison version is a hash of the files
+that compare a shot with its board and write the
 findings and the report, with the boards library's files and the same package
 versions (scripts/builds/build_source.rs lists the files each version reads). A
 change to builds alone keeps every version, and so does a change to a test file
