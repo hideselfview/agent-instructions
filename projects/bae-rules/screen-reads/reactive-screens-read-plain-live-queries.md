@@ -19,7 +19,7 @@ In Rust, a pure function of one query result may shape how that result's rows
 display. A long list keeps one window, a live query that core moves and sizes
 around the rows on screen.
 
-Two kinds of value reach a screen outside its query's rows:
+Two kinds of value reach a screen outside its queries' rows:
 
 - A value that changes many times a second travels on a keyed latest-value
   stream, as a channel would carry it inside Rust
