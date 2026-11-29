@@ -351,6 +351,12 @@ impl Held {
         Ok(ready.then_some(window))
     }
 
+    /// This Mac's builds root, which keeps the data of its simulator devices
+    /// (simulator.rs).
+    pub fn builds_root(&self) -> crate::simulator::BuildsRoot {
+        crate::simulator::BuildsRoot::here(&self.places.root)
+    }
+
     /// Leases one of the <devices> simulator devices of this checkout's host
     /// for <step>, waiting while other runs lease every one
     /// (simulator_lock.rs). None when a takeover or an install stopped this

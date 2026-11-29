@@ -253,6 +253,7 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, name: &str) -> Result<()> {
             &tool.places,
             name,
             at_terminal,
+            &crate::simulator::BuildsRoot::of(&tool.places, &host),
             &mut |script, what| transport.capture(script, what),
             &mut |script| host::run_at_terminal(ssh, &host, script),
         )?;

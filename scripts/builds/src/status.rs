@@ -593,6 +593,12 @@ pub fn cmd_status(tool: &mut Tool, ssh: &Ssh, args: &crate::args::Args) -> Resul
                 "web-pictures (web pages' pictures)",
                 crate::web_picture::CAP_KIB,
             )?);
+        } else if entry == tool.places.root.join(crate::simulator::DATA_FOLDER) && entry.is_dir() {
+            out.push(format!(
+                "{:<38} {:>8}",
+                "simulators (iOS simulator devices' data)",
+                human(tool.measure(&entry)?.kib)
+            ));
         } else if entry == tool.places.agents() && entry.is_dir() {
             let measured = tool.measure(&entry)?;
             out.push(format!(

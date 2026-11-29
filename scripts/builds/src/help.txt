@@ -316,6 +316,10 @@ on it:
                         text, named for the text's hash
   web-pictures/<picture>/
                         one web page's picture, page.png (WEB PICTURES)
+  simulators/<id>/      the data of each iOS simulator device of builds'
+                        on this Mac, named for the device's id, which the
+                        device's folder in the home folder links to (DISK,
+                        iOS simulators)
   agents/<session>/     what `builds agent run` keeps of each agent it
                         started: log.jsonl, the stream and Claude Code's
                         standard error as JSON lines, and scratch/, the
@@ -1527,8 +1531,12 @@ build its Xcode chose and its devices (`xcrun simctl list runtimes --json`,
 --json`): it uses the leased device when it is of the device type the app's
 `simulator` line names on the host's one iOS runtime, creates it when the
 host has none, and deletes it and creates it again when its type or runtime
-differs. builds then boots the device (`xcrun simctl bootstatus <id> -b`)
-and runs the test or shots line with the device's id in BUILDS_SIMULATOR.
+differs. Each device builds creates keeps its data on the host's build
+volume (DISK, iOS simulators). When the leased device keeps its data in the
+home folder, the run fails and names the device, and `builds host setup
+<name>` moves the data. builds then boots the device (`xcrun simctl
+bootstatus <id> -b`) and runs the test or shots line with the device's id
+in BUILDS_SIMULATOR.
 builds never touches a device whose name it does not give: those are the
 person's. `builds simulator run` runs a command outside the repo's app build
 the same way, such as the tests of builds' iOS shots harness.
@@ -1620,9 +1628,10 @@ record. These two records apply to every lane that builds with Xcode, the mac
 lane and the ios lane.
 
 An ios lane that finds its host with no iOS simulator runtime, with more than
-one, with one that is not the build its Xcode chose, or with one that runs no
-device of the app's `simulator` type, when it
-reads the host's environment or readies the device, records the host in the
+one, with one that is not the build its Xcode chose, with one that runs no
+device of the app's `simulator` type, or with a leased device that keeps its
+data in the home folder, when it reads the host's environment or readies the
+device, records the host in the
 folder host-simulator-failures beside the file `hosts`, and runs again from
 its place in the queue in a checkout on another host. The ios lane skips a
 recorded host's checkouts, and `builds health` lists the host under "needs
@@ -2774,7 +2783,10 @@ built again.
                               type of another of builds' devices when it does
                               not exist, and fails when this Mac has none of
                               builds' devices, naming the app build that
-                              makes them. The lease lasts until the
+                              makes them. Either way, the command fails when
+                              the device keeps its data in the home folder,
+                              and `builds host setup local` moves the data.
+                              The lease lasts until the
                               command's last process exits.
                               SIGTERM, SIGINT and SIGHUP go to the command's
                               whole process group and stop builds simulator
@@ -3058,7 +3070,12 @@ host's Xcode chooses for the SDK (`xcrun simctl runtime match set <sdk>
 <build>`). It
 checks that the host has the one runtime of that build, and fails naming the
 build when it has another: xcodebuild installs another build of the same iOS
-version when the download of the one it was asked for fails. It then removes
+version when the download of the one it was asked for fails. Next, it
+moves the data of each of builds' devices that keeps its data in the home
+folder to the build volume (DISK, iOS simulators): holding the device's
+lease, it deletes the device and creates it again. It leaves a device that a
+run leases as it is and names the run, and setup moves that device's data
+when it runs again. It then removes
 the host's record of having no runtime the ios lane can use, so ios app
 builds use its checkouts again.
 
@@ -3467,6 +3484,17 @@ builds' numbered past the host's count (HOSTS). The ios lane's devices are named
 creates it again when its type or runtime differs, only while a run leases
 it (APP BUILDS). builds never touches a device whose name it does not give:
 those are the person's.
+
+CoreSimulator keeps every device in the default device set, in
+~/Library/Developer/CoreSimulator/Devices, and xcodebuild finds a device by
+its id only there: given a device in a set in another folder, it finds none.
+So builds keeps each of its devices in the default set and its data on the
+host's build volume, in <root>/simulators/<id>, where `builds status` counts
+it and the free-space floor sees it. When builds creates a device, it moves
+the device's data folder there and puts a link to it in the device's folder,
+in one script that deletes the device again and fails when a step fails. When
+builds deletes a device, it deletes the data folder in the same script. The
+device's folder in the home folder then takes about 8 KB.
 
 Cargo's git checkouts. `setup` and `prune` delete each checkout in
 ~/.cargo/git/checkouts that no live checkout's Cargo.lock pins, holding cargo's

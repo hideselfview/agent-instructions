@@ -16,6 +16,17 @@
 //! `BUILDS_SIMULATOR`. A device whose name builds does not give is the
 //! person's, and builds never touches it.
 //!
+//! CoreSimulator keeps each device in the default device set, in the home
+//! folder, and xcodebuild finds a device by id only there. A device's data
+//! (its installed apps, containers and settings, 3 to 4 GB after a shots
+//! run) is the device folder's `data`, so builds keeps it in the host's
+//! builds root instead, `<root>/simulators/<udid>` (`DATA_FOLDER`), and the
+//! device's `data` is a link to it. `create` makes the link as it creates
+//! the device, and `delete` deletes the data with the device. A run whose
+//! leased device keeps its data in the home folder fails and names it
+//! (`Unusable::DataInHome`), and `set_up` moves such a device's data by
+//! deleting and creating the device again.
+//!
 //! The runtime is the build of iOS that the host's Xcode chose for its iOS
 //! SDK (`xcrun simctl runtime match list`, `XcodeChoice`), since several
 //! builds of one iOS version exist, such as 24B8117 and 24B91016s of iOS
@@ -43,6 +54,46 @@ pub const RUNTIMES: &str = "xcrun simctl list runtimes --json";
 pub const MATCHES: &str = "xcrun simctl runtime match list -j";
 /// The command that lists a host's simulator devices, by runtime.
 pub const DEVICES: &str = "xcrun simctl list devices --json";
+/// The folder of a host's builds root that keeps the data of builds'
+/// devices, a folder for each named for the device's id.
+pub const DATA_FOLDER: &str = "simulators";
+
+/// A host's builds root, as the script lines that set `BUILDS_ROOT` to it,
+/// which each script that reads or writes the devices' data starts with.
+pub struct BuildsRoot {
+    lines: String,
+}
+
+impl BuildsRoot {
+    /// This Mac's builds root, <root>.
+    pub fn here(root: &std::path::Path) -> BuildsRoot {
+        BuildsRoot {
+            lines: format!("BUILDS_ROOT={}\n", sh_quote(&root.to_string_lossy())),
+        }
+    }
+
+    /// The builds root of <host>: this Mac's, <places>' root, or the one the
+    /// host's shell finds (remote.rs `root_script`).
+    pub fn of(places: &crate::places::Places, host: &crate::host::Host) -> BuildsRoot {
+        match host.target {
+            None => BuildsRoot::here(&places.root),
+            Some(_) => BuildsRoot {
+                lines: crate::remote::root_script(host),
+            },
+        }
+    }
+
+    /// <script> with `BUILDS_ROOT` set, `udid` to the device id that the
+    /// shell word <udid> gives, `home` to the device's data in the default
+    /// device set and `data` to the folder in the builds root that keeps it.
+    fn script(&self, udid: &str, script: &str) -> String {
+        format!(
+            "{}udid={udid}\nhome=\"$HOME/Library/Developer/CoreSimulator/Devices/$udid/data\"\ndata=\"$BUILDS_ROOT/{DATA_FOLDER}/$udid\"\n{script}",
+            self.lines,
+        )
+    }
+}
+
 /// The start of the name of each device builds keeps on a host: `builds-1`,
 /// `builds-2`.
 pub const DEVICE: &str = "builds";
@@ -164,6 +215,9 @@ pub enum Unusable {
         runtime: String,
         device_type: String,
     },
+    /// The leased device keeps its data in the home folder, not in the
+    /// builds root: its name.
+    DataInHome { device: String },
 }
 
 impl Unusable {
@@ -188,6 +242,9 @@ impl Unusable {
                 runtime,
                 device_type,
             } => format!("its iOS simulator runtime {runtime} runs no {device_type}"),
+            Unusable::DataInHome { device } => format!(
+                "its simulator device {device} keeps its data in the home folder, not on the build volume, and `builds host setup` moves it"
+            ),
         }
     }
 }
@@ -369,6 +426,7 @@ pub fn plan(devices: &[Device], name: &str, runtime: &str, device_type: &str) ->
 /// printed. Returns the device's id, or why the host cannot run it.
 pub fn ready(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    root: &BuildsRoot,
     name: &str,
     device_type: &str,
 ) -> Result<std::result::Result<String, Unusable>> {
@@ -385,33 +443,103 @@ pub fn ready(
     let devices = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
     let plan = plan(&devices, name, &runtime.identifier, device_type);
     for udid in &plan.delete {
-        run(
-            &format!("xcrun simctl delete {}", sh_quote(udid)),
+        delete(
+            run,
+            root,
+            udid,
             &format!("deleting the simulator device {name} builds replaces"),
         )?;
     }
     let udid = match plan.device {
         UseOrCreate::Use(udid) => udid,
-        UseOrCreate::Create => create(run, name, device_type, &runtime)?,
+        UseOrCreate::Create => create(run, root, name, device_type, &runtime)?,
     };
-    boot(run, name, &udid)?;
-    Ok(Ok(udid))
+    boot_linked(run, root, name, &udid)
+}
+
+/// Boots the device <name>, whose id is <udid>, when it keeps its data in
+/// the builds root, with <run> as for `ready`: its id, or that it keeps its
+/// data in the home folder.
+fn boot_linked(
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    root: &BuildsRoot,
+    name: &str,
+    udid: &str,
+) -> Result<std::result::Result<String, Unusable>> {
+    if !is_linked(run, root, name, udid)? {
+        return Ok(Err(Unusable::DataInHome {
+            device: name.to_string(),
+        }));
+    }
+    boot(run, name, udid)?;
+    Ok(Ok(udid.to_string()))
+}
+
+/// Whether the device <name>, whose id is <udid>, keeps its data in the
+/// builds root: whether its `data` links there.
+fn is_linked(
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    root: &BuildsRoot,
+    name: &str,
+    udid: &str,
+) -> Result<bool> {
+    let said = run(
+        &root.script(
+            &sh_quote(udid),
+            r#"if [ "$(readlink "$home")" = "$data" ]; then echo linked; else echo home; fi"#,
+        ),
+        &format!("reading where the simulator device {name} keeps its data"),
+    )?;
+    Ok(said.trim() == "linked")
+}
+
+/// Deletes the device <udid> and its data in the builds root, with <run> as
+/// for `ready`; <what> says why.
+fn delete(
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    root: &BuildsRoot,
+    udid: &str,
+    what: &str,
+) -> Result<()> {
+    run(
+        &root.script(
+            &sh_quote(udid),
+            r#"xcrun simctl delete "$udid" && rm -rf "$data""#,
+        ),
+        what,
+    )?;
+    Ok(())
 }
 
 /// Creates the device <name> of <device_type> on <runtime> with <run> as
-/// for `ready`, and returns its id.
+/// for `ready`, with its data in the builds root, and returns its id. When
+/// the data cannot move there, the script deletes the device again and
+/// fails, so a device builds creates always keeps its data there.
 fn create(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    root: &BuildsRoot,
     name: &str,
     device_type: &str,
     runtime: &Runtime,
 ) -> Result<String> {
     let said = run(
-        &format!(
-            "xcrun simctl create {} {} {}",
-            sh_quote(name),
-            sh_quote(device_type),
-            sh_quote(&runtime.identifier)
+        &root.script(
+            &format!(
+                "$(xcrun simctl create {} {} {})",
+                sh_quote(name),
+                sh_quote(device_type),
+                sh_quote(&runtime.identifier)
+            ),
+            &format!(
+                r#"[ -n "$udid" ] || exit 1
+if mkdir -p "$BUILDS_ROOT/{DATA_FOLDER}" && mv "$home" "$data" && ln -s "$data" "$home"; then
+  echo "$udid"
+else
+  xcrun simctl delete "$udid"
+  rm -rf "$data"
+  exit 1
+fi"#
+            ),
         ),
         &format!("creating the simulator device {name}"),
     )?;
@@ -431,6 +559,7 @@ fn create(
 /// devices, naming the app build that makes them.
 pub fn ready_as_it_is(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    root: &BuildsRoot,
     name: &str,
 ) -> Result<std::result::Result<String, Unusable>> {
     let runtime = match xcodes_runtime(run)? {
@@ -447,15 +576,14 @@ pub fn ready_as_it_is(
     let udid = match ours.iter().find(|device| device.name == name) {
         Some(device) => device.udid.clone(),
         None => match ours.first() {
-            Some(other) => create(run, name, &other.device_type, &runtime)?,
+            Some(other) => create(run, root, name, &other.device_type, &runtime)?,
             None => fail!(
                 "the host has no simulator device of builds on {}: an app build that runs tests or shots in the simulator makes them, such as `builds app-build <repo> <ref> --test <Class>` of an ios change",
                 runtime.name
             ),
         },
     };
-    boot(run, name, &udid)?;
-    Ok(Ok(udid))
+    boot_linked(run, root, name, &udid)
 }
 
 /// Boots the device <name>, whose id is <udid>, and returns once it has
@@ -624,13 +752,17 @@ pub fn setup_plan(images: &[Image], devices: &[Device], build: &str, count: usiz
 /// one at the terminal, <at_terminal>): reads the runtime build that Apple's
 /// index names for the iOS SDK of the host's Xcode (`indexed_build`), leaves
 /// the host with that one iOS runtime (`setup_plan`), sets it as the build
-/// its Xcode chooses for the SDK, checks that the host has it, and then
-/// removes the host's record of having no runtime it can use. Returns what
-/// it says about the host.
+/// its Xcode chooses for the SDK, checks that the host has it, moves the
+/// data of each of builds' devices that keeps it in the home folder to
+/// <root>, the host's builds root, by deleting and creating the device again
+/// under its lease, and then removes the host's record of having no runtime
+/// it can use. A device that a run leases stays as it is, and setup says
+/// so. Returns what it says about the host.
 pub fn set_up(
     places: &crate::places::Places,
     name: &str,
     at_terminal: bool,
+    root: &BuildsRoot,
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
     sudo: &mut dyn FnMut(&str) -> Result<()>,
 ) -> Result<String> {
@@ -640,9 +772,10 @@ pub fn set_up(
         &choice.sdk_build,
     )?;
     let count = device_count(run)?;
+    let devices = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
     let plan = setup_plan(
         &images(&run(IMAGES, "reading the host's simulator runtime images")?)?,
-        &devices(&run(DEVICES, "reading the host's simulator devices")?)?,
+        &devices,
         &build,
         count,
     );
@@ -661,8 +794,10 @@ pub fn set_up(
         did.push(format!("installed the iOS simulator runtime {build}"));
     }
     for udid in &plan.delete_devices {
-        run(
-            &format!("xcrun simctl delete {}", sh_quote(udid)),
+        delete(
+            run,
+            root,
+            udid,
             "deleting a simulator device of another iOS runtime",
         )?;
     }
@@ -673,8 +808,10 @@ pub fn set_up(
         )?;
     }
     for udid in &plan.retire_devices {
-        run(
-            &format!("xcrun simctl delete {}", sh_quote(udid)),
+        delete(
+            run,
+            root,
+            udid,
             "deleting a simulator device builds no longer keeps",
         )?;
     }
@@ -718,8 +855,8 @@ pub fn set_up(
         ));
     }
     // The host's Xcode chooses the build: setup read that choice or set it.
-    match the_runtime(&run(RUNTIMES, "reading the host's simulator runtimes")?)? {
-        Ok(runtime) if runtime.buildversion == build => {}
+    let runtime = match the_runtime(&run(RUNTIMES, "reading the host's simulator runtimes")?)? {
+        Ok(runtime) if runtime.buildversion == build => runtime,
         Ok(runtime) => fail!(
             "{} has the iOS simulator runtime {} ({}) after setup, not the build {build} of its Xcode",
             crate::host::place(name),
@@ -731,6 +868,48 @@ pub fn set_up(
             crate::host::place(name),
             unusable.words()
         ),
+    };
+    let kept = devices.iter().filter(|device| {
+        device_number(&device.name).is_some()
+            && device.runtime == runtime.identifier
+            && !plan.delete_devices.contains(&device.udid)
+            && !plan.retire_devices.contains(&device.udid)
+    });
+    let mut moved = Vec::new();
+    for device in kept {
+        if is_linked(run, root, &device.name, &device.udid)? {
+            continue;
+        }
+        match crate::simulator_lock::try_take(
+            places,
+            name,
+            &device.name,
+            "`builds host setup`, which moves the device's data to the build volume",
+        )? {
+            Ok(_lease) => {
+                delete(
+                    run,
+                    root,
+                    &device.udid,
+                    &format!(
+                        "deleting the simulator device {} to create it with its data on the build volume",
+                        device.name
+                    ),
+                )?;
+                create(run, root, &device.name, &device.device_type, &runtime)?;
+                moved.push(device.name.clone());
+            }
+            Err(holder) => did.push(format!(
+                "left {}'s data in the home folder, since {holder} holds it",
+                device.name
+            )),
+        }
+    }
+    if !moved.is_empty() {
+        did.push(format!(
+            "moved the data of {} to the build volume",
+            crate::text::and_list(&moved)
+        ));
     }
     crate::host::clear_refusal(
         places,

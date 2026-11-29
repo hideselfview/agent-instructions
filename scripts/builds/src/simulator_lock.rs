@@ -60,6 +60,24 @@ pub fn take(
     )
 }
 
+/// Leases <host>'s device <device> for the step <what> describes when no
+/// run leases it: the lease, or the words that name the run that leases it.
+pub fn try_take(
+    places: &Places,
+    host: &str,
+    device: &str,
+    what: &str,
+) -> Result<std::result::Result<Lease, String>> {
+    Ok(
+        crate::host_lock::try_take(&places.app_simulator_lock_file(host, device), what)?.map(
+            |held| Lease {
+                _held: held,
+                device: device.to_string(),
+            },
+        ),
+    )
+}
+
 #[cfg(test)]
 #[path = "simulator_lock_tests.rs"]
 mod tests;

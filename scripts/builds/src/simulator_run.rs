@@ -46,9 +46,12 @@ pub fn cmd_simulator(
     else {
         fail!("the wait for this Mac's simulator devices ended with no lease");
     };
+    let root = crate::simulator::BuildsRoot::here(&places.root);
     let ready = match &device_type {
-        Some(device_type) => crate::simulator::ready(&mut run, &lease.device(), device_type)?,
-        None => crate::simulator::ready_as_it_is(&mut run, &lease.device())?,
+        Some(device_type) => {
+            crate::simulator::ready(&mut run, &root, &lease.device(), device_type)?
+        }
+        None => crate::simulator::ready_as_it_is(&mut run, &root, &lease.device())?,
     };
     let udid = match ready {
         Ok(udid) => udid,

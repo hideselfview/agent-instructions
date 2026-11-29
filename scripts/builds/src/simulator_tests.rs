@@ -132,95 +132,6 @@ fn builds_replaces_the_leased_device_when_its_type_or_runtime_differs() {
 }
 
 #[test]
-fn ready_makes_boots_and_names_the_device_on_the_host() {
-    let mut asked = Vec::new();
-    let mut run = |script: &str, _: &str| -> Result<String> {
-        asked.push(script.to_string());
-        Ok(match script {
-            RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
-            MATCHES => matches("23C55"),
-            DEVICES => format!(
-                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds-2", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
-            ),
-            script if script.starts_with("xcrun simctl create") => "NEW\n".to_string(),
-            _ => String::new(),
-        })
-    };
-    assert_eq!(
-        ready(&mut run, "builds-2", PHONE).unwrap(),
-        Ok("NEW".to_string())
-    );
-    assert_eq!(
-        asked,
-        [
-            RUNTIMES.to_string(),
-            MATCHES.to_string(),
-            DEVICES.to_string(),
-            "xcrun simctl delete 'OLD'".to_string(),
-            format!("xcrun simctl create 'builds-2' '{PHONE}' '{RUNTIME}'"),
-            "xcrun simctl bootstatus 'NEW' -b".to_string(),
-        ]
-    );
-}
-
-#[test]
-fn a_run_with_no_device_type_boots_the_leased_device_as_it_is() {
-    let mut asked = Vec::new();
-    let mut run = |script: &str, _: &str| -> Result<String> {
-        asked.push(script.to_string());
-        Ok(match script {
-            RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
-            MATCHES => matches("23C55"),
-            DEVICES => format!(
-                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "MINE", "name": "iPhone 17", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "OTHER", "name": "builds-1", "deviceTypeIdentifier": "{PAD}"}}, {{"udid": "OURS", "name": "builds-2", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
-            ),
-            _ => String::new(),
-        })
-    };
-    assert_eq!(
-        ready_as_it_is(&mut run, "builds-2").unwrap(),
-        Ok("OURS".to_string())
-    );
-    assert_eq!(
-        asked,
-        [
-            RUNTIMES.to_string(),
-            MATCHES.to_string(),
-            DEVICES.to_string(),
-            "xcrun simctl bootstatus 'OURS' -b".to_string(),
-        ]
-    );
-}
-
-#[test]
-fn a_run_with_no_device_type_creates_the_leased_device_of_the_type_of_another_of_builds() {
-    let mut asked = Vec::new();
-    let mut run = |script: &str, _: &str| -> Result<String> {
-        asked.push(script.to_string());
-        Ok(match script {
-            RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
-            MATCHES => matches("23C55"),
-            DEVICES => format!(
-                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
-            ),
-            script if script.starts_with("xcrun simctl create") => "NEW\n".to_string(),
-            _ => String::new(),
-        })
-    };
-    assert_eq!(
-        ready_as_it_is(&mut run, "builds-2").unwrap(),
-        Ok("NEW".to_string())
-    );
-    assert_eq!(
-        asked[3..],
-        [
-            format!("xcrun simctl create 'builds-2' '{PAD}' '{RUNTIME}'"),
-            "xcrun simctl bootstatus 'NEW' -b".to_string(),
-        ]
-    );
-}
-
-#[test]
 fn a_run_with_no_device_type_fails_on_a_host_with_no_device_of_builds() {
     let mut run = |script: &str, _: &str| -> Result<String> {
         Ok(match script {
@@ -232,9 +143,13 @@ fn a_run_with_no_device_type_fails_on_a_host_with_no_device_of_builds() {
             other => panic!("builds touched a device: {other}"),
         })
     };
-    let error = ready_as_it_is(&mut run, "builds-1")
-        .unwrap_err()
-        .to_string();
+    let error = ready_as_it_is(
+        &mut run,
+        &BuildsRoot::here(std::path::Path::new("/V")),
+        "builds-1",
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
         error.contains("no simulator device of builds on iOS 27.2"),
         "{error}"
@@ -252,7 +167,13 @@ fn ready_names_a_runtime_that_runs_no_device_of_the_type() {
         })
     };
     assert_eq!(
-        ready(&mut run, "builds-1", PAD).unwrap(),
+        ready(
+            &mut run,
+            &BuildsRoot::here(std::path::Path::new("/V")),
+            "builds-1",
+            PAD
+        )
+        .unwrap(),
         Err(Unusable::NoDeviceType {
             runtime: "iOS 27.2".to_string(),
             device_type: PAD.to_string()
@@ -269,7 +190,14 @@ fn ready_refuses_a_runtime_that_is_not_the_build_the_hosts_xcode_chose() {
             other => panic!("builds touched a device: {other}"),
         })
     };
-    let unusable = ready(&mut run, "builds-1", PHONE).unwrap().unwrap_err();
+    let unusable = ready(
+        &mut run,
+        &BuildsRoot::here(std::path::Path::new("/V")),
+        "builds-1",
+        PHONE,
+    )
+    .unwrap()
+    .unwrap_err();
     assert_eq!(
         unusable.words(),
         "its iOS simulator runtime is iOS 27.2 (24B91016s), not the build 24B8117 its Xcode chose"
@@ -428,7 +356,14 @@ fn set_up_host(
             other => panic!("ran {other}"),
         })
     };
-    let said = set_up(places, crate::host::LOCAL, at_terminal, &mut run, &mut sudo);
+    let said = set_up(
+        places,
+        crate::host::LOCAL,
+        at_terminal,
+        &BuildsRoot::here(std::path::Path::new("/V")),
+        &mut run,
+        &mut sudo,
+    );
     (said, asked.into_inner())
 }
 
@@ -483,4 +418,240 @@ fn setup_with_no_one_at_the_terminal_names_the_command_to_run() {
         !asked.iter().any(|script| script.starts_with("sudo: ")),
         "{asked:?}"
     );
+}
+
+/// A host in <scratch> whose `xcrun` stands in for simctl's create, delete
+/// and bootstatus, as CoreSimulator lays out the default device set: create
+/// makes the device folder `NEW` with a data folder that holds one file,
+/// writes the name and type it was given to `created` in the home folder and
+/// prints the id, delete removes the device's folder, and bootstatus leaves
+/// `booted-<id>` in the home folder. Returns this Mac's
+/// builds root there and a run that answers the listings with <runtimes>,
+/// <matches> and <devices> and runs every other script in sh on the host.
+fn fake_host(
+    scratch: &crate::testing::Scratch,
+    devices: String,
+) -> (BuildsRoot, impl FnMut(&str, &str) -> Result<String>) {
+    let places = scratch.places();
+    let bin = scratch.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&places.home).unwrap();
+    let xcrun = bin.join("xcrun");
+    std::fs::write(
+        &xcrun,
+        r#"#!/bin/sh
+devices="$HOME/Library/Developer/CoreSimulator/Devices"
+case "$2" in
+create) mkdir -p "$devices/NEW/data" && echo app > "$devices/NEW/data/app" && echo "$3 $4" > "$HOME/created" && echo NEW ;;
+delete) rm -rf "$devices/$3" ;;
+bootstatus) touch "$HOME/booted-$3" ;;
+*) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&xcrun, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home = places.home.clone();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run = move |script: &str, what: &str| -> Result<String> {
+        Ok(match script {
+            RUNTIMES => runtimes(&[("iOS", "27.2", "24B8117")]),
+            MATCHES => matches("24B8117"),
+            DEVICES => devices.clone(),
+            HARDWARE => format!("10\n{}\n", 16u64 << 30),
+            INDEX => INDEX_SAID.to_string(),
+            IMAGES => format!(
+                r#"{{"NEW": {{"identifier": "NEW", "build": "24B8117", "runtimeIdentifier": "{RUNTIME}", "platformIdentifier": "{PHONES}"}}}}"#
+            ),
+            script => {
+                let mut command = std::process::Command::new("sh");
+                command
+                    .args(["-c", script])
+                    .env("HOME", &home)
+                    .env("PATH", &path);
+                crate::host::output_of(command, what).map_err(crate::fail::Fail::Message)?
+            }
+        })
+    };
+    (BuildsRoot::here(&places.root), run)
+}
+
+/// The device folder of <udid> in <scratch>'s home.
+fn device_folder(scratch: &crate::testing::Scratch, udid: &str) -> std::path::PathBuf {
+    scratch
+        .places()
+        .home
+        .join("Library/Developer/CoreSimulator/Devices")
+        .join(udid)
+}
+
+/// Gives <scratch>'s host the device folder <udid> with its data in the
+/// builds root, linked from the device folder, as builds creates it.
+fn linked_device(scratch: &crate::testing::Scratch, udid: &str) {
+    let data = scratch.places().root.join(DATA_FOLDER).join(udid);
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(device_folder(scratch, udid)).unwrap();
+    std::os::unix::fs::symlink(&data, device_folder(scratch, udid).join("data")).unwrap();
+}
+
+/// Gives <scratch>'s host the device folder <udid> with its data in the
+/// home folder, as `simctl create` leaves it.
+fn home_device(scratch: &crate::testing::Scratch, udid: &str) {
+    std::fs::create_dir_all(device_folder(scratch, udid).join("data")).unwrap();
+}
+
+#[test]
+fn a_device_builds_creates_keeps_its_data_in_the_builds_root_and_deleting_it_deletes_the_data() {
+    let scratch = crate::testing::Scratch::new("simulator-data");
+    linked_device(&scratch, "OLD");
+    let (root, mut run) = fake_host(
+        &scratch,
+        format!(
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds-2", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+        ),
+    );
+    assert_eq!(
+        ready(&mut run, &root, "builds-2", PHONE).unwrap(),
+        Ok("NEW".to_string())
+    );
+    let data = scratch.places().root.join(DATA_FOLDER);
+    assert_eq!(
+        std::fs::read_link(device_folder(&scratch, "NEW").join("data")).unwrap(),
+        data.join("NEW")
+    );
+    assert!(data.join("NEW/app").is_file());
+    assert!(!data.join("OLD").exists());
+    assert!(!device_folder(&scratch, "OLD").exists());
+    assert!(scratch.places().home.join("booted-NEW").exists());
+}
+
+#[test]
+fn a_run_with_no_device_type_boots_the_leased_device_as_it_is() {
+    let scratch = crate::testing::Scratch::new("simulator-as-it-is");
+    linked_device(&scratch, "OURS");
+    let (root, mut run) = fake_host(
+        &scratch,
+        format!(
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "MINE", "name": "iPhone 17", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "OTHER", "name": "builds-1", "deviceTypeIdentifier": "{PAD}"}}, {{"udid": "OURS", "name": "builds-2", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+        ),
+    );
+    assert_eq!(
+        ready_as_it_is(&mut run, &root, "builds-2").unwrap(),
+        Ok("OURS".to_string())
+    );
+    assert!(scratch.places().home.join("booted-OURS").exists());
+    assert!(!scratch.places().home.join("created").exists());
+}
+
+#[test]
+fn a_run_with_no_device_type_creates_the_leased_device_of_the_type_of_another_of_builds() {
+    let scratch = crate::testing::Scratch::new("simulator-as-another");
+    let (root, mut run) = fake_host(
+        &scratch,
+        format!(
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+        ),
+    );
+    assert_eq!(
+        ready_as_it_is(&mut run, &root, "builds-2").unwrap(),
+        Ok("NEW".to_string())
+    );
+    let home = scratch.places().home;
+    assert_eq!(
+        std::fs::read_to_string(home.join("created")).unwrap(),
+        format!("builds-2 {PAD}\n")
+    );
+    assert!(home.join("booted-NEW").exists());
+}
+
+#[test]
+fn a_run_fails_naming_its_device_when_the_devices_data_is_in_the_home_folder() {
+    let scratch = crate::testing::Scratch::new("simulator-data-home");
+    home_device(&scratch, "ONE");
+    let (root, mut run) = fake_host(
+        &scratch,
+        format!(
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}"}}]}}}}"#
+        ),
+    );
+    let in_home = Unusable::DataInHome {
+        device: "builds-1".to_string(),
+    };
+    assert_eq!(
+        ready(&mut run, &root, "builds-1", PHONE).unwrap(),
+        Err(in_home.clone())
+    );
+    assert_eq!(
+        ready_as_it_is(&mut run, &root, "builds-1").unwrap(),
+        Err(in_home.clone())
+    );
+    assert!(device_folder(&scratch, "ONE").join("data").is_dir());
+    assert!(in_home.words().contains("builds host setup"));
+}
+
+#[test]
+fn setup_moves_the_data_of_each_device_no_run_holds_to_the_builds_root() {
+    let scratch = crate::testing::Scratch::new("simulator-data-setup");
+    let places = scratch.places();
+    home_device(&scratch, "ONE");
+    home_device(&scratch, "TWO");
+    let (root, mut run) = fake_host(
+        &scratch,
+        format!(
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "TWO", "name": "builds-2", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+        ),
+    );
+    // A run holds builds-2.
+    let first = crate::simulator_lock::take(
+        &places,
+        crate::host::LOCAL,
+        2,
+        "demo's ios-1, step test",
+        &|_| (),
+        &|| false,
+    )
+    .unwrap()
+    .unwrap();
+    let second = crate::simulator_lock::take(
+        &places,
+        crate::host::LOCAL,
+        2,
+        "demo's ios-2, step shots",
+        &|_| (),
+        &|| false,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(second.device(), "builds-2");
+    drop(first);
+    let said = set_up(
+        &places,
+        crate::host::LOCAL,
+        true,
+        &root,
+        &mut run,
+        &mut |script| panic!("ran sudo {script}"),
+    )
+    .unwrap();
+    assert!(
+        said.contains("moved the data of builds-1 to the build volume"),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "left builds-2's data in the home folder, since demo's ios-2, step shots holds it"
+        ),
+        "{said}"
+    );
+    assert!(!device_folder(&scratch, "ONE").exists());
+    assert_eq!(
+        std::fs::read_link(device_folder(&scratch, "NEW").join("data")).unwrap(),
+        places.root.join(DATA_FOLDER).join("NEW")
+    );
+    assert!(device_folder(&scratch, "TWO").join("data").is_dir());
 }

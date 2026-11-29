@@ -517,6 +517,7 @@ impl Places {
             || name == "mode"
             || name == AGENTS_FOLDER
             || name == crate::web_picture::FOLDER
+            || name == crate::simulator::DATA_FOLDER
             || name.starts_with('.')
     }
 }

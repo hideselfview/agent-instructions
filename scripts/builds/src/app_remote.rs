@@ -441,6 +441,12 @@ impl<'a> RemoteApp<'a> {
         self.capture(&format!("cd {} && {script}", sh_quote(&worktree)), what)
     }
 
+    /// The host's builds root, which keeps the data of its simulator devices
+    /// (simulator.rs).
+    pub fn builds_root(&self) -> crate::simulator::BuildsRoot {
+        crate::simulator::BuildsRoot::of(&self.places, &self.host)
+    }
+
     /// Runs <script> with `sh` on the host, in no checkout, and returns what
     /// it printed; a failure names the host and <what>.
     pub fn on_host(&self, script: &str, what: &str) -> Result<String> {

@@ -838,6 +838,7 @@ fn run_steps(
         watch,
         &mut LocalSteps {
             top,
+            root: held.builds_root(),
             checkout: held.checkout_lock(),
             shots,
             xcode_settings,
@@ -903,6 +904,8 @@ fn in_simulator(command: Vec<String>, simulator: Option<&str>) -> Vec<String> {
 /// this Mac (system.rs).
 struct LocalSteps<'a> {
     top: &'a Path,
+    /// This Mac's builds root, which keeps its simulator devices' data.
+    root: crate::simulator::BuildsRoot,
     checkout: CheckoutLock<'a>,
     shots: &'a ShotsCache,
     xcode_settings: &'a Path,
@@ -935,6 +938,7 @@ impl StepRunner for LocalSteps<'_> {
             &mut |script, what| {
                 crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
             },
+            &self.root,
             device,
             device_type,
         )
@@ -1013,8 +1017,10 @@ impl StepRunner for RemoteSteps<'_, '_> {
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
         let remote = &mut *self.remote;
+        let root = remote.builds_root();
         crate::simulator::ready(
             &mut |script, what| remote.on_host(script, what),
+            &root,
             device,
             device_type,
         )

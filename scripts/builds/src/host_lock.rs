@@ -145,6 +145,19 @@ pub fn take_one_of(
     }
 }
 
+/// Takes the lock file <file>, one host's lock on one resource,
+/// exclusively for the step <what> describes, when it is free: the held
+/// lock, or the words that name the run that holds it.
+pub fn try_take(file: &Path, what: &str) -> Result<std::result::Result<Held, String>> {
+    create_folder_of(file)?;
+    match crate::flock::try_lock_creating(file, libc::LOCK_EX)? {
+        Some(lock) => Ok(Ok(hold(file, lock, what, Access::Exclusive)?)),
+        None => Ok(Err(
+            holder_of(file)?.unwrap_or_else(|| "another run".to_string())
+        )),
+    }
+}
+
 /// Creates the folder of the lock file <file>.
 fn create_folder_of(file: &Path) -> Result<()> {
     let dir = file.parent().expect("a lock file has a folder");
