@@ -46,11 +46,24 @@ bae has four apps:
     edge case or an error, follows the Android app.
   - When the Android app doesn't settle a choice either, the coding rules and
     the instructions (~/.claude/CLAUDE.md and this file) settle it.
-  - No iOS choice goes to the person. An agent that finds no answer in the
-    boards, the Android app, the rules or the instructions settles the choice as
-    the coordinator would, instead of sending it back (`builds help workflow`,
-    WHAT AN IMPLEMENTING AGENT DOES, step 1), and names the choice in its
-    report.
+  - The spec and the iOS app agree, and an agent uses common sense, not the
+    spec's text alone, to fix whichever one is wrong. When the spec differs from
+    what the iOS app does, the agent updates the spec. When the app is clearly
+    wrong and the spec states what the app should do, the agent updates the app.
+  - No iOS work waits on the person's answer to a question. An agent that finds
+    no answer in the boards, the Android app, the rules or the instructions
+    settles the choice as the coordinator would, instead of sending it back, and
+    names the choice in its report. The agent may also put the question on the
+    stack (`builds question ask`), but it still makes its best choice, builds
+    it, and says on the entry what it chose. An answer that differs later
+    becomes new work. Such questions are rare, because the boards and the
+    Android app answer nearly all of them.
+  - Work that needs a step only the person can take, such as typing their sudo
+    password at a Mac, still waits on that step, as a your-step question.
+  - For iOS work, the points above on the spec and on questions replace the
+    general text that sends a spec difference or a choice to the person
+    (rules/commits-and-repo-contents/every-change-agrees-with-its-product-spec.md,
+    and `builds help workflow`, WHAT AN IMPLEMENTING AGENT DOES, step 1).
 
 - bae-avalonia is the Windows and Linux app. It is paused until macOS and
   Android are done: it is a launch shell with no screens.
