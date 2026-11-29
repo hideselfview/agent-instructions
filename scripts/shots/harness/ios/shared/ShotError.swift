@@ -22,8 +22,8 @@ enum ShotError: Error, CustomStringConvertible {
     /// The host app's tree held no window with the scene's identifier.
     case noScreenWindow(String)
     /// The scene's element list held other than one element with the label
-    /// its `taps` names: the scene, the label, and how many it held.
-    case tapTarget(String, String, Int)
+    /// of one of its taps.
+    case tapTarget(ShotTap, Int)
     /// A line of a scene mark's label gives no frame of what VoiceOver
     /// reaches.
     case reachedLine(String)
@@ -58,14 +58,24 @@ enum ShotError: Error, CustomStringConvertible {
         case .noScreenWindow(let id):
             "the tree of scene \(id) holds no window with the identifier "
                 + "\(ShotLaunch.screen)"
-        case .tapTarget(let id, let taps, let count):
-            "scene \(id) taps \(taps), and its element list holds \(count) "
-                + "elements with that label, not one"
+        case .tapTarget(let tap, let count):
+            "\(tap) finds \(count) elements with that label in the scene's "
+                + "element list, not one"
         case .reachedLine(let line):
             "the shots host app gave \(line) for the frame of an element "
                 + "VoiceOver reaches, which is no x, y, width and height"
         }
     }
+}
+
+/// One tap of a scene's taps (`ShotScene.taps`): the scene, the tap's
+/// number counted from 1, and the label of the element it taps.
+struct ShotTap: CustomStringConvertible {
+    let scene: String
+    let number: Int
+    let label: String
+
+    var description: String { "tap \(number) of scene \(scene) (\(label))" }
 }
 
 /// `size` as `<width>x<height>`, each in points with no fraction when it

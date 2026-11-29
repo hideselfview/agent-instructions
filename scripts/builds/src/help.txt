@@ -2365,15 +2365,21 @@ built again.
                               shows what a tap opens, such as a menu, a
                               pull-down or a sheet, names the element to tap
                               by its label: `ShotScene(id: …, taps:
-                              "<label>")`. The runner then taps the middle of
-                              the one element of the scene's element list
-                              with that label. The host app waits until the
-                              tap changes a frame in the scene's window,
-                              settles the scene again and shows a second
-                              mark, and the runner takes the shot once that
-                              mark shows. The scene fails when its list
-                              holds no such element or several, or when the
-                              tap changes nothing within the hang guard. The
+                              "<label>")`. A scene of a board that taps
+                              several times, such as a menu and then an item
+                              that opens a sheet, names a list of labels:
+                              `taps: ["<menu>", "<item>"]`. For each label in
+                              turn, the runner taps the middle of the one
+                              element of the scene's element list with that
+                              label. The host app waits until the tap
+                              changes a frame in the scene's window, settles
+                              the scene again and shows a new mark, and the
+                              runner makes the next tap, or takes the shot
+                              after the last, once that mark shows. The scene
+                              fails, naming the tap by its number and label,
+                              when its list holds no such element or
+                              several, or when the tap changes nothing within
+                              the hang guard. The
                               list leaves out the system keyboard's windows,
                               the glyphs and texts that a button, a toggle or
                               a text draws inside it, and every view the app

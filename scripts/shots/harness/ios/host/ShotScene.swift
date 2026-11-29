@@ -12,12 +12,24 @@ import UIKit
 struct ShotScene {
     let id: String
     var frame: ShotFrame = .screen
-    /// The element the runner taps once the scene has settled, to open what
-    /// the tap opens, such as a menu or a sheet, before it takes the shot:
-    /// the one element of the scene's element list with this label. Nil
-    /// for a scene shot as it first shows.
-    var taps: String? = nil
+    /// The elements the runner taps in turn once the scene has settled, to
+    /// open what they open, such as a menu and then a sheet one of its items
+    /// opens, before it takes the shot. None for a scene shot as it first
+    /// shows.
+    var taps: ShotTaps = []
     let stage: () throws -> ShotStage
+}
+
+/// The labels of the elements a scene taps, in order: each tap taps the one
+/// element of the scene's element list with its label, once what the tap
+/// before it opened has settled. A scene names one tap as its label alone
+/// (`taps: "View"`), and several as a list (`taps: ["View", "Details"]`).
+struct ShotTaps: ExpressibleByStringLiteral, ExpressibleByArrayLiteral {
+    let labels: [String]
+
+    init(stringLiteral label: String) { labels = [label] }
+
+    init(arrayLiteral labels: String...) { self.labels = labels }
 }
 
 /// A scene's view, built with its fixture, and whether what the view shows

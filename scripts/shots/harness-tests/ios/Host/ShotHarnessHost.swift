@@ -22,6 +22,12 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.harness.menu", taps: "View") {
             ShotStage(ViewMenu())
         },
+        ShotScene(id: "ios.harness.menu-sheet", taps: ["View", "Details"]) {
+            ShotStage(DetailsMenu())
+        },
+        ShotScene(id: "ios.harness-taps.missing", taps: ["View", "Missing"]) {
+            ShotStage(DetailsMenu())
+        },
         ShotScene(id: "ios.harness.hidden") { ShotStage(Hidden()) },
         ShotScene(id: "ios.harness.spinner") {
             ShotStage(ProgressView("Loading").padding())
@@ -91,6 +97,21 @@ struct Typing: View {
 }
 
 /// A menu that a tap on its button opens.
+/// A menu whose item opens a sheet, which a scene reaches in two taps.
+struct DetailsMenu: View {
+    @State
+    private var details = false
+
+    var body: some View {
+        Menu("View") {
+            Button("Details") { details = true }
+            Button("Tracks") {}
+        }
+        .padding()
+        .sheet(isPresented: $details) { Text("Album details") }
+    }
+}
+
 struct ViewMenu: View {
     var body: some View {
         Menu("View") {

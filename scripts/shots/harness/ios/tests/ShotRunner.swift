@@ -41,12 +41,17 @@ enum ShotRunner {
             do {
                 host.launchEnvironment[ShotLaunch.scene] = id
                 var mark = try answer(of: host, for: "scene \(id)")
-                if let taps = mark.value as? String, !taps.isEmpty {
-                    try tap(taps, ofScene: id, in: host, mark: mark)
+                // Each mark names the tap that follows it, and the host
+                // shows the next mark once what the tap opens has settled.
+                var number = 0
+                while let label = mark.value as? String, !label.isEmpty {
+                    number += 1
+                    let tap = ShotTap(scene: id, number: number, label: label)
+                    try self.tap(tap, in: host, mark: mark)
                     mark = try self.mark(
-                        ShotLaunch.opened,
+                        ShotLaunch.opened(after: number),
                         of: host,
-                        for: "what scene \(id) opens on a tap of \(taps)"
+                        for: "what \(tap) opens"
                     )
                 }
                 let url = request.out.appendingPathComponent("\(id)@ios.png")
@@ -109,27 +114,26 @@ enum ShotRunner {
         return mark
     }
 
-    /// Taps the middle of the one element of scene `id`'s element list in
-    /// `host`, read at its ready `mark`, whose label is `taps`, as a person
-    /// taps what VoiceOver reads as one element. Fails when the list holds
-    /// no such element or several.
+    /// Taps the middle of the one element of the scene's element list in
+    /// `host`, read at the `mark` the host showed before `tap`, whose label
+    /// is the tap's, as a person taps what VoiceOver reads as one element.
+    /// Fails when the list holds no such element or several.
     private static func tap(
-        _ taps: String,
-        ofScene id: String,
+        _ tap: ShotTap,
         in host: XCUIApplication,
         mark: XCUIElement
     ) throws {
         let frame = mark.frame
         let targets =
             try ShotElementList.elements(
-                board: id,
+                board: tap.scene,
                 host: host.snapshot(),
                 frame: frame,
                 reached: try ShotLaunch.reached(from: mark.label)
             )
-            .filter { $0.label == taps }
+            .filter { $0.label == tap.label }
         guard targets.count == 1, let target = targets.first?.bounds else {
-            throw ShotError.tapTarget(id, taps, targets.count)
+            throw ShotError.tapTarget(tap, targets.count)
         }
         host.coordinate(withNormalizedOffset: .zero)
             .withOffset(

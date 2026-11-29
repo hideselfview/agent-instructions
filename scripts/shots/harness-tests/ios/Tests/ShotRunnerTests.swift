@@ -148,6 +148,28 @@ final class ShotRunnerTests: XCTestCase {
         XCTAssertTrue(labels.contains("Tracks"), "\(labels)")
     }
 
+    func testASceneThatTapsInTurnShootsWhatTheLastTapOpens() throws {
+        try capture("=ios.harness.menu-sheet")
+        let labels = try list("ios.harness.menu-sheet").elements
+            .compactMap(\.label)
+        XCTAssertTrue(labels.contains("Album details"), "\(labels)")
+        XCTAssertFalse(labels.contains("Tracks"), "\(labels)")
+    }
+
+    func testATapThatFindsNoElementFailsNamingWhichTap() throws {
+        XCTAssertThrowsError(try capture("=ios.harness-taps.missing")) {
+            error in
+            XCTAssertTrue(
+                "\(error)"
+                    .contains(
+                        "ios.harness-taps.missing: tap 2 of scene "
+                            + "ios.harness-taps.missing (Missing) finds 0 "
+                    ),
+                "\(error)"
+            )
+        }
+    }
+
     func testAViewHiddenFromVoiceOverIsLeftOut() throws {
         try capture("=ios.harness.hidden")
         let list = try list("ios.harness.hidden")

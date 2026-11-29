@@ -42,34 +42,29 @@ enum ShotRenderer {
                 boardSizes: try ShotBoardSizes(contentsOf: request.boardSizes),
                 on: windowScene
             )
-            let ready = ShotMark.show(
-                ShotLaunch.ready,
-                saying: {
-                    ShotLaunch.label(
-                        reaching: ShotVoiceOver.frames(in: shown.window)
-                    )
-                },
-                value: scene.taps,
-                at: shown.frame,
-                on: windowScene
-            )
-            guard scene.taps != nil else { return [shown.window, ready] }
-            try await settleAfterTap(shown)
-            return [
-                shown.window,
-                ready,
+            // The scene's window, then a mark each time the scene settles:
+            // once it shows, and after each tap. Each mark gives the label
+            // of the tap that follows it, and the last gives none.
+            let labels = scene.taps.labels
+            let mark = { (identifier: String, next: Int) in
                 ShotMark.show(
-                    ShotLaunch.opened,
+                    identifier,
                     saying: {
                         ShotLaunch.label(
                             reaching: ShotVoiceOver.frames(in: shown.window)
                         )
                     },
-                    value: nil,
+                    value: labels.indices.contains(next) ? labels[next] : nil,
                     at: shown.frame,
                     on: windowScene
-                ),
-            ]
+                )
+            }
+            var windows = [shown.window, mark(ShotLaunch.ready, 0)]
+            for tap in labels.indices.map({ $0 + 1 }) {
+                try await settleAfterTap(shown)
+                windows.append(mark(ShotLaunch.opened(after: tap), tap))
+            }
+            return windows
         }
         catch {
             return [
@@ -95,8 +90,8 @@ enum ShotRenderer {
         let stage: ShotStage
     }
 
-    /// Returns once the UI test's tap of what `shown` taps (`ShotScene.taps`)
-    /// has changed a frame in its window, such as by opening a menu or a
+    /// Returns once the UI test's next tap of what `shown` taps
+    /// (`ShotScene.taps`) has changed a frame in its window, such as by opening a menu or a
     /// sheet, and the scene has settled again.
     private static func settleAfterTap(_ shown: Shown) async throws {
         let closed = frames(below: shown.window)

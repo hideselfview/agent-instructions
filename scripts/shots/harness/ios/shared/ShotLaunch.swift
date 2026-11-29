@@ -18,16 +18,19 @@ enum ShotLaunch {
     /// screen, and a listing's mark gives the selected scenes' ids in its
     /// label, one a line. A scene's mark gives in its label the frames of
     /// the elements VoiceOver reaches in the scene's window (`reaching`),
-    /// and in its value the label of the element the UI test taps before
-    /// it takes the shot (`ShotScene.taps`), and no value when the scene
-    /// taps none.
+    /// and in its value the label of the element the UI test taps first
+    /// (`ShotScene.taps`), and no value when the scene taps none.
     static let ready = "builds.shots.ready"
 
-    /// The identifier of a second mark of a scene that taps, which the host
-    /// shows at the scene's frame once the tap has changed the scene's
-    /// window and the scene has settled again. Its label gives the frames
-    /// of the elements VoiceOver then reaches, as the first mark's does.
-    static let opened = "builds.shots.opened"
+    /// The identifier of the mark the host shows at the scene's frame once
+    /// the scene's tap number `tap`, counted from 1, has changed the scene's
+    /// window and the scene has settled again. Its label gives the frames of
+    /// the elements VoiceOver then reaches, as the ready mark's does, and
+    /// its value the label of the tap that follows, or no value after the
+    /// last tap.
+    static func opened(after tap: Int) -> String {
+        "builds.shots.opened.\(tap)"
+    }
 
     /// The mark's identifier when the host could not show the scene or list
     /// the scenes. Its label says why.
