@@ -14,8 +14,11 @@ final class ShotRunnerTests: XCTestCase {
         )
         boardSizes = out.appendingPathComponent("board-sizes.json")
         try Data(
-            #"{"ios.component.harness-label": {"width": 120, "height": 44}}"#
-                .utf8
+            #"""
+            {"ios.component.harness-label": {"width": 120, "height": 44},
+             "ios.component.harness-wide": {"width": 842, "height": 44}}
+            """#
+            .utf8
         )
         .write(to: boardSizes)
     }
@@ -125,6 +128,30 @@ final class ShotRunnerTests: XCTestCase {
         XCTAssertTrue(
             CGRect(x: 0, y: 0, width: 120, height: 44)
                 .contains(label.bounds.rect)
+        )
+    }
+
+    func testAComponentWiderThanTheScreenFailsItsSceneByName() throws {
+        XCTAssertThrowsError(try capture("ios.component.")) { error in
+            let failures = (error as? ShotRunner.Failed)?.failures ?? []
+            XCTAssertEqual(failures.count, 1, "\(error)")
+            let failure = failures.first ?? ""
+            XCTAssertTrue(
+                failure.hasPrefix("ios.component.harness-wide: ")
+                    && failure.contains("842x44")
+                    && failure.contains("than the screen"),
+                failure
+            )
+        }
+        XCTAssertNoThrow(try list("ios.component.harness-label"))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath:
+                    out.appendingPathComponent(
+                        "ios.component.harness-wide@ios.png"
+                    )
+                    .path
+            )
         )
     }
 

@@ -1,9 +1,13 @@
+import CoreGraphics
+
 /// Why a shot could not be taken.
 enum ShotError: Error, CustomStringConvertible {
     /// A variable the checker sets for a capture is unset.
     case unset(String)
     case unknownSelection(String)
     case noBoardSize(String)
+    /// A component scene's board is wider or taller than the screen.
+    case offScreen(String, CGSize, CGSize)
     /// The UI test asked the shots host app for a scene it has not got.
     case unknownScene(String)
     /// The shots host app showed no mark for what the launch was for.
@@ -23,6 +27,9 @@ enum ShotError: Error, CustomStringConvertible {
             "no scene the run takes starts with \(prefix)"
         case .noBoardSize(let id):
             "the boards' sizes list none for component scene \(id)"
+        case .offScreen(let id, let size, let screen):
+            "the board of component scene \(id) is \(points(size)) points, "
+                + "wider or taller than the screen's \(points(screen))"
         case .unknownScene(let id):
             "the shots host app has no scene \(id)"
         case .noMark(let what):
@@ -37,4 +44,13 @@ enum ShotError: Error, CustomStringConvertible {
                 + "(1) nor off (0)"
         }
     }
+}
+
+/// `size` as `<width>x<height>`, each in points with no fraction when it
+/// has none.
+private func points(_ size: CGSize) -> String {
+    let number = { (value: CGFloat) in
+        value.rounded() == value ? "\(Int(value))" : "\(value)"
+    }
+    return "\(number(size.width))x\(number(size.height))"
 }

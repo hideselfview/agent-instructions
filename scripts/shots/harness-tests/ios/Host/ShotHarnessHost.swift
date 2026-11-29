@@ -16,6 +16,9 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.component.harness-label", frame: .component) {
             ShotStage(Text("Label").padding(12).background(Color.yellow))
         },
+        ShotScene(id: "ios.component.harness-wide", frame: .component) {
+            ShotStage(Text("Wide"))
+        },
     ]
 }
 

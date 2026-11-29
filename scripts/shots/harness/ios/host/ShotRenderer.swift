@@ -4,8 +4,9 @@ import UIKit
 /// Shows a `ShotScene` for the UI test to shoot. The dressed view is hosted
 /// in a `UIHostingController` in a window of its own on the app's window
 /// scene, filling the screen or, for a component, at its board's size in
-/// the middle of it. Once the view has settled, the renderer shows the mark
-/// whose frame is the scene's frame on the screen.
+/// the middle of it; a component whose board the screen cannot hold fails.
+/// Once the view has settled, the renderer shows the mark whose frame is
+/// the scene's frame on the screen.
 @MainActor
 enum ShotRenderer {
     /// The answer to this launch on `windowScene`, as `environment` asks for
@@ -64,7 +65,9 @@ enum ShotRenderer {
 
     /// `scene` drawn in `look` in a window of its own on `windowScene`, once
     /// it has settled, and the scene's frame on the screen. A component is
-    /// drawn at its size in `boardSizes`.
+    /// drawn at its size in `boardSizes`, which must fit on the screen: a
+    /// frame past the screen's edge would give a picture that the screenshot
+    /// cuts short and an element list of the whole frame.
     private static func show(
         _ scene: ShotScene,
         in look: any ShotLook,
@@ -88,6 +91,11 @@ enum ShotRenderer {
             frame = window.bounds
         case .component:
             let size = try boardSizes.size(of: scene.id)
+            let screen = window.bounds.size
+            guard size.width <= screen.width, size.height <= screen.height
+            else {
+                throw ShotError.offScreen(scene.id, size, screen)
+            }
             // On whole points, so the shot's crop of the screenshot falls
             // on whole pixels.
             let origin = CGPoint(
