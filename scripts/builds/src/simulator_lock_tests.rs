@@ -137,18 +137,24 @@ fn a_dead_runs_device_is_free_for_the_next_run() {
     )
     .unwrap();
     assert_eq!(said, "held\n");
+    let (announced, waiting) = channel();
     let (took, taken) = channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let lease = take(&places, "m1", 1, "next", &|_| (), &|| false)
-                .unwrap()
-                .unwrap();
+            let lease = take(
+                &places,
+                "m1",
+                1,
+                "next",
+                &|words| announced.send(words.to_string()).unwrap(),
+                &|| false,
+            )
+            .unwrap()
+            .unwrap();
             took.send(lease.device()).unwrap();
         });
-        assert!(
-            taken.recv_timeout(Duration::from_millis(300)).is_err(),
-            "the run took the device the live run leased"
-        );
+        // The run found the device leased and waits for it.
+        waiting.recv_timeout(Duration::from_secs(10)).unwrap();
         holder.kill().unwrap();
         holder.wait().unwrap();
         assert_eq!(
