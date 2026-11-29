@@ -368,7 +368,7 @@ fn setup_keeps_the_devices_on_the_runtime_id_that_another_build_shares() {
 }
 
 #[test]
-fn setup_deletes_the_devices_builds_no_longer_keeps_and_leaves_the_persons() {
+fn setup_deletes_the_devices_numbered_past_the_hosts_count_and_leaves_the_others() {
     let images = [image("NEW", "24B8117", RUNTIME, PHONES)];
     let devices = [
         device("MINE", "iPhone 17", PHONE, RUNTIME),
@@ -380,7 +380,7 @@ fn setup_deletes_the_devices_builds_no_longer_keeps_and_leaves_the_persons() {
     ];
     assert_eq!(
         setup_plan(&images, &devices, "24B8117", 2).retire_devices,
-        ["SINGLE", "THREE"]
+        ["THREE"]
     );
 }
 

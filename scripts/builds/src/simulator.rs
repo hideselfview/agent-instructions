@@ -44,14 +44,8 @@ pub const MATCHES: &str = "xcrun simctl runtime match list -j";
 /// The command that lists a host's simulator devices, by runtime.
 pub const DEVICES: &str = "xcrun simctl list devices --json";
 /// The start of the name of each device builds keeps on a host: `builds-1`,
-/// `builds-2`. A device named `builds` alone is one an earlier builds kept,
-/// which `builds host setup` deletes.
+/// `builds-2`.
 pub const DEVICE: &str = "builds";
-
-/// Whether <name> is the name of a device builds keeps or kept.
-fn is_builds_device(name: &str) -> bool {
-    name == DEVICE || device_number(name).is_some()
-}
 
 /// The name of builds' device <number>, counted from 1: `builds-2`.
 pub fn device_name(number: usize) -> String {
@@ -570,8 +564,7 @@ pub struct Setup {
     pub delete_devices: Vec<String>,
     /// The images of the other iOS runtimes, by id.
     pub delete_images: Vec<String>,
-    /// builds' devices it no longer keeps, by id: one named `builds` alone,
-    /// and one numbered past the host's count.
+    /// builds' devices numbered past the host's count, by id.
     pub retire_devices: Vec<String>,
 }
 
@@ -606,8 +599,7 @@ pub fn setup_plan(images: &[Image], devices: &[Device], build: &str, count: usiz
         retire_devices: devices
             .iter()
             .filter(|device| {
-                is_builds_device(&device.name)
-                    && device_number(&device.name).is_none_or(|number| number > count)
+                device_number(&device.name).is_some_and(|number| number > count)
                     && !delete_devices.contains(&device.udid)
             })
             .map(|device| device.udid.clone())

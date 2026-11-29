@@ -3428,8 +3428,7 @@ its devices (`xcrun simctl runtime list`, `xcrun simctl runtime delete`,
 `xcrun simctl delete`). `builds host setup <name>` does that on a host: it
 installs the runtime build of the host's Xcode when the host lacks it,
 deletes every other iOS runtime and its devices, and deletes each device of
-builds' that the host no longer keeps: one named `builds` alone, and one
-numbered past the host's count (HOSTS). The ios lane's devices are named
+builds' numbered past the host's count (HOSTS). The ios lane's devices are named
 `builds-1`, `builds-2` and on, and builds creates one, and deletes and
 creates it again when its type or runtime differs, only while a run leases
 it (APP BUILDS). builds never touches a device whose name it does not give:
