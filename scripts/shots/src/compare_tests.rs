@@ -420,6 +420,13 @@ fn a_run_of_texts_the_shot_merges_in_order_is_that_one_text() {
 }
 
 #[test]
+fn a_run_of_texts_swiftui_combines_with_commas_is_that_one_text() {
+    let board = [text("Storage"), text("On this iPhone")];
+    let shot = [text("Storage, On this iPhone")];
+    assert!(compare(&board, &shot, Slots::NONE).findings.is_empty());
+}
+
+#[test]
 fn texts_the_shot_merges_in_another_order_are_not_folded() {
     let board = [text("Title"), text("Artist")];
     let shot = [text("Artist Title")];
