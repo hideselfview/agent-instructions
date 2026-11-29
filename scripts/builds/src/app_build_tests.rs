@@ -663,6 +663,54 @@ fn a_named_step_with_a_test_class_also_builds_the_lanes_test_tree_first() {
 }
 
 #[test]
+fn a_test_class_builds_only_the_steps_its_own_test_line_needs() {
+    let config = parse_config(
+        "step mac macos ./run\nstep mac macos-tests ./test --build-only\nstep mac macos-shots-tests ./test --build-only --bundle shots\nneeds mac macos-tests\nneeds mac:shots macos-shots-tests\nsources mac:shots shots\ntest mac ./test --run-only {class}\ntest mac:shots ./test --run-only --bundle shots {class}\n",
+    )
+    .unwrap();
+    let scenes = [Pick::Class(Lane::MAC, "SceneTests".to_string())];
+    let in_shots = |_: &str| Ok(Some("shots".to_string()));
+    let steps = lane_steps(
+        &config,
+        Lane::MAC,
+        &args(&["macos"]),
+        &scenes,
+        &[],
+        &in_shots,
+    )
+    .unwrap();
+    assert_eq!(
+        names(&steps),
+        vec!["macos", "macos-shots-tests", "test SceneTests"],
+        "a shot-test class builds the shots test build, not the main one"
+    );
+    let program_of = |class: &str| Ok((class == "SceneTests").then(|| "shots".to_string()));
+    let both = [
+        Pick::Class(Lane::MAC, "SceneTests".to_string()),
+        Pick::Class(Lane::MAC, "ModelTests".to_string()),
+    ];
+    let steps = lane_steps(
+        &config,
+        Lane::MAC,
+        &args(&["macos"]),
+        &both,
+        &[],
+        &program_of,
+    )
+    .unwrap();
+    assert_eq!(
+        names(&steps),
+        vec![
+            "macos",
+            "macos-tests",
+            "macos-shots-tests",
+            "test SceneTests",
+            "test ModelTests"
+        ]
+    );
+}
+
+#[test]
 fn an_ios_lanes_test_and_shots_runs_use_its_simulator_and_its_steps_do_not() {
     let phone = "com.apple.CoreSimulator.SimDeviceType.iPhone-17";
     let config = parse_config(&format!(

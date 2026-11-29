@@ -257,7 +257,8 @@ pub fn needs(
         if lane_paths(config, lane, changed).is_empty() {
             continue;
         }
-        let needed: Vec<String> = crate::derive::plan(config, changed, &[])
+        // No picks, so no class whose program to find.
+        let needed: Vec<String> = crate::derive::plan(config, changed, &[], &|_, _| Ok(None))?
             .into_iter()
             .filter(|(own, _)| *own == lane)
             .flat_map(|(_, steps)| steps)

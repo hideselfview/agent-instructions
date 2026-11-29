@@ -32,10 +32,10 @@
 //! also has the time of one scene for each scene it takes, which a count made
 //! in the checkout before the run gives, app_config.rs `Scenes`): one run of each test line
 //! for all of its classes, and one run of the shots line per prefix. A lane
-//! with a `--test` class also runs, after the steps named, each of its
-//! `needs` steps not named (`tests_need`): a test line runs what those built
-//! (bae's runs without building), so it tests the commit checked out, never
-//! a tree an earlier build left. With such flags and no step named in the
+//! with a `--test` class also runs, after the steps named, each `needs` step
+//! of the class's test line not named (`tests_need`): a test line runs what
+//! those built (bae's run without building), so it tests the commit checked
+//! out, never a tree an earlier build left. With such flags and no step named in the
 //! `--lane` form, only those runs happen.
 //! An app build runs only what a change touches, so every form refuses a
 //! `--shots` prefix that selects every shot of its lane (`mac.`) and a step
@@ -48,9 +48,9 @@
 //! A run of picks with no step named tests what the checkout holds, so it
 //! refuses unless the checkout's last build (`Built`, kept beside the lock's
 //! checkout folder, written when a run's steps all finish and removed when a
-//! run with steps starts) is of the commit it names, ran the lane's `needs`
-//! steps when a test class is among the picks, and the checkout is still on
-//! that commit; it names what was built instead.
+//! run with steps starts) is of the commit it names, ran the `needs` steps of
+//! the test lines of the test classes among the picks, and the checkout is
+//! still on that commit; it names what was built instead.
 //!
 //! A lane's checkout can be on a host (app_remote.rs): the lock and the queue
 //! stay here, and the host's checkout is switched to the commit and runs the
@@ -428,18 +428,47 @@ fn lane_steps(
     lane_steps_with(config, lane, names, picks, windowed, false, program_of)
 }
 
-/// The steps that build what <lane>'s test lines run, which a lane with a
-/// test class among <picks> runs before them: the lane's `needs` steps. None
-/// for a lane with no test class among <picks>.
-pub fn tests_need(config: &Config, lane: Lane, picks: &[Pick]) -> Vec<String> {
-    if picks
-        .iter()
-        .any(|pick| pick.lane() == lane && pick.kind() == PickKind::Class)
-    {
-        config.needs_of(lane)
-    } else {
-        Vec::new()
+/// The steps that build what the test lines run that run <lane>'s test
+/// classes among <picks>, each through the program <program_of> names for
+/// it, in the order the steps are written: the lane runs them before those
+/// lines.
+pub fn tests_need(
+    config: &Config,
+    lane: Lane,
+    picks: &[Pick],
+    program_of: &dyn Fn(&str) -> Result<Option<String>>,
+) -> Result<Vec<String>> {
+    let mut programs = Vec::new();
+    for pick in picks {
+        if let Pick::Class(own, class) = pick
+            && *own == lane
+        {
+            programs.push(program_of(class)?);
+        }
     }
+    Ok(needed_by(
+        config,
+        lane,
+        programs.iter().map(Option::as_deref),
+    ))
+}
+
+/// The steps that build what <lane>'s test lines for <programs> run, in the
+/// order the steps are written.
+fn needed_by<'a>(
+    config: &Config,
+    lane: Lane,
+    programs: impl Iterator<Item = Option<&'a str>>,
+) -> Vec<String> {
+    let wanted: BTreeSet<String> = programs
+        .flat_map(|program| config.test_line_needs(lane, program))
+        .collect();
+    config
+        .steps
+        .iter()
+        .filter(|step| wanted.contains(&step.name))
+        .map(|step| step.name.clone())
+        .collect()
 }
 
 /// `lane_steps` for a lane whose picture folder caches every shot of its
@@ -458,16 +487,6 @@ fn lane_steps_with(
     } else {
         chosen(config, lane, names)?
     };
-    // A test line runs what the lane's `needs` steps built (bae's runs
-    // without building), so a run that checks the commit out builds them
-    // there first, or the line would test a tree an earlier build left.
-    if !steps.is_empty() {
-        for name in tests_need(config, lane, picks) {
-            if !steps.iter().any(|step| step.name == name) {
-                steps.push(step_named(config, &name)?.clone());
-            }
-        }
-    }
     // The parser gives every lane that uses the simulator and has a test or
     // shots line its device type, and no other lane one.
     let simulator = config.simulator_of(lane);
@@ -491,6 +510,20 @@ fn lane_steps_with(
                 picker,
                 args: vec![arg],
             }),
+        }
+    }
+    // A test line runs what its `needs` steps built (bae's runs without
+    // building), so a run that checks the commit out builds them there
+    // first, or the line would test a tree an earlier build left.
+    if !steps.is_empty() {
+        let programs = runs
+            .iter()
+            .filter(|run| run.picker.kind == PickKind::Class)
+            .map(|run| run.picker.program.as_deref());
+        for name in needed_by(config, lane, programs) {
+            if !steps.iter().any(|step| step.name == name) {
+                steps.push(step_named(config, &name)?.clone());
+            }
         }
     }
     // A lane with several shots prefixes takes all their shots in one run of
@@ -2188,7 +2221,8 @@ impl MergeBase {
         }
         let config = config_in(source, &base)?;
         let commands = Self::commands(lane, &prefixes);
-        let names = crate::derive::plan(&config, &[], &commands)
+        // Only shots picks, so no class whose program to find.
+        let names = crate::derive::plan(&config, &[], &commands, &|_, _| Ok(None))?
             .into_iter()
             .find(|(own_lane, _)| *own_lane == lane)
             .map(|(_, names)| names)
@@ -2511,9 +2545,12 @@ impl<'a> LaneBuild<'a> {
                 Built::clear(built_file)?;
             } else if names.is_empty() && !picks.is_empty() {
                 let (wanted, head) = site.resolved_and_head(places, repo, commit)?;
+                let program_of = |class: &str| {
+                    crate::derive::program_of(&self.source, &self.config, commit, lane, class)
+                };
                 Built::allows_class_run(
                     Built::read(built_file)?.as_ref(),
-                    &tests_need(&self.config, lane, picks),
+                    &tests_need(&self.config, lane, picks, &program_of)?,
                     &held.checkout,
                     commit,
                     &wanted,

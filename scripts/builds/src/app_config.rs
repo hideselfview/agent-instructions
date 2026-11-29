@@ -84,10 +84,13 @@
 //! An `on <pattern> <step>...` line says that a changed path matching the
 //! pattern needs those steps (a pattern ending in `/` or naming a path
 //! matches the paths under or at it; one starting with `*` matches the paths
-//! ending in the rest). A `needs <lane> <step>...` line names the steps that
-//! build what the lane's test lines run: a test run builds them first in the
-//! same run, and a shots run when the branch changes nothing the lane's `on`
-//! lines match. A `sources <lane> <path>...` line
+//! ending in the rest). A `needs <lane>[:<program>] <step>...` line names the
+//! steps that build what a test line runs: the `test <lane>:<program>`
+//! line's, else the lane's default line's and those of each named line with
+//! no needs line of its own. A test run builds the steps of its line first in
+//! the same run, and a shots run the `needs <lane>` steps when the branch
+//! changes nothing the lane's `on` lines match. A `sources <lane> <path>...`
+//! line
 //! names the folders that declare the lane's tests, to find the lane of a
 //! test class.
 //!
@@ -149,13 +152,23 @@ pub struct Config {
     pub results: Vec<(Lane, String)>,
     /// The `on` lines: which changed paths need which steps.
     pub rules: Vec<Rule>,
-    /// The `needs` lines: the steps that build what the lane's test lines
-    /// run, which a pick in the lane builds first (derive.rs `plan`).
-    pub needs: Vec<(Lane, Vec<String>)>,
+    /// The `needs` lines: the steps that build what each test line runs,
+    /// which a pick builds first (derive.rs `plan`).
+    pub needs: Vec<Needs>,
     /// The `sources` lines: the folders that declare the lane's tests.
     pub sources: Vec<Source>,
     /// The `simulator` lines: each lane's simulator device type.
     pub simulators: Vec<(Lane, String)>,
+}
+
+/// A `needs <lane>[:<program>] <step>...` line: the steps that build what the
+/// lane's test line for <program> runs (the default line's for None, which a
+/// shots run of the lane builds too).
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct Needs {
+    pub lane: Lane,
+    pub program: Option<String>,
+    pub steps: Vec<String>,
 }
 
 /// An `on <pattern> <step>...` line.
@@ -199,15 +212,34 @@ impl Config {
             .collect()
     }
 
-    /// The names of the steps of <lane>'s `needs` lines, in the order the
-    /// steps are written.
+    /// The names of the steps of <lane>'s `needs <lane>` lines, in the order
+    /// the steps are written: what its default test line and its shots runs
+    /// need built.
     pub fn needs_of(&self, lane: Lane) -> Vec<String> {
+        self.needs_line(lane, None)
+    }
+
+    /// The steps that build what <lane>'s test line for <program> runs (the
+    /// default line for None), in the order the steps are written: those of
+    /// its own `needs <lane>:<program>` lines, else the lane's.
+    pub fn test_line_needs(&self, lane: Lane, program: Option<&str>) -> Vec<String> {
+        let own = self.needs_line(lane, program);
+        if own.is_empty() {
+            self.needs_of(lane)
+        } else {
+            own
+        }
+    }
+
+    fn needs_line(&self, lane: Lane, program: Option<&str>) -> Vec<String> {
         self.steps
             .iter()
             .filter(|step| {
-                self.needs
-                    .iter()
-                    .any(|(own, named)| *own == lane && named.contains(&step.name))
+                self.needs.iter().any(|needs| {
+                    needs.lane == lane
+                        && needs.program.as_deref() == program
+                        && needs.steps.contains(&step.name)
+                })
             })
             .map(|step| step.name.clone())
             .collect()
@@ -617,7 +649,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut windowed: Vec<(Lane, Option<String>)> = Vec::new();
     let mut shared_shot_display: Vec<Lane> = Vec::new();
     let mut rules: Vec<Rule> = Vec::new();
-    let mut needs: Vec<(Lane, Vec<String>)> = Vec::new();
+    let mut needs: Vec<Needs> = Vec::new();
     let mut sources: Vec<Source> = Vec::new();
     let mut simulators: Vec<(Lane, String)> = Vec::new();
     for line in text
@@ -746,14 +778,20 @@ pub fn parse_config(text: &str) -> Result<Config> {
                 });
             }
             ("needs", _) => {
-                let Some(lane) = Lane::parse_in(&apps, name) else {
-                    fail!("{CONFIG}: {line:?}: a needs line starts with its app, not {name:?}");
+                let Some((lane, program)) = lane_and_program(&apps, name) else {
+                    fail!(
+                        "{CONFIG}: {line:?}: a needs line starts with its app, optionally with a test line's name after a colon, not {name:?}"
+                    );
                 };
                 let named = words(value);
                 if named.is_empty() {
                     fail!("{CONFIG}: the needs line for {name} names no step");
                 }
-                needs.push((lane, named));
+                needs.push(Needs {
+                    lane,
+                    program,
+                    steps: named,
+                });
             }
             ("sources", _) => {
                 let Some((lane, program)) = lane_and_program(&apps, name) else {
@@ -892,7 +930,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
     for step in rules
         .iter()
         .flat_map(|rule| rule.steps.iter())
-        .chain(needs.iter().flat_map(|(_, steps)| steps.iter()))
+        .chain(needs.iter().flat_map(|needs| needs.steps.iter()))
     {
         let Some(known) = steps.iter().find(|known| known.name == *step) else {
             fail!("{CONFIG}: a rule names step {step}, which {CONFIG} does not name");
@@ -903,17 +941,29 @@ pub fn parse_config(text: &str) -> Result<Config> {
             );
         }
     }
-    for (lane, named) in &needs {
+    for Needs {
+        lane,
+        program,
+        steps: named,
+    } in &needs
+    {
+        let word = lane_and_program_word(*lane, program.as_deref());
         for name in named {
             if steps
                 .iter()
                 .any(|step| step.name == *name && step.lane != *lane)
             {
                 fail!(
-                    "{CONFIG}: the needs line for {} names step {name}, which is in the other lane",
-                    lane.word()
+                    "{CONFIG}: the needs line for {word} names step {name}, which is in the other lane"
                 );
             }
+        }
+        if program.is_some()
+            && !pickers
+                .iter()
+                .any(|picker| picker.is(*lane, PickKind::Class, program.as_deref()))
+        {
+            fail!("{CONFIG}: a needs line for {word}, which has no `test {word}` line");
         }
     }
     for source in &sources {
@@ -946,7 +996,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut mentioned: Vec<Lane> = steps.iter().map(|step| step.lane).collect();
     mentioned.extend(pickers.iter().map(|picker| picker.lane));
     mentioned.extend(results.iter().map(|(lane, _)| *lane));
-    mentioned.extend(needs.iter().map(|(lane, _)| *lane));
+    mentioned.extend(needs.iter().map(|needs| needs.lane));
     mentioned.extend(sources.iter().map(|source| source.lane));
     mentioned.extend(installs.iter().map(|install| install.lane));
     mentioned.extend(simulators.iter().map(|(lane, _)| *lane));

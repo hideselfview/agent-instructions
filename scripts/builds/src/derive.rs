@@ -16,9 +16,9 @@
 //! `--all-shots <lane>` runs that whole set in the
 //! lane. A lane with such a run builds
 //! what its changed paths need, or, when they need nothing in that lane, what
-//! its `needs` line names, so the run has a build of <ref> to run against; a
-//! lane with a `--test` run builds its `needs` steps either way, since its
-//! test lines run what they build. A
+//! its `needs <lane>` line names, so the run has a build of <ref> to run
+//! against; a `--test` run builds the `needs` steps of its test line either
+//! way, since the line runs what they build. A
 //! `--shots` or `--all-shots` run can reuse a cached report when a passing app
 //! build of <ref> covers its prefix. The lane records the reused comparisons
 //! with the steps it runs. `--fresh` builds the app and takes the shots again,
@@ -52,34 +52,42 @@ use boards::git;
 const DESIGN_SHOTS: &str = "--design-shots";
 
 /// The steps each lane builds, in the order the steps are written: the steps
-/// of every `on` line that matches a path of <changed>, and the steps of the
-/// lane's `needs` lines for a lane with a test class among <picks> (which its
-/// test lines run) or with a run among <picks> and no step a changed path
-/// picks. A lane with none is left out.
-pub fn plan(config: &Config, changed: &[String], picks: &[Pick]) -> Vec<(Lane, Vec<String>)> {
+/// of every `on` line that matches a path of <changed>, the steps that the
+/// test lines of the test classes among <picks> run (`app_build::tests_need`,
+/// each class through the program <program_of> names for it in its lane),
+/// and, for a lane with a shots run among <picks> and no step a changed path
+/// picks, the steps of its `needs <lane>` lines. A lane with no step and no
+/// pick is left out.
+pub fn plan(
+    config: &Config,
+    changed: &[String],
+    picks: &[Pick],
+    program_of: &dyn Fn(Lane, &str) -> Result<Option<String>>,
+) -> Result<Vec<(Lane, Vec<String>)>> {
     let wanted: HashSet<&str> = config
         .rules
         .iter()
         .filter(|rule| changed.iter().any(|path| rule.matches(path)))
         .flat_map(|rule| rule.steps.iter().map(String::as_str))
         .collect();
-    config
+    let lanes = config
         .lanes
         .iter()
         .copied()
-        .map(|lane| {
+        .map(|lane| -> Result<(Lane, Vec<String>, bool)> {
             let picked = picks.iter().any(|pick| pick.lane() == lane);
+            let shots = picks
+                .iter()
+                .any(|pick| pick.lane() == lane && pick.kind() == PickKind::Shots);
             let changes_lane = config
                 .steps
                 .iter()
                 .any(|step| step.lane == lane && wanted.contains(step.name.as_str()));
-            let needed = if changes_lane {
-                app_build::tests_need(config, lane, picks)
-            } else if picked {
-                config.needs_of(lane)
-            } else {
-                Vec::new()
-            };
+            let mut needed =
+                app_build::tests_need(config, lane, picks, &|class| program_of(lane, class))?;
+            if shots && !changes_lane {
+                needed.extend(config.needs_of(lane));
+            }
             let names: Vec<String> = config
                 .steps
                 .iter()
@@ -89,11 +97,14 @@ pub fn plan(config: &Config, changed: &[String], picks: &[Pick]) -> Vec<(Lane, V
                 })
                 .map(|step| step.name.clone())
                 .collect();
-            (lane, names, picked)
+            Ok((lane, names, picked))
         })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(lanes
+        .into_iter()
         .filter(|(_, names, picked)| !names.is_empty() || *picked)
         .map(|(lane, names, _)| (lane, names))
-        .collect()
+        .collect())
 }
 
 /// The full id of <commit>'s merge-base with `origin/main` in the repository
@@ -365,7 +376,8 @@ pub fn derive_and_run(
         app_build::BuildPicks::pending(picks)
     };
     crate::shots_declared::refuse_undeclared(&top, &commit, &picks.pending)?;
-    let required = plan(&config, &changed, &[]);
+    // No picks, so no class whose program to find.
+    let required = plan(&config, &changed, &[], &|_, _| Ok(None))?;
     let lanes = if asked_for_picks && picks.pending.is_empty() {
         let Some(records) = &records else {
             return picks.cached_result();
@@ -390,7 +402,9 @@ pub fn derive_and_run(
         }
         uncovered
     } else {
-        plan(&config, &changed, &picks.pending)
+        plan(&config, &changed, &picks.pending, &|lane, class| {
+            program_of(&top, &config, &commit, lane, class)
+        })?
     };
     drop(records);
     if lanes.is_empty() {

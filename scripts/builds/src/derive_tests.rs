@@ -26,6 +26,11 @@ fn paths(list: &[&str]) -> Vec<String> {
     list.iter().map(|path| path.to_string()).collect()
 }
 
+/// Every class in the lane's default test line.
+fn default_program(_: Lane, _: &str) -> Result<Option<String>> {
+    Ok(None)
+}
+
 fn names(plan: &[(Lane, Vec<String>)]) -> Vec<(&str, Vec<&str>)> {
     plan.iter()
         .map(|(lane, steps)| (lane.word(), steps.iter().map(String::as_str).collect()))
@@ -34,13 +39,25 @@ fn names(plan: &[(Lane, Vec<String>)]) -> Vec<(&str, Vec<&str>)> {
 
 #[test]
 fn a_swift_only_branch_builds_only_the_unsigned_mac_step() {
-    let plan = plan(&config(), &paths(&["bae-macos/bae/View.swift"]), &[]);
+    let plan = plan(
+        &config(),
+        &paths(&["bae-macos/bae/View.swift"]),
+        &[],
+        &default_program,
+    )
+    .unwrap();
     assert_eq!(names(&plan), vec![("mac", vec!["macos-tests"])]);
 }
 
 #[test]
 fn a_kotlin_only_branch_builds_only_the_android_steps() {
-    let plan = plan(&config(), &paths(&["bae-android/app/Screen.kt"]), &[]);
+    let plan = plan(
+        &config(),
+        &paths(&["bae-android/app/Screen.kt"]),
+        &[],
+        &default_program,
+    )
+    .unwrap();
     assert_eq!(
         names(&plan),
         vec![("android", vec!["android-bridge", "android"])]
@@ -53,8 +70,10 @@ fn a_rust_only_branch_builds_nothing() {
         plan(
             &config(),
             &paths(&["bae-library/src/lib.rs", "spec/bae.md"]),
-            &[]
+            &[],
+            &default_program
         )
+        .unwrap()
         .is_empty()
     );
 }
@@ -65,7 +84,9 @@ fn a_bridge_change_builds_both_lanes_with_each_step_once() {
         &config(),
         &paths(&["bae-bridge/src/types.rs", "bae-macos/x.swift"]),
         &[],
-    );
+        &default_program,
+    )
+    .unwrap();
     assert_eq!(
         names(&plan),
         vec![
@@ -78,7 +99,13 @@ fn a_bridge_change_builds_both_lanes_with_each_step_once() {
 #[test]
 fn a_pick_in_a_lane_the_branch_does_not_touch_builds_what_the_lane_needs() {
     let picks = vec![Pick::Class(Lane::MAC, "FooTests".to_string())];
-    let plan = plan(&config(), &paths(&["bae-library/src/lib.rs"]), &picks);
+    let plan = plan(
+        &config(),
+        &paths(&["bae-library/src/lib.rs"]),
+        &picks,
+        &default_program,
+    )
+    .unwrap();
     assert_eq!(names(&plan), vec![("mac", vec!["macos-tests"])]);
 }
 
@@ -89,7 +116,7 @@ fn a_test_class_pick_builds_what_the_lane_needs_beside_the_steps_the_branch_pick
     ))
     .unwrap();
     let picks = vec![Pick::Class(Lane::MAC, "FooTests".to_string())];
-    let plan = plan(&config, &paths(&["design/x.png"]), &picks);
+    let plan = plan(&config, &paths(&["design/x.png"]), &picks, &default_program).unwrap();
     assert_eq!(
         names(&plan),
         vec![("mac", vec!["macos-tests", "macos-shots-tests"])]
@@ -98,7 +125,21 @@ fn a_test_class_pick_builds_what_the_lane_needs_beside_the_steps_the_branch_pick
         Lane::MAC,
         shots::Prefix::parse("mac.welcome.").unwrap(),
     )];
-    let plan = super::plan(&config, &paths(&["design/x.png"]), &shots);
+    let plan = super::plan(&config, &paths(&["design/x.png"]), &shots, &default_program).unwrap();
+    assert_eq!(names(&plan), vec![("mac", vec!["macos-shots-tests"])]);
+}
+
+#[test]
+fn a_shot_test_class_builds_its_own_test_lines_step_and_not_the_lanes() {
+    let config = parse_config(&format!(
+        "{CONFIG_TEXT}step mac macos-shots-tests ./ms\non design/ macos-shots-tests\nneeds mac:shots macos-shots-tests\nsources mac:shots shots\ntest mac:shots ./t --run-only --bundle shots {{class}}\n"
+    ))
+    .unwrap();
+    let picks = vec![Pick::Class(Lane::MAC, "SceneTests".to_string())];
+    let in_shots = |_: Lane, _: &str| Ok(Some("shots".to_string()));
+    let plan = plan(&config, &paths(&["design/x.png"]), &picks, &in_shots).unwrap();
+    assert_eq!(names(&plan), vec![("mac", vec!["macos-shots-tests"])]);
+    let plan = super::plan(&config, &[], &picks, &in_shots).unwrap();
     assert_eq!(names(&plan), vec![("mac", vec!["macos-shots-tests"])]);
 }
 
@@ -106,7 +147,7 @@ fn a_test_class_pick_builds_what_the_lane_needs_beside_the_steps_the_branch_pick
 fn a_pick_in_a_lane_with_no_needs_line_runs_with_no_build() {
     let config = parse_config("step mac a ./a\ntest mac ./t {class}\n").unwrap();
     let picks = vec![Pick::Class(Lane::MAC, "FooTests".to_string())];
-    let plan = plan(&config, &[], &picks);
+    let plan = plan(&config, &[], &picks, &default_program).unwrap();
     assert_eq!(names(&plan), vec![("mac", vec![])]);
 }
 

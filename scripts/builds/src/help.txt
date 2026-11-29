@@ -1363,11 +1363,15 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     pattern ending in / or naming a path matches the paths
                     under or at it; one starting with * matches the paths
                     ending in the rest)
-  needs <lane> <step>...
-                    the steps that build what the lane's test lines run:
-                    a --test run builds them first, in the same run, and a
-                    --shots run builds them first when no changed path
-                    picked one of the lane's steps
+  needs <lane>[:<name>] <step>...
+                    the steps that build what a test line runs: with
+                    :<name>, the `test <lane>:<name>` line's, else the
+                    lane's default test line's and those of each named
+                    test line with no needs line of its own. A --test run
+                    builds the steps of the lines its classes run through
+                    first, in the same run, and a --shots run builds the
+                    `needs <lane>` steps first when no changed path picked
+                    one of the lane's steps
   sources <lane>[:<name>] <folder>...
                     the folders that declare the lane's test classes; with
                     :<name>, the `test <lane>:<name>` line runs the classes
@@ -1987,9 +1991,10 @@ built again.
                               mac lane, and app-build refuses mac. alone, which
                               selects every shot of the lane, which
                               --all-shots mac runs); a
-                              lane with --test runs builds its `needs` steps,
-                              and so does a lane with --shots runs and no
-                              step; each lane takes the free app checkout on
+                              lane with --test runs builds the `needs` steps
+                              of the test lines that run them, and a lane
+                              with --shots runs and no step its `needs
+                              <lane>` steps; each lane takes the free app checkout on
                               the less loaded host. A --shots or
                               --all-shots pick can reuse a passing comparison
                               for <ref>'s commit that a passing app build
@@ -2022,7 +2027,8 @@ built again.
                               lane the steps are in, holding that checkout's
                               lock, and run the steps in the order given
                               and then, in a lane with --test classes, each
-                              of the lane's `needs` steps not named,
+                              `needs` step of the test lines that run them
+                              that is not named,
                               stopping at the first failure, so that the
                               test lines test what this run built of <ref>;
                               then run each
@@ -2071,8 +2077,9 @@ built again.
                               With no step named, only the --test, --shots
                               and --all-shots runs happen, and only when the
                               app checkout's last build finished, is of
-                              <ref> and, for --test classes, ran the lane's
-                              `needs` steps; otherwise it refuses, naming
+                              <ref> and, for --test classes, ran the `needs`
+                              steps of their test lines; otherwise it refuses,
+                              naming
                               what was built
   {app-build #4}
                               print the steps (lane, name, command, and "(CI

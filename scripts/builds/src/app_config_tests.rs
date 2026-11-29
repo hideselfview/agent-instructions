@@ -531,7 +531,14 @@ fn rule_lines_name_the_steps_a_changed_path_needs() {
     assert_eq!(config.rules.len(), 2);
     assert!(config.rules[0].matches("app/x/y.swift") && !config.rules[0].matches("other/app/x"));
     assert!(config.rules[1].matches("any/where/Foo.kt") && !config.rules[1].matches("Foo.kts"));
-    assert_eq!(config.needs, vec![(Lane::MAC, vec!["a".to_string()])]);
+    assert_eq!(
+        config.needs,
+        vec![Needs {
+            lane: Lane::MAC,
+            program: None,
+            steps: vec!["a".to_string()]
+        }]
+    );
     assert_eq!(
         config.sources,
         vec![
@@ -547,6 +554,32 @@ fn rule_lines_name_the_steps_a_changed_path_needs() {
             }
         ]
     );
+}
+
+#[test]
+fn each_test_line_builds_the_steps_of_its_own_needs_line_else_the_lanes() {
+    let config = parse_config(
+        "step mac tests ./t --build-only\nstep mac shots-tests ./t --build-only --bundle shots\n\
+         needs mac tests\nneeds mac:shots shots-tests\n\
+         test mac ./t --run-only {class}\ntest mac:shots ./t --run-only --bundle shots {class}\n\
+         test mac:ui ./t --run-only --bundle ui {class}\n",
+    )
+    .unwrap();
+    assert_eq!(config.needs_of(Lane::MAC), words("tests"));
+    assert_eq!(config.test_line_needs(Lane::MAC, None), words("tests"));
+    assert_eq!(
+        config.test_line_needs(Lane::MAC, Some("shots")),
+        words("shots-tests")
+    );
+    assert_eq!(
+        config.test_line_needs(Lane::MAC, Some("ui")),
+        words("tests"),
+        "a test line with no needs line of its own builds the lane's"
+    );
+    let orphan = parse_config("step mac a ./a\nneeds mac:shots a\n")
+        .unwrap_err()
+        .text();
+    assert!(orphan.contains("no `test mac:shots` line"), "{orphan}");
 }
 
 #[test]
