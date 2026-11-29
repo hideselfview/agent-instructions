@@ -274,6 +274,14 @@ final class ShotRunnerTests: XCTestCase {
         }
     }
 
+    func testAFrameLineWithAWordThatIsNoNumberFails() {
+        XCTAssertEqual(
+            try ShotLaunch.reached(from: "1 2 3 4"),
+            [CGRect(x: 1, y: 2, width: 3, height: 4)]
+        )
+        XCTAssertThrowsError(try ShotLaunch.reached(from: "1 2 junk 3 4"))
+    }
+
     func testASelectionThatPicksNoSceneFails() throws {
         XCTAssertThrowsError(try capture("ios.missing.")) { error in
             XCTAssertTrue(

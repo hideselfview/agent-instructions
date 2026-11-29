@@ -51,9 +51,12 @@ enum ShotLaunch {
     static func reached(from label: String) throws -> [CGRect] {
         try label.split(separator: "\n")
             .map { line in
-                let numbers = line.split(separator: " ")
-                    .compactMap {
-                        Double($0)
+                let numbers = try line.split(separator: " ")
+                    .map { word in
+                        guard let number = Double(word) else {
+                            throw ShotError.reachedLine(String(line))
+                        }
+                        return number
                     }
                 guard numbers.count == 4 else {
                     throw ShotError.reachedLine(String(line))
