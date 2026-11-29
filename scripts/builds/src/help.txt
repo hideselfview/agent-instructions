@@ -1742,9 +1742,13 @@ no colour finding for the element: no background, glyph colour or foreground
 colour difference, and no finding that it found no measurable glyph colour.
 It checks the element's presence, words, box and font as for any other
 element. The Android harness writes no window role into a shot's list, so on
-Android only the board's list says what covers a text. A Mac board's modal has
-no element of its own, so the board reader records what the page draws over
-each element (`cover` in the element list, absent when nothing): after it
+Android only the board's list says what covers a text. While an alert, a
+sheet or a menu is open, the iOS harness lists only what it shows, since it
+hides the screen under it from XCUITest: an iOS board reads its windows before
+the page, as an Android board does, and only the board's list says what covers
+a text. A Mac board's modal has no element of its own, so the board reader
+records what the page draws over each element (`cover` in the element list,
+absent when nothing): after it
 measures the element's box it asks the page which element is on top at five
 points of the visible part, and the element is covered when one of them is an
 element inside neither the element nor around it. It marks an element a sheet

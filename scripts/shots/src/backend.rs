@@ -150,11 +150,23 @@ impl Backend for Ios {
     fn harness(&self) -> Option<&'static Harness> {
         Some(&crate::harness::IOS)
     }
-    // The web row's reading and allowances, which hold with no platform
-    // branch.
     fn reading(&self) -> Reading {
-        Web.reading()
+        Reading {
+            // XCUITest lists an alert or an open menu alone: it hides the
+            // screen under it from the tree, as it does from VoiceOver. A
+            // board reads such a window before the screen, as on Android,
+            // so its list starts with what the shot lists.
+            window_role: |role| matches!(role, "menu" | "dialog"),
+            windows_before_page: true,
+            // SwiftUI's `Menu` reads as a button on iOS.
+            menu_button_is_popup: false,
+            // The iOS harness lists none of the screen under a window, so
+            // only the board's list says what covers what.
+            shot_lists_windows: false,
+            secure_value: plain_bullets,
+        }
     }
+    // The web row's allowances, which hold with no platform branch.
     fn allowances(&self) -> Allowances {
         Web.allowances()
     }
