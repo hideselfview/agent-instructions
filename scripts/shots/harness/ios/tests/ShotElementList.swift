@@ -202,16 +202,16 @@ extension ShotElementList.Element {
         )
     }
 
-    /// A toggle's value, which the tree gives as 1 or 0, is written `"on"`
-    /// or `"off"`; any other value as the tree gives it, a secure field's
-    /// bullets among them.
+    /// A toggle's value 1 or 0 is written `"on"` or `"off"`; any other
+    /// value as the tree gives it, a secure field's bullets among them.
     private static func valueText(_ value: Any?, role: String) -> String? {
         guard let value else { return nil }
         let text = "\(value)"
-        if role == "toggle" {
-            return text == "0" ? "off" : "on"
+        switch (role, text) {
+        case ("toggle", "1"): return "on"
+        case ("toggle", "0"): return "off"
+        default: return text.isEmpty ? nil : text
         }
-        return text.isEmpty ? nil : text
     }
 
     /// The element role of the platform's element type.
