@@ -33,9 +33,10 @@ plan states the goal, the round it is in, what each running agent fixes, and a
 names the plan, and give every item a round queues that item as its origin
 (`--origin N`, `builds help lists`).
 
-While a round runs, start no other work unless that work blocks one of the
-round's landings. Hold every other item in the queue until the round ends, and
-put new questions on the decision stack for after.
+While a round runs, the round's work goes first and takes every host it can use,
+and other queued work fills the hosts the round leaves idle
+(`builds help workflow`, DISPATCH). Put new questions on the decision stack for
+after the round.
 
 After each landing, update the plan's current round and its **Next** line. On
 each health check (`builds help workflow`, HEALTH CHECK), read the **Next** line
@@ -69,6 +70,11 @@ that draws each one
 (`builds shots findings <repo> <commit> <lane> <lane>. --by-cause`). The command
 also prints where the run's report is: its findings.json holds every finding as
 a record, with its scene, kind, board element, component and numbers.
+
+A round waits on its measurements and on its chunks' app builds, so check each
+lane's throughput as the round runs: a lane that runs its builds one at a time
+while the round's builds wait is a bottleneck to fix (`builds help workflow`,
+DISPATCH).
 
 A fix to how the checker compares needs no new shots: once the fix is installed,
 measure again by reading the findings, which builds checks again with the
@@ -140,6 +146,8 @@ every component of a lane, or a group of a lane's screens. Cut a round into as
 few chunks as keeps each agent's files apart from every other's, and run them at
 the same time. A chunk of a few findings wastes a review, an app build and a
 landing on work that another chunk's agent could have done in the same branch.
+The chunks' app builds wait in their lanes' queues, so a lane that runs one
+build at a time holds every chunk of that lane back (Measurements, above).
 
 The agent clears every finding in its chunk before it reports. Each finding ends
 in one of two ways:

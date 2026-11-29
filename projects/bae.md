@@ -253,8 +253,9 @@ session and a design session do the work (`builds help workflow`, ROLES).
 ### Board matching
 
 While bae's main checkout holds `plans/board-matching.md`, the coordinator runs
-that plan round by round and starts no other work unless it blocks one of the
-round's landings.
+that plan round by round. The plan's work goes first and takes every host it can
+use, and other queued work fills the hosts it leaves idle
+(`builds help workflow`, DISPATCH).
 
 ### Decision stack and work queue
 
