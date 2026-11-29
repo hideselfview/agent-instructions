@@ -1510,7 +1510,8 @@ the window lock does, and a run that finds it held waits and names the run it
 waits for. The lane's build steps, which build for a generic simulator, take
 no simulator lock, so another checkout on the host builds while a run holds
 it. Under the lock, before the run, builds reads the host's simulator
-runtimes and devices (`xcrun simctl list runtimes --json` and `xcrun simctl
+runtimes, the runtime build its Xcode chose and its devices (`xcrun simctl
+list runtimes --json`, `xcrun simctl runtime match list -j` and `xcrun simctl
 list devices --json`): it uses the device `builds` when it is of the device
 type the app's `simulator` line names on the host's one iOS runtime, creates
 it when the host has none, and deletes it and creates it again when its type
@@ -1606,7 +1607,8 @@ record. These two records apply to every lane that builds with Xcode, the mac
 lane and the ios lane.
 
 An ios lane that finds its host with no iOS simulator runtime, with more than
-one, or with one that runs no device of the app's `simulator` type, when it
+one, with one that is not the build its Xcode chose, or with one that runs no
+device of the app's `simulator` type, when it
 reads the host's environment or readies the device, records the host in the
 folder host-simulator-failures beside the file `hosts`, and runs again from
 its place in the queue in a checkout on another host. The ios lane skips a
@@ -1669,7 +1671,8 @@ and the Xcode build, such as 26B131-17C529, from `sw_vers -buildVersion` and
 the `Build version` line of `xcodebuild -version`. For the ios lane it is the
 Xcode build and the build of the host's one iOS simulator runtime, such as
 27B52-22F77, from `xcodebuild -version` and `xcrun simctl list runtimes
---json`. For the android lane it is the host's OS name and machine, such as
+--json`; a host whose runtime is not the build its Xcode chose (`xcrun simctl
+runtime match list -j`) has no ios environment. For the android lane it is the host's OS name and machine, such as
 Darwin-arm64, from `uname -sm`, since Robolectric loads native graphics per OS
 and architecture. A command that
 fails fails the build with what it printed. Another macOS or Xcode draws the
@@ -2885,14 +2888,22 @@ under "needs action" while it keeps a history, with the commands: `sudo touch
 stopped, `diskutil unmount /Volumes/Builds` and `diskutil mount <the
 volume's device>` (`df /Volumes/Builds` names it).
 
-The ios lane runs on a Mac with one iOS simulator runtime, the one its Xcode
-builds for (DISK, iOS simulators). `builds host setup` reads the iOS version
-of the host's Xcode (`xcrun --sdk iphonesimulator --show-sdk-version`) and the
-host's runtimes, and when no runtime is of that version it runs `sudo
-xcodebuild -downloadPlatform iOS` there when a person is at this terminal;
-with nobody at the terminal it fails and names the command. It then deletes
-each other iOS runtime (`xcrun simctl runtime delete`) and each device on one
-(`xcrun simctl delete`), checks that the host has the one runtime, and removes
+The ios lane runs on a Mac with one iOS simulator runtime, the build its
+Xcode builds for (DISK, iOS simulators), so that every host draws the ios
+shots in one environment and shares cached runs. Several builds of one iOS
+version exist, such as 24B8117 and 24B91016s of iOS 27.2. `builds host setup`
+reads the build of the iOS SDK of the host's Xcode (`xcrun simctl runtime
+match list -j`) and the runtime build that Apple's index of simulator runtimes
+names for that SDK (the index Xcode downloads from devimages-cdn.apple.com).
+When the host has no runtime of that build, setup runs `sudo xcodebuild
+-downloadPlatform iOS -buildVersion <build>` there when a person is at this
+terminal; with nobody at the terminal it fails and names the command. It then
+deletes each other iOS runtime (`xcrun simctl runtime delete`) and each device
+on one (`xcrun simctl delete`), and sets the build as the one the host's Xcode
+chooses for the SDK (`xcrun simctl runtime match set <sdk> <build>`). It
+checks that the host has the one runtime of that build, and fails naming the
+build when it has another: xcodebuild installs another build of the same iOS
+version when the download of the one it was asked for fails. It then removes
 the host's record of having no runtime the ios lane can use, so ios app
 builds use its checkouts again.
 
@@ -3288,9 +3299,9 @@ iOS simulators. Keep at most one iOS simulator runtime and one simulator device
 installed, since each runtime takes 8 to 20 GB of the disk the builds share.
 When you install a new runtime, delete the old runtime and its devices (`xcrun
 simctl runtime list`, `xcrun simctl runtime delete`, `xcrun simctl delete`).
-`builds host setup <name>` does that on a host: it installs the runtime of the
-host's Xcode when the host lacks it and deletes every other iOS runtime and
-its devices (HOSTS). The ios lane's one device is named `builds`, and builds
+`builds host setup <name>` does that on a host: it installs the runtime build
+of the host's Xcode when the host lacks it and deletes every other iOS runtime
+and its devices (HOSTS). The ios lane's one device is named `builds`, and builds
 creates it, and deletes and creates it again when its type or runtime
 differs, only while it holds the host's simulator lock (APP BUILDS). builds
 never touches a device with another name: those are the person's.

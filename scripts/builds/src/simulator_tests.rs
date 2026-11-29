@@ -19,6 +19,14 @@ pub(crate) fn runtimes(platforms: &[(&str, &str, &str)]) -> String {
     format!(r#"{{"runtimes": [{}]}}"#, runtimes.join(","))
 }
 
+/// What `simctl runtime match list -j` prints when the host's Xcode, whose
+/// iOS SDK is 24B8118, chose the runtime build <chosen>.
+pub(crate) fn matches(chosen: &str) -> String {
+    format!(
+        r#"{{"appletvos27.2": {{"chosenRuntimeBuild": "24K122", "platform": "com.apple.platform.appletvos", "sdkBuild": "24K122"}}, "iphoneos27.2": {{"chosenRuntimeBuild": "{chosen}", "defaultBuild": "24B8118", "platform": "com.apple.platform.iphoneos", "sdkBuild": "24B8118", "sdkVersion": "27.2"}}}}"#
+    )
+}
+
 fn device(udid: &str, name: &str, device_type: &str, runtime: &str) -> Device {
     Device {
         udid: udid.to_string(),
@@ -122,6 +130,7 @@ fn ready_makes_boots_and_names_the_device_on_the_host() {
         asked.push(script.to_string());
         Ok(match script {
             RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
+            MATCHES => matches("23C55"),
             DEVICES => format!(
                 r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
             ),
@@ -134,6 +143,7 @@ fn ready_makes_boots_and_names_the_device_on_the_host() {
         asked,
         [
             RUNTIMES.to_string(),
+            MATCHES.to_string(),
             DEVICES.to_string(),
             "xcrun simctl delete 'OLD'".to_string(),
             format!("xcrun simctl create builds '{PHONE}' '{RUNTIME}'"),
@@ -145,8 +155,11 @@ fn ready_makes_boots_and_names_the_device_on_the_host() {
 #[test]
 fn ready_names_a_runtime_that_runs_no_device_of_the_type() {
     let mut run = |script: &str, _: &str| -> Result<String> {
-        assert_eq!(script, RUNTIMES, "builds touched a device");
-        Ok(runtimes(&[("iOS", "27.2", "23C55")]))
+        Ok(match script {
+            RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
+            MATCHES => matches("23C55"),
+            other => panic!("builds touched a device: {other}"),
+        })
     };
     assert_eq!(
         ready(&mut run, PAD).unwrap(),
@@ -157,10 +170,51 @@ fn ready_names_a_runtime_that_runs_no_device_of_the_type() {
     );
 }
 
-fn image(id: &str, version: &str, runtime: &str, platform: &str) -> Image {
+#[test]
+fn ready_refuses_a_runtime_that_is_not_the_build_the_hosts_xcode_chose() {
+    let mut run = |script: &str, _: &str| -> Result<String> {
+        Ok(match script {
+            RUNTIMES => runtimes(&[("iOS", "27.2", "24B91016s")]),
+            MATCHES => matches("24B8117"),
+            other => panic!("builds touched a device: {other}"),
+        })
+    };
+    let unusable = ready(&mut run, PHONE).unwrap().unwrap_err();
+    assert_eq!(
+        unusable.words(),
+        "its iOS simulator runtime is iOS 27.2 (24B91016s), not the build 24B8117 its Xcode chose"
+    );
+}
+
+/// What `INDEX` prints, cut to the iOS 27.2 SDKs' mappings that Apple's
+/// index listed on 2026-11-28.
+const INDEX_SAID: &str = r#"{"sdkToSimulatorMappings": [
+    {"sdkBuildUpdate": "24B113", "groupTag": "iphoneos-simgroup-sdk-24B113", "affinity": "preferred", "sdkIdentifier": "iphoneos27.2", "simulatorBuildUpdate": "24B114"},
+    {"sdkBuildUpdate": "24B113", "groupTag": "none", "sdkIdentifier": "iphoneos27.2", "simulatorBuildUpdate": "24B91014"},
+    {"sdkBuildUpdate": "24K122", "simulatorBuildUpdate": "24K150", "sdkIdentifier": "appletvos27.2"},
+    {"sdkBuildUpdate": "24B5089g", "simulatorBuildUpdate": "24B5089g", "sdkIdentifier": "iphoneos27.2"},
+    {"sdkBuildUpdate": "24B8118", "groupTag": "iphoneos-simgroup-sdk-24B8118", "affinity": "preferred", "sdkIdentifier": "iphoneos27.2", "simulatorBuildUpdate": "24B8117"},
+    {"sdkBuildUpdate": "24B8118", "groupTag": "iphoneos-simgroup-sdk-24B8118", "sdkIdentifier": "iphoneos27.2", "simulatorBuildUpdate": "24B91016s"},
+    {"sdkBuildUpdate": "24C1", "sdkIdentifier": "iphoneos27.3", "simulatorBuildUpdate": "24C2"},
+    {"sdkBuildUpdate": "24C1", "sdkIdentifier": "iphoneos27.3", "simulatorBuildUpdate": "24C3"}
+], "version": "2"}"#;
+
+#[test]
+fn the_index_names_the_preferred_runtime_build_of_an_sdk_or_its_one_build() {
+    assert_eq!(indexed_build(INDEX_SAID, "24B8118").unwrap(), "24B8117");
+    assert_eq!(indexed_build(INDEX_SAID, "24B5089g").unwrap(), "24B5089g");
+    // The tvOS SDK's build names no iOS runtime.
+    let none = indexed_build(INDEX_SAID, "24K122").unwrap_err().text();
+    assert!(none.contains("no runtime for the iOS SDK 24K122"), "{none}");
+    let several = indexed_build(INDEX_SAID, "24C1").unwrap_err().text();
+    assert!(several.contains("24C2, 24C3"), "{several}");
+}
+
+fn image(id: &str, version: &str, build: &str, runtime: &str, platform: &str) -> Image {
     Image {
         identifier: id.to_string(),
         version: version.to_string(),
+        build: build.to_string(),
         runtime: runtime.to_string(),
         platform: platform.to_string(),
     }
@@ -172,11 +226,12 @@ const PHONES: &str = "com.apple.platform.iphonesimulator";
 #[test]
 fn setup_keeps_the_runtime_of_the_hosts_xcode_and_deletes_the_others_with_their_devices() {
     let images = [
-        image("OLD", "18.5", OLD_RUNTIME, PHONES),
-        image("NEW", "27.2", RUNTIME, PHONES),
+        image("OLD", "18.5", "22F77", OLD_RUNTIME, PHONES),
+        image("NEW", "27.2", "24B8117", RUNTIME, PHONES),
         image(
             "WATCH",
             "26.0",
+            "23R1",
             "watch",
             "com.apple.platform.watchsimulator",
         ),
@@ -186,7 +241,7 @@ fn setup_keeps_the_runtime_of_the_hosts_xcode_and_deletes_the_others_with_their_
         device("D2", "builds", PHONE, RUNTIME),
     ];
     assert_eq!(
-        setup_plan(&images, &devices, "27.2"),
+        setup_plan(&images, &devices, "24B8117"),
         Setup {
             download: false,
             delete_devices: vec!["D1".to_string()],
@@ -194,7 +249,7 @@ fn setup_keeps_the_runtime_of_the_hosts_xcode_and_deletes_the_others_with_their_
         }
     );
     assert_eq!(
-        setup_plan(&images[..1], &devices, "27.2"),
+        setup_plan(&images[..1], &devices, "24B8117"),
         Setup {
             download: true,
             delete_devices: vec!["D1".to_string()],
@@ -204,7 +259,59 @@ fn setup_keeps_the_runtime_of_the_hosts_xcode_and_deletes_the_others_with_their_
 }
 
 #[test]
-fn setup_installs_the_runtime_through_sudo_and_clears_the_hosts_record() {
+fn setup_keeps_the_devices_on_the_runtime_id_that_another_build_shares() {
+    // Two builds of iOS 27.2 have the same runtime id.
+    let images = [
+        image("FALLBACK", "27.2", "24B91016s", RUNTIME, PHONES),
+        image("NAMED", "27.2", "24B8117", RUNTIME, PHONES),
+    ];
+    let devices = [device("D2", "builds", PHONE, RUNTIME)];
+    assert_eq!(
+        setup_plan(&images, &devices, "24B8117"),
+        Setup {
+            download: false,
+            delete_devices: vec![],
+            delete_images: vec!["FALLBACK".to_string()],
+        }
+    );
+}
+
+/// A host whose Xcode has the iOS SDK 24B8118 and chose the runtime build
+/// 24B8118, which no runtime has, before setup, and which has the runtimes
+/// <runtimes_after> once setup's sudo step has run. Runs `set_up` on it and
+/// returns what it said or why it failed, and the scripts it ran.
+fn set_up_host(
+    places: &crate::places::Places,
+    at_terminal: bool,
+    runtimes_after: &str,
+) -> (Result<String>, Vec<String>) {
+    let asked = std::cell::RefCell::new(Vec::new());
+    let chosen = std::cell::RefCell::new("24B8118".to_string());
+    let mut sudo = |script: &str| -> Result<()> {
+        asked.borrow_mut().push(format!("sudo: {script}"));
+        Ok(())
+    };
+    let mut run = |script: &str, _: &str| -> Result<String> {
+        asked.borrow_mut().push(script.to_string());
+        Ok(match script {
+            MATCHES => matches(&chosen.borrow()),
+            INDEX => INDEX_SAID.to_string(),
+            IMAGES => "{}".to_string(),
+            DEVICES => r#"{"devices": {}}"#.to_string(),
+            RUNTIMES => runtimes_after.to_string(),
+            "xcrun simctl runtime match set 'iphoneos27.2' '24B8117'" => {
+                *chosen.borrow_mut() = "24B8117".to_string();
+                String::new()
+            }
+            other => panic!("ran {other}"),
+        })
+    };
+    let said = set_up(places, crate::host::LOCAL, at_terminal, &mut run, &mut sudo);
+    (said, asked.into_inner())
+}
+
+#[test]
+fn setup_installs_the_runtime_build_xcode_names_through_sudo_and_clears_the_hosts_record() {
     let scratch = crate::testing::Scratch::new("simulator-setup");
     let places = scratch.places();
     std::fs::create_dir_all(&places.home).unwrap();
@@ -215,42 +322,43 @@ fn setup_installs_the_runtime_through_sudo_and_clears_the_hosts_record() {
         "it has no iOS simulator runtime",
     )
     .unwrap();
-    let mut installed = false;
-    let mut sudo = |script: &str| -> Result<()> {
-        assert_eq!(script, DOWNLOAD);
-        installed = true;
-        Ok(())
-    };
-    let said = {
-        let mut run = |script: &str, _: &str| -> Result<String> {
-            Ok(match script {
-                SDK_VERSION => "27.2\n".to_string(),
-                IMAGES => "{}".to_string(),
-                DEVICES => r#"{"devices": {}}"#.to_string(),
-                RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
-                other => panic!("ran {other}"),
-            })
-        };
-        set_up(&places, crate::host::LOCAL, true, &mut run, &mut sudo).unwrap()
-    };
-    assert!(installed);
-    assert_eq!(said, "installed the iOS 27.2 simulator runtime");
+    let (said, asked) = set_up_host(&places, true, &runtimes(&[("iOS", "27.2", "24B8117")]));
+    assert_eq!(
+        said.unwrap(),
+        "installed the iOS simulator runtime 24B8117; set 24B8117 as the runtime its Xcode chooses for iphoneos27.2"
+    );
+    assert!(
+        asked.contains(
+            &"sudo: sudo xcodebuild -downloadPlatform iOS -buildVersion '24B8117'".to_string()
+        ),
+        "{asked:?}"
+    );
     assert!(crate::host::refusals(&places).unwrap().is_empty());
+}
+
+#[test]
+fn setup_fails_naming_the_build_when_the_download_installs_another() {
+    // xcodebuild installs another build of the same iOS version when the
+    // download of the build it was asked for fails.
+    let scratch = crate::testing::Scratch::new("simulator-setup-fallback");
+    let places = scratch.places();
+    let (said, _) = set_up_host(&places, true, &runtimes(&[("iOS", "27.2", "24B91016s")]));
+    let error = said.unwrap_err().text();
+    assert!(
+        error.contains("runtime is iOS 27.2 (24B91016s), not the build 24B8117"),
+        "{error}"
+    );
 }
 
 #[test]
 fn setup_with_no_one_at_the_terminal_names_the_command_to_run() {
     let scratch = crate::testing::Scratch::new("simulator-setup-away");
     let places = scratch.places();
-    let mut run = |script: &str, _: &str| -> Result<String> {
-        Ok(match script {
-            SDK_VERSION => "27.2\n".to_string(),
-            IMAGES => "{}".to_string(),
-            _ => r#"{"devices": {}}"#.to_string(),
-        })
-    };
-    let error = set_up(&places, "m1", false, &mut run, &mut |_| panic!("ran sudo"))
-        .unwrap_err()
-        .text();
-    assert!(error.contains(DOWNLOAD), "{error}");
+    let (said, asked) = set_up_host(&places, false, &runtimes(&[]));
+    let error = said.unwrap_err().text();
+    assert!(error.contains(&download("24B8117")), "{error}");
+    assert!(
+        !asked.iter().any(|script| script.starts_with("sudo: ")),
+        "{asked:?}"
+    );
 }

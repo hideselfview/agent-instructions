@@ -720,7 +720,7 @@ pub fn refusal_finding(refusal: &Refusal) -> crate::health::Advice {
         }
         Refused::AppBuilds(AppFault::Simulator) => crate::health::Advice::run(
             format!(
-                "host {name} cannot run iOS simulator runs (since {at}): {said}. App builds of lanes that use the simulator skip its app checkouts. To install the iOS runtime of its Xcode, delete every other iOS runtime and their devices, and use {name} again, run"
+                "host {name} cannot run iOS simulator runs (since {at}): {said}. App builds of lanes that use the simulator skip its app checkouts. To install the iOS runtime build of its Xcode, delete every other iOS runtime and their devices, and use {name} again, run"
             ),
             format!("builds host setup {name}"),
         ),

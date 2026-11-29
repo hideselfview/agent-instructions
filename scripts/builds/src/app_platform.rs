@@ -22,8 +22,9 @@
 //! platform's is the Xcode build and the build of the host's one iOS
 //! simulator runtime, `<Xcode build>-<iOS runtime build>` (`27B52-22F77`),
 //! from `xcodebuild -version` and `xcrun simctl list runtimes --json`; a host
-//! with no iOS runtime or several has none (simulator.rs `Unusable`). A lane
-//! reads it
+//! with no iOS runtime, several, or one that is not the build its Xcode chose
+//! (`xcrun simctl runtime match list -j`) has none (simulator.rs
+//! `Unusable`). A lane reads it
 //! from the host of the checkout it builds in, when it takes the checkout,
 //! and never from a constant: a host's Xcode and macOS change when the person
 //! upgrades them.
@@ -120,7 +121,11 @@ impl Host for Ios {
             crate::simulator::RUNTIMES,
             "reading the host's simulator runtimes",
         )?;
-        parse_ios(&xcode, &runtimes)
+        let matches = run(
+            crate::simulator::MATCHES,
+            "reading the runtime builds the host's Xcode chose",
+        )?;
+        parse_ios(&xcode, &runtimes, &matches)
     }
 
     fn builds_with_xcode(&self) -> bool {
@@ -205,11 +210,12 @@ pub fn parse_mac(sw_vers: &str, xcodebuild: &str) -> Result<String> {
 }
 
 /// The ios environment that <xcodebuild> (what `xcodebuild -version`
-/// printed) and <runtimes> (what `xcrun simctl list runtimes --json`
-/// printed) name, or why the host has no iOS runtime it can use.
-pub fn parse_ios(xcodebuild: &str, runtimes: &str) -> Result<Reading> {
+/// printed), <runtimes> (what `xcrun simctl list runtimes --json` printed)
+/// and <matches> (what `xcrun simctl runtime match list -j` printed) name,
+/// or why the host has no iOS runtime it can use.
+pub fn parse_ios(xcodebuild: &str, runtimes: &str, matches: &str) -> Result<Reading> {
     let xcode = xcode_build(xcodebuild)?;
-    Ok(match crate::simulator::the_runtime(runtimes)? {
+    Ok(match crate::simulator::of_xcode(runtimes, matches)? {
         Ok(runtime) => Ok(folder_safe(&format!("{xcode}-{}", runtime.buildversion))?),
         Err(unusable) => Err(unusable),
     })
