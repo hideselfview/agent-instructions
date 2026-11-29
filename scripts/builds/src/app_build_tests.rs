@@ -2550,3 +2550,12 @@ fn an_explicit_step_plan_pins_the_commit_its_ref_named() {
     assert_eq!(plan.commit.len(), 40);
     assert_eq!(plan.lanes, [(Lane::MAC, vec!["macos".to_string()])]);
 }
+
+#[test]
+fn the_signal_handler_reads_a_pid_slot_for_each_of_three_lanes() {
+    let pids = lane_pid_slots(3);
+    pids[2].store(42, Ordering::SeqCst);
+    let read = unsafe { &*LANE_PIDS.load(Ordering::SeqCst) };
+    assert_eq!(read.len(), 3);
+    assert_eq!(read[2].load(Ordering::SeqCst), 42);
+}

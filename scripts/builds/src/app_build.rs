@@ -109,7 +109,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::num::NonZeroU8;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -2925,14 +2925,32 @@ fn prefixes_of(prefixes: &[shots::Prefix]) -> String {
         .join(", ")
 }
 
-/// The pids of the lanes' processes, for the signal handler to pass on to.
-static LANE_PIDS: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
+/// The pids of the lanes' processes, one slot for each lane of the build, for
+/// the signal handler to pass on to; null before `run_lanes` sets them. One
+/// load gives the handler the whole slice, and it reads only atomics.
+static LANE_PIDS: AtomicPtr<Box<[AtomicI32]>> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Sets <count> empty pid slots as the ones the signal handler reads, and
+/// gives them back. They are never freed, since the handler may read them
+/// at any time; a process runs its lanes once.
+fn lane_pid_slots(count: usize) -> &'static [AtomicI32] {
+    let slots: Box<[AtomicI32]> = (0..count).map(|_| AtomicI32::new(0)).collect();
+    let slots = Box::into_raw(Box::new(slots));
+    LANE_PIDS.store(slots, Ordering::SeqCst);
+    // Leaked above, so it lives as long as the process.
+    unsafe { &*slots }
+}
 /// The stop signal the command got and passed on to the lanes; 0 before.
 static PASSED_ON: AtomicI32 = AtomicI32::new(0);
 
 extern "C" fn pass_to_lanes(signal: libc::c_int) {
     PASSED_ON.store(signal, Ordering::SeqCst);
-    for pid in &LANE_PIDS {
+    let slots = LANE_PIDS.load(Ordering::SeqCst);
+    if slots.is_null() {
+        return;
+    }
+    // A slice `lane_pid_slots` leaked, which nothing frees or changes.
+    for pid in unsafe { (*slots).iter() } {
         let pid = pid.load(Ordering::SeqCst);
         if pid > 0 {
             unsafe { libc::kill(pid, signal) };
@@ -3076,6 +3094,7 @@ pub fn run_lanes(
     needs_only: &[Lane],
     fresh: bool,
 ) -> Result<()> {
+    let pids = lane_pid_slots(lanes.len());
     unsafe {
         for signal in lock::STOP_SIGNALS {
             libc::signal(signal, pass_to_lanes as *const () as libc::sighandler_t);
@@ -3111,7 +3130,7 @@ pub fn run_lanes(
         let mut child = command
             .spawn()
             .context(|| format!("starting the {} lane's build", lane.word()))?;
-        LANE_PIDS[at].store(child.id() as i32, Ordering::SeqCst);
+        pids[at].store(child.id() as i32, Ordering::SeqCst);
         let (done, ended) = channel();
         // Both streams share it: it changes once the lane's process says which
         // checkout it builds in.
