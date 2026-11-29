@@ -95,13 +95,15 @@ as much as for tables and bridge types
 
 Never mention a reset to the person, even when a change that needs one lands.
 
-### A screen shows its query's rows
+### A screen shows its queries' rows
 
-Rust turns the rows of a screen's SQL query into bridge types, and the app draws
-them, with no cache, enrichment or other step between the query and the screen.
-Only a value that changes many times a second travels another way, on a keyed
-latest-value stream, and state that exists only on screen, such as hover or a
-drag in progress, stays in the view that controls it. The full rules are
+A screen runs one live query for each concern it shows, such as a list's rows,
+the list's count or a header's totals. Rust turns each query's rows into bridge
+types, and the app draws them, with no cache, enrichment or other step between
+the query and the screen. Only a value that changes many times a second travels
+another way, on a keyed latest-value stream, and state that exists only on
+screen, such as hover or a drag in progress, stays in the view that controls it.
+The full rules are
 `projects/bae-rules/screen-reads/reactive-screens-read-plain-live-queries.md`
 and `projects/bae-rules/ui-views/native-views-draw-fast-changing-values.md`.
 Every plan, brief and review checks a change's reads and fast values against

@@ -10,12 +10,14 @@ blocking: true
 
 ## Reactive screens read plain live queries
 
-A screen shows the rows of its SQL query, and the counts, totals, section
-headers, "N of M", sums and facets that come with them. Rust turns the rows into
-bridge types and the app draws them, with no cache, enrichment or other step
-between the query and the screen. In Rust, a pure function of one query result
-may shape how that result's rows display. A long list keeps one window, a live
-query that core moves and sizes around the rows on screen.
+A screen shows the rows of its SQL queries, one live query for each concern it
+shows, such as a list's rows, the list's count or a header's totals. The counts,
+totals, section headers, "N of M", sums and facets a screen shows come from
+those queries' rows. Rust turns the rows into bridge types and the app draws
+them, with no cache, enrichment or other step between the query and the screen.
+In Rust, a pure function of one query result may shape how that result's rows
+display. A long list keeps one window, a live query that core moves and sizes
+around the rows on screen.
 
 Two kinds of value reach a screen outside its query's rows:
 
@@ -29,9 +31,10 @@ Two kinds of value reach a screen outside its query's rows:
     write makes coven rerun screen queries many times a second to deliver one
     number.
   - Core never puts a plain query result, with no fast-changing part, on a fast
-    stream. Such a value reaches the screen through the screen's live query,
-    however often it changes. When that query reruns too often, the fix is in
-    the query or in coven.
+    stream. Such a value reaches the screen through one of the screen's live
+    queries, however often it changes. When that query reruns too often, the fix
+    is in the screen's queries, such as a count moved into a live query of its
+    own, or in coven.
 - State that exists only on screen (hover, focus, the selected rows, an open
   popover or menu, a drag in progress, the text typed in a search or input
   field) stays in the view that controls it. The view owns the state: no table
@@ -72,14 +75,19 @@ one ("Shaping one result in Rust").
 
 ### Two kinds of read
 
-A read that must follow changes (a screen, or a subscriber in the bridge,
-automation or MCP) is one SQL query subscribed through coven, which reruns it
-when a write changes what it read. Any other read (a lookup, a command's check,
-an export) is a plain SQL read.
+A read that must follow changes (a concern a screen shows, or a subscriber in
+the bridge, automation or MCP) is one SQL query subscribed through coven, which
+reruns it when a write changes what it read. Any other read (a lookup, a
+command's check, an export) is a plain SQL read.
 
-A count or total goes in the same query as the rows. A count changes with every
-insert, so when it makes the rows' query rerun too often, move the count into a
-live query of its own.
+A screen runs one live query for each concern it shows, and nothing couples a
+count or total to its rows' query. A count changes with every insert, and it
+often reads rows the screen doesn't draw, such as a whole list beside a window
+of it. So when a count slows the rows' query or fits it poorly, the count runs
+in a live query of its own. A long list's count is one: a window's statement
+that returned a count would no longer meet the conditions under which coven
+reruns it only for a write at or before its last row ("Long lists"). A count
+shares its rows' query only when it fits that query and doesn't slow it.
 
 SQL decides which rows a read returns and computes each value across a list from
 stored rows. Each kind of work a read needs has one place:

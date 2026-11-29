@@ -172,8 +172,8 @@ one for these:
   that aren't docs (landing, pricing, feature and download pages) are exempt, as
   the rule says.
 - Eradicate clefts. A cleft splits a plain sentence in two to stage it: "What a
-  screen shows is what its query returns", "What matters is X", "It is X that
-  Y". Write the plain sentence: "A screen shows its query's rows."
+  screen shows is what its queries return", "What matters is X", "It is X that
+  Y". Write the plain sentence: "A screen shows its queries' rows."
 - Say what a thing is, not what it isn't.
   - A clause about what something isn't, doesn't need or doesn't use ("needs no
     sign-in", "not a plugin", "without a server") names one of the endless

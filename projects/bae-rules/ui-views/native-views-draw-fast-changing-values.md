@@ -89,7 +89,7 @@ model's `INotifyPropertyChanged`.
 A fast value changes more than about once a second while it is active, and at
 least one of the values it comes from lives in Rust's memory, not in a table.
 Counts of stored rows are state from tables, however often a scan changes them,
-and reach the screen through its live query like any other row data.
+and reach the screen through a live query like any other row data.
 
 ### Signs of a violation
 
