@@ -335,6 +335,10 @@ fn repository_root() -> Result<PathBuf, String> {
     Ok(PathBuf::from(top.trim()))
 }
 
+/// The header of the report of a run that took the shots <names> and tried
+/// the shots its <outcome> lists as failed. The run's scenes are both, so
+/// its capture version is that of their platforms: a run whose capture
+/// failed before any shot is still a run of its platform.
 fn header(
     checker: &Checker,
     names: &[Name],
@@ -342,10 +346,13 @@ fn header(
     base: Option<String>,
     outcome: &verify::Outcome,
 ) -> report::Header {
+    let tried = names
+        .iter()
+        .chain(outcome.failed.iter().map(|failed| &failed.name));
     report::Header {
         capture_version: checker
             .versions
-            .capture_of_run(names.iter().map(Name::platform).collect()),
+            .capture_of_run(tried.map(Name::platform).collect()),
         version: checker.versions.comparison.clone(),
         commit,
         base,
@@ -778,6 +785,44 @@ mod tests {
             second.names,
             vec![Name::parse("mac.settings.b", &Apps::default()).unwrap()]
         );
+    }
+
+    /// A merge base whose capture fails to build writes no shot, and its run
+    /// is still a run of the platform: builds keys the runs it compares with
+    /// on the platform's capture version, which the findings.json names.
+    #[test]
+    fn a_run_whose_every_shot_failed_names_the_capture_version_of_their_platform() {
+        let versions = CheckerVersions {
+            boards: "b".to_string(),
+            mac: "m".to_string(),
+            ios: "i".to_string(),
+            android: "a".to_string(),
+            web: "w".to_string(),
+            comparison: "k".to_string(),
+        };
+        let folders = boards::Folders {
+            cache: PathBuf::from("cache"),
+            fonts: None,
+            volume: PathBuf::from("volume"),
+        };
+        let checker = Checker {
+            versions: &versions,
+            folders: &folders,
+        };
+        let outcome = verify::Outcome {
+            runtime: String::new(),
+            checked: Vec::new(),
+            problems: Vec::new(),
+            lists: Default::default(),
+            not_taken: Vec::new(),
+            failed: vec![capture::Failed {
+                name: Name::parse("ios.component.row.a", &Apps::default()).unwrap(),
+                why: "missing: the harness wrote no ios.component.row.a@ios.png".to_string(),
+            }],
+            components: Default::default(),
+        };
+        let header = header(&checker, &[], "abc".to_string(), None, &outcome);
+        assert_eq!(header.capture_version, "i");
     }
 
     #[test]
