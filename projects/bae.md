@@ -41,6 +41,17 @@ bae has four apps:
 - bae-ios is the iOS app. It is in development: it is a launch shell with no
   screens yet.
 
+  - An iOS board sets how its screen looks (spec/bae.md §1.1). A choice that the
+    iOS boards don't settle, such as a behavior, the words a screen shows, an
+    edge case or an error, follows the Android app.
+  - When the Android app doesn't settle a choice either, the coding rules and
+    the instructions (~/.claude/CLAUDE.md and this file) settle it.
+  - No iOS choice goes to the person. An agent that finds no answer in the
+    boards, the Android app, the rules or the instructions settles the choice as
+    the coordinator would, instead of sending it back (`builds help workflow`,
+    WHAT AN IMPLEMENTING AGENT DOES, step 1), and names the choice in its
+    report.
+
 - bae-avalonia is the Windows and Linux app. It is paused until macOS and
   Android are done: it is a launch shell with no screens.
 
