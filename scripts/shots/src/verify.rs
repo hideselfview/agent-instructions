@@ -121,7 +121,7 @@ impl Outcome {
         !pair.findings.is_empty()
             && !matches!(
                 pair.against,
-                Some(Against::New | Against::Held | Against::Unrendered | Against::Base)
+                Some(Against::New | Against::Held | Against::Unrendered { .. } | Against::Base)
             )
     }
 
@@ -141,7 +141,7 @@ impl Outcome {
     pub(crate) fn unrendered(&self) -> impl Iterator<Item = &Checked> {
         self.checked
             .iter()
-            .filter(|c| c.against == Some(Against::Unrendered))
+            .filter(|c| matches!(c.against, Some(Against::Unrendered { .. })))
     }
 
     /// Whether nothing fails: no gated finding, no shot without a board and no
@@ -317,21 +317,32 @@ fn hashed_all(declared: &[Declared]) -> Vec<Name> {
 
 /// The mark a line of the pair gets for where it stands against the before
 /// run.
-pub(crate) fn note(against: Option<Against>) -> &'static str {
+pub(crate) fn note(against: Option<&Against>) -> &'static str {
     match against {
         Some(Against::New) => "new against the base",
         Some(Against::Worse) => "worse than the base",
-        Some(Against::Unrendered) => "the base never rendered it",
+        Some(Against::Unrendered { .. }) => "the base never rendered it",
         Some(Against::Base) => "the merge base's own run",
         Some(Against::Held) | None => "",
     }
 }
 
 /// The note as a bracketed suffix of a line, empty when there is none.
-pub(crate) fn mark(against: Option<Against>) -> String {
+pub(crate) fn mark(against: Option<&Against>) -> String {
     match note(against) {
         "" => String::new(),
         note => format!(" ({note})"),
+    }
+}
+
+/// The line that says why the before run has no shot of <pair>, when it
+/// never rendered it.
+pub(crate) fn unrendered_line(pair: &Checked) -> Option<String> {
+    match &pair.against {
+        Some(against @ Against::Unrendered { why }) => {
+            Some(format!("{}: {}: {why}", pair.name, note(Some(against))))
+        }
+        _ => None,
     }
 }
 
@@ -354,7 +365,7 @@ pub(crate) fn print(outcome: &Outcome) {
                 crate::log::outcome(format_args!(
                     "{label}{}{}: {}",
                     pair.name,
-                    mark(pair.against),
+                    mark(pair.against.as_ref()),
                     finding.sentence()
                 ));
             }
@@ -365,10 +376,13 @@ pub(crate) fn print(outcome: &Outcome) {
             crate::log::outcome(format_args!(
                 "{}{}: warning: {}",
                 pair.name,
-                mark(pair.against),
+                mark(pair.against.as_ref()),
                 warning.sentence()
             ));
         }
+    }
+    for line in outcome.checked.iter().filter_map(unrendered_line) {
+        crate::log::outcome(line);
     }
     for name in &outcome.not_taken {
         crate::log::outcome(format_args!("{name}: {}", crate::capture::TAKES_FOCUS));
@@ -401,7 +415,7 @@ fn summarize(outcome: &Outcome) {
         .collect();
     let listed: Vec<&Name> = outcome
         .listed()
-        .filter(|c| !matches!(c.against, Some(Against::Unrendered | Against::Base)))
+        .filter(|c| !matches!(c.against, Some(Against::Unrendered { .. } | Against::Base)))
         .map(|c| &c.name)
         .collect();
     let base_own: Vec<&Name> = outcome

@@ -1915,7 +1915,8 @@ lists its findings as first observations and does not fail on them. A scene
 that has no board, or whose capture wrote no picture, still fails. A pair the merge base's run tried and captured no usable
 shot of, because the capture crashed or failed first, has no picture to
 compare with: the run reports it as a pair the base never rendered, with its
-findings, and does not fail on it. `builds land` prints those pairs and
+findings and the reason the merge base's run gave for it, and does not fail on
+it. `builds land` prints those pairs and
 their counts. A pair the merge base's run rendered still fails when the
 branch adds findings to it, except a finding about the state, reading
 order or role of an element that run reported as missing from the shot or
@@ -2414,7 +2415,8 @@ built again.
                               its findings for the pair lack; a pair it did
                               not check is listed. A pair that run tried and captured
                               no usable shot of fails nothing: `run` lists
-                              its findings as a pair the base never rendered. With --empty-before
+                              its findings as a pair the base never rendered,
+                              with the reason that run gave. With --empty-before
                               <commit>, `run` compares with an empty run of
                               that commit, so every pair is new and fails
                               nothing. Without --before, `run` fails on

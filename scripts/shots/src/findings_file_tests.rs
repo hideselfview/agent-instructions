@@ -326,7 +326,9 @@ fn a_pair_the_base_failed_to_capture_is_unrendered_against_it_and_one_it_never_s
     )))];
     assert_eq!(
         before.against("mac.welcome.crashed", &missing),
-        crate::before::Against::Unrendered
+        crate::before::Against::Unrendered {
+            why: "the capture crashed".to_string()
+        }
     );
     assert_eq!(
         before.against("mac.welcome.added", &missing),

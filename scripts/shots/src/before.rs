@@ -39,7 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Where a pair stands against the before run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Against {
     /// The run is the merge base's own (`run --base`): it compares with no
     /// run and fails no pair, since its findings are what the branch's run
@@ -49,8 +49,9 @@ pub(crate) enum Against {
     /// first observations: they fail nothing.
     New,
     /// The before run tried the scene and its capture wrote no usable shot,
-    /// so the run has no picture of the pair to compare with.
-    Unrendered,
+    /// so the run has no picture of the pair to compare with. <why> is the
+    /// before run's reason, as its `failed` list gives it.
+    Unrendered { why: String },
     /// The pair has a finding the before run lacks for the scene.
     Worse,
     /// Every finding of the pair is among the before run's for the scene.
@@ -101,8 +102,8 @@ struct Record {
 pub(crate) struct Before {
     commit: String,
     scenes: BTreeSet<String>,
-    /// The scenes whose capture wrote no usable shot.
-    failed: BTreeSet<String>,
+    /// The scenes whose capture wrote no usable shot, each with why.
+    failed: BTreeMap<String, String>,
     /// The elements each checked scene's board and shot held.
     seen: BTreeMap<String, Seen>,
     findings: BTreeMap<String, Vec<What>>,
@@ -231,7 +232,11 @@ impl Before {
         Ok(Self {
             commit: file.commit,
             scenes: file.scenes.into_iter().collect(),
-            failed: file.failed.into_iter().map(|f| f.scene).collect(),
+            failed: file
+                .failed
+                .into_iter()
+                .map(|failed| (failed.scene, failed.error))
+                .collect(),
             seen: file.seen,
             findings,
         })
@@ -251,7 +256,7 @@ impl Before {
         Self {
             commit: commit.to_string(),
             scenes: BTreeSet::new(),
-            failed: BTreeSet::new(),
+            failed: BTreeMap::new(),
             seen: BTreeMap::new(),
             findings: BTreeMap::new(),
         }
@@ -268,10 +273,9 @@ impl Before {
     /// element, so which of them it takes does not change the outcome.
     pub(crate) fn against(&self, scene: &str, findings: &[What]) -> Against {
         if !self.scenes.contains(scene) {
-            return if self.failed.contains(scene) {
-                Against::Unrendered
-            } else {
-                Against::New
+            return match self.failed.get(scene) {
+                Some(why) => Against::Unrendered { why: why.clone() },
+                None => Against::New,
             };
         }
         let had = self.findings.get(scene).map_or(&[][..], Vec::as_slice);

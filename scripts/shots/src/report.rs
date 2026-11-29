@@ -162,7 +162,7 @@ fn checked_row(pair: &Checked) -> String {
     let name = pair.name.to_string();
     let (board_marks, shot_marks) = marks(pair);
     let mut html = format!("<article id=\"{id}\"><h3>{id}", id = esc(&name));
-    let note = crate::verify::note(pair.against);
+    let note = crate::verify::note(pair.against.as_ref());
     if !note.is_empty() {
         put!(html, " <span class=\"note\">{note}</span>");
     }
@@ -395,7 +395,7 @@ pub(crate) fn summary(outcome: &Outcome, header: &Header) -> String {
             );
         }
         for pair in outcome.checked.iter().filter(|c| !c.findings.is_empty()) {
-            let note = crate::verify::mark(pair.against);
+            let note = crate::verify::mark(pair.against.as_ref());
             for finding in &pair.findings {
                 putln!(text, "- `{}`{note}: {}", pair.name, finding.sentence());
             }

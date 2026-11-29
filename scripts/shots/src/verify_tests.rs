@@ -422,9 +422,9 @@ fn a_new_pair_without_findings_passes() {
 
 #[test]
 fn a_pair_the_base_never_rendered_lists_its_findings_and_fails_nothing() {
-    let mut without = pair_with_finding(Some(Against::Unrendered));
+    let mut without = pair_with_finding(Some(unrendered()));
     without.findings.clear();
-    let outcome = outcome(vec![pair_with_finding(Some(Against::Unrendered)), without]);
+    let outcome = outcome(vec![pair_with_finding(Some(unrendered())), without]);
     assert!(outcome.passed());
     assert_eq!(outcome.failing().count(), 0);
     assert_eq!(outcome.listed().count(), 1);
@@ -443,7 +443,7 @@ fn the_run_of_the_merge_base_lists_every_finding_and_fails_no_pair() {
     );
     assert_eq!(outcome.failing().count(), 0);
     assert_eq!(outcome.listed().count(), 2);
-    assert_eq!(mark(Some(Against::Base)), " (the merge base's own run)");
+    assert_eq!(mark(Some(&Against::Base)), " (the merge base's own run)");
     let without = pair_with_finding(None);
     assert!(
         !outcome_of(without).passed(),
@@ -467,12 +467,30 @@ fn a_problem_fails_a_run_whose_pairs_hold() {
 
 #[test]
 fn a_line_names_how_its_pair_stands_against_the_base() {
-    assert_eq!(mark(Some(Against::New)), " (new against the base)");
-    assert_eq!(mark(Some(Against::Worse)), " (worse than the base)");
-    assert_eq!(
-        mark(Some(Against::Unrendered)),
-        " (the base never rendered it)"
-    );
-    assert_eq!(mark(Some(Against::Held)), "");
+    assert_eq!(mark(Some(&Against::New)), " (new against the base)");
+    assert_eq!(mark(Some(&Against::Worse)), " (worse than the base)");
+    assert_eq!(mark(Some(&unrendered())), " (the base never rendered it)");
+    assert_eq!(mark(Some(&Against::Held)), "");
     assert_eq!(mark(None), "");
+}
+
+fn unrendered() -> Against {
+    Against::Unrendered {
+        why: "the ios shots-capture command failed (exit status: 65)".to_string(),
+    }
+}
+
+#[test]
+fn a_pair_the_base_never_rendered_says_why_the_base_has_no_shot_of_it() {
+    let pair = pair_with_finding(Some(unrendered()));
+    assert_eq!(
+        unrendered_line(&pair).as_deref(),
+        Some(
+            "mac.welcome.a: the base never rendered it: the ios shots-capture command failed (exit status: 65)"
+        )
+    );
+    assert_eq!(
+        unrendered_line(&pair_with_finding(Some(Against::New))),
+        None
+    );
 }
