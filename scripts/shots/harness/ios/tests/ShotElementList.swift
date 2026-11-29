@@ -17,7 +17,11 @@ private enum ElementKey: String, CodingKey {
 /// no text style.
 ///
 /// The list holds the window that shows the scene (`ShotLaunch.screen`),
-/// never the system's windows, such as the keyboard's. An element that
+/// never the system's windows, such as the keyboard's. XCUITest lists every
+/// view the app draws, those the app hides from VoiceOver among them, with
+/// nothing to tell them apart, so the list holds a node only when the host
+/// app says VoiceOver reaches its frame (`ShotLaunch.ready`), or when it
+/// holds such a node, as a group or a scroll view does. An element that
 /// VoiceOver reaches as one, such as a button or a text, ends its branch:
 /// XCUITest lists the glyphs and texts a control draws inside it, which
 /// VoiceOver never reaches. An alert, a sheet or a menu the scene shows
@@ -80,24 +84,32 @@ struct ShotElementList: Encodable {
         board: String,
         host: XCUIElementSnapshot,
         frame: CGRect,
+        reached: [CGRect],
         scale: Int
     ) throws -> Self {
         Self(
             board: board,
             size: Size(width: frame.width, height: frame.height),
             scale: scale,
-            elements: try elements(board: board, host: host, frame: frame)
+            elements: try elements(
+                board: board,
+                host: host,
+                frame: frame,
+                reached: reached
+            )
         )
     }
 
     /// The elements of the app's tree `host`, the snapshot of the shots
     /// host app, that the scene's window shows inside `frame`, the scene's
     /// frame on the screen, boxed in points from its top-left, which is the
-    /// shot's top-left. A tree with no window of the scene fails.
+    /// shot's top-left, of those VoiceOver reaches, whose frames on the
+    /// screen are `reached`. A tree with no window of the scene fails.
     static func elements(
         board: String,
         host: XCUIElementSnapshot,
-        frame: CGRect
+        frame: CGRect,
+        reached: [CGRect]
     ) throws -> [Element] {
         guard
             let window = host.children.first(where: {
@@ -112,6 +124,7 @@ struct ShotElementList: Encodable {
             holder: nil,
             in: frame,
             origin: frame.origin,
+            reached: reached,
             to: &elements
         )
         return elements
@@ -129,12 +142,15 @@ struct ShotElementList: Encodable {
     /// outside `area`, the shot's frame cut down by the scroll area that
     /// holds the node, is a row scrolled out of view or clipped, and goes
     /// with what it holds. A node that VoiceOver reaches as one element is
-    /// added without what it holds.
+    /// added without what it holds. A node but the window whose frame is
+    /// none of `reached`, the frames of what VoiceOver reaches, and that
+    /// holds no node the list keeps, is left out: VoiceOver skips it.
     private static func add(
         _ node: XCUIElementSnapshot,
         holder: Holder?,
         in area: CGRect,
         origin: CGPoint,
+        reached: [CGRect],
         to elements: inout [Element]
     ) throws {
         let box = node.frame
@@ -148,16 +164,28 @@ struct ShotElementList: Encodable {
         let element = try Element(node: node, holder: holder, origin: origin)
         let held = Holder(index: elements.count, type: node.elementType)
         elements.append(element)
-        guard element.role == "other" else { return }
-        for child in node.children {
-            try add(
-                child,
-                holder: held,
-                in: passed,
-                origin: origin,
-                to: &elements
-            )
+        if element.role == "other" {
+            for child in node.children {
+                try add(
+                    child,
+                    holder: held,
+                    in: passed,
+                    origin: origin,
+                    reached: reached,
+                    to: &elements
+                )
+            }
         }
+        let holdsKept = elements.count > held.index + 1
+        let isReached = reached.contains { same($0, box) }
+        if holder != nil, !isReached, !holdsKept { elements.removeLast() }
+    }
+
+    /// Whether `a` and `b` are one frame: each edge within half a point,
+    /// as the host app's accessibility frame and XCUITest's round it.
+    private static func same(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= 0.5 && abs(a.minY - b.minY) <= 0.5
+            && abs(a.maxX - b.maxX) <= 0.5 && abs(a.maxY - b.maxY) <= 0.5
     }
 
     /// Whether `node` is a scroll view's indicator, which UIKit lists as an

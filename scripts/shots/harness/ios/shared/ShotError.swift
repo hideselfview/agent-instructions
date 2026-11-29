@@ -24,6 +24,9 @@ enum ShotError: Error, CustomStringConvertible {
     /// The scene's element list held other than one element with the label
     /// its `taps` names: the scene, the label, and how many it held.
     case tapTarget(String, String, Int)
+    /// A line of a scene mark's label gives no frame of what VoiceOver
+    /// reaches.
+    case reachedLine(String)
 
     var description: String {
         switch self {
@@ -58,6 +61,9 @@ enum ShotError: Error, CustomStringConvertible {
         case .tapTarget(let id, let taps, let count):
             "scene \(id) taps \(taps), and its element list holds \(count) "
                 + "elements with that label, not one"
+        case .reachedLine(let line):
+            "the shots host app gave \(line) for the frame of an element "
+                + "VoiceOver reaches, which is no x, y, width and height"
         }
     }
 }

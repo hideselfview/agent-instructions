@@ -148,6 +148,19 @@ final class ShotRunnerTests: XCTestCase {
         XCTAssertTrue(labels.contains("Tracks"), "\(labels)")
     }
 
+    func testAViewHiddenFromVoiceOverIsLeftOut() throws {
+        try capture("=ios.harness.hidden")
+        let list = try list("ios.harness.hidden")
+        XCTAssertEqual(
+            list.elements.filter { $0.role != "other" }.map(\.summary),
+            ["field Name -", "text Albums -", "text Tracks -"]
+        )
+        XCTAssertFalse(
+            list.elements.contains { $0.bounds.height <= 1 },
+            "\(list.elements.map(\.summary))"
+        )
+    }
+
     func testTheSystemKeyboardIsLeftOut() throws {
         let host = XCUIApplication()
         host.launchEnvironment = [
@@ -250,6 +263,7 @@ final class ShotRunnerTests: XCTestCase {
                 board: "ios.harness.form",
                 host: tree,
                 frame: CGRect(x: 0, y: 0, width: 100, height: 100),
+                reached: [],
                 scale: 3
             )
         ) { error in

@@ -22,6 +22,7 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.harness.menu", taps: "View") {
             ShotStage(ViewMenu())
         },
+        ShotScene(id: "ios.harness.hidden") { ShotStage(Hidden()) },
         ShotScene(id: "ios.harness.spinner") {
             ShotStage(ProgressView("Loading").padding())
         },
@@ -95,6 +96,35 @@ struct ViewMenu: View {
         Menu("View") {
             Button("Albums") {}
             Button("Tracks") {}
+        }
+        .padding()
+    }
+}
+
+/// Views the app hides from VoiceOver: a title beside a field, and a
+/// hairline over each row of a list.
+struct Hidden: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Library name").accessibilityHidden(true)
+                TextField("Name", text: .constant(""))
+            }
+            .frame(height: 44)
+            ForEach(["Albums", "Tracks"], id: \.self) { row in
+                Text(row)
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: 44,
+                        alignment: .leading
+                    )
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(Color.gray)
+                            .frame(height: 1)
+                            .accessibilityHidden(true)
+                    }
+            }
         }
         .padding()
     }

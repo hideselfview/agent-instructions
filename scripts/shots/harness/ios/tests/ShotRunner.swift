@@ -40,10 +40,10 @@ enum ShotRunner {
         for id in ids {
             do {
                 host.launchEnvironment[ShotLaunch.scene] = id
-                let mark = try answer(of: host, for: "scene \(id)")
+                var mark = try answer(of: host, for: "scene \(id)")
                 if let taps = mark.value as? String, !taps.isEmpty {
-                    try tap(taps, ofScene: id, in: host, frame: mark.frame)
-                    _ = try self.mark(
+                    try tap(taps, ofScene: id, in: host, mark: mark)
+                    mark = try self.mark(
                         ShotLaunch.opened,
                         of: host,
                         for: "what scene \(id) opens on a tap of \(taps)"
@@ -55,6 +55,7 @@ enum ShotRunner {
                     board: id,
                     host: host.snapshot(),
                     frame: mark.frame,
+                    reached: try ShotLaunch.reached(from: mark.label),
                     scale: Int(screenshot.scale)
                 )
                 try png(of: screenshot, cutTo: mark.frame, scene: id)
@@ -109,20 +110,22 @@ enum ShotRunner {
     }
 
     /// Taps the middle of the one element of scene `id`'s element list in
-    /// `host`, inside `frame`, whose label is `taps`, as a person taps what
-    /// VoiceOver reads as one element. Fails when the list holds no such
-    /// element or several.
+    /// `host`, read at its ready `mark`, whose label is `taps`, as a person
+    /// taps what VoiceOver reads as one element. Fails when the list holds
+    /// no such element or several.
     private static func tap(
         _ taps: String,
         ofScene id: String,
         in host: XCUIApplication,
-        frame: CGRect
+        mark: XCUIElement
     ) throws {
+        let frame = mark.frame
         let targets =
             try ShotElementList.elements(
                 board: id,
                 host: host.snapshot(),
-                frame: frame
+                frame: frame,
+                reached: try ShotLaunch.reached(from: mark.label)
             )
             .filter { $0.label == taps }
         guard targets.count == 1, let target = targets.first?.bounds else {

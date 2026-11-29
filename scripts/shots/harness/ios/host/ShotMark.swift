@@ -7,12 +7,13 @@ import UIKit
 /// touches, so the screenshot and the scene show nothing of it.
 @MainActor
 enum ShotMark {
-    /// Shows the mark `identifier` on `windowScene`, with `label` and
-    /// `value`, at `frame` on the screen, or over the whole screen. Returns
-    /// its window, which shows the mark while it is kept.
+    /// Shows the mark `identifier` on `windowScene`, with the label `label`
+    /// gives each time XCUITest reads it, and `value`, at `frame` on the
+    /// screen, or over the whole screen. Returns its window, which shows the
+    /// mark while it is kept.
     static func show(
         _ identifier: String,
-        saying label: String,
+        saying label: @escaping @MainActor () -> String,
         value: String?,
         at frame: CGRect?,
         on windowScene: UIWindowScene
@@ -23,15 +24,36 @@ enum ShotMark {
         window.backgroundColor = .clear
         let root = UIViewController()
         root.view.backgroundColor = .clear
-        let mark = UIView(frame: frame ?? window.bounds)
+        let mark = Mark(frame: frame ?? window.bounds, label: label)
         mark.backgroundColor = .clear
         mark.isAccessibilityElement = true
         mark.accessibilityIdentifier = identifier
-        mark.accessibilityLabel = label
         mark.accessibilityValue = value
         root.view.addSubview(mark)
         window.rootViewController = root
         window.isHidden = false
         return window
+    }
+
+    /// The mark's view, whose accessibility label is read when XCUITest
+    /// asks for it, so that it says what is true at the snapshot the UI
+    /// test takes, after a keyboard that showed later moved the scene.
+    private final class Mark: UIView {
+        private let label: @MainActor () -> String
+
+        init(frame: CGRect, label: @escaping @MainActor () -> String) {
+            self.label = label
+            super.init(frame: frame)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("a mark is made in code")
+        }
+
+        override var accessibilityLabel: String? {
+            get { label() }
+            set {}
+        }
     }
 }

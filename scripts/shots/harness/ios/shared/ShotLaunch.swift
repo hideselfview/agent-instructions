@@ -1,3 +1,5 @@
+import CoreGraphics
+
 /// What the UI test and the shots host app say to each other. The UI test
 /// launches the host with the checker's `BUILDS_SHOTS_*` variables, and the
 /// host answers each launch with a mark: an accessibility element of a
@@ -14,14 +16,17 @@ enum ShotLaunch {
     /// The mark's identifier once the host shows the scene settled, or has
     /// listed the scenes. The mark's frame is the scene's frame on the
     /// screen, and a listing's mark gives the selected scenes' ids in its
-    /// label, one a line. A scene's mark gives in its value the label of
-    /// the element the UI test taps before it takes the shot
-    /// (`ShotScene.taps`), and no value when the scene taps none.
+    /// label, one a line. A scene's mark gives in its label the frames of
+    /// the elements VoiceOver reaches in the scene's window (`reaching`),
+    /// and in its value the label of the element the UI test taps before
+    /// it takes the shot (`ShotScene.taps`), and no value when the scene
+    /// taps none.
     static let ready = "builds.shots.ready"
 
     /// The identifier of a second mark of a scene that taps, which the host
     /// shows at the scene's frame once the tap has changed the scene's
-    /// window and the scene has settled again.
+    /// window and the scene has settled again. Its label gives the frames
+    /// of the elements VoiceOver then reaches, as the first mark's does.
     static let opened = "builds.shots.opened"
 
     /// The mark's identifier when the host could not show the scene or list
@@ -32,4 +37,33 @@ enum ShotLaunch {
     /// the host whose elements the element list holds. The system's windows,
     /// such as the keyboard's, and the mark's are left out.
     static let screen = "builds.shots.screen"
+
+    /// A mark's label giving `frames`, the frames on the screen of the
+    /// elements VoiceOver reaches: one a line, its x, y, width and height
+    /// apart by spaces.
+    static func label(reaching frames: [CGRect]) -> String {
+        frames.map { "\($0.minX) \($0.minY) \($0.width) \($0.height)" }
+            .joined(separator: "\n")
+    }
+
+    /// The frames a mark's `label` gives (`label(reaching:)`); a line of
+    /// another form fails.
+    static func reached(from label: String) throws -> [CGRect] {
+        try label.split(separator: "\n")
+            .map { line in
+                let numbers = line.split(separator: " ")
+                    .compactMap {
+                        Double($0)
+                    }
+                guard numbers.count == 4 else {
+                    throw ShotError.reachedLine(String(line))
+                }
+                return CGRect(
+                    x: numbers[0],
+                    y: numbers[1],
+                    width: numbers[2],
+                    height: numbers[3]
+                )
+            }
+    }
 }

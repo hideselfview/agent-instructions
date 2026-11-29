@@ -2352,8 +2352,14 @@ built again.
                               holds no such element or several, or when the
                               tap changes nothing within the hang guard. The
                               list leaves out the system keyboard's windows,
-                              and the glyphs and texts that a button, a
-                              toggle or a text draws inside it. The status bar, the home indicator
+                              the glyphs and texts that a button, a toggle or
+                              a text draws inside it, and every view the app
+                              hides from VoiceOver (accessibilityHidden),
+                              which XCUITest lists like any other: the host
+                              app gives the frames of the elements VoiceOver
+                              reaches, and the list keeps a node only when
+                              VoiceOver reaches its frame or it holds such a
+                              node. The status bar, the home indicator
                               and the keyboard are in every shot that shows
                               them, and the app's boards name them with
                               shots-unshot. An alert, a sheet or a menu hides

@@ -26,7 +26,7 @@ enum ShotRenderer {
                 return [
                     ShotMark.show(
                         ShotLaunch.ready,
-                        saying: selected.joined(separator: "\n"),
+                        saying: { selected.joined(separator: "\n") },
                         value: nil,
                         at: nil,
                         on: windowScene
@@ -44,7 +44,11 @@ enum ShotRenderer {
             )
             let ready = ShotMark.show(
                 ShotLaunch.ready,
-                saying: id,
+                saying: {
+                    ShotLaunch.label(
+                        reaching: ShotVoiceOver.frames(in: shown.window)
+                    )
+                },
                 value: scene.taps,
                 at: shown.frame,
                 on: windowScene
@@ -56,7 +60,11 @@ enum ShotRenderer {
                 ready,
                 ShotMark.show(
                     ShotLaunch.opened,
-                    saying: id,
+                    saying: {
+                        ShotLaunch.label(
+                            reaching: ShotVoiceOver.frames(in: shown.window)
+                        )
+                    },
                     value: nil,
                     at: shown.frame,
                     on: windowScene
@@ -67,7 +75,7 @@ enum ShotRenderer {
             return [
                 ShotMark.show(
                     ShotLaunch.failed,
-                    saying: "\(error)",
+                    saying: { "\(error)" },
                     value: nil,
                     at: nil,
                     on: windowScene
