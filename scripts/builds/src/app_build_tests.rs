@@ -626,6 +626,43 @@ fn a_lane_runs_its_steps_then_each_test_line_once_and_only_the_picks_when_no_ste
 }
 
 #[test]
+fn a_named_step_with_a_test_class_also_builds_the_lanes_test_tree_first() {
+    let config = parse_config(
+        "step mac macos ./run\nstep mac macos-tests ./test --build-only\nneeds mac macos-tests\ntest mac ./test --run-only {class}\nshots mac ./s --select {select}\n",
+    )
+    .unwrap();
+    let class = [Pick::Class(Lane::MAC, "A".to_string())];
+    let steps = lane_steps(&config, Lane::MAC, &args(&["macos"]), &class, &[], &|_| {
+        Ok(None)
+    })
+    .unwrap();
+    assert_eq!(
+        names(&steps),
+        vec!["macos", "macos-tests", "test A"],
+        "the test line runs what the needs step built from this commit, not a tree an earlier build left"
+    );
+    let named = lane_steps(
+        &config,
+        Lane::MAC,
+        &args(&["macos-tests", "macos"]),
+        &class,
+        &[],
+        &|_| Ok(None),
+    )
+    .unwrap();
+    assert_eq!(names(&named), vec!["macos-tests", "macos", "test A"]);
+    let shots = [Pick::Shots(
+        Lane::MAC,
+        shots::Prefix::parse("mac.welcome.").unwrap(),
+    )];
+    let steps = lane_steps(&config, Lane::MAC, &args(&["macos"]), &shots, &[], &|_| {
+        Ok(None)
+    })
+    .unwrap();
+    assert_eq!(names(&steps), vec!["macos", "shots mac.welcome."]);
+}
+
+#[test]
 fn an_ios_lanes_test_and_shots_runs_use_its_simulator_and_its_steps_do_not() {
     let phone = "com.apple.CoreSimulator.SimDeviceType.iPhone-17";
     let config = parse_config(&format!(
@@ -1020,14 +1057,23 @@ fn built(commit: &str, steps: &[&str]) -> Built {
 #[test]
 fn a_class_run_of_the_commit_just_built_passes() {
     let last = built("abc123", &["macos", "macos-tests"]);
-    Built::allows_class_run(Some(&last), "app-1", "my-branch", "abc123", "abc123").unwrap();
+    let needed = args(&["macos-tests"]);
+    Built::allows_class_run(
+        Some(&last),
+        &needed,
+        "app-1",
+        "my-branch",
+        "abc123",
+        "abc123",
+    )
+    .unwrap();
 }
 
 #[test]
 fn a_class_run_of_another_commit_is_refused_naming_what_was_built() {
     let last = built("abc123", &["macos", "macos-tests"]);
-    let error =
-        Built::allows_class_run(Some(&last), "app-1", "my-branch", "def456", "abc123").unwrap_err();
+    let error = Built::allows_class_run(Some(&last), &[], "app-1", "my-branch", "def456", "abc123")
+        .unwrap_err();
     let text = format!("{error:?}");
     assert!(
         text.contains("abc123") && text.contains("macos macos-tests") && text.contains("my-branch"),
@@ -1036,10 +1082,20 @@ fn a_class_run_of_another_commit_is_refused_naming_what_was_built() {
 }
 
 #[test]
-fn a_class_run_with_no_finished_build_or_a_moved_checkout_is_refused() {
-    assert!(Built::allows_class_run(None, "app-1", "b", "abc123", "abc123").is_err());
+fn a_class_run_of_a_build_that_skipped_the_test_tree_is_refused_naming_the_step() {
     let last = built("abc123", &["macos"]);
-    assert!(Built::allows_class_run(Some(&last), "app-1", "b", "abc123", "def456").is_err());
+    let needed = args(&["macos-tests"]);
+    let error = Built::allows_class_run(Some(&last), &needed, "app-1", "b", "abc123", "abc123")
+        .unwrap_err();
+    let text = format!("{error:?}");
+    assert!(text.contains("macos-tests"), "{text}");
+}
+
+#[test]
+fn a_class_run_with_no_finished_build_or_a_moved_checkout_is_refused() {
+    assert!(Built::allows_class_run(None, &[], "app-1", "b", "abc123", "abc123").is_err());
+    let last = built("abc123", &["macos"]);
+    assert!(Built::allows_class_run(Some(&last), &[], "app-1", "b", "abc123", "def456").is_err());
 }
 
 #[test]

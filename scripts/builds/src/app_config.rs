@@ -84,9 +84,10 @@
 //! An `on <pattern> <step>...` line says that a changed path matching the
 //! pattern needs those steps (a pattern ending in `/` or naming a path
 //! matches the paths under or at it; one starting with `*` matches the paths
-//! ending in the rest). A `needs <lane> <step>...` line names the steps a
-//! test or shots run in the lane needs built first when the branch changes
-//! nothing the lane's `on` lines match. A `sources <lane> <path>...` line
+//! ending in the rest). A `needs <lane> <step>...` line names the steps that
+//! build what the lane's test lines run: a test run builds them first in the
+//! same run, and a shots run when the branch changes nothing the lane's `on`
+//! lines match. A `sources <lane> <path>...` line
 //! names the folders that declare the lane's tests, to find the lane of a
 //! test class.
 //!
@@ -148,7 +149,8 @@ pub struct Config {
     pub results: Vec<(Lane, String)>,
     /// The `on` lines: which changed paths need which steps.
     pub rules: Vec<Rule>,
-    /// The `needs` lines: the steps a pick in the lane needs built first.
+    /// The `needs` lines: the steps that build what the lane's test lines
+    /// run, which a pick in the lane builds first (derive.rs `plan`).
     pub needs: Vec<(Lane, Vec<String>)>,
     /// The `sources` lines: the folders that declare the lane's tests.
     pub sources: Vec<Source>,
@@ -194,6 +196,20 @@ impl Config {
             .iter()
             .filter(|(own, _)| *own == lane)
             .map(|(_, path)| path.clone())
+            .collect()
+    }
+
+    /// The names of the steps of <lane>'s `needs` lines, in the order the
+    /// steps are written.
+    pub fn needs_of(&self, lane: Lane) -> Vec<String> {
+        self.steps
+            .iter()
+            .filter(|step| {
+                self.needs
+                    .iter()
+                    .any(|(own, named)| *own == lane && named.contains(&step.name))
+            })
+            .map(|step| step.name.clone())
             .collect()
     }
 

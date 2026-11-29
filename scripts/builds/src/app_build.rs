@@ -31,8 +31,12 @@
 //! prefix in it, each run with the kind's limit (a shots run of the checker
 //! also has the time of one scene for each scene it takes, which a count made
 //! in the checkout before the run gives, app_config.rs `Scenes`): one run of each test line
-//! for all of its classes, and one run of the shots line per prefix. With
-//! such flags and no step named in the `--lane` form, only those runs happen.
+//! for all of its classes, and one run of the shots line per prefix. A lane
+//! with a `--test` class also runs, after the steps named, each of its
+//! `needs` steps not named (`tests_need`): a test line runs what those built
+//! (bae's runs without building), so it tests the commit checked out, never
+//! a tree an earlier build left. With such flags and no step named in the
+//! `--lane` form, only those runs happen.
 //! An app build runs only what a change touches, so every form refuses a
 //! `--shots` prefix that selects every shot of its lane (`mac.`) and a step
 //! that a `ci-only` line names (app_config.rs); CI runs the full suites.
@@ -44,8 +48,9 @@
 //! A run of picks with no step named tests what the checkout holds, so it
 //! refuses unless the checkout's last build (`Built`, kept beside the lock's
 //! checkout folder, written when a run's steps all finish and removed when a
-//! run with steps starts) is of the commit it names and the checkout is still
-//! on that commit; it names what was built instead.
+//! run with steps starts) is of the commit it names, ran the lane's `needs`
+//! steps when a test class is among the picks, and the checkout is still on
+//! that commit; it names what was built instead.
 //!
 //! A lane's checkout can be on a host (app_remote.rs): the lock and the queue
 //! stay here, and the host's checkout is switched to the commit and runs the
@@ -400,8 +405,10 @@ struct PickRun<'a> {
 }
 
 /// What <lane> runs: its steps (<names>, or every one when none is named and
-/// no pick is), then the runs of its lines for <picks>. A test class runs
-/// through the program <program_of> names for it, the lane's default when
+/// no pick is), with the steps `tests_need` names that <names> lacks after
+/// them when it builds at all, then the runs of its lines for <picks>. A test
+/// class runs through the program <program_of> names for it, the lane's
+/// default when
 /// None, and each program runs all of its classes in one invocation, placed
 /// in the order of its first class: each start of Gradle or xcodebuild takes
 /// seconds before any test runs. Each shots prefix runs on its own, since
@@ -421,6 +428,20 @@ fn lane_steps(
     lane_steps_with(config, lane, names, picks, windowed, false, program_of)
 }
 
+/// The steps that build what <lane>'s test lines run, which a lane with a
+/// test class among <picks> runs before them: the lane's `needs` steps. None
+/// for a lane with no test class among <picks>.
+pub fn tests_need(config: &Config, lane: Lane, picks: &[Pick]) -> Vec<String> {
+    if picks
+        .iter()
+        .any(|pick| pick.lane() == lane && pick.kind() == PickKind::Class)
+    {
+        config.needs_of(lane)
+    } else {
+        Vec::new()
+    }
+}
+
 /// `lane_steps` for a lane whose picture folder caches every shot of its
 /// picks when <folder_caches>: then no step captures, since no app is built.
 fn lane_steps_with(
@@ -437,6 +458,16 @@ fn lane_steps_with(
     } else {
         chosen(config, lane, names)?
     };
+    // A test line runs what the lane's `needs` steps built (bae's runs
+    // without building), so a run that checks the commit out builds them
+    // there first, or the line would test a tree an earlier build left.
+    if !steps.is_empty() {
+        for name in tests_need(config, lane, picks) {
+            if !steps.iter().any(|step| step.name == name) {
+                steps.push(step_named(config, &name)?.clone());
+            }
+        }
+    }
     // The parser gives every lane that uses the simulator and has a test or
     // shots line its device type, and no other lane one.
     let simulator = config.simulator_of(lane);
@@ -660,9 +691,12 @@ impl Built {
     }
 
     /// Whether a run of picks of <wanted> (named <asked> by the caller) may go
-    /// ahead in <checkout>, which is on <head> and last built <built>.
+    /// ahead in <checkout>, which is on <head> and last built <built>: the
+    /// build must be of <wanted> and have run each step of <needed>, the
+    /// steps that build what the runs test.
     fn allows_class_run(
         built: Option<&Built>,
+        needed: &[String],
         checkout: &str,
         asked: &str,
         wanted: &str,
@@ -681,6 +715,18 @@ impl Built {
         }
         if head != wanted {
             fail!("{checkout} built {wanted} but is now on {head}: {hint}");
+        }
+        let skipped: Vec<&str> = needed
+            .iter()
+            .filter(|step| !built.steps.contains(step))
+            .map(String::as_str)
+            .collect();
+        if !skipped.is_empty() {
+            fail!(
+                "{checkout} built {asked} ({wanted}) with steps {}, which leave out {}, the steps that build what the test line runs: {hint}",
+                built.steps.join(" "),
+                skipped.join(" ")
+            );
         }
         Ok(())
     }
@@ -2467,6 +2513,7 @@ impl<'a> LaneBuild<'a> {
                 let (wanted, head) = site.resolved_and_head(places, repo, commit)?;
                 Built::allows_class_run(
                     Built::read(built_file)?.as_ref(),
+                    &tests_need(&self.config, lane, picks),
                     &held.checkout,
                     commit,
                     &wanted,

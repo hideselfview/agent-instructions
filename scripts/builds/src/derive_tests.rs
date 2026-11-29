@@ -83,6 +83,26 @@ fn a_pick_in_a_lane_the_branch_does_not_touch_builds_what_the_lane_needs() {
 }
 
 #[test]
+fn a_test_class_pick_builds_what_the_lane_needs_beside_the_steps_the_branch_picks() {
+    let config = parse_config(&format!(
+        "{CONFIG_TEXT}step mac macos-shots-tests ./ms\non design/ macos-shots-tests\n"
+    ))
+    .unwrap();
+    let picks = vec![Pick::Class(Lane::MAC, "FooTests".to_string())];
+    let plan = plan(&config, &paths(&["design/x.png"]), &picks);
+    assert_eq!(
+        names(&plan),
+        vec![("mac", vec!["macos-tests", "macos-shots-tests"])]
+    );
+    let shots = vec![Pick::Shots(
+        Lane::MAC,
+        shots::Prefix::parse("mac.welcome.").unwrap(),
+    )];
+    let plan = super::plan(&config, &paths(&["design/x.png"]), &shots);
+    assert_eq!(names(&plan), vec![("mac", vec!["macos-shots-tests"])]);
+}
+
+#[test]
 fn a_pick_in_a_lane_with_no_needs_line_runs_with_no_build() {
     let config = parse_config("step mac a ./a\ntest mac ./t {class}\n").unwrap();
     let picks = vec![Pick::Class(Lane::MAC, "FooTests".to_string())];

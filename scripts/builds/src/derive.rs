@@ -16,7 +16,9 @@
 //! `--all-shots <lane>` runs that whole set in the
 //! lane. A lane with such a run builds
 //! what its changed paths need, or, when they need nothing in that lane, what
-//! its `needs` line names, so the run has a build of <ref> to run against. A
+//! its `needs` line names, so the run has a build of <ref> to run against; a
+//! lane with a `--test` run builds its `needs` steps either way, since its
+//! test lines run what they build. A
 //! `--shots` or `--all-shots` run can reuse a cached report when a passing app
 //! build of <ref> covers its prefix. The lane records the reused comparisons
 //! with the steps it runs. `--fresh` builds the app and takes the shots again,
@@ -49,10 +51,11 @@ use boards::git;
 /// changes (`app_design_shots`).
 const DESIGN_SHOTS: &str = "--design-shots";
 
-/// The steps each lane builds: the steps of every `on` line that matches a
-/// path of <changed>, in the order the steps are written, and for a lane with
-/// a run among <picks> and no such step, the steps of its `needs` lines. A
-/// lane with neither is left out.
+/// The steps each lane builds, in the order the steps are written: the steps
+/// of every `on` line that matches a path of <changed>, and the steps of the
+/// lane's `needs` lines for a lane with a test class among <picks> (which its
+/// test lines run) or with a run among <picks> and no step a changed path
+/// picks. A lane with none is left out.
 pub fn plan(config: &Config, changed: &[String], picks: &[Pick]) -> Vec<(Lane, Vec<String>)> {
     let wanted: HashSet<&str> = config
         .rules
@@ -66,26 +69,26 @@ pub fn plan(config: &Config, changed: &[String], picks: &[Pick]) -> Vec<(Lane, V
         .copied()
         .map(|lane| {
             let picked = picks.iter().any(|pick| pick.lane() == lane);
-            let mut names: Vec<String> = config
+            let changes_lane = config
                 .steps
                 .iter()
-                .filter(|step| step.lane == lane && wanted.contains(step.name.as_str()))
+                .any(|step| step.lane == lane && wanted.contains(step.name.as_str()));
+            let needed = if changes_lane {
+                app_build::tests_need(config, lane, picks)
+            } else if picked {
+                config.needs_of(lane)
+            } else {
+                Vec::new()
+            };
+            let names: Vec<String> = config
+                .steps
+                .iter()
+                .filter(|step| {
+                    step.lane == lane
+                        && (wanted.contains(step.name.as_str()) || needed.contains(&step.name))
+                })
                 .map(|step| step.name.clone())
                 .collect();
-            if names.is_empty() && picked {
-                let needed: Vec<&String> = config
-                    .needs
-                    .iter()
-                    .filter(|(own, _)| *own == lane)
-                    .flat_map(|(_, steps)| steps)
-                    .collect();
-                names = config
-                    .steps
-                    .iter()
-                    .filter(|step| needed.contains(&&step.name))
-                    .map(|step| step.name.clone())
-                    .collect();
-            }
             (lane, names, picked)
         })
         .filter(|(_, names, picked)| !names.is_empty() || *picked)
