@@ -106,6 +106,65 @@ pub fn commit_exists(repo: &Path, sha: &str) -> Result<bool> {
     Ok(resolve_revision(repo, &format!("{sha}^{{commit}}"))?.is_some())
 }
 
+/// The patch id `git patch-id --stable` gives each change in <patches>, the
+/// output of `git diff` or `git log -p`, in order: the same for a rebase that
+/// keeps the change's lines. A change that adds and removes no line has none.
+pub fn patch_ids(patches: &str) -> Result<Vec<String>> {
+    use std::io::Write;
+    let mut child = std::process::Command::new("git")
+        .args(["patch-id", "--stable"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .context(|| "running git patch-id".to_string())?;
+    let mut input = child.stdin.take().expect("stdin is piped");
+    // A thread writes, so a long input never fills the output pipe while
+    // this one waits to finish writing.
+    let patches = patches.to_string();
+    let writer = std::thread::spawn(move || input.write_all(patches.as_bytes()));
+    let output = child
+        .wait_with_output()
+        .context(|| "running git patch-id".to_string())?;
+    writer
+        .join()
+        .expect("the writer does not panic")
+        .context(|| "writing to git patch-id".to_string())?;
+    if !output.status.success() {
+        fail!(
+            "git patch-id failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .map(str::to_string)
+        .collect())
+}
+
+/// The patch ids of <head>'s own commits in <repo>, oldest first: those
+/// <upstream> lacks, less each whose change <upstream> has in a commit of its
+/// own (`git log --cherry-pick`), and less merges. A rebase onto a newer
+/// <upstream> keeps them while it keeps the lines of each commit, and when it
+/// drops a commit whose change <upstream> took meanwhile.
+pub fn own_patch_ids(repo: &Path, upstream: &str, head: &str) -> Result<Vec<String>> {
+    let range = format!("{upstream}...{head}");
+    let patches = text(
+        repo,
+        &[
+            "log",
+            "--reverse",
+            "--right-only",
+            "--cherry-pick",
+            "--no-merges",
+            "-p",
+            "--format=commit %H",
+            &range,
+        ],
+    )?;
+    patch_ids(&patches)
+}
+
 /// The commits past <base> up to <head>, oldest first.
 pub fn commits_in_range(repo: &Path, base: &str, head: &str) -> Result<Vec<String>> {
     Ok(

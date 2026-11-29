@@ -61,27 +61,9 @@ pub struct Branch<'a> {
 
 /// The patch id git gives <diff>, the same for a rebase that keeps its lines.
 pub fn patch_id(diff: &str) -> Result<String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    let mut child = Command::new("git")
-        .args(["patch-id", "--stable"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|error| crate::fail::Fail::Message(format!("running git patch-id: {error}")))?;
-    child
-        .stdin
-        .take()
-        .expect("stdin is piped")
-        .write_all(diff.as_bytes())
-        .map_err(|error| crate::fail::Fail::Message(format!("writing to git patch-id: {error}")))?;
-    let output = child
-        .wait_with_output()
-        .map_err(|error| crate::fail::Fail::Message(format!("running git patch-id: {error}")))?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    match text.split_whitespace().next() {
-        Some(id) if output.status.success() => Ok(id.to_string()),
-        _ => crate::fail!("git patch-id gave no id for a diff that adds lines"),
+    match crate::git::patch_ids(diff)?.into_iter().next() {
+        Some(id) => Ok(id),
+        None => crate::fail!("git patch-id gave no id for a diff that adds lines"),
     }
 }
 

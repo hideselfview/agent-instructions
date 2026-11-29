@@ -16,7 +16,11 @@
 //! passed every step the landing's change needs in the lane, covered every shots
 //! prefix the branch's own app builds ran since its merge base, and the commit
 //! it built has the branch commit's files at every path the lane's `on` lines
-//! match. A run can cover a prefix by passing narrower shots steps that
+//! match or holds the same own commits as the branch by patch id
+//! (`git::own_patch_ids`): a rebase onto a newer origin/main that keeps each
+//! commit's lines, and drops only commits origin/main took meanwhile, keeps
+//! the branch's build, while after a commit added, dropped or changed only
+//! the files rule can. A run can cover a prefix by passing narrower shots steps that
 //! together ran every shot the prefix selects at the branch commit. An agent
 //! drops a prefix from that set only by recording why
 //! (app_shots_drop.rs), and land prints each drop it honors. Without that
@@ -129,6 +133,11 @@ pub struct Unbuilt {
 /// (the second), or None when git does not have the first.
 pub type Differ<'a> = dyn FnMut(&str, &str) -> Result<Option<Vec<String>>> + 'a;
 
+/// Whether a commit git has (the first argument) holds the same own commits
+/// as another (the second), by the patch id of each commit that origin/main
+/// lacks (`git::own_patch_ids`).
+pub type SamePatches<'a> = dyn FnMut(&str, &str) -> Result<bool> + 'a;
+
 /// How a lane's passing runs stand against one commit.
 enum Search {
     Covers(PassedRun),
@@ -194,16 +203,17 @@ fn missing_shots(
 
 /// The newest of <runs> that covers <target> in <lane>: it passed every step
 /// of <needed>, covered every shots prefix of <required>, and its commit has
-/// <target>'s files at every path the lane's `on` lines match. <differ> gives
-/// the paths where a commit differs from <target>, or None when git does not
-/// have the commit.
+/// <target>'s files at every path the lane's `on` lines match or holds the
+/// same own commits as <target> by patch id (<same>), as a rebase that keeps
+/// each commit's lines leaves them. <differ> gives the paths where a commit
+/// differs from <target>, or None when git does not have the commit.
 fn search(
     config: &Config,
     lane: Lane,
     (needed, required): (&[String], &[String]),
     runs: &[PassedRun],
     target: &str,
-    differ: &mut Differ,
+    (differ, same): (&mut Differ, &mut SamePatches),
     (declared, waiting): (&mut DeclaredNames<'_>, &HashSet<String>),
 ) -> Result<Search> {
     let mut newest = None;
@@ -215,7 +225,7 @@ fn search(
             .into_iter()
             .map(str::to_string)
             .collect();
-        if paths.is_empty()
+        if (paths.is_empty() || same(&run.commit.sha, target)?)
             && needed.iter().all(|step| run.steps.contains(step))
             && missing_shots(run, required, (lane, target), declared, waiting).is_empty()
         {
@@ -241,7 +251,9 @@ pub struct Coverage {
 /// Finds the covering build or newest unbuilt candidate for each lane the
 /// landing's own commits change. <passed> gives the branch's passing runs in
 /// a lane, newest first, and <shots_required> gives the prefixes they must
-/// cover: those the branch's app builds ran, less the dropped ones.
+/// cover: those the branch's app builds ran, less the dropped ones. <differ>
+/// and <same> compare a run's commit with <branch> (`search`).
+#[allow(clippy::too_many_arguments)]
 pub fn needs(
     config: &Config,
     changed: &[String],
@@ -249,6 +261,7 @@ pub fn needs(
     passed: &mut dyn FnMut(Lane) -> Result<Vec<PassedRun>>,
     shots_required: &mut dyn FnMut(Lane) -> Result<Vec<String>>,
     differ: &mut Differ,
+    same: &mut SamePatches,
     (declared, waiting): (&mut DeclaredNames<'_>, &HashSet<String>),
 ) -> Result<Coverage> {
     let mut covering = Vec::new();
@@ -272,7 +285,7 @@ pub fn needs(
             asked,
             &runs,
             branch,
-            differ,
+            (&mut *differ, &mut *same),
             (&mut *declared, waiting),
         )? {
             Search::Covers(run) => covering.push((lane, run)),
@@ -506,6 +519,8 @@ impl<'a> BranchBuilds<'a> {
             ShotsToCover::Build(_) => Vec::new(),
         };
         let scenes = crate::app_waiting_shots::scenes(&waiting);
+        // The branch's own patches, read once for every run it is compared with.
+        let mut target_patches: Option<Vec<String>> = None;
         let coverage = needs(
             config,
             changed,
@@ -534,6 +549,13 @@ impl<'a> BranchBuilds<'a> {
                     return Ok(None);
                 }
                 paths_between(top, commit, target).map(Some)
+            },
+            &mut |commit, target| {
+                let own = |head: &str| crate::git::own_patch_ids(top, "origin/main", head);
+                if target_patches.is_none() {
+                    target_patches = Some(own(target)?);
+                }
+                Ok(target_patches.as_ref() == Some(&own(commit)?))
             },
             (
                 &mut |lane, commit| declarations.names(lane, commit),

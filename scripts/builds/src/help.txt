@@ -2114,8 +2114,20 @@ built again.
                               own app builds ran since its merge base with
                               origin/main, and the commit it built has
                               <branch>'s files at every path the lane's `on`
-                              lines match. The branch's own app builds are the
-                              runs whose caller requested <ref> or whose
+                              lines match or holds the same own commits as
+                              <branch>: the commits that origin/main lacks,
+                              each by its patch id, oldest first, less each
+                              whose change origin/main has in a commit of its
+                              own. So a passing build still covers <branch>
+                              after a rebase onto a newer origin/main that
+                              keeps the lines of every commit and drops only
+                              commits that origin/main took meanwhile: land
+                              never builds the result, and CI checks main.
+                              After the branch adds, drops or changes a
+                              commit, a build covers it only when the commit
+                              it built has <branch>'s files at those paths.
+                              The branch's own app
+                              builds are the runs whose caller requested <ref> or whose
                               target is a commit the branch holds since its
                               merge base, however many other runs came
                               after them. They

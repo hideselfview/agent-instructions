@@ -68,6 +68,7 @@ fn check_shots(
                 .find(|(known, _)| *known == commit)
                 .map(|(_, list)| paths(list)))
         },
+        &mut |_, _| Ok(false),
         (
             &mut |_, commit| panic!("these prefixes need no declarations at {commit}"),
             &HashSet::new(),
@@ -861,4 +862,90 @@ fn a_landing_that_changes_only_comments_of_app_files_needs_no_app_build() {
         )
         .is_err()
     );
+}
+
+/// A passing build of a branch covers it after a rebase onto a newer
+/// origin/main that keeps the patch of each of its commits, even when main
+/// changed the app's files meanwhile and the rebase dropped a commit that
+/// landed on main by then. A commit the branch changes after the build needs
+/// a new one.
+#[test]
+fn a_rebase_that_keeps_every_patch_keeps_the_branchs_app_build() {
+    let scratch = crate::testing::Scratch::new("app-landing-rebase");
+    let places = scratch.places();
+    let dir = scratch.dir.join("bae");
+    crate::testing::repo(&dir, "target 1\n");
+    let write = |path: &str, text: &str| {
+        std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(path), text).unwrap();
+    };
+    let git = |args: &[&str]| crate::testing::git(&dir, args);
+    let head = || crate::testing::git_out(&dir, &["rev-parse", "HEAD"]);
+    write(
+        ".app-build",
+        "step mac macos ./macos.sh\non bae-macos/ macos\n",
+    );
+    for file in ["a", "b", "c"] {
+        write(&format!("bae-macos/{file}.swift"), "one\n");
+    }
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "base"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&["checkout", "-q", "-b", "work"]);
+    write("bae-macos/c.swift", "two\n");
+    git(&["commit", "-q", "-a", "-m", "lands on main first"]);
+    let upstreamed = head();
+    let since: i64 = crate::testing::git_out(&dir, &["log", "-1", "--format=%at"])
+        .parse()
+        .unwrap();
+    write("bae-macos/a.swift", "two\n");
+    git(&["commit", "-q", "-a", "-m", "the branch's own change"]);
+    let built = head();
+    let store = crate::lists::fixtures::make_store_named(&places, "demo", &["bae"]);
+    let run = crate::app_timing::RunRecord {
+        started_at: since + 1,
+        repo: "bae".to_string(),
+        lane: Lane::MAC,
+        checkout: "mac-1".to_string(),
+        built_ref: "work".to_string(),
+        requested_commit: None,
+        built_commit: Some(built.into()),
+        who: None,
+        wait_ms: 0,
+        outcome: RunEnd::Passed,
+        load: None,
+        steps: vec![StepRecord {
+            at_merge_base: None,
+            name: "macos".to_string(),
+            kind: StepKind::Step,
+            started_at: since + 1,
+            wall_ms: 1,
+            cpu_ms: 1,
+            result: StepResult::Passed,
+            shots: None,
+        }],
+    };
+    crate::app_timing::record(&store.database(), &run).unwrap();
+    // Main takes the branch's first commit and changes another app file.
+    git(&["checkout", "-q", "--detach", "origin/main"]);
+    git(&["cherry-pick", &upstreamed]);
+    write("bae-macos/b.swift", "two\n");
+    git(&["commit", "-q", "-a", "-m", "main moves on"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&["checkout", "-q", "work"]);
+    git(&["rebase", "-q", "origin/main"]);
+    let check = |tip: String| {
+        cmd_landing_coverage(
+            &places,
+            &crate::args::Args::of(
+                crate::command::Command::AppBuild(crate::command::app_build::LandingCoverage),
+                &[dir.display().to_string(), tip, "work".into()],
+            )
+            .unwrap(),
+        )
+    };
+    check(head()).unwrap();
+    write("bae-macos/a.swift", "three\n");
+    git(&["commit", "-q", "-a", "--amend", "--no-edit"]);
+    assert!(check(head()).is_err(), "a changed commit needs a new build");
 }
