@@ -1,9 +1,10 @@
 import CoreGraphics
 import Foundation
 
-/// The size of each component scene's board, in points: the preview row's
-/// cell, which `builds shots` measures and writes as `board-sizes.json`
-/// before the capture starts, naming the file in `BUILDS_SHOTS_BOARD_SIZES`.
+/// The size of each component scene's board, in points: the box of what the
+/// preview row's cell holds, which `builds shots` measures and writes as
+/// `board-sizes.json` before the capture starts, naming the file in
+/// `BUILDS_SHOTS_BOARD_SIZES`.
 struct ShotBoardSizes {
     private struct Entry: Decodable {
         let width: Double

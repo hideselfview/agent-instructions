@@ -2312,7 +2312,11 @@ built again.
                               `ShotScene` that frames the whole screen or a
                               component at its board's size, and its look, a
                               `ShotLook`, which dresses a scene's view and
-                              window. The host app's `@main` type calls
+                              window. A preview row's cell can be wider than
+                              the simulator's screen, so the board of an iOS
+                              preview row takes in the box of what the row's
+                              cell holds, where a mac or android board takes
+                              in the whole cell. The host app's `@main` type calls
                               `ShotHost.main(<scenes>, in: <look>)`, and its
                               Info.plist declares a scene manifest. The
                               UI-testing bundle's shots test calls

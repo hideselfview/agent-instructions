@@ -49,7 +49,8 @@ enum ShotFrame {
     /// The whole screen of the simulator, the view in a window that fills
     /// it, with the safe areas the app's own window gets.
     case screen
-    /// A design-system component, drawn at its board's size, the preview
-    /// row's cell (`ShotBoardSizes`), in the middle of the screen.
+    /// A design-system component, drawn at its board's size, the box of
+    /// what the preview row's cell holds (`ShotBoardSizes`), in the middle
+    /// of the screen.
     case component
 }

@@ -495,3 +495,99 @@ async fn a_row_reports_the_window_or_sheet_its_cell_draws_from_the_cells_corner(
     assert_eq!(plain.radius, 0.0);
     assert!(plain.frame.width > 0.0);
 }
+
+/// A preview page of one row whose 900-point cell holds a 120 by 30 box, 10
+/// points below the cell's top, with a button 40 points in from the box's
+/// left.
+const NARROW_PREVIEW: &str = r#"<!doctype html><html><head><meta charset="utf-8">
+<style>body{margin:0;font:13px sans-serif}.row{display:flex}
+.row-cell{width:900px;padding-top:10px}
+.part{width:120px;height:30px;padding-left:40px;box-sizing:border-box}</style></head>
+<body><div id="root"></div><script>
+const h = React.createElement;
+ReactDOM.createRoot(document.getElementById('root')).render(h('div', {className: 'row'},
+  h('span', {className: 'row-name'}, 'Narrow'),
+  h('div', {className: 'row-cell'}, h('div', {className: 'part'}, h('button', null, 'Set up')))));
+</script></body></html>"#;
+
+/// An iOS row's board is the box of what its cell holds, which the
+/// simulator's screen can show, and a mac row's board is the whole cell.
+#[tokio::test]
+async fn an_ios_row_is_the_box_its_cell_holds_and_a_mac_row_is_the_cell() {
+    let root = fixture::tree(&[]);
+    fixture::write(
+        root.path(),
+        "design/system/components/Narrow/preview.html",
+        NARROW_PREVIEW,
+    );
+    let rows = fixture::with_browser_at(root.path(), 2.0, async |server, chrome| {
+        let url = server.preview_url("Narrow");
+        let mut rows = Vec::new();
+        for platform in [Platform::Ios, Platform::Mac] {
+            let page = chrome.new_page().await.unwrap();
+            rows.push(
+                render_row(
+                    &page,
+                    "Narrow",
+                    "narrow",
+                    &url,
+                    platform,
+                    marks(platform, &[]),
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        rows
+    })
+    .await;
+    let read = |row: &Drawn| {
+        let width = u32::from_be_bytes(row.png[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(row.png[20..24].try_into().unwrap());
+        let button = row
+            .read
+            .elements
+            .iter()
+            .find(|e| e.role == Role::Button)
+            .expect("the button");
+        (
+            (row.size.width, row.size.height),
+            (width, height),
+            (button.bounds.x, button.bounds.y),
+        )
+    };
+    assert_eq!(read(&rows[0]), ((120.0, 30.0), (240, 60), (40.0, 0.0)));
+    assert_eq!(read(&rows[1]), ((900.0, 40.0), (1800, 80), (40.0, 10.0)));
+}
+
+/// An iOS row whose cell holds nothing has no box to draw, and fails by
+/// its component's and state's names.
+#[tokio::test]
+async fn an_ios_row_whose_cell_holds_nothing_fails() {
+    let root = fixture::tree(&[]);
+    fixture::write(
+        root.path(),
+        "design/system/components/Empty/preview.html",
+        &two_rows("40px"),
+    );
+    let message = fixture::with_browser(root.path(), async |server, chrome| {
+        let page = chrome.new_page().await.unwrap();
+        render_row(
+            &page,
+            "Empty",
+            "first",
+            &server.preview_url("Empty"),
+            Platform::Ios,
+            marks(Platform::Ios, &[]),
+        )
+        .await
+        .err()
+        .expect("a refusal")
+        .to_string()
+    })
+    .await;
+    assert!(
+        message.contains("Empty") && message.contains("'first'"),
+        "{message}"
+    );
+}

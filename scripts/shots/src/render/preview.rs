@@ -10,6 +10,7 @@
 //! element that holds the drawing (settings.rs). A preview with no rows is
 //! one state, `default`, drawn by the whole page.
 
+use crate::backend::{self, RowBoard};
 use crate::design::Frame;
 use crate::names::{Platform, state_id};
 use crate::render::Drawn;
@@ -56,6 +57,8 @@ pub(crate) enum PreviewError {
     },
     #[error("{0} has no <head> to load the design system in")]
     NoHead(String),
+    #[error("{component}'s row '{state}' holds nothing to draw")]
+    EmptyRow { component: String, state: String },
 }
 
 /// The preview page with the design system loaded ahead of its script.
@@ -95,10 +98,11 @@ pub(crate) struct Marks<'a> {
 
 pub(crate) enum CaptureArea {
     Page,
-    Cell(Bounds),
+    Frame(Bounds),
 }
 
-/// Captures the whole preview page or one cell without resizing the viewport.
+/// Captures the whole preview page or one frame of it without resizing the
+/// viewport.
 /// The picture is the compositor's latest frame: a capture from the page
 /// (`from_surface(false)`) returns a flat dark picture of the browser window
 /// with none of the page in it.
@@ -115,7 +119,7 @@ pub(crate) async fn capture(
             width: metrics.css_content_size.width,
             height: metrics.css_content_size.height,
         },
-        CaptureArea::Cell(frame) => frame,
+        CaptureArea::Frame(frame) => frame,
     };
     let png = page
         .screenshot(
@@ -136,15 +140,15 @@ pub(crate) async fn capture(
     Ok(board::Rendered { png, frame })
 }
 
-/// Moves the row <row> down to the next whole point when its cell <cell> starts
-/// between two, and moves the rows below it with it; the row's own layout does
-/// not change. A row that starts on a third of a point paints its edges a
+/// Moves the row <row> down to the next whole point when its board's box,
+/// which the JavaScript <frame> gives, starts between two, and moves the rows
+/// below it with it; the row's own layout does not change. A row that starts on a third of a point paints its edges a
 /// device pixel from where the same row paints when it starts on a whole
 /// point, and the app's shot of a row starts at the shot's own origin. The next
 /// whole device pixel, a half point, paints differently from the whole point.
-async fn start_on_whole_point(page: &DrawPage, row: &str, cell: &str) -> Result<(), BoardError> {
+async fn start_on_whole_point(page: &DrawPage, row: &str, frame: &str) -> Result<(), BoardError> {
     page.evaluate(format!(
-        "(() => {{ const row = {row}; const top = {cell}.getBoundingClientRect().y; \
+        "(() => {{ const row = {row}; const top = {frame}.y; \
          const shift = Math.ceil(top - 1e-6) - top; \
          if (shift > 0) {{ \
            const margin = parseFloat(getComputedStyle(row).marginTop); \
@@ -156,9 +160,23 @@ async fn start_on_whole_point(page: &DrawPage, row: &str, cell: &str) -> Result<
     Ok(())
 }
 
+/// The JavaScript that gives the box of a row's board, whose cell the
+/// JavaScript <cell> gives, as <board> says.
+fn board_box(cell: &str, board: RowBoard) -> String {
+    match board {
+        RowBoard::Cell => format!("{cell}.getBoundingClientRect()"),
+        RowBoard::Contents => format!(
+            "(() => {{ const range = document.createRange(); \
+             range.selectNodeContents({cell}); return range.getBoundingClientRect(); }})()"
+        ),
+    }
+}
+
 /// Loads the preview at `url` and draws the row of `state`, at the page's device
-/// scale: the picture of its cell and the elements inside it, measured
-/// from the cell's top-left, read as `platform`'s boards are. `marks` are what
+/// scale: the picture of its board's box and the elements of its cell, measured
+/// from the box's top-left, read as `platform`'s boards are. The box is the
+/// cell, or what the cell holds, as `platform`'s backend says (`RowBoard`); a
+/// page with no rows is the box of the whole page. `marks` are what
 /// marks the page's rows and the app's boards. The page's body gets the app's
 /// class (`shots-body-class`), if any, from its creation, so the fonts that
 /// class names load while the page loads, and a row that several apps shoot
@@ -190,8 +208,8 @@ pub(crate) async fn render_row(
         .map_err(board::protocol)?
         .into_value()
         .map_err(board::protocol)?;
-    let (row, cell) = if names.is_empty() && state == "default" {
-        (None, "document.body".to_string())
+    let (row, cell, board) = if names.is_empty() && state == "default" {
+        (None, "document.body".to_string(), RowBoard::Cell)
     } else {
         let index = names
             .iter()
@@ -203,14 +221,15 @@ pub(crate) async fn render_row(
             })?;
         let row = format!("document.querySelectorAll({})[{index}]", js(&marks.row));
         let cell = format!("{row}.querySelector({})", js(&marks.cell));
-        (Some(row), cell)
+        (Some(row), cell, backend::of(platform).reading().row_board)
     };
+    let frame = board_box(&cell, board);
     if let Some(row) = row {
-        start_on_whole_point(page, &row, &cell).await?;
+        start_on_whole_point(page, &row, &frame).await?;
     }
     let rect: Bounds = page
         .evaluate(format!(
-            "(() => {{ const r = {cell}.getBoundingClientRect(); \
+            "(() => {{ const r = {frame}; \
              return {{x: r.x, y: r.y, width: r.width, height: r.height}}; }})()"
         ))
         .await
@@ -234,7 +253,13 @@ pub(crate) async fn render_row(
         .run(DescribeNodeParams::builder().object_id(object).build())
         .await
         .map_err(board::protocol)?;
-    let rendered = capture(page, CaptureArea::Cell(rect)).await?;
+    if rect.width <= 0.0 || rect.height <= 0.0 {
+        return Err(PreviewError::EmptyRow {
+            component: component.to_string(),
+            state: state.to_string(),
+        });
+    }
+    let rendered = capture(page, CaptureArea::Frame(rect)).await?;
     let elements = read::elements_in(
         page,
         *described.result.node.backend_node_id.inner(),

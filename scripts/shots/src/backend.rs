@@ -26,6 +26,19 @@ pub(crate) struct Reading {
     pub(crate) shot_lists_windows: bool,
     /// The value a board writes for a secure field holding <typed>.
     pub(crate) secure_value: fn(&str) -> String,
+    /// What the board of a component's preview row takes in.
+    pub(crate) row_board: RowBoard,
+}
+
+/// What the board of a component's preview row takes in, which is the frame
+/// the platform's harness draws the component in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowBoard {
+    /// The row's whole cell. The harness's window grows to any cell.
+    Cell,
+    /// The box of what the cell holds. The harness draws on a screen of a
+    /// fixed size, narrower than the cell of a preview row.
+    Contents,
 }
 
 /// What the comparison allows a platform's shots.
@@ -118,6 +131,7 @@ impl Backend for Mac {
                     "\u{F79A}".to_string()
                 }
             },
+            row_board: RowBoard::Cell,
         }
     }
     fn allowances(&self) -> Allowances {
@@ -164,6 +178,8 @@ impl Backend for Ios {
             // only the board's list says what covers what.
             shot_lists_windows: false,
             secure_value: plain_bullets,
+            // A preview row's cell can be wider than the simulator's screen.
+            row_board: RowBoard::Contents,
         }
     }
     // The web row's allowances, which hold with no platform branch.
@@ -200,6 +216,7 @@ impl Backend for Android {
             // Compose roles, never menu or dialog).
             shot_lists_windows: false,
             secure_value: plain_bullets,
+            row_board: RowBoard::Cell,
         }
     }
     fn allowances(&self) -> Allowances {
@@ -240,6 +257,7 @@ impl Backend for Web {
             menu_button_is_popup: false,
             shot_lists_windows: true,
             secure_value: plain_bullets,
+            row_board: RowBoard::Cell,
         }
     }
     fn allowances(&self) -> Allowances {
