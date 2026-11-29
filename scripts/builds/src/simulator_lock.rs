@@ -13,6 +13,7 @@
 use crate::fail::Result;
 use crate::host_lock::{Held, HostLock};
 use crate::places::Places;
+use crate::simulator::device_name;
 
 /// A run's lease on one of a host's simulator devices, held until it drops.
 pub struct Lease {
@@ -25,11 +26,6 @@ impl Lease {
     pub fn device(&self) -> String {
         self.device.clone()
     }
-}
-
-/// The name of <host>'s simulator device <number>, counted from 1.
-pub fn device_name(number: usize) -> String {
-    format!("{}-{number}", crate::simulator::DEVICE)
 }
 
 /// The lease file of <host>'s device <number>.

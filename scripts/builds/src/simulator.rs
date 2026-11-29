@@ -53,6 +53,11 @@ fn is_builds_device(name: &str) -> bool {
     name == DEVICE || device_number(name).is_some()
 }
 
+/// The name of builds' device <number>, counted from 1: `builds-2`.
+pub fn device_name(number: usize) -> String {
+    format!("{DEVICE}-{number}")
+}
+
 /// The number of the device builds keeps named <name>: 2 for `builds-2`.
 fn device_number(name: &str) -> Option<usize> {
     let number = name.strip_prefix(DEVICE)?.strip_prefix('-')?;
