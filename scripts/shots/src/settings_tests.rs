@@ -144,7 +144,7 @@ fn a_design_only_line_names_single_rows_as_component_dot_row() {
 fn a_shots_line_it_cannot_read_is_refused() {
     for (line, why) in [
         ("shots-capture", "names no app"),
-        ("shots-capture ios ./x.sh", "names no app"),
+        ("shots-capture tv ./x.sh", "names no app"),
         ("shots-capture mac", "nothing else"),
         ("shots-declared mac a b", "more than one declare folder"),
         ("shots-declared mac ../out", "outside the repo"),
@@ -161,7 +161,7 @@ fn a_shots_line_it_cannot_read_is_refused() {
             "shots-window mac .a\nshots-window mac .b",
             "second window selector",
         ),
-        ("shots-body-class ios a", "names no app"),
+        ("shots-body-class tv a", "names no app"),
         ("shots-body-class android", "nothing else"),
         ("shots-body-class android a b", "more than one class"),
         (
@@ -174,7 +174,7 @@ fn a_shots_line_it_cannot_read_is_refused() {
         ),
         ("shots-design-only", "names no app"),
         ("shots-design-only mac", "names no component"),
-        ("shots-design-only ios Sym", "names no app"),
+        ("shots-design-only tv Sym", "names no app"),
         ("shots-design-only android Logo.", "names no row"),
         ("shots-design-only android .inline", "names no component"),
         ("shots-guess x", "no line builds shots knows"),
@@ -250,5 +250,5 @@ fn a_line_that_names_an_app_no_line_gives_is_refused() {
         let error = Settings::parse(line).unwrap_err().to_string();
         assert!(error.contains("names no app"), "{line}: {error}");
     }
-    assert!(Settings::parse("app windows ios\n").is_err());
+    assert!(Settings::parse("app windows avalonia\n").is_err());
 }
