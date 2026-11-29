@@ -17,6 +17,8 @@ enum ShotError: Error, CustomStringConvertible {
     case pngEncodingFailed(String)
     /// XCUITest gave a toggle a value other than 1 or 0.
     case toggleValue(String)
+    /// The host app's tree held no window with the scene's identifier.
+    case noScreenWindow(String)
 
     var description: String {
         switch self {
@@ -42,6 +44,9 @@ enum ShotError: Error, CustomStringConvertible {
         case .toggleValue(let value):
             "XCUITest gives a toggle the value \(value), which is neither on "
                 + "(1) nor off (0)"
+        case .noScreenWindow(let id):
+            "the tree of scene \(id) holds no window with the identifier "
+                + "\(ShotLaunch.screen)"
         }
     }
 }

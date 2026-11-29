@@ -77,24 +77,28 @@ struct ShotElementList: Encodable {
     /// The elements of the app's tree `host`, the snapshot of the shots
     /// host app, that the scene's window shows inside `frame`, the scene's
     /// frame on the screen, boxed in points from its top-left, which is the
-    /// shot's top-left.
+    /// shot's top-left. A tree with no window of the scene fails.
     static func read(
         board: String,
         host: XCUIElementSnapshot,
         frame: CGRect,
         scale: Int
     ) throws -> Self {
-        var elements: [Element] = []
-        for window in host.children
-        where window.identifier == ShotLaunch.screen {
-            try add(
-                window,
-                parent: nil,
-                in: frame,
-                origin: frame.origin,
-                to: &elements
-            )
+        guard
+            let window = host.children.first(where: {
+                $0.identifier == ShotLaunch.screen
+            })
+        else {
+            throw ShotError.noScreenWindow(board)
         }
+        var elements: [Element] = []
+        try add(
+            window,
+            parent: nil,
+            in: frame,
+            origin: frame.origin,
+            to: &elements
+        )
         return Self(
             board: board,
             size: Size(width: frame.width, height: frame.height),

@@ -201,6 +201,26 @@ final class ShotRunnerTests: XCTestCase {
         XCTAssertNoThrow(try list("ios.harness.alert"))
     }
 
+    func testATreeWithNoWindowOfTheSceneFails() {
+        let tree = Snapshot(
+            elementType: .application,
+            children: [Snapshot(elementType: .window, identifier: "other")]
+        )
+        XCTAssertThrowsError(
+            try ShotElementList.read(
+                board: "ios.harness.form",
+                host: tree,
+                frame: CGRect(x: 0, y: 0, width: 100, height: 100),
+                scale: 3
+            )
+        ) { error in
+            XCTAssertTrue(
+                "\(error)".contains(ShotLaunch.screen),
+                "\(error)"
+            )
+        }
+    }
+
     func testASelectionThatPicksNoSceneFails() throws {
         XCTAssertThrowsError(try capture("ios.missing.")) { error in
             XCTAssertTrue(
@@ -244,5 +264,33 @@ private struct List: Decodable {
         let height: Double
 
         var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    }
+}
+
+/// A node of an accessibility tree that a test builds by hand.
+private final class Snapshot: NSObject, XCUIElementSnapshot {
+    let elementType: XCUIElement.ElementType
+    let identifier: String
+    let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let value: Any? = nil
+    let title = ""
+    let label = ""
+    let isEnabled = true
+    let horizontalSizeClass = XCUIElement.SizeClass.unspecified
+    let verticalSizeClass = XCUIElement.SizeClass.unspecified
+    let placeholderValue: String? = nil
+    let isSelected = false
+    let hasFocus = false
+    let children: [XCUIElementSnapshot]
+    let dictionaryRepresentation: [XCUIElement.AttributeName: Any] = [:]
+
+    init(
+        elementType: XCUIElement.ElementType,
+        identifier: String = "",
+        children: [XCUIElementSnapshot] = []
+    ) {
+        self.elementType = elementType
+        self.identifier = identifier
+        self.children = children
     }
 }
