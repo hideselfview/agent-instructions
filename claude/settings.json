@@ -1,4 +1,5 @@
 {
+  "syncClaudeAiSkills": false,
   "env": {
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
     "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
@@ -11,7 +12,6 @@
       "Bash(killall:*)",
       "Bash(builds ack:*)"
     ],
-    "defaultMode": "bypassPermissions",
     "deny": [
       "NotebookEdit",
       "RemoteTrigger",
@@ -20,9 +20,15 @@
       "DesignSync",
       "ReportFindings",
       "Skill(code-review)"
-    ]
+    ],
+    "defaultMode": "bypassPermissions"
   },
-  "model": "sonnet",
+  "model": "opus",
+  "skillOverrides": {
+    "design": "off",
+    "design-sync": "off",
+    "code-review": "off"
+  },
   "hooks": {
     "SessionStart": [
       {
@@ -163,6 +169,7 @@
   "theme": "dark",
   "editorMode": "vim",
   "remoteControlAtStartup": false,
+  "crossSessionInbound": "accept",
   "agentPushNotifEnabled": true,
   "skipAutoPermissionPrompt": true,
   "autoMode": {
@@ -171,11 +178,5 @@
       "push to github, even to main"
     ]
   },
-  "voiceEnabled": true,
-  "syncClaudeAiSkills": false,
-  "skillOverrides": {
-    "design": "off",
-    "design-sync": "off",
-    "code-review": "off"
-  }
+  "voiceEnabled": true
 }
