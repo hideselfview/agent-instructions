@@ -80,7 +80,7 @@ struct ShotElementList: Encodable {
     ) throws -> Self {
         var elements: [Element] = []
         for window in host.children where !holdsMark(window) {
-            add(
+            try add(
                 window,
                 parent: nil,
                 in: frame,
@@ -106,7 +106,7 @@ struct ShotElementList: Encodable {
         in area: CGRect,
         origin: CGPoint,
         to elements: inout [Element]
-    ) {
+    ) throws {
         let box = node.frame
         let overlaps =
             box.maxX > area.minX && box.minX < area.maxX
@@ -117,11 +117,13 @@ struct ShotElementList: Encodable {
             ? area.intersection(box) : area
         var holder = parent
         if !isPartOfHolder(node, parent.map { elements[$0] }) {
-            elements.append(Element(node: node, origin: origin, parent: parent))
+            elements.append(
+                try Element(node: node, origin: origin, parent: parent)
+            )
             holder = elements.count - 1
         }
         for child in node.children {
-            add(
+            try add(
                 child,
                 parent: holder,
                 in: passed,
@@ -178,14 +180,14 @@ struct ShotElementList: Encodable {
 extension ShotElementList.Element {
     /// The element a tree node is, boxed from `origin`: its role from the
     /// platform's own type, its words and value as the tree gives them.
-    init(node: XCUIElementSnapshot, origin: CGPoint, parent: Int?) {
+    init(node: XCUIElementSnapshot, origin: CGPoint, parent: Int?) throws {
         let role = Self.role(of: node.elementType)
-        self.init(
+        try self.init(
             role: role,
             native: node.elementType.name,
             label: node.label.isEmpty ? nil : node.label,
             value: role == "text" || role == "radio" || role == "stepper"
-                ? nil : Self.valueText(node.value, role: role),
+                ? nil : try Self.valueText(node.value, role: role),
             placeholder: node.placeholderValue.flatMap {
                 $0.isEmpty ? nil : $0
             },
@@ -202,14 +204,18 @@ extension ShotElementList.Element {
         )
     }
 
-    /// A toggle's value 1 or 0 is written `"on"` or `"off"`; any other
-    /// value as the tree gives it, a secure field's bullets among them.
-    private static func valueText(_ value: Any?, role: String) -> String? {
+    /// A toggle's value 1 or 0 is written `"on"` or `"off"`, and any other
+    /// toggle value fails; any other role's value is written as the tree
+    /// gives it, a secure field's bullets among them.
+    private static func valueText(_ value: Any?, role: String) throws
+        -> String?
+    {
         guard let value else { return nil }
         let text = "\(value)"
         switch (role, text) {
         case ("toggle", "1"): return "on"
         case ("toggle", "0"): return "off"
+        case ("toggle", _): throw ShotError.toggleValue(text)
         default: return text.isEmpty ? nil : text
         }
     }

@@ -11,6 +11,8 @@ enum ShotError: Error, CustomStringConvertible {
     /// The shots host app said why it could not answer the launch.
     case hostFailed(String, String)
     case pngEncodingFailed(String)
+    /// XCUITest gave a toggle a value other than 1 or 0.
+    case toggleValue(String)
 
     var description: String {
         switch self {
@@ -30,6 +32,9 @@ enum ShotError: Error, CustomStringConvertible {
             "the shots host app could not show \(what): \(why)"
         case .pngEncodingFailed(let id):
             "failed to PNG-encode scene \(id)"
+        case .toggleValue(let value):
+            "XCUITest gives a toggle the value \(value), which is neither on "
+                + "(1) nor off (0)"
         }
     }
 }
