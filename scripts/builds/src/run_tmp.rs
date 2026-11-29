@@ -278,6 +278,7 @@ impl crate::command::Command {
             )
             | BuildApp
             | Lock
+            | Simulator
             | Remote(remote::Run | remote::Step)
             | Shots(shots::Checker)
             | Web(web::Picture) => true,

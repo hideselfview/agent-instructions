@@ -831,6 +831,7 @@ impl crate::command::Command {
             | Version
             | Install
             | Programs
+            | Simulator
             | SccacheTmpdir
             | Toolchain
             | Agent(agent::Start)

@@ -1516,7 +1516,8 @@ it when the host has none, and deletes it and creates it again when its type
 or runtime differs. builds then boots the device (`xcrun simctl bootstatus
 <id> -b`) and runs the test or shots line with the device's id in
 BUILDS_SIMULATOR. builds never touches a device with another name: those are
-the person's.
+the person's. `builds simulator run` runs a command outside the repo's app
+build the same way.
 
 Before each mac lane step that opens windows, after it takes the host's
 window lock, the lane reads the host's display once, this Mac included:
@@ -2627,6 +2628,22 @@ built again.
                               group and stop builds lock too, even while it
                               waits in the queue. Use this for commands outside
                               the repo's app build
+  {simulator}
+                              wait for this Mac's simulator lock, then run
+                              the command holding it, with builds' simulator
+                              device booted and its id in BUILDS_SIMULATOR,
+                              as a test or shots run of the ios lane gets
+                              them; run it as a background task. When the
+                              .app-build of the repo at the current folder
+                              names a device type in its `simulator` line,
+                              builds readies the device as an ios lane run
+                              does. Otherwise builds boots its device as it
+                              is, and fails when this Mac has none, naming
+                              the app build that makes it. The lock lasts
+                              until the command's last process exits.
+                              SIGTERM, SIGINT and SIGHUP go to the command's
+                              whole process group and stop builds simulator
+                              run too, even while it waits for the lock
   {queue #1}
                               show each lane's app checkouts, free or with
                               their holder, when and why builds added each one

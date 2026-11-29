@@ -639,6 +639,7 @@ impl Args {
             )
             | BuildApp
             | Lock
+            | Simulator
             | Programs
             | Queue
             | Takeover

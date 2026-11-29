@@ -216,6 +216,7 @@ impl crate::command::Command {
             | Discard
             | Cargo
             | Lock
+            | Simulator
             | Queue
             | Takeover
             | AppClone

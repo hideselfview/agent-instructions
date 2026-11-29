@@ -269,6 +269,7 @@ impl crate::command::Command {
             | Toolchain
             | Web(web::Picture)
             | Agent(agent::Run | agent::Resume)
+            | Simulator
             | Review(
                 review::Run
                 | review::Copy

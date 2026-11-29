@@ -157,6 +157,7 @@ impl Args {
             | Retire
             | BuildApp
             | Lock
+            | Simulator
             | Programs
             | Queue
             | Takeover

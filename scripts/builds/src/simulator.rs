@@ -343,11 +343,44 @@ pub fn ready(
             udid.to_string()
         }
     };
+    boot(run, &udid)?;
+    Ok(Ok(udid))
+}
+
+/// Boots the host's device `builds` as an app build left it, of whatever
+/// type, on the host's one iOS runtime, the build its Xcode chose, with
+/// <run> as for `ready`: for a run whose repo names no device type. Returns
+/// the device's id, or why the host cannot run it, and fails when the host
+/// has no such device, naming the app build that makes it.
+pub fn ready_as_it_is(
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+) -> Result<std::result::Result<String, Unusable>> {
+    let runtime = match xcodes_runtime(run)? {
+        Ok(runtime) => runtime,
+        Err(unusable) => return Ok(Err(unusable)),
+    };
+    let devices = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
+    let Some(device) = devices
+        .iter()
+        .find(|device| device.name == DEVICE && device.runtime == runtime.identifier)
+    else {
+        fail!(
+            "the host has no simulator device {DEVICE} on {}: an app build that runs tests or shots in the simulator makes it, such as `builds app-build <repo> <ref> --test <Class>` of an ios change",
+            runtime.name
+        );
+    };
+    boot(run, &device.udid)?;
+    Ok(Ok(device.udid.clone()))
+}
+
+/// Boots the device <udid>, and returns once it has booted, with <run> as
+/// for `ready`.
+fn boot(run: &mut dyn FnMut(&str, &str) -> Result<String>, udid: &str) -> Result<()> {
     run(
-        &format!("xcrun simctl bootstatus {} -b", sh_quote(&udid)),
+        &format!("xcrun simctl bootstatus {} -b", sh_quote(udid)),
         "booting the simulator device builds",
     )?;
-    Ok(Ok(udid))
+    Ok(())
 }
 
 /// The command that lists a host's simulator runtime disk images.

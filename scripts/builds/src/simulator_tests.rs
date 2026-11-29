@@ -153,6 +153,52 @@ fn ready_makes_boots_and_names_the_device_on_the_host() {
 }
 
 #[test]
+fn a_run_with_no_device_type_boots_the_device_builds_as_it_is() {
+    let mut asked = Vec::new();
+    let mut run = |script: &str, _: &str| -> Result<String> {
+        asked.push(script.to_string());
+        Ok(match script {
+            RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
+            MATCHES => matches("23C55"),
+            DEVICES => format!(
+                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "MINE", "name": "iPhone 17", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "OURS", "name": "builds", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+            ),
+            _ => String::new(),
+        })
+    };
+    assert_eq!(ready_as_it_is(&mut run).unwrap(), Ok("OURS".to_string()));
+    assert_eq!(
+        asked,
+        [
+            RUNTIMES.to_string(),
+            MATCHES.to_string(),
+            DEVICES.to_string(),
+            "xcrun simctl bootstatus 'OURS' -b".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn a_run_with_no_device_type_fails_on_a_host_with_no_device_builds() {
+    let mut run = |script: &str, _: &str| -> Result<String> {
+        Ok(match script {
+            RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
+            MATCHES => matches("23C55"),
+            DEVICES => format!(
+                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "MINE", "name": "iPhone 17", "deviceTypeIdentifier": "{PHONE}"}}]}}}}"#
+            ),
+            other => panic!("builds touched a device: {other}"),
+        })
+    };
+    let error = ready_as_it_is(&mut run).unwrap_err().to_string();
+    assert!(
+        error.contains("no simulator device builds on iOS 27.2"),
+        "{error}"
+    );
+    assert!(error.contains("builds app-build"), "{error}");
+}
+
+#[test]
 fn ready_names_a_runtime_that_runs_no_device_of_the_type() {
     let mut run = |script: &str, _: &str| -> Result<String> {
         Ok(match script {

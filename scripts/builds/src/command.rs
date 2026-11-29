@@ -132,6 +132,7 @@ declare! {
         BuildApp => [["build-app"]], ["builds build-app <repo> <app> [<ref>]"];
         Lock => [["lock"]], ["builds lock <repo> --lane <app> <command> [<args>...]"];
         Programs => [["programs"]], ["builds programs hold -- <command> [<args>...]"];
+        Simulator => [["simulator"]], ["builds simulator run -- <command> [<args>...]"];
         Queue => [["queue"]], [
             "builds queue <repo> [--lane <app>]",
             "builds queue <repo> top <pid>",

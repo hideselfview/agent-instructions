@@ -200,6 +200,7 @@ mod shots_program;
 mod side_git;
 mod simulator;
 mod simulator_lock;
+mod simulator_run;
 mod sizes;
 mod sleeps;
 mod spotlight;
@@ -576,6 +577,7 @@ fn run(
         Waits => waits::cmd_waits(args),
         InstallHook => install_hook::cmd_install_hook(args),
         Lock => lock::cmd_lock(&Places::from_env()?, system, args),
+        Simulator => simulator_run::cmd_simulator(&Places::from_env()?, system, args),
         AppBuild(app_build::Build) => crate::app_build::cmd_app_build(&as_called(session)?, args),
         AppBuild(app_build::LandingCoverage) => {
             crate::app_landing::cmd_landing_coverage(&Places::from_env()?, args)

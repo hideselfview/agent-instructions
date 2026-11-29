@@ -178,6 +178,7 @@ impl crate::command::Command {
             | Discard
             | BuildApp
             | Lock
+            | Simulator
             | Programs
             | Queue
             | Takeover

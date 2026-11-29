@@ -279,6 +279,7 @@ impl crate::command::Command {
                 | app_build::RecordHanded,
             )
             | Lock
+            | Simulator
             | Programs
             | Queue
             | Takeover
