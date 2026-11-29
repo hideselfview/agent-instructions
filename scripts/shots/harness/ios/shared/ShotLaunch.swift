@@ -1,0 +1,23 @@
+/// What the UI test and the shots host app say to each other. The UI test
+/// launches the host with the checker's `BUILDS_SHOTS_*` variables, and the
+/// host answers each launch with a mark: an accessibility element of a
+/// window of its own, which no alert or sheet of the scene hides, and which
+/// the element list leaves out.
+enum ShotLaunch {
+    /// The variable that names the scene a launch shows. A launch without
+    /// it lists the scenes the request selects instead.
+    static let scene = "BUILDS_SHOTS_SCENE"
+
+    /// The prefix of the variables the UI test passes on to the host.
+    static let variablePrefix = "BUILDS_SHOTS_"
+
+    /// The mark's identifier once the host shows the scene settled, or has
+    /// listed the scenes. The mark's frame is the scene's frame on the
+    /// screen, and a listing's mark gives the selected scenes' ids in its
+    /// label, one a line.
+    static let ready = "builds.shots.ready"
+
+    /// The mark's identifier when the host could not show the scene or list
+    /// the scenes. Its label says why.
+    static let failed = "builds.shots.failed"
+}

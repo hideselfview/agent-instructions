@@ -1517,7 +1517,7 @@ or runtime differs. builds then boots the device (`xcrun simctl bootstatus
 <id> -b`) and runs the test or shots line with the device's id in
 BUILDS_SIMULATOR. builds never touches a device with another name: those are
 the person's. `builds simulator run` runs a command outside the repo's app
-build the same way.
+build the same way, such as the tests of builds' iOS shots harness.
 
 Before each mac lane step that opens windows, after it takes the host's
 window lock, the lane reads the host's display once, this Mac included:
@@ -1693,9 +1693,9 @@ version` prints. The boards version is a hash of the files that draw a board,
 the boards library's files among them, and the versions of the packages the
 checker uses. A platform's capture version is a hash of those and of the files
 that take only that platform's shots: the harness sources the checker holds for
-mac or for android and the file that lists them, and for web the file that
-takes a page's shots in Chrome. No file takes only ios shots, so the ios
-capture version hashes the files the boards version hashes. The comparison
+mac, ios or android and the file that lists them, and for web the file that
+takes a page's shots in Chrome. The tests of a harness (scripts/shots/harness-tests)
+are in no version. The comparison
 version is a hash of the files that compare a shot with its board and write the
 findings and the report, with the boards library's files and the same package
 versions (scripts/builds/build_source.rs lists the files each version reads). A
@@ -2292,6 +2292,46 @@ built again.
                               capture version covers the harness's sources
                               (below).
   {shots #3}
+                              write the ios harness, the Swift code that
+                              takes an app's shots in its UI tests on the
+                              simulator, into <folder>, as `harness mac`
+                              writes the mac one. SwiftUI builds no
+                              accessibility elements in a unit test on the
+                              simulator, so the harness runs in two halves,
+                              each in a folder of <folder>: the app's shots
+                              host app, an app target that the repo builds
+                              only for its shots with the app's views and
+                              scenes, compiles `host`, and the app's
+                              UI-testing bundle, which targets the host app,
+                              compiles `tests`; both compile `shared`. The app
+                              gives the harness its scenes, each a
+                              `ShotScene` that frames the whole screen or a
+                              component at its board's size, and its look, a
+                              `ShotLook`, which dresses a scene's view and
+                              window. The host app's `@main` type calls
+                              `ShotHost.main(<scenes>, in: <look>)`, and its
+                              Info.plist declares a scene manifest. The
+                              UI-testing bundle's shots test calls
+                              `ShotRunner.capture(XCUIApplication())`, which
+                              launches the host app once to list the
+                              selected scenes and once for each of them,
+                              waits for the mark the host app shows once the
+                              scene has settled, cuts XCUIScreen's
+                              screenshot to the scene's frame and writes the
+                              elements of the host app's XCUITest snapshot.
+                              The status bar and the home indicator are in
+                              every shot of a screen, and the app's boards
+                              name them with shots-unshot. An alert, a sheet
+                              or a menu hides the screen under it from the
+                              snapshot, as from VoiceOver, so its shot lists
+                              only what it shows. ShotScene.swift,
+                              ShotLook.swift, ShotHost.swift and
+                              ShotRunner.swift state the interface. The
+                              capture version covers the harness's sources
+                              (below). agent-instructions runs the harness's
+                              own tests with `builds simulator run --
+                              scripts/shots/harness-tests/ios/test.sh`
+  {shots #4}
                               write the android harness, the Kotlin code
                               that takes an app's shots inside the app's
                               Robolectric tests, into <folder>, which the
@@ -2327,7 +2367,7 @@ built again.
                               activity-compose and Compose's ui-test-junit4.
                               BoardShot.kt and ShotLook.kt state the
                               interface.
-  {shots #4}
+  {shots #5}
                               run the shots checker, which checks the shots
                               of the repo it runs in against the repo's
                               boards, with these arguments; builds gives it
@@ -2569,7 +2609,9 @@ built again.
                               draws it for the app. The checker runs a
                               capture command from the repo's top with
                               BUILDS_SHOTS_OUT (the folder to write each
-                              <name>@<platform>.png and .json into),
+                              <name>@<word>.png and .json into, the word
+                              being the platform's: macos, ios, android or
+                              web),
                               BUILDS_SHOTS_SELECT (the shots to take, comma
                               separated, each a name prefix, or =<name> for
                               the shot of exactly that name, as a run with
@@ -2593,7 +2635,8 @@ built again.
                               and removes after. On mac and ios the checker
                               also sets a copy of each variable with
                               TEST_RUNNER_ in front, which Xcode passes to
-                              the test process
+                              the test process, and the ios harness's UI test
+                              passes each variable on to the shots host app
   {build-app}
                               holding one of the lane's locks, check out <ref>
                               (default origin/main, after a fetch) in that app
@@ -2643,7 +2686,10 @@ built again.
                               until the command's last process exits.
                               SIGTERM, SIGINT and SIGHUP go to the command's
                               whole process group and stop builds simulator
-                              run too, even while it waits for the lock
+                              run too, even while it waits for the lock.
+                              agent-instructions runs the tests of builds'
+                              iOS shots harness this way
+                              (scripts/shots/harness-tests/ios/test.sh)
   {queue #1}
                               show each lane's app checkouts, free or with
                               their holder, when and why builds added each one

@@ -1,2 +1,3 @@
 /target
 /.build
+/harness-tests/ios/.build

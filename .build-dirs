@@ -12,10 +12,13 @@
 # each builds alone only for its own tests and clippy. The shots checker
 # builds Chrome's protocol bindings and the image decoder.
 # scripts/shots/.build is where `swift test` builds the tests of the Mac
-# harness (scripts/shots/Package.swift).
+# harness (scripts/shots/Package.swift), and scripts/shots/harness-tests/ios/.build
+# is where the tests of the iOS harness build, the Xcode project XcodeGen
+# generates and its derived data (scripts/shots/harness-tests/ios/test.sh).
 #
 # path                    cap
 scripts/builds/target     10G
 scripts/boards/target     2G
 scripts/shots/target      4G
 scripts/shots/.build      2G
+scripts/shots/harness-tests/ios/.build 2G

@@ -179,6 +179,9 @@ fn a_platform_s_harness_is_in_no_other_platform_s_capture_version() {
         (Taker::Mac, "harness/mac/ShotScene.swift"),
         (Taker::Mac, "harness/mac/display/shot-display.py"),
         (Taker::Mac, "src/harness/mac.rs"),
+        (Taker::Ios, "harness/ios/host/ShotScene.swift"),
+        (Taker::Ios, "harness/ios/tests/ShotRunner.swift"),
+        (Taker::Ios, "src/harness/ios.rs"),
         (Taker::Android, "harness/android/BoardShot.kt"),
         (Taker::Android, "src/harness/android.rs"),
         (Taker::Web, "src/capture/web.rs"),
@@ -187,7 +190,7 @@ fn a_platform_s_harness_is_in_no_other_platform_s_capture_version() {
     for file in own.iter().map(|(_, file)| *file).chain(shared) {
         write(&scripts, &format!("shots/{file}"), "// 1\n");
     }
-    for side in [Taker::Mac, Taker::Android, Taker::Web] {
+    for side in [Taker::Mac, Taker::Ios, Taker::Android, Taker::Web] {
         let names = shots_names(&scripts, Side::Capture(side));
         for (taker, file) in own {
             assert_eq!(
@@ -209,6 +212,36 @@ fn a_platform_s_harness_is_in_no_other_platform_s_capture_version() {
             !boards.contains(&format!("shots/{file}")),
             "{file}: {boards:?}"
         );
+    }
+}
+
+/// The tests of a harness, beside its sources, change no version: the iOS
+/// harness's test app and UI tests and the project that builds them.
+#[test]
+fn a_harness_s_own_tests_are_in_no_version() {
+    let scratch = Scratch::new("build-source-harness-tests");
+    let scripts = scripts(&scratch, "builds");
+    let tests = [
+        "harness-tests/ios/project.yml",
+        "harness-tests/ios/Tests/ShotRunnerTests.swift",
+        "harness-tests/mac/WaitTests.swift",
+    ];
+    for file in tests {
+        write(&scripts, &format!("shots/{file}"), "// 1\n");
+    }
+    for side in [
+        Side::Boards,
+        Side::Capture(Taker::Mac),
+        Side::Capture(Taker::Ios),
+        Side::Comparison,
+    ] {
+        let names = shots_names(&scripts, side);
+        for file in tests {
+            assert!(
+                !names.contains(&format!("shots/{file}")),
+                "{side:?} and {file}: {names:?}"
+            );
+        }
     }
 }
 

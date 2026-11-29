@@ -1,0 +1,46 @@
+# The tests of the iOS harness's own code (scripts/shots/harness/ios): a shots
+# host app that shows test scenes, and a UI-testing bundle that takes their
+# shots. An app compiles the harness's sources from the folder `builds shots
+# harness ios` writes, never through this project. test.sh generates the
+# project with XcodeGen and runs the tests.
+name: ShotHarness
+options:
+  bundleIdPrefix: builds.shots
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  ShotHarnessHost:
+    type: application
+    platform: iOS
+    sources:
+      - Host
+      - ../../harness/ios/host
+      - ../../harness/ios/shared
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        SWIFT_VERSION: "6.2"
+  ShotHarnessTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Tests
+      - ../../harness/ios/tests
+      - ../../harness/ios/shared
+    dependencies:
+      - target: ShotHarnessHost
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.2"
+schemes:
+  ShotHarness:
+    build:
+      targets:
+        ShotHarnessHost: all
+        ShotHarnessTests: [test]
+    test:
+      targets:
+        - ShotHarnessTests

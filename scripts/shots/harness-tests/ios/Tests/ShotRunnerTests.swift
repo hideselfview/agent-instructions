@@ -1,0 +1,188 @@
+import XCTest
+
+@MainActor
+final class ShotRunnerTests: XCTestCase {
+    private var out: URL!
+    private var boardSizes: URL!
+
+    override func setUp() async throws {
+        out = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(
+            at: out,
+            withIntermediateDirectories: true
+        )
+        boardSizes = out.appendingPathComponent("board-sizes.json")
+        try Data(
+            #"{"ios.component.harness-label": {"width": 120, "height": 44}}"#
+                .utf8
+        )
+        .write(to: boardSizes)
+    }
+
+    private func capture(_ select: String) throws {
+        try ShotRunner.capture(
+            XCUIApplication(),
+            environment: [
+                "BUILDS_SHOTS_OUT": out.path,
+                "BUILDS_SHOTS_BOARD_SIZES": boardSizes.path,
+                "BUILDS_SHOTS_SELECT": select,
+            ]
+        )
+    }
+
+    private func list(_ id: String) throws -> List {
+        try JSONDecoder()
+            .decode(
+                List.self,
+                from: Data(
+                    contentsOf: out.appendingPathComponent("\(id)@ios.json")
+                )
+            )
+    }
+
+    private func picture(_ id: String) throws -> CGSize {
+        let image = try XCTUnwrap(
+            UIImage(
+                contentsOfFile: out.appendingPathComponent("\(id)@ios.png")
+                    .path
+            )
+        )
+        return CGSize(
+            width: image.size.width * image.scale,
+            height: image.size.height * image.scale
+        )
+    }
+
+    func testAScreenListsEachElementInsideTheScreen() throws {
+        try capture("=ios.harness.form")
+        let list = try list("ios.harness.form")
+        XCTAssertEqual(list.platform, "ios")
+        XCTAssertEqual(list.scale, 3)
+        XCTAssertEqual(
+            try picture("ios.harness.form"),
+            CGSize(
+                width: list.size.width * 3,
+                height: list.size.height * 3
+            )
+        )
+        let named = list.elements.filter {
+            $0.label != nil || $0.placeholder != nil
+        }
+        XCTAssertEqual(
+            named.map(\.summary),
+            [
+                "text Hello -",
+                "button Press -",
+                "toggle Wi-Fi on",
+                "text Wi-Fi -",
+                "field Password \u{2022}\u{2022}\u{2022}",
+            ]
+        )
+        let screen = CGRect(
+            x: 0,
+            y: 0,
+            width: list.size.width,
+            height: list.size.height
+        )
+        for element in named {
+            XCTAssertTrue(screen.contains(element.bounds.rect), element.summary)
+        }
+        let toggle = try XCTUnwrap(named.first { $0.role == "toggle" })
+        let words = try XCTUnwrap(named.first { $0.summary == "text Wi-Fi -" })
+        XCTAssertTrue(toggle.bounds.rect.contains(words.bounds.rect))
+        XCTAssertEqual(
+            list.elements.filter { $0.role == "toggle" }.count,
+            1,
+            "the switch the toggle holds is the toggle"
+        )
+    }
+
+    func testAnAlertHidesTheScreenUnderIt() throws {
+        try capture("=ios.harness.alert")
+        let list = try list("ios.harness.alert")
+        let named = list.elements.filter { $0.label != nil }
+        XCTAssertTrue(named.contains { $0.native == "Alert" })
+        XCTAssertTrue(named.contains { $0.summary == "text Delete? -" })
+        XCTAssertTrue(named.contains { $0.summary == "button Cancel -" })
+        XCTAssertTrue(named.contains { $0.summary == "button Delete -" })
+        XCTAssertFalse(named.contains { $0.label == "Hello" })
+        XCTAssertFalse(
+            named.contains { $0.label?.contains("scroll bar") == true }
+        )
+    }
+
+    func testAComponentIsCutToItsBoardSize() throws {
+        try capture("=ios.component.harness-label")
+        let list = try list("ios.component.harness-label")
+        XCTAssertEqual(list.size, List.Size(width: 120, height: 44))
+        XCTAssertEqual(
+            try picture("ios.component.harness-label"),
+            CGSize(width: 360, height: 132)
+        )
+        let label = try XCTUnwrap(list.elements.first { $0.label == "Label" })
+        XCTAssertEqual(label.role, "text")
+        XCTAssertTrue(
+            CGRect(x: 0, y: 0, width: 120, height: 44)
+                .contains(label.bounds.rect)
+        )
+    }
+
+    func testAFailedSceneFailsTheCaptureAfterTheOthers() throws {
+        XCTAssertThrowsError(try capture("ios.harness.")) { error in
+            let failed = error as? ShotRunner.Failed
+            XCTAssertEqual(failed?.failures.count, 1)
+            XCTAssertTrue(
+                failed?.failures.first?
+                    .hasPrefix("ios.harness.broken: ") == true,
+                "\(error)"
+            )
+        }
+        XCTAssertNoThrow(try list("ios.harness.form"))
+        XCTAssertNoThrow(try list("ios.harness.alert"))
+    }
+
+    func testASelectionThatPicksNoSceneFails() throws {
+        XCTAssertThrowsError(try capture("ios.missing.")) { error in
+            XCTAssertTrue(
+                "\(error)".contains("no scene the run takes starts with"),
+                "\(error)"
+            )
+        }
+    }
+}
+
+/// The element list as the checker reads it.
+private struct List: Decodable {
+    let platform: String
+    let size: Size
+    let scale: Int
+    let elements: [Element]
+
+    struct Size: Decodable, Equatable {
+        let width: Double
+        let height: Double
+    }
+
+    struct Element: Decodable {
+        let role: String
+        let native: String
+        let label: String?
+        let value: String?
+        let placeholder: String?
+        let bounds: Bounds
+
+        var summary: String {
+            "\(role) \(label ?? placeholder ?? "-") \(value ?? "-")"
+        }
+    }
+
+    struct Bounds: Decodable {
+        let x: Double
+        let y: Double
+        let width: Double
+        let height: Double
+
+        var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    }
+}

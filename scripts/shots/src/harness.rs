@@ -12,17 +12,21 @@ use std::path::{Path, PathBuf};
 // one platform's harness keeps the other's capture version (builds'
 // build_source.rs).
 mod android;
+mod ios;
 mod mac;
 pub(crate) use android::ANDROID;
+pub(crate) use ios::IOS;
 pub(crate) use mac::MAC;
 
-/// A file of a harness: its name and its contents.
+/// A file of a harness: its path in the harness's folder and its contents.
 pub(crate) type File = (&'static str, &'static str);
 
 /// One platform's harness.
 pub(crate) struct Harness {
-    /// The sources the app's tests compile: mac's in its shots test bundle,
-    /// android's in its test source set.
+    /// The sources the app compiles: mac's in its shots test bundle,
+    /// android's in its test source set, and ios's in two targets, from the
+    /// folders of the two halves: `host` and `shared` in its shots host app,
+    /// `tests` and `shared` in its UI-testing bundle.
     pub(crate) bundle: &'static [File],
     /// The tool that leases the shot display, `DISPLAY_TOOL`, with the
     /// sources it builds the display's keeper from; none for a platform
@@ -33,7 +37,8 @@ pub(crate) struct Harness {
 /// The file of `Harness::display` that a shot's test runs.
 pub(crate) const DISPLAY_TOOL: &str = "shot-display.py";
 
-/// The file <name> of the harness folder, as the program carries it.
+/// The file <name> of the harness folder <folder>, as the program carries
+/// it. A <name> with a `/` is a file of a folder inside it.
 macro_rules! file {
     ($folder:literal, $name:literal) => {
         (
@@ -81,15 +86,7 @@ impl Harness {
         let files: Vec<File> = self.bundle.iter().copied().chain([IGNORE]).collect();
         let held = held(into)?;
         if let Some(held) = &held {
-            let wanted: BTreeMap<&str, &[u8]> = files
-                .iter()
-                .map(|(name, text)| (*name, text.as_bytes()))
-                .collect();
-            let same = held.len() == wanted.len()
-                && held.iter().all(|(name, contents)| {
-                    wanted.get(name.as_str()).copied() == contents.as_deref()
-                });
-            if same {
+            if *held == wanted(&files) {
                 return Ok(());
             }
             let ours = held
@@ -129,19 +126,36 @@ pub(crate) fn write_display_tool(files: &[File]) -> Result<tempfile::TempDir, Ha
     Ok(folder)
 }
 
-/// Writes <files> into the folder <folder>, which it makes.
+/// Writes <files> into the folder <folder>, which it makes with the folders
+/// inside it that the files' paths name.
 fn write_files(folder: &Path, files: &[File]) -> Result<(), HarnessError> {
-    std::fs::create_dir_all(folder).map_err(write_error(folder))?;
     for (name, text) in files {
         let path = folder.join(name);
+        let parent = path.parent().unwrap_or(folder);
+        std::fs::create_dir_all(parent).map_err(write_error(parent))?;
         std::fs::write(&path, text).map_err(write_error(&path))?;
     }
     Ok(())
 }
 
-/// A folder's entries by name: a file's contents, and none for an entry that
-/// is no file.
+/// A folder's entries by their path in it, a folder inside it with the
+/// entries it holds: a file's contents, and none for an entry that is no
+/// file.
 type Entries = BTreeMap<String, Option<Vec<u8>>>;
+
+/// The entries of a folder that holds <files> and nothing else.
+fn wanted(files: &[File]) -> Entries {
+    let mut wanted = Entries::new();
+    for (name, text) in files {
+        let mut folder = Path::new(name).parent();
+        while let Some(path) = folder.filter(|path| !path.as_os_str().is_empty()) {
+            wanted.insert(path.to_string_lossy().into_owned(), None);
+            folder = path.parent();
+        }
+        wanted.insert(name.to_string(), Some(text.as_bytes().to_vec()));
+    }
+    wanted
+}
 
 /// What the folder <folder> holds; no value when there is no folder.
 fn held(folder: &Path) -> Result<Option<Entries>, HarnessError> {
@@ -150,19 +164,38 @@ fn held(folder: &Path) -> Result<Option<Entries>, HarnessError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(write_error(folder)(error)),
     };
-    let mut held = BTreeMap::new();
+    let mut held = Entries::new();
+    add_held(folder, entries, "", &mut held)?;
+    Ok(Some(held))
+}
+
+/// Adds <entries>, those of <folder>, whose path in the folder `held` reads
+/// is <prefix>, to <held>, with the entries of each folder among them.
+fn add_held(
+    folder: &Path,
+    entries: std::fs::ReadDir,
+    prefix: &str,
+    held: &mut Entries,
+) -> Result<(), HarnessError> {
     for entry in entries {
         let entry = entry.map_err(write_error(folder))?;
         let path = entry.path();
         let kind = entry.file_type().map_err(write_error(&path))?;
-        let contents = if kind.is_file() {
-            Some(std::fs::read(&path).map_err(write_error(&path))?)
-        } else {
-            None
-        };
-        held.insert(entry.file_name().to_string_lossy().into_owned(), contents);
+        let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        if kind.is_file() {
+            held.insert(
+                name,
+                Some(std::fs::read(&path).map_err(write_error(&path))?),
+            );
+            continue;
+        }
+        held.insert(name.clone(), None);
+        if kind.is_dir() {
+            let inside = std::fs::read_dir(&path).map_err(write_error(&path))?;
+            add_held(&path, inside, &format!("{name}/"), held)?;
+        }
     }
-    Ok(Some(held))
+    Ok(())
 }
 
 #[cfg(test)]

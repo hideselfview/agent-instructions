@@ -215,6 +215,7 @@ declare! {
                 "builds shots draws --at <rev> --against <rev> [--board <name>]... [--component \
                  <name>]...",
                 "builds shots harness mac --into <folder>",
+                "builds shots harness ios --into <folder>",
                 "builds shots harness android --into <folder>",
                 "builds shots \
                  run|scenes|capture|check|lint|runtime|chrome|components|states|version|recheck \

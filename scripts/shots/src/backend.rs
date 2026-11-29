@@ -148,7 +148,7 @@ impl Backend for Ios {
         true
     }
     fn harness(&self) -> Option<&'static Harness> {
-        None
+        Some(&crate::harness::IOS)
     }
     // The web row's reading and allowances, which hold with no platform
     // branch.

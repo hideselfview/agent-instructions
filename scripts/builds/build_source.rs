@@ -82,9 +82,11 @@ pub enum Taker {
 /// The files and folders of the shots crate that take one platform's shots
 /// and nothing else, so that a change to them keeps what the other platforms'
 /// runs and every board picture depend on.
-const TAKERS: [(&str, Taker); 5] = [
+const TAKERS: [(&str, Taker); 7] = [
     ("shots/harness/mac", Taker::Mac),
     ("shots/src/harness/mac.rs", Taker::Mac),
+    ("shots/harness/ios", Taker::Ios),
+    ("shots/src/harness/ios.rs", Taker::Ios),
     ("shots/harness/android", Taker::Android),
     ("shots/src/harness/android.rs", Taker::Android),
     ("shots/src/capture/web.rs", Taker::Web),

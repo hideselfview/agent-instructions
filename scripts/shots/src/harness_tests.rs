@@ -11,6 +11,23 @@ fn names(folder: &Path) -> BTreeSet<String> {
         .collect()
 }
 
+/// The paths in <folder> of the files in it and in its subfolders.
+fn paths(folder: &Path) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type().unwrap().is_dir() {
+            for inside in paths(&entry.path()) {
+                found.insert(format!("{name}/{inside}"));
+            }
+        } else {
+            found.insert(name);
+        }
+    }
+    found
+}
+
 fn carried(files: &[File]) -> BTreeSet<String> {
     files.iter().map(|(name, _)| name.to_string()).collect()
 }
@@ -19,6 +36,13 @@ fn carried(files: &[File]) -> BTreeSet<String> {
 fn the_program_carries_every_file_of_the_android_harness() {
     let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/android");
     assert_eq!(carried(ANDROID.bundle), names(&harness));
+}
+
+#[test]
+fn the_program_carries_every_file_of_the_ios_harness() {
+    let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/ios");
+    assert_eq!(carried(IOS.bundle), paths(&harness));
+    assert!(IOS.display.is_none());
 }
 
 #[test]
@@ -50,6 +74,48 @@ fn a_written_bundle_holds_the_sources_and_keeps_git_out() {
         std::fs::read_dir(into.parent().unwrap()).unwrap().count(),
         1
     );
+}
+
+#[test]
+fn a_written_ios_bundle_holds_each_half_in_its_folder_and_keeps_git_out() {
+    let scratch = tempfile::tempdir().unwrap();
+    let into = scratch.path().join("shots-harness");
+    IOS.write_bundle(&into).unwrap();
+    let mut wanted = carried(IOS.bundle);
+    wanted.insert(".gitignore".to_string());
+    assert_eq!(paths(&into), wanted);
+    for (name, text) in IOS.bundle {
+        assert_eq!(std::fs::read_to_string(into.join(name)).unwrap(), *text);
+    }
+}
+
+#[test]
+fn writing_the_same_ios_sources_again_touches_no_file() {
+    let scratch = tempfile::tempdir().unwrap();
+    let into = scratch.path().join("harness");
+    IOS.write_bundle(&into).unwrap();
+    let file = into.join("host/ShotScene.swift");
+    let early = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(early)
+        .unwrap();
+    IOS.write_bundle(&into).unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), early);
+}
+
+#[test]
+fn a_file_added_inside_a_half_s_folder_is_replaced_whole() {
+    let scratch = tempfile::tempdir().unwrap();
+    let into = scratch.path().join("harness");
+    IOS.write_bundle(&into).unwrap();
+    std::fs::write(into.join("tests/Removed.swift"), "old").unwrap();
+    std::fs::create_dir(into.join("old-half")).unwrap();
+    IOS.write_bundle(&into).unwrap();
+    assert!(!into.join("tests/Removed.swift").exists());
+    assert!(!into.join("old-half").exists());
 }
 
 #[test]

@@ -23,8 +23,9 @@
 //!   checker holds runs (harness.rs). The checker writes the tool before it
 //!   starts the command and removes it after.
 //!
-//! On mac each variable is also set with `TEST_RUNNER_` in front, which Xcode
-//! passes to the test process under the plain name.
+//! On mac and ios each variable is also set with `TEST_RUNNER_` in front,
+//! which Xcode passes to the test process under the plain name. The ios
+//! harness's UI test passes them on to the shots host app it launches.
 //!
 //! A web app has no harness: its `shots-stage` line names the command that
 //! serves each shot's page, and the checker takes the shot itself (web.rs).

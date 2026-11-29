@@ -119,7 +119,7 @@ pub(crate) enum Action {
     /// holds this harness untouched. It refuses a folder that holds other
     /// files.
     Harness {
-        /// The platform whose harness to write: mac or android.
+        /// The platform whose harness to write: mac, ios or android.
         platform: String,
         /// The folder to write, such as <app>/shots-harness.
         #[arg(long)]
