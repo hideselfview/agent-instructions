@@ -388,13 +388,13 @@ fn setup_deletes_the_devices_numbered_past_the_hosts_count_and_leaves_the_others
 fn a_host_keeps_a_device_for_each_share_of_its_memory_and_cores_and_at_least_one() {
     let gib = 1u64 << 30;
     // The M1: 10 cores, 16 GB.
-    assert_eq!(device_count(&format!("10\n{}\n", 16 * gib)).unwrap(), 2);
+    assert_eq!(count_of(&format!("10\n{}\n", 16 * gib)).unwrap(), 2);
     // This Mac: 14 cores, 48 GB.
-    assert_eq!(device_count(&format!("14\n{}\n", 48 * gib)).unwrap(), 3);
-    assert_eq!(device_count(&format!("4\n{}\n", 8 * gib)).unwrap(), 1);
-    assert_eq!(device_count(&format!("2\n{}\n", 4 * gib)).unwrap(), 1);
-    assert!(device_count("10\n").is_err());
-    assert!(device_count("ten 16").is_err());
+    assert_eq!(count_of(&format!("14\n{}\n", 48 * gib)).unwrap(), 3);
+    assert_eq!(count_of(&format!("4\n{}\n", 8 * gib)).unwrap(), 1);
+    assert_eq!(count_of(&format!("2\n{}\n", 4 * gib)).unwrap(), 1);
+    assert!(count_of("10\n").is_err());
+    assert!(count_of("ten 16").is_err());
 }
 
 /// A host whose Xcode has the iOS SDK 24B8118 and chose the runtime build

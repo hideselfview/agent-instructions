@@ -33,10 +33,7 @@ pub fn cmd_simulator(
     let mut run = |script: &str, what: &str| {
         crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
     };
-    let devices = crate::simulator::device_count(&run(
-        crate::simulator::HARDWARE,
-        "reading this Mac's cores and memory",
-    )?)?;
+    let devices = crate::simulator::device_count(&mut run)?;
     let Some(lease) = crate::simulator_lock::take(
         places,
         crate::host::LOCAL,

@@ -840,13 +840,10 @@ impl StepRunner for LocalSteps<'_> {
     }
 
     fn simulator_devices(&mut self) -> Result<usize> {
-        crate::simulator::device_count(
-            &crate::host::output_of(
-                self.system.sh(crate::simulator::HARDWARE),
-                "reading this Mac's cores and memory",
-            )
-            .map_err(Fail::Message)?,
-        )
+        let system = self.system;
+        crate::simulator::device_count(&mut |script, what| {
+            crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
+        })
     }
 
     fn ready_simulator(
@@ -927,10 +924,8 @@ impl StepRunner for RemoteSteps<'_, '_> {
     }
 
     fn simulator_devices(&mut self) -> Result<usize> {
-        crate::simulator::device_count(&self.remote.on_host(
-            crate::simulator::HARDWARE,
-            "reading the host's cores and memory",
-        )?)
+        let remote = &mut *self.remote;
+        crate::simulator::device_count(&mut |script, what| remote.on_host(script, what))
     }
 
     fn ready_simulator(

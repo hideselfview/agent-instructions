@@ -64,7 +64,7 @@ fn device_number(name: &str) -> Option<usize> {
 }
 
 /// The command that prints a host's cores and memory in bytes, a line each.
-pub const HARDWARE: &str = "sysctl -n hw.ncpu hw.memsize";
+const HARDWARE: &str = "sysctl -n hw.ncpu hw.memsize";
 
 /// The memory one run in a device of its own takes, in GiB, with a share for
 /// the system and the other lanes' builds beside it. On 2026-11-29, booting
@@ -81,10 +81,16 @@ const GIB_PER_DEVICE: u64 = 8;
 /// between launches the device took under 0.2.
 const CORES_PER_DEVICE: u64 = 4;
 
+/// How many devices builds keeps on the host, read with <run>, which runs a
+/// script on the host and returns what it printed (`count_of`).
+pub fn device_count(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<usize> {
+    count_of(&run(HARDWARE, "reading the host's cores and memory")?)
+}
+
 /// How many devices builds keeps on a host with <said>, what `HARDWARE`
 /// printed: one for each `GIB_PER_DEVICE` of its memory and each
 /// `CORES_PER_DEVICE` of its cores, the fewer of the two, and at least one.
-pub fn device_count(said: &str) -> Result<usize> {
+fn count_of(said: &str) -> Result<usize> {
     let numbers: Vec<u64> = said
         .split_whitespace()
         .map(|word| word.parse::<u64>())
@@ -633,7 +639,7 @@ pub fn set_up(
         &run(INDEX, "reading Apple's index of simulator runtimes")?,
         &choice.sdk_build,
     )?;
-    let count = device_count(&run(HARDWARE, "reading the host's cores and memory")?)?;
+    let count = device_count(run)?;
     let plan = setup_plan(
         &images(&run(IMAGES, "reading the host's simulator runtime images")?)?,
         &devices(&run(DEVICES, "reading the host's simulator devices")?)?,
