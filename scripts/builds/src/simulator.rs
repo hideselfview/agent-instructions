@@ -451,28 +451,32 @@ pub fn ready(
         )?;
     }
     let udid = match plan.device {
-        UseOrCreate::Use(udid) => udid,
+        UseOrCreate::Use(udid) => {
+            if let Some(unusable) = in_home(run, root, name, &udid)? {
+                return Ok(Err(unusable));
+            }
+            udid
+        }
         UseOrCreate::Create => create(run, root, name, device_type, &runtime)?,
     };
-    boot_linked(run, root, name, &udid)
+    boot(run, name, &udid)?;
+    Ok(Ok(udid))
 }
 
-/// Boots the device <name>, whose id is <udid>, when it keeps its data in
-/// the builds root, with <run> as for `ready`: its id, or that it keeps its
-/// data in the home folder.
-fn boot_linked(
+/// Why the existing device <name>, whose id is <udid>, cannot run, when it
+/// keeps its data in the home folder, with <run> as for `ready`. A device
+/// that `create` made keeps it in the builds root.
+fn in_home(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
     root: &BuildsRoot,
     name: &str,
     udid: &str,
-) -> Result<std::result::Result<String, Unusable>> {
-    if !is_linked(run, root, name, udid)? {
-        return Ok(Err(Unusable::DataInHome {
+) -> Result<Option<Unusable>> {
+    Ok(
+        (!is_linked(run, root, name, udid)?).then(|| Unusable::DataInHome {
             device: name.to_string(),
-        }));
-    }
-    boot(run, name, udid)?;
-    Ok(Ok(udid.to_string()))
+        }),
+    )
 }
 
 /// Whether the device <name>, whose id is <udid>, keeps its data in the
@@ -574,7 +578,12 @@ pub fn ready_as_it_is(
         })
         .collect();
     let udid = match ours.iter().find(|device| device.name == name) {
-        Some(device) => device.udid.clone(),
+        Some(device) => {
+            if let Some(unusable) = in_home(run, root, name, &device.udid)? {
+                return Ok(Err(unusable));
+            }
+            device.udid.clone()
+        }
         None => match ours.first() {
             Some(other) => create(run, root, name, &other.device_type, &runtime)?,
             None => fail!(
@@ -583,7 +592,8 @@ pub fn ready_as_it_is(
             ),
         },
     };
-    boot_linked(run, root, name, &udid)
+    boot(run, name, &udid)?;
+    Ok(Ok(udid))
 }
 
 /// Boots the device <name>, whose id is <udid>, and returns once it has
