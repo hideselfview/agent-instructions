@@ -53,7 +53,16 @@ pub(crate) struct Allowances {
     pub(crate) spanning_title_box: bool,
     /// Whether the shots draw a window whose corners are compared.
     pub(crate) window_corners: bool,
+    /// What the platform's shot puts between the texts of a board's run of
+    /// texts that it reads as one text: a space where one text of the app
+    /// draws what the board draws as several, or where Compose merges texts,
+    /// and ", " where SwiftUI combines texts into one element.
+    pub(crate) text_joints: &'static [&'static str],
 }
+
+/// The joints of SwiftUI's shots: one `Text` the board draws as several,
+/// and the texts `accessibilityElement(children: .combine)` reads as one.
+const SWIFTUI_JOINTS: &[&str] = &[" ", ", "];
 
 /// One platform's way of declaring shots, and of reading a board to compare
 /// with them.
@@ -139,6 +148,7 @@ impl Backend for Mac {
             glyph_advance_pixels: None,
             spanning_title_box: true,
             window_corners: true,
+            text_joints: SWIFTUI_JOINTS,
         }
     }
 }
@@ -182,9 +192,13 @@ impl Backend for Ios {
             row_board: RowBoard::Contents,
         }
     }
-    // The web row's allowances, which hold with no platform branch.
+    // The web row's allowances, which hold with no platform branch, but
+    // for the joints of SwiftUI's texts.
     fn allowances(&self) -> Allowances {
-        Web.allowances()
+        Allowances {
+            text_joints: SWIFTUI_JOINTS,
+            ..Web.allowances()
+        }
     }
 }
 
@@ -227,6 +241,7 @@ impl Backend for Android {
             glyph_advance_pixels: Some(0.5),
             spanning_title_box: false,
             window_corners: false,
+            text_joints: &[" "],
         }
     }
 }
@@ -265,6 +280,7 @@ impl Backend for Web {
             glyph_advance_pixels: None,
             spanning_title_box: false,
             window_corners: false,
+            text_joints: &[" "],
         }
     }
 }

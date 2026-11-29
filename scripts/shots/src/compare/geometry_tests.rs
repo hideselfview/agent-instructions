@@ -2,6 +2,7 @@ use super::*;
 use crate::compare::Slots;
 use crate::compare::compare;
 use crate::compare::normalize::tests::element;
+use crate::names::Platform;
 use crate::shots::TextStyle;
 
 fn boxed(role: Role, words: &str, x: f64, y: f64, width: f64, height: f64) -> Element {
@@ -25,7 +26,7 @@ fn board() -> Vec<Element> {
 }
 
 fn warnings(board: &[Element], shot: &[Element]) -> Vec<Warning> {
-    let pairs = compare(board, shot, Slots::NONE).pairs;
+    let pairs = compare(Platform::Android, board, shot, Slots::NONE).pairs;
     let offset = frame_offset(board, shot, &pairs);
     let mut all = boxes(board, shot, &pairs, offset, 0.0);
     all.extend(fonts(board, shot, &pairs));
@@ -47,7 +48,7 @@ fn shifted(list: &[Element], dx: f64, dy: f64) -> Vec<Element> {
 fn an_offset_frame_is_one_offset_and_no_element_moves() {
     let board = board();
     let shot = shifted(&board, 6.0, -3.0);
-    let pairs = compare(&board, &shot, Slots::NONE).pairs;
+    let pairs = compare(Platform::Android, &board, &shot, Slots::NONE).pairs;
     assert_eq!(frame_offset(&board, &shot, &pairs), (6.0, -3.0));
     assert!(warnings(&board, &shot).is_empty());
 }
@@ -195,7 +196,7 @@ fn a_text_box_of_another_width_says_nothing_of_the_frames_left_edge() {
         boxed(Role::Text, "Scan", 40.0, 304.9, 331.0, 30.1),
         boxed(Role::Button, "Cancel", 160.0, 364.0, 91.0, 40.0),
     ];
-    let pairs = compare(&board, &shot, Slots::NONE).pairs;
+    let pairs = compare(Platform::Android, &board, &shot, Slots::NONE).pairs;
     let (dx, dy) = frame_offset(&board, &shot, &pairs);
     assert!(dx.abs() < 0.1, "{dx}");
     assert!(dy.abs() < 0.1, "{dy}");
@@ -208,14 +209,14 @@ fn texts_of_another_width_give_the_horizontal_offset_when_nothing_else_does() {
     // offset is still measured, from their left edges.
     let board = vec![boxed(Role::Text, "Pinned", 32.0, 2.0, 360.0, 36.0)];
     let shot = vec![boxed(Role::Text, "Pinned", 28.0, 1.5, 383.0, 36.0)];
-    let pairs = compare(&board, &shot, Slots::NONE).pairs;
+    let pairs = compare(Platform::Android, &board, &shot, Slots::NONE).pairs;
     assert_eq!(frame_offset(&board, &shot, &pairs), (-4.0, -0.5));
 }
 
 /// The geometry warnings of two lists whose shot rounds each glyph advance to
 /// a whole pixel: `slack` points of error for each glyph.
 fn warnings_with_slack(board: &[Element], shot: &[Element], slack: f64) -> Vec<String> {
-    let pairs = compare(board, shot, Slots::NONE).pairs;
+    let pairs = compare(Platform::Android, board, shot, Slots::NONE).pairs;
     let offset = frame_offset(board, shot, &pairs);
     boxes(board, shot, &pairs, offset, slack)
         .iter()
@@ -411,12 +412,12 @@ fn a_folded_run_is_compared_by_the_union_of_its_boxes() {
         boxed(Role::Text, "Artist", 10.0, 26.0, 40.0, 14.0),
     ];
     let shot = vec![boxed(Role::Text, "Title Artist", 10.0, 10.0, 60.0, 30.0)];
-    let pairs = compare(&board, &shot, Slots::NONE).pairs;
+    let pairs = compare(Platform::Android, &board, &shot, Slots::NONE).pairs;
     assert_eq!(pairs.len(), 1);
     assert!(boxes(&board, &shot, &pairs, (0.0, 0.0), 0.0).is_empty());
     assert_eq!(frame_offset(&board, &shot, &pairs), (0.0, 0.0));
     // A shot text that is taller than the run still warns.
     let tall = vec![boxed(Role::Text, "Title Artist", 10.0, 10.0, 60.0, 50.0)];
-    let pairs = compare(&board, &tall, Slots::NONE).pairs;
+    let pairs = compare(Platform::Android, &board, &tall, Slots::NONE).pairs;
     assert_eq!(boxes(&board, &tall, &pairs, (0.0, 0.0), 0.0).len(), 1);
 }

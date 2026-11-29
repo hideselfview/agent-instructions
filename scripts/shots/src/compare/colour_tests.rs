@@ -192,7 +192,7 @@ fn warn(role: Role, board: &Picture, shot: &Picture) -> Vec<String> {
         [labelled(role, "Word", None)],
         [labelled(role, "Word", None)],
     );
-    let found = crate::compare::compare(&b, &s, crate::compare::Slots::NONE);
+    let found = crate::compare::compare(Platform::Android, &b, &s, crate::compare::Slots::NONE);
     pairs(
         Platform::Mac,
         &side(&b, board),
@@ -357,7 +357,7 @@ fn rendered_glyphs_of_the_same_colour_do_not_warn() {
     };
     let b = drawn(&board, "#F26877FF");
     let s = drawn(&shot, "#F7808AFF");
-    let found = crate::compare::compare(&b, &s, crate::compare::Slots::NONE);
+    let found = crate::compare::compare(Platform::Android, &b, &s, crate::compare::Slots::NONE);
     let warnings = pairs(
         Platform::Mac,
         &side(&b, &board),
@@ -450,7 +450,7 @@ fn warn_with_cover(
     let mut b = vec![labelled(Role::Text, "Word", None)];
     let s = [labelled(Role::Text, "Word", None)];
     cover(&mut b);
-    let found = crate::compare::compare(&b, &s, crate::compare::Slots::NONE);
+    let found = crate::compare::compare(Platform::Android, &b, &s, crate::compare::Slots::NONE);
     pairs(
         Platform::Mac,
         &side(&b, board),
@@ -490,7 +490,8 @@ fn an_element_that_a_later_element_covers_is_compared_for_no_colour() {
     let mut text = labelled(Role::Text, "Word", None);
     text.parent = Some(0);
     let held = vec![sheet(None, covering), text];
-    let found = crate::compare::compare(&held, &held, crate::compare::Slots::NONE);
+    let found =
+        crate::compare::compare(Platform::Android, &held, &held, crate::compare::Slots::NONE);
     assert_eq!(
         pairs(
             Platform::Mac,
@@ -594,7 +595,8 @@ fn window(native: &str, bounds: Bounds) -> crate::shots::Element {
 fn warnings_in(platform: Platform, list: Vec<crate::shots::Element>) -> usize {
     let draw = |ink: Rgb| picture(8, 8, move |x, _| if x < 3 { ink } else { [40, 40, 48] });
     let (board, shot) = (draw([255, 255, 255]), draw([224, 224, 224]));
-    let found = crate::compare::compare(&list, &list, crate::compare::Slots::NONE);
+    let found =
+        crate::compare::compare(Platform::Android, &list, &list, crate::compare::Slots::NONE);
     pairs(
         platform,
         &side(&list, &board),
@@ -681,7 +683,12 @@ fn an_android_shot_s_own_list_never_covers_a_text() {
     let beside = Bounds { x: 30.0, ..OVER };
     let board_list = vec![labelled(Role::Text, "Word", None), sheet(None, beside)];
     let shot_list = vec![labelled(Role::Text, "Word", None), sheet(None, OVER)];
-    let found = crate::compare::compare(&board_list, &shot_list, crate::compare::Slots::NONE);
+    let found = crate::compare::compare(
+        Platform::Android,
+        &board_list,
+        &shot_list,
+        crate::compare::Slots::NONE,
+    );
     let warned = |platform| {
         pairs(
             platform,
@@ -705,7 +712,7 @@ fn a_board_element_the_reader_marked_covered_or_untested_has_no_colour_findings(
         let mut b = [labelled(Role::Text, "Word", None)];
         b[0].cover = cover;
         let s = [labelled(Role::Text, "Word", None)];
-        let found = crate::compare::compare(&b, &s, crate::compare::Slots::NONE);
+        let found = crate::compare::compare(Platform::Android, &b, &s, crate::compare::Slots::NONE);
         pairs(
             Platform::Mac,
             &side(&b, &board),

@@ -16,7 +16,7 @@ fn button(words: &str) -> Element {
 }
 
 fn sentences(board: &[Element], shot: &[Element]) -> Vec<String> {
-    compare(board, shot, Slots::NONE)
+    compare(Platform::Android, board, shot, Slots::NONE)
         .findings
         .iter()
         .map(Finding::sentence)
@@ -26,7 +26,11 @@ fn sentences(board: &[Element], shot: &[Element]) -> Vec<String> {
 #[test]
 fn equal_lists_have_no_findings() {
     let list = [text("Title"), button("Set up")];
-    assert!(compare(&list, &list, Slots::NONE).findings.is_empty());
+    assert!(
+        compare(Platform::Android, &list, &list, Slots::NONE)
+            .findings
+            .is_empty()
+    );
 }
 
 #[test]
@@ -70,7 +74,11 @@ fn a_dialog_the_shot_lists_first_is_not_out_of_order() {
     })
     .collect::<Vec<_>>();
     let shot = [text("Delete"), button("OK"), text("Title"), button("Play")];
-    assert!(compare(&board, &shot, Slots::NONE).findings.is_empty());
+    assert!(
+        compare(Platform::Android, &board, &shot, Slots::NONE)
+            .findings
+            .is_empty()
+    );
 }
 
 #[test]
@@ -86,12 +94,18 @@ fn a_dialog_read_in_another_order_inside_itself_is_out_of_order() {
         })
         .collect::<Vec<_>>();
     let shot = [button("OK"), text("Delete"), text("Title")];
-    assert_eq!(compare(&board, &shot, Slots::NONE).findings.len(), 1);
+    assert_eq!(
+        compare(Platform::Android, &board, &shot, Slots::NONE)
+            .findings
+            .len(),
+        1
+    );
 }
 
 #[test]
 fn a_swapped_pair_is_one_out_of_order_finding_not_two() {
     let result = compare(
+        Platform::Android,
         &[text("A"), text("B"), text("C")],
         &[text("A"), text("C"), text("B")],
         Slots::NONE,
@@ -107,6 +121,7 @@ fn a_swapped_pair_is_one_out_of_order_finding_not_two() {
 #[test]
 fn the_same_words_in_another_kind_at_the_same_place_is_a_role_difference() {
     let result = compare(
+        Platform::Android,
         &[text("Title"), button("Set up"), text("End")],
         &[text("Title"), text("Set up"), text("End")],
         Slots::NONE,
@@ -121,6 +136,7 @@ fn the_same_words_in_another_kind_at_the_same_place_is_a_role_difference() {
 #[test]
 fn the_same_words_in_another_kind_far_apart_are_missing_and_extra() {
     let result = compare(
+        Platform::Android,
         &[button("Go"), text("A"), text("B"), text("C")],
         &[text("A"), text("B"), text("C"), text("Go")],
         Slots::NONE,
@@ -168,7 +184,7 @@ fn enablement_differences_report_the_button_and_keep_static_text_matched() {
     shot[0].enabled = false;
     shot[1].enabled = false;
 
-    let comparison = compare(&board, &shot, Slots::NONE);
+    let comparison = compare(Platform::Android, &board, &shot, Slots::NONE);
     assert_eq!(comparison.pairs.len(), 2);
     let findings: Vec<_> = comparison.findings.iter().map(Finding::sentence).collect();
     assert_eq!(
@@ -183,7 +199,7 @@ fn a_field_with_no_text_on_one_side_and_an_empty_string_on_the_other_agrees() {
     empty.value = Some(String::new());
     let absent = element(Role::Field, Some("Name"), None);
     assert!(
-        compare(&[empty], &[absent], Slots::NONE)
+        compare(Platform::Android, &[empty], &[absent], Slots::NONE)
             .findings
             .is_empty()
     );
@@ -192,6 +208,7 @@ fn a_field_with_no_text_on_one_side_and_an_empty_string_on_the_other_agrees() {
 #[test]
 fn findings_come_in_reading_order() {
     let result = compare(
+        Platform::Android,
         &[text("A"), button("B"), text("C"), button("D")],
         &[text("A"), text("C"), button("D"), text("E")],
         Slots::NONE,
@@ -247,7 +264,7 @@ fn an_offset_frame_is_reported_once_and_not_per_element() {
         })
         .collect();
     let picture = flat(120, 200);
-    let found = compare(&board, &shot, Slots::NONE);
+    let found = compare(Platform::Android, &board, &shot, Slots::NONE);
     let warnings = warnings(
         Platform::Mac,
         &Side {
@@ -284,7 +301,7 @@ fn an_offset_under_the_tolerance_is_not_reported() {
     shot.bounds.x += 2.0;
     let picture = flat(120, 60);
     let (board, shot) = ([board], [shot]);
-    let found = compare(&board, &shot, Slots::NONE);
+    let found = compare(Platform::Android, &board, &shot, Slots::NONE);
     assert!(
         warnings(
             Platform::Mac,
@@ -324,7 +341,11 @@ fn a_field_named_with_the_text_under_it_is_the_board_field_and_that_text() {
         field("Name Everyone sees this."),
         button("Save"),
     ];
-    assert!(compare(&board, &shot, Slots::NONE).findings.is_empty());
+    assert!(
+        compare(Platform::Android, &board, &shot, Slots::NONE)
+            .findings
+            .is_empty()
+    );
 }
 
 #[test]
@@ -341,14 +362,18 @@ fn the_label_text_above_a_field_is_the_field_when_the_shot_draws_it_inside() {
         field("Name Everyone sees this."),
         button("Save"),
     ];
-    assert!(compare(&board, &shot, Slots::NONE).findings.is_empty());
+    assert!(
+        compare(Platform::Android, &board, &shot, Slots::NONE)
+            .findings
+            .is_empty()
+    );
 }
 
 #[test]
 fn the_label_text_above_a_field_stays_a_text_when_the_shot_draws_it_beside() {
     let board = [text("Name"), field("Name")];
     let shot = [text("Name"), field("Name")];
-    let found = compare(&board, &shot, Slots::NONE);
+    let found = compare(Platform::Android, &board, &shot, Slots::NONE);
     assert!(found.findings.is_empty());
     assert_eq!(found.pairs.len(), 2);
 }
@@ -365,13 +390,18 @@ fn a_label_and_its_supporting_text_before_a_toggle_are_the_toggle_the_shot_words
         toggle("Restore"),
     ];
     let shot = [toggle("Restore Restores the last session.")];
-    assert!(compare(&board, &shot, Slots::NONE).findings.is_empty());
+    assert!(
+        compare(Platform::Android, &board, &shot, Slots::NONE)
+            .findings
+            .is_empty()
+    );
 }
 
 #[test]
 fn a_label_before_a_toggle_is_the_toggle_when_the_shot_has_no_text_of_it() {
     assert!(
         compare(
+            Platform::Android,
             &[text("Pause"), toggle("Pause")],
             &[toggle("Pause")],
             Slots::NONE
@@ -409,42 +439,68 @@ fn a_field_name_that_adds_other_words_is_not_folded() {
 fn the_text_under_a_field_is_not_folded_across_another_element() {
     let board = [field("Name"), button("Go"), text("Everyone sees this.")];
     let shot = [field("Name Everyone sees this."), button("Go")];
-    assert!(!compare(&board, &shot, Slots::NONE).findings.is_empty());
+    assert!(
+        !compare(Platform::Android, &board, &shot, Slots::NONE)
+            .findings
+            .is_empty()
+    );
 }
 
 #[test]
 fn a_run_of_texts_the_shot_merges_in_order_is_that_one_text() {
     let board = [text("Title"), text("Artist"), text("3:41"), button("Play")];
     let shot = [text("Title Artist 3:41"), button("Play")];
-    assert!(compare(&board, &shot, Slots::NONE).findings.is_empty());
+    assert!(
+        compare(Platform::Android, &board, &shot, Slots::NONE)
+            .findings
+            .is_empty()
+    );
 }
 
 #[test]
 fn a_run_of_texts_swiftui_combines_with_commas_is_that_one_text() {
     let board = [text("Storage"), text("On this iPhone")];
     let shot = [text("Storage, On this iPhone")];
-    assert!(compare(&board, &shot, Slots::NONE).findings.is_empty());
+    assert!(
+        compare(Platform::Ios, &board, &shot, Slots::NONE)
+            .findings
+            .is_empty()
+    );
+    assert!(
+        !compare(Platform::Android, &board, &shot, Slots::NONE)
+            .findings
+            .is_empty()
+    );
 }
 
 #[test]
 fn texts_the_shot_merges_in_another_order_are_not_folded() {
     let board = [text("Title"), text("Artist")];
     let shot = [text("Artist Title")];
-    assert_eq!(compare(&board, &shot, Slots::NONE).findings.len(), 3);
+    assert_eq!(
+        compare(Platform::Android, &board, &shot, Slots::NONE)
+            .findings
+            .len(),
+        3
+    );
 }
 
 #[test]
 fn texts_are_not_folded_across_another_element() {
     let board = [text("Title"), button("Play"), text("Artist")];
     let shot = [text("Title Artist"), button("Play")];
-    assert!(!compare(&board, &shot, Slots::NONE).findings.is_empty());
+    assert!(
+        !compare(Platform::Android, &board, &shot, Slots::NONE)
+            .findings
+            .is_empty()
+    );
 }
 
 #[test]
 fn a_merged_text_is_not_matched_where_the_shot_keeps_the_texts_apart() {
     let board = [text("Title"), text("Artist")];
     let shot = [text("Title"), text("Artist")];
-    let result = compare(&board, &shot, Slots::NONE);
+    let result = compare(Platform::Android, &board, &shot, Slots::NONE);
     assert!(result.findings.is_empty());
     assert_eq!(result.pairs.len(), 2);
 }
@@ -479,8 +535,13 @@ fn what_either_side_draws_inside_a_preview_slot_is_left_out() {
         boxed(text("Albums"), 20.0, 150.0, 50.0, 20.0),
         boxed(button("Done"), 10.0, 204.0, 60.0, 30.0),
     ];
-    assert_eq!(compare(&board, &shot, Slots::NONE).findings.len(), 3);
-    let found = compare(&board, &shot, Slots::new(&[slot], FRAME));
+    assert_eq!(
+        compare(Platform::Android, &board, &shot, Slots::NONE)
+            .findings
+            .len(),
+        3
+    );
+    let found = compare(Platform::Android, &board, &shot, Slots::new(&[slot], FRAME));
     assert!(found.findings.is_empty(), "{:?}", found.findings);
     assert_eq!(found.pairs.len(), 2);
 }
@@ -498,7 +559,7 @@ fn a_difference_outside_a_preview_slot_is_still_found() {
         boxed(text("Stand-in"), 20.0, 110.0, 60.0, 20.0),
     ];
     let shot = [boxed(text("Other"), 10.0, 10.0, 80.0, 20.0)];
-    let found = compare(&board, &shot, Slots::new(&[slot], FRAME));
+    let found = compare(Platform::Android, &board, &shot, Slots::new(&[slot], FRAME));
     assert_eq!(found.findings.len(), 2);
 }
 
@@ -518,7 +579,7 @@ fn a_shot_element_that_runs_past_a_preview_slot_is_left_out() {
         boxed(button("Reveal"), 120.0, 44.0, 40.0, 20.0),
         boxed(text("Track"), 120.0, 900.0, 40.0, 20.0),
     ];
-    let found = compare(&board, &shot, Slots::new(&[slot], FRAME));
+    let found = compare(Platform::Android, &board, &shot, Slots::new(&[slot], FRAME));
     assert!(found.findings.is_empty(), "{:?}", found.findings);
 }
 

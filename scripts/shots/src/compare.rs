@@ -153,8 +153,15 @@ impl<'a> Slots<'a> {
 /// middle of its box lies in the slot's; that drops the slot's own element
 /// too. The shot's frame may sit off the board's, so the shot's slots are the
 /// board's moved by the offset the pairs outside the slots give. This is the
-/// one place slots filter the element comparison.
-pub(crate) fn compare<'a>(boards: &'a [Element], shot: &'a [Element], slots: Slots) -> Comparison {
+/// one place slots filter the element comparison. The shot's `platform`
+/// says how its tree reads several texts as one ([`fold_merged`]).
+pub(crate) fn compare<'a>(
+    platform: Platform,
+    boards: &'a [Element],
+    shot: &'a [Element],
+    slots: Slots,
+) -> Comparison {
+    let joints = backend::of(platform).allowances().text_joints;
     let covered = slots.covered();
     let outside = |list: &'a [Element], shift: (f64, f64)| {
         let slots: Vec<Bounds> = covered
@@ -171,11 +178,12 @@ pub(crate) fn compare<'a>(boards: &'a [Element], shot: &'a [Element], slots: Slo
         }
     };
     if covered.is_empty() {
-        return compare_kept(boards, shot, |_| true, |_| true);
+        return compare_kept(joints, boards, shot, |_| true, |_| true);
     }
-    let rough = compare_kept(boards, shot, outside(boards, (0.0, 0.0)), |_| true);
+    let rough = compare_kept(joints, boards, shot, outside(boards, (0.0, 0.0)), |_| true);
     let offset = geometry::frame_offset(boards, shot, &rough.pairs);
     compare_kept(
+        joints,
         boards,
         shot,
         outside(boards, (0.0, 0.0)),
@@ -192,8 +200,9 @@ fn within(inner: Bounds, outer: Bounds) -> bool {
 }
 
 /// Compares the entries of the two lists that `keep_board` and `keep_shot`
-/// keep.
+/// keep, folding a run of the board's texts joined with one of `joints`.
 fn compare_kept(
+    joints: &[&str],
     boards: &[Element],
     shot: &[Element],
     keep_board: impl Fn(&Entry) -> bool,
@@ -203,7 +212,7 @@ fn compare_kept(
     shot.retain(&keep_shot);
     let mut board = entries(boards);
     board.retain(&keep_board);
-    let board = fold_merged(board, &shot);
+    let board = fold_merged(board, &shot, joints);
     let in_dialog: Vec<bool> = board
         .iter()
         .map(|e| inside_dialog(boards, e.index))

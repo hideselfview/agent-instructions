@@ -171,6 +171,7 @@ pub(crate) fn compare_pair(name: &Name, board: Drawn, shot: &Shot, shot_png: Pat
         hash: board_hash,
     } = board;
     let result = compare::compare(
+        name.platform(),
         &list.elements,
         &shot.list.elements,
         Slots::new(&list.slots, list.size),

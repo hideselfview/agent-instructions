@@ -132,13 +132,13 @@ pub(crate) fn entries(list: &[Element]) -> Vec<Entry> {
 
 /// The board's entries in the shot's terms, where the shot's tree merges what
 /// the board keeps apart: a field named with the supporting text under it, and
-/// a tile, row or title whose texts Compose merges into one text, or SwiftUI
-/// combines into one. A text or field followed by a run of texts whose words,
-/// joined in order with a space as Compose joins them or with ", " as SwiftUI
-/// does, are one element of the same kind in the shot is that one element. A
-/// run that does not join to something the shot holds, or that has another
-/// kind of element inside it, is left as it is, and the comparison reports it.
-pub(crate) fn fold_merged(board: Vec<Entry>, shot: &[Entry]) -> Vec<Entry> {
+/// a tile, row or title whose texts the platform reads as one text. A text or
+/// field followed by a run of texts whose words, joined in order with one of
+/// `joints` (the platform's `Allowances::text_joints`), are one element of
+/// the same kind in the shot is that one element. A run that does not join to
+/// something the shot holds, or that has another kind of element inside it,
+/// is left as it is, and the comparison reports it.
+pub(crate) fn fold_merged(board: Vec<Entry>, shot: &[Entry], joints: &[&str]) -> Vec<Entry> {
     // The shot's keys not yet taken by a fold.
     let mut available: Vec<_> = shot.iter().map(Entry::key).collect();
     let board = fold_labels(board, &available);
@@ -157,7 +157,7 @@ pub(crate) fn fold_merged(board: Vec<Entry>, shot: &[Entry]) -> Vec<Entry> {
         let merged = (1..=run).rev().find_map(|tail| {
             let mut parts = vec![head.words.as_str()];
             parts.extend(board[at + 1..=at + tail].iter().map(|e| e.words.as_str()));
-            [" ", ", "].into_iter().find_map(|joint| {
+            joints.iter().find_map(|joint| {
                 let key = (head.kind, parts.join(joint));
                 available
                     .iter()
