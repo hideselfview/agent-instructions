@@ -50,12 +50,8 @@ pub fn load(rules_root: &Path, project: &str) -> Result<ProjectFile> {
 /// file or no such section. The pasted-text check needs neither to exist; any
 /// other failure to read the file is an error.
 pub fn hard_limits_if_any(rules_root: &Path, project: &str) -> Result<Option<String>> {
-    let path = rules_root.join("projects").join(format!("{project}.md"));
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(hard_limits(&text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => fail!("reading {}: {error}", path.display()),
-    }
+    let (_, text) = text_if_any(rules_root, project)?;
+    Ok(hard_limits(&text))
 }
 
 /// The path of <project>'s file in the rules checkout at <rules_root>, and its
