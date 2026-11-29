@@ -15,6 +15,7 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.harness.broken") { throw Broken() },
         ShotScene(id: "ios.harness.glyphs") { ShotStage(Glyphs()) },
         ShotScene(id: "ios.harness.keyboard") { ShotStage(Typing()) },
+        ShotScene(id: "ios.harness.segments") { ShotStage(Segments()) },
         ShotScene(id: "ios.component.harness-label", frame: .component) {
             ShotStage(Text("Label").padding(12).background(Color.yellow))
         },
@@ -76,6 +77,18 @@ struct Typing: View {
             .focused($focused)
             .padding()
             .onAppear { focused = true }
+    }
+}
+
+/// A segmented picker of two choices, the first chosen.
+struct Segments: View {
+    var body: some View {
+        Picker("Show", selection: .constant("Albums")) {
+            Text("Albums").tag("Albums")
+            Text("Tracks").tag("Tracks")
+        }
+        .pickerStyle(.segmented)
+        .padding()
     }
 }
 

@@ -95,6 +95,7 @@ struct ShotElementList: Encodable {
         try add(
             window,
             parent: nil,
+            holder: nil,
             in: frame,
             origin: frame.origin,
             to: &elements
@@ -108,14 +109,16 @@ struct ShotElementList: Encodable {
     }
 
     /// Adds `node` and the nodes it holds to `elements`, as children of the
-    /// element at `parent`. A node whose box lies wholly outside `area`, the
-    /// shot's frame cut down by the scroll area that holds the node, is a
-    /// row scrolled out of view or clipped, and goes with what it holds. A
+    /// element at `parent`, whose type is `holder`. A node whose box lies
+    /// wholly outside `area`, the shot's frame cut down by the scroll area
+    /// that holds the node, is a row scrolled out of view or clipped, and
+    /// goes with what it holds. A
     /// node that VoiceOver reaches as one element is added without what it
     /// holds.
     private static func add(
         _ node: XCUIElementSnapshot,
         parent: Int?,
+        holder: XCUIElement.ElementType?,
         in area: CGRect,
         origin: CGPoint,
         to elements: inout [Element]
@@ -128,14 +131,20 @@ struct ShotElementList: Encodable {
         let passed =
             scrollAreas.contains(node.elementType)
             ? area.intersection(box) : area
-        let element = try Element(node: node, origin: origin, parent: parent)
-        let holder = elements.count
+        let element = try Element(
+            node: node,
+            holder: holder,
+            origin: origin,
+            parent: parent
+        )
+        let index = elements.count
         elements.append(element)
         guard element.role == "other" else { return }
         for child in node.children {
             try add(
                 child,
-                parent: holder,
+                parent: index,
+                holder: node.elementType,
                 in: passed,
                 origin: origin,
                 to: &elements
@@ -169,9 +178,15 @@ struct ShotElementList: Encodable {
 
 extension ShotElementList.Element {
     /// The element a tree node is, boxed from `origin`: its role from the
-    /// platform's own type, its words and value as the tree gives them.
-    init(node: XCUIElementSnapshot, origin: CGPoint, parent: Int?) throws {
-        let role = Self.role(of: node.elementType)
+    /// platform's own type and that of its `holder`, its words and value as
+    /// the tree gives them.
+    init(
+        node: XCUIElementSnapshot,
+        holder: XCUIElement.ElementType?,
+        origin: CGPoint,
+        parent: Int?
+    ) throws {
+        let role = Self.role(of: node.elementType, in: holder)
         try self.init(
             role: role,
             native: node.elementType.name,
@@ -210,9 +225,16 @@ extension ShotElementList.Element {
         }
     }
 
-    /// The element role of the platform's element type.
-    private static func role(of type: XCUIElement.ElementType) -> String {
-        roles[type] ?? "other"
+    /// The element role of the platform's element type `type` inside an
+    /// element of type `holder`. iOS has no radio role: XCUITest lists each
+    /// choice of a segmented control as a button, selected while chosen,
+    /// which is the radio of a group that Mac and Android list.
+    private static func role(
+        of type: XCUIElement.ElementType,
+        in holder: XCUIElement.ElementType?
+    ) -> String {
+        if type == .button && holder == .segmentedControl { return "radio" }
+        return roles[type] ?? "other"
     }
 
     /// The element roles by the platform's own element type.

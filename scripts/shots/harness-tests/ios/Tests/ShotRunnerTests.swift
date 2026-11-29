@@ -109,6 +109,17 @@ final class ShotRunnerTests: XCTestCase {
         )
     }
 
+    func testASegmentedPickersChoicesAreRadiosSelectedWhileChosen() throws {
+        try capture("=ios.harness.segments")
+        let list = try list("ios.harness.segments")
+        let choices = list.elements.filter { $0.label != nil }
+            .filter { !$0.summary.hasPrefix("other ") }
+        XCTAssertEqual(
+            choices.map { "\($0.summary) \($0.selected == true)" },
+            ["radio Albums - true", "radio Tracks - false"]
+        )
+    }
+
     func testTheSystemKeyboardIsLeftOut() throws {
         let host = XCUIApplication()
         host.launchEnvironment = [
@@ -250,6 +261,7 @@ private struct List: Decodable {
         let value: String?
         let placeholder: String?
         let bounds: Bounds
+        let selected: Bool?
         let parent: Int?
 
         var summary: String {
