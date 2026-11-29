@@ -94,7 +94,6 @@ struct ShotElementList: Encodable {
         var elements: [Element] = []
         try add(
             window,
-            parent: nil,
             holder: nil,
             in: frame,
             origin: frame.origin,
@@ -108,17 +107,22 @@ struct ShotElementList: Encodable {
         )
     }
 
-    /// Adds `node` and the nodes it holds to `elements`, as children of the
-    /// element at `parent`, whose type is `holder`. A node whose box lies
-    /// wholly outside `area`, the shot's frame cut down by the scroll area
-    /// that holds the node, is a row scrolled out of view or clipped, and
-    /// goes with what it holds. A
-    /// node that VoiceOver reaches as one element is added without what it
-    /// holds.
+    /// The element that holds a node: its index in the list and the
+    /// platform's own type of its node.
+    struct Holder {
+        let index: Int
+        let type: XCUIElement.ElementType
+    }
+
+    /// Adds `node` and the nodes it holds to `elements`, as children of
+    /// `holder`, which is nil for the window. A node whose box lies wholly
+    /// outside `area`, the shot's frame cut down by the scroll area that
+    /// holds the node, is a row scrolled out of view or clipped, and goes
+    /// with what it holds. A node that VoiceOver reaches as one element is
+    /// added without what it holds.
     private static func add(
         _ node: XCUIElementSnapshot,
-        parent: Int?,
-        holder: XCUIElement.ElementType?,
+        holder: Holder?,
         in area: CGRect,
         origin: CGPoint,
         to elements: inout [Element]
@@ -131,20 +135,14 @@ struct ShotElementList: Encodable {
         let passed =
             scrollAreas.contains(node.elementType)
             ? area.intersection(box) : area
-        let element = try Element(
-            node: node,
-            holder: holder,
-            origin: origin,
-            parent: parent
-        )
-        let index = elements.count
+        let element = try Element(node: node, holder: holder, origin: origin)
+        let held = Holder(index: elements.count, type: node.elementType)
         elements.append(element)
         guard element.role == "other" else { return }
         for child in node.children {
             try add(
                 child,
-                parent: index,
-                holder: node.elementType,
+                holder: held,
                 in: passed,
                 origin: origin,
                 to: &elements
@@ -182,11 +180,10 @@ extension ShotElementList.Element {
     /// the tree gives them.
     init(
         node: XCUIElementSnapshot,
-        holder: XCUIElement.ElementType?,
-        origin: CGPoint,
-        parent: Int?
+        holder: ShotElementList.Holder?,
+        origin: CGPoint
     ) throws {
-        let role = Self.role(of: node.elementType, in: holder)
+        let role = Self.role(of: node.elementType, in: holder?.type)
         try self.init(
             role: role,
             native: node.elementType.name,
@@ -205,7 +202,7 @@ extension ShotElementList.Element {
             enabled: node.isEnabled,
             selected: node.isSelected,
             focused: node.hasFocus,
-            parent: parent
+            parent: holder?.index
         )
     }
 
