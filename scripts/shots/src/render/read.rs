@@ -876,9 +876,6 @@ fn subtree(raw: &[Raw], backend: i64) -> Result<Vec<Raw>, ReadError> {
     Ok(pre_order(root, &by_id)?.into_iter().cloned().collect())
 }
 
-/// The id of the style that turns transforms off while the reader measures.
-const UNTRANSFORMED: &str = "builds-shots-untransformed";
-
 async fn gather(
     page: &DrawPage,
     frame: Bounds,
@@ -908,62 +905,44 @@ async fn gather(
         .run(GetFullAxTreeParams::default())
         .await
         .map_err(protocol)?;
-    // The apps report each element's layout box, whatever transform or
-    // graphics layer moves its drawing, so the boxes are read with the
-    // transforms off. The picture is already taken.
-    page.evaluate(format!(
-        "(() => {{ const off = document.createElement('style'); off.id = '{UNTRANSFORMED}'; \
-         off.textContent = '@layer {{ *, *::before, *::after {{ transform: none !important; \
-         translate: none !important; rotate: none !important; scale: none !important; }} }}'; \
-         document.head.append(off); }})()"
-    ))
-    .await
-    .map_err(protocol)?;
-    let measured: Result<Vec<Raw>, ReadError> = async {
-        let mut nodes = Vec::new();
-        for node in &tree.result.nodes {
-            let mut raw = raw(node);
-            if !raw.ignored && !STRUCTURE.contains(&raw.chrome_role.as_str()) {
-                let boxing = glyph.filter(|_| ink_boxed(Role::for_node(&raw, platform)));
-                match measure(
-                    page,
-                    node,
-                    &clipping_argument,
-                    boxing,
-                    backend::of(platform).allowances().spanning_title_box,
-                )
-                .await?
-                {
-                    Ok(Measurement::Clipped) => raw.ignored = true,
-                    Ok(Measurement::Visible(mut geometry)) => {
-                        geometry.bounds = relative_to(geometry.bounds, (frame.x, frame.y));
-                        if (geometry.current || geometry.in_selected) && raw.selected.is_none() {
-                            raw.selected = Some(true);
-                        }
-                        // Chrome gives an empty field its placeholder as its
-                        // accessibility value; the DOM holds what is typed.
-                        if matches!(raw.chrome_role.as_str(), "textbox" | "searchbox") {
-                            if let Some(value) = geometry.field_value.clone() {
-                                raw.value = Some(value);
-                            }
-                            raw.secret = geometry.secret;
-                        }
-                        raw.geometry = Some(geometry);
+    // Each box is measured as the board draws it, after any transform that
+    // places it, as the picture shows it.
+    let mut nodes = Vec::new();
+    for node in &tree.result.nodes {
+        let mut raw = raw(node);
+        if !raw.ignored && !STRUCTURE.contains(&raw.chrome_role.as_str()) {
+            let boxing = glyph.filter(|_| ink_boxed(Role::for_node(&raw, platform)));
+            match measure(
+                page,
+                node,
+                &clipping_argument,
+                boxing,
+                backend::of(platform).allowances().spanning_title_box,
+            )
+            .await?
+            {
+                Ok(Measurement::Clipped) => raw.ignored = true,
+                Ok(Measurement::Visible(mut geometry)) => {
+                    geometry.bounds = relative_to(geometry.bounds, (frame.x, frame.y));
+                    if (geometry.current || geometry.in_selected) && raw.selected.is_none() {
+                        raw.selected = Some(true);
                     }
-                    Err(why) => raw.no_box = Some(why),
+                    // Chrome gives an empty field its placeholder as its
+                    // accessibility value; the DOM holds what is typed.
+                    if matches!(raw.chrome_role.as_str(), "textbox" | "searchbox") {
+                        if let Some(value) = geometry.field_value.clone() {
+                            raw.value = Some(value);
+                        }
+                        raw.secret = geometry.secret;
+                    }
+                    raw.geometry = Some(geometry);
                 }
+                Err(why) => raw.no_box = Some(why),
             }
-            nodes.push(raw);
         }
-        Ok(nodes)
+        nodes.push(raw);
     }
-    .await;
-    page.evaluate(format!(
-        "document.getElementById('{UNTRANSFORMED}').remove()"
-    ))
-    .await
-    .map_err(protocol)?;
-    measured
+    Ok(nodes)
 }
 
 /// Whether a node of <role>, its role on its platform (`Role::for_node`), is

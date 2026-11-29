@@ -637,16 +637,18 @@ async fn a_board_reads_as_the_shots_do() {
 }
 
 #[tokio::test]
-async fn a_board_element_is_read_where_layout_puts_it_before_any_transform() {
+async fn a_board_element_is_read_where_the_board_draws_it_after_its_transforms() {
     let root = fixture::tree(&[(
         "fixture.transforms",
         r#"<x-dc><helmet><style>body{margin:0;font:16px/20px sans-serif}
 .raised{position:absolute;left:20px;top:50px;transform:translateY(-10px)}
-.spun{position:absolute;left:100px;top:50px;width:40px;height:20px;rotate:45deg;scale:2}
-.moved{position:absolute;left:200px;top:50px;translate:30px 30px}</style></helmet>
+.spun{position:absolute;left:100px;top:50px;width:40px;height:20px;rotate:90deg;scale:2}
+.moved{position:absolute;left:200px;top:50px;translate:30px 30px}
+.centred{position:absolute;left:50%;top:120px;transform:translateX(-50%);margin:0;font-size:16px}</style></helmet>
 <button class="raised">Raised</button>
 <button class="spun">Spun</button>
 <div class="moved">Moved words</div>
+<h1 class="centred">Storage</h1>
 </x-dc>"#,
     )]);
     let elements = fixture::with_browser(root.path(), async |server, chrome| {
@@ -655,36 +657,34 @@ async fn a_board_element_is_read_where_layout_puts_it_before_any_transform() {
         let rendered = render(&page, "fixture.transforms", &url, Frame { w: 300, h: 150 })
             .await
             .unwrap();
-        let read = elements(&page, rendered.frame, None, Platform::Mac)
-            .await
-            .unwrap();
-        // Reading leaves the page as it drew it.
-        let still: String = page
-            .evaluate("getComputedStyle(document.querySelector('.raised')).transform")
+        elements(&page, rendered.frame, None, Platform::Ios)
             .await
             .unwrap()
-            .into_value()
-            .unwrap();
-        assert_eq!(still, "matrix(1, 0, 0, 1, 0, -10)");
-        read
     })
     .await;
+    let near = |got: f64, want: f64| (got - want).abs() < 0.01;
     let raised = find(&elements, Role::Button, "Raised");
-    assert_eq!(raised.bounds.y, 50.0, "{:?}", raised.bounds);
-    let spun = find(&elements, Role::Button, "Spun");
-    assert_eq!(
-        (
-            spun.bounds.x,
-            spun.bounds.y,
-            spun.bounds.width,
-            spun.bounds.height
-        ),
-        (100.0, 50.0, 40.0, 20.0)
+    assert_eq!(raised.bounds.y, 40.0, "{:?}", raised.bounds);
+    // Turned a quarter and doubled about its centre (120, 60): 40 wide, 80 high.
+    let spun = find(&elements, Role::Button, "Spun").bounds;
+    assert!(
+        near(spun.x, 100.0)
+            && near(spun.y, 20.0)
+            && near(spun.width, 40.0)
+            && near(spun.height, 80.0),
+        "{spun:?}"
     );
     let moved = find(&elements, Role::Text, "Moved words");
-    // The words' box sits inside the 20 pt line the layout gives them.
-    assert_eq!(moved.bounds.x, 200.0);
-    assert!((50.0..52.0).contains(&moved.bounds.y), "{:?}", moved.bounds);
+    // The words' box sits inside the 20 pt line the layout gives them, moved 30 down.
+    assert_eq!(moved.bounds.x, 230.0);
+    assert!((80.0..82.0).contains(&moved.bounds.y), "{:?}", moved.bounds);
+    // A title the board centres with half its own width is read centred, as
+    // the board's picture draws it.
+    let centred = find(&elements, Role::Text, "Storage").bounds;
+    assert!(
+        (centred.x + centred.width / 2.0 - 150.0).abs() < 0.5,
+        "{centred:?}"
+    );
 }
 
 #[tokio::test]
