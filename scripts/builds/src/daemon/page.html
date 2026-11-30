@@ -342,7 +342,7 @@ a.l-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
 .l-start { font: 13px var(--sans); color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; cursor: pointer; flex: none; margin-left: 8px; }
 .l-start:disabled { opacity: .5; cursor: default; }
 .l-start:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.l-note { background: var(--waiting-bg); border-radius: 8px; padding: 6px 10px; font: 12px var(--sans); color: var(--muted); overflow-wrap: anywhere; flex: none; margin-left: 8px; }
+.l-note { background: var(--waiting-bg); border-radius: 8px; padding: 6px 10px; font-size: 13px; line-height: 1.4; color: var(--text-2); overflow-wrap: anywhere; }
 .l-details { align-self: flex-start; font: 13px var(--sans); color: var(--muted); background: transparent; border: 0; padding: 0; cursor: pointer; display: flex; align-items: baseline; gap: 8px; }
 .l-details::before { content: "▸"; color: var(--muted-2); font-size: 11px; width: 10px; flex: none; }
 .l-details:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
@@ -1874,12 +1874,12 @@ async function startItem(it, button) {
 }
 // A backlog item's row: the queue's row for an item, with the Start button at
 // its right and, opened, why the item waits, who moved it there and when. The
-// page served at another address shows no button and says where work starts.
+// page served at another address shows no button; the backlog says once,
+// above its rows, where work starts.
 function backlogRow(it) {
-  const start = here
-    ? h("button", {type: "button", class: "l-start", "aria-label": "Start #" + it.id}, "Start")
-    : h("span", {class: "l-note"}, "Work starts only from this Mac.");
-  if (here) start.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); startItem(it, start); });
+  if (!here) return itemRow(it);
+  const start = h("button", {type: "button", class: "l-start", "aria-label": "Start #" + it.id}, "Start");
+  start.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); startItem(it, start); });
   return itemRow(it, start);
 }
 // With a tag, an area or a state chosen, only the items that match each.
@@ -1926,6 +1926,7 @@ function backlogItems() {
     const its = all.filter(it => it.area === area).sort((a, b) => a.opened.at - b.opened.at || a.id - b.id);
     if (its.length) out.push({key: "area:" + area, data: its, make: () => section(area, its.length, h("div", {class: "l-works"}, its.map(backlogRow)))});
   }
+  if (out.length > 0 && !here) out.unshift({key: "note", data: null, make: () => h("div", {class: "l-note"}, "Work starts only from this Mac.")});
   if (out.length === 0) {
     out.push(empty(tagFilter ? "No item in the backlog is tagged " + tagFilter + "." : "The backlog is empty."));
   }
