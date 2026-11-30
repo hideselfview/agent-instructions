@@ -1547,6 +1547,20 @@ home folder, the run fails and names the device, and `builds host setup
 <name>` moves the data. builds then boots the device (`xcrun simctl
 bootstatus <id> -b`) and runs the test or shots line with the device's id
 in BUILDS_SIMULATOR.
+A run that takes shots (a shots run that captures, or the capture step that
+precedes several shots runs) takes its scenes in every device of its host
+that no run leases, at once: it takes the first free device as any run does,
+then each other free device without waiting, up to one for each scene it
+takes. It readies each, and runs the shots line with every device's id,
+comma separated, in BUILDS_SIMULATORS, the first also in BUILDS_SIMULATOR. A
+capture command that splits its work builds once and then runs the scenes in
+each device at once, each taking its part of them, and all write into the
+one folder, so the build's report, findings and coverage record stay one for
+the build. bae's ios capture command (`bae-ios/shots-capture.sh`) does: it
+runs `xcodebuild build-for-testing` once, then `test-without-building` on
+each device, with BUILDS_SHOTS_SLICE set to `<part>/<parts>` (below). A
+command that ignores BUILDS_SIMULATORS takes all its scenes in the first
+device, and the other devices stay leased until the run ends.
 builds never touches a device whose name it does not give: those are the
 person's. `builds simulator run` runs a command outside the repo's app build
 the same way, such as the tests of builds' iOS shots harness.
@@ -2747,7 +2761,18 @@ built again.
                               tool that leases the shot display for the shots
                               shown in a window, which the mac harness runs
                               and the checker writes before the command starts
-                              and removes after. On mac and ios the checker
+                              and removes after. A run in several simulator
+                              devices (APP BUILDS) also gives the command
+                              BUILDS_SIMULATORS. The ios harness's UI test
+                              takes only part of the selected scenes when
+                              BUILDS_SHOTS_SLICE is `<part>/<parts>`, the
+                              part counted from 1: the scenes whose place
+                              in the selection, counted from 0, leaves
+                              `part - 1` when divided by `parts`. The command
+                              runs one UI test for each part, each on a
+                              device of its own. A slice that is not a part
+                              of the whole fails the UI test, naming the
+                              variable. On mac and ios the checker
                               also sets a copy of each variable with
                               TEST_RUNNER_ in front, which Xcode passes to
                               the test process, and the ios harness's UI test

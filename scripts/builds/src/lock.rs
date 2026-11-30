@@ -357,19 +357,22 @@ impl Held {
         crate::simulator::BuildsRoot::here(&self.places.root)
     }
 
-    /// Leases one of the <devices> simulator devices of this checkout's host
-    /// for <step>, waiting while other runs lease every one
-    /// (simulator_lock.rs). None when a takeover or an install stopped this
+    /// Leases up to <wanted> of the <devices> simulator devices of this
+    /// checkout's host for <step>: one, waiting while other runs lease every
+    /// one, and each other that is free (simulator_lock.rs `take_up_to`).
+    /// None when a takeover or an install stopped this
     /// build while it waited.
     pub fn take_simulator(
         &self,
         step: &str,
         devices: usize,
-    ) -> Result<Option<crate::simulator_lock::Lease>> {
-        crate::simulator_lock::take(
+        wanted: usize,
+    ) -> Result<Option<Vec<crate::simulator_lock::Lease>>> {
+        crate::simulator_lock::take_up_to(
             &self.places,
             host_of(&self.checkout),
             devices,
+            wanted,
             &format!("{}'s {}, step {step}", self.repo, self.checkout),
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),

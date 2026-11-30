@@ -869,8 +869,8 @@ trait StepRunner {
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>>;
 
-    /// Runs <step> (of <kind>) for at most <limit>, in the simulator device
-    /// <simulator> when given, watching for a line of `HOST_FAULTS` when
+    /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
+    /// <simulators> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
     /// reader.
     fn run(
@@ -878,19 +878,22 @@ trait StepRunner {
         step: &Step,
         limit: Duration,
         kind: StepKind,
-        simulator: Option<&str>,
+        simulators: &[String],
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> Result<Within>;
 }
 
-/// <command>, given the id of the simulator device <simulator> its run uses
-/// in `BUILDS_SIMULATOR` when it has one.
-fn in_simulator(command: Vec<String>, simulator: Option<&str>) -> Vec<String> {
-    match simulator {
-        Some(udid) => [
+/// <command>, given the ids of the simulator devices <simulators> its run
+/// uses: the first in `BUILDS_SIMULATOR` and all of them, comma separated, in
+/// `BUILDS_SIMULATORS`. A command that splits its work takes a part of it in
+/// each. No variable when the run has no device.
+fn in_simulator(command: Vec<String>, simulators: &[String]) -> Vec<String> {
+    match simulators.first() {
+        Some(first) => [
             "env".to_string(),
-            format!("{}={udid}", crate::simulator::VARIABLE),
+            format!("{}={first}", crate::simulator::VARIABLE),
+            format!("{}={}", crate::simulator::VARIABLES, simulators.join(",")),
         ]
         .into_iter()
         .chain(command)
@@ -954,7 +957,7 @@ impl StepRunner for LocalSteps<'_> {
         step: &Step,
         limit: Duration,
         kind: StepKind,
-        simulator: Option<&str>,
+        simulators: &[String],
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> Result<Within> {
@@ -970,7 +973,7 @@ impl StepRunner for LocalSteps<'_> {
         if step.window.is_some() {
             command = crate::app_remote::keeping_display_on(self.system, step.lane, &command)?;
         }
-        let command = in_simulator(command, simulator);
+        let command = in_simulator(command, simulators);
         let outcome = run_command_keeping(
             top,
             &command,
@@ -1031,7 +1034,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
         step: &Step,
         limit: Duration,
         kind: StepKind,
-        simulator: Option<&str>,
+        simulators: &[String],
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> Result<Within> {
@@ -1040,7 +1043,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
             step,
             limit,
             kind,
-            simulator,
+            simulators,
             self.with,
             fault,
             read,
@@ -1083,33 +1086,6 @@ fn run_steps_with(
         } else {
             None
         };
-        // A run in the simulator leases one of the host's devices while it
-        // readies the device and runs.
-        let simulator = match &step.simulator {
-            Some(device_type) => {
-                let devices = runner.simulator_devices()?;
-                let Some(lease) = held.take_simulator(&step.name, devices)? else {
-                    return Ok(Ended::Stopped);
-                };
-                match runner.ready_simulator(&lease.device(), device_type)? {
-                    Ok(udid) => {
-                        note(format!(
-                            "step {} runs in the simulator device {} ({udid})",
-                            step.name,
-                            lease.device()
-                        ));
-                        Some((lease, udid))
-                    }
-                    Err(unusable) => {
-                        return Ok(Ended::HostFault(AppFault::Simulator, unusable.words()));
-                    }
-                }
-            }
-            None => None,
-        };
-        lock::refuse_when_stopped(&format!("was to start step {}", step.name))?;
-        note(format!("step {}", step.name));
-        held.runs(&step.name)?;
         let kind = match pick_kind_of(&step.name) {
             Some(PickKind::Class) => StepKind::Test,
             Some(PickKind::Shots) => StepKind::Shots,
@@ -1131,6 +1107,41 @@ fn run_steps_with(
             }
             None => step.limit(),
         };
+        // A run in the simulator leases one of the host's devices while it
+        // readies the device and runs. A run that takes shots leases each
+        // device that is free, up to one for each scene it takes, and the
+        // lane's capture command splits the scenes among them
+        // (`BUILDS_SIMULATORS`).
+        let mut simulators: Vec<(crate::simulator_lock::Lease, String)> = Vec::new();
+        if let Some(device_type) = &step.simulator {
+            let devices = runner.simulator_devices()?;
+            let wanted = match scene_count {
+                Some(count) if takes_pictures(step) => count.clamp(1, devices),
+                _ => 1,
+            };
+            let Some(leases) = held.take_simulator(&step.name, devices, wanted)? else {
+                return Ok(Ended::Stopped);
+            };
+            for lease in leases {
+                match runner.ready_simulator(&lease.device(), device_type)? {
+                    Ok(udid) => {
+                        note(format!(
+                            "step {} runs in the simulator device {} ({udid})",
+                            step.name,
+                            lease.device()
+                        ));
+                        simulators.push((lease, udid));
+                    }
+                    Err(unusable) => {
+                        return Ok(Ended::HostFault(AppFault::Simulator, unusable.words()));
+                    }
+                }
+            }
+        }
+        let udids: Vec<String> = simulators.iter().map(|(_, udid)| udid.clone()).collect();
+        lock::refuse_when_stopped(&format!("was to start step {}", step.name))?;
+        note(format!("step {}", step.name));
+        held.runs(&step.name)?;
         let timer = Timer::start();
         let found = Found::default();
         let read = StepRead::default();
@@ -1140,14 +1151,7 @@ fn run_steps_with(
             failures(text);
             pictures(text);
         });
-        let outcome = runner.run(
-            step,
-            limit,
-            kind,
-            simulator.as_ref().map(|(_, udid)| udid.as_str()),
-            watch.then_some(&found),
-            &each,
-        );
+        let outcome = runner.run(step, limit, kind, &udids, watch.then_some(&found), &each);
         let failed_pairs =
             kind == StepKind::Shots && !read.failure().failed.is_empty() && !read.host_failed();
         let stopped_by = lock::stop_signal();
@@ -1341,7 +1345,7 @@ struct StepsWith<'a> {
 }
 
 /// Runs <step> (of <kind>) in the checkout on a host under the build's
-/// programs there, in the simulator device <simulator> when given, watching for a line of `HOST_FAULTS` in <fault> and
+/// programs there, in the simulator devices <simulators> when given, watching for a line of `HOST_FAULTS` in <fault> and
 /// giving each line to <read>; <with> gives what it runs with. A shots run
 /// compares with its before run, which the run copies to a temporary
 /// file on the host and deletes after, and keeps its findings here. Then
@@ -1355,7 +1359,7 @@ fn run_remote_step(
     step: &Step,
     limit: Duration,
     kind: StepKind,
-    simulator: Option<&str>,
+    simulators: &[String],
     with: &StepsWith,
     fault: Option<&Found>,
     read: &lock::EachLine,
@@ -1383,7 +1387,7 @@ fn run_remote_step(
         ),
         _ => step.command.clone(),
     };
-    let command = in_simulator(command, simulator);
+    let command = in_simulator(command, simulators);
     let mut held = remote.with_programs(with.programs, &command)?;
     // A step that opens windows holds the host's display on while it runs.
     if step.window.is_some() {

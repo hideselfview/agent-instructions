@@ -155,6 +155,9 @@ fn count_of(said: &str) -> Result<usize> {
 }
 /// The variable that gives a run the id of the booted device.
 pub const VARIABLE: &str = "BUILDS_SIMULATOR";
+/// The variable that gives a run that takes shots the ids of every booted
+/// device it leases, comma separated, the one in `VARIABLE` first.
+pub const VARIABLES: &str = "BUILDS_SIMULATORS";
 /// The platform word of an iOS runtime in `simctl`'s list.
 const IOS: &str = "iOS";
 /// The start of every device type's id.

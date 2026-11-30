@@ -2735,3 +2735,25 @@ fn the_signal_handler_reads_a_pid_slot_for_each_of_three_lanes() {
     assert_eq!(read.len(), 3);
     assert_eq!(read[2].load(Ordering::SeqCst), 42);
 }
+
+/// A run in several simulator devices gets the first in `BUILDS_SIMULATOR`
+/// and all of them in `BUILDS_SIMULATORS`; a run in one, only the first; a
+/// run in none, neither.
+#[test]
+fn a_run_in_several_simulator_devices_names_them_all_in_its_environment() {
+    let two = ["A1".to_string(), "B2".to_string()];
+    assert_eq!(
+        in_simulator(vec!["run".to_string()], &two),
+        [
+            "env",
+            "BUILDS_SIMULATOR=A1",
+            "BUILDS_SIMULATORS=A1,B2",
+            "run"
+        ]
+    );
+    assert_eq!(
+        in_simulator(vec!["run".to_string()], &two[..1]),
+        ["env", "BUILDS_SIMULATOR=A1", "BUILDS_SIMULATORS=A1", "run"]
+    );
+    assert_eq!(in_simulator(vec!["run".to_string()], &[]), ["run"]);
+}

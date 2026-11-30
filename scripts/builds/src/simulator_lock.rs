@@ -60,6 +60,41 @@ pub fn take(
     )
 }
 
+/// Leases up to <wanted> of <host>'s <devices> simulator devices for the run
+/// <what> describes, for a run that splits its work across them: the first
+/// free one as `take` does, waiting while every one is leased, then each
+/// other that no run leases, in order, without waiting. The leases are in
+/// device order and number at least one. None when <stopped> says a
+/// takeover stopped this build while it waited.
+pub fn take_up_to(
+    places: &Places,
+    host: &str,
+    devices: usize,
+    wanted: usize,
+    what: &str,
+    announce: &dyn Fn(&str),
+    stopped: &dyn Fn() -> bool,
+) -> Result<Option<Vec<Lease>>> {
+    let Some(first) = take(places, host, devices, what, announce, stopped)? else {
+        return Ok(None);
+    };
+    let mut leases = vec![first];
+    for number in 1..=devices {
+        if leases.len() >= wanted {
+            break;
+        }
+        let name = device_name(number);
+        if leases.iter().any(|lease| lease.device == name) {
+            continue;
+        }
+        if let Ok(lease) = try_take(places, host, &name, what)? {
+            leases.push(lease);
+        }
+    }
+    leases.sort_by_key(|lease| (lease.device.len(), lease.device.clone()));
+    Ok(Some(leases))
+}
+
 /// Leases <host>'s device <device> for the step <what> describes when no
 /// run leases it: the lease, or the words that name the run that leases it.
 pub fn try_take(
