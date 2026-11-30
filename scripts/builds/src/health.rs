@@ -2221,7 +2221,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
                     &tool.places,
                     &ssh,
                     host,
-                    tool.rules.floor_kib,
+                    (tool.rules.floor_kib, tool.now),
                     crate::prune::Run::Real,
                 )
                 .map_err(|fault| fault.text())?;

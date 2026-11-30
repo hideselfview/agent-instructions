@@ -354,145 +354,77 @@ fn collect_files(dir: &Path, files: &mut Vec<(i64, u64, PathBuf)>) -> Result<()>
     Ok(())
 }
 
-/// An app checkout on this Mac that the floor may remove.
-struct AppCandidate {
-    root: PathBuf,
-    checkout: Checkout,
-    repo: String,
-    lane: crate::lane::Lane,
-    /// When a build last used it, in seconds since 1970; 0 when none has.
-    used: i64,
-    kib: u64,
-}
-
 /// Removes the app checkouts on this Mac that no build holds, the one no
 /// build used for longest first, until the volume has <target> free: takes
-/// each out of its lane, removes its worktree and deletes its build root, as
-/// `lane_size::shrink` removes one builds added on a host. Each lane keeps
-/// its last checkout, so it can still build. Returns why it kept the first
-/// checkout it kept while the volume was still under the target, which the
-/// warning names.
-fn remove_app_checkouts(
-    tool: &Tool,
-    roots: &[Root],
-    free: &mut Free,
-    target: u64,
-) -> Result<Option<String>> {
+/// each out of its lane, removes its worktree and deletes its build root
+/// (`lane_size::remove_for_floor`, which keeps each lane's last checkout).
+/// Returns why it kept the first checkout it kept while the volume was still
+/// under the target, which the warning names.
+fn remove_app_checkouts(tool: &Tool, free: &mut Free, target: u64) -> Result<Option<String>> {
     let ssh = tool.ssh();
-    let mut found = Vec::new();
-    for root in roots {
-        let Some(checkout) = &root.live else { continue };
-        let Some(lane) = root.app_lane(&tool.places)? else {
-            continue;
-        };
-        let repo = checkout.repo();
-        let at = crate::lane_size::RepoLane {
-            places: &tool.places,
-            ssh: &ssh,
-            repo: &repo,
-            lane,
-        };
-        let used = crate::lane_size::last_use(at, &checkout.name())?.unwrap_or(0);
-        found.push((root.path.clone(), checkout.clone(), repo, lane, used));
-    }
-    let paths: Vec<PathBuf> = found.iter().map(|found| found.0.clone()).collect();
-    let mut candidates: Vec<AppCandidate> = found
-        .into_iter()
-        .zip(tool.measure_all(&paths)?)
-        .map(
-            |((root, checkout, repo, lane, used), measured)| AppCandidate {
-                root,
-                checkout,
-                repo,
-                lane,
-                used,
-                kib: measured.kib,
-            },
-        )
+    let here = |entry: &str| crate::app_remote::split(entry).is_none();
+    let found = crate::lane_size::removable(&tool.places, &ssh, &here)?;
+    let roots: Vec<PathBuf> = found
+        .iter()
+        .map(|checkout| tool.places.root.join(&checkout.repo).join(&checkout.entry))
         .collect();
-    candidates.sort_by(|a, b| a.used.cmp(&b.used).then_with(|| a.root.cmp(&b.root)));
+    let measured = tool.measure_all(&roots)?;
     let mut kept = None;
-    for candidate in candidates {
+    for (checkout, measured) in found.into_iter().zip(measured) {
         if free.kib >= target {
             break;
         }
-        let name = candidate.checkout.name();
-        let shown = format!(
-            "{} from {}'s {} app checkouts",
-            candidate.checkout.top.display(),
-            candidate.repo,
-            candidate.lane.word()
-        );
-        let keep = |why: String, kept: &mut Option<String>| {
-            note(format!("kept {shown}: {why}"));
-            kept.get_or_insert(format!("{shown}, but {why}"));
-        };
-        if tool
-            .places
-            .app_checkouts_of(&candidate.repo, candidate.lane)?
-            .len()
-            <= 1
-        {
-            keep("it is the lane's last app checkout".to_string(), &mut kept);
-            continue;
-        }
-        let Some(lock) =
-            crate::lane_size::lock_checkout(&tool.places, &candidate.repo, candidate.lane, &name)?
-        else {
-            keep("a build holds it".to_string(), &mut kept);
-            continue;
-        };
         let why = format!(
-            "{}; the build volume had {} free, under the target of {}, and no build used it since {}",
-            human(candidate.kib),
+            "{}; the build volume had {} free, under the target of {}, and {}",
+            human(measured.kib),
             human(free.kib),
             human(target),
-            local_minute(candidate.used)
+            checkout.unused(tool.now)
         );
-        if free.run.dry() {
-            note(format!("would remove {shown} ({why})"));
-            free.freed(candidate.kib)?;
-            continue;
-        }
-        let top = candidate.checkout.top.display().to_string();
-        let removed = boards::git(&candidate.checkout.main)
-            .args(["worktree", "remove", "--force", &top])
-            .output();
-        match removed {
-            Ok(output) if output.status.success() => {}
-            Ok(output) => {
-                keep(
-                    format!(
-                        "git could not remove its worktree: {}",
-                        String::from_utf8_lossy(&output.stderr).trim()
-                    ),
-                    &mut kept,
-                );
-                continue;
-            }
-            Err(error) => {
-                keep(format!("git did not start: {error}"), &mut kept);
-                continue;
-            }
-        }
-        let removal = crate::lane::Removed {
-            at: tool.now,
-            entry: name.clone(),
-            why: why.clone(),
-        };
-        crate::lane_size::take_out(
+        let removed = crate::lane_size::remove_for_floor(
             &tool.places,
-            &candidate.repo,
-            candidate.lane,
-            &lock,
-            Some(removal),
+            &checkout,
+            (&why, tool.now),
+            free.run,
+            &|_| remove_worktree(&tool.places, &checkout.repo, &checkout.entry),
         )?;
-        note(format!(
-            "removed {shown}, its worktree and its build root ({why})"
-        ));
-        free.freed(candidate.kib)?;
+        match removed {
+            Ok(line) => {
+                note(line);
+                free.freed(measured.kib)?;
+            }
+            Err(line) => {
+                note(&line);
+                kept.get_or_insert(line);
+            }
+        }
     }
     Ok(kept)
+}
+
+/// Removes the worktree of <repo>'s app checkout <entry> on this Mac, its
+/// build root's marker naming it (`app_config::app_checkout_top`).
+fn remove_worktree(
+    places: &crate::places::Places,
+    repo: &str,
+    entry: &str,
+) -> std::result::Result<(), String> {
+    let top =
+        crate::app_config::app_checkout_top(places, repo, entry).map_err(|fault| fault.text())?;
+    let checkout = Checkout::find(&top.display().to_string()).map_err(|fault| fault.text())?;
+    let output = boards::git(&checkout.main)
+        .args(["worktree", "remove", "--force"])
+        .arg(&top)
+        .output()
+        .map_err(|error| format!("git did not start: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "git could not remove its worktree: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
 }
 
 /// Brings the volume's free space up to the target, the floor plus its
@@ -616,7 +548,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
         shrink_caches(tool, &mut free, target)?;
     }
     let kept_app = if pruner == Pruner::Prune && free.kib < target {
-        remove_app_checkouts(tool, roots, &mut free, target)?
+        remove_app_checkouts(tool, &mut free, target)?
     } else {
         None
     };
@@ -723,7 +655,9 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
         ));
     }
     if let Some(kept) = kept_app {
-        lines.push(format!("The next app checkout prune would remove: {kept}."));
+        lines.push(format!(
+            "The next app checkout prune would remove, and why it did not: {kept}."
+        ));
     }
     lines.push(
         "Retire finished side worktrees (builds retire), or delete idle build folders (builds prune --idle <minutes>)."

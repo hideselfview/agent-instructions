@@ -879,7 +879,7 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     crate::remote_worktrees::prune(&tool.places, &ssh, run, job_idle)?;
     crate::lane_size::shrink_all(&tool.places, &ssh, run, crate::app_timing::now())?;
     prune_hosts(&tool.places, &ssh, args.words())?;
-    crate::lane_size::relieve_hosts(&tool.places, &ssh, tool.rules.floor_kib, run)?;
+    crate::lane_size::relieve_hosts(&tool.places, &ssh, tool.rules.floor_kib, run, tool.now)?;
     let roots = tool.roots()?;
     for root in &roots {
         let Some(checkout) = &root.live else {

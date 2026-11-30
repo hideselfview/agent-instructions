@@ -412,17 +412,17 @@ fn a_host_under_the_floor_loses_its_least_used_app_checkout_but_a_lanes_last() {
     let host = crate::host::read_remote(places).unwrap().remove(0);
 
     world.host_has(10, 2.0, 40 * GIB);
-    let lines = relieve_host(places, &world.ssh, &host, 30 * GIB, Run::Real).unwrap();
+    let lines = relieve_host(places, &world.ssh, &host, (30 * GIB, NOW), Run::Real).unwrap();
     assert!(lines.is_empty(), "{lines:?}");
     assert_eq!(world.entries(), ["m1:app-1", "m1:app-2"]);
 
     world.host_has(10, 2.0, 10 * GIB);
-    let lines = relieve_host(places, &world.ssh, &host, 30 * GIB, Run::Dry).unwrap();
+    let lines = relieve_host(places, &world.ssh, &host, (30 * GIB, NOW), Run::Dry).unwrap();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("would remove m1:app-1"), "{lines:?}");
     assert_eq!(world.entries(), ["m1:app-1", "m1:app-2"]);
 
-    let lines = relieve_host(places, &world.ssh, &host, 30 * GIB, Run::Real).unwrap();
+    let lines = relieve_host(places, &world.ssh, &host, (30 * GIB, NOW), Run::Real).unwrap();
     assert_eq!(world.entries(), ["m1:app-2"]);
     assert!(!worktree.exists());
     assert!(lines[0].starts_with("removed m1:app-1"), "{lines:?}");
