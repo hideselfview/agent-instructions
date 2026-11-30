@@ -96,3 +96,21 @@ fn the_plain_text_marks_an_unconfirmed_finding_and_the_causes_leave_it_out() {
     assert!(causes.contains("mac.a (1)"), "{causes}");
     assert_eq!(shot_causes::causes(&mine).remainder.len(), 1);
 }
+
+#[test]
+fn a_run_that_shows_a_sentence_twice_counts_once() {
+    let mut mine = run(&[("mac.a", "h1")], &[("mac.a", "grey")]);
+    let twice = run(&[("mac.a", "h1")], &[("mac.a", "grey"), ("mac.a", "grey")]);
+    apply(&mut mine, &[twice]);
+    assert_eq!(others(&mine), vec![Some((1, 0))]);
+    assert!(!mine.findings[0].unconfirmed());
+}
+
+#[test]
+fn a_finding_repeated_in_this_run_gets_the_same_count_each_time() {
+    let mut mine = run(&[("mac.a", "h1")], &[("mac.a", "grey"), ("mac.a", "grey")]);
+    let shows = run(&[("mac.a", "h1")], &[("mac.a", "grey")]);
+    let lacks = run(&[("mac.a", "h1")], &[]);
+    apply(&mut mine, &[shows, lacks]);
+    assert_eq!(others(&mine), vec![Some((2, 1)), Some((2, 1))]);
+}

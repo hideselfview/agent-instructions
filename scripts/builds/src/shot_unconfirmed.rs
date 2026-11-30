@@ -112,12 +112,15 @@ fn apply(run: &mut Run, others: &[Run]) {
         for scene in &scenes {
             *measured.entry(scene.to_string()).or_default() += 1;
         }
-        for record in theirs
+        // A run that repeats a sentence still counts once.
+        let theirs_shown: BTreeSet<Shown> = theirs
             .findings
             .iter()
             .filter(|r| scenes.contains(r.scene.as_str()))
-        {
-            *shown.entry(shown_of(record)).or_default() += 1;
+            .map(shown_of)
+            .collect();
+        for finding in theirs_shown {
+            *shown.entry(finding).or_default() += 1;
         }
     }
     for record in &mut run.findings {
