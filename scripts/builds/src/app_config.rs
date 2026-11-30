@@ -176,33 +176,46 @@ pub struct Needs {
     pub steps: Vec<String>,
 }
 
-/// A `needs-tests <pattern> <Class>...` line: a changed path matching the
-/// pattern needs these test classes run (`Rule::matches` reads the pattern).
+/// The pattern of an `on` or `needs-tests` line: a path or folder to match
+/// changed paths against.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct TestRule {
-    pub pattern: String,
-    pub classes: Vec<String>,
+pub struct Pattern(String);
+
+impl Pattern {
+    /// Does the changed path <path> (relative to the repo's top) match? A
+    /// pattern ending in `/` or naming a path matches the paths under or at
+    /// it; one starting with `*` matches the paths ending in the rest.
+    pub fn matches(&self, path: &str) -> bool {
+        match self.0.strip_prefix('*') {
+            Some(ending) => path.ends_with(ending),
+            None => path.starts_with(&self.0),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
-/// Is <word> the name of a test type: letters, digits and underscores?
-pub fn is_class_name(word: &str) -> bool {
-    !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+/// A `needs-tests <pattern> <Class>...` line: a changed path matching the
+/// pattern needs these test classes run.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct TestRule {
+    pub pattern: Pattern,
+    pub classes: Vec<String>,
 }
 
 /// An `on <pattern> <step>...` line.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Rule {
-    pub pattern: String,
+    pub pattern: Pattern,
     pub steps: Vec<String>,
 }
 
 impl Rule {
-    /// Does the changed path <path> (relative to the repo's top) match?
+    /// Does the changed path <path> match the rule's pattern?
     pub fn matches(&self, path: &str) -> bool {
-        match self.pattern.strip_prefix('*') {
-            Some(ending) => path.ends_with(ending),
-            None => path.starts_with(&self.pattern),
-        }
+        self.pattern.matches(path)
     }
 }
 
@@ -236,11 +249,7 @@ impl Config {
     pub fn classes_needed(&self, changed: &[String]) -> Vec<String> {
         let mut classes: Vec<String> = Vec::new();
         for rule in &self.tests {
-            let pattern = Rule {
-                pattern: rule.pattern.clone(),
-                steps: Vec::new(),
-            };
-            if !changed.iter().any(|path| pattern.matches(path)) {
+            if !changed.iter().any(|path| rule.pattern.matches(path)) {
                 continue;
             }
             for class in &rule.classes {
@@ -331,6 +340,12 @@ pub fn lane_and_program_word(lane: Lane, program: Option<&str>) -> String {
         Some(program) => format!("{}:{program}", lane.word()),
         None => lane.word().to_string(),
     }
+}
+
+/// Is <word> the name of a test type, as `--test` and a `needs-tests` line
+/// give one: letters, digits and underscores?
+pub fn is_class_name(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// What a command-line flag picks to run through a `.app-build` line of the
@@ -814,7 +829,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
                 }
                 let pattern = named.remove(0);
                 rules.push(Rule {
-                    pattern,
+                    pattern: Pattern(pattern),
                     steps: named,
                 });
             }
@@ -830,7 +845,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     );
                 }
                 tests.push(TestRule {
-                    pattern,
+                    pattern: Pattern(pattern),
                     classes: named,
                 });
             }

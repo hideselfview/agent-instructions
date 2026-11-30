@@ -302,7 +302,7 @@ fn parse_picks(
             );
         };
         app_build::pick_word(kind, arg)?;
-        if kind == PickKind::Class && !arg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if kind == PickKind::Class && !crate::app_config::is_class_name(arg) {
             fail!(
                 "--test takes one test class's type name (letters, digits, underscores), not {arg:?}: {}",
                 app_build::ONLY_WHAT_A_CHANGE_TOUCHES
