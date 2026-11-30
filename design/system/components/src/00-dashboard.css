@@ -46,7 +46,8 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .fig svg .limit { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
 .fig .spark { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 .fig .cores { stroke: var(--muted-2); stroke-width: 1; stroke-dasharray: 2 2; }
-.fig.hook svg { width: 72px; height: 24px; }
+.fig.hook svg:not(.glyph) { width: 72px; height: 24px; }
+.fig.hook .h svg.glyph { width: 12px; height: 12px; vertical-align: -1px; }
 .fig .row svg[aria-label] { width: 64px; }
 .fig.line { flex-direction: row; align-items: center; padding: 6px 12px; }
 .fig.line .row { align-items: center; gap: 8px; }
@@ -102,6 +103,7 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 #view { display: flex; flex-direction: column; gap: 20px; }
 .group { display: flex; flex-direction: column; gap: 8px; }
 .group h2 { margin: 0; font-size: 13px; font-weight: 700; color: var(--muted); }
+.group-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .lanes, .wts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 10px; }
 .lanes { margin-bottom: 14px; }
 .lanes[hidden] { display: none; }
