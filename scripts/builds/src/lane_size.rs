@@ -577,8 +577,9 @@ fn write_out(
 }
 
 /// An app checkout the free-space floor may remove (floor.rs): its lane and
-/// entry, and when a build last used it, in seconds since 1970 (None when no
-/// build has).
+/// entry, and when a build last used it or, if later, builds added it, in
+/// seconds since 1970, as `shrink` judges idleness (None for a checkout a
+/// person added that no build has used).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Removable {
     pub repo: String,
@@ -618,7 +619,12 @@ pub fn removable(
     let mut found = Vec::new();
     for repo in places.repo_folder_names()? {
         for lane in crate::repo_lanes::with_files(places, &repo)? {
-            for entry in places.app_checkouts_of(&repo, lane)? {
+            for checkout in places.app_checkouts_recorded(&repo, lane)? {
+                let added = match checkout.added_by {
+                    AddedBy::Builds { at, .. } => Some(at),
+                    AddedBy::Person => None,
+                };
+                let entry = checkout.into_entry();
                 if !pick(&entry) {
                     continue;
                 }
@@ -628,7 +634,7 @@ pub fn removable(
                     repo: &repo,
                     lane,
                 };
-                let used = last_use(at, &entry)?;
+                let used = last_use(at, &entry)?.max(added);
                 found.push(Removable {
                     repo: repo.clone(),
                     lane,
