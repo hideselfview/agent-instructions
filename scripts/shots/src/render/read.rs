@@ -388,7 +388,6 @@ fn masked(typed: &str, platform: Platform) -> String {
 #[serde(rename_all = "camelCase")]
 struct Clipping {
     frame: Bounds,
-    body_overflow_applies_to_viewport: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -430,9 +429,9 @@ pub(crate) struct Geometry {
 /// flat tree; `clippingParent`, the element whose overflow can clip an
 /// element; and `clip`, the part of the box `sides` ({left, top, right,
 /// bottom}, in the viewport) that the clipping ancestors from `ancestor` up
-/// leave showing, or null when they cut it all off. `viewportBody` is the
-/// body when its overflow applies to the viewport, so that it clips nothing.
-/// The element reader (`GEOMETRY`) and an iOS row's board (preview.rs) clip
+/// leave showing, or null when they cut it all off. The root's overflow
+/// applies to the viewport, as does the body's when the root lets overflow
+/// through, so neither clips. The element reader (`GEOMETRY`) and an iOS row's board (preview.rs) clip
 /// alike.
 macro_rules! clipping_js {
     () => {
@@ -448,9 +447,12 @@ macro_rules! clipping_js {
     }
     return flatParent(element);
   };
-  const clip = (sides, ancestor, viewportBody) => {
+  const clip = (sides, ancestor) => {
     let {left, top, right, bottom} = sides;
     const root = document.documentElement;
+    const rootStyle = getComputedStyle(root);
+    const viewportBody = rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible'
+      ? document.body : null;
     while (ancestor && ancestor !== root && left < right && top < bottom) {
       const style = getComputedStyle(ancestor);
       const clips = ancestor !== viewportBody && style.display !== 'inline' && style.display !== 'contents';
@@ -479,7 +481,7 @@ macro_rules! clipping_js {
 pub(crate) use clipping_js;
 
 const GEOMETRY: &str = concat!(
-    r#"function({frame, bodyOverflowAppliesToViewport}, boxingGlyphs, boxedByLine) {
+    r#"function({frame}, boxingGlyphs, boxedByLine) {
   // The nearest component above a DOM node in React's tree: the first fiber
   // up from the node's own (or its nearest ancestor's) whose type is one.
   const componentOf = (node) => {
@@ -504,13 +506,12 @@ const GEOMETRY: &str = concat!(
   };
 "#,
     clipping_js!(),
-    r#"  const viewportBody = bodyOverflowAppliesToViewport ? document.body : null;
-  const visible = (rect, ancestor) => clip({
+    r#"  const visible = (rect, ancestor) => clip({
     left: Math.max(rect.left, frame.x),
     top: Math.max(rect.top, frame.y),
     right: Math.min(rect.right, frame.x + frame.width),
     bottom: Math.min(rect.bottom, frame.y + frame.height),
-  }, ancestor, viewportBody);
+  }, ancestor);
   // The topmost element at a point in the viewport's own coordinates: a point
   // outside the viewport is scrolled to its middle and back, for the page
   // answers only for points inside it. Null when it still cannot say.
@@ -905,21 +906,7 @@ async fn gather(
     glyph: Option<&str>,
     platform: Platform,
 ) -> Result<Vec<Raw>, ReadError> {
-    // The root's overflow applies to the viewport, as does the body's when
-    // the root lets overflow through.
-    let body_overflow_applies_to_viewport = page
-        .evaluate(
-            "(() => { const root = getComputedStyle(document.documentElement); \
-             return root.overflowX === 'visible' && root.overflowY === 'visible'; })()",
-        )
-        .await
-        .map_err(protocol)?
-        .into_value()
-        .map_err(protocol)?;
-    let clipping = Clipping {
-        frame,
-        body_overflow_applies_to_viewport,
-    };
+    let clipping = Clipping { frame };
     let clipping_argument = CallArgument::builder()
         .value(serde_json::to_value(clipping).map_err(protocol)?)
         .build();

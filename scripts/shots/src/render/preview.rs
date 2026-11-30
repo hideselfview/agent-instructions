@@ -173,16 +173,12 @@ fn board_box(cell: &str, board: RowBoard) -> String {
         RowBoard::Contents => format!(
             r#"(() => {{
 {clipping}
-  const rootStyle = getComputedStyle(document.documentElement);
-  const viewportBody = rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible'
-    ? document.body : null;
   const cell = {cell};
   let shown = null;
   const add = (rect, ancestor) => {{
     const seen = clip(
       {{left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom}},
       ancestor,
-      viewportBody,
     );
     if (!seen) return;
     shown = shown ? {{
