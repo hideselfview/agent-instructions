@@ -1522,9 +1522,9 @@ until it ends. Linux remote jobs and cargo jobs take no window lock.
 The ios lane runs its tests and shots in an iOS simulator with no window, so it
 takes no window lock and needs no display. builds keeps several simulator
 devices on a host (DISK, iOS simulators), named `builds-1`, `builds-2` and
-on, and each test run and each shots run of the ios lane leases one while it
-runs, for every repo, so a host runs several ios runs at once, each in a
-device of its own. A host keeps one device for each 8 GB of its memory and
+on, and each test run of the ios lane leases one while it runs, and each
+shots run leases one or more (below), for every repo, so a host runs several
+ios runs at once, each in devices of its own. A host keeps one device for each 8 GB of its memory and
 each 4 of its cores, the fewer of the two, and at least one (`sysctl -n
 hw.ncpu hw.memsize`): on 2026-11-29 one more booted device took 3.6 GB on
 the M1 and a run's own processes 0.8 GB, and a run's device took up to 3.4
