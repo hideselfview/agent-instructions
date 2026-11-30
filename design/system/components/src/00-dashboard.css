@@ -240,6 +240,8 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .l-controls select { font: 500 12px var(--font-sans); color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
 .l-controls select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .l-tabs .l-count { font: 500 12px var(--font-mono); white-space: nowrap; opacity: 0.85; }
+.l-designs { display: block; margin: 0 0 8px; font-size: 13px; color: var(--accent); }
+.l-designs[hidden] { display: none; }
 .l-body { display: flex; flex-direction: column; gap: 16px; }
 .l-section { display: flex; flex-direction: column; gap: 8px; }
 .l-section > h3 { margin: 0; font-size: 13px; font-weight: 700; color: var(--muted); display: flex; gap: 8px; align-items: baseline; }
