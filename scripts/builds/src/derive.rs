@@ -28,6 +28,10 @@
 //! lane's `needs` steps for them, or none when its picture folder caches every
 //! shot of the picks (the lane's process decides, app_build.rs `NEEDS_ONLY`).
 //!
+//! A changed path that a `needs-tests` line matches adds the line's classes to
+//! the `--test` picks (`path_picks`), each in the lane whose `sources` declare
+//! it.
+//!
 //! The lane's process (app_build.rs) then picks the checkout: the free one on
 //! the less loaded host, `here`-only steps staying on this Mac (lock.rs).
 
@@ -248,6 +252,38 @@ fn lane_of_prefix(prefix: &str, lanes: &[Lane]) -> Result<Lane> {
     }
 }
 
+/// The test classes the changed paths <changed> need, as picks in the lanes
+/// whose `sources` declare them at <commit>: each class a `needs-tests` line
+/// names for a matching path (`Config::classes_needed`). A class no lane's
+/// sources declare, or two lanes' do, fails naming the class and the
+/// pattern of the line, since the line is stale.
+pub fn path_picks(
+    top: &Path,
+    config: &Config,
+    commit: &str,
+    changed: &[String],
+) -> Result<Vec<Pick>> {
+    let mut picks = Vec::new();
+    for class in config.classes_needed(changed) {
+        let declaring = lanes_declaring(top, config, commit, &class)?;
+        let lane = lane_of_class(&declaring, &class).map_err(|fault| {
+            let patterns: Vec<&str> = config
+                .tests
+                .iter()
+                .filter(|rule| rule.classes.contains(&class))
+                .map(|rule| rule.pattern.as_str())
+                .collect();
+            crate::fail::Fail::Message(format!(
+                "{CONFIG}'s needs-tests line for {} names the class {class}: {}",
+                patterns.join(", "),
+                fault.text()
+            ))
+        })?;
+        picks.push(Pick::Class(lane, class));
+    }
+    Ok(picks)
+}
+
 /// The picks of <args>, each `--test <Class>`, `--shots <prefix>` and
 /// `--all-shots <lane>` in the order given, with the lane each runs in (an
 /// `--all-shots <lane>` names its lane).
@@ -281,7 +317,11 @@ fn parse_picks(
 /// class's lane: it takes those lines from `origin/main`'s `.app-build`. A
 /// branch with any of the three keeps its own.
 fn adopt_main_rules(top: &Path, config: &mut Config) -> Result<()> {
-    if !(config.rules.is_empty() && config.needs.is_empty() && config.sources.is_empty()) {
+    if !(config.rules.is_empty()
+        && config.needs.is_empty()
+        && config.tests.is_empty()
+        && config.sources.is_empty())
+    {
         return Ok(());
     }
     let Ok(text) = run_git(top, &["show", &format!("origin/main:{CONFIG}")]) else {
@@ -296,6 +336,7 @@ fn adopt_main_rules(top: &Path, config: &mut Config) -> Result<()> {
     ));
     config.rules = main.rules;
     config.needs = main.needs;
+    config.tests = main.tests;
     config.sources = main.sources;
     Ok(())
 }
@@ -352,8 +393,15 @@ pub fn derive_and_run(
             found.prefixes.join(", ")
         ));
     }
-    app_build::require_pickers(&config, &picks)?;
+    // A changed path that a `needs-tests` line matches runs the line's classes,
+    // beside those the caller named.
+    for pick in path_picks(&top, &config, &commit, &changed)? {
+        if !picks.contains(&pick) {
+            picks.push(pick);
+        }
+    }
     let asked_for_picks = !picks.is_empty();
+    app_build::require_pickers(&config, &picks)?;
     let waiting = match &lists {
         Some(lists) => crate::app_waiting_shots::waiting_in(lists, repo, &changed),
         None => Vec::new(),

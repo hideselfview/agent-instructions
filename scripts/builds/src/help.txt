@@ -1367,6 +1367,16 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     pattern ending in / or naming a path matches the paths
                     under or at it; one starting with * matches the paths
                     ending in the rest)
+  needs-tests <pattern> <Class>...
+                    the test classes a changed path matching the pattern
+                    needs, matched as an `on` pattern is: `builds app-build`
+                    runs them, in the lane whose `sources` folders declare
+                    each, whenever the branch changes such a path, beside the
+                    classes the caller names, and `builds land` refuses the
+                    branch unless one passing app build of it ran them (below).
+                    A class that no lane's `sources`, or two lanes' `sources`,
+                    declare makes the build and the landing fail naming the
+                    line
   needs <lane>[:<name>] <step>...
                     the steps that build what a test line runs: with
                     :<name>, the `test <lane>:<name>` line's, else the
@@ -1999,7 +2009,9 @@ built again.
                               the lane it starts with (mac.welcome. goes to the
                               mac lane, and app-build refuses mac. alone, which
                               selects every shot of the lane, which
-                              --all-shots mac runs); a
+                              --all-shots mac runs); the classes that
+                              `needs-tests` lines name for the paths <ref>
+                              changes run as --test classes do; a
                               lane with --test runs builds the `needs` steps
                               of the test lines that run them, and a lane
                               with --shots runs and no step its `needs
@@ -2121,7 +2133,11 @@ built again.
                               when it passed every step the change needs in the
                               lane, covered every shots prefix that the branch's
                               own app builds ran since its merge base with
-                              origin/main, and the commit it built has
+                              origin/main, ran every test class that
+                              `needs-tests` lines name for the paths the
+                              landing's own commits change in code (one run
+                              of the lane, which gets a lane no `on` line
+                              picks too), and the commit it built has
                               <branch>'s files at every path the lane's `on`
                               lines match or holds the same own commits as
                               <branch>: the commits that origin/main lacks,

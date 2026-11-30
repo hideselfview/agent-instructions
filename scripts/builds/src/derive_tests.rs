@@ -294,6 +294,46 @@ fn the_changed_paths_are_those_after_the_merge_base_with_origin_main_and_a_class
     );
 }
 
+/// A changed path that a `needs-tests` line matches picks each class the line
+/// names, in the lane whose sources declare it; a class no lane's sources
+/// declare, or two declare, fails and names the line's pattern.
+#[test]
+fn a_changed_path_picks_the_classes_its_needs_tests_line_names() {
+    let scratch = Scratch::new("path-picks");
+    let top = scratch.dir.join("repo");
+    repo(&top, "target 1G\n");
+    std::fs::create_dir_all(top.join("bae-macos")).unwrap();
+    std::fs::write(
+        top.join("bae-macos/FooTests.swift"),
+        "final class FooTests {}\n",
+    )
+    .unwrap();
+    std::fs::write(top.join("bae-macos/BarTests.swift"), "struct BarTests {}\n").unwrap();
+    git(&top, &["add", "bae-macos"]);
+    git(&top, &["commit", "-q", "-m", "Add tests"]);
+    let config = parse_config(&format!(
+        "{CONFIG_TEXT}needs-tests bae-macos/Grid/ FooTests BarTests\nneeds-tests bae-macos/ BarTests\nneeds-tests lost/ Nothing\n"
+    ))
+    .unwrap();
+    let changed = paths(&["bae-macos/Grid/Row.swift"]);
+    assert_eq!(
+        path_picks(&top, &config, "HEAD", &changed).unwrap(),
+        vec![
+            Pick::Class(Lane::MAC, "FooTests".to_string()),
+            Pick::Class(Lane::MAC, "BarTests".to_string()),
+        ]
+    );
+    assert!(
+        path_picks(&top, &config, "HEAD", &paths(&["docs/a.md"]))
+            .unwrap()
+            .is_empty()
+    );
+    let lost = path_picks(&top, &config, "HEAD", &paths(&["lost/a"]))
+        .unwrap_err()
+        .text();
+    assert!(lost.contains("Nothing") && lost.contains("lost/"), "{lost}");
+}
+
 fn declared(file: &str, text: &str, class: &str) -> Vec<Lane> {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let scratch = Scratch::new(&format!(

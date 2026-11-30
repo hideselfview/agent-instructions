@@ -14,7 +14,9 @@
 //! Kotlin, C# or Rust file only in its comments (comments.rs) compiles to
 //! the same apps. A passing run of the lane covers the branch when it
 //! passed every step the landing's change needs in the lane, covered every shots
-//! prefix the branch's own app builds ran since its merge base, and the commit
+//! prefix the branch's own app builds ran since its merge base, ran every test
+//! class that the `needs-tests` lines of .app-build name for the paths the
+//! landing changes in code (`derive::path_picks`), and the commit
 //! it built has the branch commit's files at every path the lane's `on` lines
 //! match or holds the same own commits as the branch by patch id
 //! (`git::own_patch_ids`): a rebase onto a newer origin/main that keeps each
@@ -119,6 +121,26 @@ pub struct Newest {
     pub commit: String,
     pub paths: Vec<String>,
     pub missing_shots: Vec<String>,
+    pub missing_classes: Vec<String>,
+}
+
+/// What a run must have done to cover a landing in a lane: the steps its
+/// change needs, the shots prefixes the branch's builds ran and the test
+/// classes the changed paths need (`needs-tests` lines).
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+    steps: &'a [String],
+    shots: &'a [String],
+    classes: &'a [String],
+}
+
+/// The classes of <required> that <run> did not run.
+fn missing_classes(run: &PassedRun, required: &[String]) -> Vec<String> {
+    required
+        .iter()
+        .filter(|class| !run.ran_class(class))
+        .cloned()
+        .collect()
 }
 
 /// A lane whose apps the landing changes and that no passing run covers: the
@@ -202,7 +224,8 @@ fn missing_shots(
 }
 
 /// The newest of <runs> that covers <target> in <lane>: it passed every step
-/// of <needed>, covered every shots prefix of <required>, and its commit has
+/// <asked> names, covered every shots prefix and ran every test class it
+/// names, and its commit has
 /// <target>'s files at every path the lane's `on` lines match or holds the
 /// same own commits as <target> by patch id (<same>), as a rebase that keeps
 /// each commit's lines leaves them. <differ> gives the paths where a commit
@@ -210,7 +233,7 @@ fn missing_shots(
 fn search(
     config: &Config,
     lane: Lane,
-    (needed, required): (&[String], &[String]),
+    asked: Asked,
     runs: &[PassedRun],
     target: &str,
     (differ, same): (&mut Differ, &mut SamePatches),
@@ -226,8 +249,9 @@ fn search(
             .map(str::to_string)
             .collect();
         if (paths.is_empty() || same(&run.commit.sha, target)?)
-            && needed.iter().all(|step| run.steps.contains(step))
-            && missing_shots(run, required, (lane, target), declared, waiting).is_empty()
+            && asked.steps.iter().all(|step| run.steps.contains(step))
+            && missing_shots(run, asked.shots, (lane, target), declared, waiting).is_empty()
+            && missing_classes(run, asked.classes).is_empty()
         {
             return Ok(Search::Covers(run.clone()));
         }
@@ -238,7 +262,8 @@ fn search(
     let newest = newest.map(|(run, paths)| Newest {
         commit: run.commit.sha.clone(),
         paths,
-        missing_shots: missing_shots(run, required, (lane, target), declared, waiting),
+        missing_shots: missing_shots(run, asked.shots, (lane, target), declared, waiting),
+        missing_classes: missing_classes(run, asked.classes),
     });
     Ok(Search::Newest(newest))
 }
@@ -251,8 +276,11 @@ pub struct Coverage {
 /// Finds the covering build or newest unbuilt candidate for each lane the
 /// landing's own commits change. <passed> gives the branch's passing runs in
 /// a lane, newest first, and <shots_required> gives the prefixes they must
-/// cover: those the branch's app builds ran, less the dropped ones. <differ>
-/// and <same> compare a run's commit with <branch> (`search`).
+/// cover: those the branch's app builds ran, less the dropped ones.
+/// <classes_required> gives the test classes they must have run: those the
+/// `needs-tests` lines name for the changed paths, which can put a lane in
+/// the check that no changed path builds. <differ> and <same> compare a run's
+/// commit with <branch> (`search`).
 #[allow(clippy::too_many_arguments)]
 pub fn needs(
     config: &Config,
@@ -260,6 +288,7 @@ pub fn needs(
     branch: &str,
     passed: &mut dyn FnMut(Lane) -> Result<Vec<PassedRun>>,
     shots_required: &mut dyn FnMut(Lane) -> Result<Vec<String>>,
+    classes_required: &mut dyn FnMut(Lane) -> Result<Vec<String>>,
     differ: &mut Differ,
     same: &mut SamePatches,
     (declared, waiting): (&mut DeclaredNames<'_>, &HashSet<String>),
@@ -267,7 +296,8 @@ pub fn needs(
     let mut covering = Vec::new();
     let mut unbuilt = Vec::new();
     for lane in config.lanes.iter().copied() {
-        if lane_paths(config, lane, changed).is_empty() {
+        let classes = classes_required(lane)?;
+        if lane_paths(config, lane, changed).is_empty() && classes.is_empty() {
             continue;
         }
         // No picks, so no class whose program to find.
@@ -278,7 +308,11 @@ pub fn needs(
             .collect();
         let runs = passed(lane)?;
         let required = shots_required(lane)?;
-        let asked = (needed.as_slice(), required.as_slice());
+        let asked = Asked {
+            steps: &needed,
+            shots: &required,
+            classes: &classes,
+        };
         match search(
             config,
             lane,
@@ -309,6 +343,7 @@ fn refusal(repo: &str, worktree: &str, branch: &str, lanes: &[&Unbuilt]) -> Stri
             commit,
             paths,
             missing_shots,
+            missing_classes,
         }) = newest
         else {
             said.push_str(&format!(
@@ -316,7 +351,7 @@ fn refusal(repo: &str, worktree: &str, branch: &str, lanes: &[&Unbuilt]) -> Stri
             ));
             continue;
         };
-        if paths.is_empty() && missing_shots.is_empty() {
+        if paths.is_empty() && missing_shots.is_empty() && missing_classes.is_empty() {
             said.push_str(&format!(
                 "\n  {lane}: the newest passing {lane} app build, of {}, did not pass every step the change needs",
                 short(commit)
@@ -340,6 +375,25 @@ fn refusal(repo: &str, worktree: &str, branch: &str, lanes: &[&Unbuilt]) -> Stri
                 "\n  {lane}: the newest passing {lane} app build, of {}, did not cover the shots prefixes {} that the app builds of the branch ran since its merge base",
                 short(commit),
                 missing_shots.join(", ")
+            ));
+        }
+    }
+    for Unbuilt { lane, newest } in lanes {
+        let Some(Newest {
+            commit,
+            missing_classes,
+            ..
+        }) = newest
+        else {
+            continue;
+        };
+        if !missing_classes.is_empty() {
+            said.push_str(&format!(
+                "\n  {}: the newest passing {} app build, of {}, did not run the test classes {}, which `needs-tests` lines of .app-build name for the files the landing changes",
+                lane.word(),
+                lane.word(),
+                short(commit),
+                missing_classes.join(", ")
             ));
         }
     }
@@ -518,6 +572,12 @@ impl<'a> BranchBuilds<'a> {
             }
             ShotsToCover::Build(_) => Vec::new(),
         };
+        // A landing needs the classes the changed paths name; a build's
+        // requested comparisons run no class.
+        let class_picks = match shots {
+            ShotsToCover::Landing => crate::derive::path_picks(top, config, self.target, changed)?,
+            ShotsToCover::Build(_) => Vec::new(),
+        };
         let scenes = crate::app_waiting_shots::scenes(&waiting);
         // The branch's own patches, read once for every run it is compared with.
         let mut target_patches: Option<Vec<String>> = None;
@@ -538,6 +598,17 @@ impl<'a> BranchBuilds<'a> {
                 Ok(ran
                     .into_iter()
                     .filter(|prefix| !dropped.contains(prefix.as_str()))
+                    .collect())
+            },
+            &mut |lane| {
+                Ok(class_picks
+                    .iter()
+                    .filter_map(|pick| match pick {
+                        crate::app_build::Pick::Class(own, class) if *own == lane => {
+                            Some(class.clone())
+                        }
+                        _ => None,
+                    })
                     .collect())
             },
             &mut |commit, target| {

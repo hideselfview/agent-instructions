@@ -57,6 +57,7 @@ fn a_config_names_each_platforms_build() {
             results: Vec::new(),
             rules: Vec::new(),
             needs: Vec::new(),
+            tests: Vec::new(),
             sources: Vec::new(),
             simulators: Vec::new(),
         }
@@ -580,6 +581,34 @@ fn each_test_line_builds_the_steps_of_its_own_needs_line_else_the_lanes() {
         .unwrap_err()
         .text();
     assert!(orphan.contains("no `test mac:shots` line"), "{orphan}");
+}
+
+/// A `needs-tests <pattern> <Class>...` line names the test classes a changed
+/// path matching the pattern needs, as an `on` line names steps.
+#[test]
+fn a_needs_tests_line_names_the_classes_a_changed_path_needs() {
+    let config = parse_config(
+        "needs-tests app/Grid/ MotionTests GridTests\nneeds-tests *.kt KotlinTests\nneeds-tests app/ GridTests\n",
+    )
+    .unwrap();
+    assert_eq!(config.tests.len(), 3);
+    assert_eq!(
+        config.classes_needed(&words("app/Grid/Row.swift lib/x.rs")),
+        words("MotionTests GridTests")
+    );
+    assert_eq!(
+        config.classes_needed(&words("app/Grid/Row.swift a/b.kt")),
+        words("MotionTests GridTests KotlinTests")
+    );
+    assert!(config.classes_needed(&words("docs/a.md")).is_empty());
+    for bad in [
+        "needs-tests app/\n",
+        "needs-tests\n",
+        "needs-tests app/ not-a-type\n",
+        "needs-tests app/ A.b\n",
+    ] {
+        assert!(parse_config(bad).is_err(), "{bad:?}");
+    }
 }
 
 #[test]

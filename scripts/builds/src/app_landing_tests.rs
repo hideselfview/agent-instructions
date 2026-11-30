@@ -43,6 +43,17 @@ fn check_shots(
     required: &[&str],
     from_branch: &[(&str, &[&str])],
 ) -> Vec<Unbuilt> {
+    check_all(changed, runs, (required, &[]), from_branch)
+}
+
+/// `check_shots`, for a landing whose mac lane also requires the test classes
+/// of <classes>: those `needs-tests` lines name for the changed paths.
+fn check_all(
+    changed: &[&str],
+    runs: &[(Lane, PassedRun)],
+    (required, classes): (&[&str], &[&str]),
+    from_branch: &[(&str, &[&str])],
+) -> Vec<Unbuilt> {
     needs(
         &config(),
         &paths(changed),
@@ -57,6 +68,13 @@ fn check_shots(
         &mut |lane| {
             Ok(if lane == Lane::MAC {
                 paths(required)
+            } else {
+                Vec::new()
+            })
+        },
+        &mut |lane| {
+            Ok(if lane == Lane::MAC {
+                paths(classes)
             } else {
                 Vec::new()
             })
@@ -117,6 +135,7 @@ fn a_lane_with_no_build_of_the_branch_is_unbuilt() {
                 commit: "older".to_string(),
                 paths: paths(&["bae-macos/Card.swift"]),
                 missing_shots: Vec::new(),
+                missing_classes: Vec::new(),
             }),
         }]
     );
@@ -139,6 +158,7 @@ fn a_build_covers_a_lane_only_when_it_passed_every_step_the_change_needs() {
                 commit: "app-only".to_string(),
                 paths: Vec::new(),
                 missing_shots: Vec::new(),
+                missing_classes: Vec::new(),
             }),
         }]
     );
@@ -186,6 +206,7 @@ fn the_refusal_names_each_lane_the_paths_and_the_next_steps() {
             commit: "0123456789abcdef".to_string(),
             paths: many,
             missing_shots: Vec::new(),
+            missing_classes: Vec::new(),
         }),
     };
     let android = Unbuilt {
@@ -252,6 +273,7 @@ fn a_build_that_skipped_a_shots_prefix_the_branch_ran_covers_nothing() {
                 commit: "built".to_string(),
                 paths: Vec::new(),
                 missing_shots: paths(&["mac.nowplaying."]),
+                missing_classes: Vec::new(),
             }),
         }]
     );
@@ -348,6 +370,7 @@ fn the_refusal_names_the_missing_shots_prefixes_and_how_to_drop_one() {
             commit: "0123456789abcdef".to_string(),
             paths: Vec::new(),
             missing_shots: paths(&["mac.nowplaying.", "mac.seek."]),
+            missing_classes: Vec::new(),
         }),
     };
     let said = refusal("bae", "/w/side-3", "fedcba9876543210", &[&mac]);
@@ -948,4 +971,151 @@ fn a_rebase_that_keeps_every_patch_keeps_the_branchs_app_build() {
     write("bae-macos/a.swift", "three\n");
     git(&["commit", "-q", "-a", "--amend", "--no-edit"]);
     assert!(check(head()).is_err(), "a changed commit needs a new build");
+}
+
+/// A build that did not run a test class the changed paths need covers
+/// nothing, and the refusal names the class; a build whose test runs name
+/// every class covers the landing, even when the paths the class's lane
+/// builds from did not change.
+#[test]
+fn a_build_that_skipped_a_needed_test_class_covers_nothing() {
+    let ran = |steps: &[&str]| passed("built", steps);
+    let one = [("built", &[][..])];
+    let missing = check_all(
+        &["bae-macos/Card.swift"],
+        &[(Lane::MAC, ran(&["macos", "macos-shots", "test OtherTests"]))],
+        (&[], &["MotionTests", "GridTests"]),
+        &one,
+    );
+    assert_eq!(
+        missing,
+        [Unbuilt {
+            lane: Lane::MAC,
+            newest: Some(Newest {
+                commit: "built".to_string(),
+                paths: Vec::new(),
+                missing_shots: Vec::new(),
+                missing_classes: paths(&["MotionTests", "GridTests"]),
+            }),
+        }]
+    );
+    assert_eq!(
+        check_all(
+            &["bae-macos/Card.swift"],
+            &[(
+                Lane::MAC,
+                ran(&[
+                    "macos",
+                    "macos-shots",
+                    "test GridTests",
+                    "test MotionTests Other"
+                ]),
+            )],
+            (&[], &["MotionTests", "GridTests"]),
+            &one,
+        ),
+        []
+    );
+    // A class needed in a lane whose apps the landing does not change still
+    // needs a run.
+    let lonely = check_all(
+        &["docs/a.md"],
+        &[(Lane::MAC, ran(&["macos"]))],
+        (&[], &["MotionTests"]),
+        &one,
+    );
+    assert_eq!(lonely.len(), 1);
+    assert_eq!(lonely[0].lane, Lane::MAC);
+    // Another run of the lane that ran every class covers it.
+    assert_eq!(
+        check_all(
+            &["bae-macos/Card.swift"],
+            &[
+                (Lane::MAC, ran(&["macos", "macos-shots"])),
+                (
+                    Lane::MAC,
+                    passed("older", &["macos", "macos-shots", "test MotionTests"])
+                ),
+            ],
+            (&[], &["MotionTests"]),
+            &[("built", &[]), ("older", &[])],
+        ),
+        []
+    );
+}
+
+/// A landing that changes a path a `needs-tests` line matches is refused until
+/// a passing build of the branch ran the line's classes, and the refusal names
+/// them.
+#[test]
+fn land_refuses_a_branch_whose_builds_skipped_the_classes_its_paths_need() {
+    let scratch = crate::testing::Scratch::new("app-landing-classes");
+    let places = scratch.places();
+    let dir = scratch.dir.join("bae");
+    crate::testing::repo(&dir, "target 1\n");
+    let write = |path: &str, text: &str| {
+        std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(path), text).unwrap();
+    };
+    write(
+        ".app-build",
+        "step mac macos ./macos.sh\non bae-macos/ macos\nneeds-tests bae-macos/Grid/ MotionTests\nsources mac bae-macos\ntest mac ./t {class}\n",
+    );
+    write(
+        "bae-macos/MotionTests.swift",
+        "final class MotionTests {}\n",
+    );
+    write("bae-macos/Grid/Row.swift", "one\n");
+    crate::testing::git(&dir, &["add", "."]);
+    crate::testing::git(&dir, &["commit", "-q", "-m", "base"]);
+    crate::testing::git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    crate::testing::git(&dir, &["checkout", "-q", "-b", "work"]);
+    write("bae-macos/Grid/Row.swift", "two\n");
+    crate::testing::git(&dir, &["commit", "-q", "-a", "-m", "Change a row"]);
+    let head = crate::testing::git_out(&dir, &["rev-parse", "HEAD"]);
+    let since: i64 = crate::testing::git_out(&dir, &["log", "-1", "--format=%at"])
+        .parse()
+        .unwrap();
+    let store = crate::lists::fixtures::make_store_named(&places, "demo", &["bae"]);
+    let record = |at: i64, step_names: &[&str]| {
+        let step = |name: &str| StepRecord {
+            at_merge_base: None,
+            name: name.to_string(),
+            kind: StepKind::Step,
+            started_at: at,
+            wall_ms: 1,
+            cpu_ms: 1,
+            result: StepResult::Passed,
+            shots: None,
+        };
+        let run = crate::app_timing::RunRecord {
+            started_at: at,
+            repo: "bae".to_string(),
+            lane: Lane::MAC,
+            checkout: "mac-1".to_string(),
+            built_ref: "work".to_string(),
+            requested_commit: None,
+            built_commit: Some(head.clone().into()),
+            who: None,
+            wait_ms: 0,
+            outcome: RunEnd::Passed,
+            load: None,
+            steps: step_names.iter().map(|name| step(name)).collect(),
+        };
+        crate::app_timing::record(&store.database(), &run).unwrap();
+    };
+    let check = || {
+        cmd_landing_coverage(
+            &places,
+            &crate::args::Args::of(
+                crate::command::Command::AppBuild(crate::command::app_build::LandingCoverage),
+                &[dir.display().to_string(), head.clone(), "work".into()],
+            )
+            .unwrap(),
+        )
+    };
+    record(since + 1, &["macos"]);
+    assert!(check().is_err(), "a build that ran no class covered it");
+    record(since + 2, &["macos", "test MotionTests"]);
+    check().unwrap();
 }

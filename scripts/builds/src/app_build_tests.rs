@@ -2009,6 +2009,7 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
             )
         },
         &mut |_| Ok(vec!["mac.a.".to_string()]),
+        &mut |_| Ok(Vec::new()),
         &mut |_, _| Ok(Some(Vec::new())),
         &mut |_, _| Ok(false),
         (

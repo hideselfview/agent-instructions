@@ -89,8 +89,11 @@
 //! line's, else the lane's default line's and those of each named line with
 //! no needs line of its own. A test run builds the steps of its line first in
 //! the same run, and a shots run the `needs <lane>` steps when the branch
-//! changes nothing the lane's `on` lines match. A `sources <lane> <path>...`
-//! line
+//! changes nothing the lane's `on` lines match. A `needs-tests <pattern>
+//! <Class>...` line names the test classes a changed path matching the
+//! pattern needs: `builds app-build` runs them, and `builds land` refuses a
+//! branch no passing app build of which ran them (app_landing.rs). A `sources
+//! <lane> <path>...` line
 //! names the folders that declare the lane's tests, to find the lane of a
 //! test class.
 //!
@@ -155,6 +158,8 @@ pub struct Config {
     /// The `needs` lines: the steps that build what each test line runs,
     /// which a pick builds first (derive.rs `plan`).
     pub needs: Vec<Needs>,
+    /// The `needs-tests` lines: the test classes a changed path needs.
+    pub tests: Vec<TestRule>,
     /// The `sources` lines: the folders that declare the lane's tests.
     pub sources: Vec<Source>,
     /// The `simulator` lines: each lane's simulator device type.
@@ -169,6 +174,19 @@ pub struct Needs {
     pub lane: Lane,
     pub program: Option<String>,
     pub steps: Vec<String>,
+}
+
+/// A `needs-tests <pattern> <Class>...` line: a changed path matching the
+/// pattern needs these test classes run (`Rule::matches` reads the pattern).
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct TestRule {
+    pub pattern: String,
+    pub classes: Vec<String>,
+}
+
+/// Is <word> the name of a test type: letters, digits and underscores?
+pub fn is_class_name(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// An `on <pattern> <step>...` line.
@@ -210,6 +228,28 @@ impl Config {
             .filter(|(own, _)| *own == lane)
             .map(|(_, path)| path.clone())
             .collect()
+    }
+
+    /// The test classes the changed paths <changed> need: those of each
+    /// `needs-tests` line whose pattern matches one of them, in the order the
+    /// lines and classes are written, each once.
+    pub fn classes_needed(&self, changed: &[String]) -> Vec<String> {
+        let mut classes: Vec<String> = Vec::new();
+        for rule in &self.tests {
+            let pattern = Rule {
+                pattern: rule.pattern.clone(),
+                steps: Vec::new(),
+            };
+            if !changed.iter().any(|path| pattern.matches(path)) {
+                continue;
+            }
+            for class in &rule.classes {
+                if !classes.contains(class) {
+                    classes.push(class.clone());
+                }
+            }
+        }
+        classes
     }
 
     /// The names of the steps of <lane>'s `needs <lane>` lines, in the order
@@ -650,6 +690,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut shared_shot_display: Vec<Lane> = Vec::new();
     let mut rules: Vec<Rule> = Vec::new();
     let mut needs: Vec<Needs> = Vec::new();
+    let mut tests: Vec<TestRule> = Vec::new();
     let mut sources: Vec<Source> = Vec::new();
     let mut simulators: Vec<(Lane, String)> = Vec::new();
     for line in text
@@ -775,6 +816,22 @@ pub fn parse_config(text: &str) -> Result<Config> {
                 rules.push(Rule {
                     pattern,
                     steps: named,
+                });
+            }
+            ("needs-tests", _) => {
+                let mut named = words(field);
+                if named.len() < 2 {
+                    fail!("{CONFIG}: {line:?} needs a pattern and a test class");
+                }
+                let pattern = named.remove(0);
+                if let Some(bad) = named.iter().find(|class| !is_class_name(class)) {
+                    fail!(
+                        "{CONFIG}: {line:?}: {bad:?} is no test type name (letters, digits and underscores)"
+                    );
+                }
+                tests.push(TestRule {
+                    pattern,
+                    classes: named,
                 });
             }
             ("needs", _) => {
@@ -1012,6 +1069,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
         results,
         rules,
         needs,
+        tests,
         sources,
         simulators,
     })
