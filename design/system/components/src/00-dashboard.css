@@ -130,7 +130,7 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .wt-card summary .less, .wt-card details[open] > summary .more { display: none; }
 .wt-card details[open] > summary .less { display: inline; }
 .wt-card > *:has(+ .foot) { margin-bottom: 6px; }
-/* The footer's two lines: the worktree, its times and the stalled pill; the
+/* The footer's two lines: the worktree and its times; the
    branch, its uncommitted files and its disk. */
 .wt-card .foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .foot .r { display: flex; flex-wrap: nowrap; gap: 4px 14px; align-items: baseline; min-width: 0; }
@@ -142,7 +142,6 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .foot .times { display: inline-flex; gap: 4px 14px; align-items: baseline; }
 .foot .ic { align-items: baseline; gap: 3px; }
 .foot .ic svg { align-self: center; width: 13px; height: 13px; color: var(--muted-2); opacity: 0.75; }
-.stalled { color: var(--warn); background: var(--warn-bg); font-weight: 700; font-size: 14px; font-variant: all-small-caps; letter-spacing: 0.04em; border-radius: 999px; padding: 0 8px; }
 .ic { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
 .ic svg { flex: none; }
 .bar { margin: -13px -17px 8px; border-radius: 12px 12px 0 0; padding: 10px 17px; background: var(--line-soft); color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; }
