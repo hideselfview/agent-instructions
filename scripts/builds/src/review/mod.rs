@@ -3,7 +3,7 @@
 //! every review in the project's store.
 //!
 //! ```text
-//! builds review [run] WORKTREE [BASE] --kind code|mechanical [--checked-by TEXT] [--landing KEY] [--item N]... [--head SHA] [--rules-root DIR] [--reviewer PROGRAM]
+//! builds review [run] WORKTREE [BASE] [--kind code|mechanical] [--checked-by TEXT] [--landing KEY] [--item N]... [--head SHA] [--rules-root DIR] [--reviewer PROGRAM]
 //! builds review copy WORKTREE [BASE] [--rules-root DIR] [--reviewer PROGRAM]
 //! builds review wait LANDING
 //! builds review settle FINDING confirmed|dropped --why TEXT

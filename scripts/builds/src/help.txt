@@ -4947,7 +4947,7 @@ agent-instructions and run `review replay --rules-root` on it.
                               commits only, so changes that fix findings but
                               are not committed would bring the same findings
                               again.
-                              --kind is required: code runs the reviewers;
+                              --kind code runs the reviewers; --kind
                               mechanical (--checked-by TEXT names the check
                               that covers the change) starts no reviewer,
                               records who made the call and the check, and
@@ -4956,7 +4956,7 @@ agent-instructions and run `review replay --rules-root` on it.
                               and say both. Without --kind builds refuses,
                               except for a pure rename, a design-only change
                               and a change of capture files only, which it
-                              already knows.
+                              already knows: it runs those with no --kind.
                               A run on a key that has a review already asks
                               only what the review lacks (above), and asks the
                               groups that hold open confirmed findings again

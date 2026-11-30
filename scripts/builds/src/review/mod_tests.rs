@@ -2554,6 +2554,37 @@ fn a_review_needs_its_kind_unless_builds_knows_the_answer() {
     );
 }
 
+/// A branch that changes only design files needs no `--kind`, as the REVIEW
+/// text says; one that also changes code does.
+#[test]
+fn a_review_of_a_design_only_branch_needs_no_kind() {
+    let demo = demo("review-kind-design");
+    let fake = fake(&demo.scratch.dir);
+    let side = demo.add_side(1, "agent", "work");
+    design_places(&demo, &side);
+    demo.commit(&side, "design/board.rs");
+    let wt = side.to_str().unwrap().to_string();
+    let program = fake.dir.join("claude").display().to_string();
+    let root = fake.root.display().to_string();
+    let run = || {
+        let args = [
+            "run",
+            &wt,
+            "main",
+            "--reviewer",
+            &program,
+            "--rules-root",
+            &root,
+        ]
+        .map(String::from);
+        review_words(&demo.tool, &args).map_err(|error| error.text())
+    };
+    let said = run();
+    assert!(said.is_ok(), "{said:?}");
+    demo.commit(&side, "a.rs");
+    assert!(run().unwrap_err().contains("--kind"));
+}
+
 #[test]
 fn a_review_of_a_worktree_with_uncommitted_changes_starts_no_reviewer_and_names_the_files() {
     let demo = demo("review-dirty");

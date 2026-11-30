@@ -458,16 +458,18 @@ canvas.json) only under the rules about how a screen, board or component looks
 (decision #397).
 
 Spend review usage only where a review can find something (decision #401):
-reviews are for code people wrote. `builds review` takes a required `--kind
-code|mechanical`. `--kind code` runs the reviewers. `--kind mechanical
+reviews are for code people wrote. `builds review` takes `--kind
+code|mechanical`, which it requires except for a pure rename, a design-only
+change or a change of capture files only. `--kind code` runs the reviewers. `--kind mechanical
 --checked-by TEXT` starts no reviewer: the agent calls the change mechanical,
 one that only moves or renames code, regenerates files or applies a codemod,
 and names the check that covers it (the compiler, the hook, a shots run for
 capture files, the states check for boards). `builds land` then records who
 made the call and the check, and takes the branch whole with no review while
 its net change keeps its patch id. A branch that mixes a mechanical move with
-code someone wrote is two branches. builds needs no --kind for a pure rename, a
-design-only change or a change of capture files only.
+code someone wrote is two branches. For a pure rename, a design-only change or
+a change of capture files only, builds knows the answer and runs the review
+with no --kind.
 
   1. The agent commits its work and runs `builds review <worktree> --item N`,
      which gives the reviewers the item's brief. builds tells the judge of the

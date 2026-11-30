@@ -293,7 +293,7 @@ declare! {
         Review(review::Review) {
             /// `review <worktree>`, and `review run <worktree>`.
             Run => [["review"], ["review", "run"]], [
-                "builds review [run] <worktree> [<base>] --kind code|mechanical [--checked-by \
+                "builds review [run] <worktree> [<base>] [--kind code|mechanical] [--checked-by \
                  TEXT] [--landing <key>] [--item N]... [--head SHA] [--rules-root DIR] \
                  [--reviewer PROGRAM] [--by WHO]",
             ];
