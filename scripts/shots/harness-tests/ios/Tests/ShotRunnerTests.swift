@@ -23,15 +23,21 @@ final class ShotRunnerTests: XCTestCase {
         .write(to: boardSizes)
     }
 
-    private func capture(_ select: String) throws {
-        try ShotRunner.capture(
-            XCUIApplication(),
-            environment: [
-                "BUILDS_SHOTS_OUT": out.path,
-                "BUILDS_SHOTS_BOARD_SIZES": boardSizes.path,
-                "BUILDS_SHOTS_SELECT": select,
-            ]
-        )
+    private func capture(_ select: String, slice: String? = nil) throws {
+        var environment = [
+            "BUILDS_SHOTS_OUT": out.path,
+            "BUILDS_SHOTS_BOARD_SIZES": boardSizes.path,
+            "BUILDS_SHOTS_SELECT": select,
+        ]
+        environment["BUILDS_SHOTS_SLICE"] = slice
+        try ShotRunner.capture(XCUIApplication(), environment: environment)
+    }
+
+    private func written() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: out.path)
+            .filter { $0.hasSuffix("@ios.png") }
+            .map { String($0.dropLast("@ios.png".count)) }
+            .sorted()
     }
 
     private func list(_ id: String) throws -> List {
@@ -138,6 +144,41 @@ final class ShotRunnerTests: XCTestCase {
                 .map { "\($0.native) \($0.value ?? "-")" },
             ["ActivityIndicator -"]
         )
+    }
+
+    func testASliceTakesEveryNthSceneOfTheSelectionAndTheSlicesTakeAllOfIt()
+        throws
+    {
+        let select = "=ios.harness.form,=ios.harness.alert,=ios.harness.glyphs"
+        try capture(select, slice: "1/2")
+        XCTAssertEqual(
+            try written(),
+            ["ios.harness.form", "ios.harness.glyphs"]
+        )
+        try capture(select, slice: "2/2")
+        XCTAssertEqual(
+            try written(),
+            ["ios.harness.alert", "ios.harness.form", "ios.harness.glyphs"]
+        )
+    }
+
+    func testASliceOfNoSceneTakesNone() throws {
+        try capture("=ios.harness.form", slice: "2/2")
+        XCTAssertEqual(try written(), [])
+    }
+
+    func testASliceThatIsNoPartOfTheWholeFails() throws {
+        for slice in ["0/2", "3/2", "1/0", "x", "1/2/3"] {
+            XCTAssertThrowsError(
+                try capture("=ios.harness.form", slice: slice),
+                slice
+            ) { error in
+                XCTAssertTrue(
+                    "\(error)".contains("BUILDS_SHOTS_SLICE"),
+                    "\(error)"
+                )
+            }
+        }
     }
 
     func testASceneThatTapsShootsWhatTheTapOpens() throws {

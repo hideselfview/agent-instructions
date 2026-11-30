@@ -27,6 +27,9 @@ enum ShotError: Error, CustomStringConvertible {
     /// A line of a scene mark's label gives no frame of what VoiceOver
     /// reaches.
     case reachedLine(String)
+    /// `BUILDS_SHOTS_SLICE` is no `<part>/<parts>` with a part from 1 to
+    /// the parts.
+    case slice(String)
 
     var description: String {
         switch self {
@@ -61,6 +64,9 @@ enum ShotError: Error, CustomStringConvertible {
         case .tapTarget(let tap, let count):
             "\(tap) finds \(count) elements with that label in the scene's "
                 + "element list, not one"
+        case .slice(let text):
+            "BUILDS_SHOTS_SLICE is \(text), which is no <part>/<parts> with a "
+                + "part from 1 to the parts, such as 2/3"
         case .reachedLine(let line):
             "the shots host app gave \(line) for the frame of an element "
                 + "VoiceOver reaches, which is no x, y, width and height"

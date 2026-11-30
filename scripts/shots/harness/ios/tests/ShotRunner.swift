@@ -34,7 +34,8 @@ enum ShotRunner {
             $0.key.hasPrefix(ShotLaunch.variablePrefix)
         }
         let listed = try answer(of: host, for: "the list of scenes")
-        let ids = listed.label.split(separator: "\n").map(String.init)
+        let selected = listed.label.split(separator: "\n").map(String.init)
+        let ids = request.slice?.of(selected) ?? selected
 
         var failures: [String] = []
         for id in ids {
