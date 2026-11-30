@@ -151,8 +151,8 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .wt-card summary .less, .wt-card details[open] > summary .more { display: none; }
 .wt-card details[open] > summary .less { display: inline; }
 .wt-card > *:has(+ .foot) { margin-bottom: 6px; }
-/* The footer's two lines: the worktree, its times and the stalled pill; the
-   branch, its uncommitted files and its disk. */
+/* The footer's two lines: the worktree and its times; the branch, its
+   uncommitted files and its disk. */
 .wt-card .foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .foot .r { display: flex; flex-wrap: nowrap; gap: 4px 14px; align-items: baseline; min-width: 0; }
 .foot .r > * { flex: none; }
@@ -684,9 +684,8 @@ function programCounts(processes) {
   }
   return counts;
 }
-// A card's footer: the worktree, its times and the stalled pill (health's
-// rule, which the daemon decides); then the branch, its uncommitted files and
-// its disk.
+// A card's footer: the worktree and its times; then the branch, its
+// uncommitted files and its disk.
 function cardFoot(c) {
   const g = c.git;
   const times = [];
