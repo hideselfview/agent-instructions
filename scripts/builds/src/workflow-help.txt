@@ -38,7 +38,9 @@ A design session draws the boards (pictures of screens, kept in the repo) that
 the apps are built to match: new screens, new layouts, and anything that needs
 a new component or a change to the design system. It takes its items from
 `builds next --for design-session`, from the top, in the order the coordinator
-takes its own. The coordinator never takes or dispatches a design session's
+takes its own, and runs every ready item whose boards and files no running
+item changes at the same time, one agent per item or batch, as the coordinator
+does (DISPATCH). The coordinator never takes or dispatches a design session's
 item, and app work that needs a board the design session draws waits until the
 board lands. When it starts, the design session runs `builds design listen
 --project P` for each project it draws for, so that the dashboard can pass the
