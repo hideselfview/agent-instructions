@@ -2365,7 +2365,11 @@ built again.
                               the simulator's screen, so the board of an iOS
                               preview row takes in the box of what the row's
                               cell holds, where a mac or android board takes
-                              in the whole cell. The host app fails a
+                              in the whole cell. That box takes in only the
+                              part of each element and text that shows, as
+                              the element list measures each node, so text
+                              that an ellipsis or an overflow cuts off does
+                              not widen it. The host app fails a
                               component scene whose board is wider or taller
                               than the screen, naming the scene and both
                               sizes, and the UI test goes on with the other

@@ -161,13 +161,52 @@ async fn start_on_whole_point(page: &DrawPage, row: &str, frame: &str) -> Result
 }
 
 /// The JavaScript that gives the box of a row's board, whose cell the
-/// JavaScript <cell> gives, as <board> says.
+/// JavaScript <cell> gives, as <board> says. The box of what the cell holds
+/// is the part of it that shows: each element and text inside the cell,
+/// clipped by the elements whose overflow clips it as the element reader
+/// clips a node (read.rs `clipping_js`), so text that an ellipsis or an
+/// overflow cuts off does not widen the box. A cell that shows nothing gives
+/// an empty box.
 fn board_box(cell: &str, board: RowBoard) -> String {
     match board {
         RowBoard::Cell => format!("{cell}.getBoundingClientRect()"),
         RowBoard::Contents => format!(
-            "(() => {{ const range = document.createRange(); \
-             range.selectNodeContents({cell}); return range.getBoundingClientRect(); }})()"
+            r#"(() => {{
+{clipping}
+  const rootStyle = getComputedStyle(document.documentElement);
+  const viewportBody = rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible'
+    ? document.body : null;
+  const cell = {cell};
+  let shown = null;
+  const add = (rect, ancestor) => {{
+    const seen = clip(
+      {{left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom}},
+      ancestor,
+      viewportBody,
+    );
+    if (!seen) return;
+    shown = shown ? {{
+      left: Math.min(shown.left, seen.left),
+      top: Math.min(shown.top, seen.top),
+      right: Math.max(shown.right, seen.right),
+      bottom: Math.max(shown.bottom, seen.bottom),
+    }} : seen;
+  }};
+  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {{
+    if (node.nodeType === Node.TEXT_NODE) {{
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      add(range.getBoundingClientRect(), flatParent(node));
+    }} else {{
+      add(node.getBoundingClientRect(), clippingParent(node, getComputedStyle(node)));
+    }}
+  }}
+  return shown
+    ? new DOMRect(shown.left, shown.top, shown.right - shown.left, shown.bottom - shown.top)
+    : new DOMRect(0, 0, 0, 0);
+}})()"#,
+            clipping = crate::render::read::clipping_js!()
         ),
     }
 }

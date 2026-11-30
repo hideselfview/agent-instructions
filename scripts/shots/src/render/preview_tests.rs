@@ -560,6 +560,49 @@ async fn an_ios_row_is_the_box_its_cell_holds_and_a_mac_row_is_the_cell() {
     assert_eq!(read(&rows[1]), ((900.0, 40.0), (1800, 80), (40.0, 10.0)));
 }
 
+/// A preview whose row holds a 120-point name that ends in an ellipsis,
+/// laid out at its full width past its clipping box, as a long name in a
+/// narrow row is.
+const ELLIPSIZED_PREVIEW: &str = r#"<!doctype html><html><head><meta charset="utf-8">
+<style>body{margin:0;font:13px sans-serif}.row{display:flex}
+.row-cell{width:900px;padding-top:10px}
+.name{width:120px;height:30px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}</style></head>
+<body><div id="root"></div><script>
+const h = React.createElement;
+ReactDOM.createRoot(document.getElementById('root')).render(h('div', {className: 'row'},
+  h('span', {className: 'row-name'}, 'Long'),
+  h('div', {className: 'row-cell'}, h('div', {className: 'name'},
+    'A name far too long for the row that holds it, which the row cuts off'))));
+</script></body></html>"#;
+
+/// An iOS row's board is the part of what its cell holds that shows: text
+/// that its box cuts off with an ellipsis does not widen it.
+#[tokio::test]
+async fn an_ios_row_leaves_out_the_text_its_boxes_cut_off() {
+    let root = fixture::tree(&[]);
+    fixture::write(
+        root.path(),
+        "design/system/components/Long/preview.html",
+        ELLIPSIZED_PREVIEW,
+    );
+    let size = fixture::with_browser(root.path(), async |server, chrome| {
+        let page = chrome.new_page().await.unwrap();
+        let row = render_row(
+            &page,
+            "Long",
+            "long",
+            &server.preview_url("Long"),
+            Platform::Ios,
+            marks(Platform::Ios, &[]),
+        )
+        .await
+        .unwrap();
+        (row.size.width, row.size.height)
+    })
+    .await;
+    assert_eq!(size, (120.0, 30.0));
+}
+
 /// An iOS row whose cell holds nothing has no box to draw, and fails by
 /// its component's and state's names.
 #[tokio::test]

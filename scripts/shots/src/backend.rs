@@ -36,8 +36,9 @@ pub(crate) struct Reading {
 pub(crate) enum RowBoard {
     /// The row's whole cell. The harness's window grows to any cell.
     Cell,
-    /// The box of what the cell holds. The harness draws on a screen of a
-    /// fixed size, narrower than the cell of a preview row.
+    /// The box of the part of what the cell holds that shows. The harness
+    /// draws on a screen of a fixed size, narrower than the cell of a preview
+    /// row.
     Contents,
 }
 
