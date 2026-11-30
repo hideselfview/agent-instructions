@@ -442,7 +442,8 @@ fn fake_host(
         r#"#!/bin/sh
 devices="$HOME/Library/Developer/CoreSimulator/Devices"
 case "$2" in
-create) mkdir -p "$devices/NEW/data" && echo app > "$devices/NEW/data/app" && echo "$3 $4" > "$HOME/created" && echo NEW ;;
+create) if [ -f "$HOME/create-says" ]; then cat "$HOME/create-says"; exit 0; fi
+  mkdir -p "$devices/NEW/data" && echo app > "$devices/NEW/data/app" && echo "$3 $4" > "$HOME/created" && echo NEW ;;
 delete) rm -rf "$devices/$3" ;;
 bootstatus) touch "$HOME/booted-$3" ;;
 *) exit 1 ;;
@@ -662,4 +663,24 @@ fn setup_moves_the_data_of_each_device_no_run_holds_and_fails_naming_a_leased_on
         places.root.join(DATA_FOLDER).join("NEW")
     );
     assert!(device_folder(&scratch, "TWO").join("data").is_dir());
+}
+
+#[test]
+fn a_create_that_prints_no_device_id_fails_naming_what_simctl_printed_and_moves_nothing() {
+    for said in ["", "two words\n", "\n"] {
+        let scratch = crate::testing::Scratch::new("simulator-create-no-id");
+        let (root, mut run) = fake_host(&scratch, r#"{"devices": {}}"#.to_string());
+        std::fs::write(scratch.places().home.join("create-says"), said).unwrap();
+        let error = ready(&mut run, &root, "builds-1", PHONE)
+            .unwrap_err()
+            .text();
+        assert!(
+            error.contains(&format!(
+                "xcrun simctl create printed '{}', which is no device id",
+                said.trim()
+            )),
+            "{said:?}: {error}"
+        );
+        assert!(!scratch.places().root.join(DATA_FOLDER).exists());
+    }
 }

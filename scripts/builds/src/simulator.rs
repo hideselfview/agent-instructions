@@ -518,7 +518,9 @@ fn delete(
 /// Creates the device <name> of <device_type> on <runtime> with <run> as
 /// for `ready`, with its data in the builds root, and returns its id. When
 /// the data cannot move there, the script deletes the device again and
-/// fails, so a device builds creates always keeps its data there.
+/// fails, so a device builds creates always keeps its data there. The script
+/// also checks that `simctl create` printed one device id, before it moves
+/// anything, and fails naming what it printed.
 fn create(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
     root: &BuildsRoot,
@@ -535,7 +537,12 @@ fn create(
                 sh_quote(&runtime.identifier)
             ),
             &format!(
-                r#"[ -n "$udid" ] || exit 1
+                r#"case "$udid" in
+'' | *[[:space:]]*)
+  echo "xcrun simctl create printed '$udid', which is no device id" >&2
+  exit 1
+  ;;
+esac
 if mkdir -p "$BUILDS_ROOT/{DATA_FOLDER}" && mv "$home" "$data" && ln -s "$data" "$home"; then
   echo "$udid"
 else
@@ -547,11 +554,7 @@ fi"#
         ),
         &format!("creating the simulator device {name}"),
     )?;
-    let udid = said.trim();
-    if udid.is_empty() || udid.contains(char::is_whitespace) {
-        fail!("`xcrun simctl create` printed {said:?}, which is no device id");
-    }
-    Ok(udid.to_string())
+    Ok(said.trim().to_string())
 }
 
 /// Boots the host's device <name>, the device the run leased, as app builds
