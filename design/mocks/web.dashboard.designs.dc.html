@@ -11,7 +11,8 @@
 <body>
 <x-dc>
 <helmet><style>body{margin:0;background:var(--bg)}
-.dz{display:flex;flex-direction:column;gap:16px;padding:20px 24px;font:400 14px var(--font-sans);color:var(--text)}
+.dz{display:flex;flex-direction:column;gap:16px;padding:16px 24px 48px;font:400 14px/1.45 var(--font-sans);color:var(--text)}
+.dz-bar{display:flex;flex-direction:column;gap:12px}
 .dz-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 .dz-head h1{margin:0;font:600 20px var(--font-sans)}
 .dz-sub{color:var(--muted);font-size:13px}
@@ -31,7 +32,7 @@
 .dz-title{position:absolute;left:0;top:100%;margin-top:128.34px;max-width:100%;font-size:48px;line-height:1.45;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dz-zoom{position:absolute;right:10px;bottom:10px;display:flex;gap:8px;align-items:center;color:var(--muted);font-size:12px}
 .dz-body{display:flex;gap:24px;align-items:flex-start}
-.dz-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:16px}
+.dz-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:24px}
 .dz-rail{flex:none;width:240px;display:flex;flex-direction:column;font-size:13px}
 .dz-rail .k{margin:0 0 6px 12px;color:var(--muted);font-size:11px;letter-spacing:.06em;text-transform:uppercase}
 .dz-rail a{padding:3px 10px;border-left:2px solid var(--line);color:var(--muted);line-height:1.35;text-decoration:none}
@@ -39,6 +40,7 @@
 .dz-rail a.cur{color:var(--text);border-left-color:var(--accent)}
 </style></helmet>
 <div class="dz">
+<div class="dz-bar">
 <div class="dz-head">
   <h1>bae designs</h1>
   <span class="dz-sub">main at <code>43b9c69</code></span>
@@ -62,6 +64,7 @@
   <button type="button" role="tab" aria-selected="false">Shared<span class="n">16</span></button>
 </div>
 <input class="dz-filter" type="search" placeholder="Filter" aria-label="Filter">
+</div>
 </div>
 <div class="dz-body"><div class="dz-main">
 <div class="dz-view" aria-label="Boards on the canvas">
