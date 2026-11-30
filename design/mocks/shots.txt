@@ -1,7 +1,13 @@
 web.dashboard.page
 web.dashboard.lists-queue
-web.dashboard.lane-modals
+web.dashboard.lane-stats
+web.dashboard.lane-build
+web.dashboard.lane-scale-logs
 web.dashboard.designs
 web.dashboard.designs-publish
+web.dashboard.designs-publish-waiting
+web.dashboard.designs-publish-taken
+web.dashboard.designs-publish-done
+web.dashboard.designs-publish-failed
 web.dashboard.designs-system
 web.dashboard.designs-scratch

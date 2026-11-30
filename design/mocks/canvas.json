@@ -34,13 +34,29 @@
    "w": 760,
    "h": 1000
   },
-  "web.dashboard.lane-modals.dc.html": {
+  "web.dashboard.lane-stats.dc.html": {
    "page": "dashboard",
-   "title": "A lane's modals",
+   "title": "A lane's stats",
    "x": 2960,
    "y": 0,
    "w": 760,
-   "h": 1300
+   "h": 327
+  },
+  "web.dashboard.lane-build.dc.html": {
+   "page": "dashboard",
+   "title": "A lane's build form",
+   "x": 2960,
+   "y": 527,
+   "w": 760,
+   "h": 270
+  },
+  "web.dashboard.lane-scale-logs.dc.html": {
+   "page": "dashboard",
+   "title": "A lane's scale logs",
+   "x": 2960,
+   "y": 997,
+   "w": 760,
+   "h": 230
   },
   "web.dashboard.designs.dc.html": {
    "page": "dashboard",
@@ -52,11 +68,43 @@
   },
   "web.dashboard.designs-publish.dc.html": {
    "page": "dashboard",
-   "title": "Publish designs to claude.ai",
+   "title": "The publish form",
    "x": 1640,
    "y": 3300,
    "w": 760,
-   "h": 1300
+   "h": 216
+  },
+  "web.dashboard.designs-publish-waiting.dc.html": {
+   "page": "dashboard",
+   "title": "A publish that waits for the design session",
+   "x": 1640,
+   "y": 3716,
+   "w": 760,
+   "h": 215
+  },
+  "web.dashboard.designs-publish-taken.dc.html": {
+   "page": "dashboard",
+   "title": "A publish the design session took",
+   "x": 1640,
+   "y": 4131,
+   "w": 760,
+   "h": 215
+  },
+  "web.dashboard.designs-publish-done.dc.html": {
+   "page": "dashboard",
+   "title": "A publish that ended",
+   "x": 1640,
+   "y": 4546,
+   "w": 760,
+   "h": 290
+  },
+  "web.dashboard.designs-publish-failed.dc.html": {
+   "page": "dashboard",
+   "title": "A publish that failed",
+   "x": 1640,
+   "y": 5036,
+   "w": 760,
+   "h": 217
   },
   "web.dashboard.designs-system.dc.html": {
    "page": "dashboard",
