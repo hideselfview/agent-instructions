@@ -66,9 +66,13 @@
 .ds-type{display:flex;flex-direction:column;gap:6px}
 .ds-type div{display:flex;align-items:baseline;gap:16px}
 .ds-type .ds-k{width:120px}
-.ds-comps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
-.ds-comp{display:flex;flex-direction:column;gap:6px}
-.ds-prev{height:120px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.ds-parts{display:flex;flex-direction:column;gap:48px}
+.ds-part{display:flex;flex-direction:column;gap:14px;padding-top:12px;border-top:2px solid var(--line)}
+.ds-part>h3{margin:0;height:32px;font:600 20px/32px var(--font-sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ds-group>h4{margin:0;height:30px;font:600 16px/30px var(--font-sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ds-cards{display:flex;flex-wrap:wrap;gap:20px 24px;align-items:flex-start}
+.ds-comp{flex:none;display:flex;flex-direction:column;gap:6px;max-width:100%;color:inherit;text-decoration:none}
+.ds-prev{box-sizing:border-box;width:360px;max-width:100%;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
 .dz-body{display:flex;gap:24px;align-items:flex-start}
 .dz-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:16px}
 .dz-rail{flex:none;width:240px;display:flex;flex-direction:column;font-size:13px}
@@ -103,12 +107,12 @@
   <div><span class="ds-k">body · 400 13</span><span style="font:400 13px var(--font-sans)">bae saved the new S3 key.</span></div>
   <div><span class="ds-k">caption · 400 11</span><span style="font:400 11px var(--font-sans);color:var(--muted)">Synced 2 minutes ago</span></div>
 </div></section>
-<section class="ds-sec"><h2>Components</h2><div class="ds-comps">
-  <div class="ds-comp"><div class="ds-prev"></div><span class="ds-k">MacStorageChip</span></div>
-  <div class="ds-comp"><div class="ds-prev"></div><span class="ds-k">MacStorageBand</span></div>
-  <div class="ds-comp"><div class="ds-prev"></div><span class="ds-k">MacAlbumTile</span></div>
-  <div class="ds-comp"><div class="ds-prev"></div><span class="ds-k">AndroidRow</span></div>
-</div></section>
+<section class="ds-sec"><h2>Components</h2><div class="ds-parts"><section class="ds-part"><h3>Shared</h3><p class="ds-about">What every platform shares.</p><div class="ds-groups"><section class="ds-group"><h4>Components</h4><p class="ds-about">The pieces boards are built from.</p><div class="ds-cards">
+  <a class="ds-comp" href="#"><div class="ds-prev dz-frame"></div><span class="ds-k">MacStorageChip</span></a>
+  <a class="ds-comp" href="#"><div class="ds-prev dz-frame"></div><span class="ds-k">MacStorageBand</span></a>
+  <a class="ds-comp" href="#"><div class="ds-prev dz-frame"></div><span class="ds-k">MacAlbumTile</span></a>
+  <a class="ds-comp" href="#"><div class="ds-prev dz-frame"></div><span class="ds-k">AndroidRow</span></a>
+</div></section></div></section></div></section>
 </div>
 <nav class="dz-rail" aria-label="On this page">
 <div class="k">On this page</div>
@@ -117,7 +121,7 @@
 <a href="#" class="sub cur">Surfaces</a>
 <a href="#" class="sub">Accents a person can choose</a>
 <a href="#">Type</a>
-<a href="#">Components</a>
+<a href="#">Shared</a>
 </nav></div>
 </div>
 </x-dc>
