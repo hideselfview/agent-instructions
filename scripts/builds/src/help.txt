@@ -1356,7 +1356,8 @@ agent in a lane therefore run one after the other. A build that the agent's
 checkout cannot take (the checkout is on a host that refuses the lane's builds
 or cannot draw the build's windows, or the build may run only on this Mac)
 takes a checkout of the pool for that build alone, adding one on a host when
-every checkout is held and the disk allows it, and the agent keeps its own. The owner is the worktree, so a fresh agent that takes over
+every checkout is held and the disk allows it, and the agent keeps its own;
+the build says which checkout it skipped and why. The owner is the worktree, so a fresh agent that takes over
 the worktree's items keeps its checkout. A landing, `builds item stop` or
 `builds release` removes the worktree's claim, and then the checkout is the
 pool's again, and builds removes it once no build has used it for 60 minutes if
