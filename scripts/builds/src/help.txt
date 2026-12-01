@@ -1321,9 +1321,11 @@ commit that another app build of the same repo builds in the same lane waits
 for that build to end, before it joins the lane's queue: it holds no checkout
 and no place in line, so the lane's other builds take the checkouts, and it
 says which build it waits for. It then runs all its own steps, as after any
-other build of the commit, and so does only what the first build did not: a
-step or a shots run the first did finds the checkout built (a build step is
-up to date) or the shots cached for its prefix. builds does not join the
+other build of the commit, and so does only what the first build did not in
+its shots: a shots run for a prefix the first build ran finds the shots
+cached. Its build steps run again in the checkout the queue gives it, which
+is the first build's checkout only when that is the free one the queue picks.
+builds does not join the
 second build to the first, because each build keeps its own steps, record and
 reports, and a branch's coverage is the record of the builds that passed
 (LANDING AND REVIEW): a build that took steps from another build's run would

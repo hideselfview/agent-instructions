@@ -16,6 +16,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use crate::fail;
 use crate::fail::{Context, Result};
 use crate::lane::Lane;
 use crate::places::Places;
@@ -72,10 +73,16 @@ pub fn take(
     let lock = match crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
         Some(lock) => lock,
         None => {
-            let other = std::fs::read_to_string(crate::host_lock::holder_file(&file))
-                .ok()
-                .filter(|text| !text.is_empty())
-                .unwrap_or_else(|| "another build".to_string());
+            // The holder writes its record just after it takes the lock.
+            let record = crate::host_lock::holder_file(&file);
+            let other = match std::fs::read_to_string(&record) {
+                Ok(text) if !text.is_empty() => text,
+                Ok(_) => "another build".to_string(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    "another build".to_string()
+                }
+                Err(error) => fail!("reading {}: {error}", record.display()),
+            };
             announce(&format!(
                 "{} is being built in the {} lane by {other}: waiting for it, then running what it did not",
                 &commit[..commit.len().min(12)],
@@ -102,19 +109,36 @@ pub fn take(
 /// Deletes the files in <folder> other than <kept> that no build took the
 /// gate of for a week before <now>, with their records: no build waits on one.
 fn sweep(folder: &Path, kept: &Path, now: SystemTime) {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return;
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) => {
+            crate::output::note(format!("could not list {}: {error}", folder.display()));
+            return;
+        }
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                crate::output::note(format!("could not list {}: {error}", folder.display()));
+                continue;
+            }
+        };
         let path = entry.path();
-        let old = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|at| now.duration_since(at).ok())
-            .is_some_and(|age| age > KEPT);
-        if path != kept && old {
-            let _ = std::fs::remove_file(&path);
+        let modified = match entry.metadata().and_then(|meta| meta.modified()) {
+            Ok(modified) => modified,
+            Err(error) => {
+                crate::output::note(format!("could not read {}: {error}", path.display()));
+                continue;
+            }
+        };
+        let old = now.duration_since(modified).is_ok_and(|age| age > KEPT);
+        if path != kept
+            && old
+            && let Err(error) = std::fs::remove_file(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            crate::output::note(format!("could not remove {}: {error}", path.display()));
         }
     }
 }
