@@ -302,6 +302,12 @@ on it:
   .app-hosts/<host>     a lock builds holds while it counts the host's app
                         checkouts and adds one there, so builds of two lanes
                         never pass the cap of checkouts on a host together
+  .app-commits/<repo>.<lane>.<commit>
+                        a lock that the app build of a commit in a lane holds
+                        until it ends, so a second build of the commit waits,
+                        and beside it the record (<file>.run) that names the
+                        build; builds deletes a commit's files once no build
+                        has taken its lock for 7 days (APP BUILDS)
   DerivedData/          Xcode's default DerivedData location
   caches/<name>/        the download caches every checkout shares
   shots/<repo>/runs/    the output of each shots run (APP BUILDS), one folder
@@ -1309,6 +1315,22 @@ even when a waiter ahead of it may not (a build that may run anywhere passes
 one that waits for a checkout on this Mac), and one that dies in line never
 lets anyone past the holders. A ticket's name ends in the words here or anywhere,
 which say where its build may run.
+
+One build of a commit runs at a time in a lane. A `builds app-build` of a
+commit that another app build of the same repo builds in the same lane waits
+for that build to end, before it joins the lane's queue: it holds no checkout
+and no place in line, so the lane's other builds take the checkouts, and it
+says which build it waits for. It then runs all its own steps, as after any
+other build of the commit, and so does only what the first build did not: a
+step or a shots run the first did finds the checkout built (a build step is
+up to date) or the shots cached for its prefix. builds does not join the
+second build to the first, because each build keeps its own steps, record and
+reports, and a branch's coverage is the record of the builds that passed
+(LANDING AND REVIEW): a build that took steps from another build's run would
+leave two records for one run, or one record that names steps its own process
+never ran. A build of another commit, of another lane or of another repo
+waits for none. The lock is a file in `.app-commits` (BUILD VOLUME), held by
+the build's process, so a build that dies frees it.
 
 An app build holds its checkout until the build finishes. If its lane process
 exits during a foreground step, Builds holds the checkout until that command

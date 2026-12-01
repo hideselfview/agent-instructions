@@ -75,6 +75,7 @@ mod clock;
 mod command;
 mod comment_change;
 mod comments;
+mod commit_gate;
 #[cfg(target_os = "macos")]
 mod core_foundation;
 mod core_speed;

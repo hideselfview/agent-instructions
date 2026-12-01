@@ -2433,6 +2433,43 @@ fn build_lane(
     if allowed == lock::Where::Here {
         crate::worktree::ensure_local_app_checkout(tool, &ssh, repo, lane)?;
     }
+    // One build of a commit at a time in a lane: a second build of the commit
+    // waits here, with no checkout and no place in the queue, and runs what
+    // the first did not (commit_gate.rs).
+    let _gate = {
+        let asked = who_asked().map_or_else(
+            || "another build".to_string(),
+            |who| format!("{who}'s app build"),
+        );
+        let what = format!(
+            "{asked} (process {}) of {repo}, which runs {}",
+            std::process::id(),
+            crate::text::and_list(
+                &steps
+                    .iter()
+                    .map(|step| step.name.clone())
+                    .collect::<Vec<_>>()
+            )
+        );
+        match crate::commit_gate::take(
+            places,
+            repo,
+            lane,
+            commit,
+            &what,
+            &|words| note(words),
+            &lock::takeover_stopped,
+        )? {
+            Some(gate) => gate,
+            None => {
+                lock::refuse_when_stopped("waited for another build of the commit")?;
+                return Err(Fail::Message(format!(
+                    "a takeover stopped the wait for another build of {commit}"
+                ))
+                .into());
+            }
+        }
+    };
     // A shots run that selects a scene shown in its window draws it on a
     // display of the host's.
     let draws = steps
