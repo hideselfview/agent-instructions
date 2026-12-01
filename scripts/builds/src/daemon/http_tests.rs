@@ -1095,23 +1095,51 @@ fn the_scratch_view_draws_a_worktrees_files_and_redraws_after_each_change_only_o
     assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
     assert!(!reply.contains("board A"), "{reply}");
 
-    // The events: a drawing on connect, and another after a change to the
-    // worktree's design files.
+    // The page's drawing, as JSON.
+    let (status, kind, drawn) = s.get("/design/demo/scratch/side-1/A/drawing");
+    assert_eq!((status, kind.as_str()), (200, "application/json"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&drawn).unwrap(),
+        serde_json::json!({ "now": { "w": 300, "h": 200 }, "worktree": { "w": 500, "h": 100 } })
+    );
+    assert!(
+        s.get("/design/demo/scratch/side-9/A/drawing")
+            .2
+            .contains("has no worktree side-9")
+    );
+    // The script that the views of a project share one stream through.
+    let (status, kind, hub) = s.get("/design/demo/scratch-hub.js");
+    assert_eq!(
+        (status, kind.as_str()),
+        (200, "text/javascript; charset=utf-8")
+    );
+    assert!(hub.contains("onconnect"), "{hub}");
+
+    // The events of the worktrees that the views draw from, as one stream:
+    // each worktree it follows on connect, the one it refuses, and a change
+    // to the files of a followed worktree.
     let mut stream = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
     stream.set_read_timeout(Some(SCRATCH_HANG_GUARD)).unwrap();
     write!(
         stream,
-        "GET /design/demo/scratch/side-1/A/events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        "GET /design/demo/scratch-events/side-1/side-9/main HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
         s.port
     )
     .unwrap();
     let mut reader = BufReader::new(stream);
-    let first: serde_json::Value =
-        serde_json::from_str(&next_event(&mut reader, "drawing")).unwrap();
-    assert_eq!(
-        first,
-        serde_json::json!({ "now": { "w": 300, "h": 200 }, "worktree": { "w": 500, "h": 100 } })
+    let refused: serde_json::Value =
+        serde_json::from_str(&next_event(&mut reader, "refused")).unwrap();
+    assert_eq!(refused["worktree"], "side-9");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("has no worktree side-9"),
+        "{refused}"
     );
+    let following: serde_json::Value =
+        serde_json::from_str(&next_event(&mut reader, "following")).unwrap();
+    assert_eq!(following, serde_json::json!(["side-1", "main"]));
     let canvas = crate::checkout::worktrees_folder(&s.scratch.repo_path("bae"))
         .unwrap()
         .join("side-1/design/mocks/canvas.json");
@@ -1120,13 +1148,11 @@ fn the_scratch_view_draws_a_worktrees_files_and_redraws_after_each_change_only_o
         r#"{"boards": {"A.dc.html": {"w": 640, "h": 480}}}"#,
     )
     .unwrap();
-    loop {
-        let next: serde_json::Value =
-            serde_json::from_str(&next_event(&mut reader, "drawing")).unwrap();
-        if next["worktree"] == serde_json::json!({ "w": 640, "h": 480 }) {
-            break;
-        }
-    }
+    let changed: serde_json::Value =
+        serde_json::from_str(&next_event(&mut reader, "changed")).unwrap();
+    assert_eq!(changed, serde_json::json!({ "worktree": "side-1" }));
+    let (_, _, drawn) = s.get("/design/demo/scratch/side-1/A/drawing");
+    assert!(drawn.contains(r#""w":640"#), "{drawn}");
 }
 
 /// The limit on a read of the scratch view's events: a guard against a stuck
@@ -1207,19 +1233,9 @@ fn the_designs_page_lists_the_scratch_boards_only_on_this_mac() {
         serde_json::Value::Null
     );
     // The scratch view sizes a scratch board's frame to what it draws.
-    let mut stream = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-    stream.set_read_timeout(Some(SCRATCH_HANG_GUARD)).unwrap();
-    write!(
-        stream,
-        "GET /design/demo/scratch/side-1/scratch.rows/events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
-        s.port
-    )
-    .unwrap();
-    let mut reader = BufReader::new(stream);
-    let first: serde_json::Value =
-        serde_json::from_str(&next_event(&mut reader, "drawing")).unwrap();
+    let (_, _, drawing) = s.get("/design/demo/scratch/side-1/scratch.rows/drawing");
     assert_eq!(
-        first,
+        serde_json::from_str::<serde_json::Value>(&drawing).unwrap(),
         serde_json::json!({ "now": { "absent": true }, "worktree": { "fit": true } })
     );
     let (status, _, drawn) = s.get("/design/demo/scratch/side-1/scratch.rows/dark/worktree");

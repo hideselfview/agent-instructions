@@ -56,11 +56,13 @@
 //!                   a board the page shows, a board the change changes that
 //!                   the page lists by name, or a board the change deletes;
 //!                   the page's frames load these
-//!     /design/<project>/scratch/<worktree>/<board>, with /events and
-//!     /<theme>/now and /<theme>/worktree under it
+//!     /design/<project>/scratch/<worktree>/<board>, with /drawing and
+//!     /<theme>/now and /<theme>/worktree under it, and
+//!     /design/<project>/scratch-events/<worktree>/... and scratch-hub.js
 //!                   the scratch view of a board, drawn from a worktree's
-//!                   files as they are, and the pages and events it reads;
-//!                   only on this Mac (scratch_view.rs)
+//!                   files as they are, and the pages, the one events stream
+//!                   per project and the script that shares it among the
+//!                   views that it reads; only on this Mac (scratch_view.rs)
 //!     /designs/<project>
 //!                   the Designs page of the project: every board of the
 //!                   repo that holds its design files as it stands on

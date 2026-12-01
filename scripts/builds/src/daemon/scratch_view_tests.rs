@@ -71,9 +71,14 @@ fn a_scratch_view_address_names_a_project_a_worktree_and_a_board() {
         Some(Route::Page(target))
     );
     assert_eq!(
-        route("/design/bae/scratch/side-4/mac.welcome/events"),
-        Some(Route::Events(target))
+        route("/design/bae/scratch/side-4/mac.welcome/drawing"),
+        Some(Route::Data(target))
     );
+    assert_eq!(
+        route("/design/bae/scratch-events/side-4/main"),
+        Some(Route::Events("bae", vec!["side-4", "main"]))
+    );
+    assert_eq!(route("/design/bae/scratch-hub.js"), Some(Route::Hub("bae")));
     assert_eq!(
         route("/design/bae/scratch/side-4/mac.welcome/light/now"),
         Some(Route::Drawing(target, Theme::Light, Side::Now))
@@ -86,6 +91,9 @@ fn a_scratch_view_address_names_a_project_a_worktree_and_a_board() {
         "/design/bae/7",
         "/design/bae/scratch/side-4",
         "/design/bae/scratch/side-4/mac.welcome/other",
+        "/design/bae/scratch/side-4/mac.welcome/events",
+        "/design/bae/scratch-events",
+        "/design/bae/scratch-events/side-4//main",
         "/design/bae/scratch/side-4/mac.welcome/grey/now",
         "/design/bae/scratch/side-4/mac.welcome/dark/proposed",
         "/design/bae/scratch/side-4/mac.welcome/dark/now/more",
@@ -242,6 +250,7 @@ fn the_page_names_its_board_and_where_its_frames_and_events_are() {
     assert!(
         html.contains(r#""base":"/design/bae/scratch/side-1/A""#)
             && html.contains(r#""board":"A""#)
+            && html.contains(r#""hub":"/design/bae/scratch-hub.js""#)
             && !html.contains("@@"),
         "{html}"
     );

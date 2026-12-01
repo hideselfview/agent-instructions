@@ -65,11 +65,11 @@ const FIT_HEIGHT = 600;
 // no canvas (`fit`) is drawn as wide as the side has room for, and its frame
 // then takes the size the board's page measures (board.html). A board that
 // origin/main has no file of, as no scratch board has, shows its worktree's
-// side alone. Each `drawing` event loads both frames again: the worktree's
+// side alone. Each change of the worktree loads both frames again: the worktree's
 // files may have changed, and origin/main may have moved since the last load.
 // A redraw loads into a second frame, hidden, which takes the first one's
 // place once it has drawn. The pair is busy (aria-busy) until the first
-// `drawing` event, and each side while a frame of it loads, so that a
+// drawing, and each side while a frame of it loads, so that a
 // picture of the page (`builds web picture`) waits for the drawing.
 const sides = {
   now: {label: "Now (origin/main)"},
@@ -169,17 +169,41 @@ function layout() {
   }
 }
 
-// The dashboard sends a `drawing` event when the page connects and after
-// each change to the worktree's design files.
-const events = new EventSource(data.base + "/events");
-events.addEventListener("drawing", e => {
-  last = JSON.parse(e.data);
+// The page shares one events stream with the project's other scratch views,
+// because a browser allows six connections to a host: a SharedWorker
+// (scratch_hub.js) opens it, and tells this page when its worktree changed
+// and when the stream started. The page then asks for its board's drawing.
+let asked = 0;
+async function redraw() {
+  const mine = ++asked;
+  let reply;
+  try {
+    reply = await fetch(data.base + "/drawing");
+    const text = await reply.text();
+    if (mine !== asked) return;
+    if (!reply.ok) return say(text.trim(), true);
+    last = JSON.parse(text);
+  } catch (error) {
+    if (mine === asked) say("The page could not read its drawing: " + error.message, true);
+    return;
+  }
   draw();
-});
-events.addEventListener("error", () => {
-  if (events.readyState === EventSource.CLOSED) say("The dashboard refused the scratch view's events. Reload the page.", true);
-  else say("The page lost the dashboard's events and connects again.", true);
-});
+}
+if (!window.SharedWorker) {
+  say("This browser has no SharedWorker, which the scratch view needs to follow the files.", true);
+} else {
+  const hub = new SharedWorker(data.hub);
+  hub.addEventListener("error", () => say("The browser could not start the scratch view's shared events.", true));
+  hub.port.onmessage = e => {
+    const message = e.data;
+    if (message.type === "changed") redraw();
+    else if (message.type === "refused") say(message.error, true);
+    else if (message.closed) say("The dashboard refused the scratch view's events. Reload the page.", true);
+    else say("The page lost the dashboard's events and connects again.", true);
+  };
+  hub.port.postMessage({join: data.worktree});
+  window.addEventListener("pagehide", () => hub.port.postMessage({leave: true}));
+}
 
 function pressTheme() {
   for (const b of document.querySelectorAll("button[data-theme]")) b.setAttribute("aria-pressed", String(b.dataset.theme === theme));
