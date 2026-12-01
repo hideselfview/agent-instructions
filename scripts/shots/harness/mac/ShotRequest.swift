@@ -53,8 +53,11 @@ struct ShotRequest {
     }
 
     /// Whether `entry` of a selection picks the scene named `id`: `=<name>`
-    /// picks that name alone, and any other entry each name it starts.
+    /// picks that name alone, and any other entry each name it starts, and
+    /// the name it is with a trailing dot (`mac.welcome.` picks `mac.welcome`).
     private static func picks(_ entry: String, _ id: String) -> Bool {
-        entry.hasPrefix("=") ? id == entry.dropFirst() : id.hasPrefix(entry)
+        if entry.hasPrefix("=") { return id == entry.dropFirst() }
+        return id.hasPrefix(entry)
+            || (entry.hasSuffix(".") && id == entry.dropLast())
     }
 }

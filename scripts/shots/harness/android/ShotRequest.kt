@@ -24,11 +24,18 @@ internal object ShotRequest {
 
 /**
  * Whether [board] is in the run: every board when [select] is absent, else those an entry picks. An entry `=<name>`
- * picks the board of that name alone, and any other entry each board whose name it starts.
+ * picks the board of that name alone, and any other entry each board whose name it starts, and the board whose name
+ * it is with a trailing dot (`android.welcome.` picks `android.welcome`).
  */
 internal fun isSelected(
     board: String,
     select: String?,
 ): Boolean =
     select.isNullOrEmpty() ||
-        select.split(',').any { if (it.startsWith('=')) board == it.drop(1) else board.startsWith(it) }
+        select.split(',').any {
+            if (it.startsWith('=')) {
+                board == it.drop(1)
+            } else {
+                board.startsWith(it) || (it.endsWith('.') && board == it.dropLast(1))
+            }
+        }
