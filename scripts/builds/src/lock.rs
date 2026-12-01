@@ -733,6 +733,32 @@ fn usable(at: RepoLane, takes: Takes, hosts: &mut Hosts) -> Result<Usable> {
     Ok(Usable { ordered, skipped })
 }
 
+/// What a build says when its agent's checkout <own> cannot take it, and the
+/// build takes a checkout of the pool for itself: the reason is that the
+/// build may run only on this Mac, or the reason among <skipped> that names
+/// <own>. Fails when <own> is in neither, as when it left the lane's set while
+/// the build planned.
+fn skip_note(at: RepoLane, takes: Takes, own: &str, skipped: &[String]) -> Result<String> {
+    let RepoLane { repo, lane, .. } = at;
+    let why = if !takes.allowed.allows(own) {
+        "(the build may run only on this Mac)".to_string()
+    } else if let Some(line) = skipped
+        .iter()
+        .find_map(|line| line.strip_prefix(&format!("{own} ")))
+    {
+        line.to_string()
+    } else {
+        fail!(
+            "{own}, this agent's app checkout of {repo}'s {} lane, is not among the checkouts that can take the build, and builds has no reason for it",
+            lane.word()
+        )
+    };
+    Ok(format!(
+        "{own}, this agent's app checkout of {repo}'s {} lane, cannot take this build {why}: the build takes a checkout of the pool for itself, and the agent keeps {own}",
+        lane.word()
+    ))
+}
+
 /// How a build waits for a lock.
 #[derive(Clone, Copy)]
 enum Wait<'a> {
@@ -824,14 +850,7 @@ fn take_free_lock(
             if !said {
                 said = true;
                 match (usable_own, own) {
-                    (None, Some(own)) => note(format!(
-                        "{own}, this agent's app checkout of {repo}'s {} lane, cannot take this build ({}): the build takes a checkout of the pool for itself, and the agent keeps {own}",
-                        lane.word(),
-                        skipped
-                            .iter()
-                            .find(|line| line.starts_with(&format!("{own} ")))
-                            .map_or("the build may run only on this Mac", String::as_str)
-                    )),
+                    (None, Some(own)) => note(skip_note(at, takes, own, &skipped)?),
                     (Some(own), _) => {
                         let record = places.app_lock_run_file(repo, lane, own);
                         let by = crate::holder_run::HolderRun::read(&record)?.map_or_else(
@@ -902,15 +921,7 @@ fn acquire(
                 if can.ordered.contains(&own) {
                     Some(own)
                 } else {
-                    let why = can
-                        .skipped
-                        .iter()
-                        .find(|line| line.starts_with(&format!("{own} ")))
-                        .map_or("the build may run only on this Mac", String::as_str);
-                    note(format!(
-                        "{own}, this agent's app checkout of {repo}'s {} lane, cannot take this build ({why}): the build takes a checkout of the pool for itself, and the agent keeps {own}",
-                        lane.word()
-                    ));
+                    note(skip_note(at, takes, &own, &can.skipped)?);
                     None
                 }
             }
