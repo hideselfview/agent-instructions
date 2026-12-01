@@ -2451,24 +2451,7 @@ fn build_lane(
                     .collect::<Vec<_>>()
             )
         );
-        match crate::commit_gate::take(
-            places,
-            repo,
-            lane,
-            commit,
-            &what,
-            &|words| note(words),
-            &lock::takeover_stopped,
-        )? {
-            Some(gate) => gate,
-            None => {
-                lock::refuse_when_stopped("waited for another build of the commit")?;
-                return Err(Fail::Message(format!(
-                    "a takeover stopped the wait for another build of {commit}"
-                ))
-                .into());
-            }
-        }
+        crate::commit_gate::take(places, repo, lane, commit, &what, &|words| note(words))?
     };
     // A shots run that selects a scene shown in its window draws it on a
     // display of the host's.

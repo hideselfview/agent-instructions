@@ -5,9 +5,7 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 fn take_for(places: &Places, lane: Lane, commit: &str, what: &str) -> Gate {
-    take(places, "demo", lane, commit, what, &|_| (), &|| false)
-        .unwrap()
-        .unwrap()
+    take(places, "demo", lane, commit, what, &|_| ()).unwrap()
 }
 
 /// A second build of a commit in a lane waits while the first runs, names
@@ -29,9 +27,7 @@ fn a_second_build_of_a_commit_in_a_lane_waits_for_the_first_and_names_it() {
                 "abc123",
                 "second's build of abc123",
                 &|words| announced.send(words.to_string()).unwrap(),
-                &|| false,
             )
-            .unwrap()
             .unwrap();
             taken.send(()).unwrap();
             gate
@@ -59,36 +55,10 @@ fn builds_of_another_commit_lane_or_repo_wait_for_no_one() {
     let _first = take_for(&places, Lane::MAC, "abc123", "first");
     let _commit = take_for(&places, Lane::MAC, "def456", "other commit");
     let _lane = take_for(&places, Lane::ANDROID, "abc123", "other lane");
-    let _repo = take(
-        &places,
-        "other",
-        Lane::MAC,
-        "abc123",
-        "other repo",
-        &|_| panic!("waited"),
-        &|| false,
-    )
-    .unwrap()
+    let _repo = take(&places, "other", Lane::MAC, "abc123", "other repo", &|_| {
+        panic!("waited")
+    })
     .unwrap();
-}
-
-/// A takeover ends the wait with no gate.
-#[test]
-fn a_takeover_ends_the_wait() {
-    let scratch = Scratch::new("commit-gate-stopped");
-    let places = scratch.places();
-    let _first = take_for(&places, Lane::MAC, "abc123", "first");
-    let second = take(
-        &places,
-        "demo",
-        Lane::MAC,
-        "abc123",
-        "second",
-        &|_| (),
-        &|| true,
-    )
-    .unwrap();
-    assert!(second.is_none());
 }
 
 /// Taking a gate deletes the files of commits no build has taken for a

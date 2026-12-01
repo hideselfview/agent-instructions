@@ -53,16 +53,11 @@ fn gate_file(places: &Places, repo: &str, lane: Lane, commit: &str) -> PathBuf {
         .join(format!("{repo}.{}.{commit}", lane.word()))
 }
 
-fn record_file(file: &Path) -> PathBuf {
-    let mut name = file.file_name().expect("a gate file has a name").to_owned();
-    name.push(".run");
-    file.with_file_name(name)
-}
-
 /// Takes <repo>'s gate on <commit> in <lane> for the build <what> names,
 /// waiting while another build holds it: <announce> gets the words that
-/// name that build. None when <stopped> says a takeover stopped this build
-/// while it waited.
+/// name that build. A build waits before it joins the lane's queue, where a
+/// takeover cannot reach it (lock.rs `stop`); a stop signal ends the wait
+/// with an error.
 pub fn take(
     places: &Places,
     repo: &str,
@@ -70,15 +65,14 @@ pub fn take(
     commit: &str,
     what: &str,
     announce: &dyn Fn(&str),
-    stopped: &dyn Fn() -> bool,
-) -> Result<Option<Gate>> {
+) -> Result<Gate> {
     let file = gate_file(places, repo, lane, commit);
     let folder = file.parent().expect("a gate file has a folder");
     std::fs::create_dir_all(folder).context(|| format!("creating {}", folder.display()))?;
     let lock = match crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
         Some(lock) => lock,
         None => {
-            let other = std::fs::read_to_string(record_file(&file))
+            let other = std::fs::read_to_string(crate::host_lock::holder_file(&file))
                 .ok()
                 .filter(|text| !text.is_empty())
                 .unwrap_or_else(|| "another build".to_string());
@@ -87,30 +81,27 @@ pub fn take(
                 &commit[..commit.len().min(12)],
                 lane.word()
             ));
-            match crate::lock_wake::wait_for_lock(
-                &file,
-                &format!("another build of {commit}"),
-                stopped,
-            )? {
-                Some(lock) => lock,
-                None => return Ok(None),
-            }
+            crate::lock_wake::wait_for_lock(&file, &format!("another build of {commit}"), &|| {
+                false
+            })?
+            .expect("a wait that nothing stops ends with the lock")
         }
     };
-    let record = record_file(&file);
+    let record = crate::host_lock::holder_file(&file);
     crate::whole_file::write(&record, what)?;
-    lock.set_modified(SystemTime::now())
+    let now = SystemTime::now();
+    lock.set_modified(now)
         .context(|| format!("touching {}", file.display()))?;
-    sweep(folder, &file);
-    Ok(Some(Gate {
+    sweep(folder, &file, now);
+    Ok(Gate {
         _lock: lock,
         record,
-    }))
+    })
 }
 
 /// Deletes the files in <folder> other than <kept> that no build took the
-/// gate of for a week, with their records: no build waits on one.
-fn sweep(folder: &Path, kept: &Path) {
+/// gate of for a week before <now>, with their records: no build waits on one.
+fn sweep(folder: &Path, kept: &Path, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
@@ -120,7 +111,7 @@ fn sweep(folder: &Path, kept: &Path) {
             .metadata()
             .and_then(|meta| meta.modified())
             .ok()
-            .and_then(|at| at.elapsed().ok())
+            .and_then(|at| now.duration_since(at).ok())
             .is_some_and(|age| age > KEPT);
         if path != kept && old {
             let _ = std::fs::remove_file(&path);

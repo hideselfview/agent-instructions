@@ -165,7 +165,7 @@ fn create_folder_of(file: &Path) -> Result<()> {
 }
 
 /// The holder record of the lock file <file>: `<file>.run`.
-fn holder_file(file: &Path) -> PathBuf {
+pub(crate) fn holder_file(file: &Path) -> PathBuf {
     let mut name = file.file_name().expect("a lock file has a name").to_owned();
     name.push(".run");
     file.with_file_name(name)
