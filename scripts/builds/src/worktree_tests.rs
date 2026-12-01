@@ -971,3 +971,24 @@ fn a_lane_record_whose_message_to_the_queue_fails_is_taken_out_again() {
         ["m1:mac-1", "mac-1"]
     );
 }
+
+#[test]
+fn taking_a_recorded_checkout_out_again_takes_it_from_the_agent_that_got_it() {
+    let scratch = Scratch::new("worktree-record-owned");
+    let tool = scratch.tool(0);
+    std::fs::create_dir_all(tool.places.root.join("demo")).unwrap();
+    let agent = crate::app_owner::tests::owner_in(&scratch, "agent");
+    let _ = record_with_message(&tool, "demo", Lane::MAC, local(), || {
+        // A build of the agent takes the new checkout before the message
+        // to the queue fails.
+        crate::app_owner::give(&tool.places, "demo", Lane::MAC, &agent, "mac-1")?;
+        Err(Fail::Message("the queue did not answer".to_string()))
+    })
+    .unwrap_err();
+    let owners = crate::app_owner::read(&tool.places, "demo", Lane::MAC).unwrap();
+    assert_eq!(owners.checkout_of(&agent), None);
+    let said = crate::app_owner::take_notice(&tool.places, "demo", Lane::MAC, &agent)
+        .unwrap()
+        .unwrap();
+    assert!(said.contains("mac-1"), "{said}");
+}

@@ -760,6 +760,14 @@ fn forget_in_lane(tool: &Tool, repo: &str, lane: Lane, entry: &str) -> Result<()
     let mut set = tool.places.app_checkouts_recorded(repo, lane)?;
     set.retain(|checkout| checkout.entry() != entry);
     tool.places.write_app_checkouts(repo, lane, &set)?;
+    // A build of an agent may have taken the checkout meanwhile.
+    crate::app_owner::take_from_owner(
+        &tool.places,
+        repo,
+        lane,
+        entry,
+        "it was recorded and then taken out again",
+    )?;
     drop(guard);
     Ok(())
 }
