@@ -31,6 +31,32 @@ fn take_on_thread(
     free
 }
 
+/// Waits until <ready> is true, asking again each time a file is made,
+/// renamed or removed in the queue's folder: the kernel says when the folder
+/// changed, and the watch starts before the first question, so a change that
+/// comes between the question and the wait is not lost.
+fn until_queue_folder_says(queue: &Queue, what: &str, ready: impl Fn() -> bool) {
+    use std::os::fd::AsRawFd;
+    std::fs::create_dir_all(queue.dir_for_tests()).unwrap();
+    let folder = std::fs::File::open(queue.dir_for_tests()).unwrap();
+    let kernel = crate::kqueue::Queue::new().unwrap();
+    kernel
+        .change(&[crate::kqueue::event(
+            folder.as_raw_fd() as libc::uintptr_t,
+            libc::EVFILT_VNODE,
+            libc::EV_ADD | libc::EV_CLEAR,
+            libc::NOTE_WRITE,
+        )])
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut events: [libc::kevent; 4] = std::array::from_fn(|_| crate::kqueue::event(0, 0, 0, 0));
+    while !ready() {
+        if kernel.wait(&mut events, Some(deadline)).is_err() {
+            panic!("{what}");
+        }
+    }
+}
+
 /// Waits until the queue holds <count> tickets.
 fn until_tickets(queue: &Queue, count: usize) {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -686,9 +712,8 @@ mod owners {
     /// Waits until <count> builds in the line have recorded what they wait
     /// for among the checkouts.
     fn until_waits_recorded(queue: &Queue, count: usize) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            let recorded = std::fs::read_dir(queue.dir_for_tests())
+        until_queue_folder_says(queue, "no build recorded its wait", || {
+            std::fs::read_dir(queue.dir_for_tests())
                 .unwrap()
                 .filter(|entry| {
                     entry
@@ -698,13 +723,9 @@ mod owners {
                         .to_string_lossy()
                         .ends_with(".checkouts")
                 })
-                .count();
-            if recorded >= count {
-                return;
-            }
-            assert!(Instant::now() < deadline, "no build recorded its wait");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+                .count()
+                >= count
+        });
     }
 
     #[test]
@@ -753,11 +774,9 @@ mod owners {
         assert_eq!(first.checkout, "app-1");
         let (heard, free) = take_on_thread_as(&places, Some(agent.clone()));
         let queue = Queue::of(&places, "demo", Lane::MAC);
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while queue.owned_waits().unwrap().is_empty() {
-            assert!(Instant::now() < deadline, "the build never waited");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        until_queue_folder_says(&queue, "the build never waited", || {
+            !queue.owned_waits().unwrap().is_empty()
+        });
         assert_eq!(
             queue.owned_waits().unwrap()[0].1,
             "app-1",
