@@ -241,9 +241,9 @@ fn set_slots(queue: &Queue, count: usize) {
 fn a_queue_has_a_slot_for_each_app_checkout_and_at_least_one() {
     let scratch = Scratch::new("queue-slots");
     let queue = queue(&scratch);
-    assert_eq!(queue.slots(), 1);
+    assert_eq!(queue.slots().unwrap(), 1);
     set_slots(&queue, 3);
-    assert_eq!(queue.slots(), 3);
+    assert_eq!(queue.slots().unwrap(), 3);
 }
 
 #[test]

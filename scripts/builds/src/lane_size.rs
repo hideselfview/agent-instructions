@@ -166,23 +166,25 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Option<String>> {
     let queue = Queue::of(places, repo, lane);
     let lane_guard = queue.guard()?;
     let mut set = places.app_checkouts_recorded(repo, lane)?;
-    let order = queue.order()?;
     // This counts every waiting build, not only this one: of two that wait,
     // the first to add may add the checkout that the queue then gives to the
-    // other.
-    let slots = set.len();
-    if order.len() <= slots {
+    // other. A checkout an agent owns is no place for them, and the build
+    // that holds it asks the pool for nothing, so the pool, its checkouts
+    // and the tickets that ask it, is what sizing counts (app_owner.rs).
+    let slots = queue.pool_size()?;
+    let demand = queue.pool_tickets()?;
+    if demand <= slots {
         return Ok(None);
     }
     let reason = format!(
         "{} for the {} lane's {}",
-        crate::text::counted(order.len() - slots, "build waited", "builds waited"),
+        crate::text::counted(demand - slots, "build waited", "builds waited"),
         lane.word(),
         crate::text::counted(slots, "checkout", "checkouts")
     );
-    if set.len() >= LANE_CAP {
+    if slots >= LANE_CAP {
         note(format!(
-            "{repo}'s {} lane has {LANE_CAP} app checkouts, the most it has, so builds adds none",
+            "{repo}'s {} lane has {LANE_CAP} app checkouts that no agent owns, the most the pool has, so builds adds none",
             lane.word()
         ));
         return Ok(None);
@@ -298,14 +300,26 @@ fn fitting_hosts(
     (fits, lacks)
 }
 
-/// How many app checkouts, of every repo's lanes on the volume, are on
-/// <host>.
+/// How many app checkouts of the pools, of every repo's lanes on the volume,
+/// are on <host>: the checkouts that agents own count for the disk they take
+/// (the free-space floor), and for nothing else, since a build runs in one
+/// only while its agent builds.
 fn checkouts_on(places: &Places, host_name: &str) -> Result<usize> {
     let mut count = 0;
     for repo in places.repo_folder_names()? {
+        let mut owned = Vec::new();
+        for lane in crate::repo_lanes::with_files(places, &repo)? {
+            owned.extend(
+                crate::app_owner::read(places, &repo, lane)?
+                    .owned
+                    .into_iter()
+                    .map(|owned| owned.checkout),
+            );
+        }
         count += places
             .app_checkout_entries(&repo)?
             .iter()
+            .filter(|entry| !owned.contains(entry))
             .filter(|entry| split(entry).is_some_and(|(host, _)| host == host_name))
             .count();
     }
@@ -357,6 +371,12 @@ pub fn shrink(at: RepoLane, run: Run, now: i64) -> Result<()> {
             // A build holds it.
             continue;
         };
+        // An agent that owns it builds in it again, however long it sits idle.
+        // An owner records its checkout while it holds the lock, so an owner
+        // cannot appear while this holds it.
+        if crate::app_owner::read(places, repo, lane)?.reserves(&entry) {
+            continue;
+        }
         remove_if_idle(at, &lock, Idle { added_at, now }, run)?;
     }
     Ok(())
@@ -541,6 +561,10 @@ fn write_out(
     let mut set = places.app_checkouts_recorded(repo, lane)?;
     set.retain(|checkout| checkout.entry() != entry);
     places.write_app_checkouts(repo, lane, &set)?;
+    let why = removal
+        .as_ref()
+        .map_or("a person removed it", |removal| removal.why.as_str());
+    crate::app_owner::take_from_owner(places, repo, lane, entry, why)?;
     if let Some(removal) = removal {
         let mut removals: Vec<Removed> = places
             .app_checkouts_removed(repo, lane)?
@@ -579,13 +603,16 @@ fn write_out(
 /// An app checkout the free-space floor may remove (floor.rs): its lane and
 /// entry, and when a build last used it or, if later, builds added it, in
 /// seconds since 1970, as `shrink` judges idleness (None for a checkout a
-/// person added that no build has used).
+/// person added that no build has used), and whether an agent owns it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Removable {
     pub repo: String,
     pub lane: Lane,
     pub entry: String,
     pub used: Option<i64>,
+    /// An agent owns it (app_owner.rs): the floor takes it after every
+    /// checkout no agent owns.
+    pub owned: bool,
 }
 
 impl Removable {
@@ -609,8 +636,9 @@ impl Removable {
 }
 
 /// The app checkouts of every repo's lanes on the volume whose entry <pick>
-/// picks, the one no build used for longest first, and one no build has used
-/// before any.
+/// picks: those no agent owns, the one no build used for longest first and
+/// one no build has used before any, then those an agent owns in the same
+/// order.
 pub fn removable(
     places: &Places,
     ssh: &Ssh,
@@ -619,6 +647,7 @@ pub fn removable(
     let mut found = Vec::new();
     for repo in places.repo_folder_names()? {
         for lane in crate::repo_lanes::with_files(places, &repo)? {
+            let owners = crate::app_owner::read(places, &repo, lane)?;
             for checkout in places.app_checkouts_recorded(&repo, lane)? {
                 let added = match checkout.added_by {
                     AddedBy::Builds { at, .. } => Some(at),
@@ -638,6 +667,7 @@ pub fn removable(
                 found.push(Removable {
                     repo: repo.clone(),
                     lane,
+                    owned: owners.reserves(&entry),
                     entry,
                     used,
                 });
@@ -645,8 +675,9 @@ pub fn removable(
         }
     }
     found.sort_by(|a, b| {
-        a.used
-            .cmp(&b.used)
+        a.owned
+            .cmp(&b.owned)
+            .then_with(|| a.used.cmp(&b.used))
             .then_with(|| (&a.repo, &a.entry).cmp(&(&b.repo, &b.entry)))
     });
     Ok(found)

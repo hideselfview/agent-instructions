@@ -30,6 +30,7 @@ mod app_config;
 mod app_design_shots;
 mod app_landing;
 mod app_lock_guard;
+mod app_owner;
 mod app_platform;
 mod app_remote;
 mod app_reset;

@@ -73,6 +73,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::app_lock_guard::CheckoutLock;
+use crate::app_owner::{self, Owner};
 use crate::app_remote::host_of;
 use crate::clock::Moment;
 use crate::fail;
@@ -80,6 +81,7 @@ use crate::fail::{Context, Fail, Result};
 use crate::holder_run::{HolderRun, RunningStep};
 use crate::host::{self, Ssh};
 use crate::lane::Lane;
+use crate::lane_size::RepoLane;
 use crate::output::note;
 use crate::places::Places;
 use crate::process::{STOP_GRACE, stop_group};
@@ -288,7 +290,10 @@ pub struct Held {
     /// Declared before the ticket, so it drops first: a waiter that gets the
     /// ticket must find the checkout free.
     lock: File,
-    ticket: Ticket,
+    /// The build's place in the lane's line; None for a build in the
+    /// checkout its agent owns, which waits for that checkout alone and takes
+    /// no place (`take_in`).
+    ticket: Option<Ticket>,
     queue: Queue,
     /// The app checkout (side-N) whose lock this is.
     pub checkout: String,
@@ -297,6 +302,9 @@ pub struct Held {
     lane: Lane,
     ssh: Ssh,
     takes: Takes,
+    /// The agent whose build this is, which owns a checkout of the lane
+    /// (app_owner.rs).
+    owner: Option<Owner>,
     /// When this build joined the lane's queue, seconds since 1970.
     pub joined_at: i64,
     /// How long it waited in the queue in all, a wait after a takeover
@@ -309,7 +317,7 @@ impl Held {
         CheckoutLock::new(
             &self.places.root,
             self.lock.as_fd(),
-            Some(self.ticket.as_fd()),
+            self.ticket.as_ref().map(|ticket| ticket.as_fd()),
         )
     }
 
@@ -432,18 +440,34 @@ impl Held {
     pub fn requeue(self) -> Result<Held> {
         STOPPED.store(false, Ordering::SeqCst);
         let waiting = Moment::now();
-        let ticket = self.queue.reissue(&self.ticket)?;
+        let ticket = match &self.ticket {
+            Some(old) => Some(self.queue.reissue(old)?),
+            None => None,
+        };
         let queue = self.queue.clone();
         let places = self.places.clone();
         let repo = self.repo.clone();
         let ssh = self.ssh.clone();
+        let owner = self.owner.clone();
         let (lane, takes, joined_at, waited) = (self.lane, self.takes, self.joined_at, self.waited);
         // Records the end of this use of the checkout and frees its lock and
         // the old ticket.
         drop(self);
-        queue.wait_for_turn(&ticket.name)?;
-        let (lock, checkout) =
-            take_free_lock(&places, &ssh, &repo, lane, takes, &queue, &ticket.name)?;
+        if let Some(ticket) = &ticket {
+            queue.wait_for_turn(&ticket.name)?;
+        }
+        let (lock, checkout) = take_free_lock(
+            crate::lane_size::RepoLane {
+                places: &places,
+                ssh: &ssh,
+                repo: &repo,
+                lane,
+            },
+            takes,
+            &queue,
+            ticket.as_ref().map(|ticket| ticket.name.as_str()),
+            owner.as_ref(),
+        )?;
         let held = Held {
             lock,
             ticket,
@@ -454,6 +478,7 @@ impl Held {
             lane,
             ssh,
             takes,
+            owner,
             joined_at,
             waited: waited + waiting.elapsed(),
         };
@@ -608,15 +633,25 @@ fn by_load(loads: &mut Loads, entries: Vec<String>) -> (Vec<String>, Vec<String>
 /// locks, so a lock is free within moments. The build asks the hosts for
 /// their load outside the queue's guard, then reads the set again and takes
 /// the lock under the guard.
+///
+/// A checkout an agent owns (app_owner.rs) is taken by that agent's builds
+/// alone: when <owner> has one, the build waits for that lock and no other,
+/// and when it has none, the build takes a checkout of the pool, which it then
+/// owns, in the same step under the guard. <ticket> is None for a build that
+/// takes no place in the line.
 fn take_free_lock(
-    places: &Places,
-    ssh: &Ssh,
-    repo: &str,
-    lane: Lane,
+    at: crate::lane_size::RepoLane,
     takes: Takes,
     queue: &Queue,
-    ticket: &str,
+    ticket: Option<&str>,
+    owner: Option<&Owner>,
 ) -> Result<(File, String)> {
+    let crate::lane_size::RepoLane {
+        places,
+        ssh,
+        repo,
+        lane,
+    } = at;
     let Takes { allowed, screen } = takes;
     let dir = places.app_locks_dir(repo, lane);
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
@@ -632,6 +667,8 @@ fn take_free_lock(
         asked: HashMap::new(),
     };
     let mut waiting_for = Vec::new();
+    // Whether the build has said what it waits for.
+    let mut said = false;
     loop {
         refuse_when_stopped(&format!(
             "waited for a free app checkout of {repo}'s {} lane",
@@ -684,17 +721,67 @@ fn take_free_lock(
         {
             let _guard = queue.guard()?;
             let set = places.app_checkouts_of(repo, lane)?;
-            let eligible: Vec<_> = ordered
-                .into_iter()
-                .filter(|entry| set.contains(entry))
-                .collect();
+            let owners = app_owner::read(places, repo, lane)?;
+            let own = owner.and_then(|owner| owners.checkout_of(owner));
+            let eligible: Vec<String> = match own {
+                Some(own) => {
+                    if !set.iter().any(|entry| entry == own) {
+                        fail!(
+                            "{own} is this agent's app checkout of {repo}'s {} lane but is not in its set",
+                            lane.word()
+                        );
+                    }
+                    if !ordered.iter().any(|entry| entry == own) {
+                        fail!(
+                            "{own}, this agent's app checkout of {repo}'s {} lane, cannot take the build: {}",
+                            lane.word(),
+                            skipped.join("; ")
+                        );
+                    }
+                    vec![own.to_string()]
+                }
+                None => ordered
+                    .into_iter()
+                    .filter(|entry| set.contains(entry) && !owners.reserves(entry))
+                    .collect(),
+            };
             for checkout in &eligible {
                 let file = places.app_lock_file(repo, lane, checkout);
                 if let Some(lock) = crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
+                    if let (Some(owner), None) = (owner, own) {
+                        app_owner::give(places, repo, lane, owner, checkout)?;
+                        note(format!(
+                            "{checkout} is now this agent's app checkout of {repo}'s {} lane: its builds there run in it until its items end",
+                            lane.word()
+                        ));
+                    }
                     return Ok((lock, checkout.clone()));
                 }
             }
-            if eligible != waiting_for {
+            if !said {
+                said = true;
+                match own {
+                    Some(own) => {
+                        let record = places.app_lock_run_file(repo, lane, own);
+                        let by = crate::holder_run::HolderRun::read(&record)?.map_or_else(
+                            || "another build".to_string(),
+                            |run| format!("process {}", run.pid),
+                        );
+                        note(format!(
+                            "{own} is this agent's app checkout of {repo}'s {} lane and {by} builds in it: waiting for that build to end",
+                            lane.word()
+                        ));
+                    }
+                    None if eligible.is_empty() => note(format!(
+                        "every app checkout of {repo}'s {} lane that this build may take belongs to an agent: waiting for one to end",
+                        lane.word()
+                    )),
+                    None => {}
+                }
+            }
+            if let Some(ticket) = ticket
+                && eligible != waiting_for
+            {
                 queue.record_checkout_wait(ticket, &eligible)?;
                 waiting_for = eligible;
             }
@@ -740,23 +827,22 @@ pub fn take_checkout(places: &Places, repo: &str, lane: Lane, checkout: &str) ->
 /// locks on this Mac, reading hosts through <ssh>. Fails for a repo with no such app checkout in the lane.
 pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> {
     take_in(
-        places,
-        ssh,
-        repo,
-        lane,
+        RepoLane {
+            places,
+            ssh,
+            repo,
+            lane,
+        },
         Takes {
             allowed: Where::Here,
             screen: false,
         },
         None,
-        crate::app_timing::now(),
+        (None, crate::app_timing::now()),
     )
 }
 
-/// `take` with <allowed>: with `Where::Anywhere`, the checkouts on hosts too,
-/// the one on the less loaded host first.
-/// A build that may take a checkout on a host and has to wait adds one on a
-/// host whose free disk stays above <floor_kib> (lane_size.rs).
+/// `take_where_owning` for a build of no agent.
 pub fn take_where(
     places: &Places,
     ssh: &Ssh,
@@ -765,67 +851,91 @@ pub fn take_where(
     allowed: Where,
     floor_kib: u64,
 ) -> Result<Held> {
-    let grows = (allowed != Where::Here).then_some(floor_kib);
-    take_in(
-        places,
-        ssh,
-        repo,
-        lane,
-        Takes {
-            allowed,
-            screen: false,
-        },
-        grows,
-        crate::app_timing::now(),
-    )
+    take_where_owning(places, ssh, repo, lane, allowed, floor_kib, None)
 }
 
-/// `take_where` for a build that draws window scenes (a `--shots` run of a
-/// shots line that passes `--windows`): the checkouts <allowed> lets in, less
-/// the hosts whose lid is closed with no display (host_display.rs) while
-/// another can draw them. When none can, it takes one of those, and its
-/// window steps wait until the host can draw.
-pub fn take_drawing(
+/// `take` with <allowed>: with `Where::Anywhere`, the checkouts on hosts too,
+/// the one on the less loaded host first.
+/// A build that may take a checkout on a host and has to wait adds one on a
+/// host whose free disk stays above <floor_kib> (lane_size.rs). A build of
+/// <owner>, an agent, runs in the checkout the agent owns, which the agent's
+/// first build in the lane takes from the pool (app_owner.rs).
+pub fn take_where_owning(
     places: &Places,
     ssh: &Ssh,
     repo: &str,
     lane: Lane,
     allowed: Where,
     floor_kib: u64,
+    owner: Option<&Owner>,
+) -> Result<Held> {
+    let grows = (allowed != Where::Here).then_some(floor_kib);
+    take_in(
+        RepoLane {
+            places,
+            ssh,
+            repo,
+            lane,
+        },
+        Takes {
+            allowed,
+            screen: false,
+        },
+        grows,
+        (owner, crate::app_timing::now()),
+    )
+}
+
+/// `take_where_owning` for a build that draws window scenes (a `--shots` run
+/// of a shots line that passes `--windows`): the checkouts <allowed> lets in,
+/// less the hosts whose lid is closed with no display (host_display.rs) while
+/// another can draw them. When none can, it takes one of those, and its
+/// window steps wait until the host can draw.
+pub fn take_drawing_owning(
+    places: &Places,
+    ssh: &Ssh,
+    repo: &str,
+    lane: Lane,
+    allowed: Where,
+    floor_kib: u64,
+    owner: Option<&Owner>,
 ) -> Result<Held> {
     take_in(
-        places,
-        ssh,
-        repo,
-        lane,
+        RepoLane {
+            places,
+            ssh,
+            repo,
+            lane,
+        },
         Takes {
             allowed,
             screen: true,
         },
         Some(floor_kib),
-        crate::app_timing::now(),
+        (owner, crate::app_timing::now()),
     )
 }
 
 /// Joins the queue and waits for a lock. <grows> is the free-disk floor of
 /// the hosts when the build may add a checkout on one; None when it never
-/// does. <now> is the time the build starts, in seconds since 1970.
+/// does. <at> is who builds and <started> the agent whose build it is, if
+/// any, and the time the build starts, in seconds since 1970. A build of an
+/// agent that owns a checkout takes no place in the line: it waits only for
+/// that checkout's lock.
 fn take_in(
-    places: &Places,
-    ssh: &Ssh,
-    repo: &str,
-    lane: Lane,
+    at: RepoLane,
     takes: Takes,
     grows: Option<u64>,
-    now: i64,
+    started: (Option<&Owner>, i64),
 ) -> Result<Held> {
-    let allowed = takes.allowed;
-    let sized = crate::lane_size::RepoLane {
+    let RepoLane {
         places,
         ssh,
         repo,
         lane,
-    };
+    } = at;
+    let (owner, now) = started;
+    let allowed = takes.allowed;
     let has_one = places
         .app_checkouts_of(repo, lane)?
         .iter()
@@ -850,20 +960,43 @@ fn take_in(
     STOPPED.store(false, Ordering::SeqCst);
     QUEUED.store(true, Ordering::SeqCst);
     let queue = Queue::of(places, repo, lane);
-    crate::lane_size::shrink(sized, crate::prune::Run::Real, now)?;
+    crate::lane_size::shrink(at, crate::prune::Run::Real, now)?;
     let waiting = Moment::now();
-    let (ticket, ahead) = queue.join(allowed)?;
-    if ahead >= queue.slots() {
-        note(format!(
-            "{ahead} ahead in {repo}'s {} app queue",
-            lane.word()
-        ));
-        if let Some(floor_kib) = grows {
-            crate::lane_size::grow(sized, floor_kib, now)?;
+    let owns = match owner {
+        Some(owner) => {
+            let _guard = queue.guard()?;
+            if let Some(told) = app_owner::take_notice(places, repo, lane, owner)? {
+                note(told);
+            }
+            app_owner::read(places, repo, lane)?
+                .checkout_of(owner)
+                .is_some()
         }
-    }
-    queue.wait_for_turn(&ticket.name)?;
-    let (lock, checkout) = take_free_lock(places, ssh, repo, lane, takes, &queue, &ticket.name)?;
+        None => false,
+    };
+    let ticket = if owns {
+        None
+    } else {
+        let (ticket, ahead) = queue.join(allowed)?;
+        if ahead >= queue.slots()? {
+            note(format!(
+                "{ahead} ahead in {repo}'s {} app queue",
+                lane.word()
+            ));
+            if let Some(floor_kib) = grows {
+                crate::lane_size::grow(at, floor_kib, now)?;
+            }
+        }
+        queue.wait_for_turn(&ticket.name)?;
+        Some(ticket)
+    };
+    let (lock, checkout) = take_free_lock(
+        at,
+        takes,
+        &queue,
+        ticket.as_ref().map(|ticket| ticket.name.as_str()),
+        owner,
+    )?;
     let held = Held {
         lock,
         ticket,
@@ -874,6 +1007,7 @@ fn take_in(
         lane,
         ssh: ssh.clone(),
         takes,
+        owner: owner.cloned(),
         joined_at: now,
         waited: waiting.elapsed(),
     };

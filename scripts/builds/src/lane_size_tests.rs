@@ -176,7 +176,7 @@ fn two_builds_that_wait_at_once_each_add_a_checkout_of_their_own() {
     assert_eq!(world.entries().len(), 3);
     let queue = Queue::of(&world.places, "demo", Lane::ANDROID);
     assert!(
-        queue.order().unwrap().len() <= queue.slots(),
+        queue.order().unwrap().len() <= queue.slots().unwrap(),
         "the lane has a checkout for each build in line"
     );
 }
@@ -193,7 +193,7 @@ fn a_lane_at_its_cap_or_a_host_with_no_room_gets_no_checkout() {
         order,
     )
     .unwrap();
-    assert_eq!(queue.order().unwrap().len() - queue.slots(), 2);
+    assert_eq!(queue.order().unwrap().len() - queue.slots().unwrap(), 2);
     let grown = grow(world.at(Lane::ANDROID), 0, NOW).unwrap();
     assert_eq!(grown, None, "the lane has its cap");
     assert_eq!(world.entries().len(), LANE_CAP);
@@ -430,4 +430,126 @@ fn a_host_under_the_floor_loses_its_least_used_app_checkout_but_a_lanes_last() {
         lines[1],
         "kept m1:app-2 from demo's android app checkouts: it is the lane's last app checkout"
     );
+}
+
+#[test]
+fn the_caps_count_the_pool_and_leave_out_the_checkouts_agents_own() {
+    let full: String = (1..=LANE_CAP).map(|n| format!("m1:app-{n}\n")).collect();
+    let world = World::new("size-owned-cap", &full);
+    let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
+    let other = crate::app_owner::tests::owner_in(&world.scratch, "other");
+    {
+        let _guard = Queue::of(&world.places, "demo", Lane::ANDROID)
+            .guard()
+            .unwrap();
+        for (owner, checkout) in [(&agent, "m1:app-1"), (&other, "m1:app-2")] {
+            crate::app_owner::give(&world.places, "demo", Lane::ANDROID, owner, checkout).unwrap();
+        }
+    }
+    // Three builds wait for the pool's two checkouts.
+    std::fs::create_dir_all(world.places.root.join("demo/app-android.queue")).unwrap();
+    std::fs::write(
+        world.places.root.join("demo/app-android.queue/order"),
+        "1-1\n2-1\n3-1\n",
+    )
+    .unwrap();
+    let grown = grow(world.at(Lane::ANDROID), 0, NOW).unwrap();
+    assert!(
+        grown.is_some(),
+        "the pool has {} of {LANE_CAP}",
+        LANE_CAP - 2
+    );
+    assert_eq!(world.entries().len(), LANE_CAP + 1);
+}
+
+#[test]
+fn an_idle_checkout_an_agent_owns_stays_until_its_claim_ends() {
+    let idle_since = hours_ago(3);
+    let world = World::new(
+        "size-shrink-owned",
+        &format!("m1:app-1\nm1:builds-android-1 builds {idle_since} 2 builds waited\n"),
+    );
+    let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
+    {
+        let _guard = Queue::of(&world.places, "demo", Lane::ANDROID)
+            .guard()
+            .unwrap();
+        crate::app_owner::give(
+            &world.places,
+            "demo",
+            Lane::ANDROID,
+            &agent,
+            "m1:builds-android-1",
+        )
+        .unwrap();
+    }
+    shrink(world.at(Lane::ANDROID), Run::Real, NOW).unwrap();
+    assert_eq!(
+        world.entries().len(),
+        2,
+        "its agent still holds the worktree"
+    );
+    std::fs::remove_file(&agent.claim).unwrap();
+    shrink(world.at(Lane::ANDROID), Run::Real, NOW).unwrap();
+    assert_eq!(world.entries(), ["m1:app-1"]);
+}
+
+#[test]
+fn removing_a_checkout_an_agent_owns_tells_the_agent_why() {
+    let world = World::new("size-take-owned", "m1:app-1\nm1:app-2\n");
+    let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
+    {
+        let _guard = Queue::of(&world.places, "demo", Lane::ANDROID)
+            .guard()
+            .unwrap();
+        crate::app_owner::give(&world.places, "demo", Lane::ANDROID, &agent, "m1:app-2").unwrap();
+    }
+    let lock = lock_checkout(&world.places, "demo", Lane::ANDROID, "m1:app-2")
+        .unwrap()
+        .unwrap();
+    let removal = Removed {
+        at: NOW,
+        entry: "m1:app-2".to_string(),
+        why: "the host went under its free-space floor".to_string(),
+    };
+    take_out(&world.places, "demo", Lane::ANDROID, &lock, Some(removal)).unwrap();
+    let owners = crate::app_owner::read(&world.places, "demo", Lane::ANDROID).unwrap();
+    assert_eq!(owners.checkout_of(&agent), None);
+    let said = crate::app_owner::take_notice(&world.places, "demo", Lane::ANDROID, &agent)
+        .unwrap()
+        .unwrap();
+    assert!(
+        said.contains("m1:app-2") && said.contains("free-space floor"),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_floor_removes_checkouts_no_agent_owns_before_one_an_agent_owns() {
+    let world = World::new("size-floor-owned", "m1:app-1\nm1:app-2\n");
+    let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
+    {
+        let _guard = Queue::of(&world.places, "demo", Lane::ANDROID)
+            .guard()
+            .unwrap();
+        crate::app_owner::give(&world.places, "demo", Lane::ANDROID, &agent, "m1:app-1").unwrap();
+    }
+    // The agent's checkout went unused for longest.
+    std::fs::create_dir_all(world.places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
+    for (entry, ago) in [("m1:app-1", 9), ("m1:app-2", 1)] {
+        std::fs::write(
+            world
+                .places
+                .app_lock_ended_file("demo", Lane::ANDROID, entry),
+            hours_ago(ago).to_string(),
+        )
+        .unwrap();
+    }
+    let found = removable(&world.places, &world.ssh, &|_| true).unwrap();
+    let order: Vec<&str> = found
+        .iter()
+        .map(|removable| removable.entry.as_str())
+        .collect();
+    assert_eq!(order, ["m1:app-2", "m1:app-1"]);
+    assert!(found[1].owned && !found[0].owned);
 }

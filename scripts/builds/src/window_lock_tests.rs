@@ -299,8 +299,16 @@ fn health_names_a_window_step_that_a_closed_lid_holds() {
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     let ssh = closed_lid_ssh(&scratch.dir.join("ssh"), &open, &waiting);
     crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
-    let held =
-        crate::lock::take_drawing(&places, &ssh, "demo", Lane::MAC, Where::Anywhere, 0).unwrap();
+    let held = crate::lock::take_drawing_owning(
+        &places,
+        &ssh,
+        "demo",
+        Lane::MAC,
+        Where::Anywhere,
+        0,
+        None,
+    )
+    .unwrap();
     assert_eq!(held.checkout, "m1:mac-1", "no host left can draw");
     let run_file = places.app_lock_run_file("demo", Lane::MAC, &held.checkout);
     let holds = || {

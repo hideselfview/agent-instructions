@@ -96,17 +96,26 @@ fn where_for_waiter(name: &str) -> Where {
     })
 }
 
-/// What the lane's locks say: its checkouts, those no build holds, and the
-/// processes of the builds that hold the others.
+/// What the lane's locks say: the checkouts of its shared pool (those no
+/// agent owns, app_owner.rs), those no build holds, and the processes of the
+/// builds that hold the others, with the processes of the builds that hold
+/// an agent's checkout.
 struct Locks {
     entries: Vec<String>,
     free: Vec<String>,
     held: BTreeMap<String, Option<i32>>,
+    owned_holders: Vec<i32>,
 }
 
 impl Locks {
+    /// Every process that holds a lock of the lane, in the pool or not.
     fn holders(&self) -> Vec<i32> {
-        self.held.values().copied().flatten().collect()
+        self.held
+            .values()
+            .copied()
+            .flatten()
+            .chain(self.owned_holders.iter().copied())
+            .collect()
     }
 
     fn holder_wait(&self, entry: &str) -> AppWait {
@@ -216,6 +225,8 @@ impl AsFd for Ticket {
 pub struct Queue {
     dir: PathBuf,
     checkouts_file: PathBuf,
+    /// The lane's record of the checkouts that agents own (app_owner.rs).
+    owners_file: PathBuf,
     /// The lane's locks, one file per app checkout.
     locks_dir: PathBuf,
 }
@@ -246,6 +257,7 @@ impl Queue {
         Queue {
             dir: repo_dir.join(lane.queue_dir_name()),
             checkouts_file: repo_dir.join(lane.checkouts_file_name()),
+            owners_file: repo_dir.join(lane.owners_file_name()),
             locks_dir: repo_dir.join(lane.locks_dir_name()),
         }
     }
@@ -268,25 +280,37 @@ impl Queue {
             .collect())
     }
 
-    /// The lane's app checkouts that no build holds, and the pid in the
-    /// record beside each lock a build holds: the processes whose tickets
-    /// have taken a checkout already.
+    /// The lane's pool: its app checkouts that no agent owns, those among
+    /// them that no build holds, and the pid in the record beside each lock a
+    /// build holds: the processes whose tickets have taken a checkout
+    /// already. A checkout an agent owns is no place for a waiter to take, so
+    /// it counts only for the pid of the build that holds it.
     fn locks(&self) -> Result<Locks> {
-        let entries = self.entries()?;
-        let (mut free, mut held) = (Vec::new(), BTreeMap::new());
-        for entry in &entries {
-            if crate::flock::is_held(&self.lock_path(entry))? {
-                let record = crate::places::run_file_in(&self.locks_dir, entry);
+        let owners = crate::app_owner::read_file(&self.owners_file)?;
+        let (mut entries, mut free, mut held, mut owned_holders) =
+            (Vec::new(), Vec::new(), BTreeMap::new(), Vec::new());
+        for entry in self.entries()? {
+            let reserved = owners.reserves(&entry);
+            if crate::flock::is_held(&self.lock_path(&entry))? {
+                let record = crate::places::run_file_in(&self.locks_dir, &entry);
                 let holder = crate::holder_run::HolderRun::read(&record)?.map(|run| run.pid);
-                held.insert(entry.clone(), holder);
-            } else {
+                if reserved {
+                    owned_holders.extend(holder);
+                } else {
+                    held.insert(entry.clone(), holder);
+                }
+            } else if !reserved {
                 free.push(entry.clone());
+            }
+            if !reserved {
+                entries.push(entry);
             }
         }
         Ok(Locks {
             entries,
             free,
             held,
+            owned_holders,
         })
     }
 
@@ -300,11 +324,26 @@ impl Queue {
             .unwrap_or(order.len())
     }
 
-    /// How many builds the lane holds locks for at once: its app checkouts,
-    /// read now, at least one.
-    pub fn slots(&self) -> usize {
-        let text = std::fs::read_to_string(&self.checkouts_file).unwrap_or_default();
-        text.lines().filter(|line| !line.is_empty()).count().max(1)
+    /// How many builds the lane's pool holds locks for at once: its app
+    /// checkouts that no agent owns, read now, at least one.
+    pub fn slots(&self) -> Result<usize> {
+        Ok(self.pool_size()?.max(1))
+    }
+
+    /// How many app checkouts the lane's pool has.
+    pub fn pool_size(&self) -> Result<usize> {
+        Ok(self.locks()?.entries.len())
+    }
+
+    /// How many of the tickets in line ask the pool for a checkout: all but
+    /// those whose builds hold a checkout an agent owns.
+    pub fn pool_tickets(&self) -> Result<usize> {
+        let owned_holders = self.locks()?.owned_holders;
+        Ok(self
+            .order()?
+            .iter()
+            .filter(|name| !pid_of(name).is_some_and(|pid| owned_holders.contains(&pid)))
+            .count())
     }
 
     pub(crate) fn ticket_path(&self, name: &str) -> PathBuf {
@@ -811,6 +850,7 @@ pub fn cmd_queue(places: &Places, args: &crate::args::Args) -> Result<()> {
                 let queue = Queue::of(places, repo, lane);
                 let order = queue.order()?;
                 let first: Vec<i32> = order.iter().filter_map(|name| pid_of(name)).collect();
+                let owners = crate::app_owner::read(places, repo, lane)?;
                 for recorded in places.app_checkouts_recorded(repo, lane)? {
                     let checkout = recorded.entry();
                     let lock = places.app_lock_file(repo, lane, checkout);
@@ -834,6 +874,13 @@ pub fn cmd_queue(places: &Places, args: &crate::args::Args) -> Result<()> {
                                 lane.word()
                             )),
                         }
+                    }
+                    if let Some(owner) = owners.owner_of(checkout) {
+                        crate::output::answer_line(format!(
+                            "{} {checkout}: owned by {}, whose builds alone run in it",
+                            lane.word(),
+                            owner.words()?
+                        ));
                     }
                     if let AddedBy::Builds { at, why } = &recorded.added_by {
                         crate::output::answer_line(format!(

@@ -188,6 +188,12 @@ impl Lane {
         format!("app-{}-checkouts-removed", self.word())
     }
 
+    /// The file of the lane's checkouts that agents own, in the repo's folder
+    /// (app_owner.rs).
+    pub fn owners_file_name(self) -> String {
+        format!("app-{}-owners", self.word())
+    }
+
     /// The folder of the lane's locks, one file per app checkout, in the
     /// repo's folder.
     pub fn locks_dir_name(self) -> String {
@@ -201,17 +207,18 @@ impl Lane {
 }
 
 /// Is <name>, an entry of a repo's folder, one of the lanes' set files,
-/// removal records or lock folders?
+/// removal records, owner records or lock folders?
 pub fn is_lane_file(name: &str) -> bool {
     app_of_file(name).is_some()
 }
 
 /// The app that <name>, an entry of a repo's folder, is a set file, removal
-/// record or lock folder of.
+/// record, owner record or lock folder of.
 pub fn app_of_file(name: &str) -> Option<&str> {
     let rest = name.strip_prefix("app-")?;
     rest.strip_suffix("-checkouts-removed")
         .or_else(|| rest.strip_suffix("-checkouts"))
+        .or_else(|| rest.strip_suffix("-owners"))
         .or_else(|| rest.strip_suffix(".locks"))
         .filter(|app| boards::app_build::is_app_name(app))
 }

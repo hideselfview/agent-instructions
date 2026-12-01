@@ -97,7 +97,7 @@ fn an_android_step_can_leave_a_daemon_without_holding_the_checkout() {
     std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
     let held = take(&places, &crate::testing::no_ssh(), "demo", lane).unwrap();
     let lock = places.app_lock_file("demo", lane, &held.checkout);
-    let ticket = held.queue.ticket_path(&held.ticket.name);
+    let ticket = held.queue.ticket_path(&held.ticket.as_ref().unwrap().name);
 
     // The step exits after forking. The daemon starts a new session and stays
     // alive until the test closes its socket, including if an assertion fails.
@@ -311,16 +311,18 @@ fn a_build_that_runs_here_never_takes_a_checkout_on_a_host() {
     let places = places_with_host(&scratch, "m1:app-1\n");
     let ssh = ssh_with_load(&scratch.dir.join("ssh"), "0.00");
     let Err(error) = take_in(
-        &places,
-        &ssh,
-        "demo",
-        Lane::ANDROID,
+        RepoLane {
+            places: &places,
+            ssh: &ssh,
+            repo: "demo",
+            lane: Lane::ANDROID,
+        },
         Takes {
             allowed: Where::Here,
             screen: false,
         },
         None,
-        0,
+        (None, 0),
     ) else {
         panic!("only a host's checkout is recorded");
     };
@@ -463,7 +465,16 @@ fn a_build_that_draws_takes_a_host_whose_lid_is_closed_only_when_no_other_can_dr
         &scratch.dir.join("closed"),
         &[("user@m1", "lid=closed\\nscreens=0\\n")],
     );
-    let held = take_drawing(&places, &closed, "demo", Lane::ANDROID, Where::Anywhere, 0).unwrap();
+    let held = take_drawing_owning(
+        &places,
+        &closed,
+        "demo",
+        Lane::ANDROID,
+        Where::Anywhere,
+        0,
+        None,
+    )
+    .unwrap();
     assert_eq!(held.checkout, "m1:app-1", "no host left can draw");
     held.release();
 
@@ -474,7 +485,16 @@ fn a_build_that_draws_takes_a_host_whose_lid_is_closed_only_when_no_other_can_dr
         "m1:app-1\nm2:app-2\n",
     )
     .unwrap();
-    let held = take_drawing(&places, &closed, "demo", Lane::ANDROID, Where::Anywhere, 0).unwrap();
+    let held = take_drawing_owning(
+        &places,
+        &closed,
+        "demo",
+        Lane::ANDROID,
+        Where::Anywhere,
+        0,
+        None,
+    )
+    .unwrap();
     assert_eq!(held.checkout, "m2:app-2", "m2 can draw");
     held.release();
 }
@@ -487,7 +507,16 @@ fn a_build_that_draws_takes_this_macs_checkout_without_asking_about_a_lid() {
         &scratch.dir.join("closed"),
         &[("user@m1", "lid=closed\\nscreens=0\\n")],
     );
-    let held = take_drawing(&places, &closed, "demo", Lane::ANDROID, Where::Anywhere, 0).unwrap();
+    let held = take_drawing_owning(
+        &places,
+        &closed,
+        "demo",
+        Lane::ANDROID,
+        Where::Anywhere,
+        0,
+        None,
+    )
+    .unwrap();
     assert_eq!(held.checkout, "app-2");
     held.release();
 }
@@ -501,7 +530,16 @@ fn a_build_that_draws_takes_a_host_with_its_lid_open_or_another_display() {
         ("external", "lid=closed\\nscreens=1\\n"),
     ] {
         let ssh = ssh_with_lids(&scratch.dir.join(name), &[("user@m1", screen)]);
-        let held = take_drawing(&places, &ssh, "demo", Lane::ANDROID, Where::Anywhere, 0).unwrap();
+        let held = take_drawing_owning(
+            &places,
+            &ssh,
+            "demo",
+            Lane::ANDROID,
+            Where::Anywhere,
+            0,
+            None,
+        )
+        .unwrap();
         assert_eq!(held.checkout, "m1:app-1", "{name}");
         held.release();
     }
@@ -600,4 +638,143 @@ fn a_wait_records_a_takeover_before_its_handler_runs() {
     assert!(!takeover_stopped());
     report_with_no_handler(libc::SIGUSR2);
     assert!(takeover_stopped());
+}
+
+mod owners {
+    use super::*;
+    use crate::app_owner::Owner;
+    use crate::app_owner::tests::owner_in;
+
+    fn pool(scratch: &Scratch, checkouts: &str) -> Places {
+        let places = scratch.places();
+        std::fs::create_dir_all(places.root.join("demo")).unwrap();
+        std::fs::write(places.app_checkouts_file("demo", Lane::MAC), checkouts).unwrap();
+        places
+    }
+
+    fn take_as(places: &Places, owner: Option<&Owner>) -> Held {
+        take_where_owning(
+            places,
+            &crate::testing::no_ssh(),
+            "demo",
+            Lane::MAC,
+            Where::Here,
+            0,
+            owner,
+        )
+        .unwrap()
+    }
+
+    /// Takes the lock for <owner> on a thread of its own, sending the
+    /// checkout it got, and frees the lock when told to.
+    fn take_on_thread_as(
+        places: &Places,
+        owner: Option<Owner>,
+    ) -> (Receiver<String>, std::sync::mpsc::Sender<()>) {
+        let (got, heard) = channel();
+        let (free, freed) = channel();
+        let places = places.clone();
+        std::thread::spawn(move || {
+            let held = take_as(&places, owner.as_ref());
+            got.send(held.checkout.clone()).unwrap();
+            freed.recv().unwrap();
+            held.release();
+        });
+        (heard, free)
+    }
+
+    #[test]
+    fn an_agents_builds_all_run_in_the_checkout_its_first_build_took() {
+        let scratch = Scratch::new("lock-owner-same");
+        let places = pool(&scratch, "app-1\napp-2\n");
+        let agent = owner_in(&scratch, "agent");
+        let other = take_as(&places, None);
+        assert_eq!(other.checkout, "app-1");
+        let first = take_as(&places, Some(&agent));
+        assert_eq!(first.checkout, "app-2");
+        first.release();
+        other.release();
+        // Both are free and app-1 comes first, yet the agent's build goes to
+        // its own.
+        assert_eq!(take_as(&places, Some(&agent)).checkout, "app-2");
+    }
+
+    #[test]
+    fn no_other_build_takes_a_checkout_an_agent_owns_while_it_lives() {
+        let scratch = Scratch::new("lock-owner-reserved");
+        let places = pool(&scratch, "app-1\n");
+        let agent = owner_in(&scratch, "agent");
+        take_as(&places, Some(&agent)).release();
+        let (heard, free) = take_on_thread_as(&places, None);
+        assert!(
+            heard.recv_timeout(SETTLE).is_err(),
+            "a build took the agent's idle checkout"
+        );
+        // The agent's claim ends, and the checkout is the pool's again.
+        std::fs::remove_file(&agent.claim).unwrap();
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(30)).unwrap(),
+            "app-1"
+        );
+        free.send(()).unwrap();
+    }
+
+    #[test]
+    fn an_agents_second_build_waits_for_its_checkout_while_its_first_build_runs() {
+        let scratch = Scratch::new("lock-owner-busy");
+        let places = pool(&scratch, "app-1\napp-2\n");
+        let agent = owner_in(&scratch, "agent");
+        let first = take_as(&places, Some(&agent));
+        assert_eq!(first.checkout, "app-1");
+        let (heard, free) = take_on_thread_as(&places, Some(agent.clone()));
+        assert!(
+            heard.recv_timeout(SETTLE).is_err(),
+            "the second build took another checkout, though app-2 was free"
+        );
+        first.release();
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(30)).unwrap(),
+            "app-1"
+        );
+        free.send(()).unwrap();
+    }
+
+    #[test]
+    fn a_build_that_took_the_agents_checkout_tells_its_next_build_and_gives_it_another() {
+        let scratch = Scratch::new("lock-owner-lost");
+        let places = pool(&scratch, "app-1\napp-2\n");
+        let agent = owner_in(&scratch, "agent");
+        take_as(&places, Some(&agent)).release();
+        {
+            let _guard = Queue::of(&places, "demo", Lane::MAC).guard().unwrap();
+            crate::app_owner::take_from_owner(&places, "demo", Lane::MAC, "app-1", "disk was low")
+                .unwrap();
+        }
+        let next = take_as(&places, Some(&agent));
+        assert_eq!(next.checkout, "app-1");
+        assert!(
+            crate::app_owner::read(&places, "demo", Lane::MAC)
+                .unwrap()
+                .checkout_of(&agent)
+                .is_some()
+        );
+        assert_eq!(
+            crate::app_owner::take_notice(&places, "demo", Lane::MAC, &agent).unwrap(),
+            None,
+            "the build said it and removed it"
+        );
+    }
+
+    #[test]
+    fn an_owned_checkout_is_not_a_place_for_the_queue_to_fill() {
+        let scratch = Scratch::new("lock-owner-pool");
+        let places = pool(&scratch, "app-1\napp-2\n");
+        let agent = owner_in(&scratch, "agent");
+        let held = take_as(&places, Some(&agent));
+        let queue = Queue::of(&places, "demo", Lane::MAC);
+        assert_eq!(queue.pool_size().unwrap(), 1);
+        // The agent's build holds a ticket, which asks the pool for nothing.
+        assert_eq!(queue.pool_tickets().unwrap(), 0);
+        held.release();
+    }
 }

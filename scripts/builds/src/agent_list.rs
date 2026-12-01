@@ -153,6 +153,14 @@ pub fn show(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result
             "worktree: {} on branch {}",
             place.worktree, place.branch
         ));
+        for (lane, checkout) in
+            crate::app_owner::checkouts_of_worktree(&tool.places, &place.worktree)?
+        {
+            say(format!(
+                "app checkout: {checkout} in the {} lane, where every app build of the agent runs",
+                lane.word()
+            ));
+        }
     }
     say(format!(
         "started: {} by {}",

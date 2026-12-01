@@ -2578,10 +2578,12 @@ fn build_lane(
     let draws = steps
         .iter()
         .any(|step| step.window.is_some() && takes_pictures(step));
+    // The agent whose worktree this runs in owns the checkout it builds in.
+    let owner = crate::app_owner::Owner::here()?;
     let mut held = if draws {
-        lock::take_drawing(places, &ssh, repo, lane, allowed, floor_kib)?
+        lock::take_drawing_owning(places, &ssh, repo, lane, allowed, floor_kib, owner.as_ref())?
     } else {
-        lock::take_where(places, &ssh, repo, lane, allowed, floor_kib)?
+        lock::take_where_owning(places, &ssh, repo, lane, allowed, floor_kib, owner.as_ref())?
     };
     loop {
         let mut site = Site::of(
