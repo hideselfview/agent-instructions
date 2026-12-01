@@ -85,6 +85,9 @@ pub struct Owners {
     /// A checkout builds took from an owner, and why, for the owner's next
     /// build to say.
     lost: Vec<(Owner, String)>,
+    /// A checkout of an owner that was not building, which a build of
+    /// another agent runs in, with that build's process.
+    lent: Vec<(String, i32)>,
 }
 
 impl Owners {
@@ -102,6 +105,15 @@ impl Owners {
             .iter()
             .find(|owned| owned.checkout == checkout)
             .map(|owned| &owned.owner)
+    }
+
+    /// The process of the build of another agent that runs in <checkout>,
+    /// which an agent owns, while the owner is not building.
+    pub fn lent_to(&self, checkout: &str) -> Option<i32> {
+        self.lent
+            .iter()
+            .find(|(lent, _)| lent == checkout)
+            .map(|(_, pid)| *pid)
     }
 
     /// Whether <checkout> belongs to an owner, so no other build takes it.
@@ -165,6 +177,17 @@ pub fn read_file(file: &Path) -> Result<Owners> {
                     });
                 }
             }
+            ["lent", checkout, pid] => {
+                let Ok(pid) = pid.parse::<i32>() else {
+                    fail!(
+                        "{} has a lent line with no process: {line:?}",
+                        file.display()
+                    );
+                };
+                if crate::procs::runs(pid) {
+                    owners.lent.push((checkout.to_string(), pid));
+                }
+            }
             ["lost", worktree, claim, why] => {
                 let owner = owner(worktree, claim);
                 if owner.lives()? {
@@ -187,6 +210,9 @@ fn write(places: &Places, repo: &str, lane: Lane, owners: &Owners) -> Result<()>
             owned.owner.worktree.display(),
             owned.owner.claim.display()
         ));
+    }
+    for (checkout, pid) in &owners.lent {
+        text.push_str(&format!("lent\t{checkout}\t{pid}\n"));
     }
     for (owner, why) in &owners.lost {
         text.push_str(&format!(
@@ -253,8 +279,30 @@ pub fn take_from_owner(
     Ok(Some(owned.owner))
 }
 
-/// What builds took from <owner> and told no build yet, removed from the
-/// file as it is read. The caller holds the lane's queue guard.
+/// Records that the build of <pid>, of an agent that has no checkout it can
+/// use, runs in <checkout>, which another agent owns and is not building in.
+/// The owner keeps it, and its next build says that another build used it. Does
+/// nothing when <checkout> has no owner that lives. The caller holds the
+/// lane's queue guard.
+pub fn lend(places: &Places, repo: &str, lane: Lane, checkout: &str, pid: i32) -> Result<()> {
+    let mut owners = read(places, repo, lane)?;
+    let Some(owner) = owners.owner_of(checkout).cloned() else {
+        return Ok(());
+    };
+    owners.lent.retain(|(lent, _)| lent != checkout);
+    owners.lent.push((checkout.to_string(), pid));
+    owners.lost.push((
+        owner,
+        format!(
+            "another build used {checkout} while this agent was not building in the lane; this agent still owns it"
+        ),
+    ));
+    write(places, repo, lane, &owners)
+}
+
+/// What builds told <owner> of its checkout and no build has said yet, joined
+/// and removed from the file as it is read. The caller holds the lane's queue
+/// guard.
 pub fn take_notice(
     places: &Places,
     repo: &str,
@@ -262,12 +310,18 @@ pub fn take_notice(
     owner: &Owner,
 ) -> Result<Option<String>> {
     let mut owners = read(places, repo, lane)?;
-    let Some(at) = owners.lost.iter().position(|(lost, _)| lost == owner) else {
+    let told: Vec<String> = owners
+        .lost
+        .iter()
+        .filter(|(lost, _)| lost == owner)
+        .map(|(_, why)| why.clone())
+        .collect();
+    if told.is_empty() {
         return Ok(None);
-    };
-    let (_, why) = owners.lost.remove(at);
+    }
+    owners.lost.retain(|(lost, _)| lost != owner);
     write(places, repo, lane, &owners)?;
-    Ok(Some(why))
+    Ok(Some(told.join("; ")))
 }
 
 #[cfg(test)]

@@ -1345,8 +1345,9 @@ never both. A lane with several app checkouts builds in as many at once, and
 its queue gives each free checkout to the first build in line that may use it:
 waiters go in the order they came, a waiter takes a free checkout it may use
 even when a waiter ahead of it may not (a build that may run anywhere passes
-one that waits for a checkout on this Mac), and one that dies in line never
-lets anyone past the holders. A ticket's name ends in the words here or anywhere,
+one that waits for a checkout on this Mac), and one that dies in line leaves
+the line at once, when the next build joins or looks for a lock, and never lets
+anyone past the holders. A ticket's name ends in the words here or anywhere,
 which say where its build may run.
 
 Each agent owns one app checkout in each lane it builds in. The first `builds
@@ -1356,7 +1357,13 @@ every checkout is held and the disk allows it, and that checkout stays the
 agent's. Every later build of the agent in the lane, of any commit or probe
 branch, runs in that checkout and joins no queue, so it is an incremental
 build of the agent's last commit, and no other build takes the checkout while
-the agent owns it, however long it sits idle. A build of the agent that finds
+the agent builds in it. A build with no checkout it can use (an agent's first
+build in the lane, or a build the agent's checkout cannot take) that finds no
+checkout of the pool free, and cannot add one, takes a free checkout that
+another agent owns, so no build waits beside a free checkout: the owner keeps
+it, its next build says that another build used it, and `builds queue` says the
+checkout is lent and to which process. The owner's next build then waits for
+the lending build to end, as for its own other build. A build of the agent that finds
 its checkout busy with another build of the same agent waits for that build to
 end, says which process it waits for (`builds queue` lists the wait), and does
 not take another checkout, since that one would build cold; two builds of one

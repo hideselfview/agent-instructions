@@ -739,19 +739,20 @@ mod owners {
     }
 
     #[test]
-    fn no_other_build_takes_a_checkout_an_agent_owns_while_it_lives() {
+    fn no_other_build_takes_a_checkout_while_the_agent_that_owns_it_builds_in_it() {
         let scratch = Scratch::new("lock-owner-reserved");
         let places = pool(&scratch, "app-1\n");
         let agent = owner_in(&scratch, "agent");
-        take_as(&places, Some(&agent)).release();
+        let building = take_as(&places, Some(&agent));
         let (heard, free) = take_on_thread_as(&places, None);
         until_waits_recorded(&Queue::of(&places, "demo", Lane::MAC), 1);
         assert!(
             heard.try_recv().is_err(),
-            "a build took the agent's idle checkout"
+            "a build took the checkout its agent builds in"
         );
-        // The agent's claim ends, and the checkout is the pool's again.
-        std::fs::remove_file(&agent.claim).unwrap();
+        // The agent's build ends, and the checkout is free for the build that
+        // has no checkout of its own.
+        building.release();
         assert_eq!(
             heard.recv_timeout(Duration::from_secs(30)).unwrap(),
             "app-1"
@@ -838,6 +839,52 @@ mod owners {
         assert!(
             said.contains("app-9") && said.contains("app-mac-owners"),
             "{said}"
+        );
+    }
+
+    #[test]
+    fn a_build_with_no_checkout_takes_a_free_one_an_agent_owns_and_that_agent_hears() {
+        let scratch = Scratch::new("lock-owner-borrow");
+        let places = pool(&scratch, "app-1\napp-2\n");
+        let owner = owner_in(&scratch, "owner");
+        let busy = owner_in(&scratch, "busy");
+        let stranger = owner_in(&scratch, "stranger");
+        // The owner has app-1 and is not building. Another agent has app-2
+        // and is building in it.
+        take_as(&places, Some(&owner)).release();
+        let held = take_as(&places, Some(&busy));
+        assert_eq!(held.checkout, "app-2");
+        let (heard, free) = take_on_thread_as(&places, Some(stranger));
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(30)).unwrap(),
+            "app-1",
+            "the build waited beside a free checkout"
+        );
+        let said = crate::app_owner::take_notice(&places, "demo", Lane::MAC, &owner)
+            .unwrap()
+            .unwrap();
+        assert!(
+            said.contains("app-1") && said.contains("another build used"),
+            "{said}"
+        );
+        // The owner keeps it.
+        let owners = crate::app_owner::read(&places, "demo", Lane::MAC).unwrap();
+        assert_eq!(owners.checkout_of(&owner), Some("app-1"));
+        free.send(()).unwrap();
+        held.release();
+    }
+
+    #[test]
+    fn a_build_with_no_checkout_takes_an_unowned_free_one_before_one_an_agent_owns() {
+        let scratch = Scratch::new("lock-owner-prefer");
+        let places = pool(&scratch, "app-1\napp-2\n");
+        let owner = owner_in(&scratch, "owner");
+        let stranger = owner_in(&scratch, "stranger");
+        take_as(&places, Some(&owner)).release();
+        assert_eq!(take_as(&places, Some(&stranger)).checkout, "app-2");
+        assert_eq!(
+            crate::app_owner::take_notice(&places, "demo", Lane::MAC, &owner).unwrap(),
+            None
         );
     }
 

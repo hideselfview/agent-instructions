@@ -103,6 +103,9 @@ fn where_for_waiter(name: &str) -> Where {
 struct Locks {
     entries: Vec<String>,
     free: Vec<String>,
+    /// The checkouts that agents own and no build holds: a build with no
+    /// checkout of its own takes one when the pool has none free.
+    lendable: Vec<String>,
     held: BTreeMap<String, Option<i32>>,
     owned_holders: Vec<i32>,
 }
@@ -148,14 +151,14 @@ struct Waiter {
 
 impl Admission {
     fn read(locks: &Locks) -> Self {
-        let free_here = locks
-            .free
+        let free: Vec<&String> = locks.free.iter().chain(&locks.lendable).collect();
+        let free_here = free
             .iter()
             .filter(|entry| Where::Here.allows(entry))
             .count();
         Self {
             free_here,
-            free_hosts: locks.free.len() - free_here,
+            free_hosts: free.len() - free_here,
             here: 0,
             anywhere: 0,
             holders: locks.holders(),
@@ -305,8 +308,13 @@ impl Queue {
     /// it counts only for the pid of the build that holds it.
     fn locks(&self) -> Result<Locks> {
         let owners = crate::app_owner::read_file(&self.owners_file)?;
-        let (mut entries, mut free, mut held, mut owned_holders) =
-            (Vec::new(), Vec::new(), BTreeMap::new(), Vec::new());
+        let (mut entries, mut free, mut lendable, mut held, mut owned_holders) = (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            BTreeMap::new(),
+            Vec::new(),
+        );
         for entry in self.entries()? {
             let reserved = owners.reserves(&entry);
             if crate::flock::is_held(&self.lock_path(&entry))? {
@@ -317,7 +325,9 @@ impl Queue {
                 } else {
                     held.insert(entry.clone(), holder);
                 }
-            } else if !reserved {
+            } else if reserved {
+                lendable.push(entry.clone());
+            } else {
                 free.push(entry.clone());
             }
             if !reserved {
@@ -327,6 +337,7 @@ impl Queue {
         Ok(Locks {
             entries,
             free,
+            lendable,
             held,
             owned_holders,
         })
@@ -340,12 +351,6 @@ impl Queue {
             .iter()
             .position(|name| !pid_of(name).is_some_and(|pid| holders.contains(&pid)))
             .unwrap_or(order.len())
-    }
-
-    /// How many builds the lane's pool holds locks for at once: its app
-    /// checkouts that no agent owns, read now, at least one.
-    pub fn slots(&self) -> Result<usize> {
-        Ok(self.pool_size()?.max(1))
     }
 
     /// How many app checkouts the lane's pool has.
@@ -397,16 +402,47 @@ impl Queue {
     }
 
     /// Each ticket whose build holds no lock, next first, with where it may build.
+    /// A ticket that no process holds locked belongs to a build that ended,
+    /// and is no waiter.
     pub fn waiting(&self) -> Result<Vec<(i32, Where)>> {
         let holders = self.locks()?.holders();
-        Ok(self
-            .order()?
-            .iter()
-            .filter_map(|name| {
-                let pid = pid_of(name)?;
-                (!holders.contains(&pid)).then(|| (pid, where_for_waiter(name)))
-            })
-            .collect())
+        let mut waiting = Vec::new();
+        for name in self.order()? {
+            let Some(pid) = pid_of(&name) else {
+                continue;
+            };
+            if !holders.contains(&pid) && crate::flock::is_held(&self.ticket_path(&name))? {
+                waiting.push((pid, where_for_waiter(&name)));
+            }
+        }
+        Ok(waiting)
+    }
+
+    /// Takes out of the line each ticket that no process holds locked: its
+    /// build ended, and each ticket is made and put in line under the guard
+    /// the caller holds, so a ticket in line that nothing holds is never one
+    /// being made. Returns how many it took out; the builds in line read the
+    /// line again when it is more than none (`repoint`).
+    pub fn drop_gone(&self) -> Result<usize> {
+        let order = self.order()?;
+        let mut gone = Vec::new();
+        for name in &order {
+            if !crate::flock::is_held(&self.ticket_path(name))? {
+                gone.push(name.clone());
+            }
+        }
+        if gone.is_empty() {
+            return Ok(0);
+        }
+        let kept: Vec<String> = order
+            .into_iter()
+            .filter(|name| !gone.contains(name))
+            .collect();
+        self.write_order(&kept)?;
+        for name in &gone {
+            self.unlink(name)?;
+        }
+        Ok(gone.len())
     }
 
     fn checkout_wait_file(&self, ticket: &str) -> PathBuf {
@@ -525,6 +561,7 @@ impl Queue {
     /// returns it with how many were in line before it.
     pub fn join(&self, allowed: Where) -> Result<(Ticket, usize)> {
         let _guard = self.guard()?;
+        self.drop_gone()?;
         let mut order = self.order()?;
         let ticket = self.new_ticket(allowed)?;
         let ahead = order.len();
@@ -953,6 +990,17 @@ pub fn cmd_queue(places: &Places, args: &crate::args::Args) -> Result<()> {
                             lane.word(),
                             owner.words()?
                         ));
+                        // The run record says which build holds the lock.
+                        let record = places.app_lock_run_file(repo, lane, checkout);
+                        let holds = crate::holder_run::HolderRun::read(&record)?.map(|run| run.pid);
+                        if let Some(pid) = owners.lent_to(checkout)
+                            && holds == Some(pid)
+                        {
+                            crate::output::answer_line(format!(
+                                "{} {checkout}: lent to {pid}, a build of another agent that has no checkout it can use; its owner is not building, and keeps it",
+                                lane.word()
+                            ));
+                        }
                     }
                     if let AddedBy::Builds { at, why } = &recorded.added_by {
                         crate::output::answer_line(format!(

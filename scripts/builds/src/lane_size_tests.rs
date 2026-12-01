@@ -176,7 +176,7 @@ fn two_builds_that_wait_at_once_each_add_a_checkout_of_their_own() {
     assert_eq!(world.entries().len(), 3);
     let queue = Queue::of(&world.places, "demo", Lane::ANDROID);
     assert!(
-        queue.order().unwrap().len() <= queue.slots().unwrap(),
+        queue.order().unwrap().len() <= queue.pool_size().unwrap().max(1),
         "the lane has a checkout for each build in line"
     );
 }
@@ -193,7 +193,10 @@ fn a_lane_at_its_cap_or_a_host_with_no_room_gets_no_checkout() {
         order,
     )
     .unwrap();
-    assert_eq!(queue.order().unwrap().len() - queue.slots().unwrap(), 2);
+    assert_eq!(
+        queue.order().unwrap().len() - queue.pool_size().unwrap().max(1),
+        2
+    );
     let grown = grow(world.at(Lane::ANDROID), 0, NOW).unwrap();
     assert_eq!(grown, None, "the lane has its cap");
     assert_eq!(world.entries().len(), LANE_CAP);

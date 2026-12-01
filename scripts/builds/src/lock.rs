@@ -830,8 +830,10 @@ fn take_free_lock(
             lane.word()
         ))?;
         let Usable { ordered, skipped } = usable(at, takes, hosts)?;
+        let left_the_line;
         {
             let _guard = queue.guard()?;
+            left_the_line = queue.drop_gone()?;
             let set = places.app_checkouts_of(repo, lane)?;
             let owners = app_owner::read(places, repo, lane)?;
             let own = owner.and_then(|owner| owners.checkout_of(owner));
@@ -847,6 +849,11 @@ fn take_free_lock(
                 },
                 _ => None,
             };
+            let ordered_reserved: Vec<String> = ordered
+                .iter()
+                .filter(|entry| owners.reserves(entry))
+                .cloned()
+                .collect();
             let eligible: Vec<String> = match (wait, usable_own) {
                 (Wait::Owned(planned), Some(own)) if own == planned => vec![own.to_string()],
                 (Wait::Owned(_), _) => return Ok(Taken::OwnerChanged),
@@ -857,10 +864,29 @@ fn take_free_lock(
                     .collect(),
             };
             let waits_for_own = usable_own.is_some();
-            for checkout in &eligible {
+            // A build in the line with no checkout it can use takes a free one
+            // that another agent owns, when none of the pool is free.
+            let lendable: Vec<&String> = match (wait, usable_own) {
+                (Wait::Line(_), None) => ordered_reserved
+                    .iter()
+                    .filter(|entry| set.contains(entry) && owners.owner_of(entry) != owner)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let candidates = eligible
+                .iter()
+                .map(|checkout| (checkout, false))
+                .chain(lendable.into_iter().map(|checkout| (checkout, true)));
+            for (checkout, lent) in candidates {
                 let file = places.app_lock_file(repo, lane, checkout);
                 if let Some(lock) = crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
-                    if let (Some(owner), None) = (owner, own) {
+                    if lent {
+                        app_owner::lend(places, repo, lane, checkout, std::process::id() as i32)?;
+                        note(format!(
+                            "{checkout} is another agent's app checkout of {repo}'s {} lane, and that agent is not building: this build runs in it, and the agent keeps it",
+                            lane.word()
+                        ));
+                    } else if let (Some(owner), None) = (owner, own) {
                         app_owner::give(places, repo, lane, owner, checkout)?;
                         note(format!(
                             "{checkout} is now this agent's app checkout of {repo}'s {} lane: its builds there run in it until its items end",
@@ -905,6 +931,10 @@ fn take_free_lock(
             if let (Wait::Owned(planned), None) = (wait, &owned_wait) {
                 owned_wait = Some(queue.record_owned_wait(planned)?);
             }
+        }
+        if left_the_line > 0 {
+            // The builds behind the ones that ended read the line again.
+            queue::repoint(places, repo, lane)?;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -967,7 +997,7 @@ fn acquire(
             }
         }
         let (ticket, ahead) = queue.join(takes.allowed)?;
-        if ahead >= queue.slots()? {
+        if ahead >= queue.pool_size()? {
             note(format!(
                 "{ahead} ahead in {repo}'s {} app queue",
                 lane.word()

@@ -385,9 +385,15 @@ fn the_lanes_real_queue_and_command_lines_name_each_waiting_branch() {
     let scratch = crate::testing::Scratch::new("app-builds-real-queue");
     let dir = scratch.dir.join(Lane::MAC.queue_dir_name());
     std::fs::create_dir_all(&dir).unwrap();
-    for ticket in ["10239-1", "26684-1", "29988-1", "31898-1", "59768-1"] {
-        std::fs::write(dir.join(ticket), "").unwrap();
-    }
+    // Each ticket is locked by its build, as a live waiter's is.
+    let _tickets: Vec<_> = ["10239-1", "26684-1", "29988-1", "31898-1", "59768-1"]
+        .into_iter()
+        .map(|ticket| {
+            crate::flock::try_lock_creating(&dir.join(ticket), libc::LOCK_EX)
+                .unwrap()
+                .unwrap()
+        })
+        .collect();
     std::fs::write(
         dir.join("order"),
         "31898-1\n59768-1\n26684-1\n29988-1\n10239-1\n",

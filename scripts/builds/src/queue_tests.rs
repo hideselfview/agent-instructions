@@ -241,9 +241,9 @@ fn set_slots(queue: &Queue, count: usize) {
 fn a_queue_has_a_slot_for_each_app_checkout_and_at_least_one() {
     let scratch = Scratch::new("queue-slots");
     let queue = queue(&scratch);
-    assert_eq!(queue.slots().unwrap(), 1);
+    assert_eq!(queue.pool_size().unwrap().max(1), 1);
     set_slots(&queue, 3);
-    assert_eq!(queue.slots().unwrap(), 3);
+    assert_eq!(queue.pool_size().unwrap().max(1), 3);
 }
 
 #[test]
@@ -522,4 +522,16 @@ fn a_live_ticket_of_an_earlier_builds_is_a_build_to_wait_behind() {
         .unwrap();
     assert_eq!(queue.order().unwrap(), vec![mine.name.clone()]);
     drop(mine);
+}
+
+#[test]
+fn a_ticket_nobody_holds_is_no_waiter_and_leaves_the_line_when_a_build_joins() {
+    let scratch = Scratch::new("queue-gone-leaves");
+    let queue = queue(&scratch);
+    plant_dead(&queue, "1-1-anywhere");
+    assert!(queue.waiting().unwrap().is_empty());
+    let (mine, ahead) = queue.join(Where::Anywhere).unwrap();
+    assert_eq!(ahead, 0, "the build ahead is gone");
+    assert_eq!(queue.order().unwrap(), vec![mine.name.clone()]);
+    assert!(!queue.ticket_path("1-1-anywhere").exists());
 }
