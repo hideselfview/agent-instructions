@@ -119,9 +119,15 @@ pub fn bring_forward(main: &Path) -> Result<Forward, String> {
     }
     match moving(main, &["merge", "--ff-only", "origin/main"]) {
         Ok(said) => Ok(Forward::Moved(said)),
-        Err(said) => Ok(Forward::Person(format!(
-            "has edits that stop git from fast-forwarding it: {said}"
-        ))),
+        // Only git's own words for edits in the way are the person's work;
+        // any other refusal (a held lock, a permission error) is builds' to
+        // report.
+        Err(said) if said.contains("would be overwritten") || said.contains("local changes") => {
+            Ok(Forward::Person(format!(
+                "has edits that stop git from fast-forwarding it: {said}"
+            )))
+        }
+        Err(said) => Err(said),
     }
 }
 
@@ -257,6 +263,11 @@ pub fn settle_all(
         let main = places.home.join(crate::host::clone_path(&repo));
         if main.is_dir() {
             lines.extend(settle(places, Some(&project), &main, stamp));
+        } else {
+            lines.push(format!(
+                "repo {repo} of project {project} has no main checkout at {}",
+                main.display()
+            ));
         }
     }
     Ok(lines)
@@ -340,7 +351,7 @@ pub fn cmd_sync(
     let stamp = crate::lists::Stamp::resolve(tool.now, args, cwd)?;
     let lines = settle_all(&tool.places, args.value("project")?, &stamp)?;
     if lines.is_empty() {
-        crate::output::say("every main checkout is current");
+        crate::output::say("every main checkout that exists is current");
     }
     for line in lines {
         crate::output::say(line);

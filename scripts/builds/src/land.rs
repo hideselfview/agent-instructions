@@ -220,8 +220,8 @@ fn land_recorded(
         record_run(machine.places, run);
     }
     drop(stores);
-    if let Some(main) = &pushed_to {
-        forward_main_checkout(machine.places, main, run.as_deref(), out);
+    if let Some(pushed) = &pushed_to {
+        forward_main_checkout(machine.places, pushed, out);
     }
     result
 }
@@ -1270,23 +1270,17 @@ fn require_claim(workdir: &Path, out: &mut Report) -> Result<String> {
 /// Brings the main checkout <main> forward to origin/main (`main_checkout::
 /// settle`) and says what happened: a main checkout with the person's own
 /// commits or edits in the way gets a your-step question on the stack of the
-/// landing's project, which <run> names.
-fn forward_main_checkout(
-    places: &crate::places::Places,
-    main: &Path,
-    run: Option<&LandRun>,
-    out: &mut Report,
-) {
-    let stamp = crate::lists::Stamp {
-        at: crate::app_timing::now(),
-        by: run.map_or_else(|| "land".to_string(), |run| run.by.clone()),
+/// landing's project, which the landing read before it pushed.
+fn forward_main_checkout(places: &crate::places::Places, pushed: &Pushed, out: &mut Report) {
+    let (project, by) = match &pushed.recording {
+        Some((project, by)) => (Some(project.as_str()), by.clone()),
+        None => (None, "land".to_string()),
     };
-    let project = run.map(|run| run.project.as_str());
-    let lines = crate::main_checkout::settle(places, project, main, &stamp);
-    for line in lines {
+    let stamp = crate::lists::Stamp { at: pushed.at, by };
+    for line in crate::main_checkout::settle(places, project, &pushed.main, &stamp) {
         out.say(line);
     }
-    report_failed_install(main, out);
+    report_failed_install(&pushed.main, out);
 }
 
 /// Prints an INSTALL FAILED line when the last install of the main checkout
@@ -1303,6 +1297,17 @@ fn report_failed_install(main: &Path, out: &mut Report) {
     }
 }
 
+/// What land needs to move the main checkout once it pushed.
+struct Pushed {
+    /// The main checkout of the repo the landing pushed to.
+    main: PathBuf,
+    /// The project and the claim's name the landing recorded itself under,
+    /// read before the push; None for a repo in no project.
+    recording: Option<(String, String)>,
+    /// When the landing began, for the stamp of a question it stacks.
+    at: i64,
+}
+
 /// How a landing ended, before land writes the record of its run and moves
 /// the main checkout.
 struct Ended {
@@ -1313,7 +1318,7 @@ struct Ended {
     run: Option<Box<LandRun>>,
     /// The main checkout of the repo the landing pushed to, which land
     /// fast-forwards; None when the landing pushed nothing.
-    pushed_to: Option<PathBuf>,
+    pushed_to: Option<Pushed>,
 }
 
 impl Ended {
@@ -1378,7 +1383,14 @@ fn land_profiled(
     Ended {
         result,
         run,
-        pushed_to: landing.pushed.get().then(|| landing.main.clone()),
+        pushed_to: landing.pushed.get().then(|| Pushed {
+            main: landing.main.clone(),
+            recording: landing
+                .recording
+                .as_ref()
+                .map(|recording| (recording.project.clone(), recording.by.clone())),
+            at: started_at,
+        }),
     }
 }
 
