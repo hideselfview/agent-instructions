@@ -13,6 +13,7 @@ const projectEvents = location.pathname.replace(/scratch-hub\.js$/, "scratch-eve
 const views = new Map(); // port -> worktree
 let opened = new Set(); // the worktrees the current stream was opened for
 let following = new Set(); // the worktrees the current stream follows
+let refused = new Map(); // the worktrees the current stream can't follow, with why
 let stream = null;
 
 function tell(worktree, message) {
@@ -26,6 +27,7 @@ function open() {
   if (stream) stream.close();
   for (const name of views.values()) opened.add(name);
   following = new Set();
+  refused = new Map();
   stream = new EventSource(projectEvents + [...opened].map(encodeURIComponent).join("/"));
   stream.addEventListener("following", e => {
     following = new Set(JSON.parse(e.data));
@@ -33,6 +35,7 @@ function open() {
   });
   stream.addEventListener("refused", e => {
     const {worktree, error} = JSON.parse(e.data);
+    refused.set(worktree, error);
     tell(worktree, {type: "refused", error});
   });
   stream.addEventListener("changed", e => tell(JSON.parse(e.data).worktree, {type: "changed"}));
@@ -52,5 +55,6 @@ onconnect = e => {
     views.set(port, name);
     if (!opened.has(name)) open();
     else if (following.has(name)) port.postMessage({type: "changed"});
+    else if (refused.has(name)) port.postMessage({type: "refused", error: refused.get(name)});
   };
 };
