@@ -134,19 +134,10 @@ pub fn bring_forward(main: &Path) -> Result<Forward, String> {
 /// Runs git <args> in <main>, which changes the checkout, and returns what
 /// it printed, or what it said when it failed.
 fn moving(main: &Path, args: &[&str]) -> Result<String, String> {
-    let output = boards::git(main)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|error| format!("running git {args:?} in {}: {error}", main.display()))?;
-    let mut said = String::from_utf8_lossy(&output.stdout).into_owned();
-    said.push_str(&String::from_utf8_lossy(&output.stderr));
-    let said = said.trim().to_string();
-    if output.status.success() {
-        Ok(said)
-    } else {
-        Err(said)
-    }
+    let mut command = boards::git(main);
+    command.args(args);
+    let (ok, said) = crate::land::merged(command);
+    if ok { Ok(said) } else { Err(said) }
 }
 
 /// The title of the stack entry that asks the person to clear their own work
@@ -260,7 +251,7 @@ pub fn settle_all(
     }
     let mut lines = Vec::new();
     for (repo, project) in by_repo {
-        let main = places.home.join(crate::host::clone_path(&repo));
+        let main = main_checkout_path(&places.home, &repo);
         if main.is_dir() {
             lines.extend(settle(places, Some(&project), &main, stamp));
         } else {
@@ -359,6 +350,11 @@ pub fn cmd_sync(
     Ok(())
 }
 
+/// Where the main checkout of <repo> is on this Mac, whether or not it exists.
+fn main_checkout_path(home: &Path, repo: &str) -> std::path::PathBuf {
+    home.join(crate::host::clone_path(repo))
+}
+
 /// The main checkout (`<home>/dev/<repo>`) of each repo of <repos> that has
 /// one on this Mac, each once, in repo order.
 pub fn main_checkouts<'a>(
@@ -368,7 +364,7 @@ pub fn main_checkouts<'a>(
     let repos: std::collections::BTreeSet<&str> = repos.collect();
     repos
         .into_iter()
-        .map(|repo| home.join(crate::host::clone_path(repo)))
+        .map(|repo| main_checkout_path(home, repo))
         .filter(|main| main.is_dir())
         .collect()
 }

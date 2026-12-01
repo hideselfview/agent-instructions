@@ -262,7 +262,7 @@ fn start_merged(mut command: Command) -> std::io::Result<(std::io::PipeReader, C
 
 /// Runs <command> with stdin closed and stdout and stderr in one stream.
 /// Says whether it succeeded and what it printed, without trailing newlines.
-fn merged(command: Command) -> (bool, String) {
+pub(crate) fn merged(command: Command) -> (bool, String) {
     let (mut reader, mut child) = match start_merged(command) {
         Ok(started) => started,
         Err(error) => return (false, error.to_string()),
@@ -627,6 +627,7 @@ fn parse(args: &crate::args::Args, out: &mut Report) -> Result<Request> {
 
 /// The project a landing's records go to, who they name as having landed,
 /// and the key of the change under review.
+#[derive(Clone)]
 struct Recording {
     project: String,
     /// The name on the worktree's claim, which land reads before it starts.
@@ -1273,7 +1274,7 @@ fn require_claim(workdir: &Path, out: &mut Report) -> Result<String> {
 /// landing's project, which the landing read before it pushed.
 fn forward_main_checkout(places: &crate::places::Places, pushed: &Pushed, out: &mut Report) {
     let (project, by) = match &pushed.recording {
-        Some((project, by)) => (Some(project.as_str()), by.clone()),
+        Some(Recording { project, by, .. }) => (Some(project.as_str()), by.clone()),
         None => (None, "land".to_string()),
     };
     let stamp = crate::lists::Stamp { at: pushed.at, by };
@@ -1303,7 +1304,7 @@ struct Pushed {
     main: PathBuf,
     /// The project and the claim's name the landing recorded itself under,
     /// read before the push; None for a repo in no project.
-    recording: Option<(String, String)>,
+    recording: Option<Recording>,
     /// When the landing began, for the stamp of a question it stacks.
     at: i64,
 }
@@ -1385,10 +1386,7 @@ fn land_profiled(
         run,
         pushed_to: landing.pushed.get().then(|| Pushed {
             main: landing.main.clone(),
-            recording: landing
-                .recording
-                .as_ref()
-                .map(|recording| (recording.project.clone(), recording.by.clone())),
+            recording: landing.recording.clone(),
             at: started_at,
         }),
     }
