@@ -189,6 +189,11 @@ banned too (`rules/text-people-read/write-plain-literal-active-sentences.md`).
 **A question is a question.** When the user asks something, answer it, and
 change nothing until they tell you to ("fix it", "do it", "go").
 
+**Do what was asked, and no more.** When the user asks for one thing, such as
+opening a board, do that thing only. An extra board, file or change confuses
+them: they wonder what connects it to what they asked, and whether they missed
+something. To offer more, ask in one line.
+
 # Commits
 
 **Each commit or PR has one concern.** It holds one change a reader understands
