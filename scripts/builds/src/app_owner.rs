@@ -282,12 +282,12 @@ pub fn take_from_owner(
 /// Records that the build of <pid>, of an agent that has no checkout it can
 /// use, runs in <checkout>, which another agent owns and is not building in.
 /// The owner keeps it, and its next build says that another build used it. Does
-/// nothing when <checkout> has no owner that lives. The caller holds the
-/// lane's queue guard.
-pub fn lend(places: &Places, repo: &str, lane: Lane, checkout: &str, pid: i32) -> Result<()> {
+/// nothing, and says false, when <checkout> has no owner that lives. The
+/// caller holds the lane's queue guard.
+pub fn lend(places: &Places, repo: &str, lane: Lane, checkout: &str, pid: i32) -> Result<bool> {
     let mut owners = read(places, repo, lane)?;
     let Some(owner) = owners.owner_of(checkout).cloned() else {
-        return Ok(());
+        return Ok(false);
     };
     owners.lent.retain(|(lent, _)| lent != checkout);
     owners.lent.push((checkout.to_string(), pid));
@@ -297,7 +297,8 @@ pub fn lend(places: &Places, repo: &str, lane: Lane, checkout: &str, pid: i32) -
             "another build used {checkout} while this agent was not building in the lane; this agent still owns it"
         ),
     ));
-    write(places, repo, lane, &owners)
+    write(places, repo, lane, &owners)?;
+    Ok(true)
 }
 
 /// What builds told <owner> of its checkout and no build has said yet, joined

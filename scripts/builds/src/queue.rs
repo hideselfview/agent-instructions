@@ -409,6 +409,9 @@ impl Queue {
         let mut waiting = Vec::new();
         for name in self.order()? {
             let Some(pid) = pid_of(&name) else {
+                crate::output::note(format!(
+                    "{name} is no ticket of this builds: its name has no process, so builds lists no waiter for it"
+                ));
                 continue;
             };
             if !holders.contains(&pid) && crate::flock::is_held(&self.ticket_path(&name))? {

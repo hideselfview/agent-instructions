@@ -238,12 +238,12 @@ fn set_slots(queue: &Queue, count: usize) {
 }
 
 #[test]
-fn a_queue_has_a_slot_for_each_app_checkout_and_at_least_one() {
+fn the_pool_has_a_place_for_each_app_checkout() {
     let scratch = Scratch::new("queue-slots");
     let queue = queue(&scratch);
-    assert_eq!(queue.pool_size().unwrap().max(1), 1);
+    assert_eq!(queue.pool_size().unwrap(), 1);
     set_slots(&queue, 3);
-    assert_eq!(queue.pool_size().unwrap().max(1), 3);
+    assert_eq!(queue.pool_size().unwrap(), 3);
 }
 
 #[test]

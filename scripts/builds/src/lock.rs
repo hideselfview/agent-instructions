@@ -881,11 +881,23 @@ fn take_free_lock(
                 let file = places.app_lock_file(repo, lane, checkout);
                 if let Some(lock) = crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
                     if lent {
-                        app_owner::lend(places, repo, lane, checkout, std::process::id() as i32)?;
-                        note(format!(
-                            "{checkout} is another agent's app checkout of {repo}'s {} lane, and that agent is not building: this build runs in it, and the agent keeps it",
-                            lane.word()
-                        ));
+                        let owned = app_owner::lend(
+                            places,
+                            repo,
+                            lane,
+                            checkout,
+                            std::process::id() as i32,
+                        )?;
+                        if owned {
+                            note(format!(
+                                "{checkout} is another agent's app checkout of {repo}'s {} lane, and that agent is not building: this build runs in it, and the agent keeps it",
+                                lane.word()
+                            ));
+                        } else {
+                            note(format!(
+                                "{checkout}'s agent ended while this build planned: this build runs in it as in a checkout of the pool"
+                            ));
+                        }
                     } else if let (Some(owner), None) = (owner, own) {
                         app_owner::give(places, repo, lane, owner, checkout)?;
                         note(format!(

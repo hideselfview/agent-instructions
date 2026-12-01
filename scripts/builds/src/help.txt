@@ -1359,8 +1359,9 @@ branch, runs in that checkout and joins no queue, so it is an incremental
 build of the agent's last commit, and no other build takes the checkout while
 the agent builds in it. A build with no checkout it can use (an agent's first
 build in the lane, or a build the agent's checkout cannot take) that finds no
-checkout of the pool free, and cannot add one, takes a free checkout that
-another agent owns, so no build waits beside a free checkout: the owner keeps
+checkout of the pool free takes a free checkout that another agent owns, so no
+build waits beside a free checkout. A build that has to wait for the pool asks
+for a checkout to be added first, as above, and takes the added one; the owner keeps
 it, its next build says that another build used it, and `builds queue` says the
 checkout is lent and to which process. The owner's next build then waits for
 the lending build to end, as for its own other build. A build of the agent that finds
@@ -1376,8 +1377,9 @@ the build says which checkout it skipped and why. The owner is the worktree, so 
 the worktree's items keeps its checkout. A landing, `builds item stop` or
 `builds release` removes the worktree's claim, and then the checkout is the
 pool's again, and builds removes it once no build has used it for 60 minutes if
-builds added it. The lane's queue, its checkout caps and its idle removal count
-only the pool. When the free-space floor needs disk, builds removes the
+builds added it. The lane's checkout caps and its idle removal count only the
+pool, and the queue counts a free checkout that an agent owns as a place for a
+build with no checkout of its own. When the free-space floor needs disk, builds removes the
 checkouts that no agent owns first and an agent's last, and the agent's next
 build says that builds took its checkout and why, then takes another from the
 pool, which it keeps. `builds queue` names each checkout's agent, and `builds
