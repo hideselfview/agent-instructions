@@ -736,24 +736,18 @@ fn usable(at: RepoLane, takes: Takes, hosts: &mut Hosts) -> Result<Usable> {
 /// What a build says when its agent's checkout <own> cannot take it, and the
 /// build takes a checkout of the pool for itself: the reason is that the
 /// build may run only on this Mac, or the reason among <skipped> that names
-/// <own>. Fails when <own> is in neither, as when it left the lane's set while
-/// the build planned.
-fn skip_note(at: RepoLane, takes: Takes, own: &str, skipped: &[String]) -> Result<String> {
+/// <own>. None when <own> is in neither, as when it left the lane's set while
+/// the build planned: the build plans again.
+fn skip_note(at: RepoLane, takes: Takes, own: &str, skipped: &[String]) -> Option<String> {
     let RepoLane { repo, lane, .. } = at;
     let why = if !takes.allowed.allows(own) {
-        "(the build may run only on this Mac)".to_string()
-    } else if let Some(line) = skipped
-        .iter()
-        .find_map(|line| line.strip_prefix(&format!("{own} ")))
-    {
-        line.to_string()
+        "(the build may run only on this Mac)"
     } else {
-        fail!(
-            "{own}, this agent's app checkout of {repo}'s {} lane, is not among the checkouts that can take the build, and builds has no reason for it",
-            lane.word()
-        )
+        skipped
+            .iter()
+            .find_map(|line| line.strip_prefix(&format!("{own} ")))?
     };
-    Ok(format!(
+    Some(format!(
         "{own}, this agent's app checkout of {repo}'s {} lane, cannot take this build {why}: the build takes a checkout of the pool for itself, and the agent keeps {own}",
         lane.word()
     ))
@@ -824,6 +818,18 @@ fn take_free_lock(
             let owners = app_owner::read(places, repo, lane)?;
             let own = owner.and_then(|owner| owners.checkout_of(owner));
             let usable_own = own.filter(|own| ordered.iter().any(|entry| entry == own));
+            // A build in the line that passes over its agent's checkout says
+            // why, or plans again when the checkout changed meanwhile.
+            let skip = match (wait, usable_own, own) {
+                (Wait::Line(_), None, Some(own)) => match skip_note(at, takes, own, &skipped) {
+                    Some(text) => Some(text),
+                    None => {
+                        std::thread::sleep(Duration::from_millis(50));
+                        continue;
+                    }
+                },
+                _ => None,
+            };
             let eligible: Vec<String> = match (wait, usable_own) {
                 (Wait::Owned(planned), Some(own)) if own == planned => vec![own.to_string()],
                 (Wait::Owned(_), _) => return Ok(Taken::OwnerChanged),
@@ -850,7 +856,10 @@ fn take_free_lock(
             if !said {
                 said = true;
                 match (usable_own, own) {
-                    (None, Some(own)) => note(skip_note(at, takes, own, &skipped)?),
+                    (None, Some(_)) => note(
+                        skip.as_deref()
+                            .expect("a build in the line that skips its agent's checkout says why"),
+                    ),
                     (Some(own), _) => {
                         let record = places.app_lock_run_file(repo, lane, own);
                         let by = crate::holder_run::HolderRun::read(&record)?.map_or_else(
@@ -921,7 +930,11 @@ fn acquire(
                 if can.ordered.contains(&own) {
                     Some(own)
                 } else {
-                    note(skip_note(at, takes, &own, &can.skipped)?);
+                    match skip_note(at, takes, &own, &can.skipped) {
+                        Some(text) => note(text),
+                        // The checkout changed while the build planned.
+                        None => continue,
+                    }
                     None
                 }
             }
