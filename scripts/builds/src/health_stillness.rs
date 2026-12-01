@@ -778,6 +778,20 @@ fn process_work(
                 Err(error) => (format!("{name} ({error})"), activity),
             };
             let mut work = Work::new(name, at, "Health found no recorded wait.");
+            // A process that reads or writes a pipe waits on the rest of its
+            // pipeline: beside a live builds command, such as `builds agent
+            // run ... | tail -30`, it stops moving when that command does,
+            // and the command's own row says so.
+            // Processes of pid 0 or 1 (launchd) share no shell.
+            let has_peer = row.ppid > 1
+                && children
+                    .get(&row.ppid)
+                    .into_iter()
+                    .flatten()
+                    .filter(|peer| **peer != pid)
+                    .filter_map(|peer| by_pid.get(peer))
+                    .any(|peer| command_kind(peer).is_some());
+            work.report = command_kind(row).is_some() || !has_peer;
             work.doing.extend(
                 children
                     .get(&pid)
@@ -1339,6 +1353,62 @@ mod tests {
             "{blocked}"
         );
         assert_eq!(found.len(), 5, "{found:?}");
+    }
+
+    /// A pipe reader waits on the command that writes to it, so a `tail`
+    /// beside a running `builds agent run` under one shell has no row, and a
+    /// `tail` under a shell with no such peer has one.
+    #[test]
+    fn a_pipe_reader_beside_a_running_builds_command_has_no_row() {
+        let scratch = Scratch::new("health-pipe-reader");
+        let mut tool = scratch.tool(0);
+        tool.now = 10_000;
+        let mut health = crate::health::health(&tool).unwrap();
+        let shell = "bash -c source /h/shell-snapshots/s.sh && eval";
+        let scan = crate::host_scan::parse(
+            &format!(
+                "uid=501\nnow=10000\ncpu_idle=90\nps_follows=1\n\
+                 999910 0 501 0 0:00 50:00 S {shell}\n\
+                 999911 999910 501 0 0:00 1:00 S builds agent run\n\
+                 999912 999910 501 0 0:00 40:00 S tail -30\n\
+                 999920 0 501 0 0:00 50:00 S {shell}\n\
+                 999921 999920 501 0 0:00 40:00 S sleep 900\n\
+                 999922 999920 501 0 0:00 40:00 S tail -30\n"
+            ),
+            &[],
+        )
+        .unwrap();
+        let scanned = Scanned {
+            scans: vec![(Host::local(), Ok(scan))],
+            install: Ok(InstallRead::Idle),
+            holders: crate::job_claim::Holders::read().unwrap(),
+            orphans: Vec::new(),
+            caches: Ok(Vec::new()),
+            at: tool.now,
+        };
+        append(
+            &mut health,
+            &Ok(Vec::new()),
+            &Ok(Progress::default()),
+            Some(&scanned),
+            &tool.places,
+            tool.now,
+            tool.rules.still_minutes,
+        );
+        let found = health
+            .findings
+            .iter()
+            .filter(|finding| finding.kind == FindingKind::Still)
+            .map(|finding| finding.advice.text.clone())
+            .collect::<Vec<_>>();
+        assert!(
+            !found.iter().any(|line| line.contains("process 999912")),
+            "{found:?}"
+        );
+        assert!(
+            found.iter().any(|line| line.contains("process 999922")),
+            "{found:?}"
+        );
     }
 
     /// A landing checks out other commits in its worktree. Health still reads
