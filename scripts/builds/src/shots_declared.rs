@@ -106,9 +106,9 @@ pub fn windowed_prefixes(
     Ok(windowed)
 }
 
-/// Whether a name of <declared> starts with <prefix>.
+/// Whether <prefix> selects a name of <declared>.
 pub fn starts_a_shot(declared: &[String], prefix: &str) -> bool {
-    declared.iter().any(|name| name.starts_with(prefix))
+    declared.iter().any(|name| shots::selects(prefix, name))
 }
 
 /// The names of the shots the harness for <lane> declares at <commit> of the

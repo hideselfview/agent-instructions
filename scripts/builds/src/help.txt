@@ -1231,7 +1231,10 @@ APP BUILDS
 
 An app build runs only the test classes and the shots of the screens a change
 touches: name each class with --test, and each screen's shots with --shots and
-a prefix (mac.welcome. for the Mac welcome screens). CI runs the full suites.
+a prefix (mac.welcome. for the Mac welcome screens). A prefix with a trailing
+dot selects the scene of its own name too: mac.welcome. runs the scene
+mac.welcome and every scene under mac.welcome., in the build, the landing's
+coverage check and the shots checker. CI runs the full suites.
 An app build waits in its lane's queue and then runs for minutes, so run
 `builds app-build` as a background task.
 `builds app-build` refuses a --shots prefix that selects every shot of a lane

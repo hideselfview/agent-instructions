@@ -205,3 +205,11 @@ fn the_nearest_prefixes_start_at_the_longest_stem_some_shot_has() {
     );
     assert!(nearest(&declared, "mac.welcome.").is_empty());
 }
+
+#[test]
+fn a_prefix_with_a_trailing_dot_starts_the_shot_of_its_own_name() {
+    let declared = vec!["android.settings.playback".to_string()];
+    assert!(starts_a_shot(&declared, "android.settings.playback."));
+    assert!(starts_a_shot(&declared, "android.settings.play"));
+    assert!(!starts_a_shot(&declared, "android.settings.playbacks."));
+}

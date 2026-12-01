@@ -1672,7 +1672,7 @@ impl BaseHeld {
                 None => only.extend(
                     self.declared
                         .iter()
-                        .filter(|name| name.starts_with(prefix))
+                        .filter(|name| shots::selects(prefix, name))
                         .cloned(),
                 ),
             }
@@ -1817,7 +1817,7 @@ impl ShotsCache {
                 .flat_map(|prefix| {
                     self.bases
                         .iter()
-                        .filter(move |(own, _)| own.starts_with(prefix))
+                        .filter(move |(own, _)| shots::selects(prefix, own))
                         .map(|(_, how)| *how)
                 })
                 .collect();
@@ -1907,7 +1907,7 @@ impl ShotsCache {
             .flat_map(|prefix| {
                 self.befores
                     .iter()
-                    .filter(move |(own, _)| own.starts_with(prefix))
+                    .filter(move |(own, _)| shots::selects(prefix, own))
                     .map(|(_, compared)| compared)
             })
             .collect()
@@ -2849,7 +2849,7 @@ impl<'a> LaneBuild<'a> {
                 .filter(|scene| {
                     !known
                         .iter()
-                        .any(|prefix| scene.starts_with(prefix.as_str()))
+                        .any(|prefix| shots::selects(prefix.as_str(), scene))
                 })
                 .map(|scene| {
                     shots::Prefix::parse(scene).map_err(|error| Fail::Message(error.to_string()))

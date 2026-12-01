@@ -37,7 +37,7 @@ use crate::cli::{Action, Cli, Selection};
 pub use crate::declared::Declared;
 pub use crate::library::{declared_scenes, preview_name_selector};
 use crate::names::{App, Platform};
-pub use crate::names::{ComponentName, Name, NameError, Prefix, ScreenName};
+pub use crate::names::{ComponentName, Name, NameError, Prefix, ScreenName, selects};
 pub use crate::pictures::app_picture_tree;
 pub use crate::report::{board_picture, shot_picture};
 use crate::settings::Settings;

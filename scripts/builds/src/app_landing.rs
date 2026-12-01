@@ -186,7 +186,7 @@ pub fn covers_prefix(
     // it. A prefix that selects only such scenes needs no run at all.
     if !waiting.is_empty()
         && declared(lane, target).is_some_and(|names| {
-            let mut selects = names.iter().filter(|name| name.starts_with(prefix));
+            let mut selects = names.iter().filter(|name| shots::selects(prefix, name));
             selects.clone().next().is_some() && selects.all(|name| waiting.contains(name))
         })
     {
@@ -200,7 +200,7 @@ pub fn covers_prefix(
     };
     let mut selected = names
         .iter()
-        .filter(|name| name.starts_with(prefix) && !waiting.contains(*name))
+        .filter(|name| shots::selects(prefix, name) && !waiting.contains(*name))
         .peekable();
     selected.peek().is_some()
         && declared(lane, &run.commit.sha)

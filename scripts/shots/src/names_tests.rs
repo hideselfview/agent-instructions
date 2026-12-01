@@ -215,6 +215,27 @@ fn a_shot_file_is_read_back_to_its_name() {
 }
 
 #[test]
+fn a_prefix_with_a_trailing_dot_selects_the_scene_of_its_own_name() {
+    let apps = Apps::default();
+    let prefix = Prefix::parse("android.settings.playback.").unwrap();
+    assert!(prefix.matches(&Name::parse("android.settings.playback", &apps).unwrap()));
+    assert!(prefix.matches(&Name::parse("android.settings.playback.speed", &apps).unwrap()));
+    assert!(!prefix.matches(&Name::parse("android.settings.playbackx", &apps).unwrap()));
+    assert!(crate::names::selects(
+        "android.settings.playback.",
+        "android.settings.playback"
+    ));
+    assert!(!crate::names::selects(
+        "android.settings.playback",
+        "android.settings.playbac"
+    ));
+    assert!(crate::names::selects(
+        "android.settings.play",
+        "android.settings.playback"
+    ));
+}
+
+#[test]
 fn a_prefix_selects_the_names_it_starts() {
     let prefix = Prefix::parse("mac.welcome.").unwrap();
     assert_eq!(prefix.app(), "mac");

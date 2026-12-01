@@ -100,14 +100,14 @@ pub fn split<'a>(
 ) -> Option<Split<'a>> {
     let left_out: Vec<&Waiting> = waiting
         .iter()
-        .filter(|w| declared.contains(&w.scene) && w.scene.starts_with(prefix))
+        .filter(|w| declared.contains(&w.scene) && shots::selects(prefix, &w.scene))
         .collect();
     if left_out.is_empty() {
         return None;
     }
     let mut kept: Vec<String> = declared
         .iter()
-        .filter(|name| name.starts_with(prefix) && !left_out.iter().any(|w| w.scene == **name))
+        .filter(|name| shots::selects(prefix, name) && !left_out.iter().any(|w| w.scene == **name))
         .cloned()
         .collect();
     kept.sort();

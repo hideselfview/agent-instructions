@@ -128,6 +128,14 @@ impl Name {
     }
 }
 
+/// Whether the prefix <prefix> selects the scene <name>: the scene starts with
+/// the prefix, or the prefix is the scene's name and a trailing dot, so
+/// `mac.welcome.` selects the scene `mac.welcome` as well as every scene under
+/// it.
+pub fn selects(prefix: &str, name: &str) -> bool {
+    name.starts_with(prefix) || prefix.strip_suffix('.') == Some(name)
+}
+
 /// The start of board names a run is limited to: `mac.welcome.` is the Mac
 /// welcome boards, `mac.component.row.` one component's states. A prefix names
 /// its app by the first segment, which the run's `.app-build` says is an app.
@@ -171,7 +179,7 @@ impl Prefix {
     }
 
     pub fn matches(&self, name: &Name) -> bool {
-        name.to_string().starts_with(&self.text)
+        selects(&self.text, &name.to_string())
     }
 
     pub fn as_str(&self) -> &str {

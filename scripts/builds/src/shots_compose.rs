@@ -318,7 +318,7 @@ fn findings_of(chosen: &[(&Part, &BTreeSet<String>)], prefix: &str) -> Result<(V
         for scene in part.failing()? {
             let is_problem = !tried.contains(scene);
             if if is_problem {
-                scene.starts_with(prefix)
+                shots::selects(prefix, scene)
             } else {
                 gives.contains(scene)
             } {
