@@ -757,11 +757,7 @@ fn record_with_message(
 fn forget_in_lane(tool: &Tool, repo: &str, lane: Lane, entry: &str) -> Result<()> {
     let queue = crate::queue::Queue::of(&tool.places, repo, lane);
     let guard = queue.guard()?;
-    let mut set = tool.places.app_checkouts_recorded(repo, lane)?;
-    set.retain(|checkout| checkout.entry() != entry);
-    tool.places.write_app_checkouts(repo, lane, &set)?;
-    // A build of an agent may have taken the checkout meanwhile.
-    crate::app_owner::take_from_owner(
+    crate::lane_size::forget(
         &tool.places,
         repo,
         lane,

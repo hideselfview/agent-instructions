@@ -548,6 +548,16 @@ pub fn take_out(
     queue::repoint(places, repo, lane)
 }
 
+/// Takes <entry> out of <repo>'s <lane> set and, when an agent owns it, from
+/// the agent, whose next build says <why> (app_owner.rs). The caller holds
+/// the lane's queue guard.
+pub fn forget(places: &Places, repo: &str, lane: Lane, entry: &str, why: &str) -> Result<()> {
+    let mut set = places.app_checkouts_recorded(repo, lane)?;
+    set.retain(|checkout| checkout.entry() != entry);
+    places.write_app_checkouts(repo, lane, &set)?;
+    crate::app_owner::take_from_owner(places, repo, lane, entry, why).map(|_| ())
+}
+
 /// `take_out`'s changes to the set and the records, for a caller that holds
 /// the lane's queue guard.
 fn write_out(
@@ -558,13 +568,10 @@ fn write_out(
     removal: Option<Removed>,
 ) -> Result<()> {
     let entry = lock.entry.as_str();
-    let mut set = places.app_checkouts_recorded(repo, lane)?;
-    set.retain(|checkout| checkout.entry() != entry);
-    places.write_app_checkouts(repo, lane, &set)?;
     let why = removal
         .as_ref()
         .map_or("a person removed it", |removal| removal.why.as_str());
-    crate::app_owner::take_from_owner(places, repo, lane, entry, why)?;
+    forget(places, repo, lane, entry, why)?;
     if let Some(removal) = removal {
         let mut removals: Vec<Removed> = places
             .app_checkouts_removed(repo, lane)?
