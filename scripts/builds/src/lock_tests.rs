@@ -32,27 +32,21 @@ fn take_on_thread(
 }
 
 /// Waits until <ready> is true, asking again each time a file is made,
-/// renamed or removed in the queue's folder: the kernel says when the folder
-/// changed, and the watch starts before the first question, so a change that
-/// comes between the question and the wait is not lost.
+/// renamed or removed in the queue's folder. The watch starts before the first
+/// question, so a change that comes between the question and the wait is not
+/// lost (daemon/vnode.rs).
 fn until_queue_folder_says(queue: &Queue, what: &str, ready: impl Fn() -> bool) {
-    use std::os::fd::AsRawFd;
     std::fs::create_dir_all(queue.dir_for_tests()).unwrap();
-    let folder = std::fs::File::open(queue.dir_for_tests()).unwrap();
-    let kernel = crate::kqueue::Queue::new().unwrap();
-    kernel
-        .change(&[crate::kqueue::event(
-            folder.as_raw_fd() as libc::uintptr_t,
-            libc::EVFILT_VNODE,
-            libc::EV_ADD | libc::EV_CLEAR,
-            libc::NOTE_WRITE,
-        )])
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let mut events: [libc::kevent; 4] = std::array::from_fn(|_| crate::kqueue::event(0, 0, 0, 0));
+    let (told, heard) = channel();
+    let _watch = crate::daemon::vnode::Watch::start(queue.dir_for_tests(), move || {
+        let _ = told.send(());
+    })
+    .unwrap();
+    let ends = Instant::now() + Duration::from_secs(30);
     while !ready() {
-        if kernel.wait(&mut events, Some(deadline)).is_err() {
-            panic!("{what}");
+        let left = ends.saturating_duration_since(Instant::now());
+        if let Err(error) = heard.recv_timeout(left) {
+            panic!("{what}: {error}");
         }
     }
 }
