@@ -1920,25 +1920,36 @@ the lane runs no step: it checks out the commit and runs the shots line with
 capture from an app nobody built. The output says which lanes build nothing
 and why.
 
-A lane with two or more --shots prefixes takes the shots of all of them once:
-before the runs of the prefixes it runs a "capture shots <prefixes>" step, the
-lane's `shots` line with one `--select <prefix>` for each prefix (a line whose
-{select} stands after a flag, or beside other text, as `--select={select}`) and
---capture-only, which takes every selected shot into the picture folder, marks
-each prefix taken and ends without drawing boards or comparing. Each prefix then
-runs with --no-capture and takes its shots from the folder, so the app's capture
-(Gradle, xcodebuild) starts once for the lane, not once for each prefix. The
-capture step uses the strongest window access any of its prefixes needs,
-and its time limit counts the scenes of every prefix; the prefix runs
-open no window. A capture step that fails fails the build with its output.
-Each prefix's run passes --after-capture as well, so it reports each shot the
-folder lacks as one the capture wrote no usable shot of, which fails the run.
+A lane with two or more --shots prefixes takes the shots of all of them once
+and checks all of them in one run: a "capture shots <prefixes>" step, then one
+"shots <prefixes>" step. The capture step is the lane's `shots` line with one
+`--select <prefix>` for each prefix (a line whose {select} stands after a flag,
+or beside other text, as `--select={select}`) and --capture-only, which takes
+every selected shot into the picture folder, marks each prefix taken and ends
+without drawing boards or comparing. The check step is the same line with the
+same --select arguments and --no-capture, so it takes its shots from the
+folder: the app's capture (Gradle, xcodebuild) starts once for the lane, and
+the host copies the pictures and starts the checker once for the lane, not once
+for each prefix. The capture step uses the strongest window access any of its
+prefixes needs, and the time limits of both count the scenes of every prefix;
+the check step opens no window. A capture step that fails fails the build with
+its output. The check step passes --after-capture as well, so it reports each
+shot the folder lacks as one the capture wrote no usable shot of, which fails
+the run. The check step compares each prefix with the run of the merge base
+for that prefix: it passes one --before for each prefix that has a run (a
+scene is compared with the run that checked it), or --empty-before when no
+prefix has one. It writes one report. builds caches the run once for each
+prefix, with the scenes under that prefix and a verdict of its own, which
+fails when a scene under the prefix fails the run (findings.json lists those
+scenes as `failing`); each cached run links the one report's pictures and its
+page, which shows every prefix. When the folder caches every shot the lane
+selects, the lane runs the check step alone.
 At the merge base, a capture step that fails, unless the host made it fail,
-lets the lane run the prefixes, and the branch's runs report each such shot
+lets the lane run the check step, and the branch's run reports each such shot
 as a pair the base never rendered.
 A lane with one prefix runs that prefix alone, as before. The merge base's runs
 (below) are made the same way, and its capture step passes no --base. The steps
-are recorded as "capture shots ..." and "shots <prefix>". For a shots run on a host,
+are recorded as "capture shots ..." and "shots <prefixes>". For a shots run on a host,
 app-build copies the board pictures and the shots cached for the lane's app
 tree to a temporary folder on the host, passes that folder to the run, and
 afterwards moves the pictures the run added into the folder here.
@@ -2515,7 +2526,9 @@ built again.
                               and a `run` with it marks no prefix taken in
                               the picture folder; with
                               --before <findings.json>, the findings.json of
-                              a run by the same comparison version of the checker, it
+                              a run by the same comparison version of the checker
+                              (repeat it to compare with several runs: a pair is
+                              compared with the run that checked it), it
                               fails only on the pairs worse against
                               that run, those with a finding whose sentence
                               its findings for the pair lack; a pair it did

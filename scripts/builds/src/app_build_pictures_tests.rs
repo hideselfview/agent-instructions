@@ -131,7 +131,7 @@ esac"#,
             .collect::<Vec<_>>(),
         "an empty cache says no run was saved"
     );
-    assert_eq!(timing.steps.len(), 2);
+    assert_eq!(timing.steps.len(), 1);
     assert!(
         timing
             .steps

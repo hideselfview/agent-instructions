@@ -149,6 +149,7 @@ use crate::run_end::RunEnd;
 use crate::shot_findings;
 use crate::shots_cache;
 use crate::shots_cache::MissCause;
+use crate::shots_compose;
 use crate::shots_compose::Saved;
 use crate::shots_declared::ShotDeclarations;
 use crate::system::System;
@@ -501,9 +502,7 @@ fn lane_steps_with(
         let Some(picker) = config.picker_in(lane, kind, program.as_deref()) else {
             return Err(missing_line(lane, kind, arg));
         };
-        let same = runs
-            .iter_mut()
-            .find(|run| picker.kind == PickKind::Class && std::ptr::eq(run.picker, picker));
+        let same = runs.iter_mut().find(|run| std::ptr::eq(run.picker, picker));
         match same {
             Some(run) => run.args.push(arg),
             None => runs.push(PickRun {
@@ -527,38 +526,34 @@ fn lane_steps_with(
         }
     }
     // A lane with several shots prefixes takes all their shots in one run of
-    // the shots line, which each prefix's run then reads from the picture
-    // folder: each start of the app's capture (Gradle, xcodebuild) takes
-    // seconds before any shot.
-    let prefixes: Vec<&str> = runs
-        .iter()
-        .filter(|run| run.picker.kind == PickKind::Shots)
-        .flat_map(|run| run.args.iter().copied())
-        .collect();
-    let captures_once = prefixes.len() >= 2;
-    let mut captured = false;
+    // the shots line (the capture step) and checks all of them in one run
+    // that reads the pictures from the picture folder: each start of the
+    // app's capture (Gradle, xcodebuild) takes seconds before any shot, and
+    // each remote step copies the pictures and starts the checker again.
     for run in runs {
         let kind = run.picker.kind;
-        if captures_once && kind == PickKind::Shots && !captured {
-            captured = true;
-            if !folder_caches {
-                steps.push(capture_step(
-                    lane, run.picker, &prefixes, windowed, simulator,
-                )?);
-            }
+        let several = kind == PickKind::Shots && run.args.len() >= 2;
+        if several && !folder_caches {
+            steps.push(capture_step(
+                lane, run.picker, &run.args, windowed, simulator,
+            )?);
         }
-        let mut command = run.picker.command_for(&run.args);
+        let mut command = if several {
+            run.picker.command_repeating(&run.args)?
+        } else {
+            run.picker.command_for(&run.args)
+        };
         let scenes = match kind {
             PickKind::Shots => shots_scenes(&command),
             PickKind::Class => None,
         };
-        let reads_pictures = (captures_once || folder_caches) && kind == PickKind::Shots;
+        let reads_pictures = (several || folder_caches) && kind == PickKind::Shots;
         if reads_pictures {
             command.push(NO_CAPTURE.to_string());
         }
         // A run after the capture step reports each shot that capture wrote
         // none of as failed.
-        if captures_once && !folder_caches && kind == PickKind::Shots {
+        if several && !folder_caches {
             command.push(AFTER_CAPTURE.to_string());
         }
         steps.push(Step {
@@ -1369,22 +1364,22 @@ fn run_remote_step(
     // Held while the copies read the before run and the picture folder,
     // which the prune then leaves.
     let reading = store.map(|store| store.writing()).transpose()?;
-    let before = store.and_then(|store| store.before_of(step));
-    let placed = match before {
-        Some(Compared::With(findings)) => Some(remote.put_temporary(findings)?),
-        _ => None,
-    };
+    let befores = store.map_or_else(Vec::new, |store| store.befores_of(step));
+    let mut placed: Vec<String> = Vec::new();
+    for before in &befores {
+        if let Compared::With(findings) = before {
+            placed.push(remote.put_temporary(findings)?);
+        }
+    }
     let pictures = match store {
         Some(store) => Some(remote.put_pictures(&store.pictures(), &store.tree_part())?),
         None => None,
     };
     drop(reading);
     let command = match (store, &pictures) {
-        (Some(store), Some(there)) => store.command(
-            step,
-            before.map(|before| before.arguments(placed.as_deref())),
-            there,
-        ),
+        (Some(store), Some(there)) => {
+            store.command(step, before_arguments(&befores, &placed), there)
+        }
         _ => step.command.clone(),
     };
     let command = in_simulator(command, simulators);
@@ -1396,10 +1391,10 @@ fn run_remote_step(
     let kept = lock::Captured::default();
     let keep = keep_for(kind, &kept, fault, read);
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
-    if let Some(there) = &placed
-        && let Err(error) = remote.remove_temporary(there)
-    {
-        note(error.text());
+    for there in &placed {
+        if let Err(error) = remote.remove_temporary(there) {
+            note(error.text());
+        }
     }
     if let (Some(store), Some(there)) = (store, &pictures) {
         let brought = store.bring_back_pictures(remote, there);
@@ -1448,12 +1443,14 @@ fn short(commit: &str) -> &str {
     &commit[..commit.len().min(12)]
 }
 
-/// The prefix of the shots run <step>, which `lane_steps` names `shots
-/// <prefix>`.
-fn shots_prefix(step: &Step) -> &str {
+/// The prefixes of the shots run <step>, which `lane_steps` names `shots
+/// <prefix> <prefix>...`.
+fn shots_prefixes(step: &Step) -> Vec<&str> {
     PickKind::Shots
         .argument_of_step(&step.name)
         .unwrap_or(&step.name)
+        .split_whitespace()
+        .collect()
 }
 
 /// What a lane's process is given first, after the commit to build, with the
@@ -1521,26 +1518,26 @@ enum Compared {
     Nothing(String),
 }
 
-impl Compared {
-    /// The arguments of `builds shots run` that name it. A run on a host
-    /// reads the findings from the copy at <placed>.
-    fn arguments(&self, placed: Option<&str>) -> [String; 2] {
-        match self {
-            Compared::With(file) => [
-                "--before".to_string(),
-                placed.map_or_else(|| file.display().to_string(), str::to_string),
-            ],
-            Compared::Nothing(base) => ["--empty-before".to_string(), base.clone()],
+/// The arguments of `builds shots run` that name what a run compares with:
+/// the run of each prefix that has one (`--before`, read from the copies at
+/// <placed> when the run is on a host, in order, and else from where
+/// builds keeps them), else the empty run of the merge base when no prefix of
+/// the run has one.
+fn before_arguments(befores: &[&Compared], placed: &[String]) -> Vec<String> {
+    let mut files = placed.iter().cloned();
+    let mut arguments = Vec::new();
+    for before in befores {
+        if let Compared::With(file) = before {
+            let at = files.next().unwrap_or_else(|| file.display().to_string());
+            arguments.extend(["--before".to_string(), at]);
         }
     }
-}
-
-/// <command>, a run of a `shots` line, with the <before> arguments that name
-/// what it compares with.
-fn with_before(command: &[String], before: [String; 2]) -> Vec<String> {
-    let mut command = command.to_vec();
-    command.extend(before);
-    command
+    if arguments.is_empty()
+        && let Some(Compared::Nothing(base)) = befores.first()
+    {
+        arguments.extend(["--empty-before".to_string(), base.clone()]);
+    }
+    arguments
 }
 
 /// Where a lane's run caches its `--shots` runs (shots_cache.rs), and the cached
@@ -1614,7 +1611,7 @@ impl BaseHeld {
     fn only(&self, step: &Step) -> Vec<String> {
         let prefixes: Vec<&str> = match step.name.strip_prefix(CAPTURE_STEP) {
             Some(prefixes) => prefixes.split(' ').collect(),
-            None => vec![shots_prefix(step)],
+            None => shots_prefixes(step),
         };
         if prefixes
             .iter()
@@ -1764,12 +1761,23 @@ impl ShotsCache {
         let base_run = if is_capture(&step.name) {
             BaseRun::NotNeeded
         } else {
-            let prefix = shots_prefix(step);
-            self.bases
-                .iter()
-                .find(|(own, _)| own == prefix)
-                .map(|(_, how)| *how)
-                .expect("a lane's shots store holds the base run of each of its shots steps")
+            // A step of several prefixes records the base run that cost the
+            // build most: one it built, else one it found saved.
+            let hows: Vec<BaseRun> = shots_prefixes(step)
+                .into_iter()
+                .map(|prefix| {
+                    self.bases
+                        .iter()
+                        .find(|(own, _)| own == prefix)
+                        .map(|(_, how)| *how)
+                        .expect("a lane's shots store holds the base run of each prefix of its shots steps")
+                })
+                .collect();
+            hows.iter()
+                .find(|how| matches!(how, BaseRun::Built(_)))
+                .or_else(|| hows.iter().find(|how| matches!(how, BaseRun::Saved)))
+                .copied()
+                .unwrap_or(BaseRun::NotNeeded)
         };
         ShotsUse {
             environment: self.environment.clone(),
@@ -1790,19 +1798,17 @@ impl ShotsCache {
     /// runs of the lane's app tree took from the picture folder
     /// (`builds shots run --pictures --app-tree`).
     fn local_command(&self, step: &Step) -> Vec<String> {
-        let before = self.before_of(step).map(|before| before.arguments(None));
+        let befores = self.befores_of(step);
         let pictures = self.pictures().display().to_string();
-        self.command(step, before, &pictures)
+        self.command(step, before_arguments(&befores, &[]), &pictures)
     }
 
     /// The command of the shots run <step>: its line, comparing with what
     /// <before> names when there is one, with the picture folder at
     /// <pictures> and the lane's app tree.
-    fn command(&self, step: &Step, before: Option<[String; 2]>, pictures: &str) -> Vec<String> {
-        let mut command = match before {
-            Some(before) => with_before(&step.command, before),
-            None => step.command.clone(),
-        };
+    fn command(&self, step: &Step, before: Vec<String>, pictures: &str) -> Vec<String> {
+        let mut command = step.command.clone();
+        command.extend(before);
         command.extend([
             "--pictures".to_string(),
             pictures.to_string(),
@@ -1843,12 +1849,16 @@ impl ShotsCache {
 
     /// What the shots run <step> compares with, when its prefix has
     /// something.
-    fn before_of(&self, step: &Step) -> Option<&Compared> {
-        let prefix = shots_prefix(step);
-        self.befores
-            .iter()
-            .find(|(own, _)| own == prefix)
-            .map(|(_, compared)| compared)
+    fn befores_of(&self, step: &Step) -> Vec<&Compared> {
+        shots_prefixes(step)
+            .into_iter()
+            .filter_map(|prefix| {
+                self.befores
+                    .iter()
+                    .find(|(own, _)| own == prefix)
+                    .map(|(_, compared)| compared)
+            })
+            .collect()
     }
 
     /// Caches what the shots run <step> printed (<cached>), when it ended
@@ -1867,19 +1877,23 @@ impl ShotsCache {
             _ => return,
         };
         let text = String::from_utf8_lossy(&kept.lock().expect("no panic holding it")).into_owned();
-        self.cache(site, shots_prefix(step), exit, &text);
+        self.cache(site, &shots_prefixes(step), exit, &text);
     }
 
-    /// Caches a run of <prefix> that exited <exit> and printed <output> as the
-    /// run of the commit the site is on: what the shots program printed and
-    /// the report it names, copied from the site (shot_findings.rs). A run
-    /// whose report's findings.json names another version of the shots
-    /// checker than the cache's is not cached, since no lookup of this builds would
-    /// find it under its own version. A run that printed no findings, or a
-    /// write or copy that fails, is said and changes nothing about the
-    /// build's result; a report that fails to copy leaves the run cached
-    /// without one.
-    fn cache(&self, site: &mut dyn RunSite, prefix: &str, exit: i64, output: &str) {
+    /// Caches a run of <prefixes> that exited <exit> and printed <output> as
+    /// the run of each prefix, for the commit the site is on: what the shots
+    /// program printed and the report it names, copied from the site
+    /// (shot_findings.rs). A run of several prefixes is cached once for each,
+    /// holding the scenes under it and its own verdict, and linking the run's
+    /// one report (shots_compose.rs `Whole`). A run whose report's
+    /// findings.json names another version of the shots checker than the
+    /// cache's is not cached, since no lookup of this builds would find it
+    /// under its own version. A run that printed no findings, or a write or
+    /// copy that fails, is said and changes nothing about the build's result;
+    /// a report that fails to copy leaves a run of one prefix cached without
+    /// one, and a run of several uncached.
+    fn cache(&self, site: &mut dyn RunSite, prefixes: &[&str], exit: i64, output: &str) {
+        let label = prefixes.join(" ");
         let findings = shot_findings::findings_of(output);
         if exit != 0
             && let Some(said) = findings
@@ -1887,29 +1901,32 @@ impl ShotsCache {
                 .find(|line| shot_findings::is_host_failure(line))
         {
             note(format!(
-                "the shots run of {prefix} exited {exit} because the host kept it from taking a shot, so none of its findings were cached: {}",
+                "the shots run of {label} exited {exit} because the host kept it from taking a shot, so none of its findings were cached: {}",
                 said.trim()
             ));
             return;
         }
         if !shot_findings::has_findings(exit, findings) {
             note(format!(
-                "the shots run of {prefix} exited {exit} without findings, so none were cached"
+                "the shots run of {label} exited {exit} without findings, so none were cached"
             ));
             return;
         }
-        let staged = site.commit().and_then(|commit| {
-            let key = shots_cache::Key::new(
+        let key_of = |commit: &str, prefix: &str| {
+            shots_cache::Key::new(
                 &self.repo,
-                &commit,
+                commit,
                 self.lane,
                 &self.environment,
                 prefix,
                 &self.versions,
-            );
-            Ok((shots_cache::stage(&self.places, &key)?, key))
+            )
+        };
+        let staged = site.commit().and_then(|commit| {
+            let key = key_of(&commit, prefixes[0]);
+            Ok((shots_cache::stage(&self.places, &key)?, commit))
         });
-        let (staging, key) = match staged {
+        let (staging, commit) = match staged {
             Ok(staging) => staging,
             Err(error) => {
                 note(format!("the shots run was not cached: {}", error.text()));
@@ -1934,23 +1951,61 @@ impl ShotsCache {
                 }
             }
             None => note(format!(
-                "the shots run of {prefix} printed no report path, so no report was cached"
+                "the shots run of {label} printed no report path, so no report was cached"
             )),
         }
-        let saved = self.base.as_ref().and_then(|held| held.of_prefix(prefix));
-        let finished = match saved {
-            // The run took only the shots that cached runs lack, so it is no
-            // run of the prefix without them.
-            Some(saved) => {
-                let made = staging
-                    .unplaced(exit, findings)
-                    .and_then(|fresh| saved.save_with(&self.places, &key, fresh));
-                crate::fail::with_cleanup(made, staging.discard())
+        if let [prefix] = prefixes {
+            let key = key_of(&commit, prefix);
+            let saved = self.base.as_ref().and_then(|held| held.of_prefix(prefix));
+            let finished = match saved {
+                // The run took only the shots that cached runs lack, so it is
+                // no run of the prefix without them.
+                Some(saved) => {
+                    let made = staging
+                        .unplaced(exit, findings)
+                        .and_then(|fresh| saved.save_with(&self.places, &key, fresh));
+                    crate::fail::with_cleanup(made, staging.discard())
+                }
+                None => staging.finish(exit, findings),
+            };
+            match finished {
+                Ok(cached) => shot_findings::note_report(&cached),
+                Err(error) => note(format!("the shots run was not cached: {}", error.text())),
             }
-            None => staging.finish(exit, findings),
-        };
-        match finished {
-            Ok(cached) => shot_findings::note_report(&cached),
+            return;
+        }
+        let made = staging.unplaced(exit, findings).and_then(|whole| {
+            if !whole.findings_json().is_file() {
+                fail!("the run's report holds no findings.json to split by prefix");
+            }
+            let split = shots_compose::Whole::read(whole.clone())?;
+            let mut cached = Vec::new();
+            for prefix in prefixes {
+                let key = key_of(&commit, prefix);
+                let run = match self.base.as_ref().and_then(|held| held.of_prefix(prefix)) {
+                    Some(saved) => Some(saved.save_with(&self.places, &key, whole.clone())?),
+                    None => Some(split.split(&self.places, &key)?),
+                };
+                cached.extend(run);
+            }
+            Ok(cached)
+        });
+        match crate::fail::with_cleanup(made, staging.discard()) {
+            Ok(cached) => {
+                let page = cached
+                    .iter()
+                    .map(|run| run.report().join("index.html"))
+                    .find(|page| page.is_file());
+                if let Some(page) = page {
+                    let tried: Vec<&str> =
+                        cached.iter().map(|run| run.key.prefix.as_str()).collect();
+                    note(format!(
+                        "shots report for {}: {}",
+                        tried.join(" "),
+                        page.display()
+                    ));
+                }
+            }
             Err(error) => note(format!("the shots run was not cached: {}", error.text())),
         }
     }

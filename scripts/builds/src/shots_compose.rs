@@ -58,15 +58,13 @@ impl Part {
         }
     }
 
-    /// The number <name> of the file.
-    fn number(&self, name: &str) -> Result<u64> {
-        match self.file[name].as_u64() {
-            Some(number) => Ok(number),
-            None => fail!(
-                "{} holds no number `{name}`",
-                self.run.findings_json().display()
-            ),
-        }
+    /// The scenes that fail the run (findings.json `failing`).
+    fn failing(&self) -> Result<Vec<&str>> {
+        Ok(self
+            .list("failing")?
+            .iter()
+            .filter_map(Value::as_str)
+            .collect())
     }
 
     /// The scenes of <wanted> the run tried, which it removes from <wanted>.
@@ -166,7 +164,7 @@ impl Saved {
             "builds shots: put together from a run of the shots that no saved run held and the saved runs of {}; it has no report page",
             self.prefixes()
         );
-        publish(places, key, &chosen, &header)
+        publish(places, key, &chosen, &header, false)
     }
 
     /// The prefixes of the saved runs, as a list.
@@ -176,6 +174,35 @@ impl Saved {
             .map(|(part, _)| part.run.key.prefix.as_str())
             .collect::<Vec<_>>()
             .join(", ")
+    }
+}
+
+/// A run that took the shots of several prefixes at once, which `split`
+/// caches as one run of each prefix.
+pub struct Whole(Part);
+
+impl Whole {
+    pub fn read(run: Cached) -> Result<Whole> {
+        Part::read(run).map(Whole)
+    }
+
+    /// Caches as the run of <key> what the whole run tried under the key's
+    /// prefix, with that prefix's own verdict: it fails when a scene under
+    /// the prefix fails the whole run. The run's report links the whole run's
+    /// pictures and its report page, which shows every prefix.
+    pub fn split(&self, places: &Places, key: &Key) -> Result<Cached> {
+        let part = &self.0;
+        let gives: BTreeSet<String> = part
+            .tried()?
+            .into_iter()
+            .filter(|scene| scene.starts_with(&key.prefix))
+            .map(str::to_string)
+            .collect();
+        let header = format!(
+            "builds shots: the part of one run of several prefixes that is under {}; its report page shows the whole run",
+            key.prefix
+        );
+        publish(places, key, &[(part, &gives)], &header, true)
     }
 }
 
@@ -203,7 +230,7 @@ pub fn compose(
         "builds shots: put together from the saved runs of {}; it has no report page",
         saved.prefixes()
     );
-    let cached = publish(places, key, &chosen, &header)?;
+    let cached = publish(places, key, &chosen, &header, false)?;
     note(format!(
         "the saved runs of {} {} under {} tried every shot it selects, so builds saved them as its run: no app build and no shot",
         short(&key.commit),
@@ -214,36 +241,51 @@ pub fn compose(
 }
 
 /// Caches as the run of <key> the run that takes from each of <chosen>,
-/// newest first, the scenes it gives, under the text <header>.
+/// newest first, the scenes it gives, under the text <header>. The run keeps
+/// the report page of the first run when <with_page>.
 fn publish(
     places: &Places,
     key: &Key,
     chosen: &[(&Part, &BTreeSet<String>)],
     header: &str,
+    with_page: bool,
 ) -> Result<Cached> {
-    let findings = findings_of(chosen)?.to_string();
+    let file = findings_of(chosen, &key.prefix)?;
+    let failed = file["failing"]
+        .as_array()
+        .is_some_and(|list| !list.is_empty());
+    let findings = file.to_string();
     let sources: Vec<&Cached> = chosen.iter().map(|(part, _)| &part.run).collect();
-    let failed = sources.iter().any(|source| source.app_exit_code() != 0);
     let ended = sources
         .iter()
         .map(|source| source.recorded_at())
         .max()
         .expect("a run is made from at least one run");
-    cache_made_run(places, key, &sources, &findings, header, |staging, text| {
-        staging.finish_at(i64::from(failed), text, ended)
-    })
+    let page = with_page.then(|| sources[0]);
+    cache_made_run(
+        places,
+        key,
+        &sources,
+        page,
+        &findings,
+        header,
+        |staging, text| staging.finish_at(i64::from(failed), text, ended),
+    )
 }
 
-/// The findings.json of the run that takes from each of <chosen>, newest
-/// first, the scenes it gives. What the file says of no one scene comes from
-/// the newest.
-fn findings_of(chosen: &[(&Part, &BTreeSet<String>)]) -> Result<Value> {
+/// The findings.json of the run of <prefix> that takes from each of <chosen>,
+/// newest first, the scenes it gives. What the file says of no one scene
+/// comes from the newest. A scene that fails a part's run and that the part
+/// did not try is a shot with a problem: the run takes it when it starts with
+/// <prefix>.
+fn findings_of(chosen: &[(&Part, &BTreeSet<String>)], prefix: &str) -> Result<Value> {
     let mut file = chosen[0].0.file.clone();
     let mut scenes = BTreeSet::new();
     let mut failed = Vec::new();
     let mut findings = Vec::new();
     let mut by_scene: BTreeMap<&str, Map<String, Value>> = BTreeMap::new();
-    let mut problems = 0;
+    let mut problems = 0_u64;
+    let mut failing = BTreeSet::new();
     for (part, gives) in chosen {
         let given = |scene: &Value| scene.as_str().is_some_and(|name| gives.contains(name));
         scenes.extend(
@@ -272,15 +314,24 @@ fn findings_of(chosen: &[(&Part, &BTreeSet<String>)]) -> Result<Value> {
                 }
             }
         }
-        // The count names no scene, so two parts may have counted one
-        // problem: the largest is not zero when any part found one, which
-        // fails a recheck.
-        problems = problems.max(part.number("problems")?);
+        let tried = part.tried()?;
+        for scene in part.failing()? {
+            let is_problem = !tried.contains(scene);
+            if if is_problem {
+                scene.starts_with(prefix)
+            } else {
+                gives.contains(scene)
+            } {
+                failing.insert(scene.to_string());
+                problems += u64::from(is_problem);
+            }
+        }
     }
     file["scenes"] = scenes.into_iter().collect::<Vec<_>>().into();
     file["failed"] = failed.into();
     file["findings"] = findings.into();
     file["problems"] = problems.into();
+    file["failing"] = failing.into_iter().collect::<Vec<_>>().into();
     for (name, entries) in by_scene {
         file[name] = Value::Object(entries);
     }

@@ -737,8 +737,7 @@ fn an_ios_lanes_test_and_shots_runs_use_its_simulator_and_its_steps_do_not() {
             ("build", None),
             ("test A", Some(phone)),
             ("capture shots ios.welcome. ios.settings.", Some(phone)),
-            ("shots ios.welcome.", None),
-            ("shots ios.settings.", None),
+            ("shots ios.welcome. ios.settings.", None),
         ],
         "a shots run that reads the capture step's shots runs no app"
     );
@@ -814,7 +813,7 @@ fn a_lane_with_one_shots_prefix_runs_it_in_one_step_that_captures() {
 }
 
 #[test]
-fn a_lane_with_several_shots_prefixes_captures_them_once_and_then_runs_each_without_capturing() {
+fn a_lane_with_several_shots_prefixes_captures_them_once_and_checks_them_in_one_step() {
     let config = parse_config(
         "step mac one ./one\ntest mac ./t {class}\nshots mac builds shots run --app mac --windows --select {select}\n",
     )
@@ -835,9 +834,7 @@ fn a_lane_with_several_shots_prefixes_captures_them_once_and_then_runs_each_with
         vec![
             "test A",
             "capture shots mac.welcome. mac.settings. mac.component.row.",
-            "shots mac.welcome.",
-            "shots mac.settings.",
-            "shots mac.component.row.",
+            "shots mac.welcome. mac.settings. mac.component.row.",
         ]
     );
     let capture = &steps[1];
@@ -884,48 +881,42 @@ fn a_lane_with_several_shots_prefixes_captures_them_once_and_then_runs_each_with
         ]),
         "the count takes no flag that only a run has"
     );
-    for (step, prefix) in
-        steps[2..]
-            .iter()
-            .zip(["mac.welcome.", "mac.settings.", "mac.component.row."])
-    {
-        assert_eq!(
-            step.command,
-            args(&[
-                "builds",
-                "shots",
-                "run",
-                "--app",
-                "mac",
-                "--windows",
-                "--select",
-                prefix,
-                "--no-capture",
-                "--after-capture",
-            ])
-        );
-        assert_eq!(
-            step.scenes.as_ref().expect("counts its scenes").count,
-            args(&[
-                "builds",
-                "shots",
-                "scenes",
-                "--app",
-                "mac",
-                "--windows",
-                "--select",
-                prefix,
-            ])
-        );
-        assert!(!is_capture(&step.name));
-    }
+    let check = &steps[2];
+    let selects = [
+        "--select",
+        "mac.welcome.",
+        "--select",
+        "mac.settings.",
+        "--select",
+        "mac.component.row.",
+    ];
+    let run: Vec<&str> = ["builds", "shots", "run", "--app", "mac", "--windows"]
+        .into_iter()
+        .chain(selects)
+        .chain(["--no-capture", "--after-capture"])
+        .collect();
+    assert_eq!(check.command, args(&run));
+    let count: Vec<&str> = ["builds", "shots", "scenes", "--app", "mac", "--windows"]
+        .into_iter()
+        .chain(selects)
+        .collect();
+    assert_eq!(
+        check.scenes.as_ref().expect("counts its scenes").count,
+        args(&count)
+    );
+    assert!(!is_capture(&check.name));
+    assert_eq!(
+        steps.len(),
+        3,
+        "one check step for the lane, not one for each prefix"
+    );
     assert!(steps[0].window.is_none());
     assert!(
         capture.window.is_some(),
         "the capture takes the window scenes of the prefixes"
     );
     assert!(
-        steps[2..].iter().all(|step| step.window.is_none()),
+        check.window.is_none(),
         "a run that captures nothing opens no window"
     );
 }
@@ -938,11 +929,17 @@ fn a_lane_whose_picture_folder_caches_every_shot_has_no_capture_step() {
         Pick::Shots(Lane::MAC, shots::Prefix::parse("mac.b.").unwrap()),
     ];
     let steps = lane_steps_with(&config, Lane::MAC, &[], &picks, &[], true, &|_| Ok(None)).unwrap();
-    assert_eq!(names(&steps), vec!["shots mac.a.", "shots mac.b."]);
-    assert!(
-        steps
-            .iter()
-            .all(|step| step.command.contains(&"--no-capture".to_string()))
+    assert_eq!(names(&steps), vec!["shots mac.a. mac.b."]);
+    assert_eq!(
+        steps[0].command,
+        args(&[
+            "./s",
+            "--select",
+            "mac.a.",
+            "--select",
+            "mac.b.",
+            "--no-capture"
+        ])
     );
     assert!(
         steps
@@ -1690,7 +1687,7 @@ fn only_the_run_of_a_merge_base_passes_base_to_the_shots_program() {
     let mut store = any_store(&scratch);
     assert!(
         !store
-            .command(&step, None, "pictures")
+            .command(&step, Vec::new(), "pictures")
             .contains(&"--base".to_string())
     );
     store.base = Some(BaseHeld {
@@ -1699,7 +1696,7 @@ fn only_the_run_of_a_merge_base_passes_base_to_the_shots_program() {
     });
     assert!(
         store
-            .command(&step, None, "pictures")
+            .command(&step, Vec::new(), "pictures")
             .contains(&"--base".to_string())
     );
 }
@@ -2026,7 +2023,7 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
 fn report_run(versions: &crate::shots_program::Versions) -> String {
     let (capture, version) = (&versions.capture, &versions.comparison);
     format!(
-        "mkdir -p shots/report/img; echo png > shots/report/img/a.png; echo stale > shots/report/img/old.png; echo \"<img src=\\\"img/a.png\\\">\" > shots/report/index.html; echo '{{\"version\": \"{version}\", \"capture_version\": \"{capture}\", \"commit\": \"c\", \"scenes\": [], \"boards\": {{}}, \"findings\": []}}' > shots/report/findings.json; echo '    Running `target/debug/builds-shots run`' >&2; echo 'builds shots: report at '\"$PWD\"'/shots/report/index.html' >&2; exit 0"
+        "mkdir -p shots/report/img; echo png > shots/report/img/a.png; echo stale > shots/report/img/old.png; echo \"<img src=\\\"img/a.png\\\">\" > shots/report/index.html; echo '{{\"version\": \"{version}\", \"capture_version\": \"{capture}\", \"commit\": \"c\", \"scenes\": [], \"boards\": {{}}, \"failed\": [], \"failing\": [], \"findings\": []}}' > shots/report/findings.json; echo '    Running `target/debug/builds-shots run`' >&2; echo 'builds shots: report at '\"$PWD\"'/shots/report/index.html' >&2; exit 0"
     )
 }
 

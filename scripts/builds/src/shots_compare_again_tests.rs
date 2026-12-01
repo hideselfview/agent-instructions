@@ -68,7 +68,7 @@ fn recheck_program(scratch: &Scratch, capture: &str, comparison: &str, passed: b
     std::fs::write(
         &program,
         format!(
-            "#!/bin/sh\necho \"$@\" >> \"{}\"\necho '{{\"version\": \"{comparison}\", \"capture_version\": \"{capture}\", \"commit\": \"c\", \"passed\": {passed}, \"scenes\": [\"mac.a\"], \"boards\": {{\"mac.a\": \"h\"}}, \"seen\": {{\"mac.a\": {{\"board\": [{{\"role\": \"text\", \"words\": \"Beta\"}}], \"shot\": []}}}}, \"findings\": [{{\"scene\": \"mac.a\", \"level\": \"warning\", \"kind\": \"moved\", \"element\": {{\"role\": \"text\", \"words\": \"Beta\"}}, \"dx\": 1.0, \"dy\": 0.0, \"sentence\": \"new sentence\"}}]}}'\n",
+            "#!/bin/sh\necho \"$@\" >> \"{}\"\necho '{{\"version\": \"{comparison}\", \"capture_version\": \"{capture}\", \"commit\": \"c\", \"passed\": {passed}, \"failing\": [], \"scenes\": [\"mac.a\"], \"boards\": {{\"mac.a\": \"h\"}}, \"seen\": {{\"mac.a\": {{\"board\": [{{\"role\": \"text\", \"words\": \"Beta\"}}], \"shot\": []}}}}, \"findings\": [{{\"scene\": \"mac.a\", \"level\": \"warning\", \"kind\": \"moved\", \"element\": {{\"role\": \"text\", \"words\": \"Beta\"}}, \"dx\": 1.0, \"dy\": 0.0, \"sentence\": \"new sentence\"}}]}}'\n",
             scratch.dir.join("calls").display()
         ),
     )
@@ -438,6 +438,7 @@ fn cache_scene(places: &Places, prefix: &str, scene: &str, recorded_at: i64) {
             "seen": {scene: {"board": [], "shot": []}},
             "failed": [],
             "problems": 0,
+            "failing": [],
             "sizes": {scene: {"board": {"width": 1.0, "height": 1.0}}},
             "components": [],
             "findings": [{"scene": scene, "level": "finding", "kind": "missing",
@@ -511,7 +512,7 @@ fn saved_runs_that_together_check_every_declared_board_of_a_prefix_are_its_befor
 }
 
 #[test]
-fn a_saved_run_with_no_problem_count_makes_no_composed_run() {
+fn a_saved_run_with_no_list_of_failing_scenes_makes_no_composed_run() {
     let scratch = Scratch::new("compose-no-count");
     let places = scratch.places();
     let now = crate::app_timing::now();
@@ -525,7 +526,7 @@ fn a_saved_run_with_no_problem_count_makes_no_composed_run() {
         .expect("cached")
         .findings_json();
     let text = std::fs::read_to_string(&file).unwrap();
-    std::fs::write(&file, text.replace("\"problems\":0,", "")).unwrap();
+    std::fs::write(&file, text.replace("\"failing\":[],", "")).unwrap();
     let error = before_run(
         &places,
         "demo",
@@ -538,7 +539,7 @@ fn a_saved_run_with_no_problem_count_makes_no_composed_run() {
     )
     .unwrap_err();
     let said = error.text();
-    assert!(said.contains("problems"), "{said}");
+    assert!(said.contains("failing"), "{said}");
 }
 
 #[test]
@@ -576,4 +577,82 @@ fn the_saved_runs_a_base_build_will_make_its_run_from_stay_through_a_prune() {
     assert!(crate::flock::is_held(&part).unwrap());
     drop(saved);
     assert!(!crate::flock::is_held(&part).unwrap());
+}
+
+/// Caches a run of the prefix "mac." that took the scenes of two prefixes,
+/// where <failing> fail it.
+fn cache_whole(
+    places: &Places,
+    scenes: &[&str],
+    failing: &[&str],
+) -> (shots_cache::Staging, Cached) {
+    let key = key(&mac_versions().capture, &mac_versions().comparison);
+    let staging = shots_cache::stage(places, &key).unwrap();
+    let report = staging.report();
+    std::fs::create_dir_all(report.join("img")).unwrap();
+    std::fs::write(report.join("index.html"), "<html>whole</html>").unwrap();
+    let each = |value: serde_json::Value| -> serde_json::Value {
+        scenes
+            .iter()
+            .map(|scene| (scene.to_string(), value.clone()))
+            .collect()
+    };
+    std::fs::write(
+        report.join("findings.json"),
+        serde_json::json!({
+            "version": key.versions.comparison,
+            "capture_version": key.versions.capture,
+            "commit": "c",
+            "scenes": scenes,
+            "boards": each(serde_json::json!("h")),
+            "seen": each(serde_json::json!({"board": [], "shot": []})),
+            "failed": [],
+            "problems": 0,
+            "failing": failing,
+            "sizes": each(serde_json::json!({"board": {"width": 1.0, "height": 1.0}})),
+            "components": [],
+            "findings": [],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let whole = staging.unplaced(1, "text\n").unwrap();
+    (staging, whole)
+}
+
+#[test]
+fn a_run_of_several_prefixes_is_cached_for_each_with_its_own_verdict() {
+    let scratch = Scratch::new("split-whole");
+    let places = scratch.places();
+    let (_staging, whole) = cache_whole(&places, &["mac.a.one", "mac.b.two"], &["mac.b.two"]);
+    let whole = crate::shots_compose::Whole::read(whole).unwrap();
+    let versions = mac_versions();
+    let of = |prefix: &str| Key {
+        prefix: prefix.to_string(),
+        ..key(&versions.capture, &versions.comparison)
+    };
+    let a = whole.split(&places, &of("mac.a.")).unwrap();
+    let b = whole.split(&places, &of("mac.b.")).unwrap();
+    assert_eq!(a.exit_code(), 0, "mac.a. has no failing scene");
+    assert_eq!(b.exit_code(), 1, "mac.b.two fails the run");
+    let file = |run: &Cached| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(run.findings_json()).unwrap()).unwrap()
+    };
+    assert_eq!(file(&a)["scenes"], serde_json::json!(["mac.a.one"]));
+    assert_eq!(file(&b)["failing"], serde_json::json!(["mac.b.two"]));
+    assert!(
+        a.report().join("index.html").is_file(),
+        "the whole run's page is linked"
+    );
+    let none = whole.split(&places, &of("mac.c.")).unwrap();
+    assert_eq!(
+        none.exit_code(),
+        0,
+        "a prefix the run tried nothing under fails nothing"
+    );
+    assert!(
+        shots_cache::lookup(&places, &of("mac.a."))
+            .unwrap()
+            .is_some()
+    );
 }

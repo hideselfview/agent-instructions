@@ -688,6 +688,7 @@ impl PassedRun {
         self.steps
             .iter()
             .filter_map(|step| PickKind::Shots.argument_of_step(step))
+            .flat_map(str::split_whitespace)
             .chain(self.commit.reused_shots.iter().map(shots::Prefix::as_str))
     }
 
@@ -830,10 +831,11 @@ pub fn shots_ran(
         .context(what)?
         .collect::<std::result::Result<_, _>>()
         .context(what)?;
-    names
-        .into_iter()
-        .map(|name| Ok(shots_prefix(&name, path)?.to_string()))
-        .collect()
+    let mut prefixes = Vec::new();
+    for name in &names {
+        prefixes.extend(shots_prefixes(name, path)?.map(str::to_string));
+    }
+    Ok(prefixes)
 }
 
 /// The shots comparisons that reached a verdict during a build or were
@@ -845,11 +847,11 @@ const SHOTS_VERDICTS: &str = "WITH shots_verdicts AS (
     SELECT run_id, ?1 || prefix FROM app_build_reused_shots
 )";
 
-/// The shots prefix a shots step <name> names, in the database at <path>.
-fn shots_prefix<'a>(name: &'a str, path: &Path) -> Result<&'a str> {
+/// The shots prefixes a shots step <name> names, in the database at <path>.
+fn shots_prefixes<'a>(name: &'a str, path: &Path) -> Result<impl Iterator<Item = &'a str>> {
     let kind = PickKind::Shots;
     match kind.argument_of_step(name) {
-        Some(prefix) => Ok(prefix),
+        Some(prefixes) => Ok(prefixes.split_whitespace()),
         None => fail!(
             "{} holds a shots step named {name:?}, which does not start with {:?}",
             path.display(),
@@ -908,17 +910,19 @@ pub fn shots_builds(
         .context(what)?
         .collect::<std::result::Result<_, _>>()
         .context(what)?;
-    rows.into_iter()
-        .map(|(branch, commit, lane, name, started_at)| {
-            Ok(ShotsBuild {
-                branch,
-                commit,
-                lane,
-                prefix: shots_prefix(&name, path)?.to_string(),
+    let mut builds = Vec::new();
+    for (branch, commit, lane, name, started_at) in rows {
+        for prefix in shots_prefixes(&name, path)? {
+            builds.push(ShotsBuild {
+                branch: branch.clone(),
+                commit: commit.clone(),
+                lane: lane.clone(),
+                prefix: prefix.to_string(),
                 started_at,
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    Ok(builds)
 }
 
 /// Each app build run's queue wait and each step, of the runs and steps that
@@ -1007,11 +1011,16 @@ fn step_word(name: &str, kind: StepKind) -> String {
         StepKind::Shots => (PickKind::Shots, "*"),
     };
     let bare = pick.argument_of_step(name).unwrap_or(name);
-    if star.is_empty() || !bare.ends_with('.') {
-        bare.to_string()
-    } else {
-        format!("{bare}{star}")
-    }
+    bare.split(' ')
+        .map(|word| {
+            if star.is_empty() || !word.ends_with('.') {
+                word.to_string()
+            } else {
+                format!("{word}{star}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// For each checkout that ran a <lane> build, the time its latest run in the

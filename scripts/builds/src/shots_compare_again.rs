@@ -33,7 +33,10 @@ use crate::shots_program::versions;
 
 /// The files of a report that hold findings, which the comparison makes again
 /// and so a run made from another run does not take over.
-const FINDINGS_FILES: [&str; 2] = ["index.html", shot_causes::FILE];
+const FINDINGS_FILES: [&str; 2] = [REPORT_PAGE, shot_causes::FILE];
+
+/// The report's page, which shows the run's findings.
+const REPORT_PAGE: &str = "index.html";
 
 /// The run cached under <key>, or the run that comparing again, with the
 /// builds program <program>, the cached run of another comparison version
@@ -138,6 +141,7 @@ fn compare_again(places: &Places, key: &Key, program: &Path) -> Result<Option<Ca
         places,
         key,
         &[&source],
+        None,
         &findings,
         &header,
         |staging, text| staging.finish_recheck(&source, passed, text),
@@ -161,6 +165,7 @@ pub(crate) fn cache_made_run(
     places: &Places,
     key: &Key,
     sources: &[&Cached],
+    page: Option<&Cached>,
     findings: &str,
     header: &str,
     finish: impl FnOnce(shots_cache::Staging, &str) -> Result<Cached>,
@@ -172,6 +177,12 @@ pub(crate) fn cache_made_run(
         // The first source fills a folder that does not exist yet.
         let after_another = at > 0;
         link_folder(&source.report(), &report, true, after_another)?;
+    }
+    if let Some(page) = page {
+        let from = page.report().join(REPORT_PAGE);
+        let to = report.join(REPORT_PAGE);
+        std::fs::hard_link(&from, &to)
+            .context(|| format!("linking {} to {}", from.display(), to.display()))?;
     }
     let file = report.join(shot_causes::FILE);
     std::fs::write(&file, findings).context(|| format!("writing {}", file.display()))?;
@@ -217,6 +228,10 @@ fn findings_from(source: &Cached, again: &str, key: &Key) -> Result<(String, boo
         fail!("`builds shots recheck` printed no elements read (`seen`) for the run");
     }
     file["seen"] = again["seen"].clone();
+    if !again["failing"].is_array() {
+        fail!("`builds shots recheck` printed no failing scenes (`failing`) for the run");
+    }
+    file["failing"] = again["failing"].clone();
     let Some(passed) = again["passed"].as_bool() else {
         fail!("`builds shots recheck` printed no verdict (`passed`) on the run");
     };
