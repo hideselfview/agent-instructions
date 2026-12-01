@@ -455,11 +455,7 @@ impl Queue {
             else {
                 continue;
             };
-            let Some(pid) = rest
-                .split('-')
-                .next()
-                .and_then(|pid| pid.parse::<i32>().ok())
-            else {
+            let Some(pid) = pid_of(rest) else {
                 fail!("{} is no record of a build's wait", entry.path().display());
             };
             if !procs::runs(pid) {
