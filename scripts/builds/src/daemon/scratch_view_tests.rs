@@ -251,6 +251,7 @@ fn the_page_names_its_board_and_where_its_frames_and_events_are() {
         html.contains(r#""base":"/design/bae/scratch/side-1/A""#)
             && html.contains(r#""board":"A""#)
             && html.contains(r#""hub":"/design/bae/scratch-hub.js""#)
+            && html.contains(r#""events":"/design/bae/scratch-events/{worktrees}""#)
             && !html.contains("@@"),
         "{html}"
     );

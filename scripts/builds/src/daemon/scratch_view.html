@@ -201,7 +201,7 @@ if (!window.SharedWorker) {
     else if (message.closed) say("The dashboard refused the scratch view's events. Reload the page.", true);
     else say("The page lost the dashboard's events and connects again.", true);
   };
-  hub.port.postMessage({join: data.worktree});
+  hub.port.postMessage({join: data.worktree, events: data.events});
   window.addEventListener("pagehide", () => hub.port.postMessage({leave: true}));
 }
 

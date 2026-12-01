@@ -74,6 +74,10 @@ use crate::lists::Theme;
 use crate::lists::design_paths::Globs;
 
 const SCRATCH_PAGE: &str = include_str!("scratch_view.html");
+/// Where the page's events address has the worktrees' names, which the
+/// SharedWorker replaces with the names of the worktrees its views draw from,
+/// each encoded and after the other, with a `/` between them.
+const WORKTREES: &str = "{worktrees}";
 /// The SharedWorker that opens the project's one events stream for every
 /// scratch view of it in the browser.
 const SCRATCH_HUB: &str = include_str!("scratch_hub.js");
@@ -261,6 +265,7 @@ pub fn page(target: Target, worktree: &Worktree) -> Result<String> {
         "board": board,
         "base": format!("/design/{project}/scratch/{name}/{board}"),
         "hub": format!("/design/{project}/scratch-hub.js"),
+        "events": format!("/design/{project}/scratch-events/{WORKTREES}"),
     });
     Ok(fill(
         SCRATCH_PAGE,
