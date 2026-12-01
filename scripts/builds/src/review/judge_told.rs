@@ -32,7 +32,7 @@ use crate::inbox::Sent;
 use crate::lists::Stamp;
 use crate::lists::store::Store;
 use crate::procs::Processes;
-use crate::review::judge::{self, Judge, ToSettle, Waiting};
+use crate::review::judge::{self, Judge, ToSettle, Wait, Waiting};
 use crate::review::record;
 
 /// What a finding asks of the judge.
@@ -177,11 +177,11 @@ pub fn oldest_waiting_without_judge(
     let older = |known: Option<i64>, at: i64| Some(known.map_or(at, |known| known.min(at)));
     let mut runs = BTreeSet::new();
     for waiting in waiting_in(&read)? {
-        match waiting.disputed_at {
-            None => {
+        match waiting.wait {
+            Wait::Settle => {
                 runs.insert(waiting.finding.run_id);
             }
-            Some(at) => oldest.answer = older(oldest.answer, at),
+            Wait::Answer { disputed_at } => oldest.answer = older(oldest.answer, disputed_at),
         }
     }
     for run in runs {
@@ -201,7 +201,7 @@ fn untold(db: &Connection, judge: &Judge) -> Result<Vec<Waiting>> {
         })? {
             continue;
         }
-        let (told, writer) = tell_of(db, waiting.finding.id, waiting.matter)?;
+        let (told, writer) = tell_of(db, waiting.finding.id, waiting.wait.matter())?;
         if told.as_deref() != Some(judge.session.as_str()) {
             candidates.push((waiting, writer));
         }
@@ -238,7 +238,7 @@ pub fn tell_waiting(
     let mut notices = Vec::new();
     let mut landings: Vec<i64> = Vec::new();
     for waited in &waiting {
-        if waited.matter == Matter::Settle {
+        if waited.wait == Wait::Settle {
             let landing = judge::landing_of(&waited.finding)?;
             if !landings.contains(&landing) {
                 landings.push(landing);
@@ -253,7 +253,7 @@ pub fn tell_waiting(
             worktree: None,
             findings: waiting
                 .iter()
-                .filter(|w| w.matter == Matter::Settle && w.finding.landing_id == Some(landing))
+                .filter(|w| w.wait == Wait::Settle && w.finding.landing_id == Some(landing))
                 .map(|w| w.finding.id)
                 .collect(),
         };
@@ -266,7 +266,7 @@ pub fn tell_waiting(
             notices.push((notice, line));
         }
     }
-    for waited in waiting.iter().filter(|w| w.matter == Matter::Answer) {
+    for waited in waiting.iter().filter(|w| w.wait.matter() == Matter::Answer) {
         let notice = judge::dispute_notice(&conn, &store.project, &waited.finding)?;
         let line = format!(
             "builds told the judge {} of the dispute of finding {}, which no running builds process was telling it of",

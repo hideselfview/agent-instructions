@@ -638,16 +638,16 @@ pub(super) fn waiting_matters(db: &Connection, landing: i64) -> Result<Vec<Waiti
         if finding.is_unsettled() {
             found.push(Waiting {
                 finding,
-                matter: Matter::Settle,
-                disputed_at: None,
+                wait: Wait::Settle,
             });
         } else if let Some(dispute) = dispute_of(db, finding.id)?
             && waits_for_answer(&finding, &dispute)
         {
             found.push(Waiting {
                 finding,
-                matter: Matter::Answer,
-                disputed_at: Some(dispute.at),
+                wait: Wait::Answer {
+                    disputed_at: dispute.at,
+                },
             });
         }
     }
@@ -657,9 +657,26 @@ pub(super) fn waiting_matters(db: &Connection, landing: i64) -> Result<Vec<Waiti
 /// A finding that waits on the judge, and why.
 pub(super) struct Waiting {
     pub finding: Finding,
-    pub matter: Matter,
-    /// When the dispute was made, for the matter of answering it.
-    pub disputed_at: Option<i64>,
+    pub wait: Wait,
+}
+
+/// What a finding waits on the judge for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Wait {
+    /// A settle of the finding.
+    Settle,
+    /// The answer to the dispute made at <disputed_at>.
+    Answer { disputed_at: i64 },
+}
+
+impl Wait {
+    /// The matter builds tells the judge of for this wait.
+    pub fn matter(self) -> Matter {
+        match self {
+            Wait::Settle => Matter::Settle,
+            Wait::Answer { .. } => Matter::Answer,
+        }
+    }
 }
 
 /// The findings of review landing <landing> that wait on the judge.
