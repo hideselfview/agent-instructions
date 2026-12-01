@@ -41,8 +41,15 @@ impl Waiting {
 
 /// The scenes of <repo>'s boards among <changed> whose place in an open design
 /// change of one of the projects <projects> has an open item of that project
-/// as its app work, by scene name.
-pub fn waiting_in(projects: &[Lists], repo: &str, changed: &[String]) -> Vec<Waiting> {
+/// as its app work, by scene name. An item that runs on <branch>, the branch
+/// the build is of, does its app work in that branch, so its scenes wait for
+/// nothing: the branch's shots compare the app with the boards it edits.
+pub fn waiting_in(
+    projects: &[Lists],
+    repo: &str,
+    branch: &str,
+    changed: &[String],
+) -> Vec<Waiting> {
     let mut found: BTreeMap<String, Vec<Id>> = BTreeMap::new();
     for lists in projects {
         for design in lists.designs.iter().filter(|design| design.repo == repo) {
@@ -51,7 +58,10 @@ pub fn waiting_in(projects: &[Lists], repo: &str, changed: &[String]) -> Vec<Wai
                 else {
                     continue;
                 };
-                if changed.contains(path) && lists.item(*item).is_some() {
+                let open = lists
+                    .item(*item)
+                    .is_some_and(|open| !open.running.iter().any(|run| run.branch == branch));
+                if changed.contains(path) && open {
                     let items = found.entry(scene.to_string()).or_default();
                     if !items.contains(item) {
                         items.push(*item);

@@ -1246,7 +1246,12 @@ rows of each component it changes (`mac.component.row.` for MacRow), keeps
 those that the harnesses declare, and says which change picked no shot and
 why. A changed README picks nothing, and a changed shared design-system source
 picks no component: name those shots with --shots. The picks join any --shots
-and --test picks, and leave out the scenes that wait on app work.
+and --test picks, and leave out the scenes that wait on app work: a scene
+whose board the branch changes and whose place in an open design change names
+another open item as its app work. A scene whose app work is an item that runs
+on the branch the build names is no such scene, so the build runs its shot: the
+branch builds the app work and edits the board together, and its shots compare
+the two.
 
 To run every shot of one lane, pass `--all-shots mac`, `--all-shots ios` or
 `--all-shots android`.
@@ -2292,8 +2297,9 @@ built again.
                               pairs the covering runs' shots rendered and the
                               base never did, and each scene whose board the
                               branch changes and whose place in an open design
-                              change waits on an open item (`shots waiting on
-                              app work: ...`): `builds app-build <repo> <ref>
+                              change waits on an open item that runs on no
+                              branch of the landing (`shots waiting on app
+                              work: ...`): `builds app-build <repo> <ref>
                               --shots` leaves those scenes out of a run, and
                               the design record covers them here. When every
                               lane the landing

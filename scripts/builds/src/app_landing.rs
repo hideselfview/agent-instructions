@@ -567,9 +567,12 @@ impl<'a> BranchBuilds<'a> {
         // requested comparisons name the shots it ran, which leave them out
         // already.
         let waiting = match shots {
-            ShotsToCover::Landing => {
-                crate::app_waiting_shots::waiting_in(&records.lists()?, records.repo, changed)
-            }
+            ShotsToCover::Landing => crate::app_waiting_shots::waiting_in(
+                &records.lists()?,
+                records.repo,
+                self.named,
+                changed,
+            ),
             ShotsToCover::Build(_) => Vec::new(),
         };
         // A landing needs the classes the changed paths name; a build's

@@ -403,7 +403,7 @@ pub fn derive_and_run(
     let asked_for_picks = !picks.is_empty();
     app_build::require_pickers(&config, &picks)?;
     let waiting = match &lists {
-        Some(lists) => crate::app_waiting_shots::waiting_in(lists, repo, &changed),
+        Some(lists) => crate::app_waiting_shots::waiting_in(lists, repo, git_ref, &changed),
         None => Vec::new(),
     };
     let picks = crate::app_waiting_shots::leave_out(picks, &waiting, &mut declarations, &commit)?;
