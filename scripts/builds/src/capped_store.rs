@@ -34,6 +34,7 @@ use crate::places::FLOOR_IDLE_MINUTES;
 use crate::prune::Run;
 use crate::text::{counted, human};
 use crate::tool::Tool;
+use crate::usage::Linked;
 use crate::whole_file::remove_if_present;
 
 /// The lock file in a root that each writer holds shared and the prune
@@ -312,8 +313,50 @@ type Plan = BTreeMap<PathBuf, FolderPlan>;
 struct MeasuredUnit {
     used: i64,
     kib: u64,
+    /// The files of the unit that other links share (`links_freed`).
+    linked: Vec<Linked>,
     what: &'static str,
     unit: Unit,
+}
+
+/// The links each shared file still has, as the units chosen so far leave
+/// them: a unit's deletion frees the blocks of a shared file only when it
+/// removes the file's last link.
+#[derive(Default)]
+struct Links {
+    left: std::collections::HashMap<(u64, u64), u64>,
+}
+
+impl Links {
+    /// The KiB deleting a unit of <kib> KiB that holds <linked> frees, given
+    /// the units already chosen. The unit's <kib> counts each shared file once.
+    fn freed(&mut self, kib: u64, linked: &[Linked]) -> u64 {
+        let mut freed = kib;
+        for file in linked {
+            let left = self.left.entry(file.inode).or_insert(file.links);
+            *left = left.saturating_sub(file.here);
+            if *left > 0 {
+                freed = freed.saturating_sub(file.kib);
+            }
+        }
+        freed
+    }
+}
+
+/// The KiB that <units> take together, each with its own KiB and its shared
+/// files, counting a file that several of them share once.
+fn union_kib(units: &[(u64, &[Linked])]) -> u64 {
+    let mut seen = std::collections::HashSet::new();
+    let mut total = 0;
+    for (kib, linked) in units {
+        total += kib;
+        for file in *linked {
+            if !seen.insert(file.inode) {
+                total = total.saturating_sub(file.kib);
+            }
+        }
+    }
+    total
 }
 
 struct MeasuredGroup {
@@ -742,19 +785,21 @@ fn measure_group(tool: &Tool, cap_kib: u64, group: Group) -> Result<MeasuredGrou
     }
     let mut measures = tool.measure_all(&paths)?.into_iter();
     let total = measures.next().expect("the folder was measured").kib;
+    let mut shared = tool.linked_all(&paths[1..])?.into_iter();
     let mut abandoned = Vec::new();
     let mut units = Vec::new();
-    let mut in_use: (u64, usize, BTreeSet<String>) = Default::default();
+    let mut in_use: (Vec<(u64, Vec<Linked>)>, BTreeSet<String>) = Default::default();
     for kept in group.kept {
         match kept {
             Kept::InUse { by, .. } => {
                 let measured = measures.next().expect("the folder was measured");
-                in_use.0 += measured.kib;
-                in_use.1 += 1;
-                in_use.2.extend(by);
+                let linked = shared.next().expect("the folder was searched for links");
+                in_use.0.push((measured.kib, linked));
+                in_use.1.extend(by);
             }
             Kept::Staging { folder } => {
                 let measured = measures.next().expect("the folder was measured");
+                shared.next();
                 let reason = format!(
                     "{}, the staging folder of a writer that ended",
                     human(measured.kib)
@@ -783,6 +828,7 @@ fn measure_group(tool: &Tool, cap_kib: u64, group: Group) -> Result<MeasuredGrou
                 what,
             } => {
                 let measured = measures.next().expect("the folder was measured");
+                let linked = shared.next().expect("the folder was searched for links");
                 let used = match last_use {
                     Use::At(time) => time,
                     Use::NewestInside => {
@@ -799,6 +845,7 @@ fn measure_group(tool: &Tool, cap_kib: u64, group: Group) -> Result<MeasuredGrou
                 units.push(MeasuredUnit {
                     used,
                     kib: measured.kib,
+                    linked,
                     what,
                     unit: Unit::Folder(folder),
                 });
@@ -815,6 +862,7 @@ fn measure_group(tool: &Tool, cap_kib: u64, group: Group) -> Result<MeasuredGrou
                 units.push(MeasuredUnit {
                     used: last_use,
                     kib,
+                    linked: Vec::new(),
                     what,
                     unit: Unit::Files(files),
                 });
@@ -822,7 +870,13 @@ fn measure_group(tool: &Tool, cap_kib: u64, group: Group) -> Result<MeasuredGrou
         }
     }
     units.sort_by_key(|unit| unit.used);
-    let (in_use_kib, count, by) = in_use;
+    let (in_use, by) = in_use;
+    let count = in_use.len();
+    let counted_units: Vec<(u64, &[Linked])> = in_use
+        .iter()
+        .map(|(kib, linked)| (*kib, linked.as_slice()))
+        .collect();
+    let in_use_kib = union_kib(&counted_units);
     if in_use_kib > cap_kib {
         note(format!(
             "{} holds {} of {count} units that {} still need, over its {} cap; kept",
@@ -857,9 +911,11 @@ impl MeasuredGroup {
                 steps.push(step);
             }
         }
+        let mut links = Links::default();
         for MeasuredUnit {
             used,
             kib,
+            linked,
             what,
             unit,
         } in self.units
@@ -875,6 +931,7 @@ impl MeasuredGroup {
                 human(cap_kib)
             );
             if open.available(&unit, &reason)? {
+                let kib = links.freed(kib, &linked);
                 total = total.saturating_sub(kib);
                 over_cap = Some(OverCapBy {
                     held_kib: self.total,

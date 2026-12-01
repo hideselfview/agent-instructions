@@ -11,7 +11,7 @@ use crate::places::{DiskSpace, Places, Rules};
 use crate::review::Reviewer;
 use crate::roots::Changed;
 use crate::system::System;
-use crate::usage::{Measure, measure_many};
+use crate::usage::{Linked, Measure, measure_many};
 
 pub struct Tool {
     pub places: Places,
@@ -91,6 +91,13 @@ impl Tool {
                 None => learned[wanted.iter().position(|w| w == path).expect("asked above")],
             })
             .collect())
+    }
+
+    /// The hard-linked files under each of <paths>, in order (`usage::Linked`).
+    pub fn linked_all(&self, paths: &[PathBuf]) -> Result<Vec<Vec<Linked>>> {
+        crate::checkout::parallel_map(paths, |path| crate::usage::linked_files(path))
+            .into_iter()
+            .collect()
     }
 
     /// <paths>' sizes measured now.

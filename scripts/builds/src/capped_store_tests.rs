@@ -422,3 +422,56 @@ fn a_failed_open_file_scan_keeps_folder_candidates() {
     assert!(error.contains("process listing failed"));
     assert!(unit.is_dir());
 }
+
+fn linked(inode: u64, kib: u64) -> Linked {
+    Linked {
+        inode: (1, inode),
+        kib,
+        links: 2,
+        here: 1,
+    }
+}
+
+#[test]
+fn units_that_share_a_file_take_its_blocks_once_together() {
+    let shared = [linked(7, 100)];
+    let units: [(u64, &[Linked]); 3] = [(150, &shared), (160, &shared), (30, &[])];
+    assert_eq!(union_kib(&units), 150 + 60 + 30);
+}
+
+#[test]
+fn deleting_a_unit_frees_a_shared_file_only_with_its_last_link() {
+    let mut links = Links::default();
+    let file = Linked {
+        inode: (1, 7),
+        kib: 100,
+        links: 3,
+        here: 1,
+    };
+    assert_eq!(links.freed(110, std::slice::from_ref(&file)), 10);
+    assert_eq!(links.freed(110, std::slice::from_ref(&file)), 10);
+    assert_eq!(links.freed(110, std::slice::from_ref(&file)), 110);
+}
+
+#[test]
+fn units_that_share_a_file_free_it_only_when_every_one_of_them_has_gone() {
+    let scratch = Scratch::new("capped-linked");
+    let tool = scratch.tool(0);
+    let root = scratch.dir.join("root");
+    let oldest = store(&root, "g/0", 4, 30);
+    let older = store(&root, "g/1", 4, 20);
+    let newer = store(&root, "g/2", 4, 10);
+    let newest = store(&root, "g/3", 400, 1);
+    fill(&newer.join("big"), 400);
+    std::fs::hard_link(newer.join("big"), oldest.join("big")).unwrap();
+    std::fs::hard_link(newer.join("big"), older.join("big")).unwrap();
+    // 400 KiB shared by three units and 400 KiB of the newest: 800 KiB on
+    // disk. Deleting the oldest frees almost nothing, so the cap goes on to
+    // the units that share its file.
+    prune_now(&tool, Run::Real, &root, 600);
+    let left: Vec<bool> = [&oldest, &older, &newer, &newest]
+        .into_iter()
+        .map(|unit| unit.exists())
+        .collect();
+    assert_eq!(left, [false, false, false, true]);
+}

@@ -295,6 +295,54 @@ pub fn freeable(path: &Path) -> Result<u64> {
     Ok(total.into_inner())
 }
 
+/// A hard-linked file under a measured folder: its inode, what its blocks
+/// take, how many links the inode has on disk, and how many of them are in
+/// the folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Linked {
+    pub inode: (u64, u64),
+    pub kib: u64,
+    pub links: u64,
+    pub here: u64,
+}
+
+/// The hard-linked files under <path>, a file or a folder, each inode once
+/// with the number of its links <path> holds; empty when <path> is missing.
+pub fn linked_files(path: &Path) -> Result<Vec<Linked>> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if gone(&error) => return Ok(Vec::new()),
+        Err(error) => fail!("reading {}: {error}", path.display()),
+    };
+    let found: Mutex<std::collections::HashMap<(u64, u64), Linked>> = Mutex::default();
+    let note = |entry: &Metadata| {
+        if entry.is_dir() || entry.nlink() < 2 {
+            return;
+        }
+        let inode = (entry.dev(), entry.ino());
+        found
+            .lock()
+            .expect("no panic holding it")
+            .entry(inode)
+            .and_modify(|linked| linked.here += 1)
+            .or_insert(Linked {
+                inode,
+                kib: entry.blocks() * 512 / 1024,
+                links: entry.nlink(),
+                here: 1,
+            });
+    };
+    note(&meta);
+    if meta.is_dir() {
+        walk(path, meta.dev(), 1, &|_, entry| note(entry))?;
+    }
+    Ok(found
+        .into_inner()
+        .expect("no panic holding it")
+        .into_values()
+        .collect())
+}
+
 /// `builds du <path>...`: KiB per path, one line each, in order.
 pub fn cmd_du(args: &crate::args::Args) -> Result<()> {
     let paths: Vec<PathBuf> = args.positional().iter().map(PathBuf::from).collect();
