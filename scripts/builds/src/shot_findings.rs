@@ -157,13 +157,15 @@ pub fn report_copy_script(dir: &str, files: &[String]) -> String {
 
 /// Says where <cached>'s report is, when the run cached one.
 pub fn note_report(cached: &Cached) {
+    note_report_of(cached, &cached.key.prefix);
+}
+
+/// Says where <cached>'s report page is, as the report of <prefixes>, the
+/// prefixes of the one run that the page shows.
+pub fn note_report_of(cached: &Cached, prefixes: &str) {
     let page = cached.report().join("index.html");
     if page.exists() {
-        note(format!(
-            "shots report for {}: {}",
-            cached.key.prefix,
-            page.display()
-        ));
+        note(format!("shots report for {prefixes}: {}", page.display()));
     }
 }
 

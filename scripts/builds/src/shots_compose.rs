@@ -60,11 +60,13 @@ impl Part {
 
     /// The scenes that fail the run (findings.json `failing`).
     fn failing(&self) -> Result<Vec<&str>> {
-        Ok(self
-            .list("failing")?
-            .iter()
-            .filter_map(Value::as_str)
-            .collect())
+        match self.list("failing")?.iter().map(Value::as_str).collect() {
+            Some(failing) => Ok(failing),
+            None => fail!(
+                "{} names a failing scene by no text",
+                self.run.findings_json().display()
+            ),
+        }
     }
 
     /// The scenes of <wanted> the run tried, which it removes from <wanted>.
@@ -250,10 +252,7 @@ fn publish(
     header: &str,
     with_page: bool,
 ) -> Result<Cached> {
-    let file = findings_of(chosen, &key.prefix)?;
-    let failed = file["failing"]
-        .as_array()
-        .is_some_and(|list| !list.is_empty());
+    let (file, failed) = findings_of(chosen, &key.prefix)?;
     let findings = file.to_string();
     let sources: Vec<&Cached> = chosen.iter().map(|(part, _)| &part.run).collect();
     let ended = sources
@@ -275,10 +274,11 @@ fn publish(
 
 /// The findings.json of the run of <prefix> that takes from each of <chosen>,
 /// newest first, the scenes it gives. What the file says of no one scene
-/// comes from the newest. A scene that fails a part's run and that the part
+/// comes from the newest, and the second value says whether any scene fails
+/// the run. A scene that fails a part's run and that the part
 /// did not try is a shot with a problem: the run takes it when it starts with
 /// <prefix>.
-fn findings_of(chosen: &[(&Part, &BTreeSet<String>)], prefix: &str) -> Result<Value> {
+fn findings_of(chosen: &[(&Part, &BTreeSet<String>)], prefix: &str) -> Result<(Value, bool)> {
     let mut file = chosen[0].0.file.clone();
     let mut scenes = BTreeSet::new();
     let mut failed = Vec::new();
@@ -331,9 +331,10 @@ fn findings_of(chosen: &[(&Part, &BTreeSet<String>)], prefix: &str) -> Result<Va
     file["failed"] = failed.into();
     file["findings"] = findings.into();
     file["problems"] = problems.into();
+    let fails = !failing.is_empty();
     file["failing"] = failing.into_iter().collect::<Vec<_>>().into();
     for (name, entries) in by_scene {
         file[name] = Value::Object(entries);
     }
-    Ok(file)
+    Ok((file, fails))
 }

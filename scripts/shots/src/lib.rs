@@ -472,9 +472,9 @@ fn run(checker: &Checker, action: Action) -> Result<bool, String> {
                     ));
                     Some(before::Before::empty(&commit))
                 }
-                (paths, _) => {
+                ([first, rest @ ..], _) => {
                     let mut runs = Vec::new();
-                    for path in paths {
+                    for path in std::iter::once(first).chain(rest) {
                         let run = before::Before::load(path, &checker.versions.comparison)?;
                         crate::log::note(format_args!(
                             "comparing with the run of {} ({})",
@@ -483,7 +483,8 @@ fn run(checker: &Checker, action: Action) -> Result<bool, String> {
                         ));
                         runs.push(run);
                     }
-                    Some(before::Before::merge(runs)?)
+                    let first = runs.remove(0);
+                    Some(before::Before::merge(first, runs))
                 }
             };
             let declared = read_declared()?;

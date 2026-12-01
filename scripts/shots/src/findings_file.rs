@@ -450,7 +450,7 @@ fn compared<'a>(
 }
 
 /// What fails a run besides its pairs' findings, as the file records it.
-#[derive(Default)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Verdict {
     /// How many problems the run found (`File::problems`).
     pub(crate) problems: usize,

@@ -1444,10 +1444,12 @@ fn short(commit: &str) -> &str {
 }
 
 /// The prefixes of the shots run <step>, which `lane_steps` names `shots
+/// <prefix> <prefix>...`, or of the lane's capture step, named `capture shots
 /// <prefix> <prefix>...`.
 fn shots_prefixes(step: &Step) -> Vec<&str> {
-    PickKind::Shots
-        .argument_of_step(&step.name)
+    step.name
+        .strip_prefix(CAPTURE_STEP)
+        .or_else(|| PickKind::Shots.argument_of_step(&step.name))
         .unwrap_or(&step.name)
         .split_whitespace()
         .collect()
@@ -1609,10 +1611,7 @@ impl BaseHeld {
     /// prefixes, the shots that cached runs lack, or every declared shot of a
     /// prefix they hold no part of.
     fn only(&self, step: &Step) -> Vec<String> {
-        let prefixes: Vec<&str> = match step.name.strip_prefix(CAPTURE_STEP) {
-            Some(prefixes) => prefixes.split(' ').collect(),
-            None => shots_prefixes(step),
-        };
+        let prefixes = shots_prefixes(step);
         if prefixes
             .iter()
             .all(|prefix| self.of_prefix(prefix).is_none())
@@ -1847,9 +1846,13 @@ impl ShotsCache {
         format!("{}/{}", self.lane.word(), self.app_tree)
     }
 
-    /// What the shots run <step> compares with, when its prefix has
+    /// What the shots run <step> compares with, when its prefixes have
     /// something.
     fn befores_of(&self, step: &Step) -> Vec<&Compared> {
+        // The capture step compares with nothing.
+        if is_capture(&step.name) {
+            return Vec::new();
+        }
         shots_prefixes(step)
             .into_iter()
             .filter_map(|prefix| {
@@ -1992,18 +1995,10 @@ impl ShotsCache {
         });
         match crate::fail::with_cleanup(made, staging.discard()) {
             Ok(cached) => {
-                let page = cached
-                    .iter()
-                    .map(|run| run.report().join("index.html"))
-                    .find(|page| page.is_file());
-                if let Some(page) = page {
+                if let Some(first) = cached.first() {
                     let tried: Vec<&str> =
                         cached.iter().map(|run| run.key.prefix.as_str()).collect();
-                    note(format!(
-                        "shots report for {}: {}",
-                        tried.join(" "),
-                        page.display()
-                    ));
+                    shot_findings::note_report_of(first, &tried.join(" "));
                 }
             }
             Err(error) => note(format!("the shots run was not cached: {}", error.text())),

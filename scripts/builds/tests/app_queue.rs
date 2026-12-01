@@ -1697,7 +1697,7 @@ esac
 report=\"$QUEUE_TEST_DIR/report-$$\"
 mkdir -p \"$report\"
 echo '<html></html>' > \"$report/index.html\"
-echo '{{\"version\": \"{}\", \"capture_version\": \"'\"$capture\"'\", \"commit\": \"c\", \"scenes\": [], \"boards\": {{}}, \"findings\": [], \"failed\": [], \"problems\": 0}}' > \"$report/findings.json\"
+echo '{{\"version\": \"{}\", \"capture_version\": \"'\"$capture\"'\", \"commit\": \"c\", \"scenes\": [], \"boards\": {{}}, \"findings\": [], \"failed\": [], \"failing\": [], \"problems\": 0}}' > \"$report/findings.json\"
 echo \"builds shots: report at $report/index.html\" >&2
 ",
             env!("CAPTURE_ANDROID_SOURCE"),
@@ -1892,7 +1892,7 @@ list=""; for scene in $only; do list="$list${{list:+,}}\"$scene\""; done
 report="$QUEUE_TEST_DIR/report-$$"
 mkdir -p "$report"
 echo '<html></html>' > "$report/index.html"
-echo "{{\"version\": \"{comparison}\", \"capture_version\": \"{capture}\", \"commit\": \"c\", \"scenes\": [$list], \"boards\": {{}}, \"seen\": {{}}, \"sizes\": {{}}, \"components\": [], \"findings\": [], \"failed\": [], \"problems\": 0}}" > "$report/findings.json"
+echo "{{\"version\": \"{comparison}\", \"capture_version\": \"{capture}\", \"commit\": \"c\", \"scenes\": [$list], \"boards\": {{}}, \"seen\": {{}}, \"sizes\": {{}}, \"components\": [], \"findings\": [], \"failed\": [], \"failing\": [], \"problems\": 0}}" > "$report/findings.json"
 echo "builds shots: report at $report/index.html" >&2
 exit 0"#,
         comparison = env!("COMPARISON_SOURCE"),
@@ -2144,7 +2144,7 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_nothing
 /// both, then runs each prefix without capturing; the merge base's runs do the
 /// same.
 #[test]
-fn a_lane_with_two_shots_prefixes_captures_once_and_runs_each_prefix_without_capturing() {
+fn a_lane_with_two_shots_prefixes_captures_once_and_checks_both_in_one_run_without_capturing() {
     let volume = Volume::new("capture-once");
     volume.app_repo_with(SHOTS_CONFIG);
     let top = volume.dir.join("checkout");
@@ -2189,15 +2189,20 @@ fn a_lane_with_two_shots_prefixes_captures_once_and_runs_each_prefix_without_cap
             "{capture}"
         );
     }
-    for prefix in ["mac.a.", "mac.b."] {
-        let runs: Vec<String> = shots_runs(&volume, prefix)
-            .into_iter()
-            .filter(|run| !run.contains("--capture-only"))
-            .collect();
-        assert_eq!(runs.len(), 2, "{log:?}");
+    let runs: Vec<String> = shots_runs(&volume, "mac.a.")
+        .into_iter()
+        .filter(|run| !run.contains("--capture-only"))
+        .collect();
+    assert_eq!(
+        runs.len(),
+        2,
+        "one check run at the merge base and one at the branch, each over both prefixes: {log:?}"
+    );
+    for run in runs {
         assert!(
-            runs.iter().all(|run| run.contains("--no-capture")),
-            "{runs:?}"
+            run.starts_with("shots --select mac.a. --select mac.b. ")
+                && run.contains("--no-capture"),
+            "{run}"
         );
     }
 }

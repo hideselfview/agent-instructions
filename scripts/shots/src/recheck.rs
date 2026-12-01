@@ -30,9 +30,7 @@ struct Named {
     failed: Vec<FailedScene>,
     /// How many problems the run found, each of which fails it.
     problems: usize,
-    /// The scenes that fail the run (findings_file.rs `File::failing`); a
-    /// report written before the field existed has none.
-    #[serde(default)]
+    /// The scenes that fail the run (findings_file.rs `File::failing`).
     failing: Vec<String>,
 }
 

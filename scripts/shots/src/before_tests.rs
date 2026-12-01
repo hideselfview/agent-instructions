@@ -355,9 +355,8 @@ fn several_before_runs_merge_into_one_that_holds_what_each_checked() {
         "v1",
     )
     .unwrap();
-    let merged = Before::merge(vec![before(), other]).unwrap();
+    let merged = Before::merge(before(), vec![other]);
     assert_eq!(merged.against("mac.z.a", &[]), Against::Held);
     assert_eq!(merged.against("mac.a.b", &[missing()]), Against::Held);
     assert_eq!(merged.against("mac.q.a", &[]), Against::New);
-    assert!(Before::merge(Vec::new()).is_err());
 }
