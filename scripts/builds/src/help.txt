@@ -304,9 +304,9 @@ on it:
                         never pass the cap of checkouts on a host together
   .app-commits/<repo>.<lane>.<commit>
                         a lock that the app build of a commit in a lane holds
-                        until it ends, so a second build of the commit waits,
-                        and beside it the record (<file>.run) that names the
-                        build; builds deletes a commit's files once no build
+                        until its process ends, so a second build of the
+                        commit waits, and beside it the record (<file>.run)
+                        with the build's process id and words; builds deletes a commit's files once no build
                         has taken its lock for 7 days (APP BUILDS)
   DerivedData/          Xcode's default DerivedData location
   caches/<name>/        the download caches every checkout shares
@@ -1332,7 +1332,10 @@ reports, and a branch's coverage is the record of the builds that passed
 leave two records for one run, or one record that names steps its own process
 never ran. A build of another commit, of another lane or of another repo
 waits for none. The lock is a file in `.app-commits` (BUILD VOLUME), held by
-the build's process, so a build that dies frees it.
+the build's process: a build that dies frees it, and a daemon that a step
+starts keeps nothing of it, so the commit's next build never waits for a
+daemon. The waiting build names the holder only while the holder's process
+lives.
 
 An app build holds its checkout until the build finishes. If its lane process
 exits during a foreground step, Builds holds the checkout until that command

@@ -1,8 +1,11 @@
 //! A lock on a resource of one host that every repo's builds share: its
 //! windows and displays (window_lock.rs) or one of its iOS simulator devices
-//! (simulator_lock.rs). The lock is a file in the build volume's root, and its
-//! descriptor stays open in every process the step starts, so the lock lasts
-//! as long as the step's processes do, and frees when they die. An exclusive
+//! (simulator_lock.rs), or one build of a commit (commit_gate.rs). The lock is
+//! a file in the build volume's root. For a resource, the descriptor stays
+//! open in every process the step starts, so the lock lasts as long as the
+//! step's processes do, and frees when they die. For a build, the descriptor
+//! closes in those processes, so the lock frees when the build's own process
+//! ends (`Descriptor`). An exclusive
 //! holder writes what it runs to `<lock file>.run` beside the lock file, for
 //! a waiter to name.
 
@@ -26,13 +29,26 @@ pub enum Access {
     Exclusive,
 }
 
+/// Whether a lock's descriptor stays open in the processes a step starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Descriptor {
+    /// The descriptor stays open in every process the step starts, so the
+    /// lock lasts as long as those processes do: for a resource they use.
+    Inherited,
+    /// The descriptor closes in the processes a step starts, so the lock
+    /// frees when the holder's own process ends: for a lock on the build
+    /// itself, which a process the build leaves behind must not keep.
+    Closed,
+}
+
 /// One host's lock on one resource.
 pub struct HostLock<'a> {
     /// The lock file: `<root>/<folder>/<host>`.
     pub file: PathBuf,
     pub host: &'a str,
     /// What the lock guards, after the host's name: "display".
-    pub resource: &'static str,
+    pub resource: &'a str,
+    pub descriptor: Descriptor,
 }
 
 /// What the run that holds a lock runs.
@@ -102,7 +118,7 @@ impl HostLock<'_> {
                 }
             }
         };
-        hold(file, lock, what, access).map(Some)
+        hold(file, lock, what, access, self.descriptor).map(Some)
     }
 }
 
@@ -125,7 +141,10 @@ pub fn take_one_of(
     }
     for (index, file) in files.iter().enumerate() {
         if let Some(lock) = crate::flock::try_lock_creating(file, libc::LOCK_EX)? {
-            return Ok(Some((index, hold(file, lock, what, Access::Exclusive)?)));
+            return Ok(Some((
+                index,
+                hold(file, lock, what, Access::Exclusive, Descriptor::Inherited)?,
+            )));
         }
     }
     let mut others = Vec::new();
@@ -139,7 +158,13 @@ pub fn take_one_of(
     match crate::lock_wake::wait_for_any_lock(files, resources, stopped, libc::LOCK_EX)? {
         Some((index, lock)) => Ok(Some((
             index,
-            hold(&files[index], lock, what, Access::Exclusive)?,
+            hold(
+                &files[index],
+                lock,
+                what,
+                Access::Exclusive,
+                Descriptor::Inherited,
+            )?,
         ))),
         None => Ok(None),
     }
@@ -151,7 +176,13 @@ pub fn take_one_of(
 pub fn try_take(file: &Path, what: &str) -> Result<std::result::Result<Held, String>> {
     create_folder_of(file)?;
     match crate::flock::try_lock_creating(file, libc::LOCK_EX)? {
-        Some(lock) => Ok(Ok(hold(file, lock, what, Access::Exclusive)?)),
+        Some(lock) => Ok(Ok(hold(
+            file,
+            lock,
+            what,
+            Access::Exclusive,
+            Descriptor::Inherited,
+        )?)),
         None => Ok(Err(
             holder_of(file)?.unwrap_or_else(|| "another run".to_string())
         )),
@@ -165,7 +196,7 @@ fn create_folder_of(file: &Path) -> Result<()> {
 }
 
 /// The holder record of the lock file <file>: `<file>.run`.
-pub(crate) fn holder_file(file: &Path) -> PathBuf {
+fn holder_file(file: &Path) -> PathBuf {
     let mut name = file.file_name().expect("a lock file has a name").to_owned();
     name.push(".run");
     file.with_file_name(name)
@@ -178,11 +209,19 @@ fn holder_of(file: &Path) -> Result<Option<String>> {
 }
 
 /// <lock>, the lock file <file> locked with <access>, held for the step
-/// <what> describes: passed to the step's processes, and for an exclusive
-/// holder, named in the holder record.
-fn hold(file: &Path, lock: File, what: &str, access: Access) -> Result<Held> {
-    // Keep the resource locked while the step's processes still use it.
-    if let Err(error) = crate::flock::inherit(lock.as_raw_fd()) {
+/// <what> describes: passed to the step's processes when <descriptor> says
+/// so, and for an exclusive holder, named in the holder record.
+fn hold(
+    file: &Path,
+    lock: File,
+    what: &str,
+    access: Access,
+    descriptor: Descriptor,
+) -> Result<Held> {
+    if descriptor == Descriptor::Inherited
+        && let Err(error) = crate::flock::inherit(lock.as_raw_fd())
+    {
+        // Keep the resource locked while the step's processes still use it.
         fail!(
             "Builds could not pass the lock at {} to the step: {error}",
             file.display()

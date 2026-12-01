@@ -83,3 +83,23 @@ fn taking_a_gate_deletes_the_files_of_commits_untaken_for_a_week() {
     assert!(!old_file.exists());
     assert!(recent_file.exists());
 }
+
+/// A process the build leaves behind does not keep the gate: the next build
+/// of the commit takes it as soon as the first build's gate drops.
+#[test]
+fn a_process_a_build_leaves_behind_does_not_keep_its_gate() {
+    let scratch = Scratch::new("commit-gate-leftover");
+    let places = scratch.places();
+    let first = take_for(&places, Lane::MAC, "abc123", "first");
+    let mut leftover = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    drop(first);
+    let second = take(&places, "demo", Lane::MAC, "abc123", "second", &|_| {
+        panic!("waited for a process the build left behind")
+    });
+    leftover.kill().unwrap();
+    leftover.wait().unwrap();
+    drop(second.unwrap());
+}

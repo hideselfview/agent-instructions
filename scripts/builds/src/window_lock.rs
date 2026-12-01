@@ -9,7 +9,7 @@
 
 use crate::fail::Result;
 pub use crate::host_lock::Access;
-use crate::host_lock::HostLock;
+use crate::host_lock::{Descriptor, HostLock};
 use crate::places::Places;
 
 /// A host's window lock, held until this value drops.
@@ -20,6 +20,7 @@ fn lock_of<'a>(places: &Places, host: &'a str) -> HostLock<'a> {
         file: places.app_window_lock_file(host),
         host,
         resource: "display",
+        descriptor: Descriptor::Inherited,
     }
 }
 
