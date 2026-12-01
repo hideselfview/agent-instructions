@@ -484,9 +484,7 @@ impl Held {
                     &mut hosts,
                 )? {
                     Taken::Locked(lock, checkout) => (None, lock, checkout),
-                    Taken::OwnerChanged => {
-                        acquire(at, takes, None, (owner.as_ref(), joined_at), &mut hosts)?
-                    }
+                    Taken::OwnerChanged => acquire(at, takes, None, owner.as_ref(), &mut hosts)?,
                 }
             }
             (None, None) => unreachable!("a build with no place is in its agent's checkout"),
@@ -825,8 +823,16 @@ fn take_free_lock(
             }
             if !said {
                 said = true;
-                match usable_own {
-                    Some(own) => {
+                match (usable_own, own) {
+                    (None, Some(own)) => note(format!(
+                        "{own}, this agent's app checkout of {repo}'s {} lane, cannot take this build ({}): the build takes a checkout of the pool for itself, and the agent keeps {own}",
+                        lane.word(),
+                        skipped
+                            .iter()
+                            .find(|line| line.starts_with(&format!("{own} ")))
+                            .map_or("the build may run only on this Mac", String::as_str)
+                    )),
+                    (Some(own), _) => {
                         let record = places.app_lock_run_file(repo, lane, own);
                         let by = crate::holder_run::HolderRun::read(&record)?.map_or_else(
                             || "another build".to_string(),
@@ -837,12 +843,12 @@ fn take_free_lock(
                             lane.word()
                         ));
                     }
-                    None if eligible.is_empty() => note(format!(
+                    (None, None) if eligible.is_empty() => note(format!(
                         "every app checkout of {repo}'s {} lane that this build may take belongs to an agent: waiting for one to end ({})",
                         lane.word(),
                         skipped.join("; ")
                     )),
-                    None => {}
+                    (None, None) => {}
                 }
             }
             if let (Wait::Line(ticket), false) = (wait, waits_for_own)
@@ -867,13 +873,12 @@ fn acquire(
     at: RepoLane,
     takes: Takes,
     grows: Option<u64>,
-    started: (Option<&Owner>, i64),
+    owner: Option<&Owner>,
     hosts: &mut Hosts,
 ) -> Result<(Option<Ticket>, File, String)> {
     let RepoLane {
         places, repo, lane, ..
     } = at;
-    let (owner, now) = started;
     let queue = Queue::of(places, repo, lane);
     loop {
         let own = match owner {
@@ -924,7 +929,7 @@ fn acquire(
                 lane.word()
             ));
             if let Some(floor_kib) = grows {
-                crate::lane_size::grow(at, floor_kib, now)?;
+                crate::lane_size::grow(at, floor_kib, crate::app_timing::now())?;
             }
         }
         queue.wait_for_turn(&ticket.name)?;
@@ -1111,7 +1116,7 @@ fn take_in(
     crate::lane_size::shrink(at, crate::prune::Run::Real, now)?;
     let waiting = Moment::now();
     let mut hosts = Hosts::new(at);
-    let (ticket, lock, checkout) = acquire(at, takes, grows, (owner, now), &mut hosts)?;
+    let (ticket, lock, checkout) = acquire(at, takes, grows, owner, &mut hosts)?;
     let held = Held {
         lock,
         ticket,
