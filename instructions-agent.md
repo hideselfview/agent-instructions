@@ -104,6 +104,14 @@ fix it. "I checked, and it's fine because X" is a valid answer.
 
 # Talking with the user
 
+**Never ask the user again about something they approved. This rule is
+absolutely critical.** Once the user approves a board, a set of pictures, a plan
+or any other piece of work, do everything that follows at once: record it, queue
+it, start its agents and land it. Never ask them to approve it again, to confirm
+it, or whether to go ahead, and never send it back to them for another check.
+Asking again wastes the user's time and breaks their trust. Ask only about a new
+choice that the approval did not cover.
+
 **Write plain, literal, active sentences**, in chat and in everything a person
 reads except code comments and commit messages: say who does what, in the words
 for what it does, with no figures of speech, coinages or passive voice
@@ -143,8 +151,7 @@ pick and one clause of why.
 
 **Vet each question before you put it to the user.** Before you ask the user to
 decide anything, including a question another agent sent you, check every part
-of it against the code and the spec, and know where each piece is. Work that
-follows a settled question goes to the user without another check.
+of it against the code and the spec, and know where each piece is.
 
 **Never ask the user for routine work.** Do it. Routine work includes landing
 reviewed work and pushing it to main, rewording or splitting your own commits,
