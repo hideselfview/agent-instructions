@@ -153,26 +153,45 @@ fn waiting_in(db: &Connection) -> Result<Vec<Waiting>> {
     Ok(found)
 }
 
-/// When the oldest unsettled finding started waiting, if no judge listens.
-pub fn oldest_unsettled_without_judge(
+/// When the oldest finding to settle and the oldest dispute to answer
+/// started waiting, if no judge listens.
+pub struct OldestWithoutJudge {
+    pub settle: Option<i64>,
+    pub answer: Option<i64>,
+}
+
+pub fn oldest_waiting_without_judge(
     store: &Store,
     sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
-) -> Result<Option<i64>> {
+) -> Result<OldestWithoutJudge> {
     let conn = store.open_existing()?;
     let read = conn.unchecked_transaction().sql()?;
+    let mut oldest = OldestWithoutJudge {
+        settle: None,
+        answer: None,
+    };
     if judge::listening(&read, sessions, running)?.is_some() {
-        return Ok(None);
+        return Ok(oldest);
     }
-    let runs: BTreeSet<_> = waiting_in(&read)?
-        .into_iter()
-        .filter(|waiting| waiting.matter == Matter::Settle)
-        .map(|waiting| waiting.finding.run_id)
-        .collect();
-    let mut oldest = None;
+    let older = |known: Option<i64>, at: i64| Some(known.map_or(at, |known| known.min(at)));
+    let mut runs = BTreeSet::new();
+    for waiting in waiting_in(&read)? {
+        match waiting.matter {
+            Matter::Settle => {
+                runs.insert(waiting.finding.run_id);
+            }
+            Matter::Answer => {
+                let Some(dispute) = judge::dispute_of(&read, waiting.finding.id)? else {
+                    fail!("nobody disputed finding {}", waiting.finding.id);
+                };
+                oldest.answer = older(oldest.answer, dispute.at);
+            }
+        }
+    }
     for run in runs {
         let at = super::exchange_time::run_finished_at(&read, run)?;
-        oldest = Some(oldest.map_or(at, |previous: i64| previous.min(at)));
+        oldest.settle = older(oldest.settle, at);
     }
     Ok(oldest)
 }

@@ -5168,9 +5168,13 @@ agent-instructions and run `review replay --rules-root` on it.
   {review dispute}
                               say that an open confirmed finding is wrong,
                               with why, and ask the judge once: builds records
-                              the dispute and tells the judge, or, with no
-                              judge listening, the coordinator, as `review`
-                              tells it of findings. `review wait` then waits
+                              the dispute under the agent that ran the
+                              command (--agent or BUILDS_AGENT), not under
+                              the claim of the worktree, and tells the judge,
+                              or, with no judge listening, the coordinator,
+                              as `review` tells it of findings; health names
+                              a dispute that waits for a missing judge as
+                              one to answer from its first run. `review wait` then waits
                               for the answer too. The judge answers by
                               settling the finding again as dropped (`settle
                               --again`) or by keeping it (`review keep`).

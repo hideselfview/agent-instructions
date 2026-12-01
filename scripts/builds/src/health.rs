@@ -1954,24 +1954,38 @@ fn judge_findings(tool: &Tool, stores: &[Store], running: &ClaudeSessions) -> Ve
     for store in stores {
         let project = &store.project;
         let oldest =
-            crate::review::judge_told::oldest_unsettled_without_judge(store, &sessions, running);
-        let advice = match oldest {
-            Ok(Some(at)) => {
-                let age = crate::health_stillness::elapsed(tool.now, at);
+            crate::review::judge_told::oldest_waiting_without_judge(store, &sessions, running);
+        let waits = match oldest {
+            Ok(oldest) => [
+                (oldest.settle, "finding", "a settle"),
+                (oldest.answer, "dispute", "an answer"),
+            ]
+            .into_iter()
+            .filter_map(|(at, what, matter)| at.map(|at| (at, what, matter)))
+            .collect::<Vec<_>>(),
+            Err(error) => {
+                findings.push(Finding::new(
+                    FindingKind::Judge,
+                    Advice::said(format!(
+                        "Builds could not check whether project {project} needs a judge. {}",
+                        error.text()
+                    )),
+                ));
+                continue;
+            }
+        };
+        for (at, what, matter) in waits {
+            let age = crate::health_stillness::elapsed(tool.now, at);
+            findings.push(Finding::new(
+                FindingKind::Judge,
                 Advice::run(
                     format!(
-                        "No judge listens for project {project}. The oldest finding has waited {age} for a settle. Start a judge session and run"
+                        "No judge listens for project {project}. The oldest {what} has waited {age} for {matter}. Start a judge session and run"
                     ),
                     format!("builds judge listen --project {project} --by judge"),
-                )
-            }
-            Ok(None) => continue,
-            Err(error) => Advice::said(format!(
-                "Builds could not check whether project {project} needs a judge. {}",
-                error.text()
-            )),
-        };
-        findings.push(Finding::new(FindingKind::Judge, advice));
+                ),
+            ));
+        }
     }
     findings
 }

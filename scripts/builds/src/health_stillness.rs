@@ -461,8 +461,13 @@ fn records(graph: &mut WorkGraph, loaded: &[Loaded], progress: Option<&Progress>
             };
             let otherwise = if !review.unsettled.is_empty() {
                 format!(
-                    "The judge or coordinator must settle or answer findings {}.",
+                    "The judge or coordinator must settle findings {}.",
                     numbers(&review.unsettled)
+                )
+            } else if !review.disputed.is_empty() {
+                format!(
+                    "The judge or coordinator must answer the disputes of findings {}.",
+                    numbers(&review.disputed)
                 )
             } else if !review.confirmed.is_empty() {
                 format!(
@@ -550,8 +555,9 @@ fn worktrees(
                     {
                         work.moved_at = work.moved_at.max(Some(review.at));
                         let key = Key::Review(lists.project.clone(), review.landing.id);
-                        let findings_wait =
-                            !review.unsettled.is_empty() || !review.confirmed.is_empty();
+                        let findings_wait = !review.unsettled.is_empty()
+                            || !review.disputed.is_empty()
+                            || !review.confirmed.is_empty();
                         // With no finding to answer, the branch waits on what
                         // its agent runs, and not yet to land.
                         if !findings_wait
@@ -608,6 +614,7 @@ fn worktrees(
             let key = Key::Review(project.project.clone(), review.landing.id);
             if review.landing.key.starts_with("detached:")
                 && review.unsettled.is_empty()
+                && review.disputed.is_empty()
                 && review.confirmed.is_empty()
                 && let Some(work) = graph.0.get_mut(&key)
             {

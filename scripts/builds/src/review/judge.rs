@@ -482,6 +482,8 @@ fn wait_command(project: &str, landing: i64) -> String {
 pub struct Dispute {
     pub why: String,
     pub by: String,
+    /// When the dispute was made.
+    pub at: i64,
     /// The judge's answer that kept the finding confirmed: why, and who.
     pub kept: Option<(String, String)>,
 }
@@ -489,13 +491,14 @@ pub struct Dispute {
 /// The dispute of finding <id>, if anyone disputed it.
 pub(super) fn dispute_of(db: &Connection, id: i64) -> Result<Option<Dispute>> {
     db.query_row(
-        "SELECT d.why, d.by, k.why, k.by FROM review_dispute d LEFT JOIN review_kept k ON k.finding_id = d.finding_id WHERE d.finding_id = ?1",
+        "SELECT d.why, d.by, k.why, k.by, d.at FROM review_dispute d LEFT JOIN review_kept k ON k.finding_id = d.finding_id WHERE d.finding_id = ?1",
         [id],
         |row| {
             let kept: (Option<String>, Option<String>) = (row.get(2)?, row.get(3)?);
             Ok(Dispute {
                 why: row.get(0)?,
                 by: row.get(1)?,
+                at: row.get(4)?,
                 kept: kept.0.zip(kept.1),
             })
         },

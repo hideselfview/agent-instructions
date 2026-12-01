@@ -1038,6 +1038,8 @@ pub struct ReviewProgress {
     pub landing: LandingRow,
     pub at: i64,
     pub unsettled: Vec<i64>,
+    /// The confirmed findings whose dispute waits for an answer.
+    pub disputed: Vec<i64>,
     pub confirmed: Vec<i64>,
 }
 
@@ -1078,10 +1080,13 @@ pub fn open_progress(db: &Connection) -> Result<Vec<ReviewProgress>> {
         .filter(LandingRow::is_open)
         .map(|landing| {
             let at = activity.query_row([landing.id], |row| row.get(0)).sql()?;
-            let unsettled = super::judge::waiting_matters(db, landing.id)?
-                .into_iter()
-                .map(|waiting| waiting.finding.id)
-                .collect();
+            let (mut unsettled, mut disputed) = (Vec::new(), Vec::new());
+            for waiting in super::judge::waiting_matters(db, landing.id)? {
+                match waiting.matter {
+                    super::judge_told::Matter::Settle => unsettled.push(waiting.finding.id),
+                    super::judge_told::Matter::Answer => disputed.push(waiting.finding.id),
+                }
+            }
             let confirmed = findings_of_landing(db, landing.id)?
                 .into_iter()
                 .filter(Finding::is_open)
@@ -1091,6 +1096,7 @@ pub fn open_progress(db: &Connection) -> Result<Vec<ReviewProgress>> {
                 landing,
                 at,
                 unsettled,
+                disputed,
                 confirmed,
             })
         })

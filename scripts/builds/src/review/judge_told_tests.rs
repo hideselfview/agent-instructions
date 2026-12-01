@@ -447,3 +447,44 @@ fn health_reports_when_a_findings_wait_time_is_missing() {
         judge.advice.text
     );
 }
+
+#[test]
+fn health_names_a_dispute_that_waits_for_a_missing_judge_as_one_to_answer() {
+    let r = reviewed("health-missing-judge-dispute", Some(&caller("s1", "a1")));
+    let disputed_at = crate::lists::fixtures::NOON + 600;
+    r.demo
+        .store
+        .write(&stamp("tester"), "confirm and dispute", |db| {
+            crate::review::record::settle(
+                db,
+                r.finding,
+                "confirmed",
+                "bad",
+                disputed_at - 60,
+                "coordinator",
+            )?;
+            crate::review::judge::dispute(db, r.finding, "wrong", &stamp_at("agent", disputed_at))?;
+            Ok(())
+        })
+        .unwrap();
+    let mut r = r;
+    r.demo.tool.now = disputed_at + 3 * 60;
+    let lines = crate::health::lines(&health_report(&r));
+    let expected = "    No judge listens for project demo. The oldest dispute has waited 3m for an answer. Start a judge session and run `builds judge listen --project demo --by judge`";
+    assert_eq!(
+        lines
+            .iter()
+            .skip_while(|line| *line != "needs action:")
+            .filter(|line| line.contains("No judge listens for project demo"))
+            .collect::<Vec<_>>(),
+        [expected],
+        "{lines:#?}"
+    );
+}
+
+fn stamp_at(by: &str, at: i64) -> crate::lists::record::Stamp {
+    crate::lists::record::Stamp {
+        at,
+        by: by.to_string(),
+    }
+}

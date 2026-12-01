@@ -1029,3 +1029,30 @@ pub(crate) const REVIEW_BRANCH_AGENT: &str = r#"CREATE TABLE review_branch_agent
     agent TEXT NOT NULL CONSTRAINT review_branch_agent_agent_is_named CHECK (agent <> ''),
     CONSTRAINT review_branch_agent_is_dispatched CHECK (agent <> session)
 ) STRICT;"#;
+
+#[test]
+fn a_dispute_records_the_agent_that_made_it_not_the_claim_of_the_worktree() {
+    let (r, agent) = confirmed("judge-dispute-by-agent");
+    let args: Vec<String> = [
+        &r.finding.to_string(),
+        "--why",
+        "wrong",
+        "--project",
+        "demo",
+    ]
+    .map(String::from)
+    .to_vec();
+    crate::review::dispute_command(
+        &r.demo.tool,
+        &crate::args::Args::of(
+            crate::command::Command::Review(crate::command::review::Dispute),
+            &args,
+        )
+        .unwrap(),
+        Some(&agent),
+        None,
+    )
+    .unwrap();
+    let conn = r.demo.store.open_existing().unwrap();
+    assert_eq!(dispute_of(&conn, r.finding).unwrap().unwrap().by, "a1");
+}

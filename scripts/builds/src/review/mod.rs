@@ -1541,7 +1541,15 @@ fn dispute_command(
     let id = finding_named(args)?;
     let why = args.why()?;
     let (store, conn) = store_of(tool, args)?;
-    let stamp = Stamp::resolve(tool.now, args, &tool.dir)?;
+    // The agent that disputes, not the claim of the worktree it runs in: a
+    // coordinator claims the worktrees of the agents it dispatches.
+    let stamp = match (args.value("by")?, caller) {
+        (None, Some(caller)) => Stamp {
+            at: tool.now,
+            by: caller.id.clone(),
+        },
+        _ => Stamp::resolve(tool.now, args, &tool.dir)?,
+    };
     let sessions = tool.sessions();
     let running = judge::running_claude(&sessions)?;
     let finding = store.write(&stamp, &format!("review dispute {id}"), |db| {
