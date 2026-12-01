@@ -214,6 +214,7 @@ impl crate::command::Command {
             | Release
             | Retire
             | Discard
+            | Main(main_sync::Sync)
             | Cargo
             | Lock
             | Simulator

@@ -6,7 +6,9 @@
 //! no build uses stopped, and a claim on a worktree that nothing holds is
 //! released, a review landing with nothing left to land is ended (landed or
 //! abandoned), and a process whose caller is gone and whose only work is what
-//! it prints is stopped (orphans.rs).
+//! it prints is stopped (orphans.rs), and a main checkout that lacks commits
+//! of origin/main is fast-forwarded unless it holds the person's own work,
+//! which goes on the stack.
 //! Each fix says in one line what it did. Health never runs sudo, and stops
 //! no other process without `--stop-junk`. A host that does not answer, a
 //! host whose git fails and a worktree with uncommitted work stay findings,
@@ -354,6 +356,18 @@ pub fn tell_judges(
         }
     }
     lines
+}
+
+/// Fast-forwards each project's main checkout that lacks commits of
+/// origin/main (`main_checkout::settle_all`), and stacks a your-step question
+/// for a checkout that holds the person's own work. Returns one line for each
+/// checkout it moved or asked about.
+pub fn forward_main_checkouts(tool: &Tool) -> Result<Vec<String>> {
+    let stamp = crate::lists::Stamp {
+        at: tool.now,
+        by: "health".to_string(),
+    };
+    crate::main_checkout::settle_all(&tool.places, None, &stamp)
 }
 
 /// Ends each review landing that has nothing left to land (review/ended.rs):

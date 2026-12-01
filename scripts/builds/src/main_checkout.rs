@@ -3,12 +3,13 @@
 //! agents and the coordinator read code there, so `builds land` fast-forwards
 //! its main to origin/main after each push. Agents still never edit, build or
 //! commit there: land moves main only when git can fast-forward it without
-//! touching the person's commits or uncommitted edits, and otherwise leaves
-//! the checkout as it is and prints the command to run. In agent-instructions
-//! the fast-forward also installs the landed change: the checkout's post-merge
-//! hook runs install.sh. `builds health` lists each project's main checkout whose
-//! main lacks commits that origin/main has, with the command that brings it
-//! forward.
+//! touching the person's commits or uncommitted edits. A clean checkout on
+//! another branch goes back to main first. A checkout that holds the person's
+//! own commits or edits stays as it is, and builds puts a your-step question
+//! on the project's stack, once, that names the checkout and the cause. In
+//! agent-instructions the fast-forward also installs the landed change: the
+//! checkout's post-merge hook runs install.sh. `builds main sync` and
+//! `builds health` bring each project's main checkout forward the same way.
 //!
 //! This module reads the checkout's refs as they are and fetches nothing.
 
@@ -57,25 +58,6 @@ impl Standing {
             ahead,
         })
     }
-
-    /// What stops git from fast-forwarding the checkout's main where it is
-    /// now, as a clause about the checkout, and what the person does to clear
-    /// it. None when the checkout is on main and its main has no commit that
-    /// origin/main lacks.
-    pub fn obstacle(&self) -> Option<(String, &'static str)> {
-        if let Some(why) = off_main(self.on.as_deref()) {
-            return Some((why, "checks out main there"));
-        }
-        (self.ahead > 0).then(|| {
-            (
-                format!(
-                    "has {} on main that origin/main lacks",
-                    crate::text::counted(self.ahead, "commit", "commits")
-                ),
-                "pushes or removes those commits",
-            )
-        })
-    }
 }
 
 /// Why a main checkout with <on> checked out (None for a detached HEAD) is
@@ -89,13 +71,195 @@ pub fn off_main(on: Option<&str>) -> Option<String> {
     }
 }
 
-/// The command that fast-forwards the main checkout at <main>, for the
-/// person to run.
-pub fn forward_command(main: &Path) -> String {
-    format!(
-        "git -C {} merge --ff-only origin/main",
-        crate::text::shell_word(&main.display().to_string())
-    )
+/// How `bring_forward` left a main checkout.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Forward {
+    /// The checkout's main already has every commit of origin/main.
+    Current,
+    /// builds fast-forwarded it; holds what git and its hooks printed.
+    Moved(String),
+    /// The checkout holds the person's own commits or edits, which stop the
+    /// fast-forward; holds the cause as a clause about the checkout.
+    Person(String),
+}
+
+/// Brings the main checkout at <main> to origin/main without touching the
+/// person's work: a checkout whose main lacks commits of origin/main and that
+/// is clean on another branch goes back to main, and main fast-forwards; a
+/// checkout that lacks nothing stays as it is. A checkout with commits of the person's on main, on a
+/// detached HEAD that no branch holds, or with uncommitted edits to tracked
+/// files that stop the fast-forward or the switch stays as it is. Errs with
+/// what git said when it cannot read or move the checkout for another reason.
+pub fn bring_forward(main: &Path) -> Result<Forward, String> {
+    let standing = Standing::read(main)?;
+    if standing.behind == 0 {
+        return Ok(Forward::Current);
+    }
+    if standing.ahead > 0 {
+        return Ok(Forward::Person(format!(
+            "has {} on main that origin/main lacks",
+            crate::text::counted(standing.ahead, "commit", "commits")
+        )));
+    }
+    if let Some(why) = off_main(standing.on.as_deref()) {
+        let edits = run(main, &["status", "--porcelain", "--untracked-files=no"])?;
+        if !edits.trim().is_empty() {
+            return Ok(Forward::Person(format!("{why} and has uncommitted edits")));
+        }
+        if standing.on.is_none() {
+            let held = run(
+                main,
+                &["branch", "--contains", "HEAD", "--format=%(refname)"],
+            )?;
+            if held.trim().is_empty() {
+                return Ok(Forward::Person(format!("{why}, at commits no branch has")));
+            }
+        }
+        moving(main, &["checkout", "-q", "main"])?;
+    }
+    match moving(main, &["merge", "--ff-only", "origin/main"]) {
+        Ok(said) => Ok(Forward::Moved(said)),
+        Err(said) => Ok(Forward::Person(format!(
+            "has edits that stop git from fast-forwarding it: {said}"
+        ))),
+    }
+}
+
+/// Runs git <args> in <main>, which changes the checkout, and returns what
+/// it printed, or what it said when it failed.
+fn moving(main: &Path, args: &[&str]) -> Result<String, String> {
+    let output = boards::git(main)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| format!("running git {args:?} in {}: {error}", main.display()))?;
+    let mut said = String::from_utf8_lossy(&output.stdout).into_owned();
+    said.push_str(&String::from_utf8_lossy(&output.stderr));
+    let said = said.trim().to_string();
+    if output.status.success() {
+        Ok(said)
+    } else {
+        Err(said)
+    }
+}
+
+/// The title of the stack entry that asks the person to clear their own work
+/// from the main checkout at <main>.
+fn step_title(main: &Path) -> String {
+    format!("Clear your work from {} so it follows main", main.display())
+}
+
+/// Puts a your-step question on the stack of <project>, for the person's own
+/// work in the main checkout at <main> that stops the fast-forward, unless
+/// that question is already open. Returns its id when it asked.
+pub fn stack_person_step(
+    places: &crate::places::Places,
+    project: &str,
+    main: &Path,
+    cause: &str,
+    stamp: &crate::lists::Stamp,
+) -> crate::fail::Result<Option<crate::lists::Id>> {
+    use crate::lists::question::{Effect, NewQuestion, QuestionKind};
+    let title = step_title(main);
+    let store = crate::lists::store::Store::named(places, project)?;
+    store.write(stamp, "ask the person to clear the main checkout", |db| {
+        let lists = crate::lists::store::read(db)?;
+        if lists.questions.iter().any(|question| question.title == title) {
+            return Ok(None);
+        }
+        let details = format!(
+            "The main checkout {} {cause}, so builds cannot bring it to origin/main without touching your work. Commit and push your commits, or discard your edits, or check out main there; builds then fast-forwards it on the next landing or health run, and agents read the landed code there.",
+            main.display()
+        );
+        let new = NewQuestion {
+            title,
+            details,
+            kind: QuestionKind::YourStep,
+            effect: Effect::SlowsAgents,
+            blocks_nothing: Some(
+                "no item waits on it; the checkout stays behind origin/main until you act"
+                    .to_string(),
+            ),
+            first: None,
+            plan: None,
+            origin: None,
+        };
+        Ok(Some(crate::lists::question::ask(db, new, stamp)?))
+    })
+}
+
+/// Brings the main checkout at <main> forward (`bring_forward`) and returns
+/// the lines that say what happened: a checkout with the person's work gets a
+/// your-step question on <project>'s stack, once, when <project> is known.
+/// Says nothing for a checkout that is current.
+pub fn settle(
+    places: &crate::places::Places,
+    project: Option<&str>,
+    main: &Path,
+    stamp: &crate::lists::Stamp,
+) -> Vec<String> {
+    match bring_forward(main) {
+        Ok(Forward::Current) => Vec::new(),
+        Ok(Forward::Moved(said)) => {
+            let mut lines = vec![format!(
+                "fast-forwarded the main checkout {} to origin/main",
+                main.display()
+            )];
+            if !said.is_empty() {
+                lines.push(said);
+            }
+            lines
+        }
+        Ok(Forward::Person(cause)) => {
+            let line = format!("the main checkout {} {cause}", main.display());
+            let Some(project) = project else {
+                return vec![format!(
+                    "{line}; its repo is in no project, so builds has no stack to ask the person on"
+                )];
+            };
+            match stack_person_step(places, project, main, &cause, stamp) {
+                Ok(Some(id)) => vec![format!("{line}; asked the person on the stack ({id})")],
+                Ok(None) => vec![format!(
+                    "{line}; the question to the person is already on the stack"
+                )],
+                Err(error) => vec![format!(
+                    "{line}; builds could not ask the person on the stack: {}",
+                    error.text()
+                )],
+            }
+        }
+        Err(error) => vec![format!(
+            "builds could not bring the main checkout {} forward: {error}",
+            main.display()
+        )],
+    }
+}
+
+/// Brings forward the main checkout of each repo of <only>, or of every
+/// project when it is None, once each (`settle`), and returns the lines.
+/// A repo that two projects hold is asked about on the first one.
+pub fn settle_all(
+    places: &crate::places::Places,
+    only: Option<&str>,
+    stamp: &crate::lists::Stamp,
+) -> crate::fail::Result<Vec<String>> {
+    let mut by_repo: std::collections::BTreeMap<String, String> = Default::default();
+    for store in crate::lists::store::stores(places)? {
+        if only.is_some_and(|only| only != store.project) {
+            continue;
+        }
+        for repo in store.repos()? {
+            by_repo.entry(repo).or_insert_with(|| store.project.clone());
+        }
+    }
+    let mut lines = Vec::new();
+    for (repo, project) in by_repo {
+        let main = places.home.join(crate::host::clone_path(&repo));
+        if main.is_dir() {
+            lines.extend(settle(places, Some(&project), &main, stamp));
+        }
+    }
+    Ok(lines)
 }
 
 /// An install that failed, as install.sh records it.
@@ -164,6 +328,26 @@ pub fn install_command(main: &Path) -> String {
     crate::text::shell_word(&format!("{}/install.sh", main.display()))
 }
 
+/// `builds main sync [--project P] [--by WHO]`: brings the main checkout of
+/// each repo of the project, or of every project, to origin/main
+/// (`settle_all`), and says what it did.
+pub fn cmd_sync(
+    tool: &crate::tool::Tool,
+    args: &crate::args::Args,
+    cwd: &Path,
+) -> crate::fail::Result<()> {
+    args.exactly(0)?;
+    let stamp = crate::lists::Stamp::resolve(tool.now, args, cwd)?;
+    let lines = settle_all(&tool.places, args.value("project")?, &stamp)?;
+    if lines.is_empty() {
+        crate::output::say("every main checkout is current");
+    }
+    for line in lines {
+        crate::output::say(line);
+    }
+    Ok(())
+}
+
 /// The main checkout (`<home>/dev/<repo>`) of each repo of <repos> that has
 /// one on this Mac, each once, in repo order.
 pub fn main_checkouts<'a>(
@@ -228,16 +412,17 @@ fn finding(main: &Path) -> Option<Advice> {
         main.display(),
         crate::text::counted(standing.behind, "commit", "commits")
     );
-    let command = forward_command(main);
-    Some(match standing.obstacle() {
-        None => Advice::run(format!("{lacks}; bring it forward with"), command),
-        Some((why, remedy)) => Advice::run(
-            format!(
-                "{lacks} and {why}, so git cannot fast-forward it; once the person {remedy}, run"
-            ),
-            command,
-        ),
-    })
+    if standing.ahead > 0 || off_main(standing.on.as_deref()).is_some() {
+        // builds has asked the person on the stack (`settle`) when their own
+        // work is what stops it.
+        return Some(Advice::said(format!(
+            "{lacks}; if the person's own work stops builds from moving it, the stack asks the person, and otherwise `builds main sync` moves it"
+        )));
+    }
+    Some(Advice::run(
+        format!("{lacks}; bring it forward with"),
+        "builds main sync".to_string(),
+    ))
 }
 
 #[cfg(test)]

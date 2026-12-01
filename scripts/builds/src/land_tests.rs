@@ -142,6 +142,9 @@ struct Cues {
     /// file says the commit changes no design files, as it does for a
     /// commit of spec lines alone.
     no_design_file: &'static str,
+    /// A worktree the stand-in removes when land records the landing, as an
+    /// agent that removes its worktree meanwhile does.
+    remove_worktree: Option<PathBuf>,
 }
 
 /// Writes the stand-in `builds` for <cues> and returns it with the file it
@@ -152,7 +155,7 @@ fn stub(f: &Fixture, cues: &Cues) -> (PathBuf, PathBuf) {
     let stub = f.scratch.dir.join("stub-builds");
     let log = f.scratch.dir.join("calls.log");
     let script = format!(
-        "#!/bin/bash\necho \"$*\" >> '{log}'\n[ '{refuse}' = \"$1 $2\" ] && {{ echo '{says}'; exit 1; }}\nif [ \"$1 $2\" = 'design only' ] && [ \"$5\" = '--project' ] && [ -n '{no_design_file}' ] && [ \"$(git -C \"$3\" show --name-only --format= \"$4\")\" = '{no_design_file}' ]; then echo 'the commits change no design files'; exit 1; fi\ncase \"$1 $2\" in\n  'lists project-of') echo '{project}' ;;\n  'review key') k=$(git -C \"$3\" symbolic-ref -q --short HEAD) && echo \"branch:$k\" || echo \"detached:$(git -C \"$3\" rev-parse --short HEAD)\" ;;\n  'design places') printf '%s' '{places}' ;;\n  'design title') echo '{title}' ;;\n  'app-build --landing-coverage') {coverage} ;;\nesac\nexit 0\n",
+        "#!/bin/bash\necho \"$*\" >> '{log}'\n[ '{refuse}' = \"$1 $2\" ] && {{ echo '{says}'; exit 1; }}\nif [ \"$1 $2\" = 'design only' ] && [ \"$5\" = '--project' ] && [ -n '{no_design_file}' ] && [ \"$(git -C \"$3\" show --name-only --format= \"$4\")\" = '{no_design_file}' ]; then echo 'the commits change no design files'; exit 1; fi\ncase \"$1 $2\" in\n  'lists project-of') echo '{project}' ;;\n  'review key') k=$(git -C \"$3\" symbolic-ref -q --short HEAD) && echo \"branch:$k\" || echo \"detached:$(git -C \"$3\" rev-parse --short HEAD)\" ;;\n  'design places') printf '%s' '{places}' ;;\n  'design title') echo '{title}' ;;\n  'app-build --landing-coverage') {coverage} ;;\n  'item landed') {remove} ;;\nesac\nexit 0\n",
         log = log.display(),
         refuse = cues.refuse,
         says = if cues.says.is_empty() {
@@ -165,6 +168,10 @@ fn stub(f: &Fixture, cues: &Cues) -> (PathBuf, PathBuf) {
         no_design_file = cues.no_design_file,
         places = cues.places,
         coverage = or_true(cues.coverage).replace("{root}", &root),
+        remove = cues.remove_worktree.as_ref().map_or_else(
+            || "true".to_string(),
+            |dir| format!("rm -rf '{}'", dir.display()),
+        ),
     );
     std::fs::write(&stub, script).unwrap();
     std::fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -1637,10 +1644,27 @@ fn a_landing_whose_install_failed_says_so_and_names_the_step() {
     );
 }
 
+/// The questions open on the stack of project bae in <f>'s places.
+fn stacked(f: &Fixture) -> Vec<crate::lists::question::Question> {
+    crate::lists::store::Store::named(&f.scratch.places(), "bae")
+        .unwrap()
+        .load()
+        .unwrap()
+        .questions
+}
+
+fn init_bae(f: &Fixture) {
+    let words: Vec<String> = "init bae --repos repo --by tester"
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    crate::lists::lists_words(&f.scratch.tool(0), &words).unwrap();
+}
+
 #[test]
-fn a_main_checkout_that_cannot_fast_forward_leaves_the_landing_landed_and_says_how() {
+fn a_main_checkout_with_the_persons_work_stays_and_the_stack_asks_the_person_once() {
     let f = fixture("land-main-blocked", "true\n", None);
-    let command = format!("git -C {} merge --ff-only origin/main", f.main.display());
+    init_bae(&f);
     // The person's own commit in the main checkout.
     let local = commit_file(&f.main, "local.txt", "local\n", "the person's commit");
     let one = f.side(1, "a");
@@ -1649,10 +1673,11 @@ fn a_main_checkout_that_cannot_fast_forward_leaves_the_landing_landed_and_says_h
     assert!(
         code == 0
             && out.contains(&format!(
-                "MAIN CHECKOUT BEHIND: the landing is on origin/main, but git did not fast-forward the main checkout {}",
+                "the main checkout {} has 1 commit on main that origin/main lacks; asked the person on the stack",
                 f.main.display()
             ))
-            && out.contains(&command),
+            && !out.contains("run:")
+            && !out.contains("MAIN CHECKOUT BEHIND"),
         "{out}"
     );
     assert_eq!(main_of(&f), a, "the commits stay on origin/main");
@@ -1662,18 +1687,22 @@ fn a_main_checkout_that_cannot_fast_forward_leaves_the_landing_landed_and_says_h
         local,
         "land leaves the person's commit in place"
     );
+    let asked = stacked(&f);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(
+        asked[0].kind,
+        crate::lists::question::QuestionKind::YourStep
+    );
 
-    // The person's uncommitted file that the landing would overwrite.
+    // The person's uncommitted file that the landing would overwrite; the
+    // same question is already on the stack.
     git_out(&f.main, &["reset", "-q", "--hard", "origin/main"]);
     std::fs::write(f.main.join("b.txt"), "the person's\n").unwrap();
     let two = f.side(2, "b");
     let b = commit_file(&two, "b.txt", "b\n", "add b");
     let (code, out, _) = run_land(&f, &two, &["--done", "8", &b], project());
     assert!(
-        code == 0
-            && out.contains("MAIN CHECKOUT BEHIND")
-            && out.contains("git did not fast-forward")
-            && out.contains(&command),
+        code == 0 && out.contains("stop git from fast-forwarding it") && !out.contains("run:"),
         "{out}"
     );
     assert_eq!(head_of(&f.main), a);
@@ -1681,20 +1710,55 @@ fn a_main_checkout_that_cannot_fast_forward_leaves_the_landing_landed_and_says_h
         std::fs::read_to_string(f.main.join("b.txt")).unwrap(),
         "the person's\n"
     );
+    assert_eq!(stacked(&f).len(), 1, "one question for one checkout");
+}
 
-    // A main checkout on another branch.
-    std::fs::remove_file(f.main.join("b.txt")).unwrap();
+#[test]
+fn a_clean_main_checkout_on_another_branch_goes_back_to_main_and_follows_the_landing() {
+    let f = fixture("land-main-other-branch", "true\n", None);
     git_out(&f.main, &["checkout", "-q", "-b", "other"]);
-    let three = f.side(3, "c");
-    let c = commit_file(&three, "c.txt", "c\n", "add c");
-    let (code, out, _) = run_land(&f, &three, &["--done", "9", &c], project());
+    let one = f.side(1, "a");
+    let a = commit_file(&one, "a.txt", "a\n", "add a");
+    let (code, out, _) = run_land(&f, &one, &["--done", "7", &a], project());
     assert!(
-        code == 0
-            && out.contains("is on branch other, not main")
-            && out.contains("once the person checks out main there")
-            && out.contains(&command),
+        code == 0 && out.contains("fast-forwarded the main checkout"),
         "{out}"
     );
+    assert_eq!(branch_of(&f.main).as_deref(), Some("main"));
+    assert_eq!(head_of(&f.main), a);
+}
+
+#[test]
+fn a_landing_whose_worktree_folder_is_gone_still_fast_forwards_the_main_checkout() {
+    let f = fixture("land-main-gone", "true\n", None);
+    let one = f.side(1, "a");
+    let a = commit_file(&one, "a.txt", "a\n", "add a");
+    // An agent's landing script removes the worktree while land runs: the
+    // stand-in `builds` removes it when land records the landing.
+    let (stub, _) = stub(
+        &f,
+        &Cues {
+            remove_worktree: Some(one.clone()),
+            ..project()
+        },
+    );
+    let mut out = Vec::new();
+    let result = land(
+        &f,
+        &stub,
+        &[
+            one.display().to_string(),
+            "--done".into(),
+            "7".into(),
+            a.clone(),
+        ],
+        &mut out,
+    );
+    let out = String::from_utf8_lossy(&out).into_owned();
+    assert!(result.is_ok(), "{out}");
+    assert!(!one.exists(), "{out}");
+    assert!(out.contains("fast-forwarded the main checkout"), "{out}");
+    assert!(!out.contains("MAIN CHECKOUT BEHIND"), "{out}");
     assert_eq!(head_of(&f.main), a);
 }
 

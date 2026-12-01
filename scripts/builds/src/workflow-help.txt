@@ -575,8 +575,15 @@ the worktree.
     coordinator's to run down and fix.
   - After each landing, `builds land` fast-forwards the repo's main checkout
     to origin/main, which in agent-instructions installs what landed (`builds
-    help INSTALLING`). When land prints MAIN CHECKOUT BEHIND, tell the person
-    and give them the command it prints; never stash or reset their edits.
+    help INSTALLING`), whatever state the landing's worktree is in. A clean
+    main checkout on another branch goes back to main first. When the person's
+    own commits or edits are in the way, land puts a your-step question on the
+    stack and says so; no agent sends the person a fast-forward or any other
+    git command. An agent that finds a main checkout behind origin/main for
+    another reason runs `builds main sync`, which does the same for each main
+    checkout of the project, and only a main checkout with the person's own
+    work goes to the person, through the stack. Never stash or reset their
+    edits.
 
 
 DESIGN TERMS

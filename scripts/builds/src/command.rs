@@ -159,6 +159,9 @@ declare! {
         Next => [["next"]], ["builds next [--for coordinator|design-session] [--project P]"];
     }
     groups {
+        Main(main_sync::MainSync) {
+            Sync => [["main", "sync"]], ["builds main sync [--project P] [--by WHO]"];
+        }
         Web(web::Web) {
             Picture => [["web", "picture"]], [
                 "builds web picture <url> [--width N] [--full-page]",

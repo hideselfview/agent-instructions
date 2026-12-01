@@ -293,6 +293,7 @@ impl crate::command::Command {
             | Release
             | Retire
             | Discard
+            | Main(main_sync::Sync)
             | Programs
             | Queue
             | Takeover

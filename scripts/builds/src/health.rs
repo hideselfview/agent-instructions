@@ -2125,6 +2125,19 @@ fn claim_findings(failures: Vec<Advice>) -> Vec<Finding> {
 /// lists as findings.
 fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice>) -> Result<()> {
     if !stop_junk {
+        // Before health reads the main checkouts, so the reading lists only
+        // the ones builds could not move.
+        match crate::health_fix::forward_main_checkouts(tool) {
+            Ok(lines) => {
+                for line in &lines {
+                    crate::output::note(line);
+                }
+            }
+            Err(error) => crate::output::note(format!(
+                "could not bring the main checkouts forward: {}",
+                error.text()
+            )),
+        }
         // Before health reads the reviews, so the reading lists only the
         // ones that still hold work.
         match crate::health_fix::close_dead_reviews(tool) {

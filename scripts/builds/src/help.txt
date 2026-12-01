@@ -905,6 +905,21 @@ times` reads these records.
                               keeps the commits until it removes unreachable
                               objects. When git fails, running the same discard
                               again throws away and records what is left
+  {main sync}                 bring the main checkout of each repo of the
+                              project (of every project, with no --project)
+                              to origin/main, the way `land` does after a
+                              landing: a checkout that lacks commits of
+                              origin/main fast-forwards, and a clean one on
+                              another branch goes back to main first. A
+                              checkout with the person's own commits on main,
+                              or with uncommitted edits that stop the
+                              fast-forward or the switch, stays as it is, and
+                              builds puts a your-step question on the project's
+                              stack that names the checkout and the cause,
+                              once while it stays open. An agent that finds a
+                              main checkout behind origin/main runs this
+                              command, never a git command of its own and
+                              never a request to the person
   {retire}                    remove a clean, unclaimed side worktree and its
                               build root; refuses every other worktree, a
                               worktree an item runs in or keeps, one that
@@ -3897,11 +3912,12 @@ STATUS, HEALTH AND THE DASHBOARD
                               dashboard's last prune said; an
                               unclaimed worktree with commits waiting to land;
                               a project's main checkout whose main lacks
-                              commits that origin/main has (`git -C
-                              <checkout> merge --ff-only origin/main`; when the
-                              checkout is not on main or has commits
-                              origin/main lacks, the finding says what the
-                              person does first); a project's main checkout
+                              commits that origin/main has (`builds main
+                              sync`; health's fix pass already fast-forwards
+                              each such checkout that holds none of the
+                              person's work, and puts a your-step question on
+                              the stack for one that does, so a finding is
+                              one builds could not move); a project's main checkout
                               whose last install failed (install.sh's
                               record, as `land` reads it), with the commit and
                               step and the command that installs again, until
@@ -4975,14 +4991,20 @@ agent-instructions and run `review replay --rules-root` on it.
                               agent-instructions the checkout's post-merge hook
                               also runs install.sh, which installs the landed
                               change. Agents still never edit, build or commit
-                              in a main checkout. When the main checkout is
-                              not on main, or the person's commits or
-                              uncommitted edits there stop the fast-forward,
-                              land leaves the checkout as it is and prints a
-                              MAIN CHECKOUT BEHIND line that names the
-                              checkout, says why and gives the command to run;
-                              the landing still succeeds, with the commits on
-                              origin/main and the records written. When the
+                              in a main checkout. Land finds the main checkout
+                              when it opens the landing, so the fast-forward
+                              happens whatever state the landing's worktree is
+                              in afterwards, a removed folder included. A
+                              clean main checkout on another branch goes back
+                              to main first. When the person's own commits on
+                              main, or uncommitted edits that stop the
+                              fast-forward, are in the way, land leaves the
+                              checkout as it is, says so, and puts a your-step
+                              question on the project's stack (once while it
+                              stays open); it prints no command for anyone to
+                              run. The landing still succeeds, with the
+                              commits on origin/main and the records
+                              written. When the
                               last install.sh of the main checkout failed,
                               land also prints an INSTALL FAILED line that
                               names the commit, the step and the command to

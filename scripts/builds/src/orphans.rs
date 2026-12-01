@@ -272,6 +272,7 @@ impl crate::command::Command {
             | Release
             | Retire
             | Discard
+            | Main(main_sync::Sync)
             | AppBuild(
                 app_build::Build
                 | app_build::LandingCoverage

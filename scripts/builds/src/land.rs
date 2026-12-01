@@ -131,14 +131,13 @@
 //! checkout's post-merge hook then runs install.sh, which installs the landed
 //! builds and links the landed rules and skills; that install may move the
 //! stores, so it comes after every record, and it would wait forever for a
-//! use the landing still held. The main checkout is the
-//! person's: when it is not on main, or git refuses the fast-forward because
-//! the person's commits or uncommitted edits there are in the way, land
-//! leaves it as it is and prints a line that starts with MAIN CHECKOUT
-//! BEHIND, says which checkout and why, and gives the command to run once the
-//! person checks out main there, or pushes, commits or removes those commits
-//! and edits. The landing still succeeds: the
-//! commits stay on origin/main and the records stay written.
+//! use the landing still held. Land finds the main checkout when it opens the
+//! landing, so the fast-forward does not depend on the worktree's folder
+//! afterwards. A clean main checkout on another branch goes back to main
+//! first. A main checkout with the person's own commits or edits in the way
+//! stays as it is, and land puts a your-step question on the project's stack
+//! (main_checkout.rs). The landing still succeeds: the commits stay on
+//! origin/main and the records stay written.
 //!
 //! The store's checks and records run as `builds` commands of this same
 //! program, so their output is held back and shown only when one fails.
@@ -215,14 +214,14 @@ fn land_recorded(
     let Ended {
         result,
         run,
-        pushed_from,
+        pushed_to,
     } = land_profiled(machine, program, args, out);
     if let Some(run) = &run {
         record_run(machine.places, run);
     }
     drop(stores);
-    if let Some(workdir) = &pushed_from {
-        forward_main_checkout(workdir, out);
+    if let Some(main) = &pushed_to {
+        forward_main_checkout(machine.places, main, run.as_deref(), out);
     }
     result
 }
@@ -642,6 +641,9 @@ struct Landing<'a> {
     machine: crate::checks::Machine<'a>,
     program: &'a Path,
     workdir: PathBuf,
+    /// The repo's main checkout, read when the landing opened: the worktree's
+    /// folder may be gone once the landing ends.
+    main: PathBuf,
     request: Request,
     start: Start,
     /// What the store records the landing under; None when the repo is in no
@@ -1211,9 +1213,6 @@ impl Landing<'_> {
         let Some(Recording { project, by, .. }) = self.recording.as_ref() else {
             return Ok(None);
         };
-        let Some(checkout) = crate::checkout::Checkout::at(&self.workdir)? else {
-            fail!("git finds no checkout at {}", self.workdir.display());
-        };
         let items = self
             .request
             .items
@@ -1233,7 +1232,7 @@ impl Landing<'_> {
         Ok(Some(LandRun {
             project: project.clone(),
             started_at,
-            repo: checkout.repo(),
+            repo: crate::checkout::file_name(&self.main),
             worktree: self.workdir.display().to_string(),
             branch: match &self.start {
                 Start::Branch(branch) => Some(branch.clone()),
@@ -1268,76 +1267,26 @@ fn require_claim(workdir: &Path, out: &mut Report) -> Result<String> {
     }
 }
 
-/// Fast-forwards the main checkout of the repo of <workdir> to origin/main,
-/// and prints a MAIN CHECKOUT BEHIND line, which says why and gives the
-/// command to run, when the checkout is not on main or git refuses the
-/// fast-forward (the person's commits or uncommitted edits there stop it).
-fn forward_main_checkout(workdir: &Path, out: &mut Report) {
-    let behind = |out: &mut Report, what: String| {
-        out.say(format!(
-            "MAIN CHECKOUT BEHIND: the landing is on origin/main, but {what}"
-        ));
+/// Brings the main checkout <main> forward to origin/main (`main_checkout::
+/// settle`) and says what happened: a main checkout with the person's own
+/// commits or edits in the way gets a your-step question on the stack of the
+/// landing's project, which <run> names.
+fn forward_main_checkout(
+    places: &crate::places::Places,
+    main: &Path,
+    run: Option<&LandRun>,
+    out: &mut Report,
+) {
+    let stamp = crate::lists::Stamp {
+        at: crate::app_timing::now(),
+        by: run.map_or_else(|| "land".to_string(), |run| run.by.clone()),
     };
-    let main = match crate::checkout::Checkout::at(workdir) {
-        Ok(Some(checkout)) => checkout.main,
-        found => {
-            let why = match found {
-                Err(error) => error.text(),
-                _ => "git finds no checkout there".to_string(),
-            };
-            behind(
-                out,
-                format!(
-                    "land could not find the main checkout of {}: {why}",
-                    workdir.display()
-                ),
-            );
-            return;
-        }
-    };
-    let command = crate::main_checkout::forward_command(&main);
-    let Some(on) = git_text(&main, &["branch", "--show-current"]) else {
-        behind(
-            out,
-            format!(
-                "git could not say which branch the main checkout {} is on",
-                main.display()
-            ),
-        );
-        return;
-    };
-    let on = (!on.is_empty()).then_some(on);
-    if let Some(why) = crate::main_checkout::off_main(on.as_deref()) {
-        behind(
-            out,
-            format!(
-                "the main checkout {} {why}, so land left it as it is; once the person checks out main there, run: {command}",
-                main.display()
-            ),
-        );
-        return;
+    let project = run.map(|run| run.project.as_str());
+    let lines = crate::main_checkout::settle(places, project, main, &stamp);
+    for line in lines {
+        out.say(line);
     }
-    let mut merge = git(&main);
-    merge.args(["merge", "--ff-only", "origin/main"]);
-    let (ok, said) = merged(merge);
-    if ok {
-        out.say(format!(
-            "fast-forwarded the main checkout {} to origin/main",
-            main.display()
-        ));
-        if !said.is_empty() {
-            out.pass_through(&said);
-        }
-    } else {
-        behind(
-            out,
-            format!(
-                "git did not fast-forward the main checkout {}:\n{said}\nThe person's commits or uncommitted edits there stop the fast-forward; once the person pushes, commits or removes them, run: {command}",
-                main.display()
-            ),
-        );
-    }
-    report_failed_install(&main, out);
+    report_failed_install(main, out);
 }
 
 /// Prints an INSTALL FAILED line when the last install of the main checkout
@@ -1362,9 +1311,9 @@ struct Ended {
     /// as far as reading which one; boxed, since a run that got no further
     /// holds nothing.
     run: Option<Box<LandRun>>,
-    /// The worktree the landing pushed from, whose repo's main checkout land
+    /// The main checkout of the repo the landing pushed to, which land
     /// fast-forwards; None when the landing pushed nothing.
-    pushed_from: Option<PathBuf>,
+    pushed_to: Option<PathBuf>,
 }
 
 impl Ended {
@@ -1372,7 +1321,7 @@ impl Ended {
         Ended {
             result,
             run: None,
-            pushed_from: None,
+            pushed_to: None,
         }
     }
 }
@@ -1429,7 +1378,7 @@ fn land_profiled(
     Ended {
         result,
         run,
-        pushed_from: landing.pushed.get().then(|| landing.workdir.clone()),
+        pushed_to: landing.pushed.get().then(|| landing.main.clone()),
     }
 }
 
@@ -1443,6 +1392,9 @@ fn open_landing<'a>(
 ) -> Result<Landing<'a>> {
     let mut request = parse(args, out)?;
     let start = Start::read(&workdir)?;
+    let Some(checkout) = crate::checkout::Checkout::at(&workdir)? else {
+        fail!("git finds no checkout at {}", workdir.display());
+    };
     require_clean(&workdir, out)?;
     // Commits read from the branch are on its HEAD by construction.
     request.shas = if request.shas.is_empty() {
@@ -1454,6 +1406,7 @@ fn open_landing<'a>(
         machine,
         program,
         workdir,
+        main: checkout.main,
         request,
         start,
         recording: None,

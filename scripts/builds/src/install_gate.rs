@@ -856,6 +856,7 @@ impl crate::command::Command {
             | Release
             | Retire
             | Discard
+            | Main(main_sync::Sync)
             | Cargo
             | AppBuild(
                 app_build::Build

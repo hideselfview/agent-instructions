@@ -54,6 +54,7 @@ impl Args {
             | Cargo
             | Claim
             | Discard
+            | Main(main_sync::Sync)
             | Lake
             | Land
             | New
