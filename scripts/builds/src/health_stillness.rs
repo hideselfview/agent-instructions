@@ -788,7 +788,6 @@ fn process_work(
                     .get(&row.ppid)
                     .into_iter()
                     .flatten()
-                    .filter(|peer| **peer != pid)
                     .filter_map(|peer| by_pid.get(peer))
                     .any(|peer| command_kind(peer).is_some());
             work.report = command_kind(row).is_some() || !has_peer;

@@ -3836,7 +3836,12 @@ STATUS, HEALTH AND THE DASHBOARD
                                 record or a board comparison running, waits on
                                 that command: it has a line only once the
                                 command last moved that long ago, and the line
-                                names the command.
+                                names the command. A process that shares its
+                                parent shell with a builds command, such as
+                                the `tail -30` of `builds agent run ... |
+                                tail -30`, reads the command's output, so it
+                                has no line of its own: the command's line
+                                says when the pipeline stopped moving.
                               - last, whether the coordinator's health
                                 schedule has work to watch. Health keeps
                                 the schedule needed while it sees open work
