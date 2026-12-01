@@ -639,6 +639,7 @@ pub(super) fn waiting_matters(db: &Connection, landing: i64) -> Result<Vec<Waiti
             found.push(Waiting {
                 finding,
                 matter: Matter::Settle,
+                disputed_at: None,
             });
         } else if let Some(dispute) = dispute_of(db, finding.id)?
             && waits_for_answer(&finding, &dispute)
@@ -646,6 +647,7 @@ pub(super) fn waiting_matters(db: &Connection, landing: i64) -> Result<Vec<Waiti
             found.push(Waiting {
                 finding,
                 matter: Matter::Answer,
+                disputed_at: Some(dispute.at),
             });
         }
     }
@@ -656,6 +658,8 @@ pub(super) fn waiting_matters(db: &Connection, landing: i64) -> Result<Vec<Waiti
 pub(super) struct Waiting {
     pub finding: Finding,
     pub matter: Matter,
+    /// When the dispute was made, for the matter of answering it.
+    pub disputed_at: Option<i64>,
 }
 
 /// The findings of review landing <landing> that wait on the judge.

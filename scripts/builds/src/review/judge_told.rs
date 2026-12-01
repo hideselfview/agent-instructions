@@ -177,16 +177,11 @@ pub fn oldest_waiting_without_judge(
     let older = |known: Option<i64>, at: i64| Some(known.map_or(at, |known| known.min(at)));
     let mut runs = BTreeSet::new();
     for waiting in waiting_in(&read)? {
-        match waiting.matter {
-            Matter::Settle => {
+        match waiting.disputed_at {
+            None => {
                 runs.insert(waiting.finding.run_id);
             }
-            Matter::Answer => {
-                let Some(dispute) = judge::dispute_of(&read, waiting.finding.id)? else {
-                    fail!("nobody disputed finding {}", waiting.finding.id);
-                };
-                oldest.answer = older(oldest.answer, dispute.at);
-            }
+            Some(at) => oldest.answer = older(oldest.answer, at),
         }
     }
     for run in runs {
