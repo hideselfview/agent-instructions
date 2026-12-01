@@ -151,6 +151,7 @@ mod lock_wait;
 mod lock_wake;
 mod main_checkout;
 mod manifest;
+mod merged_command;
 mod migrate;
 mod model_tier;
 mod orphans;

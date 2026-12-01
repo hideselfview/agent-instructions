@@ -136,7 +136,7 @@ pub fn bring_forward(main: &Path) -> Result<Forward, String> {
 fn moving(main: &Path, args: &[&str]) -> Result<String, String> {
     let mut command = boards::git(main);
     command.args(args);
-    let (ok, said) = crate::land::merged(command);
+    let (ok, said) = crate::merged_command::merged(command);
     if ok { Ok(said) } else { Err(said) }
 }
 
