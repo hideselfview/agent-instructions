@@ -936,7 +936,7 @@ fn a_lane_whose_picture_folder_caches_every_shot_has_no_capture_step() {
         &[],
         Shooting {
             folder_caches: true,
-            ..Shooting::default()
+            phase: Phase::Whole,
         },
         &|_| Ok(None),
     )
@@ -977,7 +977,7 @@ fn a_single_prefix_read_from_a_caching_picture_folder_captures_nothing_and_takes
         &windowed,
         Shooting {
             folder_caches: true,
-            ..Shooting::default()
+            phase: Phase::Whole,
         },
         &|_| Ok(None),
     )
@@ -2795,8 +2795,8 @@ fn a_probe_lists_every_finding_without_a_before_run_and_a_final_check_reports_th
         &picks,
         &[],
         Shooting {
+            folder_caches: false,
             phase: Phase::Probe,
-            ..Shooting::default()
         },
         &|_| Ok(None),
     )

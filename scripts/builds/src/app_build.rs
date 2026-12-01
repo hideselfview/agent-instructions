@@ -432,14 +432,14 @@ fn lane_steps(
         names,
         picks,
         windowed,
-        Shooting::default(),
+        Shooting::whole(),
         program_of,
     )
 }
 
 /// How a lane's shots relate to the pictures in the picture folder, for
 /// `lane_steps_with`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Shooting {
     /// The picture folder caches every shot of the picks: no step captures,
     /// since no app is built.
@@ -452,6 +452,16 @@ struct Shooting {
     /// probe's did: it reads the pictures and reports each shot the folder
     /// lacks as one that capture wrote no usable shot of.
     phase: Phase,
+}
+
+impl Shooting {
+    /// The shots of a whole build of a commit, which capture for themselves.
+    fn whole() -> Self {
+        Shooting {
+            folder_caches: false,
+            phase: Phase::Whole,
+        }
+    }
 }
 
 /// The steps that build what the test lines run that run <lane>'s test
@@ -2656,11 +2666,10 @@ struct CommitRun<'a> {
 type Probed = std::result::Result<BTreeSet<String>, String>;
 
 /// Which part of a build's work on its commit a `CommitRun` is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     /// All of it: the steps, the tests and the shots, which compare with the
     /// merge base's runs.
-    #[default]
     Whole,
     /// The steps, the tests and the shots with nothing to compare with: the
     /// check lists every finding and fails no pair, and the build reads which
