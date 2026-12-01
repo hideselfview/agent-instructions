@@ -1490,12 +1490,12 @@ fn app_build_with_no_step_named_builds_both_lanes_and_runs_each_class_and_shots_
     assert!(built.status.success(), "{said}");
     let log = volume.log();
     let count = |line: &str| log.iter().filter(|l| *l == line).count();
-    // The merge base's `needs` step, then the branch's step and the run of
-    // the test line, in each lane.
-    assert_eq!(count("end one"), 3, "{log:?}\n{said}");
-    assert_eq!(count("end droid"), 3, "{log:?}\n{said}");
-    // Each lane's shots run, first at the merge base, then on the branch,
-    // comparing with the merge base's run.
+    // The branch's step and the run of the test line, in each lane: the
+    // shots have no findings, so no run of the merge base is made.
+    assert_eq!(count("end one"), 2, "{log:?}\n{said}");
+    assert_eq!(count("end droid"), 2, "{log:?}\n{said}");
+    // Each lane's shots run first as a probe that lists every finding, then
+    // as the check, which compares with no merge base run.
     for prefix in ["mac.a.", "android.a."] {
         let runs: Vec<&String> = log
             .iter()
@@ -1504,7 +1504,7 @@ fn app_build_with_no_step_named_builds_both_lanes_and_runs_each_class_and_shots_
         assert_eq!(runs.len(), 2, "{log:?}\n{said}");
         assert!(!runs[0].contains("--before"), "{log:?}");
         assert!(runs[0].contains("--base"), "{log:?}");
-        assert!(runs[1].contains("--before"), "{log:?}");
+        assert!(!runs[1].contains("--before"), "{log:?}");
         assert!(!runs[1].contains("--base"), "{log:?}");
     }
 }
@@ -1697,7 +1697,12 @@ esac
 report=\"$QUEUE_TEST_DIR/report-$$\"
 mkdir -p \"$report\"
 echo '<html></html>' > \"$report/index.html\"
-echo '{{\"version\": \"{}\", \"capture_version\": \"'\"$capture\"'\", \"commit\": \"c\", \"scenes\": [], \"boards\": {{}}, \"findings\": [], \"failed\": [], \"failing\": [], \"problems\": 0}}' > \"$report/findings.json\"
+scenes=\"\"; findings=\"\"
+if [ -f \"$QUEUE_TEST_DIR/has-findings\" ]; then
+scenes='\"mac.a.one\"'
+findings='{{\"scene\": \"mac.a.one\", \"level\": \"finding\", \"kind\": \"missing\", \"element\": {{\"role\": \"text\", \"words\": \"Beta\"}}, \"sentence\": \"missing Beta\"}}'
+fi
+echo '{{\"version\": \"{}\", \"capture_version\": \"'\"$capture\"'\", \"commit\": \"c\", \"scenes\": ['\"$scenes\"'], \"boards\": {{}}, \"findings\": ['\"$findings\"'], \"failed\": [], \"failing\": [], \"problems\": 0}}' > \"$report/findings.json\"
 echo \"builds shots: report at $report/index.html\" >&2
 ",
             env!("CAPTURE_ANDROID_SOURCE"),
@@ -1875,7 +1880,8 @@ fn cached_shots_do_not_skip_a_changed_lane_without_coverage() {
 }
 
 /// A stand-in shots run whose report checks the scenes `--only` names, or
-/// else those of the two declared that its prefix starts.
+/// else those of the two declared that its prefix starts, and lists a finding
+/// for each.
 fn scene_report_hook() -> String {
     format!(
         r#"only=""; select=""; flag=""
@@ -1888,11 +1894,15 @@ for scene in mac.a.one mac.a.two; do
 case "$scene" in "$select"*) only="$only $scene" ;; esac
 done
 fi
-list=""; for scene in $only; do list="$list${{list:+,}}\"$scene\""; done
+list=""; records=""
+for scene in $only; do
+list="$list${{list:+,}}\"$scene\""
+records="$records${{records:+,}}{{\"scene\": \"$scene\", \"level\": \"finding\", \"kind\": \"missing\", \"element\": {{\"role\": \"text\", \"words\": \"Beta\"}}, \"sentence\": \"missing Beta\"}}"
+done
 report="$QUEUE_TEST_DIR/report-$$"
 mkdir -p "$report"
 echo '<html></html>' > "$report/index.html"
-echo "{{\"version\": \"{comparison}\", \"capture_version\": \"{capture}\", \"commit\": \"c\", \"scenes\": [$list], \"boards\": {{}}, \"seen\": {{}}, \"sizes\": {{}}, \"components\": [], \"findings\": [], \"failed\": [], \"failing\": [], \"problems\": 0}}" > "$report/findings.json"
+echo "{{\"version\": \"{comparison}\", \"capture_version\": \"{capture}\", \"commit\": \"c\", \"scenes\": [$list], \"boards\": {{}}, \"seen\": {{}}, \"sizes\": {{}}, \"components\": [], \"findings\": [$records], \"failed\": [], \"failing\": [], \"problems\": 0}}" > "$report/findings.json"
 echo "builds shots: report at $report/index.html" >&2
 exit 0"#,
         comparison = env!("COMPARISON_SOURCE"),
@@ -1937,20 +1947,19 @@ fn a_base_build_shoots_only_the_boards_the_saved_runs_lack() {
     let said = build("mac.a.");
     let runs = base_runs(&volume);
     assert_eq!(runs.len(), 2, "{runs:?}\n{said}");
-    assert!(runs[1].contains("--only mac.a.two"), "{runs:?}");
-    assert!(!runs[1].contains("--only mac.a.one"), "{runs:?}");
-    // The base's run of the prefix holds the saved board and the new one.
+    assert!(
+        runs[1].starts_with("shots --select mac.a.two "),
+        "the base run takes only the scene that has no saved run: {runs:?}"
+    );
+    // The base's run of that scene is cached under its own name.
     let saved = volume.dir.join(format!(
-        "volume/shots/demo/runs/{base}/mac/26B131-17C529/mac.a./{}/{}/report/findings.json",
+        "volume/shots/demo/runs/{base}/mac/26B131-17C529/mac.a.two/{}/{}/report/findings.json",
         env!("CAPTURE_MAC_SOURCE"),
         env!("COMPARISON_SOURCE")
     ));
     let file: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
-    assert_eq!(
-        file["scenes"],
-        serde_json::json!(["mac.a.one", "mac.a.two"])
-    );
+    assert_eq!(file["scenes"], serde_json::json!(["mac.a.two"]));
 }
 
 #[test]
@@ -2028,6 +2037,7 @@ fn a_passing_recheck_reports_the_failed_source_and_runs_the_requested_test() {
 fn a_branch_whose_merge_base_has_no_run_builds_the_base_and_the_branch_in_one_lane_turn() {
     let volume = Volume::new("base-same-turn");
     volume.app_repo_with(SHOTS_CONFIG);
+    std::fs::write(volume.dir.join("has-findings"), "").unwrap();
     let top = volume.dir.join("checkout");
     let base = commit_shots(&top, "");
     branch_from_main(&top, "work", "mac/Foo.txt");
@@ -2147,6 +2157,7 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_nothing
 fn a_lane_with_two_shots_prefixes_captures_once_and_checks_both_in_one_run_without_capturing() {
     let volume = Volume::new("capture-once");
     volume.app_repo_with(SHOTS_CONFIG);
+    std::fs::write(volume.dir.join("has-findings"), "").unwrap();
     let top = volume.dir.join("checkout");
     commit_shots(&top, "");
     declare_scenes(
@@ -2178,17 +2189,16 @@ fn a_lane_with_two_shots_prefixes_captures_once_and_checks_both_in_one_run_witho
         .collect();
     assert_eq!(
         captures.len(),
-        2,
-        "one at the merge base, one at the branch: {log:?}"
+        1,
+        "the branch's shots are taken once; the merge base takes the one scene with findings on its own: {log:?}"
     );
-    for capture in captures {
-        assert!(
-            capture.starts_with("shots --select mac.a. --select mac.b. ")
-                && !capture.contains("--base")
-                && !capture.contains("--before"),
-            "{capture}"
-        );
-    }
+    assert!(
+        captures[0].starts_with("shots --select mac.a. --select mac.b. ")
+            && !captures[0].contains("--base")
+            && !captures[0].contains("--before"),
+        "{}",
+        captures[0]
+    );
     let runs: Vec<String> = shots_runs(&volume, "mac.a.")
         .into_iter()
         .filter(|run| !run.contains("--capture-only"))
@@ -2196,15 +2206,23 @@ fn a_lane_with_two_shots_prefixes_captures_once_and_checks_both_in_one_run_witho
     assert_eq!(
         runs.len(),
         2,
-        "one check run at the merge base and one at the branch, each over both prefixes: {log:?}"
+        "the probe and the check, each over both prefixes: {log:?}"
     );
-    for run in runs {
+    for run in &runs {
         assert!(
             run.starts_with("shots --select mac.a. --select mac.b. ")
                 && run.contains("--no-capture"),
             "{run}"
         );
     }
+    assert!(
+        runs[0].contains("--base") && !runs[0].contains("--before"),
+        "{runs:?}"
+    );
+    assert!(
+        runs[1].contains("--before") && !runs[1].contains("--base"),
+        "{runs:?}"
+    );
 }
 
 /// A base run whose capture fails, with no findings, fails the branch's
@@ -2213,6 +2231,7 @@ fn a_lane_with_two_shots_prefixes_captures_once_and_checks_both_in_one_run_witho
 fn a_base_run_whose_capture_fails_fails_the_branch_build_with_its_output() {
     let volume = Volume::new("base-capture-fails");
     volume.app_repo_with(SHOTS_CONFIG);
+    std::fs::write(volume.dir.join("has-findings"), "").unwrap();
     let project = volume.run(&["lists", "init", "demo", "--repos", "demo", "--by", "test"]);
     assert!(
         project.status.success(),
@@ -2222,7 +2241,7 @@ fn a_base_run_whose_capture_fails_fails_the_branch_build_with_its_output() {
     let top = volume.dir.join("checkout");
     commit_shots(
         &top,
-        "case \" $* \" in *\" --base \"*) echo 'base-capture-crashed' >&2; exit 1;; esac",
+        "case \" $* \" in *\" --select mac.a.one \"*\" --base \"*) echo 'base-capture-crashed' >&2; exit 1;; esac",
     );
     branch_from_main(&top, "work", "mac/Foo.txt");
     volume.open_gate("one");
@@ -2236,7 +2255,7 @@ fn a_base_run_whose_capture_fails_fails_the_branch_build_with_its_output() {
     assert_eq!(
         runs.len(),
         1,
-        "the branch's own run never started: {runs:?}"
+        "the branch's own check never started: {runs:?}"
     );
     let passing = volume.run(&["app-build", "demo", "work", "one"]);
     assert!(
@@ -2270,8 +2289,14 @@ fn a_base_run_whose_capture_fails_fails_the_branch_build_with_its_output() {
 fn two_builds_with_one_merge_base_build_its_run_once_and_the_other_waits_for_it() {
     let volume = Volume::new("base-lock");
     volume.app_repo_with(SHOTS_CONFIG);
+    std::fs::write(volume.dir.join("has-findings"), "").unwrap();
     let top = volume.dir.join("checkout");
-    commit_shots(&top, "");
+    // The run of the scene with findings at the merge base waits until the
+    // test lets it go, so the second build reaches the merge base meanwhile.
+    commit_shots(
+        &top,
+        "case \" $* \" in *\" --select mac.a.one \"*) while [ ! -e \"$QUEUE_TEST_DIR/go-base\" ]; do sleep 0.05; done;; esac",
+    );
     branch_from_main(&top, "work-a", "mac/A.txt");
     branch_from_main(&top, "work-b", "mac/B.txt");
     let second = volume.dir.join("checkout-mac-2");
@@ -2307,24 +2332,33 @@ fn two_builds_with_one_merge_base_build_its_run_once_and_the_other_waits_for_it(
         )
     };
     let (a_said, b_said) = (volume.dir.join("a.err"), volume.dir.join("b.err"));
+    volume.open_gate("one");
     let mut a = start("work-a", &a_said);
-    // A holds the base run's lock, in its build of the merge base.
-    volume.until_logged("start one");
+    // A holds the base run's lock, in its run of the merge base.
+    until("A runs the scene at the merge base", || {
+        volume
+            .log()
+            .iter()
+            .any(|line| line.starts_with("shots --select mac.a.one "))
+    });
     let mut b = start("work-b", &b_said);
     until("B waits for A's run of the merge base", || {
         std::fs::read_to_string(&b_said)
             .unwrap_or_default()
             .contains("being made by another build")
     });
-    volume.open_gate("one");
+    volume.open_gate("base");
     assert!(a.wait().unwrap().success());
     assert!(b.wait().unwrap().success());
-    let runs = shots_runs(&volume, "mac.a.");
-    assert_eq!(runs.len(), 3, "{runs:?}");
+    let base_runs: Vec<String> = volume
+        .log()
+        .into_iter()
+        .filter(|line| line.starts_with("shots --select mac.a.one "))
+        .collect();
     assert_eq!(
-        runs.iter().filter(|run| run.contains("--base")).count(),
+        base_runs.len(),
         1,
-        "one build made the base run: {runs:?}"
+        "one build made the base run: {base_runs:?}"
     );
 }
 
@@ -2335,6 +2369,7 @@ fn two_builds_with_one_merge_base_build_its_run_once_and_the_other_waits_for_it(
 fn a_run_of_the_merge_base_made_in_another_environment_is_no_run_to_compare_with() {
     let volume = Volume::new("base-environment");
     volume.app_repo_with(SHOTS_CONFIG);
+    std::fs::write(volume.dir.join("has-findings"), "").unwrap();
     let top = volume.dir.join("checkout");
     let base = commit_shots(&top, "");
     branch_from_main(&top, "work", "mac/Foo.txt");
@@ -2361,5 +2396,35 @@ fn a_run_of_the_merge_base_made_in_another_environment_is_no_run_to_compare_with
     assert!(
         said.contains("environment 27A100-17C529"),
         "the lane says which environment it draws in: {said}"
+    );
+}
+
+/// A build whose shots have no findings compares with no merge base run, so
+/// it makes none: the merge base is neither built nor shot.
+#[test]
+fn a_build_whose_shots_have_no_findings_makes_no_run_of_the_merge_base() {
+    let volume = Volume::new("clean-no-base");
+    volume.app_repo_with(SHOTS_CONFIG);
+    let top = volume.dir.join("checkout");
+    commit_shots(&top, "");
+    branch_from_main(&top, "work", "mac/Foo.txt");
+    volume.open_gate("one");
+    let built = volume.run(&["app-build", "demo", "work", "--shots", "mac.a."]);
+    let said = String::from_utf8_lossy(&built.stderr).into_owned();
+    assert!(built.status.success(), "{said}");
+    let log = volume.log();
+    assert_eq!(
+        log.iter().filter(|line| *line == "end one").count(),
+        1,
+        "the app is built once, at the branch: {log:?}\n{said}"
+    );
+    let runs = shots_runs(&volume, "mac.a.");
+    assert_eq!(runs.len(), 2, "the probe and the check: {log:?}");
+    assert!(runs[0].contains("--base"), "{runs:?}");
+    assert!(
+        runs[1].contains("--after-capture")
+            && !runs[1].contains("--before")
+            && !runs[1].contains("--base"),
+        "{runs:?}"
     );
 }

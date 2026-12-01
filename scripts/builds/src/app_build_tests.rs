@@ -928,7 +928,19 @@ fn a_lane_whose_picture_folder_caches_every_shot_has_no_capture_step() {
         Pick::Shots(Lane::MAC, shots::Prefix::parse("mac.a.").unwrap()),
         Pick::Shots(Lane::MAC, shots::Prefix::parse("mac.b.").unwrap()),
     ];
-    let steps = lane_steps_with(&config, Lane::MAC, &[], &picks, &[], true, &|_| Ok(None)).unwrap();
+    let steps = lane_steps_with(
+        &config,
+        Lane::MAC,
+        &[],
+        &picks,
+        &[],
+        Shooting {
+            folder_caches: true,
+            ..Shooting::default()
+        },
+        &|_| Ok(None),
+    )
+    .unwrap();
     assert_eq!(names(&steps), vec!["shots mac.a. mac.b."]);
     assert_eq!(
         steps[0].command,
@@ -957,9 +969,18 @@ fn a_single_prefix_read_from_a_caching_picture_folder_captures_nothing_and_takes
         shots::Prefix::parse("mac.a.").unwrap(),
     )];
     let windowed = [("mac.a.".to_string(), Access::Exclusive)];
-    let steps = lane_steps_with(&config, Lane::MAC, &[], &picks, &windowed, true, &|_| {
-        Ok(None)
-    })
+    let steps = lane_steps_with(
+        &config,
+        Lane::MAC,
+        &[],
+        &picks,
+        &windowed,
+        Shooting {
+            folder_caches: true,
+            ..Shooting::default()
+        },
+        &|_| Ok(None),
+    )
     .unwrap();
     assert_eq!(names(&steps), vec!["shots mac.a."]);
     assert!(steps[0].command.contains(&"--no-capture".to_string()));
@@ -1677,6 +1698,8 @@ fn a_store(places: &Places) -> ShotsCache {
         ]
         .map(|prefix| (prefix.to_string(), BaseRun::Saved))
         .to_vec(),
+        probe: false,
+        probed: std::sync::Mutex::new(None),
     }
 }
 
@@ -2184,6 +2207,7 @@ fn a_lanes_shots_runs_compare_with_the_cached_run_of_the_merge_base_and_a_run_of
             false,
             false,
             Building::Commit { built: &[] },
+            false,
             Path::new("/nonexistent/builds"),
         )
     };
@@ -2237,6 +2261,7 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_no_run(
         false,
         false,
         Building::Commit { built: &[] },
+        false,
         Path::new("/nonexistent/builds"),
     )
     .unwrap();
@@ -2315,6 +2340,7 @@ fn plans_over_a_base_without_the_lanes_shots(base_config: Option<&str>) {
         false,
         false,
         Building::Commit { built: &[] },
+        false,
         Path::new("/nonexistent/builds"),
     )
     .unwrap();
@@ -2753,4 +2779,60 @@ fn a_run_in_several_simulator_devices_names_them_all_in_its_environment() {
         ["env", "BUILDS_SIMULATOR=A1", "BUILDS_SIMULATORS=A1", "run"]
     );
     assert_eq!(in_simulator(vec!["run".to_string()], &[]), ["run"]);
+}
+
+#[test]
+fn a_probe_lists_every_finding_without_a_before_run_and_a_final_check_reports_the_shots_the_capture_lacked()
+ {
+    let config = parse_config("shots mac ./s --select {select}\n").unwrap();
+    let picks = [
+        Pick::Shots(Lane::MAC, shots::Prefix::parse("mac.a.").unwrap()),
+        Pick::Shots(Lane::MAC, shots::Prefix::parse("mac.b.").unwrap()),
+    ];
+    let probe = lane_steps_with(
+        &config,
+        Lane::MAC,
+        &[],
+        &picks,
+        &[],
+        Shooting {
+            probe: true,
+            ..Shooting::default()
+        },
+        &|_| Ok(None),
+    )
+    .unwrap();
+    assert_eq!(
+        names(&probe),
+        vec!["capture shots mac.a. mac.b.", "shots mac.a. mac.b."]
+    );
+    assert!(
+        probe[1]
+            .command
+            .ends_with(&args(&["--no-capture", "--after-capture", "--base"])),
+        "{:?}",
+        probe[1].command
+    );
+    assert!(!probe[0].command.contains(&"--base".to_string()));
+    let last = lane_steps_with(
+        &config,
+        Lane::MAC,
+        &[],
+        &picks,
+        &[],
+        Shooting {
+            folder_caches: true,
+            after_earlier_capture: true,
+            ..Shooting::default()
+        },
+        &|_| Ok(None),
+    )
+    .unwrap();
+    assert_eq!(names(&last), vec!["shots mac.a. mac.b."]);
+    assert!(
+        last[0]
+            .command
+            .ends_with(&args(&["--no-capture", "--after-capture"]))
+    );
+    assert!(!last[0].command.contains(&"--base".to_string()));
 }

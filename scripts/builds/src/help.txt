@@ -2038,28 +2038,40 @@ report holds findings.json. When no one run covers the prefix, and the runs
 of narrower prefixes (made in that environment by those versions) together
 tried every shot that the merge base declares under it, builds saves them as
 the run of the prefix, with each scene from the newest run that tried it and
-with no report page. When builds has none cached, the lane's process
-that builds the branch builds the merge base first, in the same app checkout
+with no report page. When every prefix the branch's shots pick has such a run
+cached, the lane builds the branch and compares with those runs. When some
+prefix has none, the lane checks the branch's own shots first, in a probe: the
+lane's steps and tests run, and a capture step and a check step run with
+`--base`, so that the check lists every finding and fails no pair and caches
+nothing. builds reads the scenes with findings from the probe's report. A scene
+with no finding passes whatever the merge base held, so the lane makes no run
+of the merge base for it. For the scenes with findings that no cached run
+covers, the lane's process makes the merge base's run in the same app checkout
 and the same turn of the lane's queue: it takes a lock on the lane's runs of
 that merge base (the file base-run-<lane>-<commit>.lock in the repo's folder
 on the build volume), checks out the merge base, runs the lane's `needs`
 steps there (none when the picture folder caches every shot the runs take for
-the merge base's app tree), runs the prefixes it lacks with `--base`, caches
-their findings, and then checks out the branch and builds it as usual. When
-runs of narrower prefixes hold some of a lacking prefix's shots, its run at
-the merge base takes only the others, which builds names with one `--only
-<name>` for each (the capture step names those and every shot of its other
-prefixes), and builds saves what the run found with what those runs hold as
-the run of the prefix. The cap deletes none of those runs until then. A build
-that finds the run being made waits for the lock, then finds the run cached
-and builds none. A prefix that starts no shot declared at the merge base needs
-no run there: the branch's run compares it with an empty run
+the merge base's app tree), runs each of those scenes, named as a prefix of
+its own, with `--base`, and caches their findings. It then checks out the
+branch again and runs the check step alone, which reads the shots the probe
+took (so it builds nothing and takes no shot), passes `--after-capture`, and
+compares each scene with the merge base's run of its prefix or of the scene.
+Only that check step caches the branch's runs, one for each prefix with its
+own verdict, so a build whose shots have no findings builds and shoots no
+merge base. When runs of narrower prefixes hold some of a lacking prefix's
+shots, its run at the merge base takes only the others, which builds names
+with one `--only <name>` for each (the capture step names those and every
+shot of its other prefixes), and builds saves what the run found with what
+those runs hold as the run of the prefix. The cap deletes none of those runs
+until then. A build that finds the run being made waits for the lock, then
+finds the run cached and builds none. A scene that the merge base does not
+declare needs no run there: the branch's check compares it with an empty run
 (`--empty-before`), so every scene it selects is new and lists its findings
 without failing on them. The merge base's run compares with nothing and fails no pair
 with findings, since those findings are what the branch's run compares with,
-and it lists them as such. Its findings are cached before the branch builds;
-only a step or a shots run that fails without failing pairs, as when it cannot
-render, fails the build, with that run's output. builds never asks a branch to
+and it lists them as such. Its findings are cached before the branch's check
+runs; only a step or a shots run that fails without failing pairs, as when it
+cannot render, fails the build, with that run's output. builds never asks a branch to
 rebase for a comparison: a branch that starts behind origin/main's tip
 compares with the run of its own merge base. A run of a commit on origin/main
 compares with nothing, so its pairs' findings fail it. A lane's process

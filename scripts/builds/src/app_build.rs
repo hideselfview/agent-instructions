@@ -426,7 +426,32 @@ fn lane_steps(
     windowed: &[(String, Access)],
     program_of: &dyn Fn(&str) -> Result<Option<String>>,
 ) -> Result<Vec<Step>> {
-    lane_steps_with(config, lane, names, picks, windowed, false, program_of)
+    lane_steps_with(
+        config,
+        lane,
+        names,
+        picks,
+        windowed,
+        Shooting::default(),
+        program_of,
+    )
+}
+
+/// How a lane's shots relate to the pictures in the picture folder, for
+/// `lane_steps_with`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Shooting {
+    /// The picture folder caches every shot of the picks: no step captures,
+    /// since no app is built.
+    folder_caches: bool,
+    /// The check lists every finding and fails no pair (`--base`), so that
+    /// the build learns which scenes have findings before it makes the run
+    /// of the merge base they compare with (`LaneBuild::attempt`).
+    probe: bool,
+    /// A capture of the picks ran earlier in this build, as a probe's did:
+    /// the check reads its pictures, and reports each shot the folder lacks
+    /// as one that capture wrote no usable shot of.
+    after_earlier_capture: bool,
 }
 
 /// The steps that build what the test lines run that run <lane>'s test
@@ -472,17 +497,17 @@ fn needed_by<'a>(
         .collect()
 }
 
-/// `lane_steps` for a lane whose picture folder caches every shot of its
-/// picks when <folder_caches>: then no step captures, since no app is built.
+/// `lane_steps` for the shots in <shooting>.
 fn lane_steps_with(
     config: &Config,
     lane: Lane,
     names: &[String],
     picks: &[Pick],
     windowed: &[(String, Access)],
-    folder_caches: bool,
+    shooting: Shooting,
     program_of: &dyn Fn(&str) -> Result<Option<String>>,
 ) -> Result<Vec<Step>> {
+    let folder_caches = shooting.folder_caches || shooting.after_earlier_capture;
     let mut steps = if names.is_empty() && !picks.is_empty() {
         Vec::new()
     } else {
@@ -553,8 +578,11 @@ fn lane_steps_with(
         }
         // A run after the capture step reports each shot that capture wrote
         // none of as failed.
-        if several && !folder_caches {
+        if (several && !folder_caches) || (shooting.after_earlier_capture && reads_pictures) {
             command.push(AFTER_CAPTURE.to_string());
+        }
+        if shooting.probe && kind == PickKind::Shots {
+            command.push(BASE_RUN.to_string());
         }
         steps.push(Step {
             name: format!("{}{}", kind.step_prefix(), run.args.join(" ")),
@@ -604,6 +632,10 @@ const NO_CAPTURE: &str = "--no-capture";
 /// The shots program's flag that says the lane's capture step ran before the
 /// run (`builds shots run --after-capture`).
 const AFTER_CAPTURE: &str = "--after-capture";
+
+/// The flag of `builds shots run` that makes the run list every finding and
+/// fail no pair, as the run of a merge base does.
+const BASE_RUN: &str = "--base";
 
 /// The flag of `builds shots run` that takes the selected shots into the
 /// picture folder and ends there.
@@ -1573,6 +1605,12 @@ struct ShotsCache {
     /// Whether the run each shots prefix compares with was saved, built in
     /// this build's turn, or not needed.
     bases: Vec<(String, BaseRun)>,
+    /// The shots check lists every finding and caches nothing, and the build
+    /// reads from it the scenes that have findings (`Phase::Probe`).
+    probe: bool,
+    /// The scenes with findings that the probe's check listed, once it ran,
+    /// or why it could not read them.
+    probed: std::sync::Mutex<Option<Probed>>,
 }
 
 /// Which commit a lane runs, with what only that run has.
@@ -1674,6 +1712,7 @@ impl ShotsCache {
         no_capture: bool,
         retake: bool,
         building: Building,
+        probe: bool,
         program: &Path,
     ) -> Result<ShotsCache> {
         let versions = crate::shots_program::versions(lane.platform());
@@ -1749,6 +1788,8 @@ impl ShotsCache {
             retake,
             base: base_held,
             bases,
+            probe,
+            probed: std::sync::Mutex::new(None),
         })
     }
 
@@ -1761,15 +1802,15 @@ impl ShotsCache {
             BaseRun::NotNeeded
         } else {
             // A step of several prefixes records the base run that cost the
-            // build most: one it built, else one it found saved.
+            // build most: one it built, else one it found saved. A prefix
+            // whose scenes had no findings compared with no run.
             let hows: Vec<BaseRun> = shots_prefixes(step)
                 .into_iter()
-                .map(|prefix| {
+                .flat_map(|prefix| {
                     self.bases
                         .iter()
-                        .find(|(own, _)| own == prefix)
+                        .filter(move |(own, _)| own.starts_with(prefix))
                         .map(|(_, how)| *how)
-                        .expect("a lane's shots store holds the base run of each prefix of its shots steps")
                 })
                 .collect();
             hows.iter()
@@ -1855,10 +1896,10 @@ impl ShotsCache {
         }
         shots_prefixes(step)
             .into_iter()
-            .filter_map(|prefix| {
+            .flat_map(|prefix| {
                 self.befores
                     .iter()
-                    .find(|(own, _)| own == prefix)
+                    .filter(move |(own, _)| own.starts_with(prefix))
                     .map(|(_, compared)| compared)
             })
             .collect()
@@ -1880,7 +1921,62 @@ impl ShotsCache {
             _ => return,
         };
         let text = String::from_utf8_lossy(&kept.lock().expect("no panic holding it")).into_owned();
+        if self.probe {
+            let read = self.read_probe(site, &shots_prefixes(step), &text);
+            *self.probed.lock().expect("no panic holding it") = Some(read);
+            return;
+        }
         self.cache(site, &shots_prefixes(step), exit, &text);
+    }
+
+    /// The scenes with findings that a probe's check (`Phase::Probe`) listed
+    /// in the report its output <output> names, which it copies from <site>.
+    /// The probe caches nothing: it compares with no run, so its verdict is
+    /// no run's.
+    fn read_probe(
+        &self,
+        site: &mut dyn RunSite,
+        prefixes: &[&str],
+        output: &str,
+    ) -> std::result::Result<BTreeSet<String>, String> {
+        let Some(dir) = shot_findings::report_dir_in(output) else {
+            return Err(format!(
+                "the probe of {} printed no report path",
+                prefixes.join(" ")
+            ));
+        };
+        let commit = site.commit().map_err(|error| error.text())?;
+        let key = shots_cache::Key::new(
+            &self.repo,
+            &commit,
+            self.lane,
+            &self.environment,
+            prefixes[0],
+            &self.versions,
+        );
+        let staging = shots_cache::stage(&self.places, &key).map_err(|error| error.text())?;
+        let read = site
+            .fetch_report(&dir, &staging.report())
+            .and_then(|()| {
+                let file = staging.report().join(crate::shot_causes::FILE);
+                std::fs::read_to_string(&file).context(|| format!("reading {}", file.display()))
+            })
+            .and_then(|text| crate::shot_causes::parse(&text))
+            .map(|run| {
+                run.findings
+                    .into_iter()
+                    .filter(|record| record.level == "finding")
+                    .map(|record| record.scene)
+                    .collect::<BTreeSet<String>>()
+            })
+            .map_err(|error| error.text());
+        crate::fail::with_cleanup(Ok(()), staging.discard()).map_err(|error| error.text())?;
+        read
+    }
+
+    /// The scenes with findings that the probe listed: None before it ran.
+    fn probed(&self) -> Option<Probed> {
+        self.probed.lock().expect("no panic holding it").clone()
     }
 
     /// Caches a run of <prefixes> that exited <exit> and printed <output> as
@@ -2549,6 +2645,29 @@ struct CommitRun<'a> {
     /// Whether the commit is the one the build was asked for or its merge
     /// base.
     building: Building<'a>,
+    /// The picks whose merge-base runs the shots check compares with: each
+    /// prefix, or scene, that has one to compare with.
+    compared: &'a [Pick],
+    phase: Phase,
+}
+
+/// The scenes with findings that a probe listed, or why it could not read
+/// them.
+type Probed = std::result::Result<BTreeSet<String>, String>;
+
+/// Which part of a build's work on its commit a `CommitRun` is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// All of it: the steps, the tests and the shots, which compare with the
+    /// merge base's runs.
+    Whole,
+    /// The steps, the tests and the shots with nothing to compare with: the
+    /// check lists every finding and fails no pair, and the build reads which
+    /// scenes have findings (`Shooting::probe`).
+    Probe,
+    /// The shots check alone, after a probe took the shots, comparing each
+    /// scene that had findings with the merge base's run of it.
+    Final,
 }
 
 impl<'a> LaneBuild<'a> {
@@ -2624,7 +2743,17 @@ impl<'a> LaneBuild<'a> {
             (!prefixes.is_empty()).then(|| shots_cache::AppPictures::of(places, repo, lane, &tree));
         let run = |cached_shots| {
             let mut built = Vec::new();
-            if let Some(base) = &self.base {
+            // The prefixes of the merge base that the cache holds no run of
+            // yet. When there are none, the build compares with saved runs.
+            // Otherwise it checks its own shots first, and makes the merge
+            // base's run of only the scenes that have findings, since a
+            // scene with none passes whatever the merge base held.
+            let unknown = match &self.base {
+                Some(base) => self.missing_runs(base, &environment, &base.prefixes)?,
+                None => Vec::new(),
+            };
+            let probing = !unknown.is_empty();
+            if let (Some(base), false) = (&self.base, probing) {
                 let (ended, made) =
                     self.ensure_base(base, &environment, site, held, built_file, timing)?;
                 if ended != Ended::Finished {
@@ -2656,10 +2785,27 @@ impl<'a> LaneBuild<'a> {
             }
             let CheckedOut { sha, config } = site.check_out(places, repo, commit)?;
             timing.commit = Some(sha.clone());
-            let run = CommitRun {
+            let Some(base) = self.base.as_ref().filter(|_| probing) else {
+                let run = CommitRun {
+                    sha: &sha,
+                    config: &config,
+                    tree: tree.clone(),
+                    names,
+                    picks,
+                    windowed: &self.windowed,
+                    environment: &environment,
+                    cached_shots,
+                    retake: fresh,
+                    building: Building::Commit { built: &built },
+                    compared: picks,
+                    phase: Phase::Whole,
+                };
+                return Ok(self.run_commit(site, held, built_file, timing, run)?);
+            };
+            let probe = CommitRun {
                 sha: &sha,
                 config: &config,
-                tree,
+                tree: tree.clone(),
                 names,
                 picks,
                 windowed: &self.windowed,
@@ -2667,8 +2813,81 @@ impl<'a> LaneBuild<'a> {
                 cached_shots,
                 retake: fresh,
                 building: Building::Commit { built: &built },
+                compared: &[],
+                phase: Phase::Probe,
             };
-            Ok(self.run_commit(site, held, built_file, timing, run)?)
+            let (ended, probed) = self.run_commit_probing(site, held, built_file, timing, probe)?;
+            if ended != Ended::Finished {
+                return Ok(ended);
+            }
+            let scenes = match probed {
+                Some(Ok(scenes)) => scenes,
+                Some(Err(why)) => return Err(Fail::Message(why).into()),
+                None => {
+                    return Err(Fail::Message(
+                        "the build's probe ran no shots check, so it read no findings".to_string(),
+                    )
+                    .into());
+                }
+            };
+            // A scene under a prefix whose merge-base run is saved compares
+            // with it; the others need a run of the merge base only when
+            // they have findings.
+            let known: Vec<&shots::Prefix> = base
+                .prefixes
+                .iter()
+                .filter(|prefix| !unknown.contains(prefix))
+                .collect();
+            let dirty: Vec<shots::Prefix> = scenes
+                .iter()
+                .filter(|scene| {
+                    !known
+                        .iter()
+                        .any(|prefix| scene.starts_with(prefix.as_str()))
+                })
+                .map(|scene| {
+                    shots::Prefix::parse(scene).map_err(|error| Fail::Message(error.to_string()))
+                })
+                .collect::<std::result::Result<_, _>>()?;
+            note(format!(
+                "the probe of the shots found {} with findings outside the prefixes whose merge-base run is saved, and {} of the prefixes have no saved merge-base run: the build makes the merge base's run of only those scenes",
+                crate::text::counted(dirty.len(), "scene", "scenes"),
+                unknown.len()
+            ));
+            let dirty_picks = MergeBase::commands(lane, &dirty);
+            if let Some(now) = MergeBase::of(lane, &self.source, commit, &dirty_picks)? {
+                let (ended, made) =
+                    self.ensure_base(&now, &environment, site, held, built_file, timing)?;
+                if ended != Ended::Finished {
+                    return Ok(ended);
+                }
+                built = made;
+            }
+            let mut compared: Vec<Pick> =
+                MergeBase::commands(lane, &known.into_iter().cloned().collect::<Vec<_>>());
+            compared.extend(dirty_picks);
+            let shot_picks: Vec<Pick> = picks
+                .iter()
+                .filter(|pick| matches!(pick, Pick::Shots(..)))
+                .cloned()
+                .collect();
+            Built::clear(built_file)?;
+            let CheckedOut { sha, config } = site.check_out(places, repo, commit)?;
+            let last = CommitRun {
+                sha: &sha,
+                config: &config,
+                tree,
+                names: &[],
+                picks: &shot_picks,
+                windowed: &self.windowed,
+                environment: &environment,
+                cached_shots: true,
+                retake: false,
+                building: Building::Commit { built: &built },
+                compared: &compared,
+                phase: Phase::Final,
+            };
+            Ok(self.run_commit(site, held, built_file, timing, last)?)
         };
         match &pictures {
             Some(pictures) => {
@@ -2692,6 +2911,21 @@ impl<'a> LaneBuild<'a> {
         timing: &mut Timing,
         run: CommitRun,
     ) -> Result<Ended> {
+        self.run_commit_probing(site, held, built_file, timing, run)
+            .map(|(ended, _)| ended)
+    }
+
+    /// `run_commit`, and for a probe (`Phase::Probe`) the scenes with
+    /// findings that its check listed, or why it could not read them; None
+    /// for any other phase and for a probe that ended before its check ran.
+    fn run_commit_probing(
+        &self,
+        site: &mut Site,
+        held: &lock::Held,
+        built_file: &Path,
+        timing: &mut Timing,
+        run: CommitRun,
+    ) -> Result<(Ended, Option<Probed>)> {
         let LaneBuild {
             places,
             repo,
@@ -2710,6 +2944,8 @@ impl<'a> LaneBuild<'a> {
             cached_shots,
             retake,
             building,
+            compared,
+            phase,
         } = run;
         let at_merge_base = matches!(building, Building::Base { .. });
         let names: &[String] = if cached_shots { &[] } else { names };
@@ -2723,15 +2959,12 @@ impl<'a> LaneBuild<'a> {
             }
             Ok(program)
         };
-        let steps = lane_steps_with(
-            config,
-            lane,
-            names,
-            picks,
-            windowed,
-            cached_shots,
-            &program_of,
-        )?;
+        let shooting = Shooting {
+            folder_caches: cached_shots,
+            probe: phase == Phase::Probe,
+            after_earlier_capture: phase == Phase::Final,
+        };
+        let steps = lane_steps_with(config, lane, names, picks, windowed, shooting, &program_of)?;
         if steps.is_empty() {
             return Err(no_lane_steps(lane));
         }
@@ -2743,10 +2976,11 @@ impl<'a> LaneBuild<'a> {
             environment,
             sha,
             tree,
-            picks,
+            compared,
             cached_shots,
             retake,
             building,
+            phase == Phase::Probe,
             &programs.builds(),
         )?;
         let from = timing.steps.len();
@@ -2754,7 +2988,7 @@ impl<'a> LaneBuild<'a> {
         for step in &mut timing.steps[from..] {
             step.at_merge_base = Some(at_merge_base);
         }
-        ended
+        Ok((ended?, shots.probed()))
     }
 
     /// Runs <steps>, the lane's steps that build and then its test and shots
@@ -2834,6 +3068,44 @@ impl<'a> LaneBuild<'a> {
         Ok(BaseHeld { saved, declared })
     }
 
+    /// The prefixes among <prefixes> that the cache holds no run of at the
+    /// merge base <base> in <environment>.
+    fn missing_runs(
+        &self,
+        base: &MergeBase,
+        environment: &str,
+        prefixes: &[shots::Prefix],
+    ) -> Result<Vec<shots::Prefix>> {
+        let LaneBuild {
+            places,
+            repo,
+            lane,
+            programs,
+            ..
+        } = *self;
+        let program = programs.builds();
+        let mut missing = Vec::new();
+        for prefix in prefixes {
+            if crate::shots_compare_again::before_run(
+                places,
+                repo,
+                &base.commit,
+                lane,
+                environment,
+                prefix.as_str(),
+                &program,
+                &mut || {
+                    crate::shots_declared::declared_names_in_lane(&self.source, &base.commit, lane)
+                },
+            )?
+            .is_none()
+            {
+                missing.push(prefix.clone());
+            }
+        }
+        Ok(missing)
+    }
+
     /// Makes the cache hold the run of each shots pick of the lane at the
     /// merge base <base>, which the commit's shots compare with, in <site>:
     /// the picks of <base> that have no cached run. The lane checks the merge
@@ -2857,40 +3129,10 @@ impl<'a> LaneBuild<'a> {
         timing: &mut Timing,
     ) -> LaneResult<(Ended, Vec<(shots::Prefix, MissCause)>)> {
         let LaneBuild {
-            places,
-            repo,
-            lane,
-            programs,
-            ..
+            places, repo, lane, ..
         } = *self;
         let commit = self.request.of.commit;
-        let program = programs.builds();
-        let missing = |prefixes: &[shots::Prefix]| -> Result<Vec<shots::Prefix>> {
-            let mut missing = Vec::new();
-            for prefix in prefixes {
-                if crate::shots_compare_again::before_run(
-                    places,
-                    repo,
-                    &base.commit,
-                    lane,
-                    environment,
-                    prefix.as_str(),
-                    &program,
-                    &mut || {
-                        crate::shots_declared::declared_names_in_lane(
-                            &self.source,
-                            &base.commit,
-                            lane,
-                        )
-                    },
-                )?
-                .is_none()
-                {
-                    missing.push(prefix.clone());
-                }
-            }
-            Ok(missing)
-        };
+        let missing = |prefixes: &[shots::Prefix]| self.missing_runs(base, environment, prefixes);
         let asked = missing(&base.prefixes)?;
         if asked.is_empty() {
             return Ok((Ended::Finished, Vec::new()));
@@ -2952,6 +3194,8 @@ impl<'a> LaneBuild<'a> {
                 cached_shots,
                 retake: false,
                 building: Building::Base { held: base_held },
+                compared: &selection,
+                phase: Phase::Whole,
             };
             self.run_commit(site, held, built_file, timing, run)
         })?;
