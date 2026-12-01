@@ -1,16 +1,18 @@
-//! One app build of a commit at a time in a lane. A second `builds app-build`
-//! of a commit that another app build builds in the same lane waits for that
-//! build to end, holding no checkout and no place in the lane's queue, and
-//! then runs what it lacks: its own steps, where a shots run for a prefix the
-//! first build ran finds the shots cached. Each build keeps its own steps,
-//! record and reports, so a branch's coverage (which prefixes and classes a
-//! passing build ran) stays one record per build.
+//! One app build of a branch, and one of a commit, at a time in a lane. A
+//! second `builds app-build` of a branch that another app build builds in the
+//! same lane, at the same commit or another, or of a commit that another app
+//! build builds there, waits for that build to end, holding no checkout and
+//! no place in the lane's queue, and then builds its own commit. A build of
+//! the same commit finds the checkout built and the shots cached for what the
+//! first build ran, and runs the rest. Each build keeps its own steps, record
+//! and reports, so a branch's coverage (which prefixes and classes a passing
+//! build ran) stays one record per build.
 //!
-//! The gate is a host lock (host_lock.rs) on the file
-//! `<root>/.app-commits/<repo>.<lane>.<commit>`, with a descriptor that
-//! closes in the build's step processes, so it frees when the build's own
-//! process ends and a process the build leaves behind keeps nothing. A waiter
-//! names the holder from its record, while the holder's process lives.
+//! A gate is a host lock (host_lock.rs) on a file in `<root>/.app-commits`,
+//! with a descriptor that closes in the build's step processes, so it frees
+//! when the build's own process ends and a process the build leaves behind
+//! keeps nothing. A waiter names the holder from its record, while the
+//! holder's process lives.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -27,15 +29,57 @@ const KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 /// A build's hold on its commit in its lane, until it drops.
 pub type Gate = crate::host_lock::Held;
 
-/// The lock file of <repo>'s build of <commit> in <lane>.
-fn gate_file(places: &Places, repo: &str, lane: Lane, commit: &str) -> PathBuf {
-    places
-        .root
-        .join(".app-commits")
-        .join(format!("{repo}.{}.{commit}", lane.word()))
+/// What a gate keeps to one build at a time: a commit, or a branch.
+#[derive(Clone, Copy)]
+pub enum Of<'a> {
+    /// Builds of one commit.
+    Commit(&'a str),
+    /// Builds of one branch, whatever commit each builds.
+    Branch(&'a str),
 }
 
-/// Takes <repo>'s gate on <commit> in <lane> for the build <what> names,
+impl Of<'_> {
+    /// The lock file of <repo>'s builds of this in <lane>. A branch's name
+    /// has no `/` or `%` in the file name, so two names never share a file.
+    fn file(self, places: &Places, repo: &str, lane: Lane) -> PathBuf {
+        let name = match self {
+            Of::Commit(commit) => commit.to_string(),
+            Of::Branch(branch) => {
+                let encoded: String = branch
+                    .chars()
+                    .map(|c| match c {
+                        'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' => c.to_string(),
+                        _ => format!("%{:02X}", c as u32),
+                    })
+                    .collect();
+                format!("branch.{encoded}")
+            }
+        };
+        places
+            .root
+            .join(".app-commits")
+            .join(format!("{repo}.{}.{name}", lane.word()))
+    }
+
+    /// What the gate's words call the thing: "bae 9f3e15cb3d" or "bae
+    /// artwork-set".
+    fn named(self, repo: &str) -> String {
+        match self {
+            Of::Commit(commit) => format!("{repo} {}", &commit[..commit.len().min(12)]),
+            Of::Branch(branch) => format!("{repo} {branch}"),
+        }
+    }
+
+    /// What the waiting build does once it has the gate.
+    fn then(self) -> &'static str {
+        match self {
+            Of::Commit(_) => "then running what it did not",
+            Of::Branch(_) => "then building its own commit",
+        }
+    }
+}
+
+/// Takes <repo>'s gate on <of> in <lane> for the build <what> names,
 /// waiting while another build holds it: <announce> gets the words that
 /// name that build, if it still lives. A build waits before it joins the
 /// lane's queue, where a takeover cannot reach it (lock.rs `stop`), so
@@ -44,12 +88,12 @@ pub fn take(
     places: &Places,
     repo: &str,
     lane: Lane,
-    commit: &str,
+    of: Of,
     what: &str,
     announce: &dyn Fn(&str),
 ) -> Result<Gate> {
-    let file = gate_file(places, repo, lane, commit);
-    let host = format!("{repo} {}", &commit[..commit.len().min(12)]);
+    let file = of.file(places, repo, lane);
+    let host = of.named(repo);
     let resource = format!("{} build", lane.word());
     let lock = HostLock {
         file: file.clone(),
@@ -61,9 +105,7 @@ pub fn take(
         .take(
             what,
             Access::Exclusive,
-            &|words| {
-                announce(&format!("{words}, then running what it did not"));
-            },
+            &|words| announce(&format!("{words}, {}", of.then())),
             &|| false,
         )?
         .expect("a wait that nothing stops ends with the lock");

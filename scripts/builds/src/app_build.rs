@@ -2433,26 +2433,40 @@ fn build_lane(
     if allowed == lock::Where::Here {
         crate::worktree::ensure_local_app_checkout(tool, &ssh, repo, lane)?;
     }
-    // One build of a commit at a time in a lane: a second build of the commit
-    // waits here, with no checkout and no place in the queue, and runs what
-    // the first did not (commit_gate.rs).
-    let _gate = {
-        let asked = who_asked().map_or_else(
-            || "another build".to_string(),
-            |who| format!("{who}'s app build"),
-        );
-        let what = format!(
-            "{asked} (process {}) of {repo}, which runs {}",
-            std::process::id(),
-            crate::text::and_list(
-                &steps
-                    .iter()
-                    .map(|step| step.name.clone())
-                    .collect::<Vec<_>>()
-            )
-        );
-        crate::commit_gate::take(places, repo, lane, commit, &what, &|words| note(words))?
-    };
+    // One build of a branch, and one of a commit, at a time in a lane: a
+    // second build waits here, with no checkout and no place in the queue
+    // (commit_gate.rs). The branch's gate comes first, so no build holds a
+    // commit's gate while it waits for a branch's.
+    let asked = who_asked().map_or_else(
+        || "another build".to_string(),
+        |who| format!("{who}'s app build"),
+    );
+    let what = format!(
+        "{asked} (process {}) of {repo}, which runs {}",
+        std::process::id(),
+        crate::text::and_list(
+            &steps
+                .iter()
+                .map(|step| step.name.clone())
+                .collect::<Vec<_>>()
+        )
+    );
+    let _branch_gate = crate::commit_gate::take(
+        places,
+        repo,
+        lane,
+        crate::commit_gate::Of::Branch(request.of.named),
+        &what,
+        &|words| note(words),
+    )?;
+    let _commit_gate = crate::commit_gate::take(
+        places,
+        repo,
+        lane,
+        crate::commit_gate::Of::Commit(commit),
+        &what,
+        &|words| note(words),
+    )?;
     // A shots run that selects a scene shown in its window draws it on a
     // display of the host's.
     let draws = steps

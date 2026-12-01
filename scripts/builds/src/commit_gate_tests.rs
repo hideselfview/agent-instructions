@@ -5,7 +5,7 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 fn take_for(places: &Places, lane: Lane, commit: &str, what: &str) -> Gate {
-    take(places, "demo", lane, commit, what, &|_| ()).unwrap()
+    take(places, "demo", lane, Of::Commit(commit), what, &|_| ()).unwrap()
 }
 
 /// A second build of a commit in a lane waits while the first runs, names
@@ -24,7 +24,7 @@ fn a_second_build_of_a_commit_in_a_lane_waits_for_the_first_and_names_it() {
                 &places,
                 "demo",
                 Lane::MAC,
-                "abc123",
+                Of::Commit("abc123"),
                 "second's build of abc123",
                 &|words| announced.send(words.to_string()).unwrap(),
             )
@@ -55,9 +55,14 @@ fn builds_of_another_commit_lane_or_repo_wait_for_no_one() {
     let _first = take_for(&places, Lane::MAC, "abc123", "first");
     let _commit = take_for(&places, Lane::MAC, "def456", "other commit");
     let _lane = take_for(&places, Lane::ANDROID, "abc123", "other lane");
-    let _repo = take(&places, "other", Lane::MAC, "abc123", "other repo", &|_| {
-        panic!("waited")
-    })
+    let _repo = take(
+        &places,
+        "other",
+        Lane::MAC,
+        Of::Commit("abc123"),
+        "other repo",
+        &|_| panic!("waited"),
+    )
     .unwrap();
 }
 
@@ -69,8 +74,8 @@ fn taking_a_gate_deletes_the_files_of_commits_untaken_for_a_week() {
     let places = scratch.places();
     let old = take_for(&places, Lane::MAC, "old111", "old");
     let recent = take_for(&places, Lane::MAC, "new222", "recent");
-    let old_file = gate_file(&places, "demo", Lane::MAC, "old111");
-    let recent_file = gate_file(&places, "demo", Lane::MAC, "new222");
+    let old_file = Of::Commit("old111").file(&places, "demo", Lane::MAC);
+    let recent_file = Of::Commit("new222").file(&places, "demo", Lane::MAC);
     drop((old, recent));
     let week_ago = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 3600);
     std::fs::File::options()
@@ -96,10 +101,62 @@ fn a_process_a_build_leaves_behind_does_not_keep_its_gate() {
         .spawn()
         .unwrap();
     drop(first);
-    let second = take(&places, "demo", Lane::MAC, "abc123", "second", &|_| {
-        panic!("waited for a process the build left behind")
-    });
+    let second = take(
+        &places,
+        "demo",
+        Lane::MAC,
+        Of::Commit("abc123"),
+        "second",
+        &|_| panic!("waited for a process the build left behind"),
+    );
     leftover.kill().unwrap();
     leftover.wait().unwrap();
     drop(second.unwrap());
+}
+
+fn take_branch(places: &Places, repo: &str, lane: Lane, branch: &str, what: &str) -> Gate {
+    take(places, repo, lane, Of::Branch(branch), what, &|_| ()).unwrap()
+}
+
+/// A second build of a branch waits while another build of the branch runs
+/// in the lane, whatever commit each builds, and names the first.
+#[test]
+fn a_second_build_of_a_branch_waits_for_the_first_whatever_the_commit() {
+    let scratch = Scratch::new("commit-gate-branch");
+    let places = scratch.places();
+    let first = take_branch(&places, "demo", Lane::MAC, "artwork/set", "first's build");
+    let (announced, waiting) = channel();
+    let second = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            take(
+                &places,
+                "demo",
+                Lane::MAC,
+                Of::Branch("artwork/set"),
+                "second's build",
+                &|words| announced.send(words.to_string()).unwrap(),
+            )
+            .unwrap()
+        })
+    };
+    let words = waiting.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(
+        words.contains("first's build") && words.contains("artwork/set") && words.contains("mac"),
+        "{words}"
+    );
+    drop(first);
+    drop(second.join().unwrap());
+}
+
+/// Builds of another branch, lane or repo wait for no one, and a branch
+/// named like another's file does not share its gate.
+#[test]
+fn builds_of_another_branch_lane_or_repo_wait_for_no_branch_build() {
+    let scratch = Scratch::new("commit-gate-branches");
+    let places = scratch.places();
+    let _first = take_branch(&places, "demo", Lane::MAC, "a/b", "first");
+    let _branch = take_branch(&places, "demo", Lane::MAC, "a-b", "other branch");
+    let _lane = take_branch(&places, "demo", Lane::ANDROID, "a/b", "other lane");
+    let _repo = take_branch(&places, "other", Lane::MAC, "a/b", "other repo");
 }
