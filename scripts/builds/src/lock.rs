@@ -745,11 +745,7 @@ fn check_in_set(at: RepoLane, own: Option<&str>, set: &[String]) -> Result<()> {
             "{own} is this agent's app checkout of {}'s {} lane in {}, but the lane's set of checkouts has no {own}; remove its line from that file",
             at.repo,
             at.lane.word(),
-            at.places
-                .root
-                .join(at.repo)
-                .join(at.lane.owners_file_name())
-                .display()
+            app_owner::file_of(at.places, at.repo, at.lane).display()
         );
     }
     Ok(())
@@ -936,9 +932,12 @@ fn acquire(
                 if let Some(told) = app_owner::take_notice(places, repo, lane, owner)? {
                     note(told);
                 }
-                app_owner::read(places, repo, lane)?
-                    .checkout_of(owner)
-                    .map(str::to_string)
+                // Read with the set under the one guard, so a checkout that
+                // the owners name and the set lacks is a record gone wrong.
+                let owners = app_owner::read(places, repo, lane)?;
+                let own = owners.checkout_of(owner);
+                check_in_set(at, own, &places.app_checkouts_of(repo, lane)?)?;
+                own.map(str::to_string)
             }
             None => None,
         };
@@ -947,7 +946,6 @@ fn acquire(
         // the build to the pool for this build alone.
         let own = match own {
             Some(own) => {
-                check_in_set(at, Some(&own), &places.app_checkouts_of(repo, lane)?)?;
                 let can = usable(at, takes, hosts)?;
                 if can.ordered.contains(&own) {
                     Some(own)

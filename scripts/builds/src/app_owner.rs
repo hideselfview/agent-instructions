@@ -110,7 +110,8 @@ impl Owners {
     }
 }
 
-fn file_of(places: &Places, repo: &str, lane: Lane) -> PathBuf {
+/// The file of the owners of <repo>'s <lane> checkouts.
+pub(crate) fn file_of(places: &Places, repo: &str, lane: Lane) -> PathBuf {
     places.root.join(repo).join(lane.owners_file_name())
 }
 
