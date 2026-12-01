@@ -1698,8 +1698,7 @@ fn a_store(places: &Places) -> ShotsCache {
         ]
         .map(|prefix| (prefix.to_string(), BaseRun::Saved))
         .to_vec(),
-        probe: false,
-        probed: std::sync::Mutex::new(None),
+        probe: None,
     }
 }
 
@@ -2796,7 +2795,7 @@ fn a_probe_lists_every_finding_without_a_before_run_and_a_final_check_reports_th
         &picks,
         &[],
         Shooting {
-            probe: true,
+            phase: Phase::Probe,
             ..Shooting::default()
         },
         &|_| Ok(None),
@@ -2822,8 +2821,7 @@ fn a_probe_lists_every_finding_without_a_before_run_and_a_final_check_reports_th
         &[],
         Shooting {
             folder_caches: true,
-            after_earlier_capture: true,
-            ..Shooting::default()
+            phase: Phase::Final,
         },
         &|_| Ok(None),
     )

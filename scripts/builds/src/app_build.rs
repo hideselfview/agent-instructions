@@ -444,14 +444,14 @@ struct Shooting {
     /// The picture folder caches every shot of the picks: no step captures,
     /// since no app is built.
     folder_caches: bool,
-    /// The check lists every finding and fails no pair (`--base`), so that
-    /// the build learns which scenes have findings before it makes the run
-    /// of the merge base they compare with (`LaneBuild::attempt`).
-    probe: bool,
-    /// A capture of the picks ran earlier in this build, as a probe's did:
-    /// the check reads its pictures, and reports each shot the folder lacks
-    /// as one that capture wrote no usable shot of.
-    after_earlier_capture: bool,
+    /// Which part of the build's work on its commit the shots belong to. A
+    /// probe's check lists every finding and fails no pair (`--base`), so
+    /// that the build learns which scenes have findings before it makes the
+    /// run of the merge base they compare with (`LaneBuild::attempt`). The
+    /// final check follows a capture that ran earlier in the build, as the
+    /// probe's did: it reads the pictures and reports each shot the folder
+    /// lacks as one that capture wrote no usable shot of.
+    phase: Phase,
 }
 
 /// The steps that build what the test lines run that run <lane>'s test
@@ -507,7 +507,8 @@ fn lane_steps_with(
     shooting: Shooting,
     program_of: &dyn Fn(&str) -> Result<Option<String>>,
 ) -> Result<Vec<Step>> {
-    let folder_caches = shooting.folder_caches || shooting.after_earlier_capture;
+    let folder_caches = shooting.folder_caches;
+    let after_earlier_capture = shooting.phase == Phase::Final;
     let mut steps = if names.is_empty() && !picks.is_empty() {
         Vec::new()
     } else {
@@ -578,10 +579,10 @@ fn lane_steps_with(
         }
         // A run after the capture step reports each shot that capture wrote
         // none of as failed.
-        if (several && !folder_caches) || (shooting.after_earlier_capture && reads_pictures) {
+        if (several && !folder_caches) || (after_earlier_capture && reads_pictures) {
             command.push(AFTER_CAPTURE.to_string());
         }
-        if shooting.probe && kind == PickKind::Shots {
+        if shooting.phase == Phase::Probe && kind == PickKind::Shots {
             command.push(BASE_RUN.to_string());
         }
         steps.push(Step {
@@ -1605,12 +1606,10 @@ struct ShotsCache {
     /// Whether the run each shots prefix compares with was saved, built in
     /// this build's turn, or not needed.
     bases: Vec<(String, BaseRun)>,
-    /// The shots check lists every finding and caches nothing, and the build
-    /// reads from it the scenes that have findings (`Phase::Probe`).
-    probe: bool,
-    /// The scenes with findings that the probe's check listed, once it ran,
-    /// or why it could not read them.
-    probed: std::sync::Mutex<Option<Probed>>,
+    /// For a probe (`Phase::Probe`), where its shots check leaves the scenes
+    /// with findings that it listed, once it ran, or why it could not read
+    /// them: the check caches nothing, and the build reads them from here.
+    probe: Option<std::sync::Mutex<Option<Probed>>>,
 }
 
 /// Which commit a lane runs, with what only that run has.
@@ -1788,8 +1787,7 @@ impl ShotsCache {
             retake,
             base: base_held,
             bases,
-            probe,
-            probed: std::sync::Mutex::new(None),
+            probe: probe.then(|| std::sync::Mutex::new(None)),
         })
     }
 
@@ -1921,9 +1919,9 @@ impl ShotsCache {
             _ => return,
         };
         let text = String::from_utf8_lossy(&kept.lock().expect("no panic holding it")).into_owned();
-        if self.probe {
+        if let Some(slot) = &self.probe {
             let read = self.read_probe(site, &shots_prefixes(step), &text);
-            *self.probed.lock().expect("no panic holding it") = Some(read);
+            *slot.lock().expect("no panic holding it") = Some(read);
             return;
         }
         self.cache(site, &shots_prefixes(step), exit, &text);
@@ -1976,7 +1974,9 @@ impl ShotsCache {
 
     /// The scenes with findings that the probe listed: None before it ran.
     fn probed(&self) -> Option<Probed> {
-        self.probed.lock().expect("no panic holding it").clone()
+        self.probe
+            .as_ref()
+            .and_then(|slot| slot.lock().expect("no panic holding it").clone())
     }
 
     /// Caches a run of <prefixes> that exited <exit> and printed <output> as
@@ -2656,14 +2656,15 @@ struct CommitRun<'a> {
 type Probed = std::result::Result<BTreeSet<String>, String>;
 
 /// Which part of a build's work on its commit a `CommitRun` is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Phase {
     /// All of it: the steps, the tests and the shots, which compare with the
     /// merge base's runs.
+    #[default]
     Whole,
     /// The steps, the tests and the shots with nothing to compare with: the
     /// check lists every finding and fails no pair, and the build reads which
-    /// scenes have findings (`Shooting::probe`).
+    /// scenes have findings (`Shooting::phase`).
     Probe,
     /// The shots check alone, after a probe took the shots, comparing each
     /// scene that had findings with the merge base's run of it.
@@ -2753,14 +2754,6 @@ impl<'a> LaneBuild<'a> {
                 None => Vec::new(),
             };
             let probing = !unknown.is_empty();
-            if let (Some(base), false) = (&self.base, probing) {
-                let (ended, made) =
-                    self.ensure_base(base, &environment, site, held, built_file, timing)?;
-                if ended != Ended::Finished {
-                    return Ok(ended);
-                }
-                built = made;
-            }
             if cached_shots {
                 note(
                     "the picture folder caches every shot these runs take for the lane's app tree, so the lane builds nothing and takes the shots from it",
@@ -2961,8 +2954,7 @@ impl<'a> LaneBuild<'a> {
         };
         let shooting = Shooting {
             folder_caches: cached_shots,
-            probe: phase == Phase::Probe,
-            after_earlier_capture: phase == Phase::Final,
+            phase,
         };
         let steps = lane_steps_with(config, lane, names, picks, windowed, shooting, &program_of)?;
         if steps.is_empty() {

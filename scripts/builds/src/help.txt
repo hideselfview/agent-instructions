@@ -2041,9 +2041,9 @@ the run of the prefix, with each scene from the newest run that tried it and
 with no report page. When every prefix the branch's shots pick has such a run
 cached, the lane builds the branch and compares with those runs. When some
 prefix has none, the lane checks the branch's own shots first, in a probe: the
-lane's steps and tests run, and a capture step and a check step run with
-`--base`, so that the check lists every finding and fails no pair and caches
-nothing. builds reads the scenes with findings from the probe's report. A scene
+lane's steps and tests run, a capture step takes the shots, and the check
+step runs with `--base`, so that it lists every finding and fails no pair and
+caches nothing. builds reads the scenes with findings from the probe's report. A scene
 with no finding passes whatever the merge base held, so the lane makes no run
 of the merge base for it. For the scenes with findings that no cached run
 covers, the lane's process makes the merge base's run in the same app checkout
