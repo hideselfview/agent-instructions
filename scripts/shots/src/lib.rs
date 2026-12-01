@@ -464,23 +464,27 @@ fn run(checker: &Checker, action: Action) -> Result<bool, String> {
             // The one time the run marks each picture it takes used.
             let now = std::time::SystemTime::now();
             let pictures = pictures.map(|dir| pictures::Pictures::new(dir, now));
-            let before = match (before, empty_before) {
-                (Some(path), _) => {
-                    let before = before::Before::load(&path, &checker.versions.comparison)?;
-                    crate::log::note(format_args!(
-                        "comparing with the run of {} ({})",
-                        before.commit(),
-                        path.display()
-                    ));
-                    Some(before)
-                }
-                (None, Some(commit)) => {
+            let before = match (before.as_slice(), empty_before) {
+                ([], None) => None,
+                ([], Some(commit)) => {
                     crate::log::note(format_args!(
                         "comparing with an empty run of {commit}: every scene is new"
                     ));
                     Some(before::Before::empty(&commit))
                 }
-                (None, None) => None,
+                (paths, _) => {
+                    let mut runs = Vec::new();
+                    for path in paths {
+                        let run = before::Before::load(path, &checker.versions.comparison)?;
+                        crate::log::note(format_args!(
+                            "comparing with the run of {} ({})",
+                            run.commit(),
+                            path.display()
+                        ));
+                        runs.push(run);
+                    }
+                    Some(before::Before::merge(runs)?)
+                }
             };
             let declared = read_declared()?;
             let shots = root.join("shots");

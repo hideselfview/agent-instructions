@@ -494,3 +494,29 @@ fn a_pair_the_base_never_rendered_says_why_the_base_has_no_shot_of_it() {
         None
     );
 }
+
+#[test]
+fn the_failing_scenes_are_the_pairs_that_fail_the_capture_failures_and_the_problems() {
+    let mut run = outcome(vec![
+        pair_with_finding(Some(Against::Worse)),
+        pair_with_finding(Some(Against::Held)),
+    ]);
+    run.checked[1].name = name("mac.held.scene");
+    run.failed.push(Failed {
+        name: name("mac.new.scene"),
+        why: "the capture wrote no picture".to_string(),
+    });
+    run.problems.push(Problem {
+        name: "mac.no.board".into(),
+        sentence: "s".into(),
+    });
+    let worse = run.checked[0].name.to_string();
+    let mut expected = vec![
+        worse,
+        "mac.new.scene".to_string(),
+        "mac.no.board".to_string(),
+    ];
+    expected.sort();
+    assert_eq!(run.failing_scenes(), expected);
+    assert!(outcome(Vec::new()).failing_scenes().is_empty());
+}

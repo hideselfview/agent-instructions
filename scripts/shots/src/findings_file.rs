@@ -17,7 +17,8 @@
 //! shots of its preview's rows in the preview's order, whether or not the run
 //! checked them, so that a reader shows a component's rows and which of them
 //! the run has a pair for (the dashboard's component page); and `findings`,
-//! the records pair by pair, each pair's findings before its warnings. A later
+//! the records pair by pair, each pair's findings before its warnings; and
+//! `failing`, the scenes that fail the run. A later
 //! run compares its pairs with the file (before.rs).
 //!
 //! A record holds the pair's name (`scene`), its `level` (`finding`, which
@@ -52,6 +53,11 @@ struct File<'a> {
     /// one), each of which fails it. A recheck reads the count, since the
     /// problems come from the repo, which it does not read.
     problems: usize,
+    /// The scenes that fail the run, sorted: a pair whose findings fail it, a
+    /// scene the capture wrote no usable shot of, and a shot with a problem.
+    /// The run passes when none fails, and builds reads the verdict of one
+    /// prefix of a run that took several from the scenes under it.
+    failing: Vec<String>,
     sizes: BTreeMap<String, Sizes>,
     components: Vec<Component>,
 }
@@ -399,6 +405,7 @@ pub(crate) fn rechecked(
     commit: &str,
     checked: &[Checked],
     passed: bool,
+    failing: Vec<String>,
 ) -> String {
     #[derive(Serialize)]
     struct Printed<'a> {
@@ -406,9 +413,16 @@ pub(crate) fn rechecked(
         compared: Rechecked<'a>,
         /// Whether the checker's verdict on the run is that nothing fails.
         passed: bool,
+        /// The scenes that fail the run (`File::failing`).
+        failing: Vec<String>,
     }
     let compared = compared(version, capture_version, commit, checked);
-    serde_json::to_string(&Printed { compared, passed }).expect("the records are plain data")
+    serde_json::to_string(&Printed {
+        compared,
+        passed,
+        failing,
+    })
+    .expect("the records are plain data")
 }
 
 /// The scenes <checked> names and the records of their findings.
@@ -435,9 +449,19 @@ fn compared<'a>(
     }
 }
 
+/// What fails a run besides its pairs' findings, as the file records it.
+#[derive(Default)]
+pub(crate) struct Verdict {
+    /// How many problems the run found (`File::problems`).
+    pub(crate) problems: usize,
+    /// The scenes that fail the run (`File::failing`).
+    pub(crate) failing: Vec<String>,
+}
+
 /// The file's text for the pairs a run of <commit> by the checker of
 /// comparison version <version> and capture version <capture_version> checked,
-/// the scenes <failed>, and the components' preview rows that <listing> holds.
+/// the scenes <failed>, the components' preview rows that <listing> holds, and
+/// what fails the run besides its pairs (<verdict>).
 pub(crate) fn text(
     version: &str,
     capture_version: &str,
@@ -445,11 +469,12 @@ pub(crate) fn text(
     checked: &[Checked],
     failed: &[Failed],
     listing: &Listing,
-    problems: usize,
+    verdict: Verdict,
 ) -> String {
     let file = File {
         compared: compared(version, capture_version, commit, checked),
-        problems,
+        problems: verdict.problems,
+        failing: verdict.failing,
         failed: failed
             .iter()
             .map(|f| FailedScene {
@@ -505,7 +530,10 @@ pub(crate) fn write(
             &outcome.checked,
             &outcome.failed,
             &outcome.components,
-            outcome.problems.len(),
+            Verdict {
+                problems: outcome.problems.len(),
+                failing: outcome.failing_scenes(),
+            },
         ),
     )
     .map_err(|e| format!("cannot write {}: {e}", path.display()))

@@ -30,6 +30,10 @@ struct Named {
     failed: Vec<FailedScene>,
     /// How many problems the run found, each of which fails it.
     problems: usize,
+    /// The scenes that fail the run (findings_file.rs `File::failing`); a
+    /// report written before the field existed has none.
+    #[serde(default)]
+    failing: Vec<String>,
 }
 
 /// The scenes and findings (findings_file.rs `rechecked`) that this checker, version <version>, makes of the pairs
@@ -86,12 +90,25 @@ pub(crate) fn text(report: &Path, version: &str) -> Result<String, String> {
         failed,
         components: Default::default(),
     };
+    // A scene that is no pair of the report, a failed capture or a problem,
+    // fails the run as before; each pair fails it when it has a finding.
+    let mut failing = outcome.failing_scenes();
+    failing.extend(
+        named
+            .failing
+            .iter()
+            .filter(|scene| !named.scenes.contains(scene))
+            .cloned(),
+    );
+    failing.sort();
+    failing.dedup();
     Ok(findings_file::rechecked(
         version,
         &named.capture_version,
         &named.commit,
         &outcome.checked,
         named.problems == 0 && outcome.passed(),
+        failing,
     ))
 }
 

@@ -339,3 +339,25 @@ fn a_file_that_is_no_findings_file_is_refused() {
 fn the_before_run_names_its_commit() {
     assert_eq!(before().commit(), "abc");
 }
+
+#[test]
+fn several_before_runs_merge_into_one_that_holds_what_each_checked() {
+    let other = Before::parse(
+        &serde_json::json!({
+            "version": "v1", "capture_version": "c1", "commit": "abc",
+            "scenes": ["mac.z.a"], "boards": {}, "failed": [], "problems": 0,
+            "failing": [], "sizes": {}, "components": [],
+            "seen": {"mac.z.a": {"board": [], "shot": []}},
+            "findings": [],
+        })
+        .to_string(),
+        "other.json",
+        "v1",
+    )
+    .unwrap();
+    let merged = Before::merge(vec![before(), other]).unwrap();
+    assert_eq!(merged.against("mac.z.a", &[]), Against::Held);
+    assert_eq!(merged.against("mac.a.b", &[missing()]), Against::Held);
+    assert_eq!(merged.against("mac.q.a", &[]), Against::New);
+    assert!(Before::merge(Vec::new()).is_err());
+}

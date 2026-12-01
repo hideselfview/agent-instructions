@@ -80,6 +80,10 @@ struct File {
     failed: Vec<crate::findings_file::FailedScene>,
     #[serde(rename = "problems")]
     _problems: serde::de::IgnoredAny,
+    /// The scenes that failed the run, which a comparison leaves unread. A
+    /// file written before the field existed has none.
+    #[serde(rename = "failing", default)]
+    _failing: serde::de::IgnoredAny,
     #[serde(rename = "sizes")]
     _sizes: serde::de::IgnoredAny,
     #[serde(rename = "components")]
@@ -248,6 +252,24 @@ impl Before {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         Self::parse(&text, &path.display().to_string(), version)
+    }
+
+    /// The before run that holds what each of <runs> holds, for a run that
+    /// takes several prefixes, each of which has its own before run: a scene
+    /// that two of them checked is the one the later run checked. Its commit
+    /// is the first run's. Fails when <runs> is empty.
+    pub(crate) fn merge(runs: Vec<Before>) -> Result<Self, String> {
+        let mut runs = runs.into_iter();
+        let Some(mut merged) = runs.next() else {
+            return Err("no before run to merge".to_string());
+        };
+        for run in runs {
+            merged.scenes.extend(run.scenes);
+            merged.failed.extend(run.failed);
+            merged.seen.extend(run.seen);
+            merged.findings.extend(run.findings);
+        }
+        Ok(merged)
     }
 
     /// The run of <commit> that checked no scene: every scene is new against

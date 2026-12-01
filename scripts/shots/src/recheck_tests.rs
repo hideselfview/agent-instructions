@@ -91,6 +91,11 @@ fn a_report_is_compared_again_to_the_findings_it_holds_under_the_new_version() {
         "a pair with a finding and no before run fails the run"
     );
     assert_eq!(
+        file["failing"],
+        serde_json::json!(["mac.welcome.a"]),
+        "the pair with a finding fails the run, with no before run"
+    );
+    assert_eq!(
         file["capture_version"], "capture",
         "the pictures keep the capture version of the checker that made them"
     );

@@ -144,6 +144,19 @@ impl Outcome {
             .filter(|c| matches!(c.against, Some(Against::Unrendered { .. })))
     }
 
+    /// The scenes that fail the run, sorted and each once: the pairs whose
+    /// findings fail it, the scenes the capture wrote no usable shot of, and
+    /// the shots with a problem.
+    pub(crate) fn failing_scenes(&self) -> Vec<String> {
+        let names: std::collections::BTreeSet<String> = self
+            .failing()
+            .map(|pair| pair.name.to_string())
+            .chain(self.failed.iter().map(|failed| failed.name.to_string()))
+            .chain(self.problems.iter().map(|problem| problem.name.clone()))
+            .collect();
+        names.into_iter().collect()
+    }
+
     /// Whether nothing fails: no gated finding, no shot without a board and no
     /// shot the capture failed.
     pub(crate) fn passed(&self) -> bool {

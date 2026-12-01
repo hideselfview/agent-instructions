@@ -108,7 +108,7 @@ fn each_finding_and_warning_is_a_record_with_its_kind_component_element_and_numb
         &checked,
         &[],
         &Listing::default(),
-        0,
+        Verdict::default(),
     ))
     .unwrap();
     // The elements of the checked() pairs' board and shot, which are alike.
@@ -126,6 +126,7 @@ fn each_finding_and_warning_is_a_record_with_its_kind_component_element_and_numb
         "boards": {"mac.welcome.a": "hash-of-mac.welcome.a", "mac.welcome.b": "hash-of-mac.welcome.b"},
         "failed": [],
         "problems": 0,
+        "failing": [],
         "seen": {
             "mac.welcome.a": seen,
             "mac.welcome.b": seen,
@@ -210,7 +211,7 @@ fn a_later_run_compares_with_the_file_as_its_before_run() {
             &checked,
             &[],
             &Listing::default(),
-            0,
+            Verdict::default(),
         ),
         "findings.json",
         VERSION,
@@ -262,8 +263,16 @@ fn the_file_names_each_component_s_preview_rows_by_their_shots_in_the_preview_s_
         design_only: 0,
         design_only_rows: 0,
     };
-    let json: serde_json::Value =
-        serde_json::from_str(&text(VERSION, CAPTURE, "abc123", &[], &[], &listing, 0)).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text(
+        VERSION,
+        CAPTURE,
+        "abc123",
+        &[],
+        &[],
+        &listing,
+        Verdict::default(),
+    ))
+    .unwrap();
     assert_eq!(
         json["components"],
         serde_json::json!([{
@@ -288,7 +297,7 @@ fn the_file_gives_each_pair_s_board_and_shot_sizes_in_points() {
         &[pair],
         &[],
         &Listing::default(),
-        0,
+        Verdict::default(),
     ))
     .unwrap();
     assert_eq!(
@@ -314,7 +323,7 @@ fn a_pair_the_base_failed_to_capture_is_unrendered_against_it_and_one_it_never_s
             &[],
             &failed,
             &Listing::default(),
-            0,
+            Verdict::default(),
         ),
         "findings.json",
         VERSION,

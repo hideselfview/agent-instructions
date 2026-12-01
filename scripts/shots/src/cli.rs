@@ -35,9 +35,12 @@ pub(crate) enum Action {
         selection: Selection,
         /// The findings.json of the run to compare with, written by this
         /// version of the checker, such as the run of the branch's merge base
-        /// with origin/main, which builds passes.
+        /// with origin/main, which builds passes. Repeat it to compare with
+        /// several runs, as builds does for a run of several prefixes that
+        /// each have a run of their own: a scene is compared with the run
+        /// that checked it.
         #[arg(long, conflicts_with = "base")]
-        before: Option<PathBuf>,
+        before: Vec<PathBuf>,
         /// Compare with an empty run of this commit, the branch's merge base,
         /// whose run checked no scene: every pair is new, so its findings are
         /// listed and fail nothing. builds passes it for a prefix that starts
