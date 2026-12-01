@@ -683,6 +683,30 @@ mod owners {
         (heard, free)
     }
 
+    /// Waits until <count> builds in the line have recorded what they wait
+    /// for among the checkouts.
+    fn until_waits_recorded(queue: &Queue, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let recorded = std::fs::read_dir(queue.dir_for_tests())
+                .unwrap()
+                .filter(|entry| {
+                    entry
+                        .as_ref()
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .ends_with(".checkouts")
+                })
+                .count();
+            if recorded >= count {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no build recorded its wait");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn an_agents_builds_all_run_in_the_checkout_its_first_build_took() {
         let scratch = Scratch::new("lock-owner-same");
@@ -706,8 +730,9 @@ mod owners {
         let agent = owner_in(&scratch, "agent");
         take_as(&places, Some(&agent)).release();
         let (heard, free) = take_on_thread_as(&places, None);
+        until_waits_recorded(&Queue::of(&places, "demo", Lane::MAC), 1);
         assert!(
-            heard.recv_timeout(SETTLE).is_err(),
+            heard.try_recv().is_err(),
             "a build took the agent's idle checkout"
         );
         // The agent's claim ends, and the checkout is the pool's again.
@@ -727,8 +752,19 @@ mod owners {
         let first = take_as(&places, Some(&agent));
         assert_eq!(first.checkout, "app-1");
         let (heard, free) = take_on_thread_as(&places, Some(agent.clone()));
+        let queue = Queue::of(&places, "demo", Lane::MAC);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while queue.owned_waits().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "the build never waited");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            queue.owned_waits().unwrap()[0].1,
+            "app-1",
+            "it waits for its own checkout"
+        );
         assert!(
-            heard.recv_timeout(SETTLE).is_err(),
+            heard.try_recv().is_err(),
             "the second build took another checkout, though app-2 was free"
         );
         first.release();
@@ -776,5 +812,53 @@ mod owners {
         // The agent's build holds a ticket, which asks the pool for nothing.
         assert_eq!(queue.pool_tickets().unwrap(), 0);
         held.release();
+    }
+}
+
+mod owner_fallbacks {
+    use super::*;
+    use crate::app_owner::tests::owner_in;
+
+    #[test]
+    fn a_build_that_may_run_only_here_leaves_the_checkout_on_a_host_to_the_pool_for_that_build() {
+        let scratch = Scratch::new("lock-owner-here");
+        let places = places_with_host(&scratch, "m1:app-1\n");
+        let ssh = ssh_with_load(&scratch.dir.join("ssh"), "0.00");
+        let agent = owner_in(&scratch, "agent");
+        let owned = take_where_owning(
+            &places,
+            &ssh,
+            "demo",
+            Lane::ANDROID,
+            Where::Anywhere,
+            0,
+            Some(&agent),
+        )
+        .unwrap();
+        let owned_checkout = owned.checkout.clone();
+        assert_eq!(owned_checkout, "m1:app-1");
+        owned.release();
+        std::fs::write(
+            places.app_checkouts_file("demo", Lane::ANDROID),
+            "m1:app-1\napp-2\n",
+        )
+        .unwrap();
+        let here = take_where_owning(
+            &places,
+            &ssh,
+            "demo",
+            Lane::ANDROID,
+            Where::Here,
+            0,
+            Some(&agent),
+        )
+        .unwrap();
+        // A build that may run only on this Mac cannot use a checkout on a
+        // host, so it runs in the pool's checkout here and the agent keeps
+        // the one it owns.
+        assert_eq!(here.checkout, "app-2");
+        assert_ne!(owned_checkout, "app-2");
+        let owners = crate::app_owner::read(&places, "demo", Lane::ANDROID).unwrap();
+        assert_eq!(owners.checkout_of(&agent), Some(owned_checkout.as_str()));
     }
 }

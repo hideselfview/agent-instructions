@@ -121,3 +121,31 @@ fn the_checkouts_of_a_worktree_are_found_in_every_lane_of_its_repo() {
         "{words}"
     );
 }
+
+#[test]
+fn a_claim_that_cannot_be_looked_for_is_an_error_and_not_an_ended_agent() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("owner-stat-error");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.root.join("demo")).unwrap();
+    let closed = places.root.join("closed");
+    std::fs::create_dir_all(&closed).unwrap();
+    let claim = closed.join("claim");
+    std::fs::write(&claim, "agent-x\t2026-11-30 22:54\n").unwrap();
+    let owner = Owner {
+        worktree: places.root.join("side-3"),
+        claim,
+    };
+    give(&places, "demo", Lane::MAC, &owner, "app-1").unwrap();
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let read_error = read(&places, "demo", Lane::MAC);
+    let lives_error = owner.lives();
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        read_error.unwrap_err().text().contains("looking for"),
+        "the record was read as an agent that ended"
+    );
+    assert!(lives_error.is_err());
+    // The record is still there once the claim can be looked for.
+    assert!(read(&places, "demo", Lane::MAC).unwrap().reserves("app-1"));
+}

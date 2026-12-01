@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::checkout::Checkout;
 use crate::fail;
-use crate::fail::Result;
+use crate::fail::{Context, Result};
 use crate::lane::Lane;
 use crate::places::Places;
 
@@ -45,15 +45,21 @@ impl Owner {
             return Ok(None);
         };
         let claim = checkout.claim_file();
-        Ok((checkout.is_side() && claim.exists()).then_some(Owner {
+        let held = checkout.is_side()
+            && claim
+                .try_exists()
+                .context(|| format!("looking for {}", claim.display()))?;
+        Ok(held.then_some(Owner {
             worktree: checkout.top,
             claim,
         }))
     }
 
     /// Whether an agent still holds the worktree.
-    pub fn lives(&self) -> bool {
-        self.claim.exists()
+    pub fn lives(&self) -> Result<bool> {
+        self.claim
+            .try_exists()
+            .context(|| format!("looking for {}", self.claim.display()))
     }
 
     /// Who holds the worktree and where it is, for a line of output.
@@ -151,7 +157,7 @@ pub fn read_file(file: &Path) -> Result<Owners> {
         match fields[..] {
             ["owns", checkout, worktree, claim] => {
                 let owner = owner(worktree, claim);
-                if owner.lives() {
+                if owner.lives()? {
                     owners.owned.push(Owned {
                         checkout: checkout.to_string(),
                         owner,
@@ -160,7 +166,7 @@ pub fn read_file(file: &Path) -> Result<Owners> {
             }
             ["lost", worktree, claim, why] => {
                 let owner = owner(worktree, claim);
-                if owner.lives() {
+                if owner.lives()? {
                     owners.lost.push((owner, why.to_string()));
                 }
             }

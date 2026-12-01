@@ -200,6 +200,24 @@ pub enum AppWait {
     HeldCheckout(String),
 }
 
+/// The record that a build waits for the checkout its agent owns; dropping it
+/// removes the record.
+pub struct OwnedWait {
+    file: PathBuf,
+}
+
+impl Drop for OwnedWait {
+    fn drop(&mut self) {
+        if let Err(error) = crate::whole_file::remove_if_present(&self.file) {
+            crate::output::note(format!(
+                "could not remove {}: {}",
+                self.file.display(),
+                error.text()
+            ));
+        }
+    }
+}
+
 /// One ticket of this process. Dropping it closes this process's descriptor.
 pub struct Ticket {
     pub name: String,
@@ -346,6 +364,11 @@ impl Queue {
             .count())
     }
 
+    #[cfg(test)]
+    pub(crate) fn dir_for_tests(&self) -> &Path {
+        &self.dir
+    }
+
     pub(crate) fn ticket_path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }
@@ -397,6 +420,59 @@ impl Queue {
 
     fn checkout_wait(&self, ticket: &str) -> Result<Option<Vec<String>>> {
         Self::line_file(&self.checkout_wait_file(ticket))
+    }
+
+    fn owned_wait_file(&self, pid: u32, number: u64) -> PathBuf {
+        self.dir.join(format!(".{pid}-{number}.owned"))
+    }
+
+    /// Records that this process's build waits for <checkout>, which its
+    /// agent owns, until the value returned drops. Such a build has no
+    /// ticket, so this is how `builds queue` sees it.
+    pub fn record_owned_wait(&self, checkout: &str) -> Result<OwnedWait> {
+        let number = TICKETS.fetch_add(1, Ordering::SeqCst) + 1;
+        let file = self.owned_wait_file(std::process::id(), number);
+        crate::whole_file::write(&file, checkout)?;
+        Ok(OwnedWait { file })
+    }
+
+    /// The builds that wait for the checkout their agent owns: each one's
+    /// process and the checkout. A record of a process that is gone names no
+    /// wait, and is removed.
+    pub fn owned_waits(&self) -> Result<Vec<(i32, String)>> {
+        let mut found = Vec::new();
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+            Err(error) => fail!("reading {}: {error}", self.dir.display()),
+        };
+        for entry in entries {
+            let entry = entry.context(|| format!("reading {}", self.dir.display()))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(rest) = name
+                .strip_prefix('.')
+                .and_then(|rest| rest.strip_suffix(".owned"))
+            else {
+                continue;
+            };
+            let Some(pid) = rest
+                .split('-')
+                .next()
+                .and_then(|pid| pid.parse::<i32>().ok())
+            else {
+                fail!("{} is no record of a build's wait", entry.path().display());
+            };
+            if !procs::runs(pid) {
+                crate::whole_file::remove_if_present(&entry.path())?;
+                continue;
+            }
+            let path = entry.path();
+            let checkout =
+                std::fs::read_to_string(&path).context(|| format!("reading {}", path.display()))?;
+            found.push((pid, checkout));
+        }
+        found.sort();
+        Ok(found)
     }
 
     /// Each live waiter's blockers. The queue decides admission. After it
@@ -897,6 +973,13 @@ pub fn cmd_queue(places: &Places, args: &crate::args::Args) -> Result<()> {
                         removed.entry,
                         local_minute(removed.at),
                         removed.why
+                    ));
+                }
+                for (pid, checkout) in queue.owned_waits()? {
+                    crate::output::answer_line(format!(
+                        "{}: {pid} {} waits for {checkout}, which its agent owns",
+                        lane.word(),
+                        command_of(pid)
                     ));
                 }
                 let waiting = queue.waiting()?;

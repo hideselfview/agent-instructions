@@ -2348,6 +2348,9 @@ struct LaneRequest<'a> {
     needs_only: bool,
     /// The run has `--fresh` (`FRESH`).
     fresh: bool,
+    /// The agent whose worktree the command runs in, which owns the lane's
+    /// checkout it builds in (app_owner.rs); None for a folder with no claim.
+    owner: Option<&'a crate::app_owner::Owner>,
 }
 
 /// The merge base of a lane's commit with origin/main, where the lane makes
@@ -2578,12 +2581,11 @@ fn build_lane(
     let draws = steps
         .iter()
         .any(|step| step.window.is_some() && takes_pictures(step));
-    // The agent whose worktree this runs in owns the checkout it builds in.
-    let owner = crate::app_owner::Owner::here()?;
+    let owner = request.owner;
     let mut held = if draws {
-        lock::take_drawing_owning(places, &ssh, repo, lane, allowed, floor_kib, owner.as_ref())?
+        lock::take_drawing_owning(places, &ssh, repo, lane, allowed, floor_kib, owner)?
     } else {
-        lock::take_where_owning(places, &ssh, repo, lane, allowed, floor_kib, owner.as_ref())?
+        lock::take_where_owning(places, &ssh, repo, lane, allowed, floor_kib, owner)?
     };
     loop {
         let mut site = Site::of(
@@ -3823,6 +3825,7 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         let pinned = pin(places)?;
         // A lane's process always says why it ended badly: a bare exit status
         // from a path that noted nothing would reach the parent as no output.
+        let owner = crate::app_owner::Owner::here()?;
         let request = LaneRequest {
             of: BuildOf {
                 commit,
@@ -3834,6 +3837,7 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             reused_shots: &reused_shots,
             needs_only: args.switch("needs-only"),
             fresh: args.switch("fresh"),
+            owner: owner.as_ref(),
         };
         return match run_lane(tool, repo, lane, request, &pinned) {
             Err(Fail::Exit(code)) => {

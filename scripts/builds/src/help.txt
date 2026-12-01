@@ -1350,9 +1350,13 @@ branch, runs in that checkout and joins no queue, so it is an incremental
 build of the agent's last commit, and no other build takes the checkout while
 the agent owns it, however long it sits idle. A build of the agent that finds
 its checkout busy with another build of the same agent waits for that build to
-end, says which process it waits for, and does not take another checkout, since
-that one would build cold; two builds of one agent in a lane therefore run one
-after the other. The owner is the worktree, so a fresh agent that takes over
+end, says which process it waits for (`builds queue` lists the wait), and does
+not take another checkout, since that one would build cold; two builds of one
+agent in a lane therefore run one after the other. A build that the agent's
+checkout cannot take (the checkout is on a host that refuses the lane's builds
+or cannot draw the build's windows, or the build may run only on this Mac)
+takes a checkout of the pool for that build alone, adding one on a host when
+every checkout is held and the disk allows it, and the agent keeps its own. The owner is the worktree, so a fresh agent that takes over
 the worktree's items keeps its checkout. A landing, `builds item stop` or
 `builds release` removes the worktree's claim, and then the checkout is the
 pool's again, and builds removes it once no build has used it for 60 minutes if
