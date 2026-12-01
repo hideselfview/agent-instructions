@@ -802,6 +802,33 @@ mod owners {
     }
 
     #[test]
+    fn an_owner_record_for_a_checkout_outside_the_set_fails_the_build_and_names_the_file() {
+        let scratch = Scratch::new("lock-owner-outside");
+        let places = pool(&scratch, "app-1\n");
+        let agent = owner_in(&scratch, "agent");
+        {
+            let _guard = Queue::of(&places, "demo", Lane::MAC).guard().unwrap();
+            crate::app_owner::give(&places, "demo", Lane::MAC, &agent, "app-9").unwrap();
+        }
+        let Err(error) = take_where_owning(
+            &places,
+            &crate::testing::no_ssh(),
+            "demo",
+            Lane::MAC,
+            Where::Here,
+            0,
+            Some(&agent),
+        ) else {
+            panic!("the record names a checkout the lane does not have");
+        };
+        let said = error.text();
+        assert!(
+            said.contains("app-9") && said.contains("app-mac-owners"),
+            "{said}"
+        );
+    }
+
+    #[test]
     fn an_owned_checkout_is_not_a_place_for_the_queue_to_fill() {
         let scratch = Scratch::new("lock-owner-pool");
         let places = pool(&scratch, "app-1\napp-2\n");

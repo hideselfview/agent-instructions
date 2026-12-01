@@ -733,6 +733,28 @@ fn usable(at: RepoLane, takes: Takes, hosts: &mut Hosts) -> Result<Usable> {
     Ok(Usable { ordered, skipped })
 }
 
+/// Fails when <own>, the checkout an agent owns, is not among the lane's
+/// checkouts <set>: every removal of a checkout from the set takes it from its
+/// owner (lane_size.rs `write_out`), so the owners record and the set
+/// disagree, and no build can say which is right.
+fn check_in_set(at: RepoLane, own: Option<&str>, set: &[String]) -> Result<()> {
+    if let Some(own) = own
+        && !set.iter().any(|entry| entry == own)
+    {
+        fail!(
+            "{own} is this agent's app checkout of {}'s {} lane in {}, but the lane's set of checkouts has no {own}; remove its line from that file",
+            at.repo,
+            at.lane.word(),
+            at.places
+                .root
+                .join(at.repo)
+                .join(at.lane.owners_file_name())
+                .display()
+        );
+    }
+    Ok(())
+}
+
 /// What a build says when its agent's checkout <own> cannot take it, and the
 /// build takes a checkout of the pool for itself: the reason is that the
 /// build may run only on this Mac, or the reason among <skipped> that names
@@ -817,16 +839,15 @@ fn take_free_lock(
             let set = places.app_checkouts_of(repo, lane)?;
             let owners = app_owner::read(places, repo, lane)?;
             let own = owner.and_then(|owner| owners.checkout_of(owner));
+            check_in_set(at, own, &set)?;
             let usable_own = own.filter(|own| ordered.iter().any(|entry| entry == own));
             // A build in the line that passes over its agent's checkout says
             // why, or plans again when the checkout changed meanwhile.
             let skip = match (wait, usable_own, own) {
                 (Wait::Line(_), None, Some(own)) => match skip_note(at, takes, own, &skipped) {
                     Some(text) => Some(text),
-                    None => {
-                        std::thread::sleep(Duration::from_millis(50));
-                        continue;
-                    }
+                    // The checkout is in the set, so the next plan finds why.
+                    None => continue,
                 },
                 _ => None,
             };
@@ -926,6 +947,7 @@ fn acquire(
         // the build to the pool for this build alone.
         let own = match own {
             Some(own) => {
+                check_in_set(at, Some(&own), &places.app_checkouts_of(repo, lane)?)?;
                 let can = usable(at, takes, hosts)?;
                 if can.ordered.contains(&own) {
                     Some(own)
