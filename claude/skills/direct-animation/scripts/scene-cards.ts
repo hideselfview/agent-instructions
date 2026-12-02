@@ -9,8 +9,9 @@
 // Copy this file next to the scratch page and call `sceneCards` once per
 // scene. The scene module must follow the shape in SKILL.md (Build): `reset`,
 // `parts` of `{ name, start, run(step, tween, rest) }`, an optional `listen`, and a
-// `scene-beat` event with the beat's name, sent on the scene's root element
-// before each beat.
+// `scene-beat` event sent on the scene's root element before each beat, whose
+// detail is `{ row, what }`: the beat's place among its part's beats, from 0,
+// and its name.
 
 export type Step = (ms: number) => Promise<void>;
 export type Tween = (ms: number, frame: (progress: number) => void) => Promise<void>;
@@ -64,9 +65,10 @@ const playable = (el: HTMLElement, start: () => void, run: Run, head: Playhead) 
   snap();
   const play = async (from: number) => {
     const mine = ++generation;
-    // Until the head reaches the row the run plays from, every wait ends at
-    // once and transitions stay off.
-    const skipping = () => head.index() < from;
+    // Until the run reaches the row it plays from, every wait ends at once and
+    // transitions stay off.
+    let row = -1;
+    const skipping = () => row < from;
     const tween: Tween = (ms, frame) => {
       if (mine !== generation) return Promise.reject(new Stopped());
       if (skipping()) {
@@ -90,8 +92,10 @@ const playable = (el: HTMLElement, start: () => void, run: Run, head: Playhead) 
     snap();
     head.clear();
     if (skipping()) el.classList.add(SNAP);
-    head.reached(() => {
-      if (mine !== generation || skipping() || !el.classList.contains(SNAP)) return;
+    head.reached((reached) => {
+      if (mine !== generation) return;
+      row = reached;
+      if (skipping() || !el.classList.contains(SNAP)) return;
       void el.offsetHeight;
       el.classList.remove(SNAP);
     });
@@ -110,6 +114,7 @@ const playable = (el: HTMLElement, start: () => void, run: Run, head: Playhead) 
 };
 
 type Beat = { what: string; at: number; ms: number };
+type BeatEvent = { row: number; what: string };
 type Timeline = { beats: Beat[]; end: number };
 
 // Runs a scene in a hidden copy on a clock that jumps from one wait's end to
@@ -137,7 +142,11 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
     return wait(ms, () => frame(1));
   };
   const beats: Beat[] = [];
-  el.addEventListener('scene-beat', (e) => beats.push({ what: (e as CustomEvent<string>).detail, at: now, ms: 0 }));
+  el.addEventListener('scene-beat', (e) => {
+    const { row, what } = (e as CustomEvent<BeatEvent>).detail;
+    if (row !== beats.length) throw new Error(`The scene numbered its beat "${what}" ${row}, after ${beats.length} beats.`);
+    beats.push({ what, at: now, ms: 0 });
+  });
   start(scene);
   // The run's outcome once it settles: done, or the error it threw.
   let outcome: { error?: unknown } | undefined;
@@ -167,17 +176,15 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
 };
 
 // A timeline's playhead while its copy plays: a line that moves across the
-// bars, and a highlight on the row that plays. `at` starts a row, `advance`
-// starts the row after the one that plays, `end` puts the line at the end, `clear` hides both, and `index` is the row
-// that plays, -1 before the first. `reached` sets what runs each time a row
-// starts, and `pick` what runs when the person clicks a row, with its index.
+// bars, and a highlight on the row that plays. `at` starts a row, `end` puts
+// the line at the end, and `clear` hides both. `reached` sets what runs each
+// time a row starts, and `pick` what runs when the person clicks a row; both
+// get the row's index.
 type Playhead = {
   at: (row: number) => void;
-  advance: () => void;
   end: () => void;
   clear: () => void;
-  index: () => number;
-  reached: (then: () => void) => void;
+  reached: (then: (row: number) => void) => void;
   pick: (then: (row: number) => void) => void;
 };
 
@@ -222,17 +229,13 @@ const drawTimeline = (after: HTMLElement, { beats, end }: Timeline): Playhead =>
     frame = requestAnimationFrame(tick);
   };
   const light = (on: number) => rows.forEach((row, n) => row.classList.toggle('on', n === on));
-  let onReach = () => {};
+  let onReach = (_row: number) => {};
   return {
-    index: () => k,
     reached(then) {
       onReach = then;
     },
     pick(then) {
       rows.forEach((row, n) => row.addEventListener('click', () => then(n)));
-    },
-    advance() {
-      this.at(k + 1);
     },
     at(row) {
       // The timeline measured the same run, so a play that reaches a row it
@@ -240,7 +243,7 @@ const drawTimeline = (after: HTMLElement, { beats, end }: Timeline): Playhead =>
       if (row < 0 || row >= beats.length) throw new Error(`The play reached row ${row + 1} of a timeline that measured ${beats.length}.`);
       k = row;
       since = performance.now();
-      onReach();
+      onReach(row);
       light(k);
       list.classList.add('playing');
       cancelAnimationFrame(frame);
@@ -284,8 +287,8 @@ export async function sceneCards(whole: HTMLElement, grid: HTMLElement, make: (s
     };
     const timeline = await timelineOf(make, startPart, runPart);
     const head = drawTimeline(one.el.parentElement!, timeline);
-    // Each beat the scene names starts the next row of the part's timeline.
-    one.el.addEventListener('scene-beat', () => head.advance());
+    // Each beat the scene names starts its row of the part's timeline.
+    one.el.addEventListener('scene-beat', (e) => head.at((e as CustomEvent<BeatEvent>).detail.row));
     playable(one.el, () => startPart(one.scene), (step, tween, rest) => runPart(one.scene, step, tween, rest), head);
     const last = parts[parts.length - 1];
     parts.push({ what: all.scene.parts[k].name, at: last ? last.at + last.ms : 0, ms: timeline.end });

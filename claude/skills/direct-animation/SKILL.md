@@ -121,7 +121,8 @@ The scene is a module that takes the scene's root element and returns:
     timeline.
 
 Before each beat, `run` names it: it sends a `scene-beat` event on the root
-element, with the beat's name as the event's detail. The scratch page's
+element, whose detail is `{ row, what }`: the beat's place among its part's
+beats, counted from 0 each time the part runs, and its name. The scratch page's
 timelines read these events, and the home page ignores them.
 
 The scene draws its first frame when it is set up, with transitions off, so a
