@@ -452,6 +452,44 @@ async fn a_board_reads_elements_with_area_inside_its_frame_and_overflow_clips() 
 }
 
 #[tokio::test]
+async fn an_ios_board_keeps_the_rows_a_scroll_container_clips_inside_its_frame() {
+    let root = fixture::tree(&[(
+        "fixture.scrolled",
+        r#"<x-dc><helmet><style>body{margin:0;font:16px/20px sans-serif}</style></helmet>
+<div style="height:30px;overflow:hidden">
+  <div>First row</div><div>Second row</div><div>Third row</div>
+</div>
+<div style="height:0;overflow:hidden"><div>Collapsed</div></div>
+<div style="height:30px;overflow:hidden"><div style="margin-top:200px">Below the frame</div></div>
+</x-dc>"#,
+    )]);
+    let labels = |platform| {
+        let root = root.path();
+        async move {
+            fixture::with_browser(root, async |server, chrome| {
+                let page = chrome.new_page().await.unwrap();
+                let url = server.board_url("fixture.scrolled");
+                let rendered = render(&page, "fixture.scrolled", &url, Frame { w: 300, h: 120 })
+                    .await
+                    .unwrap();
+                elements(&page, rendered.frame, None, platform)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .filter_map(|e| e.label.clone())
+                    .collect::<Vec<_>>()
+            })
+            .await
+        }
+    };
+    assert_eq!(
+        labels(Platform::Ios).await,
+        ["First row", "Second row", "Third row"]
+    );
+    assert_eq!(labels(Platform::Mac).await, ["First row", "Second row"]);
+}
+
+#[tokio::test]
 async fn a_clipped_fields_typed_text_is_no_element() {
     let root = fixture::tree(&[(
         "fixture.clipped-field",

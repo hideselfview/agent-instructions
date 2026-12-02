@@ -28,6 +28,10 @@ pub(crate) struct Reading {
     pub(crate) secure_value: fn(&str) -> String,
     /// What the board of a component's preview row takes in.
     pub(crate) row_board: RowBoard,
+    /// Whether the platform's tree lists the rows a scroll container has
+    /// scrolled out of view, as VoiceOver reads them, so a board lists what its
+    /// scroll containers clip too.
+    pub(crate) keeps_scrolled_off: bool,
 }
 
 /// What the board of a component's preview row takes in, which is the frame
@@ -148,6 +152,7 @@ impl Backend for Mac {
                 }
             },
             row_board: RowBoard::Cell,
+            keeps_scrolled_off: false,
         }
     }
     fn allowances(&self) -> Allowances {
@@ -198,6 +203,7 @@ impl Backend for Ios {
             secure_value: plain_bullets,
             // A preview row's cell can be wider than the simulator's screen.
             row_board: RowBoard::Contents,
+            keeps_scrolled_off: true,
         }
     }
     // The web row's allowances, which hold with no platform branch, but
@@ -242,6 +248,7 @@ impl Backend for Android {
             shot_lists_windows: false,
             secure_value: plain_bullets,
             row_board: RowBoard::Cell,
+            keeps_scrolled_off: false,
         }
     }
     fn allowances(&self) -> Allowances {
@@ -285,6 +292,7 @@ impl Backend for Web {
             shot_lists_windows: true,
             secure_value: plain_bullets,
             row_board: RowBoard::Cell,
+            keeps_scrolled_off: false,
         }
     }
     fn allowances(&self) -> Allowances {

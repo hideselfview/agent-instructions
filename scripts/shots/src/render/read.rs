@@ -388,6 +388,9 @@ fn masked(typed: &str, platform: Platform) -> String {
 #[serde(rename_all = "camelCase")]
 struct Clipping {
     frame: Bounds,
+    /// Whether a scroll container keeps what it scrolls out of view in the
+    /// list, as the platform's tree does (`Reading::keeps_scrolled_off`).
+    keeps_scrolled: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -431,7 +434,9 @@ pub(crate) struct Geometry {
 /// bottom}, in the viewport) that the clipping ancestors from `ancestor` up
 /// leave showing, or null when they cut it all off. The root's overflow
 /// applies to the viewport, as does the body's when the root lets overflow
-/// through, so neither clips. The element reader (`GEOMETRY`) and an iOS row's board (preview.rs) clip
+/// through, so neither clips. With `keepsScrolled`, an ancestor whose content
+/// overflows its box on an axis (a scroll container) does not clip on that
+/// axis: the platform's tree keeps the rows scrolled out of it. The element reader (`GEOMETRY`) and an iOS row's board (preview.rs) clip
 /// alike.
 macro_rules! clipping_js {
     () => {
@@ -447,7 +452,7 @@ macro_rules! clipping_js {
     }
     return flatParent(element);
   };
-  const clip = (sides, ancestor) => {
+  const clip = (sides, ancestor, keepsScrolled) => {
     let {left, top, right, bottom} = sides;
     const root = document.documentElement;
     const rootStyle = getComputedStyle(root);
@@ -456,8 +461,10 @@ macro_rules! clipping_js {
     while (ancestor && ancestor !== root && left < right && top < bottom) {
       const style = getComputedStyle(ancestor);
       const clips = ancestor !== viewportBody && style.display !== 'inline' && style.display !== 'contents';
-      const clipsX = clips && style.overflowX !== 'visible';
-      const clipsY = clips && style.overflowY !== 'visible';
+      const scrollsX = keepsScrolled && ancestor.clientWidth > 0 && ancestor.scrollWidth > ancestor.clientWidth;
+      const scrollsY = keepsScrolled && ancestor.clientHeight > 0 && ancestor.scrollHeight > ancestor.clientHeight;
+      const clipsX = clips && style.overflowX !== 'visible' && !scrollsX;
+      const clipsY = clips && style.overflowY !== 'visible' && !scrollsY;
       if (clipsX || clipsY) {
         const box = ancestor.getBoundingClientRect();
         const clientLeft = box.left + ancestor.clientLeft;
@@ -481,7 +488,7 @@ macro_rules! clipping_js {
 pub(crate) use clipping_js;
 
 const GEOMETRY: &str = concat!(
-    r#"function({frame}, boxingGlyphs, boxedByLine) {
+    r#"function({frame, keepsScrolled}, boxingGlyphs, boxedByLine) {
   // The nearest component above a DOM node in React's tree: the first fiber
   // up from the node's own (or its nearest ancestor's) whose type is one.
   const componentOf = (node) => {
@@ -511,7 +518,7 @@ const GEOMETRY: &str = concat!(
     top: Math.max(rect.top, frame.y),
     right: Math.min(rect.right, frame.x + frame.width),
     bottom: Math.min(rect.bottom, frame.y + frame.height),
-  }, ancestor);
+  }, ancestor, keepsScrolled);
   // The topmost element at a point in the viewport's own coordinates: a point
   // outside the viewport is scrolled to its middle and back, for the page
   // answers only for points inside it. Null when it still cannot say.
@@ -906,7 +913,10 @@ async fn gather(
     glyph: Option<&str>,
     platform: Platform,
 ) -> Result<Vec<Raw>, ReadError> {
-    let clipping = Clipping { frame };
+    let clipping = Clipping {
+        frame,
+        keeps_scrolled: backend::of(platform).reading().keeps_scrolled_off,
+    };
     let clipping_argument = CallArgument::builder()
         .value(serde_json::to_value(clipping).map_err(protocol)?)
         .build();
