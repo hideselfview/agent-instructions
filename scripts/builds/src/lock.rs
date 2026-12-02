@@ -1361,15 +1361,7 @@ fn take_in(
     } = at;
     let (owner, now) = started;
     let allowed = takes.allowed.clone();
-    // A build that chose a host waits for that host's checkouts, and builds
-    // adds none elsewhere for it.
-    let grows = match (&allowed, grows) {
-        (Where::On(host), Some(growth)) => {
-            crate::lane_size::ensure_on(at, growth.floor_kib, host, now)?;
-            None
-        }
-        (_, grows) => grows,
-    };
+    let grows = growth_while_waiting(at, &allowed, grows, now)?;
     let has_one = places
         .app_checkouts_of(repo, lane)?
         .iter()
@@ -1418,6 +1410,25 @@ fn take_in(
     // waiter that could not tell this ticket from a waiter waits for this.
     queue::repoint(places, repo, lane)?;
     Ok(held)
+}
+
+/// How a build that is <allowed> to run where it says asks for another
+/// checkout while it waits: as <grows> says, except that a build that chose a
+/// host waits for that host's checkouts and asks for none, after the lane has
+/// a checkout there (`lane_size::ensure_on`).
+pub fn growth_while_waiting<'a>(
+    at: RepoLane,
+    allowed: &Where,
+    grows: Option<Growth<'a>>,
+    now: i64,
+) -> Result<Option<Growth<'a>>> {
+    match (allowed, grows) {
+        (Where::On(host), Some(growth)) => {
+            crate::lane_size::ensure_on(at, growth.floor_kib, host, now)?;
+            Ok(None)
+        }
+        (_, grows) => Ok(grows),
+    }
 }
 
 /// Whether stdin is a terminal this process is the foreground process of.

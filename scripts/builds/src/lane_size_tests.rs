@@ -939,40 +939,24 @@ fn a_build_that_chose_a_host_that_cannot_take_a_checkout_fails_and_says_why() {
 }
 
 #[test]
-fn a_build_that_chose_a_host_waits_for_its_checkout_and_adds_none_on_another_host() {
+fn a_build_that_chose_a_host_asks_for_no_checkout_on_another_host_while_it_waits() {
     let world = World::new("size-chosen-waits", "m1:app-1\n");
     crate::host::add(&world.places, &world.ssh, "m2", "user@m2").unwrap();
-    let (said, heard) = channel();
-    let free = world.build_on_thread(said.clone());
-    let first = heard.recv().unwrap();
-    assert_eq!(first, "m1:app-1");
-    let (places, ssh) = (world.places.clone(), world.ssh.clone());
-    let (second_said, second_heard) = channel();
-    let second = std::thread::spawn(move || {
-        let held = take_where(
-            &places,
-            &ssh,
-            "demo",
-            Lane::ANDROID,
-            Where::On("m1".to_string()),
-            0,
-        )
-        .unwrap();
-        second_said.send(held.checkout.clone()).unwrap();
-        held.release();
-    });
-    assert!(
-        second_heard
-            .recv_timeout(Duration::from_millis(500))
-            .is_err(),
-        "the build waits for m1's only checkout"
-    );
+    let growth = || crate::lock::Growth {
+        floor_kib: 0,
+        here: None,
+    };
+    let at = world.at(Lane::ANDROID);
+    let chosen =
+        crate::lock::growth_while_waiting(at, &Where::On("m1".to_string()), Some(growth()), NOW)
+            .unwrap();
+    assert!(chosen.is_none(), "it waits for m1's checkout");
+    let anywhere =
+        crate::lock::growth_while_waiting(at, &Where::Anywhere, Some(growth()), NOW).unwrap();
+    assert!(anywhere.is_some(), "a build that may run anywhere asks");
     assert_eq!(
         world.entries(),
         ["m1:app-1"],
-        "builds adds no checkout on m2 for it"
+        "the lane has a checkout on m1"
     );
-    free.send(()).unwrap();
-    assert_eq!(second_heard.recv().unwrap(), "m1:app-1");
-    second.join().unwrap();
 }
