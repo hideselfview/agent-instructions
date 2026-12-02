@@ -474,6 +474,12 @@ pub fn lock_checkout(
         file,
         entry: entry.to_string(),
     };
+    require_in_set(places, repo, lane, entry)?;
+    Ok(Some(lock))
+}
+
+/// Fails unless <repo>'s <lane> set has the app checkout <entry>.
+pub fn require_in_set(places: &Places, repo: &str, lane: Lane, entry: &str) -> Result<()> {
     if !places
         .app_checkouts_of(repo, lane)?
         .iter()
@@ -484,7 +490,7 @@ pub fn lock_checkout(
             lane.word()
         );
     }
-    Ok(Some(lock))
+    Ok(())
 }
 
 /// How `wait_checkout` ended.

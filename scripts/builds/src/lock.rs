@@ -1074,16 +1074,7 @@ fn in_set_or_fail(
     lock: File,
 ) -> Result<File> {
     let _guard = Queue::of(places, repo, lane).guard()?;
-    if !places
-        .app_checkouts_of(repo, lane)?
-        .iter()
-        .any(|entry| entry == checkout)
-    {
-        fail!(
-            "{checkout} is not one of {repo}'s {} app checkouts",
-            lane.word()
-        );
-    }
+    crate::lane_size::require_in_set(places, repo, lane, checkout)?;
     Ok(lock)
 }
 
