@@ -19,6 +19,7 @@ use crate::cargo_place::RemoteRun;
 use crate::checkout::{Root, parallel_map};
 use crate::claim::Claim;
 use crate::design_run::{DesignCommand, DesignRun};
+use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::holder_run::{HolderRun, RunTimes};
 use crate::host::Host;
@@ -93,6 +94,8 @@ pub enum FindingKind {
     /// The record of the lines the caller's last run printed cannot be read
     /// (health_new.rs).
     LastRun,
+    /// A build that holds the lock of a checkout its lane no longer has.
+    Lock,
 }
 
 /// What a finding says, and the command it suggests running, if any. The
@@ -264,6 +267,9 @@ pub struct LockHealth {
     /// The app checkout (side-N) the lock is for.
     pub checkout: String,
     pub path: String,
+    /// False for a lock file of a checkout that left the lane's set: a build
+    /// that holds it keeps no checkout.
+    pub in_set: bool,
     pub holder: Option<Holder>,
 }
 
@@ -451,6 +457,8 @@ pub struct AppLock {
     pub lane: Lane,
     /// The app checkout (side-N) the lock is for.
     pub checkout: String,
+    /// Whether the lane's set has the checkout.
+    pub in_set: bool,
     pub path: PathBuf,
     /// The record its holder keeps of its run (holder_run.rs).
     pub run_file: PathBuf,
@@ -656,6 +664,7 @@ pub fn sample(
         repo,
         lane,
         checkout,
+        in_set,
         path,
         run_file,
         app_top,
@@ -732,6 +741,7 @@ pub fn sample(
             lane: *lane,
             checkout: checkout.clone(),
             path: shown,
+            in_set: *in_set,
             holder,
         });
     }
@@ -1003,6 +1013,23 @@ pub fn assess(
             .into_iter()
             .map(|advice| Finding::new(FindingKind::Host, advice)),
     );
+    findings.extend(machine.locks.iter().filter(|lock| !lock.in_set).filter_map(|lock| {
+        let holder = lock.holder.as_ref()?;
+        Some(Finding::new(
+            FindingKind::Lock,
+            Advice::run(
+                format!(
+                    "app lock: process {} ({}) holds the lock of {}, which the {} lane of {} no longer has as an app checkout; stop it with",
+                    holder.pid,
+                    holder.command,
+                    lock.checkout,
+                    lock.lane.word(),
+                    lock.repo
+                ),
+                format!("kill {}", holder.pid),
+            ),
+        ))
+    }));
     let mut schedule_needed = !left.branches.is_empty();
     let mut leftover = Vec::new();
     for Unclaimed {
@@ -1273,7 +1300,17 @@ pub fn locks_of(places: &crate::places::Places, roots: &[Root]) -> Result<Vec<Ap
     let mut locks = Vec::new();
     for repo in repos {
         for lane in crate::repo_lanes::with_files(places, &repo)? {
-            for app in places.app_checkouts_of(&repo, lane)? {
+            let set = places.app_checkouts_of(&repo, lane)?;
+            // A lock file of a checkout that left the set stays on the volume
+            // when a build made it again after the removal, and a build that
+            // holds it is a build of a checkout the lane no longer has.
+            let mut apps: Vec<(String, bool)> = set.iter().map(|app| (app.clone(), true)).collect();
+            apps.extend(
+                lock_files_outside(places, &repo, lane, &set)?
+                    .into_iter()
+                    .map(|app| (app, false)),
+            );
+            for (app, in_set) in apps {
                 let path = places.app_lock_file(&repo, lane, &app);
                 let app_top = roots
                     .iter()
@@ -1286,6 +1323,7 @@ pub fn locks_of(places: &crate::places::Places, roots: &[Root]) -> Result<Vec<Ap
                     lane,
                     run_file: places.app_lock_run_file(&repo, lane, &app),
                     checkout: app,
+                    in_set,
                     path,
                     app_top,
                 });
@@ -1293,6 +1331,36 @@ pub fn locks_of(places: &crate::places::Places, roots: &[Root]) -> Result<Vec<Ap
         }
     }
     Ok(locks)
+}
+
+/// The names of the lock files in <repo>'s <lane> locks folder that no
+/// checkout of <set> has: not a checkout's record of its run or of when its
+/// last build ended.
+fn lock_files_outside(
+    places: &crate::places::Places,
+    repo: &str,
+    lane: Lane,
+    set: &[String],
+) -> Result<Vec<String>> {
+    let dir = places.app_locks_dir(repo, lane);
+    let read = match std::fs::read_dir(&dir) {
+        Ok(read) => read,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => fail!("reading {}: {error}", dir.display()),
+    };
+    let mut names = Vec::new();
+    for entry in read {
+        let entry = entry.context(|| format!("reading {}", dir.display()))?;
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if name.ends_with(".run") || name.ends_with(".ended") || set.contains(&name) {
+            continue;
+        }
+        names.push(name);
+    }
+    names.sort();
+    Ok(names)
 }
 
 /// How long <holder> has held its lock, in words: its wait, its building
@@ -1722,10 +1790,11 @@ pub fn lines(health: &Health) -> Vec<String> {
     for lock in &health.locks {
         match &lock.holder {
             Some(holder) => out.push(format!(
-                "app lock {} ({} {}): held by pid {} ({}), {}{}",
+                "app lock {} ({} {}{}): held by pid {} ({}), {}{}",
                 lock.repo,
                 lock.lane.word(),
                 lock.checkout,
+                if lock.in_set { "" } else { ", not in the lane" },
                 holder.pid,
                 holder.command,
                 held_for(holder),
@@ -2440,6 +2509,27 @@ mod tests {
     use crate::side_git::SideRead;
 
     #[test]
+    fn a_lock_file_of_a_checkout_the_lane_lacks_is_listed() {
+        let scratch = crate::testing::Scratch::new("health-lock-outside");
+        let places = scratch.places();
+        let dir = places.app_locks_dir("demo", Lane::ANDROID);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "m1:kept",
+            "m1:kept.run",
+            "m1:gone",
+            "m1:gone.run",
+            "m1:gone.ended",
+        ] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        assert_eq!(
+            lock_files_outside(&places, "demo", Lane::ANDROID, &["m1:kept".to_string()]).unwrap(),
+            ["m1:gone"]
+        );
+    }
+
+    #[test]
     fn health_json_reports_when_judge_store_discovery_fails() {
         let scratch = crate::testing::Scratch::new("health-judge-store-discovery");
         let tool = scratch.tool(0);
@@ -2582,6 +2672,7 @@ mod tests {
             lane: crate::lane::Lane::MAC,
             checkout: "m1:mac-1".to_string(),
             path: String::new(),
+            in_set: true,
             holder: Some(Holder {
                 pid: 4,
                 minutes: 12,

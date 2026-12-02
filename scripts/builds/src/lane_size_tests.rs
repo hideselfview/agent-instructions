@@ -553,3 +553,33 @@ fn the_floor_removes_checkouts_no_agent_owns_before_one_an_agent_owns() {
     assert_eq!(order, ["m1:app-2", "m1:app-1"]);
     assert!(found[1].owned && !found[0].owned);
 }
+
+#[test]
+fn a_waiter_for_a_checkout_removed_and_added_again_waits_for_the_new_lock() {
+    let world = World::new("size-wait-regrown", "m1:builds-android-1\n");
+    let places = &world.places;
+    let lock = lock_checkout(places, "demo", Lane::ANDROID, "m1:builds-android-1")
+        .unwrap()
+        .unwrap();
+    let (told, waited) = channel();
+    let waiter_places = places.clone();
+    std::thread::spawn(move || {
+        let waited =
+            wait_checkout(&waiter_places, "demo", Lane::ANDROID, "m1:builds-android-1").unwrap();
+        told.send(matches!(waited, Waited::Gone)).unwrap();
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    // builds removes the checkout, which deletes its lock file, and adds one
+    // of the same name for a build that waits.
+    take_out(places, "demo", Lane::ANDROID, &lock, None).unwrap();
+    std::fs::write(
+        places.app_checkouts_file("demo", Lane::ANDROID),
+        "m1:builds-android-1\n",
+    )
+    .unwrap();
+    drop(lock);
+    assert!(
+        waited.recv_timeout(Duration::from_secs(10)).unwrap(),
+        "the waiter got the old lock file's lock, which keeps no build out of the new checkout"
+    );
+}

@@ -88,8 +88,18 @@ pub fn lock_creating(path: &Path, how: libc::c_int) -> Result<File> {
 /// `lock_creating` without the wait: None while another process holds a lock
 /// that keeps this one out.
 pub fn try_lock_creating(path: &Path, how: libc::c_int) -> Result<Option<File>> {
-    let file = open_creating(path)?;
-    Ok(try_lock(&file, how, path)?.then_some(file))
+    loop {
+        let file = open_creating(path)?;
+        if !try_lock(&file, how, path)? {
+            return Ok(None);
+        }
+        // A holder that removed the file let go of it after this opened it:
+        // the lock is on a file no other process takes, so it keeps no one
+        // out. Open the file at the path again.
+        if names(&file, path)? {
+            return Ok(Some(file));
+        }
+    }
 }
 
 /// Whether the path <path> names the open file <file>: a lock file that

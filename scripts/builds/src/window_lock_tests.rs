@@ -350,6 +350,7 @@ fn health_names_a_window_step_that_a_closed_lid_holds() {
             lane: Lane::MAC,
             checkout: held.checkout.clone(),
             path: String::new(),
+            in_set: true,
             holder: Some(crate::health::Holder {
                 pid: run.pid,
                 minutes: 0,

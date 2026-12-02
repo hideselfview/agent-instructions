@@ -54,6 +54,7 @@ fn lock(checkout: &str, minutes: i64, from: &str, running: &[&str]) -> LockHealt
         lane: Lane::MAC,
         checkout: checkout.into(),
         path: "/v/bae/app.locks/x".into(),
+        in_set: true,
         holder: Some(Holder {
             pid: 1,
             minutes,

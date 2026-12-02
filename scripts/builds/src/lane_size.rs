@@ -493,7 +493,8 @@ pub enum Waited {
     Taken(CheckoutLock),
     /// A takeover or an install stopped this build during the wait.
     Stopped,
-    /// The holder removed the checkout from the lane while this waited.
+    /// The holder removed the checkout from the lane while this waited, and
+    /// the lane may have a checkout of the same name again.
     Gone,
 }
 
@@ -514,13 +515,14 @@ pub fn wait_checkout(places: &Places, repo: &str, lane: Lane, entry: &str) -> Re
         entry: entry.to_string(),
     };
     // A holder that removed the checkout deleted its lock file: the lock is
-    // on a file no one else can take, and the lane's set no longer has it.
+    // on a file no one else can take, whether or not the lane's set has a
+    // checkout of that name again (a build that waited added one).
     let _guard = Queue::of(places, repo, lane).guard()?;
     let in_set = places
         .app_checkouts_of(repo, lane)?
         .iter()
         .any(|e| e == entry);
-    Ok(if in_set {
+    Ok(if in_set && crate::flock::names(&lock.file, &file)? {
         Waited::Taken(lock)
     } else {
         Waited::Gone

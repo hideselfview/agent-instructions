@@ -258,6 +258,7 @@ fn held_lock(lane: Lane, checkout: &str, step: &str, wait: Option<Wait>) -> Lock
         lane,
         checkout: checkout.to_string(),
         path: String::new(),
+        in_set: true,
         holder: Some(Holder {
             pid: 4,
             minutes: 12,
