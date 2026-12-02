@@ -789,7 +789,7 @@ pub enum Hold {
     /// `builds remote run` or `builds cargo`, which has no build around it.
     Script,
     /// The caller, which keeps one connection to the host open for the whole
-    /// build that runs the command (awake.rs `HostHold`): a step of an app
+    /// build that runs the command (awake.rs `keep_host_awake`): a step of an app
     /// build, which `builds remote step` runs.
     Caller,
 }
@@ -931,7 +931,7 @@ fi
 "#,
         hold = crate::awake::HOLD_COMMAND,
         what = sh_quote(&what),
-        held = crate::awake::HELD,
+        held = crate::held_connection::HELD,
         host = host.name,
         tmp_cleanup = crate::run_tmp::remote_cleanup(host),
     )

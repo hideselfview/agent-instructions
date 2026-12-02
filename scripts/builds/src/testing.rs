@@ -279,7 +279,7 @@ pub fn host_builds(home: &Path, body: &str) {
     let hold = format!(
         "[ \"$1\" != {} ] || {{ echo {}; exit 0; }}",
         crate::awake::HOLD_COMMAND,
-        crate::awake::HELD
+        crate::held_connection::HELD
     );
     std::fs::write(&program, format!("#!/bin/sh\n{hold}\n{body}\n")).expect("writable");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))

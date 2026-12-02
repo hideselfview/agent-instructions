@@ -13,7 +13,7 @@
 //! cargo`) has no builds process of its own there, so the script that runs it
 //! starts one that holds the host's assertion until the script ends
 //! (`hold_while`, remote.rs `run_script`). An app build keeps one connection
-//! to the host of its checkout for the whole build instead (`HostHold`), and
+//! to the host of its checkout for the whole build instead (`keep_host_awake`), and
 //! the steps it runs there start no hold of their own.
 //!
 //! A Mac that sleeps also answers nothing on its connections. A host that
@@ -34,14 +34,12 @@
 use std::path::PathBuf;
 
 use crate::fail::Result;
+use crate::held_connection::{HELD, HeldConnection};
 use crate::host::Host;
 
 /// The command line word that makes builds hold a host's assertion for
 /// another Mac's command (`hold_while`).
 pub const HOLD_COMMAND: &str = "__hold-awake";
-
-/// What `hold_while` prints once it holds its assertion.
-pub const HELD: &str = "held";
 
 /// Where builds takes its assertions.
 #[derive(Clone, Debug)]
@@ -100,116 +98,31 @@ pub const UNTIL_INPUT_ENDS: &str = "stdin";
 /// `HELD` and a newline to <out> once it holds them. A builds process on this
 /// Mac that drives a host over ssh runs this there with the ssh connection as
 /// its input, so the host stays awake for as long as the connection lasts,
-/// between the commands that run on it (`HostHold`).
+/// between the commands that run on it (`keep_host_awake`).
 pub fn hold_until_input_ends(
     power: &Power,
     what: &str,
     input: &mut dyn std::io::Read,
     out: &mut dyn std::io::Write,
 ) -> Result<()> {
-    use crate::fail::Context;
-
     let _awake = KeepAwake::while_working(power, what)?;
-    writeln!(out, "{HELD}")
-        .and_then(|()| out.flush())
-        .context(|| "Builds could not say that it keeps this Mac awake".into())?;
-    std::io::copy(input, &mut std::io::sink())
-        .context(|| "Builds could not read the connection that keeps this Mac awake".into())?;
-    Ok(())
+    crate::held_connection::say_held_until_input_ends(input, out)
 }
 
-/// A Mac host kept awake for as long as this value lives: one ssh connection
-/// to it that runs `builds __hold-awake stdin` there, which holds the host's
-/// assertions until the connection ends, however it ends. Every command that
-/// builds runs on the host for the build, between steps as well as during
-/// them, runs while the host stays awake. A host that is no Mac holds nothing
-/// and keeps the connection open.
-#[derive(Debug)]
-pub struct HostHold {
-    child: std::process::Child,
-}
-
-impl HostHold {
-    /// Connects to <host>, which has a target, and returns once the host
-    /// says it holds its assertions; fails, naming the host and what it
-    /// printed, when it cannot.
-    pub fn start(ssh: &crate::host::Ssh, host: &Host, what: &str) -> Result<HostHold> {
-        let script = format!(
-            "if [ \"$(uname -s)\" = Darwin ]; then exec \"$HOME/.local/bin/builds\" {HOLD_COMMAND} {UNTIL_INPUT_ENDS} {what}; fi; echo {HELD}; cat >/dev/null",
-            what = crate::host::sh_quote(what),
-        );
-        HostHold::open(ssh, host, &script, "keeps host {} awake")
-    }
-
-    /// Connects to <host> and runs <script> there, which must print `HELD`
-    /// and then run until its input ends; returns once it has printed it.
-    /// <purpose>, with the host's name in place of `{}`, says what the
-    /// connection does, for the failures.
-    pub fn open(
-        ssh: &crate::host::Ssh,
-        host: &Host,
-        script: &str,
-        purpose: &str,
-    ) -> Result<HostHold> {
-        use std::io::{BufRead, Read};
-        use std::process::Stdio;
-
-        use crate::fail::Context;
-
-        let purpose = purpose.replace("{}", &host.name);
-        let mut command = crate::host::command_at(ssh, host, script, crate::host::Terminal::None)?;
-        let child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .context(|| format!("starting the connection that {purpose}"))?;
-        // From here a failure drops the hold, which ends the connection.
-        let mut hold = HostHold { child };
-        let stdout = hold.child.stdout.take().expect("stdout is piped");
-        let mut first = String::new();
-        std::io::BufReader::new(stdout)
-            .read_line(&mut first)
-            .context(|| {
-                format!(
-                    "reading what host {} said to the connection that {purpose}",
-                    host.name
-                )
-            })?;
-        if first.trim() == HELD {
-            return Ok(hold);
-        }
-        drop(hold.child.stdin.take());
-        hold.child
-            .wait()
-            .context(|| format!("waiting for the connection that {purpose}"))?;
-        let mut said = String::new();
-        hold.child
-            .stderr
-            .take()
-            .expect("stderr is piped")
-            .read_to_string(&mut said)
-            .context(|| format!("reading what host {} said to stderr", host.name))?;
-        crate::fail!(
-            "builds could not have the connection that {purpose} for the build: it printed {:?} where it should say {HELD}{}",
-            first.trim(),
-            if said.trim().is_empty() {
-                String::new()
-            } else {
-                format!(": {}", said.trim())
-            }
-        )
-    }
-}
-
-impl Drop for HostHold {
-    /// Ends the connection: closing its input releases the host's
-    /// assertions, and killing ssh ends the connection if that does not.
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+/// Keeps <host>, which has a target, awake for as long as the returned
+/// connection lives: one ssh connection to it that runs `builds __hold-awake
+/// stdin` there, which holds the host's assertions until the connection ends,
+/// however it ends. Every command that builds runs on the host for the build,
+/// between steps as well as during them, runs while the host stays awake. A
+/// host that is no Mac holds nothing and keeps the connection open. Returns
+/// once the host says it holds its assertions; fails, naming the host and what
+/// it printed, when it cannot.
+pub fn keep_host_awake(ssh: &crate::host::Ssh, host: &Host, what: &str) -> Result<HeldConnection> {
+    let script = format!(
+        "if [ \"$(uname -s)\" = Darwin ]; then exec \"$HOME/.local/bin/builds\" {HOLD_COMMAND} {UNTIL_INPUT_ENDS} {what}; fi; echo {HELD}; cat >/dev/null",
+        what = crate::host::sh_quote(what),
+    );
+    HeldConnection::open(ssh, host, &script, "keeps host {} awake")
 }
 
 /// Holds the assertion for <what> from now until process <pid> ends, and

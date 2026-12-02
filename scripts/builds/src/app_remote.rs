@@ -179,7 +179,7 @@ pub struct RemoteApp<'a> {
     /// The connection that holds the checkout's build guard on the host,
     /// from the switch that made the checkout there (`switch_to`) until this
     /// value ends (`host_guard`). Declared before `_awake`, so it drops first.
-    guard: Option<crate::awake::HostHold>,
+    guard: Option<crate::held_connection::HeldConnection>,
     _awake: KeepAwake,
 }
 

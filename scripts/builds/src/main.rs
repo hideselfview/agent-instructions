@@ -109,6 +109,7 @@ mod health_fix;
 mod health_new;
 mod health_stillness;
 mod health_timing;
+mod held_connection;
 mod help;
 mod holder_run;
 mod hook_check_failure;

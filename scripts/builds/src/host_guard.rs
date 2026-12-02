@@ -13,10 +13,10 @@
 
 use std::path::Path;
 
-use crate::awake::{HELD, HostHold};
 use crate::checkout::Checkout;
 use crate::fail;
-use crate::fail::{Context, Result};
+use crate::fail::Result;
+use crate::held_connection::HeldConnection;
 use crate::host::{Host, Ssh, sh_quote};
 use crate::places::Places;
 
@@ -25,12 +25,12 @@ pub const COMMAND: &str = "__hold-guard";
 
 /// Connects to <host> and has it hold the build guard of its checkout in the
 /// folder <worktree> until the returned connection is dropped.
-pub fn start(ssh: &Ssh, host: &Host, worktree: &str) -> Result<HostHold> {
+pub fn start(ssh: &Ssh, host: &Host, worktree: &str) -> Result<HeldConnection> {
     let script = format!(
         "exec \"$HOME/.local/bin/builds\" {COMMAND} {}",
         sh_quote(worktree)
     );
-    HostHold::open(
+    HeldConnection::open(
         ssh,
         host,
         &script,
@@ -56,13 +56,7 @@ pub fn hold(
             checkout.build_root(places).display()
         );
     };
-    writeln!(out, "{HELD}")
-        .and_then(|()| out.flush())
-        .context(|| "Builds could not say that it holds the checkout's guard".into())?;
-    std::io::copy(input, &mut std::io::sink()).context(|| {
-        "Builds could not read the connection that holds the checkout's guard".into()
-    })?;
-    Ok(())
+    crate::held_connection::say_held_until_input_ends(input, out)
 }
 
 #[cfg(test)]

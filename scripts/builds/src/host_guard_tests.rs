@@ -2,6 +2,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::mpsc;
 
 use super::*;
+use crate::held_connection::HELD;
 use crate::host::Host;
 use crate::testing::Scratch;
 

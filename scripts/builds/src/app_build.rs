@@ -2647,7 +2647,7 @@ fn build_lane(
         // The host stays awake for the whole build in its checkout, between
         // steps as well as during them.
         let _host_awake = match &site {
-            Site::Remote(remote) => Some(crate::awake::HostHold::start(
+            Site::Remote(remote) => Some(crate::awake::keep_host_awake(
                 &ssh,
                 &remote.host,
                 &format!("the {} build of {repo} in {}", lane.word(), held.checkout),
