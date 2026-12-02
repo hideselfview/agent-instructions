@@ -874,18 +874,17 @@ fn keep_for<'a>(
 /// build repeats when it ends (`Tail`).
 const TEST_TIMES: &str = "test times";
 
-/// The tests <step> ran, with their times: those <times> read from the
-/// step's output, else those of the JUnit reports the step wrote in the
-/// folders of <results>, a Gradle run's.
+/// The tests a step ran, with their times: those <times> read from the
+/// step's output, or, for a run with JUnit report folders (a Gradle run's),
+/// those the step wrote in <results> since <since>.
 fn test_times_of(
     times: &crate::test_times::TestTimes,
     run: &TestRun,
     results: &Path,
     since: i64,
 ) -> Result<Vec<crate::test_times::TestTime>> {
-    let tests = times.tests();
-    if !tests.is_empty() {
-        return Ok(tests);
+    if run.reports.is_empty() {
+        return Ok(times.tests());
     }
     let mut reported = Vec::new();
     for path in &run.reports {
