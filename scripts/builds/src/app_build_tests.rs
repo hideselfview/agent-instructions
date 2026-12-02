@@ -19,6 +19,42 @@ fn split_picks(words: &[String]) -> Result<(Vec<String>, Vec<Pick>)> {
 
 /// A lock of an app lane in <scratch>'s places, held while a test runs steps,
 /// which record the step they run beside it.
+/// The program that stands in for the build's `builds`
+/// (`write_measuring_builds`).
+fn measuring_builds() -> &'static Path {
+    static PROGRAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PROGRAM.get_or_init(|| {
+        let program = std::env::temp_dir().join(format!("measuring-builds-{}", std::process::id()));
+        crate::testing::write_measuring_builds(&program);
+        program
+    })
+}
+
+/// `super::run_steps` with the stand-in `builds`.
+#[allow(clippy::too_many_arguments)]
+fn run_steps(
+    top: &Path,
+    held: &lock::Held,
+    steps: &[Step],
+    log: &mut Vec<StepRecord>,
+    shots: &ShotsCache,
+    xcode_settings: &Path,
+    watch: bool,
+    system: &System,
+) -> Result<Ended> {
+    super::run_steps(
+        top,
+        held,
+        steps,
+        log,
+        shots,
+        xcode_settings,
+        watch,
+        system,
+        measuring_builds(),
+    )
+}
+
 fn held_in(scratch: &Scratch) -> lock::Held {
     let places = scratch.places();
     places
@@ -1461,15 +1497,14 @@ fn each_step_is_recorded_beside_the_lock_as_the_step_that_runs() {
 }
 
 #[test]
-fn a_fake_step_that_burns_cpu_records_cpu_time_and_one_past_its_limit_records_a_timeout() {
+fn a_fake_step_records_what_its_measure_read_and_one_past_its_limit_records_a_timeout() {
     let scratch = Scratch::new("timing-cpu");
     let held = held_in(&scratch);
-    let burn = "i=0; while [ $i -lt 30000 ]; do i=$((i+1)); done";
     let mut log = Vec::new();
     run_steps(
         &scratch.dir,
         &held,
-        &[fake("burn", &["sh", "-c", burn], None)],
+        &[fake("measured", &["true"], None)],
         &mut log,
         &any_store(&scratch),
         Path::new("no.xcconfig"),
@@ -1477,7 +1512,11 @@ fn a_fake_step_that_burns_cpu_records_cpu_time_and_one_past_its_limit_records_a_
         &scratch.system(),
     )
     .unwrap();
-    assert!(log[0].cpu_ms > 0, "{:?}", log[0]);
+    assert_eq!(log[0].cpu_ms, crate::testing::STAND_IN_MEASURES.cpu_ms);
+    assert_eq!(
+        log[0].peak_kib,
+        Some(crate::testing::STAND_IN_MEASURES.peak_kib)
+    );
     assert!(log[0].wall_ms > 0);
     let mut log = Vec::new();
     let _ = run_steps(
@@ -1957,6 +1996,7 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
             started_at: 5,
             wall_ms: 1,
             cpu_ms: 1,
+            peak_kib: None,
             result,
             shots: None,
         };

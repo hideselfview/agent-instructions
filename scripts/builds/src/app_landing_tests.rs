@@ -470,6 +470,7 @@ impl ShotsLanding {
                     started_at: at,
                     wall_ms: 1,
                     cpu_ms: 1,
+                    peak_kib: None,
                     result,
                     shots: None,
                 })
@@ -779,6 +780,7 @@ fn a_landing_is_judged_over_its_own_commits() {
             started_at: since + 1,
             wall_ms: 1,
             cpu_ms: 1,
+            peak_kib: None,
             result: StepResult::Passed,
             shots: None,
         }],
@@ -946,6 +948,7 @@ fn a_rebase_that_keeps_every_patch_keeps_the_branchs_app_build() {
             started_at: since + 1,
             wall_ms: 1,
             cpu_ms: 1,
+            peak_kib: None,
             result: StepResult::Passed,
             shots: None,
         }],
@@ -1088,6 +1091,7 @@ fn land_refuses_a_branch_whose_builds_skipped_the_classes_its_paths_need() {
             started_at: at,
             wall_ms: 1,
             cpu_ms: 1,
+            peak_kib: None,
             result: StepResult::Passed,
             shots: None,
         };

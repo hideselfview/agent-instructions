@@ -1399,7 +1399,8 @@ pub fn run_command(top: &Path, command: &[String], checkout: CheckoutLock<'_>) -
 
 /// `run_command`, passing the command's output on as it arrives and keeping
 /// what <keep> asks for, with <xcode_settings> as the file Xcode reads its
-/// settings from (xcode_cache.rs).
+/// settings from (xcode_cache.rs). The command runs as <under> says
+/// (step_measure.rs).
 pub fn run_command_keeping(
     top: &Path,
     command: &[String],
@@ -1407,8 +1408,14 @@ pub fn run_command_keeping(
     keep: lock::Keep,
     xcode_settings: &Path,
     checkout: CheckoutLock<'_>,
+    under: crate::step_measure::Under<'_>,
 ) -> Result<Within> {
-    let mut start = start_of(top, command)?;
+    let measured = crate::step_measure::measured(
+        &under.builds.to_string_lossy(),
+        &under.file.path().to_string_lossy(),
+        command,
+    );
+    let mut start = start_of(top, &measured)?;
     start.env(crate::xcode_cache::ENV, xcode_settings);
     checkout.run_in_group(start, &command[0], limit, keep)
 }

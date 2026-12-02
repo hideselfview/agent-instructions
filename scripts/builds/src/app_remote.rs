@@ -183,6 +183,35 @@ pub struct RemoteApp<'a> {
     _awake: KeepAwake,
 }
 
+/// The files on a host that one step leaves for the build that runs it, in the
+/// checkout's job folder (`remote::run_script` makes it for the step).
+#[derive(Debug)]
+pub struct StepFiles {
+    /// The step's measures (step_measure.rs).
+    measures: String,
+}
+
+impl StepFiles {
+    /// The files of a step that runs in <worktree>, named for no other step.
+    fn in_job_folder(worktree: &str) -> StepFiles {
+        StepFiles {
+            measures: format!("{worktree}.job/step-measures-{}", job_id()),
+        }
+    }
+}
+
+/// <command>, run under the `builds programs hold` of the folder <there>.
+fn held_by(there: &str, command: &[String]) -> Vec<String> {
+    let mut held = vec![
+        format!("{there}/builds"),
+        "programs".to_string(),
+        "hold".to_string(),
+        "--".to_string(),
+    ];
+    held.extend(command.iter().cloned());
+    held
+}
+
 fn app_host(
     places: &Places,
     ssh: &Ssh,
@@ -544,14 +573,44 @@ impl<'a> RemoteApp<'a> {
         command: &[String],
     ) -> Result<Vec<String>> {
         let there = self.programs_on_host(pinned)?;
-        let mut held = vec![
-            format!("{there}/builds"),
-            "programs".to_string(),
-            "hold".to_string(),
-            "--".to_string(),
-        ];
-        held.extend(command.iter().cloned());
-        Ok(held)
+        Ok(held_by(&there, command))
+    }
+
+    /// `with_programs`, run under the host's `builds __measure` of the same
+    /// folder (step_measure.rs), which writes what the command cost to a file
+    /// in the checkout's job folder on the host: `take_results` reads it.
+    pub fn with_programs_measured(
+        &mut self,
+        pinned: &crate::programs::Pinned,
+        command: &[String],
+    ) -> Result<(Vec<String>, StepFiles)> {
+        let there = self.programs_on_host(pinned)?;
+        let files = StepFiles::in_job_folder(&self.locate()?);
+        let held = crate::step_measure::measured(
+            &format!("{there}/builds"),
+            &files.measures,
+            &held_by(&there, command),
+        );
+        Ok((held, files))
+    }
+
+    /// What the step that wrote <files> left on the host: its measures, None
+    /// when it left none (`MeasureFile::read`). The files are deleted.
+    pub fn take_results(
+        &mut self,
+        files: &StepFiles,
+    ) -> Result<Option<crate::step_measure::Measures>> {
+        let measures = sh_quote(&files.measures);
+        let said = self.capture(
+            &format!(
+                "if [ -f {measures} ]; then cat {measures}; fi; rm -f {measures} {measures}.part"
+            ),
+            "reading what the step measured",
+        )?;
+        if said.trim().is_empty() {
+            return Ok(None);
+        }
+        crate::step_measure::Measures::parse(&said).map(Some)
     }
 
     /// Starts Chrome on the host, as `builds shots chrome` from the host's

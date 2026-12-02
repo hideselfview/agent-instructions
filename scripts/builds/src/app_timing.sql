@@ -49,7 +49,10 @@ CREATE TABLE IF NOT EXISTS app_build_steps (
     kind TEXT NOT NULL CHECK (kind IN ('step', 'test', 'shots')),
     started_at INTEGER NOT NULL CHECK (started_at > 0),
     wall_ms INTEGER NOT NULL CHECK (wall_ms >= 0),
-    -- User and system CPU time of the step's processes.
+    -- User and system CPU time of the step's processes and of the daemons
+    -- (sccache's server, XCBBuildService) that ran its compiles, measured on
+    -- the host that ran the step (step_measure.rs); 0 for a step with no
+    -- measure.
     cpu_ms INTEGER NOT NULL CHECK (cpu_ms >= 0),
     -- 1 when the step ran at the merge base of the run's commit with
     -- origin/main, to make the run that the commit's shots compare with

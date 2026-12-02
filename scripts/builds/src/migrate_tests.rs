@@ -1463,6 +1463,7 @@ INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, 
                 started_at: 7,
                 wall_ms: 1,
                 cpu_ms: 1,
+                peak_kib: None,
                 result: crate::app_timing::StepResult::Stopped,
                 shots: None,
             }],
@@ -2368,6 +2369,7 @@ fn a_store_from_before_reused_shots_keeps_its_steps_and_their_shots_details() {
                 started_at: 5,
                 wall_ms: 1,
                 cpu_ms: 1,
+                peak_kib: None,
                 at_merge_base: Some(true),
                 result: StepResult::Passed,
                 shots: Some(ShotsUse {
@@ -3335,4 +3337,51 @@ fn a_store_from_before_app_build_bases_gets_the_table_and_keeps_its_runs() {
         .unwrap()
     };
     assert_eq!((count("app_build_runs"), count("app_build_bases")), (1, 0));
+}
+
+#[test]
+fn the_app_build_step_peaks_stamp_is_the_schema_before_it() {
+    assert_eq!(
+        db::stamp_of_text(&db::schema_before_app_build_step_peaks()),
+        BEFORE_APP_BUILD_STEP_PEAKS_STAMP
+    );
+}
+
+/// A store from before builds recorded each step's peak memory gets the empty
+/// table, keeps its runs and steps, and equals a fresh schema.
+#[test]
+fn a_store_from_before_app_build_step_peaks_gets_the_table_and_keeps_its_steps() {
+    let scratch = Scratch::new("move-app-build-step-peaks");
+    let places = scratch.places();
+    let dir = places.lists.join("bae");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(DATABASE);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&db::schema_before_app_build_step_peaks())
+            .unwrap();
+        conn.pragma_update(None, "user_version", BEFORE_APP_BUILD_STEP_PEAKS_STAMP)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO app_build_runs (started_at, repo, lane, checkout, built_ref, wait_ms, outcome) VALUES (5, 'bae', 'mac', 'side-1', 'b', 0, 'passed');
+             INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, cpu_ms, result) VALUES (1, 0, 'macos', 'step', 5, 1, 1, 'passed');",
+        )
+        .unwrap();
+    }
+    migrate_stores(&places, 0).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+    let count = |table: &str| -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        (count("app_build_steps"), count("app_build_step_peaks")),
+        (1, 0)
+    );
 }

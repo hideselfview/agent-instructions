@@ -221,6 +221,7 @@ fn an_app_build_reuses_only_a_recheck_whose_source_and_build_record_passed() {
                     "shots mac.",
                     StepKind::Shots,
                     StepResult::Passed,
+                    None,
                 )],
                 base: None,
             },

@@ -64,6 +64,7 @@ fn build(branch: &str, commit: &str, prefix: &str) -> RunRecord {
             started_at: 4_000_000_000,
             wall_ms: 1,
             cpu_ms: 1,
+            peak_kib: None,
             result: StepResult::Passed,
             shots: None,
         }],

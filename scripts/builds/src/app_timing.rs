@@ -19,7 +19,7 @@
 //! run's wait counts always.
 
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
 
@@ -129,7 +129,12 @@ pub struct StepRecord {
     pub started_at: i64,
     /// How long the step took, the time the Mac slept during it included.
     pub wall_ms: u64,
+    /// User and system CPU time of the step's processes and of the daemons
+    /// that ran its compiles (step_measure.rs); 0 for a step with no measure.
     pub cpu_ms: u64,
+    /// The most memory those processes had at once, in KiB; None for a step
+    /// with no measure.
+    pub peak_kib: Option<u64>,
     /// Whether the step ran at the merge base to make the run the commit's
     /// shots compare with (true) or at the commit (false); None for a step
     /// that builds recorded before it kept this, and until the lane's run of
@@ -199,24 +204,12 @@ pub fn now() -> i64 {
         .as_secs() as i64
 }
 
-/// The CPU time (user and system) of every child this process has waited for
-/// so far.
-pub fn children_cpu() -> Duration {
-    let mut usage = unsafe { std::mem::zeroed::<libc::rusage>() };
-    unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, &mut usage) };
-    let part = |time: libc::timeval| {
-        Duration::new(time.tv_sec.max(0) as u64, time.tv_usec.max(0) as u32 * 1000)
-    };
-    part(usage.ru_utime) + part(usage.ru_stime)
-}
-
 /// Times one step: start it with `Timer::start`, end it with `finish`.
 pub struct Timer {
     started_at: i64,
     /// When the step began, on a clock that counts the time the machine
     /// sleeps during it (clock.rs).
     began: Moment,
-    cpu: Duration,
 }
 
 impl Timer {
@@ -224,17 +217,25 @@ impl Timer {
         Timer {
             started_at: now(),
             began: Moment::now(),
-            cpu: children_cpu(),
         }
     }
 
-    pub fn finish(self, name: &str, kind: StepKind, result: StepResult) -> StepRecord {
+    /// The step's record, with what the step cost when `step_measure`
+    /// measured it.
+    pub fn finish(
+        self,
+        name: &str,
+        kind: StepKind,
+        result: StepResult,
+        measures: Option<crate::step_measure::Measures>,
+    ) -> StepRecord {
         StepRecord {
             name: name.to_string(),
             kind,
             started_at: self.started_at,
             wall_ms: self.began.elapsed().as_millis() as u64,
-            cpu_ms: children_cpu().saturating_sub(self.cpu).as_millis() as u64,
+            cpu_ms: measures.map_or(0, |measures| measures.cpu_ms),
+            peak_kib: measures.map(|measures| measures.peak_kib),
             at_merge_base: None,
             result,
             shots: None,
@@ -415,6 +416,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     }
     crate::app_build_step_failure::record(&tx, id, &run.steps)?;
     crate::app_build_step_shots::record(&tx, id, &run.steps)?;
+    crate::app_build_step_peaks::record(&tx, id, &run.steps)?;
     if let Some(base) = &run.base {
         crate::app_build_bases::record(&tx, id, base)?;
     }
@@ -519,6 +521,7 @@ pub fn read_run(
     };
     let mut said = crate::app_build_step_failure::read(&conn, id)?;
     let mut used = crate::app_build_step_shots::read(&conn, id)?;
+    let mut peaks = crate::app_build_step_peaks::read(&conn, id)?;
     let steps: Vec<StepRow> = conn
         .prepare(
             "SELECT name, kind, started_at, wall_ms, cpu_ms, at_merge_base, result FROM app_build_steps
@@ -562,6 +565,7 @@ pub fn read_run(
             started_at,
             wall_ms: wall_ms as u64,
             cpu_ms: cpu_ms as u64,
+            peak_kib: peaks.remove(&(position as u32)),
             at_merge_base,
             result,
             shots: used.remove(&(position as u32)),

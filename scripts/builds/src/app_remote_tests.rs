@@ -583,6 +583,52 @@ fn a_step_on_a_host_runs_under_this_builds_programs_there() {
     );
 }
 
+/// A step on a host runs under the `__measure` of the host's folder of this
+/// version, and what the measure wrote in the checkout's job folder comes back
+/// once, as the step's measures.
+#[test]
+fn a_step_on_a_host_runs_under_its_measure_and_brings_back_what_it_measured() {
+    let s = setup("remote-app-measured", Lane::MAC);
+    let bin = s.places.home.join("bin");
+    let pinned = crate::testing::pinned_programs(&bin, &s.places.home);
+    let mut app = remote_app(&s);
+    let there = s
+        .home
+        .join(crate::programs::FOLDER)
+        .join(env!("BUILDS_SOURCE"));
+    let words = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    let (held, files) = app
+        .with_programs_measured(&pinned, &words(&["true"]))
+        .unwrap();
+    let builds = there.join("builds").display().to_string();
+    assert_eq!(held[..2], [builds.clone(), "__measure".to_string()]);
+    assert_eq!(
+        held[3..],
+        words(&["--", &builds, "programs", "hold", "--", "true"])[..]
+    );
+    // The host's builds is a stand-in whose measure writes the file it is
+    // given, as the real one does when its command ends.
+    std::fs::write(
+        there.join("builds"),
+        "#!/bin/sh\n[ \"$1\" = __measure ] && echo '{\"cpu_ms\":1234,\"peak_kib\":5678}' > \"$2\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(there.join("builds"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let worktree = app.locate().unwrap();
+    std::fs::create_dir_all(format!("{worktree}.job")).unwrap();
+    assert_eq!(app.take_results(&files).unwrap(), None);
+    app.on_host(&shell_line(&held), "running the step").unwrap();
+    assert_eq!(
+        app.take_results(&files).unwrap(),
+        Some(crate::step_measure::Measures {
+            cpu_ms: 1234,
+            peak_kib: 5678
+        })
+    );
+    // The first read deleted the file, so the next step cannot read it.
+    assert_eq!(app.take_results(&files).unwrap(), None);
+}
+
 /// `builds shots chrome` starts Chrome on the host from the host's folder of
 /// this version, in no checkout: `builds programs hold` refuses a directory
 /// that is in none, and the shell a host command starts in is in the home

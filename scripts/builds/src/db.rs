@@ -190,6 +190,10 @@ pub const ITEM_WAIT_FOREIGN_PART: &str = include_str!("lists/item_wait_foreign.s
 /// (app_build_bases.sql); the schema holds it after the items' foreign waits.
 pub const APP_BUILD_BASES_PART: &str = include_str!("app_build_bases.sql");
 
+/// The most memory each app build step's processes had at once
+/// (app_build_step_peaks.sql); the schema holds it after the merge bases.
+pub const APP_BUILD_STEP_PEAKS_PART: &str = include_str!("app_build_step_peaks.sql");
+
 /// Each part of the schema, in the order the schema holds them: the lists'
 /// tables, then the hook stats', then the app-build timings', then the design
 /// changes' recording sessions', then the review's, then the hook checks'
@@ -206,7 +210,7 @@ pub const APP_BUILD_BASES_PART: &str = include_str!("app_build_bases.sql");
 /// cap. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 51] = [
+const SCHEMA_PARTS: [&str; 52] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -258,6 +262,7 @@ const SCHEMA_PARTS: [&str; 51] = [
     APP_BUILD_BASE_MISSES_PART,
     ITEM_WAIT_FOREIGN_PART,
     APP_BUILD_BASES_PART,
+    APP_BUILD_STEP_PEAKS_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -933,7 +938,15 @@ pub fn without_app_build_bases(schema: String) -> String {
 /// built.
 #[cfg(test)]
 pub fn schema_before_app_build_bases() -> String {
-    without_app_build_bases(schema())
+    without_app_build_bases(schema_before_app_build_step_peaks())
+}
+
+/// The schema as it was before builds recorded the most memory each app
+/// build step's processes had at once: without that table, the last part of
+/// the schema.
+#[cfg(test)]
+pub fn schema_before_app_build_step_peaks() -> String {
+    schema().replacen(&format!("\n{APP_BUILD_STEP_PEAKS_PART}"), "", 1)
 }
 
 /// <schema> with the statement that starts with <start> and ends with <end>

@@ -40,6 +40,7 @@ fn record(scratch: &Scratch, at: i64, lane: Lane, commit: &str, error: Option<&s
         started_at: at,
         wall_ms: 1,
         cpu_ms: 1,
+        peak_kib: None,
         result: match error {
             Some(error) => StepResult::Failed(StepFailure::new(Some(error.into()), [])),
             None => StepResult::Passed,

@@ -25,6 +25,7 @@ mod app_build_commit;
 mod app_build_requested_commit;
 mod app_build_reused_shots;
 mod app_build_step_failure;
+mod app_build_step_peaks;
 mod app_build_step_shots;
 mod app_clone;
 mod app_config;
@@ -221,6 +222,7 @@ mod spotlight;
 mod sql_shape;
 mod status;
 mod step_failure;
+mod step_measure;
 mod step_outcomes;
 mod stuck;
 mod swap_readings;
@@ -285,6 +287,18 @@ fn run_program() -> ExitCode {
         return match system.and_then(|system| hold_awake(&system, pid, what)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => exit_code_after(awake::HOLD_COMMAND, error),
+        };
+    }
+    if let Some((word, rest)) = args.split_first()
+        && word == step_measure::COMMAND
+    {
+        let rest: Vec<String> = rest
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        return match step_measure::cmd_measure(&rest) {
+            Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
+            Err(error) => exit_code_after(step_measure::COMMAND, error),
         };
     }
     if let [word, worktree] = args.as_slice()
