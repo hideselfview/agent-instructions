@@ -605,7 +605,7 @@ pub const WAIT_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// The folder in <store_dir> whose changes tell each `builds review wait`
 /// that a finding was settled: a settle adds a file there and removes it.
-fn settles_dir(store_dir: &Path) -> PathBuf {
+pub(super) fn settles_dir(store_dir: &Path) -> PathBuf {
     store_dir.join("review-settles")
 }
 
@@ -692,17 +692,6 @@ fn waiting(db: &Connection, landing: i64) -> Result<Vec<Finding>> {
 /// waited were settled and what is left to do. Fails when the limit ends
 /// first.
 pub fn wait(store: &Store, landing: i64, limit: Duration) -> Result<String> {
-    wait_watching(store, landing, limit, || {})
-}
-
-/// `wait`, which calls <watching> once the watch has started and the first
-/// read of the findings is done: from then on, a change is heard.
-pub(super) fn wait_watching(
-    store: &Store,
-    landing: i64,
-    limit: Duration,
-    watching: impl FnOnce(),
-) -> Result<String> {
     let dir = settles_dir(&store.dir);
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
     let (told, heard) = mpsc::channel();
@@ -717,7 +706,6 @@ pub(super) fn wait_watching(
         record::landing(&conn, landing)?;
         waiting(&conn, landing)?.iter().map(|f| f.id).collect()
     };
-    watching();
     loop {
         {
             let conn = store.open_existing()?;

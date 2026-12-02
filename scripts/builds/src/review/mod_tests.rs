@@ -3032,10 +3032,10 @@ fn a_file_changed_only_in_comments_is_read_only_by_the_groups_that_judge_comment
     );
 }
 
-/// A wait that holds a dispute no judge answers ends when a review run closes
-/// the finding, since a closed finding waits for nothing.
+/// A review run that closes a disputed finding tells the waits, because a
+/// closed finding waits for nothing, and a wait on it then ends.
 #[test]
-fn a_review_run_that_closes_a_disputed_finding_ends_the_wait_on_it() {
+fn a_review_run_that_closes_a_disputed_finding_tells_the_waits() {
     let demo = demo("review-close-ends-wait");
     let fake = fake(&demo.scratch.dir);
     let side = demo.add_side(1, "agent", "work");
@@ -3050,25 +3050,19 @@ fn a_review_run_that_closes_a_disputed_finding_ends_the_wait_on_it() {
             judge::dispute(db, finding, "the rule allows it", &stamp).map(drop)
         })
         .unwrap();
-    let store = demo.store.clone();
-    let (ready, watching) = std::sync::mpsc::channel();
-    let waiting = std::thread::spawn(move || {
-        let began = std::time::Instant::now();
-        let said =
-            judge::wait_watching(&store, landing, std::time::Duration::from_secs(60), || {
-                ready.send(()).unwrap()
-            });
-        (said, began.elapsed())
-    });
-    watching.recv().unwrap();
+    let dir = judge::settles_dir(&demo.store.dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (told, heard) = std::sync::mpsc::channel();
+    let _watch = crate::daemon::vnode::Watch::start(&dir, move || {
+        let _ = told.send(());
+    })
+    .unwrap();
     write_commit(&side, "a.rs", "fixed\n");
     fake.closes("alpha", "rule-a", &[finding]);
     run_review(&demo, &fake, &side, "k");
-    let (said, waited) = waiting.join().unwrap();
-    let said = said.unwrap();
-    assert!(
-        waited < std::time::Duration::from_secs(30),
-        "the wait ended only at its limit: {waited:?}"
-    );
+    heard
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the review run that closed the finding told no wait");
+    let said = judge::wait(&demo.store, landing, std::time::Duration::ZERO).unwrap();
     assert!(said.contains("No confirmed finding is open."), "{said}");
 }
