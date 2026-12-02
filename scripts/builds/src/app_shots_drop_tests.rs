@@ -141,7 +141,7 @@ fn the_drop_command_accepts_a_prefix_from_a_build_named_by_commit() {
             kind: StepKind::Shots,
             started_at: tool.now,
             wall_ms: 1,
-            cpu_ms: 1,
+            cpu_ms: Some(1),
             peak_kib: None,
             at_merge_base: Some(false),
             result: StepResult::Failed(Default::default()),

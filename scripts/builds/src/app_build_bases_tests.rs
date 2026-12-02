@@ -12,7 +12,7 @@ fn step(name: &str, result: StepResult) -> StepRecord {
         kind: StepKind::Step,
         started_at: 40,
         wall_ms: 10,
-        cpu_ms: 5,
+        cpu_ms: Some(5),
         peak_kib: None,
         result,
         shots: None,

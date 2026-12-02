@@ -523,7 +523,11 @@ CREATE TABLE design_deleted (
 /// the schema.
 #[cfg(test)]
 fn without_step_shots(schema: String) -> String {
-    without_unreported_usage(schema.replacen(&format!("\n{APP_BUILD_STEP_SHOTS_PART}"), "", 1))
+    with_required_cpu(without_unreported_usage(schema.replacen(
+        &format!("\n{APP_BUILD_STEP_SHOTS_PART}"),
+        "",
+        1,
+    )))
 }
 
 #[cfg(test)]
@@ -570,7 +574,7 @@ pub fn schema_before_unreported_usage() -> String {
 /// function.
 #[cfg(test)]
 pub fn with_deleted_boards_only(schema: String) -> String {
-    let schema = without_at_merge_base(without_step_shots(schema));
+    let schema = with_required_cpu(without_at_merge_base(without_step_shots(schema)));
     with_table_as(
         schema,
         "-- A board or component the change deletes",
@@ -871,9 +875,11 @@ fn text_before(part: &str) -> String {
 /// keeping the time of each (`with_ack_version_time`).
 #[cfg(test)]
 fn joined_before(part: &str) -> String {
-    with_held_and_deferred(with_closed_once(with_ack_version_time(with_listed_lanes(
-        with_spec_decided(parts_before(part).join("\n")),
-    ))))
+    with_required_cpu(with_held_and_deferred(with_closed_once(
+        with_ack_version_time(with_listed_lanes(with_spec_decided(
+            parts_before(part).join("\n"),
+        ))),
+    )))
 }
 
 /// <schema> as it was before an app build run and a dropped shots prefix could
@@ -943,10 +949,21 @@ pub fn schema_before_app_build_bases() -> String {
 
 /// The schema as it was before builds recorded the most memory each app
 /// build step's processes had at once: without that table, the last part of
-/// the schema.
+/// the schema, and with a CPU time for every step.
 #[cfg(test)]
 pub fn schema_before_app_build_step_peaks() -> String {
-    schema().replacen(&format!("\n{APP_BUILD_STEP_PEAKS_PART}"), "", 1)
+    with_required_cpu(schema().replacen(&format!("\n{APP_BUILD_STEP_PEAKS_PART}"), "", 1))
+}
+
+/// <schema> as it was before an app build step could lack a CPU time: with the
+/// column that every step filled.
+#[cfg(test)]
+pub fn with_required_cpu(schema: String) -> String {
+    schema.replacen(
+        "    cpu_ms INTEGER CHECK (cpu_ms >= 0),",
+        "    cpu_ms INTEGER NOT NULL CHECK (cpu_ms >= 0),",
+        1,
+    )
 }
 
 /// <schema> with the statement that starts with <start> and ends with <end>

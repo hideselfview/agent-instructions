@@ -233,7 +233,7 @@ const BEFORE_APP_BUILD_STEP_PEAKS_STAMP: i64 = 1_147_288_185;
 /// adds the move, puts this stamp at the end of `STAMPS` under a name that
 /// says what the schema lacked, and sets this to the new schema's stamp, which
 /// the compiler's error names.
-const SCHEMA_STAMP: i64 = 659_965_610;
+const SCHEMA_STAMP: i64 = 480_091_065;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -716,8 +716,10 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
         tx.execute_batch(db::APP_BUILD_BASES_PART).sql()?;
     }
     // Every store from before builds recorded each step's peak memory gets
-    // the empty table: the steps it holds have none.
+    // the empty table, and the steps' table again with a CPU time a step may
+    // lack: the steps it holds keep their rows and figures.
     if before(found, BEFORE_APP_BUILD_STEP_PEAKS_STAMP) {
+        crate::app_timing::allow_unmeasured_cpu(&tx)?;
         tx.execute_batch(db::APP_BUILD_STEP_PEAKS_PART).sql()?;
     }
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;

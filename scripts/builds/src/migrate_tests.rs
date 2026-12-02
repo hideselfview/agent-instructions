@@ -1462,7 +1462,7 @@ INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, 
                 kind: crate::app_timing::StepKind::Step,
                 started_at: 7,
                 wall_ms: 1,
-                cpu_ms: 1,
+                cpu_ms: Some(1),
                 peak_kib: None,
                 result: crate::app_timing::StepResult::Stopped,
                 shots: None,
@@ -2368,7 +2368,7 @@ fn a_store_from_before_reused_shots_keeps_its_steps_and_their_shots_details() {
                 kind: StepKind::Shots,
                 started_at: 5,
                 wall_ms: 1,
-                cpu_ms: 1,
+                cpu_ms: Some(1),
                 peak_kib: None,
                 at_merge_base: Some(true),
                 result: StepResult::Passed,
@@ -3384,4 +3384,10 @@ fn a_store_from_before_app_build_step_peaks_gets_the_table_and_keeps_its_steps()
         (count("app_build_steps"), count("app_build_step_peaks")),
         (1, 0)
     );
+    let cpu: Option<i64> = conn
+        .query_row("SELECT cpu_ms FROM app_build_steps", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(cpu, Some(1));
+    conn.execute("UPDATE app_build_steps SET cpu_ms = NULL", [])
+        .unwrap();
 }

@@ -131,7 +131,7 @@ pub struct StepRecord {
     pub wall_ms: u64,
     /// User and system CPU time of the step's processes and of the daemons
     /// that ran its compiles (step_measure.rs); 0 for a step with no measure.
-    pub cpu_ms: u64,
+    pub cpu_ms: Option<u64>,
     /// The most memory those processes had at once, in KiB; None for a step
     /// with no measure.
     pub peak_kib: Option<u64>,
@@ -234,7 +234,7 @@ impl Timer {
             kind,
             started_at: self.started_at,
             wall_ms: self.began.elapsed().as_millis() as u64,
-            cpu_ms: measures.map_or(0, |measures| measures.cpu_ms),
+            cpu_ms: measures.map(|measures| measures.cpu_ms),
             peak_kib: measures.map(|measures| measures.peak_kib),
             at_merge_base: None,
             result,
@@ -407,7 +407,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
                 s.kind.word(),
                 s.started_at,
                 s.wall_ms as i64,
-                s.cpu_ms as i64,
+                s.cpu_ms.map(|cpu| cpu as i64),
                 s.at_merge_base,
                 s.result.word()
             ])
@@ -432,7 +432,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
 
 /// A step's columns as `read_run` reads them: name, kind, start, wall time,
 /// CPU time, whether it ran at the merge base, and result.
-type StepRow = (String, String, i64, i64, i64, Option<bool>, String);
+type StepRow = (String, String, i64, i64, Option<i64>, Option<bool>, String);
 
 /// The one run the database at <path> records, as `record` wrote it: what a
 /// lane's run hands the installed builds when an install moved the stores
@@ -564,7 +564,7 @@ pub fn read_run(
             kind,
             started_at,
             wall_ms: wall_ms as u64,
-            cpu_ms: cpu_ms as u64,
+            cpu_ms: cpu_ms.map(|cpu| cpu as u64),
             peak_kib: peaks.remove(&(position as u32)),
             at_merge_base,
             result,
@@ -643,6 +643,34 @@ pub fn add_at_merge_base(db: &Connection) -> Result<()> {
         |db| {
             db.execute_batch(
                 "INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, cpu_ms, result) SELECT run_id, position, name, kind, started_at, wall_ms, cpu_ms, result FROM app_build_steps_old",
+            )
+            .sql()
+        },
+        &[statement(
+            schema,
+            "CREATE INDEX IF NOT EXISTS idx_app_build_steps_name",
+            ";",
+        )],
+    )
+}
+
+/// Makes `app_build_steps` again as app_timing.sql writes it, with a CPU time
+/// that a step may lack: a store from before took one for every step. Each
+/// step keeps its row and its figure.
+pub fn allow_unmeasured_cpu(db: &Connection) -> Result<()> {
+    use crate::db::{Sql, remake_table, statement};
+    let schema = include_str!("app_timing.sql");
+    remake_table(
+        db,
+        "app_build_steps",
+        statement(
+            schema,
+            "CREATE TABLE IF NOT EXISTS app_build_steps",
+            ") STRICT, WITHOUT ROWID;",
+        ),
+        |db| {
+            db.execute_batch(
+                "INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, cpu_ms, at_merge_base, result) SELECT run_id, position, name, kind, started_at, wall_ms, cpu_ms, at_merge_base, result FROM app_build_steps_old",
             )
             .sql()
         },
