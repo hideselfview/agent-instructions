@@ -60,9 +60,10 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
     /// Makes m1 say it has <cores>, a one-minute load of <load> and
     /// <free_kib> of disk free.
     fn host_has(&self, cores: u32, load: f64, free_kib: u64) {
+        let idle = (100.0 - 100.0 * load / f64::from(cores)).max(0.0);
         std::fs::write(
             self.scratch.dir.join("probe"),
-            format!("os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\nmemory_free_percent=80\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"),
+            format!("os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\ncpu_idle_percent={idle}\nmemory_free_percent=80\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"),
         )
         .unwrap();
     }
@@ -273,6 +274,7 @@ fn a_host_that_cannot_build_the_mac_lane_takes_no_mac_checkout() {
             cores: 10,
             load: [0.0; 3],
             free_kib: 900_000_000,
+            cpu_idle_percent: 100.0,
             git_fails: None,
             nextest: crate::cargo_program::Has::Nothing,
             mutants: crate::cargo_program::Has::Nothing,
@@ -574,8 +576,9 @@ fn a_lock_on_the_file_of_a_checkout_removed_and_added_again_is_gone() {
 /// This Mac's answer to a probe: <cores>, a one-minute load of <load> and
 /// <free_kib> of disk free.
 fn this_mac(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe, String> {
+    let idle = (100.0 - 100.0 * load / f64::from(cores)).max(0.0);
     crate::host::parse_probe(&format!(
-        "os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\nmemory_free_percent=80\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"
+        "os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\ncpu_idle_percent={idle}\nmemory_free_percent=80\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"
     ))
     .map_err(|error| error.text())
 }
@@ -714,4 +717,172 @@ fn this_mac_deletes_what_the_floor_may_once_when_its_disk_is_short_for_a_checkou
         grow_here_while_a_build_holds_the_lane(&world, vec![this_mac(14, 6.0, 33 << 20)], &rooms);
     assert!(did.is_some(), "{did:?}");
     assert_eq!((rooms.get(), added.len()), (1, 0));
+}
+
+/// A probe of a Mac with <cores>, a load average of <load> that counts
+/// processes that wait on the disk, and <idle> percent of its CPU idle.
+fn mac_probe(cores: u32, load: f64, idle: f64) -> Probe {
+    Probe {
+        platform: crate::host_platform::Platform::here(),
+        memory: crate::host_memory::Memory::at_rest(),
+        cores,
+        load: [load, load, load],
+        free_kib: 900_000_000,
+        cpu_idle_percent: idle,
+        git_fails: None,
+        nextest: crate::cargo_program::Has::Nothing,
+        mutants: crate::cargo_program::Has::Nothing,
+        node: crate::cargo_program::Has::Nothing,
+        processes: crate::proc_limit::ProcessUse {
+            count: 100,
+            limit: 10_000,
+        },
+    }
+}
+
+fn host_named(name: &str) -> Host {
+    Host {
+        band: None,
+        name: name.to_string(),
+        target: Some(format!("user@{name}")),
+        cores: 14,
+        speed: None,
+    }
+}
+
+/// A Mac at load 37 on 14 cores whose CPU sits 64% idle takes a checkout: the
+/// load average counts processes that wait on the disk and the simulators.
+/// Memory pressure, or an idle CPU under one core, leaves it none.
+#[test]
+fn a_hosts_room_is_its_idle_cpu_and_its_memory_never_its_load_average() {
+    let host = host_named("this");
+    let fits = |probe: Probe| fitting_hosts(Lane::MAC, 0, &[(host.clone(), Ok(probe))], &[], &[]).0;
+    let busy_by_load = mac_probe(14, 37.0, 64.0);
+    assert!((busy_by_load.free_cores() - 8.96).abs() < 1e-9);
+    assert_eq!(fits(busy_by_load).len(), 1);
+    assert!(fits(mac_probe(14, 2.0, 5.0)).is_empty());
+    let mut swapping = mac_probe(14, 2.0, 90.0);
+    swapping.memory.pressure = crate::host_memory::Pressure::Warning;
+    let (fits, lacks) = fitting_hosts(Lane::MAC, 0, &[(host, Ok(swapping))], &[], &[]);
+    assert!(fits.is_empty());
+    assert!(lacks[0].contains("memory is under pressure"), "{lacks:?}");
+}
+
+/// <world>'s mac lane, which has one checkout on m1 and two builds waiting
+/// for it; returns the tickets of the waiting builds.
+fn mac_lane_with_waiting_builds(world: &World) -> Vec<crate::queue::Ticket> {
+    std::fs::write(
+        world.places.app_checkouts_file("demo", Lane::MAC),
+        "m1:mac-1\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(world.places.app_locks_dir("demo", Lane::MAC)).unwrap();
+    std::fs::write(
+        world.places.app_lock_file("demo", Lane::MAC, "m1:mac-1"),
+        "",
+    )
+    .unwrap();
+    (0..2)
+        .map(|_| {
+            Queue::of(&world.places, "demo", Lane::MAC)
+                .join(Where::Anywhere)
+                .unwrap()
+                .0
+        })
+        .collect()
+}
+
+#[test]
+fn a_waiting_lane_takes_the_disk_of_idle_checkouts_of_other_lanes_even_an_owners() {
+    const GIB: u64 = 1024 * 1024;
+    let world = World::new("size-yield", "m1:app-1\nm1:app-2\n");
+    let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
+    {
+        let _guard = Queue::of(&world.places, "demo", Lane::ANDROID)
+            .guard()
+            .unwrap();
+        crate::app_owner::give(&world.places, "demo", Lane::ANDROID, &agent, "m1:app-1").unwrap();
+    }
+    std::fs::create_dir_all(world.places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
+    for (entry, ago) in [("m1:app-1", 9), ("m1:app-2", 1)] {
+        std::fs::write(
+            world
+                .places
+                .app_lock_ended_file("demo", Lane::ANDROID, entry),
+            hours_ago(ago).to_string(),
+        )
+        .unwrap();
+    }
+    let _waiting = mac_lane_with_waiting_builds(&world);
+    // m1 has CPU idle and 40 GiB free: under the 30 GiB floor plus the mac
+    // lane's 22 GiB checkout.
+    world.host_has(10, 2.0, 40 * GIB);
+    let probes = host::probe_all(
+        &world.places,
+        &world.ssh,
+        host::read_remote(&world.places).unwrap(),
+    );
+    let lines = yield_for_waiting(
+        world.at(Lane::MAC),
+        (30 * GIB, NOW),
+        "2 builds waited for the mac lane's 1 checkout",
+        &probes,
+    )
+    .unwrap();
+    // The owner's checkout, unused for longest, goes; the lane keeps its last.
+    assert!(
+        lines[0].starts_with("removed m1:app-1 from demo's android app checkouts"),
+        "{lines:?}"
+    );
+    assert!(
+        lines[0].contains("2 builds waited for the mac lane's 1 checkout"),
+        "{lines:?}"
+    );
+    assert_eq!(world.entries(), ["m1:app-2"]);
+    let said = crate::app_owner::take_notice(&world.places, "demo", Lane::ANDROID, &agent)
+        .unwrap()
+        .unwrap();
+    assert!(said.contains("m1:app-1"), "{said}");
+}
+
+#[test]
+fn a_lane_with_builds_waiting_yields_nothing_and_a_host_with_the_disk_loses_nothing() {
+    const GIB: u64 = 1024 * 1024;
+    let world = World::new("size-yield-none", "m1:app-1\nm1:app-2\n");
+    let _waiting = mac_lane_with_waiting_builds(&world);
+    let ask = |free| {
+        world.host_has(10, 2.0, free);
+        host::probe_all(
+            &world.places,
+            &world.ssh,
+            host::read_remote(&world.places).unwrap(),
+        )
+    };
+    let yield_ = |probes: &[_]| {
+        yield_for_waiting(world.at(Lane::MAC), (30 * GIB, NOW), "waiting", probes).unwrap()
+    };
+    // The disk is enough.
+    assert!(yield_(&ask(90 * GIB)).is_empty());
+    assert_eq!(world.entries(), ["m1:app-1", "m1:app-2"]);
+    // The android lane has a build waiting for its two checkouts.
+    let _android = [(); 3].map(|()| {
+        Queue::of(&world.places, "demo", Lane::ANDROID)
+            .join(Where::Anywhere)
+            .unwrap()
+            .0
+    });
+    assert!(yield_(&ask(40 * GIB)).is_empty());
+    assert_eq!(world.entries(), ["m1:app-1", "m1:app-2"]);
+}
+
+#[test]
+fn health_names_a_lane_with_waiting_builds_beside_idle_checkouts_of_other_lanes() {
+    let world = World::new("size-idle-beside", "m1:app-1\nm1:app-2\n");
+    assert_eq!(idle_beside_waiting(world.at(Lane::MAC)).unwrap(), None);
+    let _waiting = mac_lane_with_waiting_builds(&world);
+    let said = idle_beside_waiting(world.at(Lane::MAC)).unwrap().unwrap();
+    assert!(
+        said.starts_with("demo's mac lane has 1 build waiting for its 1 checkout, while 2 other checkouts sit idle: m1:app-1 from demo's android app checkouts"),
+        "{said}"
+    );
 }

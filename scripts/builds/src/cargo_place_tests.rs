@@ -201,6 +201,7 @@ fn probe(load: f64) -> std::result::Result<Probe, String> {
         cores: 10,
         load: [load, load, load],
         free_kib: 1 << 30,
+        cpu_idle_percent: 100.0,
         git_fails: None,
         nextest: crate::cargo_program::Has::Nothing,
         mutants: crate::cargo_program::Has::Nothing,
@@ -951,6 +952,7 @@ fn refusing_ssh(r: &Remote) -> Ssh {
     }
     let wrapper = r.scratch.dir.join("refusing-ssh").join("ssh");
     std::fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
+    crate::testing::stand_in_top(wrapper.parent().unwrap());
     std::fs::write(
         &wrapper,
         format!(

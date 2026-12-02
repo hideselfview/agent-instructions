@@ -128,17 +128,11 @@ fn a_global_agent_option_is_no_argument_of_the_command() {
 /// it no more.
 #[test]
 fn the_script_reads_the_last_second_of_the_cpu_and_the_jobs_that_run() {
-    use std::os::unix::fs::PermissionsExt;
     let scratch = crate::testing::Scratch::new("host-scan");
-    let bin = scratch.dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let top = bin.join("top");
-    std::fs::write(
-        &top,
-        "#!/bin/sh\necho 'CPU usage: 10.0% user, 5.0% sys, 85.0% idle'\necho 'CPU usage: 50.0% user, 10.0% sys, 40.0% idle'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&top, std::fs::Permissions::from_mode(0o755)).unwrap();
+    scratch.stand_in(
+        "top",
+        "echo 'CPU usage: 10.0% user, 5.0% sys, 85.0% idle'\necho 'CPU usage: 50.0% user, 10.0% sys, 40.0% idle'",
+    );
     // The stand-in system's lsof exits 1 with nothing printed: no server
     // listens. Its lsappinfo prints as macOS's does while the notification
     // alert holds the focus: `front` names the app's ASN, and `info`
@@ -178,7 +172,6 @@ esac"#,
         let output = scratch
             .system()
             .sh(&script(&local, &scratch.places().root))
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("HOME", &home)
             .output()
             .unwrap();

@@ -22,6 +22,7 @@ fn loaded(five: f64) -> std::result::Result<Probe, String> {
         cores: 10,
         load: [30.0, five, 0.0],
         free_kib: 100,
+        cpu_idle_percent: 100.0,
         git_fails: None,
         nextest: crate::cargo_program::Has::Nothing,
         mutants: crate::cargo_program::Has::Nothing,
@@ -331,6 +332,7 @@ fn a_host_whose_cpu_sits_idle_under_5_percent_has_no_room() {
 fn a_host_that_takes_no_cargo_job_says_why_and_how_to_fix_it() {
     let roomy = Probe {
         free_kib: 100 * 1024 * 1024,
+        cpu_idle_percent: 100.0,
         ..loaded(0.0).unwrap()
     };
     let refusing = Ok(Probe {
@@ -342,6 +344,7 @@ fn a_host_that_takes_no_cargo_job_says_why_and_how_to_fix_it() {
     });
     let full = Ok(Probe {
         free_kib: 29 * 1024 * 1024,
+        cpu_idle_percent: 100.0,
         ..loaded(0.0).unwrap()
     });
     let hosts = [
@@ -371,6 +374,7 @@ fn a_host_that_takes_no_cargo_job_needs_nothing_unless_idle_with_open_work() {
     let full = |five| {
         Ok(Probe {
             free_kib: 10,
+            cpu_idle_percent: 100.0,
             ..loaded(five).unwrap()
         })
     };
@@ -449,6 +453,7 @@ fn app_builds_that_queue_on_a_full_host_while_this_mac_has_room_name_the_disk_as
     let free = |load: f64, five: f64, free_kib: u64| {
         let mut probe = loaded(five).unwrap();
         probe.load[0] = load;
+        probe.cpu_idle_percent = (100.0 - 10.0 * load).max(0.0);
         probe.free_kib = free_kib;
         Ok(probe)
     };

@@ -29,6 +29,7 @@ fn only_the_hosts_that_answered_have_a_sample() {
         cores: 8,
         load: [3.0, 2.0, 1.0],
         free_kib: 0,
+        cpu_idle_percent: 100.0,
         memory: crate::host_memory::Memory {
             free_percent: 40,
             swap_used_mib: 0.0,
@@ -109,7 +110,7 @@ fn a_sample_of_this_mac_goes_to_every_stores_table() {
     std::fs::create_dir_all(&places.home).unwrap();
     let first = make_store(&places, &["bae"]);
     let second = crate::lists::fixtures::make_store_named(&places, "other", &["coven"]);
-    sample_once(&places, &crate::testing::no_ssh(), 1_790_000_000).unwrap();
+    sample_once(&places, &scratch.system().ssh(), 1_790_000_000).unwrap();
     for store in [first, second] {
         let db = store.open_existing().unwrap();
         let found = rows(&db);

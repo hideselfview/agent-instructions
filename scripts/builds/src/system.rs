@@ -68,10 +68,13 @@ pub enum Program {
     /// Installs and reads this machine's Rust toolchains
     /// (rust_toolchain.rs).
     Rustup,
+    /// The share of a Mac's CPU that sat idle (host.rs `PROBE_SCRIPT`): the
+    /// kernel's counters, which a test's sandbox may refuse to read.
+    Top,
 }
 
 impl Program {
-    pub const ALL: [Program; 18] = [
+    pub const ALL: [Program; 19] = [
         Program::Ssh,
         Program::Claude,
         Program::Codex,
@@ -90,6 +93,7 @@ impl Program {
         Program::Pgrep,
         Program::Sudo,
         Program::Rustup,
+        Program::Top,
     ];
 
     /// The name the OS gives it, which a stand-in folder's file has too.
@@ -113,6 +117,7 @@ impl Program {
             Program::Pgrep => "pgrep",
             Program::Sudo => "sudo",
             Program::Rustup => "rustup",
+            Program::Top => "top",
         }
     }
 }

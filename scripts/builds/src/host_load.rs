@@ -217,7 +217,9 @@ pub fn app_imbalance(hosts: &[Measured], lanes: &[LaneWait], floor_kib: u64) -> 
     let Ok(answer) = &here.probe else {
         return Vec::new();
     };
-    if answer.room() < crate::lane_size::FREE_CORES || here.saturated() || over(&here.host, answer)
+    if answer.free_cores() < crate::lane_size::FREE_CORES
+        || here.saturated()
+        || over(&here.host, answer)
     {
         return Vec::new();
     }
@@ -246,7 +248,7 @@ pub fn app_imbalance(hosts: &[Measured], lanes: &[LaneWait], floor_kib: u64) -> 
             format!(
                 "this Mac has {} of disk free and {:.1} cores free, so the next app build that would wait adds a checkout here",
                 crate::text::human(answer.free_kib),
-                answer.room()
+                answer.free_cores()
             )
         };
         let said = format!(
@@ -254,7 +256,7 @@ pub fn app_imbalance(hosts: &[Measured], lanes: &[LaneWait], floor_kib: u64) -> 
             crate::text::counted(lane.waiting, "build", "builds"),
             lane.repo,
             lane.lane.word(),
-            answer.room(),
+            answer.free_cores(),
             crate::text::counted(lane.on_this_mac, "checkout", "checkouts")
         );
         found.push(if answer.free_kib < needs {

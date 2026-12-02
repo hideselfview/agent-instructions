@@ -2466,6 +2466,20 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
             .into_iter()
             .map(|advice| Finding::new(FindingKind::Load, advice)),
     );
+    for lane in health.queues.iter().filter(|lane| !lane.queue.is_empty()) {
+        let at = crate::lane_size::RepoLane {
+            places: &tool.places,
+            ssh: &ssh,
+            repo: &lane.repo,
+            lane: lane.lane,
+        };
+        if let Some(said) = crate::lane_size::idle_beside_waiting(at)? {
+            health.findings.push(Finding::new(
+                FindingKind::Load,
+                Advice::said(format!("app builds: {said}")),
+            ));
+        }
+    }
     health.findings.extend(process_limits);
     // Read now: a probe in another command, or this one, may have just
     // written or removed one.

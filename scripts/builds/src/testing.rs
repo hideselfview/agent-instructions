@@ -96,6 +96,7 @@ impl Scratch {
         if !folder.join("lsof").exists() {
             std::fs::create_dir_all(&folder).expect("the scratch folder is writable");
             self.script("system/lsof", QUIET_LSOF);
+            self.script("system/top", AT_REST_TOP);
         }
         crate::system::System::StandIn(folder)
     }
@@ -478,6 +479,18 @@ pub fn run_script(script: &str, expression: &str) -> serde_json::Value {
 /// holds nothing, so builds refuses each (system.rs).
 pub fn no_system() -> crate::system::System {
     crate::system::System::StandIn(PathBuf::from("/nonexistent/builds-test-system"))
+}
+
+/// What the stand-in `top` prints: a Mac whose CPU sits 90% idle.
+const AT_REST_TOP: &str = "echo 'CPU usage: 5.0% user, 5.0% sys, 90.0% idle'\necho 'CPU usage: 5.0% user, 5.0% sys, 90.0% idle'";
+
+/// A stand-in `top` in the stand-in system folder <dir>, for a probe's CPU
+/// reading (system.rs `Program::Top`).
+pub fn stand_in_top(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.join("top");
+    std::fs::write(&program, format!("#!/bin/sh\n{AT_REST_TOP}\n")).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// The ssh for a test that reaches no host: its store records none, so builds
