@@ -169,11 +169,12 @@ impl HostHold {
             )
         })?;
         let mut said = String::new();
-        if let Some(mut stderr) = hold.child.stderr.take() {
-            stderr
-                .read_to_string(&mut said)
-                .context(|| format!("reading what host {} said to stderr", host.name))?;
-        }
+        hold.child
+            .stderr
+            .take()
+            .expect("stderr is piped")
+            .read_to_string(&mut said)
+            .context(|| format!("reading what host {} said to stderr", host.name))?;
         crate::fail!(
             "builds could not keep host {} awake for the build: it printed {:?} where it should say {HELD}{}",
             host.name,
