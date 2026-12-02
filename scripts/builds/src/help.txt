@@ -1608,8 +1608,7 @@ ranked, and each XCTest idle wait or event wait of 3
 seconds or more as a stall, even when the test passed. A test or step past its
 `test-time` limit fails the step and names the test and step. A Swift Testing
 suite has a limit only from a `test-time` line that names it, and a line that
-ends a Swift Testing test with no readable time fails a step that has a
-`test-time` line. When the build
+ends a Swift Testing test with no readable time fails the step. When the build
 ends, it repeats these lines for each lane, with the lines of a lane that
 failed. Read them after every test run and fix a test that runs badly.
 

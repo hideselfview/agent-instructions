@@ -1293,17 +1293,24 @@ fn run_steps_with(
             note(format!("{TEST_TIMES} of {}: {line}", step.name));
         }
         let limits = step.tests.as_ref().and_then(|run| run.limits.as_ref());
-        let breaches = match (&outcome, limits) {
+        let unread = times.unread();
+        for why in &unread {
+            note(format!("{TEST_TIMES} of {}: {why}", step.name));
+        }
+        let mut breaches = match (&outcome, limits) {
             (Ok(Within::Ran(Ran::Finished)), Some(_)) if tests.is_empty() => vec![format!(
                 "the run reported no test times, so the test-time limits in {CONFIG} could not be checked"
             )],
             (Ok(Within::Ran(Ran::Finished)), Some(limits)) => {
-                let mut lines = crate::test_times::breaches(&tests, limits);
-                lines.extend(times.unread());
-                lines
+                crate::test_times::breaches(&tests, limits)
             }
             _ => Vec::new(),
         };
+        // A test the run ended with a time no reader could read has no time to
+        // check, so a step that ran to its end fails.
+        if matches!(&outcome, Ok(Within::Ran(Ran::Finished))) {
+            breaches.extend(unread);
+        }
         let failed_pairs =
             kind == StepKind::Shots && !read.failure().failed.is_empty() && !read.host_failed();
         let stopped_by = lock::stop_signal();
