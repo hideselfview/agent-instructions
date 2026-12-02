@@ -453,7 +453,7 @@ fn results_lines_name_the_folders_a_lane_copies_back() {
 fn a_here_line_names_steps_that_stay_on_this_mac() {
     let config =
         parse_config("step mac a ./a\nstep mac b ./b\nstep mac c ./c\nhere a\nhere b a\n").unwrap();
-    let places: Vec<Where> = config.steps.iter().map(|step| step.place).collect();
+    let places: Vec<Where> = config.steps.iter().map(|step| step.place.clone()).collect();
     assert_eq!(places, vec![Where::Here, Where::Here, Where::Anywhere]);
     assert!(parse_config("here a").is_err(), "a step it does not name");
     assert!(parse_config("step mac a ./a\nhere").is_err());

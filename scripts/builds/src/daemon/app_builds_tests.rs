@@ -462,7 +462,7 @@ fn the_lanes_real_queue_and_command_lines_name_each_waiting_branch() {
         .iter()
         .map(|(pid, allowed)| Queued {
             pid: *pid,
-            allowed: *allowed,
+            allowed: allowed.clone(),
             minutes: 20,
             command: commands.iter().find(|(p, _)| p == pid).unwrap().1.clone(),
             started_from: None,

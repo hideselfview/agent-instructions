@@ -559,3 +559,28 @@ fn a_ticket_nobody_holds_is_no_waiter_and_leaves_the_line_when_a_build_joins() {
     assert_eq!(queue.order().unwrap(), vec![mine.name.clone()]);
     assert!(!queue.ticket_path("1-1-anywhere").exists());
 }
+
+#[test]
+fn a_waiter_that_chose_a_host_waits_for_that_hosts_checkout_while_others_take_the_free_ones() {
+    let scratch = Scratch::new("queue-chosen-host");
+    let queue = queue_with(&scratch, &["app-1", "m1:app-1", "m2:app-1"]);
+    std::fs::create_dir_all(queue.lock_path("m1:app-1").parent().unwrap()).unwrap();
+    let held = crate::flock::lock_creating(&queue.lock_path("m1:app-1"), libc::LOCK_EX).unwrap();
+    let tickets = [
+        plant_live(&queue, 20, Where::On("m1".to_string())),
+        plant_live(&queue, 30, Where::Anywhere),
+    ];
+    let found: BTreeMap<_, _> = queue.app_waits().unwrap().into_iter().collect();
+    assert!(
+        found[&20].contains(&AppWait::HeldCheckout("m1:app-1".into())),
+        "{found:?}"
+    );
+    assert!(
+        found[&30].is_empty(),
+        "the free checkouts of this Mac and m2 take the other build: {found:?}"
+    );
+    drop(held);
+    let found: BTreeMap<_, _> = queue.app_waits().unwrap().into_iter().collect();
+    assert!(found[&20].is_empty(), "{found:?}");
+    drop(tickets);
+}

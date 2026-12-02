@@ -267,41 +267,19 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Grew> {
     };
     let (fits, mut lacks) = fitting(at, floor_kib, &probes)?;
     for (host, probe) in fits {
-        let host_guard = queue::guard_at(&places.app_host_guard_file(&host.name))?;
-        let held = checkouts_on(places, &host.name)?;
-        if held >= HOST_CAP {
-            lacks.push(format!(
-                "{} holds {held} app checkouts, the most a host holds",
-                host.name
-            ));
-            continue;
+        match add_on_host(at, &host, &probe, (&reason, now), &mut set)? {
+            Ok((entry, why)) => {
+                drop(lane_guard);
+                queue::repoint(places, repo, lane)?;
+                note(format!(
+                    "builds added {entry} to {repo}'s {} app checkouts: {why}; its first build makes it on host {}",
+                    lane.word(),
+                    host.name
+                ));
+                return Ok(Grew::Added);
+            }
+            Err(lack) => lacks.push(lack),
         }
-        let taken: Vec<String> = places.app_checkout_entries(repo)?;
-        let entry = (1..)
-            .map(|n| entry_of(&host.name, &builds_name(lane, n)))
-            .find(|entry| !taken.contains(entry))
-            .expect("some number names no checkout");
-        let why = format!(
-            "{reason}, and host {} had {:.1} cores idle and {} of disk free",
-            host.name,
-            probe.free_cores(),
-            human(probe.free_kib)
-        );
-        let added_by = AddedBy::Builds {
-            at: now,
-            why: why.clone(),
-        };
-        set.push(AppCheckout::new(&entry, added_by)?);
-        places.write_app_checkouts(repo, lane, &set)?;
-        drop(host_guard);
-        drop(lane_guard);
-        queue::repoint(places, repo, lane)?;
-        note(format!(
-            "builds added {entry} to {repo}'s {} app checkouts: {why}; its first build makes it on host {}",
-            lane.word(),
-            host.name
-        ));
-        return Ok(Grew::Added);
     }
     note(format!(
         "no host can take another {} lane checkout of {repo}: {}",
@@ -309,6 +287,104 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Grew> {
         lacks.join("; ")
     ));
     Ok(Grew::NoHost { reason })
+}
+
+/// Adds a checkout of <at>'s lane on <host>, which <probe> says can take one,
+/// to <set> and records the set, under the host's guard; the caller holds the
+/// lane's queue guard. <reason> and the time are what the record says. Returns
+/// the new entry and why builds added it, or why the host takes no more.
+fn add_on_host(
+    at: RepoLane,
+    host: &Host,
+    probe: &Probe,
+    (reason, now): (&str, i64),
+    set: &mut Vec<AppCheckout>,
+) -> Result<std::result::Result<(String, String), String>> {
+    let RepoLane {
+        places, repo, lane, ..
+    } = at;
+    let _host_guard = queue::guard_at(&places.app_host_guard_file(&host.name))?;
+    let held = checkouts_on(places, &host.name)?;
+    if held >= HOST_CAP {
+        return Ok(Err(format!(
+            "{} holds {held} app checkouts, the most a host holds",
+            host.name
+        )));
+    }
+    let taken: Vec<String> = places.app_checkout_entries(repo)?;
+    let entry = (1..)
+        .map(|n| entry_of(&host.name, &builds_name(lane, n)))
+        .find(|entry| !taken.contains(entry))
+        .expect("some number names no checkout");
+    let why = format!(
+        "{reason}, and host {} had {:.1} cores idle and {} of disk free",
+        host.name,
+        probe.free_cores(),
+        human(probe.free_kib)
+    );
+    let added_by = AddedBy::Builds {
+        at: now,
+        why: why.clone(),
+    };
+    set.push(AppCheckout::new(&entry, added_by)?);
+    places.write_app_checkouts(repo, lane, set)?;
+    Ok(Ok((entry, why)))
+}
+
+/// Makes sure <at>'s lane has a checkout on the host <name>, which a build
+/// that chose the host takes (`Where::On`): when the lane has none there,
+/// adds one on the same terms as `grow` (the host answers, its free disk stays
+/// above <floor_kib>, it holds fewer than `HOST_CAP` checkouts). Fails naming
+/// why when the host takes none, and for a host builds does not know.
+pub fn ensure_on(at: RepoLane, floor_kib: u64, name: &str, now: i64) -> Result<()> {
+    let RepoLane {
+        places,
+        ssh,
+        repo,
+        lane,
+    } = at;
+    let on_host = |places: &Places| -> Result<bool> {
+        Ok(places
+            .app_checkouts_of(repo, lane)?
+            .iter()
+            .any(|entry| crate::app_remote::host_of(entry) == name))
+    };
+    if on_host(places)? {
+        return Ok(());
+    }
+    let host = host::named(places, name)?;
+    let probes = host::probe_all(places, ssh, vec![host]);
+    let queue = Queue::of(places, repo, lane);
+    let lane_guard = queue.guard()?;
+    // Another build may have added one while the host answered.
+    if on_host(places)? {
+        return Ok(());
+    }
+    let mut set = places.app_checkouts_recorded(repo, lane)?;
+    let (fits, lacks) = fitting(at, floor_kib, &probes)?;
+    let reason = format!("a build chose host {name}, which has none");
+    let Some((host, probe)) = fits.into_iter().next() else {
+        fail!(
+            "host {name} cannot take a {} lane checkout of {repo}: {}",
+            lane.word(),
+            lacks.join("; ")
+        );
+    };
+    match add_on_host(at, &host, &probe, (&reason, now), &mut set)? {
+        Ok((entry, why)) => {
+            drop(lane_guard);
+            queue::repoint(places, repo, lane)?;
+            note(format!(
+                "builds added {entry} to {repo}'s {} app checkouts: {why}; its first build makes it on host {name}",
+                lane.word()
+            ));
+            Ok(())
+        }
+        Err(lack) => fail!(
+            "host {name} cannot take a {} lane checkout of {repo}: {lack}",
+            lane.word()
+        ),
+    }
 }
 
 /// What `grow_here` asks of its caller, which holds the tool that changes

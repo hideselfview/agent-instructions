@@ -909,3 +909,31 @@ fn health_names_a_lane_with_waiting_builds_beside_idle_checkouts_of_other_lanes(
         "{said}"
     );
 }
+
+#[test]
+fn a_build_that_chose_a_host_with_no_checkout_adds_one_there_and_a_host_with_one_gets_none() {
+    let world = World::new("size-ensure", "app-1\n");
+    super::ensure_on(world.at(Lane::ANDROID), 0, "m1", NOW).unwrap();
+    assert_eq!(world.entries(), ["app-1", "m1:builds-android-1"]);
+    super::ensure_on(world.at(Lane::ANDROID), 0, "m1", NOW).unwrap();
+    assert_eq!(
+        world.entries().len(),
+        2,
+        "the host has a checkout of the lane"
+    );
+}
+
+#[test]
+fn a_build_that_chose_a_host_that_cannot_take_a_checkout_fails_and_says_why() {
+    let world = World::new("size-ensure-refused", "app-1\n");
+    world.host_has(10, 2.0, 35 * 1024 * 1024);
+    let error = super::ensure_on(world.at(Lane::ANDROID), 30 * 1024 * 1024, "m1", NOW)
+        .unwrap_err()
+        .text();
+    assert!(error.contains("host m1 cannot take"), "{error}");
+    assert_eq!(world.entries(), ["app-1"]);
+    let error = super::ensure_on(world.at(Lane::ANDROID), 0, "nowhere", NOW)
+        .unwrap_err()
+        .text();
+    assert!(error.contains("nowhere"), "{error}");
+}

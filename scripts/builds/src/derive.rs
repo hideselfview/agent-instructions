@@ -502,6 +502,7 @@ pub fn derive_and_run(
             commit: &commit,
             named: git_ref,
             project,
+            host: args.value("host")?,
         },
         &lanes,
         &picks,

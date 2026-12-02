@@ -190,11 +190,11 @@ declare! {
             /// of a repo's steps.
             Build => [["app-build"]], [
                 "builds app-build <repo> <ref> [--test <Class>]... [--shots <prefix>]... \
-                 [--design-shots] [--all-shots <app>]... [--fresh] [--project P]",
+                 [--design-shots] [--all-shots <app>]... [--fresh] [--host <name>] [--project P]",
                 "builds app-build <repo> <ref> <step>... [--test <app> <Class>]... [--shots <app> \
-                 <prefix>]... [--all-shots <app>]... [--fresh] [--project P]",
+                 <prefix>]... [--all-shots <app>]... [--fresh] [--host <name>] [--project P]",
                 "builds app-build <repo> --lane <app> <ref> --built-ref <name> [--project P] \
-                 [--needs-only] [--fresh] [<step>...] [--test <lane> <Class>]... [--shots <lane> \
+                 [--needs-only] [--fresh] [--host <name>] [<step>...] [--test <lane> <Class>]... [--shots <lane> \
                  <prefix>]... [--all-shots <lane>]...",
                 "builds app-build <repo> --list",
             ];

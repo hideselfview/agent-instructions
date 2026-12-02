@@ -1062,3 +1062,17 @@ mod owner_fallbacks {
         assert_eq!(owners.checkout_of(&agent), Some(owned_checkout.as_str()));
     }
 }
+
+#[test]
+fn a_place_names_the_host_a_build_chose_and_this_mac_is_here() {
+    let on = Where::on_host("m1");
+    assert_eq!(on, Where::On("m1".to_string()));
+    assert_eq!(on.word(), "on-m1");
+    assert_eq!(Where::parse("on-m1"), Some(on.clone()));
+    assert_eq!(Where::parse("on-local"), Some(Where::Here));
+    assert_eq!(Where::parse("elsewhere"), None);
+    assert!(on.allows("m1:builds-mac-1"));
+    assert!(!on.allows("m2:builds-mac-1"));
+    assert!(!on.allows("app-1"));
+    assert_eq!(Where::on_host(crate::host::LOCAL), Where::Here);
+}

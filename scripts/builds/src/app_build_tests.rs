@@ -1580,6 +1580,7 @@ fn my_branch() -> LaneRequest<'static> {
             commit: "0123456789abcdef0123456789abcdef01234567",
             named: "my-branch",
             project: Some("demo"),
+            host: None,
         },
         names: &[],
         picks: &[],
@@ -1626,6 +1627,7 @@ fn a_lane_is_told_the_ref_the_caller_named_beside_the_commit_it_builds() {
             commit,
             named: "my-branch",
             project: Some("demo"),
+            host: None,
         },
         (false, false),
         (&["macos".to_string()], &[]),
@@ -2857,4 +2859,55 @@ fn a_command_runs_with_the_variables_it_is_given() {
         ["env", "BUILDS_APP_BUILD_PROJECT=bae", "builds", "programs"]
     );
     assert_eq!(with_variables(command.clone(), &[]), command);
+}
+
+#[test]
+fn a_chosen_host_sets_where_the_steps_run_unless_a_step_stays_on_this_mac() {
+    let config = parse_config("step mac build ./b\nstep mac signed ./s\nhere signed\n").unwrap();
+    let steps = |name: &str| {
+        config
+            .steps
+            .iter()
+            .filter(|step| step.name == name)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let build = steps("build");
+    assert_eq!(place_for(&build, None).unwrap(), lock::Where::Anywhere);
+    assert_eq!(
+        place_for(&build, Some("m1")).unwrap(),
+        lock::Where::On("m1".to_string())
+    );
+    assert_eq!(
+        place_for(&build, Some(crate::host::LOCAL)).unwrap(),
+        lock::Where::Here
+    );
+    let signed = steps("signed");
+    assert_eq!(place_for(&signed, None).unwrap(), lock::Where::Here);
+    assert_eq!(
+        place_for(&signed, Some(crate::host::LOCAL)).unwrap(),
+        lock::Where::Here
+    );
+    let error = place_for(&signed, Some("m1")).unwrap_err().text();
+    assert!(error.contains("--host m1 cannot run signed"), "{error}");
+}
+
+#[test]
+fn a_lane_is_told_the_host_the_caller_chose() {
+    let words = lane_words(
+        "bae",
+        Lane::MAC,
+        BuildOf {
+            commit: "c0ffee",
+            named: "my-branch",
+            project: None,
+            host: Some("m1"),
+        },
+        (false, false),
+        (&[], &[]),
+    );
+    assert!(
+        words.windows(2).any(|pair| pair == ["--host", "m1"]),
+        "{words:?}"
+    );
 }

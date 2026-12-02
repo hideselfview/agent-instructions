@@ -25,6 +25,10 @@
 //! `builds app-build <repo> --list` prints the steps and the test and shots
 //! lines.
 //!
+//! `--host <name>` on either form runs the build's steps on that host (`local`
+//! for this Mac): the lane's lock is one of that host's checkouts, and one is
+//! added there when the lane has none (lane_size.rs `ensure_on`).
+//!
 //! `--test <lane> <Class>` and `--shots <lane> <prefix>` (any number of each,
 //! in any order, after the steps) add, to the end of that lane's steps, the
 //! lane's `test` or `shots` line (app_config.rs) with the classes or the
@@ -704,6 +708,29 @@ fn capture_step(
         simulator: simulator.map(str::to_string),
         tests: None,
     })
+}
+
+/// Where a lane's checkout must be to run all of <steps>, on the host the
+/// caller chose when it chose one: this Mac for the name of this Mac, else the
+/// host. Fails when a step the repo keeps on this Mac cannot run there.
+pub fn place_for(steps: &[Step], host: Option<&str>) -> Result<lock::Where> {
+    let required = place_of(steps);
+    let Some(name) = host else {
+        return Ok(required);
+    };
+    let chosen = lock::Where::on_host(name);
+    if required == lock::Where::Here && chosen != lock::Where::Here {
+        let kept: Vec<&str> = steps
+            .iter()
+            .filter(|step| step.place == lock::Where::Here)
+            .map(|step| step.name.as_str())
+            .collect();
+        fail!(
+            "--host {name} cannot run {}: {CONFIG} keeps it on this Mac (a `here` line)",
+            kept.join(", ")
+        );
+    }
+    Ok(chosen)
 }
 
 /// Where a lane's checkout must be to run all of <steps>: on this Mac when
@@ -1623,6 +1650,10 @@ const NEEDS_ONLY: &str = "--needs-only";
 /// What a lane's process is given first when the run has `--fresh`: its shots
 /// runs take every shot again and replace the pictures in the picture folder.
 const FRESH: &str = "--fresh";
+
+/// What a lane's process is given when the caller chose the host the run's
+/// steps run on, with the host's name after it.
+const HOST: &str = "--host";
 
 /// The id that keys <lane>'s shots in the picture folder at <commit> of the
 /// repo at <source>, whose `.app-build` there is <config>, when they are drawn
@@ -2651,7 +2682,7 @@ fn build_lane(
     }
     // A step the repo keeps on this Mac (`here` lines) keeps the build off
     // the hosts' checkouts.
-    let allowed = place_of(&steps);
+    let allowed = place_for(&steps, request.of.host)?;
     if allowed == lock::Where::Here {
         crate::worktree::ensure_local_app_checkout(tool, &ssh, repo, lane)?;
     }
@@ -3693,6 +3724,9 @@ pub struct BuildOf<'a> {
     /// A lane's run records it as the ref it built (`BUILT_REF`).
     pub named: &'a str,
     pub project: Option<&'a str>,
+    /// The host the run's steps run on, when the caller chose one
+    /// (`--host`, `HOST`).
+    pub host: Option<&'a str>,
 }
 
 /// The arguments after `builds` that start <lane>'s process for the run of
@@ -3710,6 +3744,7 @@ fn lane_words(
         .into_iter()
         .chain([BUILT_REF, of.named])
         .chain(of.project.into_iter().flat_map(|name| [PROJECT, name]))
+        .chain(of.host.into_iter().flat_map(|name| [HOST, name]))
         .chain(needs_only.then_some(NEEDS_ONLY))
         .chain(fresh.then_some(FRESH))
         .map(str::to_string)
@@ -4020,6 +4055,7 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
                 commit,
                 named,
                 project: project.as_deref(),
+                host: args.value("host")?,
             },
             names,
             picks: &picks,
@@ -4042,10 +4078,14 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     // Before anything builds, so that a build with nowhere to record fails
     // at once.
     let project = crate::app_timing::recording_project(places, repo, commit, flag)?;
+    if let Some(name) = args.value("host")? {
+        crate::host::named(places, name)?;
+    }
     if names.is_empty() {
         // No step named: the diff chooses them (derive.rs).
         return crate::derive::derive_and_run(places, args, project.as_deref());
     }
+    let host = args.value("host")?;
     let picks = picks_of(args, &config_at(places, repo, commit)?.lanes)?;
     let plan = explicit_plan(places, repo, commit, names, picks)?;
     let pinned = pin(places)?;
@@ -4056,6 +4096,7 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             commit: &plan.commit,
             named: commit,
             project: project.as_deref(),
+            host,
         },
         &plan.lanes,
         &BuildPicks::pending(plan.picks),

@@ -139,8 +139,12 @@ fn push_wait(blockers: &mut Vec<AppWait>, wait: AppWait) {
 struct Admission {
     free_here: usize,
     free_hosts: usize,
+    /// The free checkouts on each host that has one.
+    free_on: BTreeMap<String, usize>,
     here: usize,
     anywhere: usize,
+    /// The earlier waiters that chose each host.
+    on: BTreeMap<String, usize>,
     holders: Vec<i32>,
 }
 
@@ -156,11 +160,21 @@ impl Admission {
             .iter()
             .filter(|entry| Where::Here.allows(entry))
             .count();
+        let mut free_on = BTreeMap::new();
+        for entry in &free {
+            if crate::app_remote::split(entry).is_some() {
+                *free_on
+                    .entry(crate::app_remote::host_of(entry).to_string())
+                    .or_insert(0) += 1;
+            }
+        }
         Self {
             free_here,
             free_hosts: free.len() - free_here,
+            free_on,
             here: 0,
             anywhere: 0,
+            on: BTreeMap::new(),
             holders: locks.holders(),
         }
     }
@@ -176,7 +190,7 @@ impl Admission {
         })
     }
 
-    fn admits(&self, locks: &Locks, allowed: Where) -> bool {
+    fn admits(&self, locks: &Locks, allowed: &Where) -> bool {
         // With no checkout the build can use, let checkout selection say so.
         if !locks.entries.iter().any(|entry| allowed.allows(entry)) {
             return true;
@@ -184,14 +198,23 @@ impl Admission {
         let left_here = self.free_here.saturating_sub(self.here);
         match allowed {
             Where::Here => left_here > self.anywhere,
-            Where::Anywhere => left_here + self.free_hosts > self.anywhere,
+            Where::Anywhere => {
+                let chosen: usize = self.on.values().sum();
+                left_here + self.free_hosts.saturating_sub(chosen) > self.anywhere
+            }
+            Where::On(host) => {
+                let free = self.free_on.get(host).copied().unwrap_or(0);
+                let taken = self.on.get(host).copied().unwrap_or(0);
+                free.saturating_sub(taken) > self.anywhere
+            }
         }
     }
 
-    fn count(&mut self, waiter: Waiter) {
-        match waiter.allowed {
+    fn count(&mut self, allowed: &Where) {
+        match allowed {
             Where::Here => self.here += 1,
             Where::Anywhere => self.anywhere += 1,
+            Where::On(host) => *self.on.entry(host.clone()).or_insert(0) += 1,
         }
     }
 }
@@ -523,7 +546,7 @@ impl Queue {
                 continue;
             };
             let Waiter { pid, allowed } = waiter;
-            let admitted = admission.admits(&locks, allowed);
+            let admitted = admission.admits(&locks, &allowed);
             if let Some(pid) = pid
                 && crate::flock::is_held(&self.ticket_path(&ticket))?
             {
@@ -549,13 +572,13 @@ impl Queue {
                 }
                 waiting.push((pid, blockers));
             }
-            if allowed == Where::Anywhere {
+            if allowed != Where::Here {
                 last_host = pid;
             }
-            if allowed == Where::Here || !admitted || admission.admits(&locks, Where::Here) {
+            if allowed == Where::Here || !admitted || admission.admits(&locks, &Where::Here) {
                 last_here = pid;
             }
-            admission.count(waiter);
+            admission.count(&allowed);
         }
         Ok(waiting)
     }
@@ -646,10 +669,10 @@ impl Queue {
         let mut admission = Admission::read(&locks);
         for name in ahead {
             if let Some(waiter) = admission.waiter(name) {
-                admission.count(waiter);
+                admission.count(&waiter.allowed);
             }
         }
-        Ok(admission.admits(&locks, allowed))
+        Ok(admission.admits(&locks, &allowed))
     }
 
     /// Waits until a free checkout <mine> may use is left once the tickets

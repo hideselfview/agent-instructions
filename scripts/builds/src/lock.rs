@@ -229,7 +229,7 @@ pub fn cmd_lock(
 
 /// Which of a lane's app checkouts a build may take, and where one step of an
 /// app build may run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Where {
     /// Only the side worktrees of this Mac: for a command that runs here
@@ -239,39 +239,67 @@ pub enum Where {
     /// Any of them (`app-build`, whose steps run where the checkout is, and
     /// the mac `build-app`, which copies its app back).
     Anywhere,
+    /// Only the checkouts on the host named, which an agent chooses with
+    /// `builds app-build --host` (never this Mac: that is `Here`).
+    On(String),
 }
 
 impl Where {
+    /// The checkouts on the host <name>: this Mac's for the name of this
+    /// Mac (`host::LOCAL`), else the host's.
+    pub fn on_host(name: &str) -> Where {
+        if name == host::LOCAL {
+            Where::Here
+        } else {
+            Where::On(name.to_string())
+        }
+    }
+
     /// The word a ticket's name carries (queue.rs): which checkouts the
     /// build behind the ticket may take.
-    pub fn word(self) -> &'static str {
+    pub fn word(&self) -> String {
         match self {
-            Where::Here => "here",
-            Where::Anywhere => "anywhere",
+            Where::Here => "here".to_string(),
+            Where::Anywhere => "anywhere".to_string(),
+            Where::On(name) => format!("on-{name}"),
         }
     }
 
     /// The value <word> names, `word`'s inverse.
     pub fn parse(word: &str) -> Option<Where> {
-        [Where::Here, Where::Anywhere]
-            .into_iter()
-            .find(|place| place.word() == word)
+        match word {
+            "here" => Some(Where::Here),
+            "anywhere" => Some(Where::Anywhere),
+            _ => word.strip_prefix("on-").map(Where::on_host),
+        }
     }
 
-    pub fn allows(self, entry: &str) -> bool {
+    pub fn allows(&self, entry: &str) -> bool {
         let on_host = crate::app_remote::split(entry).is_some();
         match self {
             Where::Here => !on_host,
             Where::Anywhere => true,
+            Where::On(name) => crate::app_remote::host_of(entry) == name,
         }
     }
 
     /// The words that follow "checkout" in a message about which checkouts
     /// this value allows; empty for `Anywhere`.
-    fn checkouts(self) -> &'static str {
+    fn checkouts(&self) -> String {
         match self {
-            Where::Here => "on this Mac ",
-            Where::Anywhere => "",
+            Where::Here => "on this Mac ".to_string(),
+            Where::Anywhere => String::new(),
+            Where::On(name) => format!("on host {name} "),
+        }
+    }
+
+    /// Why a build may not take a checkout this value excludes, in the
+    /// words of a note about an agent's own checkout.
+    fn only(&self) -> String {
+        match self {
+            Where::Here => "(the build may run only on this Mac)".to_string(),
+            Where::Anywhere => "(the build may run anywhere)".to_string(),
+            Where::On(name) => format!("(the build may run only on host {name})"),
         }
     }
 }
@@ -279,7 +307,7 @@ impl Where {
 /// Which checkouts a build takes: where it may run, and whether it draws
 /// window scenes, so that it takes a host that can when one can
 /// (host_display.rs `WaitReason::LidClosed`). This Mac always can.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Takes {
     allowed: Where,
     screen: bool,
@@ -459,7 +487,8 @@ impl Held {
         let ssh = self.ssh.clone();
         let owner = self.owner.clone();
         let own = self.ticket.is_none().then(|| self.checkout.clone());
-        let (lane, takes, joined_at, waited) = (self.lane, self.takes, self.joined_at, self.waited);
+        let (lane, takes, joined_at, waited) =
+            (self.lane, self.takes.clone(), self.joined_at, self.waited);
         // Records the end of this use of the checkout and frees its lock and
         // the old ticket.
         drop(self);
@@ -475,7 +504,7 @@ impl Held {
                 queue.wait_for_turn(&ticket.name)?;
                 let wait = Wait::Line(&ticket.name);
                 let Taken::Locked(lock, checkout) =
-                    take_free_lock(at, takes, &queue, wait, owner.as_ref(), &mut hosts)?
+                    take_free_lock(at, &takes, &queue, wait, owner.as_ref(), &mut hosts)?
                 else {
                     unreachable!("a build in the line is never told its owned checkout changed");
                 };
@@ -485,7 +514,7 @@ impl Held {
                 // The checkout may have gone while the build stopped.
                 match take_free_lock(
                     at,
-                    takes,
+                    &takes,
                     &queue,
                     Wait::Owned(&own),
                     owner.as_ref(),
@@ -493,7 +522,7 @@ impl Held {
                 )? {
                     Taken::Locked(lock, checkout) => (None, lock, checkout),
                     Taken::OwnerChanged | Taken::Lent => {
-                        acquire(at, takes, None, owner.as_ref(), &mut hosts)?
+                        acquire(at, &takes, None, owner.as_ref(), &mut hosts)?
                     }
                 }
             }
@@ -715,7 +744,7 @@ struct Usable {
 /// The checkouts of the lane that can take a build with <takes>, read from
 /// the set and from what <hosts> answer, outside the queue's guard. Fails
 /// when no checkout can.
-fn usable(at: RepoLane, takes: Takes, hosts: &mut Hosts) -> Result<Usable> {
+fn usable(at: RepoLane, takes: &Takes, hosts: &mut Hosts) -> Result<Usable> {
     let RepoLane {
         places, repo, lane, ..
     } = at;
@@ -745,7 +774,7 @@ fn usable(at: RepoLane, takes: Takes, hosts: &mut Hosts) -> Result<Usable> {
         .into_iter()
         .partition(|entry| cause_on(entry).is_some());
     // A build that draws window scenes takes no host that cannot.
-    let (checkouts, undrawn) = if screen {
+    let (checkouts, undrawn) = if *screen {
         hosts.screens.split(checkouts)
     } else {
         (checkouts, Vec::new())
@@ -792,14 +821,15 @@ fn check_in_set(at: RepoLane, own: Option<&str>, set: &[String]) -> Result<()> {
 /// build may run only on this Mac, or the reason among <skipped> that names
 /// <own>. None when <own> is in neither, as when it left the lane's set while
 /// the build planned: the build plans again.
-fn skip_note(at: RepoLane, takes: Takes, own: &str, skipped: &[String]) -> Option<String> {
+fn skip_note(at: RepoLane, takes: &Takes, own: &str, skipped: &[String]) -> Option<String> {
     let RepoLane { repo, lane, .. } = at;
     let why = if !takes.allowed.allows(own) {
-        "(the build may run only on this Mac)"
+        takes.allowed.only()
     } else {
         skipped
             .iter()
             .find_map(|line| line.strip_prefix(&format!("{own} ")))?
+            .to_string()
     };
     Some(format!(
         "{own}, this agent's app checkout of {repo}'s {} lane, cannot take this build {why}: the build takes a checkout of the pool for itself, and the agent keeps {own}",
@@ -848,7 +878,7 @@ enum Taken {
 /// the pool, which it then owns when the agent owns none.
 fn take_free_lock(
     at: RepoLane,
-    takes: Takes,
+    takes: &Takes,
     queue: &Queue,
     wait: Wait,
     owner: Option<&Owner>,
@@ -1011,7 +1041,7 @@ fn take_free_lock(
 /// ticket, if it took a place, with the lock and the checkout's name.
 fn acquire(
     at: RepoLane,
-    takes: Takes,
+    takes: &Takes,
     grows: Option<Growth>,
     owner: Option<&Owner>,
     hosts: &mut Hosts,
@@ -1067,7 +1097,7 @@ fn acquire(
         }
         // The person's build, and a running agent whose checkout builds
         // took, wait for no build of an agent that has its own.
-        let (ticket, ahead) = queue.join_at(takes.allowed, takes.first || lost_its_own)?;
+        let (ticket, ahead) = queue.join_at(takes.allowed.clone(), takes.first || lost_its_own)?;
         if ahead >= queue.pool_size()? {
             note(format!(
                 "{ahead} ahead in {repo}'s {} app queue",
@@ -1330,7 +1360,10 @@ fn take_in(
         lane,
     } = at;
     let (owner, now) = started;
-    let allowed = takes.allowed;
+    let allowed = takes.allowed.clone();
+    if let (Where::On(host), Some(growth)) = (&allowed, &grows) {
+        crate::lane_size::ensure_on(at, growth.floor_kib, host, now)?;
+    }
     let has_one = places
         .app_checkouts_of(repo, lane)?
         .iter()
@@ -1358,7 +1391,7 @@ fn take_in(
     crate::lane_size::shrink(at, crate::prune::Run::Real, now)?;
     let waiting = Moment::now();
     let mut hosts = Hosts::new(at);
-    let (ticket, lock, checkout) = acquire(at, takes, grows, owner, &mut hosts)?;
+    let (ticket, lock, checkout) = acquire(at, &takes, grows, owner, &mut hosts)?;
     let held = Held {
         _guard: checkout_guard(places, repo, &checkout)?,
         lock,
