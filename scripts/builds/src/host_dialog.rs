@@ -105,14 +105,6 @@ fn question_title(host: &str) -> String {
     format!("A system dialog covers the apps on {}", place(host))
 }
 
-fn dialog_words(dialogs: &[WaitReason]) -> String {
-    dialogs
-        .iter()
-        .map(WaitReason::words)
-        .collect::<Vec<_>>()
-        .join(", and ")
-}
-
 fn builds_words(builds: &[&HeldBuild]) -> String {
     builds
         .iter()
@@ -127,7 +119,7 @@ fn notice_for(host: &str, dialogs: &[WaitReason], builds: &[&HeldBuild]) -> Noti
         text: format!(
             "On {}, {}. Waiting: {}.",
             place(host),
-            dialog_words(dialogs),
+            WaitReason::join_words(dialogs),
             builds_words(builds)
         ),
     }
@@ -137,7 +129,7 @@ fn details_for(host: &str, dialogs: &[WaitReason], builds: &[&HeldBuild]) -> Str
     format!(
         "On {}, {}. builds holds these steps until the dialog ends: {}. Answer or close the dialog at that Mac. builds closes this question itself when the dialog ends.",
         place(host),
-        dialog_words(dialogs),
+        WaitReason::join_words(dialogs),
         builds_words(builds)
     )
 }
@@ -187,18 +179,17 @@ fn open_question(lists: &Lists, host: &str) -> Option<Id> {
         .map(|question| question.id)
 }
 
-/// Puts the question for the dialog of <host> on <store>'s stack when
-/// <builds> have items there, and makes each such item wait on it; changes
-/// the details of the question that is there. Returns whether the stack
-/// has the question after the write.
+/// Puts the question for the dialog of <host> on <store>'s stack, and makes
+/// each item there that runs for one of <builds> wait on it; changes the
+/// details of the question that is there. The question blocks nothing when
+/// no such item exists.
 fn ask_in(
     store: &Store,
     host: &str,
     dialogs: &[WaitReason],
     builds: &[&HeldBuild],
-    when_no_item_waits: bool,
     stamp: &Stamp,
-) -> Result<bool> {
+) -> Result<()> {
     store.write(stamp, &format!("dialog on {host}"), |db| {
         let lists = store::read(db)?;
         let details = details_for(host, dialogs, builds);
@@ -209,7 +200,6 @@ fn ask_in(
                 question::edit(db, id, None, Some(details), None, None)?;
                 id
             }
-            None if items.is_empty() && !when_no_item_waits => return Ok(false),
             None => question::ask(
                 db,
                 NewQuestion {
@@ -233,7 +223,7 @@ fn ask_in(
             add_wait(db, item, Wait::Question(id))?;
             question::clear_blocks_nothing(db, id)?;
         }
-        Ok(true)
+        Ok(())
     })
 }
 
@@ -264,8 +254,8 @@ fn end_in(store: &Store, host: &str, stamp: &Stamp) -> Result<()> {
 /// - A host with a dialog and a held build: its question is on the stack,
 ///   with each held build's item waiting on it, and the person gets a
 ///   notification through <notify> when they got none for the dialog in the
-///   last `REPEAT_SECONDS` seconds. The question goes on the first store
-///   that has an item of a held build, and on the first store when none has.
+///   last `REPEAT_SECONDS` seconds. The question goes on the stack of each
+///   project that has a repo of a held build.
 /// - A host with no dialog: its question closes and its notification record
 ///   goes.
 ///
@@ -299,12 +289,14 @@ pub fn reconcile(
         if builds.is_empty() {
             continue;
         }
-        let mut asked = false;
-        for store in &stores {
-            asked |= ask_in(store, &seen.host, &seen.dialogs, &builds, false, &stamp)?;
-        }
-        if !asked && let Some(first) = stores.first() {
-            ask_in(first, &seen.host, &seen.dialogs, &builds, true, &stamp)?;
+        for store in store::stores_holding_any(
+            places,
+            &builds
+                .iter()
+                .map(|build| build.repo.as_str())
+                .collect::<Vec<_>>(),
+        )? {
+            ask_in(&store, &seen.host, &seen.dialogs, &builds, &stamp)?;
         }
         let due = notified
             .iter()
@@ -329,30 +321,25 @@ pub fn reconcile(
 /// the worktree of the build that runs it, found by the checkout the build
 /// started from.
 pub fn held_in(health: &crate::health::Health) -> Vec<HeldBuild> {
-    health
-        .locks
-        .iter()
-        .filter_map(|lock| {
-            let holder = lock.holder.as_ref()?;
-            let step = holder.run.as_ref()?.step.as_ref()?;
-            let wait = step.waits.as_ref()?;
-            if dialogs_of(&wait.reasons).is_empty() {
-                return None;
-            }
-            Some(HeldBuild {
-                host: wait.host.clone(),
-                repo: lock.repo.clone(),
-                lane: lock.lane.word().to_string(),
-                checkout: lock.checkout.clone(),
-                step: step.name.clone(),
-                worktree: holder.started_from.as_deref().and_then(|from| {
+    crate::host_display::held_steps(&health.locks)
+        .filter(|(_, _, wait)| !dialogs_of(&wait.reasons).is_empty())
+        .map(|(lock, step, wait)| HeldBuild {
+            host: wait.host.clone(),
+            repo: lock.repo.clone(),
+            lane: lock.lane.word().to_string(),
+            checkout: lock.checkout.clone(),
+            step: step.name.clone(),
+            worktree: lock
+                .holder
+                .as_ref()
+                .and_then(|holder| holder.started_from.as_deref())
+                .and_then(|from| {
                     health
                         .worktrees
                         .iter()
                         .find(|tree| tree.checkout == from)
                         .map(|tree| tree.path.clone())
                 }),
-            })
         })
         .collect()
 }

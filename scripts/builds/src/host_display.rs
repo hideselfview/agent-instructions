@@ -251,6 +251,16 @@ pub enum MoveReason {
 }
 
 impl WaitReason {
+    /// The words that name each of <reasons>, joined: "its screen is locked,
+    /// and its lid is closed ...".
+    pub fn join_words(reasons: &[WaitReason]) -> String {
+        reasons
+            .iter()
+            .map(WaitReason::words)
+            .collect::<Vec<_>>()
+            .join(", and ")
+    }
+
     /// The words that name the reason, after the host's name: "its screen is
     /// locked".
     pub fn words(&self) -> String {
@@ -614,11 +624,7 @@ pub fn wait_until_ready(
             format!(
                 "waiting for {} to show windows, since {}; fix it on that Mac",
                 place(name),
-                reasons
-                    .iter()
-                    .map(WaitReason::words)
-                    .collect::<Vec<_>>()
-                    .join(", and ")
+                WaitReason::join_words(reasons)
             )
         },
         announce,
@@ -641,81 +647,6 @@ pub fn wait_until_ready(
         },
     )?;
     Ok(ready.is_some())
-}
-
-/// How often a step held for memory reads the host's memory again.
-const MEMORY_POLL_SECONDS: u64 = 15;
-
-/// Holds a step while <host>'s memory is short (`Memory::short`) and
-/// returns true once it is not, as `wait_until_ready` holds a step for the
-/// display: <read> says the memory, <announce> and <record> get each change,
-/// and <wait> blocks between readings and says a takeover stopped the build.
-/// Returns false as soon as <wait> says so.
-pub fn hold_for_memory(
-    host: &Host,
-    read: &dyn Fn() -> std::result::Result<crate::host_memory::Memory, String>,
-    announce: &dyn Fn(&str),
-    record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
-    wait: &dyn Fn() -> Result<Ran>,
-) -> Result<bool> {
-    let name = &host.name;
-    let ready = crate::host_hold::hold_until_ready(
-        &format!("{}'s memory", place(name)),
-        &|| match read() {
-            Ok(memory) => Ok(match memory.short() {
-                None => ControlFlow::Break(()),
-                Some(short) => ControlFlow::Continue(vec![WaitReason::MemoryShort {
-                    why: short.hold_words(),
-                }]),
-            }),
-            Err(error) => fail!("{error}"),
-        },
-        &|reasons| {
-            format!(
-                "waiting for {} to start the step, since {}",
-                place(name),
-                reasons
-                    .iter()
-                    .map(WaitReason::words)
-                    .collect::<Vec<_>>()
-                    .join(", and ")
-            )
-        },
-        announce,
-        &|holds| {
-            record(holds.map(|hold| Hold {
-                what: Wait::on(host, hold.what.clone()),
-                since: hold.since,
-            }))
-        },
-        &format!("{} has memory free again", place(name)),
-        wait,
-    )?;
-    Ok(ready.is_some())
-}
-
-/// `hold_for_memory` with <host>'s own memory (host.rs `read_memory`), reading again every `MEMORY_POLL_SECONDS` seconds.
-pub fn hold_for_host_memory(
-    places: &crate::places::Places,
-    ssh: &Ssh,
-    host: &Host,
-    record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
-) -> Result<bool> {
-    // A test's stand-in system has no memory of its own, and this Mac's
-    // would decide whether the test's steps start.
-    if host.target.is_none() && ssh.system().is_stand_in() {
-        return Ok(true);
-    }
-    hold_for_memory(
-        host,
-        &|| crate::host::read_memory(places, ssh, host),
-        &|words| crate::output::note(words),
-        record,
-        &|| {
-            std::thread::sleep(std::time::Duration::from_secs(MEMORY_POLL_SECONDS));
-            Ok(Ran::Finished)
-        },
-    )
 }
 
 /// `wait_until_ready` with <host>'s own display: holds a step while the
@@ -813,7 +744,7 @@ fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
 
 /// Each step of a build that holds one of <locks> that a host holds, with
 /// the lock and what holds the step.
-fn held_steps(locks: &[LockHealth]) -> impl Iterator<Item = (&LockHealth, &StepTime, &Wait)> {
+pub fn held_steps(locks: &[LockHealth]) -> impl Iterator<Item = (&LockHealth, &StepTime, &Wait)> {
     locks.iter().filter_map(|lock| {
         let step = lock.holder.as_ref()?.run.as_ref()?.step.as_ref()?;
         Some((lock, step, step.waits.as_ref()?))
@@ -829,30 +760,26 @@ pub fn held_findings(locks: &[LockHealth]) -> Vec<Advice> {
     for (lock, step, wait) in held_steps(locks) {
         for reason in &wait.reasons {
             let (fix, run) = fix(&wait.host, reason);
+            let build = format!(
+                "the {} app build of {} has waited {} minutes on checkout {} to run step {}",
+                lock.lane.word(),
+                lock.repo,
+                step.minutes,
+                lock.checkout,
+                step.name
+            );
             if let WaitReason::MemoryShort { .. } = reason {
                 found.push(Advice::said(format!(
-                    "{} starts no new app build step: {}; the {} app build of {} has waited {} minutes on checkout {} to run step {}. {fix}",
+                    "{} starts no new app build step: {}; {build}. {fix}",
                     place(&wait.host),
                     reason.words(),
-                    lock.lane.word(),
-                    lock.repo,
-                    step.minutes,
-                    lock.checkout,
-                    step.name
                 )));
                 continue;
             }
             found.push(finding(
                 &wait.host,
                 &Reason::Waits(reason.clone()),
-                &format!(
-                    "; the {} app build of {} has waited {} minutes on checkout {} to run step {}",
-                    lock.lane.word(),
-                    lock.repo,
-                    step.minutes,
-                    lock.checkout,
-                    step.name
-                ),
+                &format!("; {build}"),
                 &fix,
                 run,
             ));

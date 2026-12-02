@@ -1316,7 +1316,8 @@ queue and has to wait adds a checkout `builds-<lane>-<n>` on a host, or on
 this Mac when no host can take one (below).
 builds picks the host with the most free cores (its cores times the share of
 its CPU that sat idle over the last three seconds, and none while its memory
-is under pressure; never its load average, which lags a burst of compiles)
+is under pressure or its swap in use grew by 256 MiB or more over the last 5
+minutes; never its load average, which lags a burst of compiles)
 among those with at least one core free, free disk above the floor
 (BUILDS_FREE_FLOOR_GIB) by one checkout of the lane (about 22 GB for mac, 26
 GB for ios and 10 GB for android, as measured on the M1; a host that has a

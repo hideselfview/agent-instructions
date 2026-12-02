@@ -2429,6 +2429,14 @@ impl Timing {
     }
 }
 
+/// The top of the checkout this process runs in, which the build is for; None
+/// when it runs in none. A working directory or a checkout that cannot be
+/// read fails the build.
+fn process_worktree() -> Result<Option<String>> {
+    let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
+    Ok(Checkout::at(&dir)?.map(|checkout| checkout.top.display().to_string()))
+}
+
 /// The claim of the worktree this process runs in: who asked for the build.
 fn who_asked() -> Option<String> {
     let checkout = Checkout::at(Path::new(".")).ok()??;
@@ -2750,6 +2758,7 @@ fn build_lane(
     } else {
         lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, owner)?
     };
+    held.worktree = process_worktree()?;
     loop {
         let mut site = Site::of(
             places,

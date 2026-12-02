@@ -5,8 +5,14 @@
 //! band, and the free share and swap in use, which `builds health` only
 //! reports (macOS keeps swap allocated long after pressure ends).
 
+use std::ops::ControlFlow;
+
 use crate::fail;
 use crate::fail::Result;
+use crate::host::{Host, Ssh, place};
+use crate::host_display::{Wait, WaitReason};
+use crate::host_hold::Hold;
+use crate::lock::Ran;
 
 /// A host's memory pressure level, numbered 1, 2 and 4 as macOS's kernel
 /// numbers its own (`kern.memorystatus_vm_pressure_level`); on Linux the
@@ -52,8 +58,9 @@ pub struct Memory {
     pub pressure: Pressure,
     /// How many MiB the swap in use grew over the last
     /// `swap_readings::WINDOW_SECONDS` seconds, as the earlier probes of the
-    /// host said (host.rs `probe`); 0 for a reading `parse` just made.
-    pub swap_grew_mib: f64,
+    /// host said (host.rs `probe`); None for a reading that no probe of the
+    /// host's history has measured, which `short` takes as no growth known.
+    pub swap_grew_mib: Option<f64>,
 }
 
 /// How many MiB the swap must grow over the window for the host to count as
@@ -137,7 +144,7 @@ impl Memory {
             free_percent,
             swap_used_mib,
             pressure,
-            swap_grew_mib: 0.0,
+            swap_grew_mib: None,
         })
     }
 
@@ -157,7 +164,22 @@ impl Memory {
         if self.under_pressure() {
             return Some(Short::Pressure(self.pressure));
         }
-        (self.swap_grew_mib >= SWAP_GROWTH_MIB).then_some(Short::SwapGrowing(self.swap_grew_mib))
+        self.swap_grew_mib
+            .filter(|grew| *grew >= SWAP_GROWTH_MIB)
+            .map(Short::SwapGrowing)
+    }
+
+    /// This reading with the growth of the swap of host <host> over the last
+    /// minutes, as the readings under <home> say, after adding this reading
+    /// to them (`swap_readings::note`).
+    pub fn noting_swap(mut self, home: &std::path::Path, host: &str, now: i64) -> Result<Memory> {
+        self.swap_grew_mib = Some(crate::swap_readings::note(
+            home,
+            host,
+            now,
+            self.swap_used_mib,
+        )?);
+        Ok(self)
     }
 
     /// `memory pressure normal, 85% free, swap 0M used`.
@@ -177,9 +199,81 @@ impl Memory {
             free_percent: 80,
             swap_used_mib: 0.0,
             pressure: Pressure::Normal,
-            swap_grew_mib: 0.0,
+            swap_grew_mib: None,
         }
     }
+}
+
+/// How often a step held for memory reads the host's memory again.
+const MEMORY_POLL_SECONDS: u64 = 15;
+
+/// Holds a step while <host>'s memory is short (`Memory::short`) and
+/// returns true once it is not, as `wait_until_ready` holds a step for the
+/// display: <read> says the memory, <announce> and <record> get each change,
+/// and <wait> blocks between readings and says a takeover stopped the build.
+/// Returns false as soon as <wait> says so.
+pub fn hold_for_memory(
+    host: &Host,
+    read: &dyn Fn() -> std::result::Result<Memory, String>,
+    announce: &dyn Fn(&str),
+    record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
+    wait: &dyn Fn() -> Result<Ran>,
+) -> Result<bool> {
+    let name = &host.name;
+    let ready = crate::host_hold::hold_until_ready(
+        &format!("{}'s memory", place(name)),
+        &|| match read() {
+            Ok(memory) => Ok(match memory.short() {
+                None => ControlFlow::Break(()),
+                Some(short) => ControlFlow::Continue(vec![WaitReason::MemoryShort {
+                    why: short.hold_words(),
+                }]),
+            }),
+            Err(error) => fail!("{error}"),
+        },
+        &|reasons| {
+            format!(
+                "waiting for {} to start the step, since {}",
+                place(name),
+                WaitReason::join_words(reasons)
+            )
+        },
+        announce,
+        &|holds| {
+            record(holds.map(|hold| Hold {
+                what: Wait::on(host, hold.what.clone()),
+                since: hold.since,
+            }))
+        },
+        &format!("{} has memory free again", place(name)),
+        wait,
+    )?;
+    Ok(ready.is_some())
+}
+
+/// `hold_for_memory` with <host>'s own memory (host.rs `read_memory`),
+/// reading again every `MEMORY_POLL_SECONDS` seconds.
+pub fn hold_for_host_memory(
+    places: &crate::places::Places,
+    ssh: &Ssh,
+    host: &Host,
+    record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
+) -> Result<bool> {
+    // A test's stand-in system has no memory of its own, and this Mac's
+    // would decide whether the test's steps start.
+    if host.target.is_none() && ssh.system().is_stand_in() {
+        return Ok(true);
+    }
+    hold_for_memory(
+        host,
+        &|| crate::host::read_memory(places, ssh, host),
+        &|words| crate::output::note(words),
+        record,
+        &|| {
+            std::thread::sleep(std::time::Duration::from_secs(MEMORY_POLL_SECONDS));
+            Ok(Ran::Finished)
+        },
+    )
 }
 
 #[cfg(test)]

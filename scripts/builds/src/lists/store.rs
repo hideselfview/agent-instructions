@@ -613,6 +613,22 @@ fn stores_holding(places: &Places, repo: &str) -> Result<Vec<Store>> {
     Ok(found)
 }
 
+/// The stores of the projects whose repos include any of <repos>, in name
+/// order.
+pub fn stores_holding_any(places: &Places, repos: &[&str]) -> Result<Vec<Store>> {
+    let mut found = Vec::new();
+    for store in stores(places)? {
+        let held = store.repos()?;
+        if repos
+            .iter()
+            .any(|repo| held.iter().any(|name| name == repo))
+        {
+            found.push(store);
+        }
+    }
+    Ok(found)
+}
+
 /// The projects whose repos include <repo>, in name order.
 pub fn projects_holding(places: &Places, repo: &str) -> Result<Vec<String>> {
     Ok(stores_holding(places, repo)?

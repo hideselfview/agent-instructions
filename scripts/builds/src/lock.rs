@@ -347,6 +347,9 @@ pub struct Held {
     /// How long it waited in the queue in all, a wait after a takeover
     /// included.
     pub waited: Duration,
+    /// The worktree the build is for, which the command that took the lock
+    /// read once (app_build.rs); None for a holder that runs in no checkout.
+    pub worktree: Option<String>,
 }
 
 impl Held {
@@ -393,10 +396,7 @@ impl Held {
             lane: self.lane.word().to_string(),
             checkout: self.checkout.clone(),
             step: step.to_string(),
-            worktree: std::env::current_dir()
-                .ok()
-                .and_then(|dir| crate::checkout::Checkout::at(&dir).ok().flatten())
-                .map(|checkout| checkout.top.display().to_string()),
+            worktree: self.worktree.clone(),
         };
         let ready = crate::host_display::hold(
             &self.ssh,
@@ -434,7 +434,7 @@ impl Held {
     /// step would end in macOS's low-memory panel over the apps.
     pub fn take_memory(&self, step: &str) -> Result<bool> {
         let host = self.host()?;
-        crate::host_display::hold_for_host_memory(&self.places, &self.ssh, &host, &|holds| {
+        crate::host_memory::hold_for_host_memory(&self.places, &self.ssh, &host, &|holds| {
             self.holds(step, holds)
         })
     }
@@ -586,6 +586,7 @@ impl Held {
             owner,
             joined_at,
             waited: waited + waiting.elapsed(),
+            worktree: None,
         };
         held.record(None)?;
         queue::repoint(&held.places, &held.repo, held.lane)?;
@@ -1468,6 +1469,7 @@ fn take_in(
         owner: owner.cloned(),
         joined_at: now,
         waited: waiting.elapsed(),
+        worktree: None,
     };
     held.record(None)?;
     // The waiters behind read the locks and the holders' records again: a

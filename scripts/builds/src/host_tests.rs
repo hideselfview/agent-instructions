@@ -57,7 +57,7 @@ fn reads_what_a_host_prints() {
                 free_percent: 61,
                 swap_used_mib: 12.5,
                 pressure: Pressure::Warning,
-                swap_grew_mib: 0.0,
+                swap_grew_mib: None,
             },
             git_fails: None,
             nextest: crate::cargo_program::Has::Nothing,
@@ -890,7 +890,7 @@ fn a_host_with_short_memory_takes_no_cargo_run() {
     );
     assert!(takes_cargo(&m1, &Ok(probe.clone()), 1_000).is_err());
     probe.memory = Memory {
-        swap_grew_mib: 2_000.0,
+        swap_grew_mib: Some(2_000.0),
         ..Memory::at_rest()
     };
     assert!(matches!(

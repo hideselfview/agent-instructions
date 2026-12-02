@@ -516,13 +516,10 @@ pub fn read_probe(ssh: &Ssh, target: Option<&str>) -> std::result::Result<Probe,
 /// keeps its record as it is.
 pub fn probe(places: &Places, ssh: &Ssh, host: &Host) -> std::result::Result<Probe, String> {
     let mut probe = read_probe(ssh, host.target.as_deref())?;
-    probe.memory.swap_grew_mib = crate::swap_readings::note(
-        &places.home,
-        &host.name,
-        crate::app_timing::now(),
-        probe.memory.swap_used_mib,
-    )
-    .map_err(|fail| fail.text())?;
+    probe.memory = probe
+        .memory
+        .noting_swap(&places.home, &host.name, crate::app_timing::now())
+        .map_err(|fail| fail.text())?;
     let kept = match &probe.git_fails {
         Some(said) => record_refusal(
             places,
@@ -547,15 +544,10 @@ pub fn read_memory(places: &Places, ssh: &Ssh, host: &Host) -> std::result::Resu
     );
     let what = format!("reading the memory of {}", place(&host.name));
     let said = output_at(ssh, host, &script, &what)?;
-    let mut memory = Memory::parse(&said).map_err(|fail| format!("{what}: {}", fail.text()))?;
-    memory.swap_grew_mib = crate::swap_readings::note(
-        &places.home,
-        &host.name,
-        crate::app_timing::now(),
-        memory.swap_used_mib,
-    )
-    .map_err(|fail| fail.text())?;
-    Ok(memory)
+    Memory::parse(&said)
+        .map_err(|fail| format!("{what}: {}", fail.text()))?
+        .noting_swap(&places.home, &host.name, crate::app_timing::now())
+        .map_err(|fail| fail.text())
 }
 
 /// What a host refuses.

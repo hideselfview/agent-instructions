@@ -388,7 +388,7 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             // No host took the run, so it starts on this Mac, which starts
             // no new cargo run while its memory is short.
             if let Choice::Here(_) = &choice
-                && !crate::host_display::hold_for_host_memory(
+                && !crate::host_memory::hold_for_host_memory(
                     &places,
                     &ssh,
                     &crate::host::Host::local(),
