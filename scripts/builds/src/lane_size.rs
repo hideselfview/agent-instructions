@@ -622,16 +622,13 @@ fn write_out(
 /// An app checkout the free-space floor may remove (floor.rs): its lane and
 /// entry, and when a build last used it or, if later, builds added it, in
 /// seconds since 1970, as `shrink` judges idleness (None for a checkout a
-/// person added that no build has used), and whether an agent owns it.
+/// person added that no build has used).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Removable {
     pub repo: String,
     pub lane: Lane,
     pub entry: String,
     pub used: Option<i64>,
-    /// An agent owns it (app_owner.rs): the floor takes it after every
-    /// checkout no agent owns.
-    pub owned: bool,
 }
 
 impl Removable {
@@ -655,15 +652,17 @@ impl Removable {
 }
 
 /// The app checkouts of every repo's lanes on the volume whose entry <pick>
-/// picks: those no agent owns, the one no build used for longest first and
-/// one no build has used before any, then those an agent owns in the same
-/// order.
+/// picks and that no agent owns, the one no build used for longest first and
+/// one no build has used before any, and, as the second value, the ones an
+/// agent owns. An agent that runs keeps its checkout (app_owner.rs): an owner
+/// that ended owns nothing, so no owned checkout is one the floor may take.
 pub fn removable(
     places: &Places,
     ssh: &Ssh,
     pick: &dyn Fn(&str) -> bool,
-) -> Result<Vec<Removable>> {
+) -> Result<(Vec<Removable>, Vec<String>)> {
     let mut found = Vec::new();
+    let mut owned = Vec::new();
     for repo in places.repo_folder_names()? {
         for lane in crate::repo_lanes::with_files(places, &repo)? {
             let owners = crate::app_owner::read(places, &repo, lane)?;
@@ -676,6 +675,10 @@ pub fn removable(
                 if !pick(&entry) {
                     continue;
                 }
+                if owners.reserves(&entry) {
+                    owned.push(format!("{entry} of {repo}'s {} app checkouts", lane.word()));
+                    continue;
+                }
                 let at = RepoLane {
                     places,
                     ssh,
@@ -686,7 +689,6 @@ pub fn removable(
                 found.push(Removable {
                     repo: repo.clone(),
                     lane,
-                    owned: owners.reserves(&entry),
                     entry,
                     used,
                 });
@@ -694,12 +696,11 @@ pub fn removable(
         }
     }
     found.sort_by(|a, b| {
-        a.owned
-            .cmp(&b.owned)
-            .then_with(|| a.used.cmp(&b.used))
+        a.used
+            .cmp(&b.used)
             .then_with(|| (&a.repo, &a.entry).cmp(&(&b.repo, &b.entry)))
     });
-    Ok(found)
+    Ok((found, owned))
 }
 
 /// Removes <checkout> for the free-space floor, for <why>, at <now>: under
@@ -797,7 +798,8 @@ pub fn relieve_host(
         return Ok(lines);
     }
     let on_host = |entry: &str| split(entry).is_some_and(|(on, _)| on == host.name);
-    for checkout in removable(places, ssh, &on_host)? {
+    let (found, owned) = removable(places, ssh, &on_host)?;
+    for checkout in found {
         if free_kib >= floor_kib {
             break;
         }
@@ -836,6 +838,15 @@ pub fn relieve_host(
                 break;
             }
         }
+    }
+    if free_kib < floor_kib && !run.dry() && !owned.is_empty() {
+        lines.push(format!(
+            "host {} has {} free, still under the floor of {}, and builds keeps the app checkouts of agents that run: {}; free space there another way, or end those agents",
+            host.name,
+            human(free_kib),
+            human(floor_kib),
+            owned.join(", ")
+        ));
     }
     Ok(lines)
 }

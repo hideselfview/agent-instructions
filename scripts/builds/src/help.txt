@@ -1379,10 +1379,11 @@ the worktree's items keeps its checkout. A landing, `builds item stop` or
 pool's again, and builds removes it once no build has used it for 60 minutes if
 builds added it. The lane's checkout caps and its idle removal count only the
 pool, and the queue counts a free checkout that an agent owns as a place for a
-build with no checkout of its own. When the free-space floor needs disk, builds removes the
-checkouts that no agent owns first and an agent's last, and the agent's next
-build says that builds took its checkout and why, then takes another from the
-pool, which it keeps. `builds queue` names each checkout's agent, and `builds
+build with no checkout of its own. When the free-space floor needs disk, builds removes
+checkouts that no agent owns and never one an agent that runs owns: when
+that leaves the disk under the floor, the prune says which owned checkouts it
+kept. When a person removes an agent's checkout, the agent's next build says
+so, then takes another checkout from the pool, which it keeps. `builds queue` names each checkout's agent, and `builds
 agent show` names the checkout of each of an agent's worktrees. A build run in
 a folder with no claim, such as the main checkout, owns nothing.
 
@@ -3536,8 +3537,8 @@ folders its own lane builds into, in every app checkout, never in main. Then
 it deletes what the shared caches hold that nothing wrote to for 30 minutes,
 the biggest cache first: sccache's output files, oldest first, and each other
 cache whole but for the settings it holds. Last, and only in prune, it removes
-the app checkouts no build holds, the one no build used for longest first,
-each lane's last checkout excepted: it takes the checkout out of its lane and
+the app checkouts no build holds and no agent that runs owns, the one no build
+used for longest first, each lane's last checkout excepted: it takes the checkout out of its lane and
 deletes its worktree and build folders, which costs the lane a checkout until
 a waiting build adds one on a host with room (APP BUILDS). An app checkout goes
 last because a lane with fewer checkouts runs fewer builds at once. For a host,
@@ -3548,7 +3549,7 @@ recently written first, until the volume has the target free. builds says what
 it deletes and why, and a last line gives the space it freed and the free space
 after. If builds can't reach the floor, it warns, naming the free space, the
 biggest folders and the next app checkout prune would remove and why it did
-not, and the build goes on: whoever runs the agents stops starting more. Only under the
+not, and each app checkout of a running agent it kept, and the build goes on: whoever runs the agents stops starting more. Only under the
 hard floor of 10 GiB (BUILDS_HARD_FLOOR_GIB) does setup fail, before the build
 starts, rather than let the build run out of space halfway.
 

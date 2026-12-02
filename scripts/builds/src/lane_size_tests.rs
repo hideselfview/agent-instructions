@@ -525,7 +525,7 @@ fn removing_a_checkout_an_agent_owns_tells_the_agent_why() {
 }
 
 #[test]
-fn the_floor_removes_checkouts_no_agent_owns_before_one_an_agent_owns() {
+fn the_floor_never_removes_a_checkout_an_agent_owns() {
     let world = World::new("size-floor-owned", "m1:app-1\nm1:app-2\n");
     let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
     {
@@ -545,13 +545,13 @@ fn the_floor_removes_checkouts_no_agent_owns_before_one_an_agent_owns() {
         )
         .unwrap();
     }
-    let found = removable(&world.places, &world.ssh, &|_| true).unwrap();
+    let (found, owned) = removable(&world.places, &world.ssh, &|_| true).unwrap();
     let order: Vec<&str> = found
         .iter()
         .map(|removable| removable.entry.as_str())
         .collect();
-    assert_eq!(order, ["m1:app-2", "m1:app-1"]);
-    assert!(found[1].owned && !found[0].owned);
+    assert_eq!(order, ["m1:app-2"]);
+    assert_eq!(owned, ["m1:app-1 of demo's android app checkouts"]);
 }
 
 #[test]

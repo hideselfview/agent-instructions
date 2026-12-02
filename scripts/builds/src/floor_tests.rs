@@ -405,3 +405,23 @@ fn setup_under_the_floor_keeps_every_app_checkout() {
         ["app-1", "app-2"]
     );
 }
+
+#[test]
+fn the_warning_names_the_checkouts_of_running_agents_beside_the_one_kept_for_another_reason() {
+    let owned = ["app-2 of bae's mac app checkouts".to_string()];
+    assert_eq!(with_owned_kept(None, &[]), None);
+    assert_eq!(
+        with_owned_kept(Some("kept app-1: a build holds it".into()), &[]).as_deref(),
+        Some("kept app-1: a build holds it")
+    );
+    assert_eq!(
+        with_owned_kept(None, &owned).as_deref(),
+        Some("kept the app checkouts of agents that run: app-2 of bae's mac app checkouts")
+    );
+    assert_eq!(
+        with_owned_kept(Some("kept app-1: a build holds it".into()), &owned).as_deref(),
+        Some(
+            "kept app-1: a build holds it; kept the app checkouts of agents that run: app-2 of bae's mac app checkouts"
+        )
+    );
+}

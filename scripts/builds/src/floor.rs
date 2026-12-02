@@ -354,7 +354,7 @@ fn collect_files(dir: &Path, files: &mut Vec<(i64, u64, PathBuf)>) -> Result<()>
     Ok(())
 }
 
-/// Removes the app checkouts on this Mac that no build holds, the one no
+/// Removes the app checkouts on this Mac that no build holds and no agent that runs owns, the one no
 /// build used for longest first, until the volume has <target> free: takes
 /// each out of its lane, removes its worktree and deletes its build root
 /// (`lane_size::remove_for_floor`, which keeps each lane's last checkout).
@@ -363,13 +363,13 @@ fn collect_files(dir: &Path, files: &mut Vec<(i64, u64, PathBuf)>) -> Result<()>
 fn remove_app_checkouts(tool: &Tool, free: &mut Free, target: u64) -> Result<Option<String>> {
     let ssh = tool.ssh();
     let here = |entry: &str| crate::app_remote::split(entry).is_none();
-    let found = crate::lane_size::removable(&tool.places, &ssh, &here)?;
+    let (found, owned) = crate::lane_size::removable(&tool.places, &ssh, &here)?;
     let roots: Vec<PathBuf> = found
         .iter()
         .map(|checkout| tool.places.root.join(&checkout.repo).join(&checkout.entry))
         .collect();
     let measured = tool.measure_all(&roots)?;
-    let mut kept = None;
+    let mut kept: Option<String> = None;
     for (checkout, measured) in found.into_iter().zip(measured) {
         if free.kib >= target {
             break;
@@ -399,7 +399,26 @@ fn remove_app_checkouts(tool: &Tool, free: &mut Free, target: u64) -> Result<Opt
             }
         }
     }
+    if free.kib < target {
+        kept = with_owned_kept(kept, &owned);
+    }
     Ok(kept)
+}
+
+/// <kept>, the line that says why a checkout stayed, with the checkouts of
+/// agents that run, <owned>, which the prune never takes.
+fn with_owned_kept(kept: Option<String>, owned: &[String]) -> Option<String> {
+    if owned.is_empty() {
+        return kept;
+    }
+    let running = format!(
+        "kept the app checkouts of agents that run: {}",
+        owned.join(", ")
+    );
+    Some(match kept {
+        Some(line) => format!("{line}; {running}"),
+        None => running,
+    })
 }
 
 /// Removes the worktree of <repo>'s app checkout <entry> on this Mac, its
@@ -467,7 +486,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
     };
     let last = match pruner {
         Pruner::Prune => {
-            ", then the app checkouts no build holds, the one no build used for longest first, keeping each lane's last"
+            ", then the app checkouts no build holds and no agent that runs owns, the one no build used for longest first, keeping each lane's last"
         }
         Pruner::Setup => "",
     };
