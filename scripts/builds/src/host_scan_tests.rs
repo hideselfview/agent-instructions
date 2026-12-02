@@ -7,7 +7,7 @@ const STATS: &str = r#"{"stats":{"compile_requests":112611,"requests_executed":9
 /// The lines the listener script prints when the server (pid 44790) listens.
 fn listening() -> String {
     format!(
-        "listener_status=0\nlistener=p44790\nlistener=R1\nlistener=csccache\nlistener=f12\nlistener_said=\nsccache_stats={STATS}\n"
+        "listener_status=0\nlistener=p44790\nlistener=R1\nlistener=csccache\nlistener=f12\nlistener_said=\nsccache_stats={STATS}\nsccache_folder_kib=52428800\n"
     )
 }
 
@@ -44,7 +44,8 @@ fn reads_what_a_host_printed() {
                 rust_misses: 34774,
                 cache_size: 53670801410,
                 max_cache_size: 53687091200,
-            }
+            },
+            folder_bytes: 53687091200,
         }))
     );
 }

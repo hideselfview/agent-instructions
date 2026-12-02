@@ -54,6 +54,10 @@ pub struct Scan {
 pub struct CacheServer {
     pub pid: i32,
     pub stats: crate::sccache::CacheStats,
+    /// The bytes the files in the cache's folder take. The server counts the
+    /// files it wrote (`stats.cache_size`), so a folder that takes less has
+    /// lost files that something else deleted.
+    pub folder_bytes: u64,
 }
 
 /// A command that a job runs on a host now: the claim folder of a worktree
@@ -325,6 +329,7 @@ fn read_scan(text: &str, readings: &[Reading]) -> std::result::Result<ScriptRead
         Ok(Some(CacheServer {
             pid: pid as i32,
             stats: crate::sccache::parse_json_stats(json)?,
+            folder_bytes: crate::sccache::parse_folder_bytes(head)?,
         }))
     })()
     .map_err(|fault| fault.text());

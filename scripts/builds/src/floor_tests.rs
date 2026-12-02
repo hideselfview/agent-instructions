@@ -353,8 +353,8 @@ fn two_app_checkouts(scratch: &Scratch, tool: &Tool) {
 }
 
 /// Under the floor, when every folder the floor deleted before is gone or
-/// kept warm, prune deletes the shared caches nothing wrote to lately, then
-/// removes the app checkout no build used for longest, and keeps the lane's
+/// kept warm, prune deletes the shared caches nothing wrote to lately, never
+/// sccache's, which counts its own files, then removes the app checkout no build used for longest, and keeps the lane's
 /// last one, saying why.
 #[test]
 fn under_the_floor_prune_shrinks_the_caches_then_removes_an_app_checkout() {
@@ -374,13 +374,10 @@ fn under_the_floor_prune_shrinks_the_caches_then_removes_an_app_checkout() {
         "an idle shared cache was kept"
     );
     assert!(
-        !caches.join("sccache/a/b/old").exists(),
-        "sccache's idle output was kept"
+        caches.join("sccache/a/b/old").exists(),
+        "the floor deleted sccache's output, which the server still counts"
     );
-    assert!(
-        caches.join("sccache/a/c/new").exists(),
-        "sccache's output written lately was deleted"
-    );
+    assert!(caches.join("sccache/a/c/new").exists());
     assert_eq!(
         tool.places.app_checkouts_of("demo", Lane::MAC).unwrap(),
         ["app-2"],

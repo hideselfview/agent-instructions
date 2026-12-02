@@ -114,6 +114,7 @@ fn m1_with_server(
             sccache: Ok(Some(CacheServer {
                 pid: 44790,
                 stats: stats(35361, 34774, size),
+                folder_bytes: size,
             })),
             display: Ok(None),
         }),
@@ -138,7 +139,7 @@ fn a_host_whose_clients_wait_more_than_twice_its_cores_has_too_much_compile_work
     assert_eq!(
         lines(&caches),
         [format!(
-            "compile cache on host m1 (sccache pid 44790): 10 compiles run, 109 clients wait; it answered 32% of 1135 Rust compiles since {since}; cache 50.0G of 50.0G; hit rate of Rust compiles: no history yet"
+            "compile cache on host m1 (sccache pid 44790): 10 compiles run, 109 clients wait; it answered 32% of 1135 Rust compiles since {since}; cache 50.0G of 50.0G, 50.0G in its folder; hit rate of Rust compiles: no history yet; its cache is full (50.0G of 50.0G), so each new entry pushes an old one out"
         )]
     );
     assert_eq!(
@@ -157,6 +158,27 @@ fn a_host_whose_clients_wait_more_than_twice_its_cores_has_too_much_compile_work
         NOW,
     );
     assert!(findings(&calm).is_empty());
+}
+
+/// A folder much smaller than the server's count of its cache means files
+/// were deleted behind the server: the line and the finding say that, not
+/// that the cache is full.
+#[test]
+fn a_folder_smaller_than_the_servers_count_names_deleted_files() {
+    let (host, scan) = m1_with_server(10, 119, 53_670_801_410);
+    let mut scan = scan.unwrap();
+    scan.sccache
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .folder_bytes = 2 << 30;
+    let (caches, _, _) = judge_with(&[(host, Ok(scan))], &mut Vec::new(), &mut Vec::new(), NOW);
+    let cause = "the cache's folder holds 2.0G but the server counts 50.0G, so something deleted its files behind the server, and each deleted entry is a miss";
+    assert!(lines(&caches)[0].ends_with(&format!("; {cause}")));
+    let found = findings(&caches)[0].line();
+    assert!(found.contains(cause), "{found}");
+    assert!(!found.contains("is full"), "{found}");
 }
 
 /// A host with no server, or one whose server the scan could not read, gets

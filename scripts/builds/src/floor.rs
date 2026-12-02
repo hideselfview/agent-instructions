@@ -9,7 +9,7 @@
 //! claims and of a host's job worktrees no job claims, least recently written
 //! first, never main's or an app checkout's own lane's, whose builds stay warm
 //! on purpose. Then it deletes what the shared caches hold that nothing wrote
-//! to lately, and last, in prune only, it removes the app checkouts no build
+//! to lately, except sccache's, and last, in prune only, it removes the app checkouts no build
 //! holds, the one no build used for longest first, keeping each lane's last:
 //! a removed checkout is lane capacity that builds adds again only on a host
 //! with room. It goes on until the volume has the floor plus its margin
@@ -239,24 +239,20 @@ fn delete_surplus_copies(tool: &Tool, roots: &[Root], free: &mut Free, target: u
     Ok(())
 }
 
-/// The shared cache that bounds its own size and treats a missing output
-/// file as a miss, so the floor deletes its files one by one.
-const SCCACHE: &str = "sccache";
-
-/// How much the floor deletes from sccache before it reads the free space
-/// again: 1 GiB.
-const SCCACHE_BATCH_KIB: u64 = 1024 * 1024;
-
 /// Deletes what the shared caches hold that nothing wrote to in
 /// FLOOR_IDLE_MINUTES, the biggest cache first, until the volume has <target>
-/// free: sccache's output files, oldest first, and each other cache whole,
-/// keeping its settings (`prune::replace_cache`), since a Gradle cache or a
-/// compilation store with some of its files gone can break the next build.
+/// free, each whole and keeping its settings (`prune::replace_cache`), since a
+/// Gradle cache or a compilation store with some of its files gone can break
+/// the next build. The floor never deletes from sccache's cache: sccache
+/// bounds its own size with its cap (`manifest::SHARED_CACHES`) and counts the
+/// files it holds, so a file deleted behind it leaves its count above the
+/// folder's size, and sccache's reads do not write a file, so no file's
+/// last write says whether a compile still uses it.
 fn shrink_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
     let caches = tool.places.caches();
     let present: Vec<&SharedCache> = SHARED_CACHES
         .iter()
-        .filter(|cache| caches.join(cache.name).is_dir())
+        .filter(|cache| cache.name != "sccache" && caches.join(cache.name).is_dir())
         .collect();
     let dirs: Vec<PathBuf> = present
         .iter()
@@ -268,10 +264,6 @@ fn shrink_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
     for ((cache, dir), measured) in order {
         if free.kib >= target {
             break;
-        }
-        if cache.name == SCCACHE {
-            trim_sccache(tool, &dir, free, target)?;
-            continue;
         }
         if tool.written_within(&measured, FLOOR_IDLE_MINUTES) {
             note(format!(
@@ -302,86 +294,6 @@ fn shrink_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
                 dir.display()
             )),
             Some(Evicted::Gone) | None => {}
-        }
-    }
-    Ok(())
-}
-
-/// Deletes sccache's output files in <dir> that nothing wrote to in
-/// FLOOR_IDLE_MINUTES, oldest first, until the volume has <target> free.
-fn trim_sccache(tool: &Tool, dir: &Path, free: &mut Free, target: u64) -> Result<()> {
-    let before = tool.now - (FLOOR_IDLE_MINUTES * 60) as i64;
-    let mut files = Vec::new();
-    collect_files(dir, &mut files)?;
-    files.retain(|(written, _, _)| *written < before);
-    files.sort();
-    let (mut count, mut bytes, mut batch) = (0usize, 0u64, 0u64);
-    for (_, size, path) in files {
-        if free.kib >= target {
-            break;
-        }
-        if !free.run.dry() {
-            match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    return Err(Fail::Message(format!(
-                        "deleting {}: {error}",
-                        path.display()
-                    )));
-                }
-            }
-        }
-        count += 1;
-        bytes += size;
-        batch += size / 1024;
-        if batch >= SCCACHE_BATCH_KIB {
-            free.freed(batch)?;
-            batch = 0;
-        }
-    }
-    if batch > 0 {
-        free.freed(batch)?;
-    }
-    if count > 0 {
-        note(format!(
-            "{} {} of sccache's that nothing wrote to in {FLOOR_IDLE_MINUTES}m from {} ({}); sccache compiles them again when a build needs them",
-            free.run.deleted(),
-            counted(count, "output file", "output files"),
-            dir.display(),
-            human_bytes(bytes)
-        ));
-    }
-    Ok(())
-}
-
-/// Adds each file under <dir> to <files>, with when it was last written, in
-/// seconds since 1970, and its size in bytes.
-fn collect_files(dir: &Path, files: &mut Vec<(i64, u64, PathBuf)>) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(Fail::Message(format!("listing {}: {error}", dir.display()))),
-    };
-    for entry in entries {
-        let entry =
-            entry.map_err(|error| Fail::Message(format!("listing {}: {error}", dir.display())))?;
-        let path = entry.path();
-        let meta = match std::fs::symlink_metadata(&path) {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(Fail::Message(format!(
-                    "reading {}: {error}",
-                    path.display()
-                )));
-            }
-        };
-        if meta.is_dir() {
-            collect_files(&path, files)?;
-        } else if meta.is_file() {
-            files.push((meta.mtime(), meta.len(), path));
         }
     }
     Ok(())

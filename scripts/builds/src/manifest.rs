@@ -397,6 +397,13 @@ const GIB: u64 = 1024 * 1024;
 /// sccache deletes the outputs that compiles read least recently, and agents
 /// in other checkouts then compile them again.
 ///
+/// sccache's cap is what the build volume holds beside the build folders with
+/// the cache full. On this Mac's 460 GiB volume (Dec 2026) the folders of 21
+/// branches at work left 75 GiB free with a cache of 2 GiB, 25 GiB above the
+/// floor's target of 50 GiB, so a cache of 50 GiB took the volume under the
+/// floor, which then deleted build folders. The cache fills at about 3 GiB an
+/// hour under that load.
+///
 /// The links for Gradle and NuGet point at their tools' whole home folders,
 /// which also hold settings the person writes (gradle.properties, init
 /// scripts, NuGet.Config).
@@ -432,7 +439,7 @@ pub const SHARED_CACHES: &[SharedCache] = &[
     },
     SharedCache {
         name: "sccache",
-        cap_kib: 50 * GIB,
+        cap_kib: 30 * GIB,
         link: Some("Library/Caches/Mozilla.sccache"),
         settings: &[],
     },

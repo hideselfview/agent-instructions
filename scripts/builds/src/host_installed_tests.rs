@@ -324,7 +324,7 @@ fn a_host_whose_sccache_config_does_not_hold_builds_cap_is_a_finding() {
         parse_installed(&text).unwrap().sccache_cap
     };
     assert!(holds(&config_lines(cap)));
-    assert!(!holds(&config_lines(30 * 1024 * 1024)), "the old cap");
+    assert!(!holds(&config_lines(50 * 1024 * 1024)), "the old cap");
     assert!(!holds(""), "no config");
     assert!(
         holds(&config_lines(cap).replace("Written by builds install.", "an older comment")),
@@ -387,7 +387,7 @@ fn a_host_whose_sccache_config_does_not_hold_builds_cap_is_a_finding() {
 #[test]
 fn a_server_whose_running_cap_differs_from_its_config_is_a_finding() {
     use crate::sccache::tests::RUNNING;
-    let old = 30 * 1024 * 1024 * 1024;
+    let old = 50 * 1024 * 1024 * 1024;
     let stale = answer("ab12", "present", "2914", Some(RUNNING))
         .replace(&stats_line(cap_bytes()), &stats_line(old));
     assert_eq!(
@@ -415,14 +415,14 @@ fn a_server_whose_running_cap_differs_from_its_config_is_a_finding() {
     assert!(
         shown[0]
             .0
-            .starts_with("this Mac's sccache server runs with a cap of 30.0G"),
+            .starts_with("this Mac's sccache server runs with a cap of 50.0G"),
         "{shown:?}"
     );
     assert_eq!(shown[0].1, Some("builds install"));
     assert!(
         shown[1]
             .0
-            .starts_with("host m1's sccache server runs with a cap of 30.0G"),
+            .starts_with("host m1's sccache server runs with a cap of 50.0G"),
         "{shown:?}"
     );
     assert_eq!(shown[1].1, Some("builds host setup m1"));
