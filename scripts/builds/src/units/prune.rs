@@ -689,21 +689,21 @@ fn prune_profile(
     let objects = unheld;
     let seen = Seen::default();
     let mut freed = 0;
-    let (replaced_older, crowded_older, why_crowded): (Vec<&Unit>, Vec<&Unit>, Option<String>) =
-        match crowded {
-            Some((cramped, crowded)) => {
-                let (crowded_older, replaced_older) = older
-                    .iter()
-                    .copied()
-                    .partition(|u| crowded.contains(&u.hash));
-                let why = format!(
-                    "no build used in {} hours, beyond the {} newest copies of the same thing, while the volume is under its free-space floor",
-                    cramped.hours, cramped.keep
-                );
-                (replaced_older, crowded_older, Some(why))
-            }
-            None => (older.clone(), Vec::new(), None),
-        };
+    let (replaced_older, crowded_group): (Vec<&Unit>, Option<(Vec<&Unit>, String)>) = match crowded
+    {
+        Some((cramped, crowded)) => {
+            let (crowded_older, replaced_older) = older
+                .iter()
+                .copied()
+                .partition(|u| crowded.contains(&u.hash));
+            let why = format!(
+                "no build used in {} hours, beyond the {} newest copies of the same thing, while the volume is under its free-space floor",
+                cramped.hours, cramped.keep
+            );
+            (replaced_older, Some((crowded_older, why)))
+        }
+        None => (older.clone(), None),
+    };
     let mut groups = vec![
         (&stale, format!("no build used in {} days", ages.days)),
         (
@@ -711,8 +711,8 @@ fn prune_profile(
             "a later build from other sources replaced".to_string(),
         ),
     ];
-    if let Some(why) = why_crowded {
-        groups.push((&crowded_older, why));
+    if let Some((group, why)) = &crowded_group {
+        groups.push((group, why.clone()));
     }
     for (group, why) in groups {
         if group.is_empty() {
