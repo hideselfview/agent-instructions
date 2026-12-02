@@ -102,27 +102,17 @@ fn a_hold_until_the_input_ends_takes_both_assertions_says_so_and_releases_at_the
     );
 }
 
-/// A host that answers over a stand-in ssh by running the command at once in
-/// the folder `host-home`, whose `builds` runs the lines <body>.
+/// A host that answers over a stand-in ssh (host_tests.rs `fake_ssh`), whose
+/// `builds` runs the lines <body>.
 fn host_running(name: &str, body: &str) -> (crate::testing::Scratch, crate::host::Ssh, Host) {
     use std::os::unix::fs::PermissionsExt;
     let scratch = crate::testing::Scratch::new(name);
     let home = scratch.dir.join("host-home");
+    let ssh = crate::host::tests::fake_ssh(&scratch, &home);
     let bin = crate::links::bin(&home);
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("builds"), format!("#!/bin/sh\n{body}\n")).unwrap();
     std::fs::set_permissions(bin.join("builds"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = scratch.dir.join("ssh");
-    std::fs::write(
-        &program,
-        format!(
-            "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) shift 2;; -*) shift;; *) break;; esac; done\nshift\nHOME='{}' exec sh -c \"$*\"\n",
-            home.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let ssh = crate::testing::ssh_at(&program);
     (scratch, ssh, host(Some("u@m1")))
 }
 

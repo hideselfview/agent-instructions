@@ -130,7 +130,7 @@ impl HostHold {
     /// says it holds its assertions; fails, naming the host and what it
     /// printed, when it cannot.
     pub fn start(ssh: &crate::host::Ssh, host: &Host, what: &str) -> Result<HostHold> {
-        use std::io::BufRead;
+        use std::io::{BufRead, Read};
         use std::process::Stdio;
 
         use crate::fail::Context;
@@ -140,7 +140,7 @@ impl HostHold {
             what = crate::host::sh_quote(what),
         );
         let mut command = crate::host::command_at(ssh, host, &script, crate::host::Terminal::None)?;
-        let mut child = command
+        let child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -151,25 +151,37 @@ impl HostHold {
                     host.name
                 )
             })?;
+        // From here a failure drops the hold, which ends the connection.
+        let mut hold = HostHold { child };
+        let stdout = hold.child.stdout.take().expect("stdout is piped");
         let mut first = String::new();
-        let mut out = std::io::BufReader::new(child.stdout.take().expect("stdout is piped"));
-        let read = out.read_line(&mut first);
-        if read.is_ok() && first.trim() == HELD {
-            return Ok(HostHold { child });
+        std::io::BufReader::new(stdout)
+            .read_line(&mut first)
+            .context(|| format!("reading what host {} said of holding it awake", host.name))?;
+        if first.trim() == HELD {
+            return Ok(hold);
         }
-        drop(child.stdin.take());
-        let output = child.wait_with_output();
-        let said = output
-            .map(|output| String::from_utf8_lossy(&output.stderr).trim().to_string())
-            .unwrap_or_default();
+        drop(hold.child.stdin.take());
+        hold.child.wait().context(|| {
+            format!(
+                "waiting for the connection that keeps host {} awake",
+                host.name
+            )
+        })?;
+        let mut said = String::new();
+        if let Some(mut stderr) = hold.child.stderr.take() {
+            stderr
+                .read_to_string(&mut said)
+                .context(|| format!("reading what host {} said to stderr", host.name))?;
+        }
         crate::fail!(
             "builds could not keep host {} awake for the build: it printed {:?} where it should say {HELD}{}",
             host.name,
             first.trim(),
-            if said.is_empty() {
+            if said.trim().is_empty() {
                 String::new()
             } else {
-                format!(": {said}")
+                format!(": {}", said.trim())
             }
         )
     }
