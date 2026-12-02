@@ -851,8 +851,8 @@ leaves to the coordinator.
     once it ends. Stop one whose stop failed with the command the line gives.
   - A Mac that cannot run steps that open windows: its screen is locked, a
     system alert (UserNotificationCenter, SecurityAgent or
-    CoreServicesUIAgent) is in front of every app and keeps the focus, its
-    lid is closed with no display while no other host can draw a build's
+    CoreServicesUIAgent) is in front of every app and keeps the focus, loginwindow
+    shows a dialog over the apps, its lid is closed with no display while no other host can draw a build's
     window scenes, or Chrome cannot start there because its window server
     does not answer. builds holds each such step there until the reason
     ends. The line names the host and the reason, and for a held step its

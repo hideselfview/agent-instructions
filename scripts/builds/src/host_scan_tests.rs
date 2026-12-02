@@ -146,6 +146,7 @@ front*) echo 'ASN:0x0-0x1a01a:' ;;
 *) exit 1 ;;
 esac"#,
     );
+    scratch.stand_in("osascript", "exit 0");
     scratch.stand_in(
         "pgrep",
         r#"case "$2" in UserNotificationCenter) echo 812;; *) exit 1;; esac"#,
@@ -226,6 +227,7 @@ esac"#,
                 name: Some("UserNotificationCenter".to_string()),
                 pid: 812,
             },
+            login_dialogs: vec![],
             alerts: vec![crate::host_display::Alert {
                 name: "UserNotificationCenter".to_string(),
                 pid: 812,

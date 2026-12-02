@@ -1744,7 +1744,7 @@ Before each mac lane step that opens windows, after it takes the host's
 window lock, the lane reads the host's display once, this Mac included:
 `ioreg` for the lid and the screen lock (IOConsoleLocked and
 CGSSessionScreenIsLocked), `system_profiler` for the displays, and
-`lsappinfo` for the app in front. While the reading gives a reason the host
+`lsappinfo` for the app in front, and `osascript` for loginwindow's windows. While the reading gives a reason the host
 cannot show the step's windows, the lane holds the step, prints "waiting for
 host <name> to show windows, since <reason>" ("this Mac" on this Mac) once for
 each new reason, and reads the display again each time it changes, checking
@@ -1755,6 +1755,12 @@ every 15 seconds; it starts the step once the reading gives none and prints
   - a system alert (UserNotificationCenter, SecurityAgent or
     CoreServicesUIAgent) is in front of every app, which keeps the focus from
     every window the step brings forward;
+  - loginwindow shows a dialog (its low-memory panel, a logout or restart
+    prompt) over the apps on an unlocked screen, so that clicks of a UI test
+    inside it miss the app. The reading lists loginwindow's on-screen windows
+    with the window list, which gives their size and place and not their
+    text. builds names the window and ends nothing, since ending loginwindow
+    logs the user out;
   - for a --shots or --all-shots run whose prefix starts a scene shown in its
     window, its lid is closed and it lists no other display: the run draws
     the scene on a shot display, which macOS makes only when the Mac has a
@@ -1779,7 +1785,7 @@ While a host holds a step for one of these reasons, the lane records beside
 its lock the step, the reasons and when the hold began. `builds health`
 reads that record and lists each held step with its host, its reasons, its
 build and how long it has waited. `builds health` also lists each Mac whose
-screen is locked or that shows a system alert while no step waits there
+screen is locked, that shows a system alert or that shows a loginwindow dialog while no step waits there
 (HEALTH CHECK in `builds help workflow`).
 
 A shots run draws the boards it compares with Chrome, and on a Mac Chrome's
@@ -3155,7 +3161,7 @@ no app checkout, no place in a lane's queue and no window lock: of what an app
 build waits for, the command takes only that Chrome slot.
 
 The command waits as a shots step on this Mac waits (APP BUILDS). While this
-Mac's screen is locked or a system alert is in front of every app, it prints
+Mac's screen is locked, a system alert is in front of every app or loginwindow shows a dialog, it prints
 "waiting for this Mac to show windows, since <reason>" and takes the picture
 once the reason ends. A closed lid on this Mac holds no shots step and no
 picture. While Chrome prints no address within its 120 seconds, it prints

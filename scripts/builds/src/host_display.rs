@@ -7,7 +7,7 @@
 //!
 //! - `WaitReason`: the person fixes it at the Mac, so builds holds the step
 //!   and waits, naming the reason: a locked screen, a system alert in front,
-//!   a closed lid with no display when no host left can draw, and a Chrome
+//!   a dialog of loginwindow on the screen, a closed lid with no display when no host left can draw, and a Chrome
 //!   that cannot start.
 //! - `MoveReason`: builds records the host and runs the lane on another
 //!   host: an Xcode that cannot start, and UI tests that time out turning on
@@ -72,6 +72,26 @@ echo "alerts=$alerts""#
 /// the first appear as it closes.
 pub const ALERTS_SCRIPT: &str = alerts_script!();
 
+/// The lines a Mac runs to print `login_dialogs=`, each on-screen window of
+/// loginwindow as `<pid>:<width>x<height>+<x>+<y>`, separated by spaces
+/// (`parse_login_dialogs`). loginwindow always runs and has no window on the
+/// screen of a Mac with no dialog; when it asks something (its low-memory
+/// panel, a logout or restart prompt), it puts a window there that covers
+/// the apps, which no process list shows. The window list is the one program
+/// that tells it over ssh: it gives the owner and bounds of each window, not
+/// its title or text. An osascript that fails makes the line
+/// `login_dialogs=failed: <what it said>`.
+macro_rules! login_dialogs_script {
+    () => {
+        r#"if said=$(osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0))).filter(function (w) { return w.kCGWindowOwnerName === "loginwindow" && w.kCGWindowAlpha > 0; }).map(function (w) { var b = w.kCGWindowBounds; return w.kCGWindowOwnerPID + ":" + b.Width + "x" + b.Height + "+" + b.X + "+" + b.Y; }).join(" ")' 2>&1); then
+  echo "login_dialogs=$said"
+else
+  echo "login_dialogs=failed: $(printf '%s\n' "$said" | head -n 1)"
+fi
+"#
+    };
+}
+
 /// The lines a Mac runs to print what `parse` reads, each `<key>=<value>`,
 /// with the programs of the system table (system.rs):
 ///
@@ -85,6 +105,8 @@ pub const ALERTS_SCRIPT: &str = alerts_script!();
 ///   user's session has its screen locked (`"CGSSessionScreenIsLocked"=Yes`),
 ///   on one line.
 /// - `front_app=`, lsappinfo's name and pid of the front app, on one line.
+/// - `login_dialogs=`, every on-screen window of loginwindow
+///   (`login_dialogs_script!`).
 /// - `alerts=`, every running system alert (`ALERTS_SCRIPT`).
 ///
 /// A program that fails makes its line say so, `<key>=failed: <what it
@@ -109,6 +131,7 @@ fi
 if said=$(ioreg -n Root -d1 2>&1); then echo "screen_locked=$(printf '%s\n' "$said" | tr ',' '\n' | grep -E 'IOConsoleLocked|CGSSessionScreenIsLocked' | tr '\n' ' ')"; else echo "screen_locked=failed: $(printf '%s\n' "$said" | head -n 1)"; fi
 echo "front_app=$(lsappinfo info -only name,pid "$(lsappinfo front)" 2>&1 | tr '\n' ' ')"
 "#,
+    login_dialogs_script!(),
     alerts_script!()
 );
 
@@ -146,12 +169,34 @@ impl Alert {
     }
 }
 
+/// A window of loginwindow on the screen, as the window list gives it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginDialog {
+    pub pid: i32,
+    pub width: u32,
+    pub height: u32,
+    pub x: i32,
+    pub y: i32,
+}
+
+impl LoginDialog {
+    /// `392 x 458 points at 261, 433`.
+    pub fn words(&self) -> String {
+        format!(
+            "{} x {} points at {}, {}",
+            self.width, self.height, self.x, self.y
+        )
+    }
+}
+
 /// What a Mac's display reading (`SCRIPT`) says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Display {
     pub lid: Lid,
     pub locked: bool,
     pub front: FrontApp,
+    /// Every window of loginwindow on the screen.
+    pub login_dialogs: Vec<LoginDialog>,
     /// Every running system alert, in front or not.
     pub alerts: Vec<Alert>,
 }
@@ -178,6 +223,11 @@ pub enum WaitReason {
     /// a step brings forward. <behind> lists each other running system alert,
     /// which takes the front once <front> ends.
     SystemAlert { front: Alert, behind: Vec<Alert> },
+    /// loginwindow shows a dialog over the apps while the screen is unlocked
+    /// (its low-memory panel, a logout or restart prompt). Every click of a
+    /// UI test that lands inside it misses the app. <dialog> is its window,
+    /// the first of the ones loginwindow shows.
+    LoginWindowDialog { dialog: LoginDialog },
     /// Its lid is closed and it lists no other display, so macOS makes no
     /// display for the shot renderer to draw window scenes on.
     LidClosed,
@@ -218,6 +268,10 @@ impl WaitReason {
                     .map(Alert::words)
                     .collect::<Vec<_>>()
                     .join(", ")
+            ),
+            WaitReason::LoginWindowDialog { dialog } => format!(
+                "a dialog of loginwindow ({}) covers the apps",
+                dialog.words()
             ),
             WaitReason::LidClosed => "its lid is closed and it lists no other display".to_string(),
             WaitReason::ChromeCannotStart { why } => {
@@ -307,6 +361,15 @@ impl Display {
                 .collect();
             reasons.push(WaitReason::SystemAlert { front, behind });
         }
+        // A locked screen is loginwindow's own window, which `ScreenLocked`
+        // already names.
+        if !self.locked
+            && let Some(dialog) = self.login_dialogs.first()
+        {
+            reasons.push(WaitReason::LoginWindowDialog {
+                dialog: dialog.clone(),
+            });
+        }
         if draws && self.lid == (Lid::Closed { screens: 0 }) {
             reasons.push(WaitReason::LidClosed);
         }
@@ -322,6 +385,7 @@ pub fn parse(text: &str) -> std::result::Result<Option<Display>, String> {
     let locked = answer_value(text, "screen_locked");
     let front = answer_value(text, "front_app");
     let alerts = answer_value(text, "alerts");
+    let login_dialogs = answer_value(text, "login_dialogs");
     if lid.is_none() && locked.is_none() && front.is_none() {
         return Ok(None);
     }
@@ -333,8 +397,34 @@ pub fn parse(text: &str) -> std::result::Result<Option<Display>, String> {
         )?,
         locked: parse_lock(locked.ok_or_else(|| missing("screen_locked"))?)?,
         front: parse_front_app(front.ok_or_else(|| missing("front_app"))?)?,
+        login_dialogs: parse_login_dialogs(login_dialogs.ok_or_else(|| missing("login_dialogs"))?)?,
         alerts: parse_alerts(alerts.ok_or_else(|| missing("alerts"))?)?,
     }))
+}
+
+/// The windows that the `login_dialogs` line <line> names, each
+/// `<pid>:<width>x<height>+<x>+<y>`; an error that quotes the entry it cannot
+/// read.
+pub fn parse_login_dialogs(line: &str) -> std::result::Result<Vec<LoginDialog>, String> {
+    if line.starts_with("failed:") {
+        return Err(format!("osascript said: {line:?}"));
+    }
+    line.split_whitespace()
+        .map(|entry| {
+            let unread = || format!("the login_dialogs line has an unreadable entry: {entry:?}");
+            let (pid, rest) = entry.split_once(':').ok_or_else(unread)?;
+            let (size, at) = rest.split_once('+').ok_or_else(unread)?;
+            let (width, height) = size.split_once('x').ok_or_else(unread)?;
+            let (x, y) = at.split_once('+').ok_or_else(unread)?;
+            Ok(LoginDialog {
+                pid: pid.parse().map_err(|_| unread())?,
+                width: width.parse().map_err(|_| unread())?,
+                height: height.parse().map_err(|_| unread())?,
+                x: x.parse().map_err(|_| unread())?,
+                y: y.parse().map_err(|_| unread())?,
+            })
+        })
+        .collect()
 }
 
 /// The alerts that the `alerts` line <line> names, each `<name>:<pid>`; an
@@ -607,6 +697,12 @@ fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
                 "Answer or close the alerts on {at}, or end every one, and any that follow, with"
             ),
             Some(format!("builds host alerts end {name}")),
+        ),
+        WaitReason::LoginWindowDialog { .. } => (
+            format!(
+                "Answer or close the dialog on {at}. builds cannot read its text over ssh; loginwindow's log names `LowMemoryPanel` when the dialog is the low-memory panel. No builds command ends it, since ending loginwindow logs the user out."
+            ),
+            None,
         ),
         WaitReason::LidClosed => (
             format!("Open the lid of {at}, or attach a display to it."),

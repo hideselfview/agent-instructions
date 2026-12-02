@@ -23,6 +23,7 @@ fn reading(change: &[(&str, &str)]) -> String {
             "front_app",
             r#""LSDisplayName"="Terminal" "pid"=43839 "#.to_string(),
         ),
+        ("login_dialogs", String::new()),
         ("alerts", String::new()),
     ];
     for (key, value) in change {
@@ -154,6 +155,28 @@ fn a_reading_gives_each_reason_it_finds() {
         [],
         "an alert process that is not in front holds nothing"
     );
+    assert_eq!(
+        display(&[("login_dialogs", "409:392x458+261+433")]).reasons(false),
+        [WaitReason::LoginWindowDialog {
+            dialog: LoginDialog {
+                pid: 409,
+                width: 392,
+                height: 458,
+                x: 261,
+                y: 433
+            }
+        }],
+        "a window of loginwindow on an unlocked screen"
+    );
+    assert_eq!(
+        display(&[
+            ("screen_locked", r#""IOConsoleLocked" = Yes"#),
+            ("login_dialogs", "409:1512x982+0+0"),
+        ])
+        .reasons(false),
+        [WaitReason::ScreenLocked],
+        "the lock screen is loginwindow's window, which the lock names"
+    );
     let closed = display(&[("lid", "closed"), ("screens", "0")]);
     assert_eq!(closed.reasons(true), [WaitReason::LidClosed]);
     assert_eq!(closed.reasons(false), [], "a step that draws no scene");
@@ -229,6 +252,10 @@ fn the_script_reads_the_display_with_the_systems_programs() {
         r#"case "$1" in front) echo ASN:0x0-0x1a01a;; *) echo '"LSDisplayName"="bae"'; echo '"pid"=93913';; esac"#,
     );
     scratch.stand_in(
+        "osascript",
+        r#"case "$*" in *loginwindow*) echo '409:392x458+261+433';; *) exit 1;; esac"#,
+    );
+    scratch.stand_in(
         "pgrep",
         r#"case "$2" in SecurityAgent) echo 90;; UserNotificationCenter) printf '%s\n' 812 813;; *) exit 1;; esac"#,
     );
@@ -242,6 +269,13 @@ fn the_script_reads_the_display_with_the_systems_programs() {
                 name: Some("bae".to_string()),
                 pid: 93913
             },
+            login_dialogs: vec![LoginDialog {
+                pid: 409,
+                width: 392,
+                height: 458,
+                x: 261,
+                y: 433
+            }],
             alerts: vec![
                 alert("UserNotificationCenter", 812),
                 alert("UserNotificationCenter", 813),
@@ -258,6 +292,7 @@ fn a_pgrep_that_fails_fails_the_reading() {
     let scratch = Scratch::new("display-pgrep-fails");
     scratch.stand_in("ioreg", r#"echo '"IOConsoleLocked" = No'"#);
     scratch.stand_in("lsappinfo", r#"echo '"LSDisplayName"="bae" "pid"=1'"#);
+    scratch.stand_in("osascript", "exit 0");
     scratch.stand_in("pgrep", "echo 'pgrep: sysctl error' >&2; exit 3");
     let error = read(&scratch.system().ssh(), &Host::local()).unwrap_err();
     assert!(error.contains("pgrep said"), "{error}");
@@ -563,6 +598,7 @@ fn host_programs(scratch: &Scratch, locked_readings: u32) {
         ),
     );
     scratch.stand_in("lsappinfo", r#"echo '"LSDisplayName"="Terminal" "pid"=1'"#);
+    scratch.stand_in("osascript", "exit 0");
     scratch.stand_in("pgrep", "exit 1");
 }
 
@@ -657,4 +693,53 @@ fn a_wait_whose_parent_is_gone_ends_with_its_sleep() {
     run_script(&scratch, &outer).wait().unwrap();
     exits(pid_in(dir, "waiter.pid")).unwrap();
     exits(pid_in(dir, "sleep.txt")).unwrap();
+}
+
+/// The login_dialogs line names each window with its size and place; an
+/// osascript that fails fails the reading instead of reporting no dialog.
+#[test]
+fn the_login_dialogs_line_reads_windows_and_a_failed_osascript_fails_it() {
+    assert_eq!(parse_login_dialogs("").unwrap(), []);
+    assert_eq!(
+        parse_login_dialogs("409:392x458+261+433 409:10x20+-5+0").unwrap(),
+        [
+            LoginDialog {
+                pid: 409,
+                width: 392,
+                height: 458,
+                x: 261,
+                y: 433
+            },
+            LoginDialog {
+                pid: 409,
+                width: 10,
+                height: 20,
+                x: -5,
+                y: 0
+            },
+        ]
+    );
+    assert!(
+        parse_login_dialogs("409:392x458")
+            .unwrap_err()
+            .contains("409:392x458")
+    );
+    assert!(
+        parse_login_dialogs("failed: no osascript")
+            .unwrap_err()
+            .contains("osascript said")
+    );
+    assert_eq!(
+        WaitReason::LoginWindowDialog {
+            dialog: LoginDialog {
+                pid: 409,
+                width: 392,
+                height: 458,
+                x: 261,
+                y: 433
+            }
+        }
+        .words(),
+        "a dialog of loginwindow (392 x 458 points at 261, 433) covers the apps"
+    );
 }
