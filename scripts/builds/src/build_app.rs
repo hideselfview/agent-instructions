@@ -297,7 +297,7 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     }
     let floor_kib = tool.rules.floor_kib;
     let here = |reason: &str| {
-        crate::app_build::place_on_this_mac(tool, &ssh, repo, platform.lane(), floor_kib, reason)
+        crate::lane_size::place_on_this_mac(tool, &ssh, repo, platform.lane(), floor_kib, reason)
     };
     let growth = lock::Growth {
         floor_kib,

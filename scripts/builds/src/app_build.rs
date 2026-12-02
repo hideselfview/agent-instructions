@@ -2582,7 +2582,9 @@ fn build_lane(
         .iter()
         .any(|step| step.window.is_some() && takes_pictures(step));
     let owner = request.owner;
-    let here = |reason: &str| place_on_this_mac(tool, &ssh, repo, lane, floor_kib, reason);
+    let here = |reason: &str| {
+        crate::lane_size::place_on_this_mac(tool, &ssh, repo, lane, floor_kib, reason)
+    };
     let growth = lock::Growth {
         floor_kib,
         here: Some(&here),
@@ -2649,53 +2651,6 @@ fn build_lane(
         drop(site);
         held = held.requeue()?;
     }
-}
-
-/// Adds an app checkout on this Mac for a build of <lane> that would wait
-/// while this Mac has cores to spare and no host can take a checkout
-/// (lane_size.rs `grow_here`), deleting what the free-space floor may delete
-/// first when the disk is short.
-pub(crate) fn place_on_this_mac(
-    tool: &Tool,
-    ssh: &crate::host::Ssh,
-    repo: &str,
-    lane: Lane,
-    floor_kib: u64,
-    reason: &str,
-) -> Result<()> {
-    let places = &tool.places;
-    let at = crate::lane_size::RepoLane {
-        places,
-        ssh,
-        repo,
-        lane,
-    };
-    let local = crate::host::local_host(places)?;
-    let here = crate::lane_size::Here {
-        probe: &|| crate::host::probe(places, ssh, &local),
-        make_room: &|| {
-            let roots = crate::checkout::all_roots(places)?;
-            crate::floor::keep_floor(
-                tool,
-                &roots,
-                crate::prune::Pruner::Prune,
-                crate::prune::Run::Real,
-            )
-        },
-        add: &|added_by| {
-            crate::worktree::add_builds_local_app_checkout(tool, ssh, repo, lane, added_by)
-        },
-    };
-    if let Some(lacks) =
-        crate::lane_size::grow_here(at, floor_kib, crate::app_timing::now(), reason, &here)?
-    {
-        note(format!(
-            "this Mac takes no {} lane checkout of {repo}: {}",
-            lane.word(),
-            lacks.join("; ")
-        ));
-    }
-    Ok(())
 }
 
 /// What the lane runs at one commit it has checked out: a branch's commit, or
