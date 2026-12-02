@@ -626,13 +626,21 @@ pub struct Step {
     /// run uses, when it runs in the simulator: it holds the host's
     /// simulator lock and gets the device builds keeps (simulator.rs).
     pub simulator: Option<String>,
-    /// The limits of the test line the step runs: how long a test and a step
-    /// of a test may take (`TestLimits`); None for a step that is no test
-    /// run, and for a test line with no `test-time` line.
-    pub test_limits: Option<TestLimits>,
-    /// The folders of the checkout that a test run's JUnit reports go in
+    /// What reading a test run's times needs; None for a step that runs no
+    /// tests.
+    pub tests: Option<TestRun>,
+}
+
+/// What a step that runs tests gives for reading how well they ran
+/// (test_times.rs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestRun {
+    /// How long a test and a step of a test may take; None for a test line
+    /// with no `test-time` line.
+    pub limits: Option<TestLimits>,
+    /// The folders of the checkout that the run's JUnit reports go in
     /// (Gradle's `test-results`), from the lane's `results` lines: where the
-    /// run reads each test's time when its output has none (test_times.rs).
+    /// run reads each test's time when its output has none.
     pub reports: Vec<String>,
 }
 
@@ -808,8 +816,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     window: None,
                     ci_only: false,
                     simulator: None,
-                    test_limits: None,
-                    reports: Vec::new(),
+                    tests: None,
                 });
             }
             (keyword @ ("test" | "shots"), _) => {

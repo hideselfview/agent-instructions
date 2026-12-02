@@ -122,8 +122,9 @@ use std::time::Duration;
 use crate::app_build_step_failure::StepRead;
 use crate::app_build_step_shots::{BaseRun, Pictures, ReusedRead, ShotsUse};
 use crate::app_config::{
-    CONFIG, CheckedOut, Config, PickKind, Picker, Scenes, Step, check_out, config_in, count_scenes,
-    parse_config, parse_scene_count, resolve, resolve_checkout, run_command_keeping, show_duration,
+    CONFIG, CheckedOut, Config, PickKind, Picker, Scenes, Step, TestRun, check_out, config_in,
+    count_scenes, parse_config, parse_scene_count, resolve, resolve_checkout, run_command_keeping,
+    show_duration,
 };
 use crate::app_landing::covers_prefix;
 use crate::app_lock_guard::CheckoutLock;
@@ -611,17 +612,16 @@ fn lane_steps_with(
             ci_only: false,
             // A run that reads its shots from the picture folder runs no app.
             simulator: simulator.filter(|_| !reads_pictures).map(str::to_string),
-            test_limits: match kind {
-                PickKind::Class => run.picker.limits.clone(),
+            tests: match kind {
+                PickKind::Class => Some(TestRun {
+                    limits: run.picker.limits.clone(),
+                    reports: config
+                        .results_of(lane)
+                        .into_iter()
+                        .filter(|path| path.rsplit('/').next() == Some("test-results"))
+                        .collect(),
+                }),
                 PickKind::Shots => None,
-            },
-            reports: match kind {
-                PickKind::Class => config
-                    .results_of(lane)
-                    .into_iter()
-                    .filter(|path| path.rsplit('/').next() == Some("test-results"))
-                    .collect(),
-                PickKind::Shots => Vec::new(),
             },
         });
     }
@@ -702,8 +702,7 @@ fn capture_step(
         window: window_access(prefixes, windowed),
         ci_only: false,
         simulator: simulator.map(str::to_string),
-        test_limits: None,
-        reports: Vec::new(),
+        tests: None,
     })
 }
 
@@ -880,16 +879,16 @@ const TEST_TIMES: &str = "test times";
 /// folders of <results>, a Gradle run's.
 fn test_times_of(
     times: &crate::test_times::TestTimes,
-    step: &Step,
-    results: Option<&Path>,
+    run: &TestRun,
+    results: &Path,
     since: i64,
 ) -> Result<Vec<crate::test_times::TestTime>> {
     let tests = times.tests();
-    let Some(results) = results.filter(|_| tests.is_empty()) else {
+    if !tests.is_empty() {
         return Ok(tests);
-    };
+    }
     let mut reported = Vec::new();
-    for path in &step.reports {
+    for path in &run.reports {
         reported.extend(crate::test_times::junit_tests(&results.join(path), since)?);
     }
     Ok(reported)
@@ -947,9 +946,7 @@ trait StepRunner {
     /// and agents read, by its path in the checkout (`Step::reports`): the
     /// checkout itself here, the folder a host's results are copied back to
     /// for a checkout there. None for a runner that has none.
-    fn results_folder(&self) -> Option<PathBuf> {
-        None
-    }
+    fn results_folder(&self) -> PathBuf;
 
     /// The number of scenes <count> prints when it runs in the checkout.
     fn scenes(&mut self, count: &[String]) -> Result<usize>;
@@ -1017,8 +1014,8 @@ impl StepRunner for LocalSteps<'_> {
         self.shots
     }
 
-    fn results_folder(&self) -> Option<PathBuf> {
-        Some(self.top.to_path_buf())
+    fn results_folder(&self) -> PathBuf {
+        self.top.to_path_buf()
     }
 
     fn scenes(&mut self, count: &[String]) -> Result<usize> {
@@ -1101,8 +1098,8 @@ impl StepRunner for RemoteSteps<'_, '_> {
         self.with.shots
     }
 
-    fn results_folder(&self) -> Option<PathBuf> {
-        Some(self.remote.local_folder())
+    fn results_folder(&self) -> PathBuf {
+        self.remote.local_folder()
     }
 
     fn scenes(&mut self, count: &[String]) -> Result<usize> {
@@ -1262,15 +1259,18 @@ fn run_steps_with(
         let outcome = runner.run(step, limit, kind, &udids, watch.then_some(&found), &each);
         // How well a test run ran, which its reader then says, and the limits
         // a `test-time` line sets for it.
-        let tests = if kind == StepKind::Test {
-            test_times_of(&times, step, runner.results_folder().as_deref(), started_at)?
-        } else {
-            Vec::new()
+        let tests = match &step.tests {
+            Some(run) => test_times_of(&times, run, &runner.results_folder(), started_at)?,
+            None => Vec::new(),
         };
         for line in crate::test_times::report(&tests) {
             note(format!("{TEST_TIMES} of {}: {line}", step.name));
         }
-        let breaches = match (&outcome, &step.test_limits) {
+        let limits = step.tests.as_ref().and_then(|run| run.limits.as_ref());
+        let breaches = match (&outcome, limits) {
+            (Ok(Within::Ran(Ran::Finished)), Some(_)) if tests.is_empty() => vec![format!(
+                "the run reported no test times, so the test-time limits in {CONFIG} could not be checked"
+            )],
             (Ok(Within::Ran(Ran::Finished)), Some(limits)) => {
                 crate::test_times::breaches(&tests, limits)
             }

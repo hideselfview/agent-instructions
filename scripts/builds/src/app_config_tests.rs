@@ -160,8 +160,7 @@ fn step_lines_name_a_command_each_in_the_order_written() {
         window: None,
         ci_only: false,
         simulator: None,
-        test_limits: None,
-        reports: Vec::new(),
+        tests: None,
     };
     assert_eq!(
         config.steps,

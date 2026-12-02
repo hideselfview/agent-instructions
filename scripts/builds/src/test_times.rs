@@ -43,7 +43,9 @@ pub struct TestTime {
     pub name: String,
     pub seconds: f64,
     pub passed: bool,
-    pub steps: Vec<StepTime>,
+    /// The activities of the test, or None when the run's output does not
+    /// give them (a JUnit report, or a test whose start line was not read).
+    pub steps: Option<Vec<StepTime>>,
 }
 
 impl TestTime {
@@ -51,6 +53,7 @@ impl TestTime {
     fn slowest_step(&self) -> Option<&StepTime> {
         self.steps
             .iter()
+            .flatten()
             .max_by(|a, b| a.seconds.total_cmp(&b.seconds))
     }
 }
@@ -97,7 +100,7 @@ impl TestTimes {
                         name,
                         seconds,
                         passed,
-                        steps: durations(activities.unwrap_or_default(), seconds),
+                        steps: activities.map(|activities| durations(activities, seconds)),
                     });
                 }
             }
@@ -122,11 +125,16 @@ impl TestTimes {
 
 /// The tests that the JUnit reports in <folder> (Gradle's `test-results`)
 /// name, from the reports a step wrote at or after <since> (seconds since
-/// 1970): an older report is an earlier run's. A test has no steps.
+/// 1970): an older report is an earlier run's. A test has no steps. A folder
+/// that does not exist has no reports.
 pub fn junit_tests(folder: &Path, since: i64) -> Result<Vec<TestTime>> {
     let mut tests = Vec::new();
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return Ok(tests);
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(tests),
+        Err(error) => {
+            return Err(error).context(|| format!("listing {}", folder.display()));
+        }
     };
     for entry in entries {
         let path = entry
@@ -149,24 +157,31 @@ pub fn junit_tests(folder: &Path, since: i64) -> Result<Vec<TestTime>> {
         }
         let text =
             std::fs::read_to_string(&path).context(|| format!("reading {}", path.display()))?;
-        tests.extend(junit_cases(&text));
+        tests.extend(
+            junit_cases(&text).context(|| format!("reading the tests in {}", path.display()))?,
+        );
     }
     tests.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(tests)
 }
 
 /// The `<testcase>` elements of the JUnit report <text>.
-fn junit_cases(text: &str) -> Vec<TestTime> {
+fn junit_cases(text: &str) -> Result<Vec<TestTime>> {
     let mut cases = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find("<testcase ") {
         rest = &rest[at + "<testcase ".len()..];
         let Some(end) = rest.find('>') else { break };
         let (attributes, after) = rest.split_at(end);
-        let seconds = attribute(attributes, "time").and_then(|time| time.parse().ok());
-        let (Some(name), Some(seconds)) = (attribute(attributes, "name"), seconds) else {
-            continue;
+        let Some(name) = attribute(attributes, "name") else {
+            crate::fail!("a testcase has no name: <testcase {attributes}");
         };
+        let Some(time) = attribute(attributes, "time") else {
+            crate::fail!("the testcase {name} has no time");
+        };
+        let seconds: f64 = time
+            .parse()
+            .context(|| format!("the time {time:?} of the testcase {name}"))?;
         let name = match attribute(attributes, "classname") {
             Some(class) => format!("{class} {name}"),
             None => name,
@@ -181,10 +196,10 @@ fn junit_cases(text: &str) -> Vec<TestTime> {
             name,
             seconds,
             passed: !body.contains("<failure") && !body.contains("<error"),
-            steps: Vec::new(),
+            steps: None,
         });
     }
-    cases
+    Ok(cases)
 }
 
 /// The value of <name> in the attributes <text> of an element.
@@ -289,7 +304,7 @@ pub fn report(tests: &[TestTime]) -> Vec<String> {
     }
     let mut steps: Vec<(&TestTime, &StepTime)> = tests
         .iter()
-        .flat_map(|test| test.steps.iter().map(move |step| (test, step)))
+        .flat_map(|test| test.steps.iter().flatten().map(move |step| (test, step)))
         .collect();
     steps.sort_by(|a, b| b.1.seconds.total_cmp(&a.1.seconds));
     for (rank, (test, step)) in steps.iter().take(LISTED).enumerate() {
@@ -305,6 +320,7 @@ pub fn report(tests: &[TestTime]) -> Vec<String> {
         for step in test
             .steps
             .iter()
+            .flatten()
             .filter(|step| is_stalling_kind(&step.activity) && step.seconds >= STALL_SECONDS)
         {
             lines.push(format!(
@@ -339,11 +355,15 @@ pub fn breaches(tests: &[TestTime], limits: &TestLimits) -> Vec<String> {
             ));
         }
         if let Some(per_step) = limits.per_step {
-            for step in test
-                .steps
-                .iter()
-                .filter(|step| step.seconds > seconds(per_step))
-            {
+            let Some(steps) = &test.steps else {
+                lines.push(format!(
+                    "{} has no step times in the run's output, so the limit of {} a step could not be checked",
+                    test.name,
+                    show_duration(per_step)
+                ));
+                continue;
+            };
+            for step in steps.iter().filter(|step| step.seconds > seconds(per_step)) {
                 lines.push(format!(
                     "{} step {:?} took {:.1} s, past the limit of {} a step",
                     test.name,
