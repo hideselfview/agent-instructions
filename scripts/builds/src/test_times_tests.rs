@@ -30,13 +30,11 @@ fn a_test_is_read_with_its_time_and_the_time_of_each_step_in_it() {
     assert_eq!(test.seconds, 37.5);
     let idle = test
         .steps
-        .as_ref()
-        .unwrap()
         .iter()
         .find(|step| step.activity.starts_with("Wait for"))
         .unwrap();
     assert!((idle.seconds - 34.1).abs() < 1e-9, "{idle:?}");
-    let last = test.steps.as_ref().unwrap().last().unwrap();
+    let last = test.steps.last().unwrap();
     assert!(
         (last.seconds - 1.5).abs() < 1e-9,
         "the last step lasts to the test's end"
@@ -257,7 +255,7 @@ fn swift_testing_tests_and_suites_are_read_with_their_times() {
             ("CoverLightboxTests", 2.671, true, true),
         ]
     );
-    assert!(tests.iter().all(|test| test.steps.is_none()));
+    assert!(tests.iter().all(|test| test.steps.is_empty()));
 }
 
 #[test]
