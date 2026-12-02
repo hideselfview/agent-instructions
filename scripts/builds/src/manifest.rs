@@ -398,11 +398,8 @@ const GIB: u64 = 1024 * 1024;
 /// in other checkouts then compile them again.
 ///
 /// sccache's cap is what the build volume holds beside the build folders with
-/// the cache full. On this Mac's 460 GiB volume (Dec 2026) the folders of 21
-/// branches at work left 75 GiB free with a cache of 2 GiB, 25 GiB above the
-/// floor's target of 50 GiB, so a cache of 50 GiB took the volume under the
-/// floor, which then deleted build folders. The cache fills at about 3 GiB an
-/// hour under that load.
+/// the cache full: the volume must stay above the free-space floor's target
+/// then, since the floor never deletes from sccache's cache.
 ///
 /// The links for Gradle and NuGet point at their tools' whole home folders,
 /// which also hold settings the person writes (gradle.properties, init
