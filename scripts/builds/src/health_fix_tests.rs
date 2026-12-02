@@ -423,14 +423,22 @@ mod stalled_claims {
             &crate::job_claim::Holders::read().unwrap(),
             tool.now,
         );
+        let projects = Ok(vec![demo.store.clone()]);
+        let mut loaded = crate::lists::store::load_all(&tool.places);
+        let prepared = crate::health::Prepared::read(
+            tool,
+            &loaded,
+            &projects,
+            &crate::claude_sessions::running_now(&tool.places.claude_sessions()),
+        );
         crate::health::finish_health(
             tool,
             &crate::testing::no_ssh(),
             health,
-            &mut crate::lists::store::load_all(&tool.places),
+            &mut loaded,
             &scanned,
-            &Ok(vec![demo.store.clone()]),
-            &crate::claude_sessions::running_now(&tool.places.claude_sessions()),
+            &projects,
+            prepared,
         )
         .unwrap()
         .1

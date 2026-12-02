@@ -1062,7 +1062,10 @@ impl Model {
             &held,
             crate::health::WorktreeReads {
                 designs: crate::lists::design_reads::Coverage::Completed(&self.design_reads),
-                reviews: &self.review_reads,
+                reviews: crate::review::verdicts::Judging::Worker(
+                    &self.review_reads,
+                    &self.review_queries,
+                ),
             },
         )?;
         let models = crate::health::model_findings(&machine.agents, &places, &loaded);

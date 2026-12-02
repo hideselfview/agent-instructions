@@ -17,7 +17,7 @@ use crate::lists::running::{SpanKind, end_span, open_span, running_in, running_i
 use crate::lists::store::{Loaded, Store, lists_of};
 use crate::lists::{Id, Item, Lists, Located, Stamp, Standing, Wait};
 use crate::places::Places;
-use crate::review::verdicts::{Reads, Worktree as Reviewed};
+use crate::review::verdicts::{Judging, Worktree as Reviewed};
 use crate::side_git::SideRead;
 
 /// Does <wait> still hold something: a condition, or an open question, item
@@ -198,12 +198,13 @@ impl Worktree {
     /// What blocks its branch from landing, read from the review records
     /// (`review::idle::landing`), or why builds cannot tell: None for a held
     /// worktree, an app checkout, one with no commits that origin/main lacks,
-    /// and one whose lists `inspect` already names as unreadable.
+    /// and one whose lists `inspect` already names as unreadable. <reviews>
+    /// says how the verdict is read; when it gives none, this says why.
     pub fn landing(
         &self,
         places: &Places,
         loaded: &std::result::Result<Vec<Loaded>, String>,
-        reviews: &Reads,
+        reviews: Judging,
     ) -> Option<std::result::Result<crate::review::idle::Landing, String>> {
         if self.claim.is_held() {
             return None;

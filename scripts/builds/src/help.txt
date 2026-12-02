@@ -3943,7 +3943,16 @@ STATUS, HEALTH AND THE DASHBOARD
                               agents build)
   {health}
                               what is stuck or needs acting on, from the
-                              daemon when one runs. Health reads the lists,
+                              daemon when one runs. The daemon answers with
+                              the review records its worker has read and
+                              asks the worker for the rest, and health,
+                              when the daemon does not answer, reads the
+                              rest itself and leaves out the review records
+                              of each branch (each waiting worktree says
+                              builds did not read them), so that the report
+                              comes within a minute; the free worktrees it
+                              retires have their files deleted in the
+                              background. Health reads the lists,
                               each host's processes, load and CPU idle share
                               now. Health leaves a checkout's design findings
                               open while the daemon checks its coverage.

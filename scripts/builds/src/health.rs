@@ -31,6 +31,7 @@ use crate::procs::{
     BUILD_NAMES, BuildProcess, Place, Process, Processes, args, build_processes, cores, live_args,
     live_place_of_process, load_average, open_files, place_of_process, usage,
 };
+use crate::review::verdicts::Judging;
 use crate::shells::Shells;
 use crate::side_git::SideRead;
 use crate::text::{human, local_minute, minutes_since};
@@ -1446,13 +1447,24 @@ pub fn lists_findings(
 #[derive(Clone, Copy)]
 pub struct WorktreeReads<'a> {
     pub designs: crate::lists::design_reads::Coverage<'a>,
-    pub reviews: &'a crate::review::verdicts::Reads,
+    pub reviews: crate::review::verdicts::Judging<'a>,
 }
 
 /// Gathers the machine's health now, reading everything itself.
 pub fn health(tool: &Tool) -> Result<Health> {
     let projects = stores(&tool.places);
-    read_health(tool, &project_lists(&projects), &projects)
+    let mut timing = crate::health_timing::Timing::start("the health reading");
+    let health = read_health(
+        tool,
+        &project_lists(&projects),
+        &projects,
+        ReviewRecords::Read,
+        &mut timing,
+    );
+    if let Some(line) = timing.slow_line() {
+        crate::output::note(line);
+    }
+    health
 }
 
 fn project_lists(projects: &Result<Vec<Store>>) -> std::result::Result<Vec<Loaded>, String> {
@@ -1462,16 +1474,50 @@ fn project_lists(projects: &Result<Vec<Store>>) -> std::result::Result<Vec<Loade
         .map_err(ToString::to_string)
 }
 
+/// Whether a reading judges each branch's review records now
+/// (`Judging`): the report's fallback reading does not.
+#[derive(Clone, Copy)]
+enum ReviewRecords {
+    Read,
+    Skip,
+}
+
+/// The reading that `builds health` reports: the daemon's, when it answers,
+/// else one read here that leaves out the review records of each branch
+/// (`ReviewRecords`), so that the report comes within the minute whether or
+/// not the daemon has finished reading.
+fn report_health(
+    tool: &Tool,
+    loaded: &std::result::Result<Vec<Loaded>, String>,
+    projects: &Result<Vec<Store>>,
+    timing: &mut crate::health_timing::Timing,
+) -> Result<Health> {
+    let cached = loaded
+        .as_ref()
+        .is_ok_and(|stores| stores.iter().all(|store| store.lists.is_ok()))
+        .then(|| crate::daemon::client::health(&tool.places))
+        .flatten();
+    timing.done("ask the daemon");
+    match cached {
+        Some(health) => Ok(health),
+        None => read_health(tool, loaded, projects, ReviewRecords::Skip, timing),
+    }
+}
+
 fn read_health(
     tool: &Tool,
     loaded: &std::result::Result<Vec<Loaded>, String>,
     projects: &Result<Vec<Store>>,
+    reviews: ReviewRecords,
+    timing: &mut crate::health_timing::Timing,
 ) -> Result<Health> {
     let now = tool.now;
     let roots = tool.roots()?;
     let live: Vec<&Root> = roots.iter().filter(|root| root.live.is_some()).collect();
     let places = places_of(&roots);
+    timing.done("read: roots");
     let sccache = sccache_reading(&tool.system, &tool.places.home, now)?;
+    timing.done("read: sccache");
     let machine = sample(
         &places,
         &crate::host::all(&tool.places)?,
@@ -1480,6 +1526,7 @@ fn read_health(
         now,
         sccache,
     )?;
+    timing.done("read: sample hosts");
     let mut claimed = Vec::new();
     let mut unclaimed = Vec::new();
     let mut unreadable = Vec::new();
@@ -1541,6 +1588,10 @@ fn read_health(
             landing: None,
         });
     }
+    timing.done("read: claims and git");
+    let review_reads = crate::review::verdicts::Reads::with_root(
+        crate::review::rules::installed_root(&tool.places.home),
+    );
     let lists = lists_findings(
         &tool.places,
         projects
@@ -1559,11 +1610,13 @@ fn read_health(
                     tool.program.clone(),
                 ),
             ),
-            reviews: &crate::review::verdicts::Reads::with_root(
-                crate::review::rules::installed_root(&tool.places.home),
-            ),
+            reviews: match reviews {
+                ReviewRecords::Read => Judging::Now(&review_reads),
+                ReviewRecords::Skip => Judging::Skipped,
+            },
         },
     )?;
+    timing.done("read: lists findings");
     let mut loose = Vec::new();
     for main in mains_of(&roots) {
         match crate::unlanded::loose_branches(&main, &mut crate::unlanded::Judged::default()) {
@@ -1571,6 +1624,7 @@ fn read_health(
             Err(error) => unreadable.push(branches_unread(&main, &error.text())),
         }
     }
+    timing.done("read: loose branches");
     let models = model_findings(&machine.agents, &places, loaded);
     let mut health = assess(
         now,
@@ -2074,8 +2128,42 @@ fn judge_discovery_failure(error: &Fail) -> Finding {
     )
 }
 
-/// Reads recorded progress before deciding which idle claims to release,
-/// then checks which projects need a judge.
+/// What `finish_health` reads from the lists alone, so that `report` reads
+/// it while it scans the hosts.
+pub struct Prepared {
+    progress: std::result::Result<crate::health_stillness::Progress, String>,
+    judges: Vec<Finding>,
+}
+
+impl Prepared {
+    /// Reads the recorded progress of <loaded>'s projects and checks which of
+    /// <projects> need a judge.
+    pub(crate) fn read(
+        tool: &Tool,
+        loaded: &std::result::Result<Vec<Loaded>, String>,
+        projects: &Result<Vec<Store>>,
+        running: &ClaudeSessions,
+    ) -> Prepared {
+        let (progress, judges) = std::thread::scope(|scope| {
+            let progress =
+                scope.spawn(|| crate::health_stillness::Progress::read(&tool.places, loaded));
+            let judges = match projects {
+                Ok(stores) => judge_findings(tool, stores, running),
+                Err(error) => vec![judge_discovery_failure(error)],
+            };
+            (
+                progress
+                    .join()
+                    .expect("reading the progress does not panic"),
+                judges,
+            )
+        });
+        Prepared { progress, judges }
+    }
+}
+
+/// Decides which idle claims to release from the progress in <prepared>, then
+/// adds the findings of the projects that need a judge.
 pub(crate) fn finish_health(
     tool: &Tool,
     ssh: &crate::host::Ssh,
@@ -2083,30 +2171,36 @@ pub(crate) fn finish_health(
     loaded: &mut std::result::Result<Vec<Loaded>, String>,
     scanned: &Scanned,
     projects: &Result<Vec<Store>>,
-    running: &ClaudeSessions,
+    prepared: Prepared,
 ) -> Result<(Health, Vec<String>)> {
-    let assess = |health: &mut Health, loaded: &_| {
-        crate::health_stillness::append(
-            health,
-            loaded,
-            &crate::health_stillness::Progress::read(&tool.places, loaded),
-            Some(scanned),
-            &tool.places,
-            tool.now,
-            tool.rules.still_minutes,
-        );
-    };
+    let Prepared { progress, judges } = prepared;
+    let assess =
+        |health: &mut Health,
+         loaded: &_,
+         progress: &std::result::Result<crate::health_stillness::Progress, String>| {
+            crate::health_stillness::append(
+                health,
+                loaded,
+                progress,
+                Some(scanned),
+                &tool.places,
+                tool.now,
+                tool.rules.still_minutes,
+            );
+        };
     let mut timing = crate::health_timing::Timing::start("health's finish");
-    assess(&mut health, loaded);
+    assess(&mut health, loaded, &progress);
     timing.done("stillness");
     let lines = match crate::health_fix::release_stalled_claims(tool, ssh, &health) {
         Ok(lines) => {
             timing.done("release stalled claims");
             if !lines.is_empty() {
                 *loaded = project_lists(projects);
-                health = read_health(tool, loaded, projects)?;
+                health = report_health(tool, loaded, projects, &mut timing)?;
                 timing.done("read health again");
-                assess(&mut health, loaded);
+                let progress = crate::health_stillness::Progress::read(&tool.places, loaded);
+                timing.done("read progress again");
+                assess(&mut health, loaded, &progress);
                 timing.done("stillness again");
             }
             lines
@@ -2116,16 +2210,11 @@ pub(crate) fn finish_health(
             error.text()
         )],
     };
-    let findings = match projects {
-        Ok(stores) => judge_findings(tool, stores, running),
-        Err(error) => vec![judge_discovery_failure(error)],
-    };
-    timing.done("judges");
     if let Some(line) = timing.slow_line() {
         crate::output::note(line);
     }
-    health.schedule_needed |= !findings.is_empty();
-    health.findings.extend(findings);
+    health.schedule_needed |= !judges.is_empty();
+    health.findings.extend(judges);
     Ok((health, lines))
 }
 
@@ -2297,16 +2386,7 @@ fn report(
     }
     timing.done("tell judges");
     let mut loaded = project_lists(&projects);
-    let cached = loaded
-        .as_ref()
-        .is_ok_and(|stores| stores.iter().all(|store| store.lists.is_ok()))
-        .then(|| crate::daemon::client::health(&tool.places))
-        .flatten();
-    let health = match cached {
-        Some(health) => health,
-        None => read_health(tool, &loaded, &projects)?,
-    };
-    timing.done("read health (daemon or fallback)");
+    let health = report_health(tool, &loaded, &projects, timing)?;
     // builds health reads the busy processes itself: the daemon's health
     // holds none, and builds health prints every busy process, not only the
     // ones stuck.rs judges stuck.
@@ -2321,17 +2401,28 @@ fn report(
     // Read before the scans, so a job that a process here started after
     // this reading counts as running (job_claim.rs).
     let holders = crate::job_claim::Holders::read()?;
-    let (processes, mut probes): (Vec<_>, Vec<_>) = parallel_map(&hosts, |host| {
-        let processes = HostProcesses::read(
-            &ssh,
-            host,
-            &tool.places,
-            host.target.is_none().then_some(dashboard).flatten(),
-        );
-        (processes, crate::host::probe(&tool.places, &ssh, host))
-    })
-    .into_iter()
-    .unzip();
+    // The reads that need only the lists go on while the hosts answer.
+    let (prepared, (processes, mut probes)): (Prepared, (Vec<_>, Vec<_>)) =
+        std::thread::scope(|scope| {
+            let prepared = scope.spawn(|| Prepared::read(tool, &loaded, &projects, &running));
+            let scans = parallel_map(&hosts, |host| {
+                let processes = HostProcesses::read(
+                    &ssh,
+                    host,
+                    &tool.places,
+                    host.target.is_none().then_some(dashboard).flatten(),
+                );
+                (processes, crate::host::probe(&tool.places, &ssh, host))
+            })
+            .into_iter()
+            .unzip();
+            (
+                prepared
+                    .join()
+                    .expect("reading the lists' facts does not panic"),
+                scans,
+            )
+        });
     timing.done("scan and probe hosts");
     let fixed = crate::health_fix::fix_hosts(
         &mut hosts,
@@ -2425,7 +2516,7 @@ fn report(
         &mut loaded,
         &scanned,
         &projects,
-        &running,
+        prepared,
     )?;
     for line in &releases {
         crate::output::note(line);
@@ -2440,6 +2531,7 @@ fn report(
             .map(|advice| Finding::new(FindingKind::Prune, advice)),
     );
     health.findings.extend(shots_cache_findings(tool));
+    timing.done("shots cache findings");
     match crate::main_broken::findings(&tool.places, tool.now) {
         Ok(broken) => health.findings.extend(
             broken
@@ -2454,6 +2546,7 @@ fn report(
             )),
         )),
     }
+    timing.done("main broken findings");
     let shots_hits = crate::shots_hits::read(&tool.places, tool.now).map_err(Fail::text);
     match &shots_hits {
         Ok(rows) => health.findings.extend(
@@ -2468,10 +2561,11 @@ fn report(
             )),
         )),
     }
+    timing.done("shots hits findings");
     health
         .findings
         .extend(crate::fsevents_log::finding(&tool.places));
-    timing.done("shots, fsevents findings");
+    timing.done("fsevents findings");
     let queue = crate::host_load::queue(&loaded);
     health.findings.extend(
         crate::host_load::findings(&measured, queue, tool.rules.floor_kib)
@@ -2626,7 +2720,7 @@ mod tests {
             &mut project_lists(&projects),
             &scanned,
             &projects,
-            &Ok(Vec::new()),
+            Prepared::read(&tool, &project_lists(&projects), &projects, &Ok(Vec::new())),
         )
         .unwrap();
         let json = health_json(&health, &[]);

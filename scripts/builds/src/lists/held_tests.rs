@@ -800,3 +800,32 @@ fn a_pending_design_comparison_blocks_quiet_advice_without_creating_a_finding() 
     );
     assert!(reading.findings.is_empty());
 }
+
+/// A reading that does not judge the review records says why its branch's
+/// landing has no answer, whether it skips them or waits for the dashboard's
+/// worker, and does no git work meanwhile.
+#[test]
+fn a_reading_that_does_not_judge_says_the_review_records_are_not_read() {
+    use crate::review::verdicts::{Judging, Queries, Reads};
+    let (demo, tree, lists) = design_branch("held-landing-unjudged", false);
+    let loaded = loaded(lists);
+    let places = &demo.tool.places;
+    let skipped = tree
+        .landing(places, &loaded, Judging::Skipped)
+        .expect("a branch with commits has a landing")
+        .expect_err("no records read");
+    assert!(
+        skipped.contains("did not read the review records"),
+        "{skipped}"
+    );
+    let reads = Reads::with_root(demo.scratch.dir.join("no-rules"));
+    let queries = Queries::default();
+    let waiting = tree
+        .landing(places, &loaded, Judging::Worker(&reads, &queries))
+        .expect("a branch with commits has a landing")
+        .expect_err("the worker has not judged it");
+    assert!(
+        waiting.contains("still reading the review records"),
+        "{waiting}"
+    );
+}
