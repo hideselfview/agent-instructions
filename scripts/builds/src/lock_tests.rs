@@ -35,6 +35,7 @@ fn take_on_thread(
 /// renamed or removed in the queue's folder. The watch starts before the first
 /// question, so a change that comes between the question and the wait is not
 /// lost (daemon/vnode.rs).
+#[cfg(target_os = "macos")]
 fn until_queue_folder_says(queue: &Queue, what: &str, ready: impl Fn() -> bool) {
     std::fs::create_dir_all(queue.dir_for_tests()).unwrap();
     let (told, heard) = channel();
@@ -789,6 +790,7 @@ mod owners {
 
     /// Waits until <count> builds in the line have recorded what they wait
     /// for among the checkouts.
+    #[cfg(target_os = "macos")]
     fn until_waits_recorded(queue: &Queue, count: usize) {
         until_queue_folder_says(queue, "no build recorded its wait", || {
             std::fs::read_dir(queue.dir_for_tests())
@@ -823,6 +825,7 @@ mod owners {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn no_other_build_takes_a_checkout_while_the_agent_that_owns_it_builds_in_it() {
         let scratch = Scratch::new("lock-owner-reserved");
         let places = pool(&scratch, "app-1\n");
@@ -845,6 +848,7 @@ mod owners {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn an_agents_second_build_waits_for_its_checkout_while_its_first_build_runs() {
         let scratch = Scratch::new("lock-owner-busy");
         let places = pool(&scratch, "app-1\napp-2\n");
@@ -959,6 +963,7 @@ mod owners {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn an_owner_whose_checkout_is_lent_takes_a_free_one_of_the_pool_and_counts_as_waiting_until_then()
      {
         let scratch = Scratch::new("lock-owner-lent");

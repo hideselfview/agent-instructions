@@ -1,5 +1,6 @@
 use super::*;
 use crate::testing::Scratch;
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 
 /// The Mac's system volume is read-only, so no `no_log` file can stop its

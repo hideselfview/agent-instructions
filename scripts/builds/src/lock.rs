@@ -183,6 +183,7 @@ extern "C" fn stop(_: libc::c_int) {
 /// handler does. The kqueue reports a signal once it is sent, which can be
 /// before the handler has run on the thread the system picked, so the wait
 /// that reads the report records the signal itself.
+#[cfg(target_os = "macos")]
 pub fn signal_reported(signal: libc::c_int) {
     if STOP_SIGNALS.contains(&signal) {
         STOP_SIGNAL.store(signal, Ordering::SeqCst);

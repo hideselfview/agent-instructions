@@ -49,6 +49,8 @@ pub enum Power {
     /// A file of a stand-in system (system.rs), with a line `take <kind>
     /// <pid> <name>` for each assertion taken and `release <kind> <pid>
     /// <name>` for each released.
+    // Linux takes no assertions (`Assertion::on_a_mac`), so it never reads it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Record(PathBuf),
 }
 

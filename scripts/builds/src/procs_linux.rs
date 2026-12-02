@@ -1,7 +1,7 @@
 //! Linux's side of procs.rs: the machine's processes, read from /proc.
 
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::Process;
 use crate::fail;
@@ -30,7 +30,7 @@ struct Stat {
 
 /// Whether <error> says the process of a /proc file exited: its file is gone,
 /// or (ESRCH) it exited while the kernel wrote the file.
-fn ended(error: &std::io::Error) -> bool {
+fn exited(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
 
@@ -39,7 +39,7 @@ fn ended(error: &std::io::Error) -> bool {
 fn read_proc_file(path: &str) -> Result<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if ended(&error) => Ok(None),
+        Err(error) if exited(&error) => Ok(None),
         Err(error) => fail!("reading {path}: {error}"),
     }
 }
@@ -240,11 +240,11 @@ pub fn locked_files(pid: i32) -> Vec<PathBuf> {
 }
 
 /// <read>'s value, or None when the process or descriptor it reads has
-/// ended (`ended`); a failure for another reason says why on stderr.
+/// ended (`exited`); a failure for another reason says why on stderr.
 fn unless_ended<T>(read: std::io::Result<T>, what: &str) -> Option<T> {
     match read {
         Ok(value) => Some(value),
-        Err(error) if ended(&error) => None,
+        Err(error) if exited(&error) => None,
         Err(error) => {
             crate::output::note(format!("reading {what}: {error}"));
             None

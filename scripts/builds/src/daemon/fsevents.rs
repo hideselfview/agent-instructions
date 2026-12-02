@@ -33,6 +33,7 @@ pub mod flags {
     pub const KERNEL_DROPPED: u32 = 0x4;
     pub const EVENT_IDS_WRAPPED: u32 = 0x8;
     /// Marks the end of the replayed history; its path is not a change.
+    #[cfg(any(test, target_os = "macos"))]
     pub const HISTORY_DONE: u32 = 0x10;
     /// The item was cloned: a copy on APFS read it, which changed nothing
     /// in it.

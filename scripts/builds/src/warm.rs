@@ -255,6 +255,7 @@ pub(crate) fn clone_dir(source: &Path, staging: &Path) -> Result<()> {
 /// (units/mod.rs), so without this every copy in a clone looks used at the
 /// moment of the clone and the rules that delete the copies no build used for
 /// hours wait that long again. A folder <to> lacks is an error.
+#[cfg(target_os = "macos")]
 fn match_dir_times(from: &Path, to: &Path) -> Result<()> {
     for entry in std::fs::read_dir(from).context(|| format!("listing {}", from.display()))? {
         let entry = entry.context(|| format!("listing {}", from.display()))?;

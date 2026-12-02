@@ -3089,6 +3089,7 @@ fn a_file_changed_only_in_comments_is_read_only_by_the_groups_that_judge_comment
 /// A review run that closes a disputed finding tells the waits, because a
 /// closed finding waits for nothing, and a wait on it then ends.
 #[test]
+#[cfg(target_os = "macos")]
 fn a_review_run_that_closes_a_disputed_finding_tells_the_waits() {
     let demo = demo("review-close-ends-wait");
     let fake = fake(&demo.scratch.dir);

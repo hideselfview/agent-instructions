@@ -392,7 +392,7 @@ impl Queue {
             .count())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn dir_for_tests(&self) -> &Path {
         &self.dir
     }
