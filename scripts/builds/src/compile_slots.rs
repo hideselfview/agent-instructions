@@ -110,12 +110,9 @@ fn parse(name: &str) -> Option<Entry> {
 /// The runs that count, read under the record's lock: those whose process
 /// runs (`cargo_starts::live_runs`).
 fn read(dir: &Path) -> Result<Vec<Entry>> {
-    Ok(
-        crate::cargo_starts::live_runs(dir, |name| parse(name).map(|entry| entry.pid))?
-            .into_iter()
-            .filter_map(|(path, _)| parse(&crate::checkout::file_name(&path)))
-            .collect(),
-    )
+    let runs =
+        crate::cargo_starts::live_runs(dir, |name| parse(name).map(|entry| (entry.pid, entry)))?;
+    Ok(runs.into_iter().map(|(_, entry)| entry).collect())
 }
 
 /// Joins the line, waits for this run's turn and for room, and returns its

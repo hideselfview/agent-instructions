@@ -122,6 +122,12 @@ pub struct Places {
 }
 
 impl Places {
+    /// The build root of the checkout <name> of <repo>: where its build files
+    /// and its build guard are (`units::GUARD`).
+    pub fn checkout_root(&self, repo: &str, name: &str) -> PathBuf {
+        self.root.join(repo).join(name)
+    }
+
     pub fn from_env() -> Result<Places> {
         let home = match std::env::var_os("HOME") {
             Some(home) => PathBuf::from(home),

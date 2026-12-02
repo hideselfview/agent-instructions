@@ -550,11 +550,7 @@ fn checkout_guard(places: &Places, repo: &str, checkout: &str) -> Result<Option<
     if crate::app_remote::split(checkout).is_some() {
         return Ok(None);
     }
-    let root = places.root.join(repo).join(checkout);
-    if !root.is_dir() {
-        return Ok(None);
-    }
-    crate::units::hold_guard_in(&root).map(Some)
+    crate::units::hold_guard_of(places, repo, checkout)
 }
 
 /// What each host answered to one question, asked once for each when a build

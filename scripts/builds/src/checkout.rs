@@ -212,7 +212,7 @@ impl Checkout {
     }
 
     pub fn build_root(&self, places: &Places) -> PathBuf {
-        places.root.join(self.repo()).join(self.name())
+        places.checkout_root(&self.repo(), &self.name())
     }
 
     /// The file in a host's app checkout's own git dir that names the lane it

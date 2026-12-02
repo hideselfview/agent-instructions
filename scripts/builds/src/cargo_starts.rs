@@ -54,25 +54,29 @@ fn dir_of(places: &Places) -> PathBuf {
     crate::host::hosts_file(places).with_file_name("cargo-starts")
 }
 
-/// The files in the record folder <dir> that name a run (<pid_of> reads the pid
-/// from a file's name, None for a file that names none) whose process runs,
-/// each with its pid. The file of a run whose process ended is deleted. Both
-/// records of runs (this one and `compile_slots`) read theirs through it.
-pub fn live_runs(dir: &Path, pid_of: impl Fn(&str) -> Option<i32>) -> Result<Vec<(PathBuf, i32)>> {
+/// The files in the record folder <dir> that name a run whose process runs,
+/// each with what <read> made of its name: the run's pid and what else the
+/// name says, or None for a file that names no run. The file of a run whose
+/// process ended is deleted. Both records of runs (this one and
+/// `compile_slots`) read theirs through it.
+pub fn live_runs<T>(
+    dir: &Path,
+    read: impl Fn(&str) -> Option<(i32, T)>,
+) -> Result<Vec<(PathBuf, T)>> {
     let mut live = Vec::new();
     let entries = std::fs::read_dir(dir).context(|| format!("listing {}", dir.display()))?;
     for entry in entries {
         let path = entry
             .context(|| format!("listing {}", dir.display()))?
             .path();
-        let Some(pid) = pid_of(&crate::checkout::file_name(&path)) else {
+        let Some((pid, named)) = read(&crate::checkout::file_name(&path)) else {
             continue;
         };
         if !crate::procs::runs(pid) {
             std::fs::remove_file(&path).context(|| format!("removing {}", path.display()))?;
             continue;
         }
-        live.push((path, pid));
+        live.push((path, named));
     }
     Ok(live)
 }
@@ -85,7 +89,7 @@ pub fn read(places: &Places, now: i64) -> Result<Starts> {
     let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
     let mut counts = Counts::default();
     // Skips the lock and any file that `record` is still writing (`.<pid>`).
-    for (path, _) in live_runs(&dir, |name| name.parse().ok())? {
+    for (path, _) in live_runs(&dir, |name| Some((name.parse().ok()?, ())))? {
         let (host, at) = parse(&path)?;
         if now - at < WINDOW_SECONDS {
             *counts.recent.entry(host.clone()).or_insert(0) += 1;
