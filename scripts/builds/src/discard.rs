@@ -76,12 +76,18 @@ fn discard_worktree(
             "discard refuses {top}: a git commit runs in it; run discard again once the commit ends"
         );
     }
-    if held.git_is_empty() {
+    let (head_branch, _) = &held.head;
+    // HEAD's commits count as the worktree's work even when another branch
+    // has copies of them, since the worktree checks the branch out.
+    let head = &held.past_main;
+    if held.left.iter().all(|(_, commits)| commits.is_empty())
+        && head.is_empty()
+        && held.uncommitted.is_empty()
+    {
         fail!("{top} holds no work to throw away; `builds release {top}` removes its claim");
     }
     let named = crate::unlanded::named_branches(every.iter());
     let repo = checkout.repo();
-    let (head_branch, head) = &held.head;
     let branches: Vec<&String> = head_branch
         .iter()
         .filter(|branch| !head.is_empty() && !named.contains(&(repo.clone(), (*branch).clone())))

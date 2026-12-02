@@ -57,6 +57,26 @@ fn discard_throws_away_and_records_a_worktrees_work() {
     );
 }
 
+/// The commits of the branch a worktree checks out are its work even when a
+/// branch of another worktree has copies of them.
+#[test]
+fn discard_counts_the_checked_out_branchs_commits_that_another_branch_copies() {
+    let demo = demo("discard-copied");
+    let side = demo.add_side(1, "agent A", "first");
+    let sha = demo.commit(&side, "unlanded");
+    let other = demo.add_side(2, "agent B", "copy");
+    crate::testing::git(&other, &["reset", "-q", "--hard", "first"]);
+    let side_arg = side.display().to_string();
+
+    discard(&demo, &[&side_arg, "--why", "a copy remains"]).unwrap();
+
+    assert_eq!(branch_tip(&demo, "first"), None);
+    assert_eq!(
+        recorded(&demo).body,
+        format!("a copy remains\n\ncommit on first: {sha} unlanded")
+    );
+}
+
 #[test]
 fn discard_deletes_and_records_a_branch_no_worktree_checks_out() {
     let demo = demo("discard-branch");
