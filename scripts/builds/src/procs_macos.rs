@@ -334,7 +334,13 @@ struct VnodeFdInfoWithPath {
 
 const PROC_PIDFDVNODEPATHINFO: libc::c_int = 2;
 
-fn vnode_path(pid: i32, fd: libc::c_int) -> Option<PathBuf> {
+/// The flag of an open file description that holds a `flock` (FHASLOCK in
+/// sys/fcntl.h), which `proc_fileinfo.openflags` reports: a process waiting
+/// for the lock has the file open without it.
+const FHASLOCK: u32 = 0x4000;
+
+/// The path and the open flags of <pid>'s descriptor <fd>, when it is a file.
+fn vnode_info(pid: i32, fd: libc::c_int) -> Option<(PathBuf, u32)> {
     let mut info: VnodeFdInfoWithPath = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<VnodeFdInfoWithPath>() as libc::c_int;
     let read = unsafe {
@@ -350,7 +356,14 @@ fn vnode_path(pid: i32, fd: libc::c_int) -> Option<PathBuf> {
         return None;
     }
     let path = unsafe { CStr::from_ptr(info.pvip.vip_path.as_ptr().cast()) };
-    Some(PathBuf::from(path.to_string_lossy().as_ref()))
+    Some((
+        PathBuf::from(path.to_string_lossy().as_ref()),
+        info.pfi.openflags,
+    ))
+}
+
+fn vnode_path(pid: i32, fd: libc::c_int) -> Option<PathBuf> {
+    vnode_info(pid, fd).map(|(path, _)| path)
 }
 
 pub fn output_paths(pid: i32) -> impl Iterator<Item = PathBuf> {
@@ -359,6 +372,16 @@ pub fn output_paths(pid: i32) -> impl Iterator<Item = PathBuf> {
 
 /// The paths of the files <pid> has open.
 pub fn open_files(pid: i32) -> Vec<PathBuf> {
+    files(pid, |_| true)
+}
+
+/// The paths of the files <pid> holds a `flock` on: not those it has open
+/// while it waits for the lock.
+pub fn locked_files(pid: i32) -> Vec<PathBuf> {
+    files(pid, |flags| flags & FHASLOCK != 0)
+}
+
+fn files(pid: i32, wanted: impl Fn(u32) -> bool) -> Vec<PathBuf> {
     let needed =
         unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
     if needed <= 0 {
@@ -387,7 +410,9 @@ pub fn open_files(pid: i32) -> Vec<PathBuf> {
     fds.truncate(filled as usize / std::mem::size_of::<libc::proc_fdinfo>());
     fds.into_iter()
         .filter(|fd| fd.proc_fdtype as libc::c_int == libc::PROX_FDTYPE_VNODE)
-        .filter_map(|fd| vnode_path(pid, fd.proc_fd))
+        .filter_map(|fd| vnode_info(pid, fd.proc_fd))
+        .filter(|(_, flags)| wanted(*flags))
+        .map(|(path, _)| path)
         .collect()
 }
 

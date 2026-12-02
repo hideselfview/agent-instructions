@@ -29,7 +29,7 @@ use crate::lists::store::{Loaded, Store, load_stores, stores};
 use crate::places::DiskSpace;
 use crate::procs::{
     BUILD_NAMES, BuildProcess, Place, Process, Processes, args, build_processes, cores, live_args,
-    live_place_of_process, load_average, open_files, place_of_process, usage,
+    live_place_of_process, load_average, locked_files, place_of_process, usage,
 };
 use crate::review::verdicts::Judging;
 use crate::shells::Shells;
@@ -678,13 +678,17 @@ pub fn sample(
         }
         let shown = path.display().to_string();
         let real = std::fs::canonicalize(path).unwrap_or(path.clone());
-        let opened = |pid: i32| {
-            open_files(pid)
+        // A process holds the lock when it holds a `flock` on the lock's
+        // file. A process that only has the file open, as a build does while
+        // it waits for the lock or a command does to read whether it is
+        // held, holds nothing.
+        let holds = |pid: i32| {
+            locked_files(pid)
                 .iter()
-                .any(|open| *open == real || open == path)
+                .any(|locked| *locked == real || locked == path)
         };
         // `builds lock <repo> ...`, `builds build-app <repo> ...` and
-        // `builds app-build <repo> ...`: the one with the lock's file open
+        // `builds app-build <repo> ...`: the one that holds the lock's file
         // holds it; the others wait in its queue.
         let mut holding = processes
             .list
@@ -703,7 +707,7 @@ pub fn sample(
                         ) && parsed.rest.first() == Some(&repo.as_str())
                     })
                 };
-                args(process.pid).is_some_and(locking) && opened(process.pid)
+                args(process.pid).is_some_and(locking) && holds(process.pid)
             });
         // The foreground guard, an external `builds lock` command or an
         // app-checkout reset can still hold the lock. Only scan other
@@ -711,7 +715,7 @@ pub fn sample(
         let driver_running = holding.is_some();
         if holding.is_none() {
             match crate::flock::is_held(path) {
-                Ok(true) => holding = topmost(&processes, machine.uid, opened),
+                Ok(true) => holding = topmost(&processes, machine.uid, holds),
                 Ok(false) => {}
                 Err(error) => unread.push(error.text()),
             }
@@ -2688,6 +2692,86 @@ mod tests {
             lock_files_outside(&places, "demo", Lane::ANDROID, &["m1:kept".to_string()]).unwrap(),
             ["m1:gone"]
         );
+    }
+
+    /// A lock's holder is the process that holds a `flock` on its file, not
+    /// one that has the file open: a process that only has the lock file
+    /// open, older than the holder, is not named, and the lock file of a
+    /// checkout the lane lost on another host has no holder here, though its
+    /// run record names the pid of a process here that holds another lock.
+    #[test]
+    fn a_process_that_holds_one_lock_is_not_the_holder_of_another_lock() {
+        use std::io::BufRead;
+        let scratch = crate::testing::Scratch::new("health-holder-by-lock");
+        let places = scratch.places();
+        let dir = places.app_locks_dir("demo", Lane::ANDROID);
+        std::fs::create_dir_all(&dir).unwrap();
+        let me = std::process::id() as i32;
+        let _held = crate::flock::try_lock_creating(&dir.join("m1:mine"), libc::LOCK_EX)
+            .unwrap()
+            .expect("the lock is free");
+        std::fs::write(dir.join("m1:theirs"), "").unwrap();
+        let mut child = std::process::Command::new("perl")
+            .args([
+                "-e",
+                r#"use Fcntl ":flock"; $| = 1; open(F, "<", $ARGV[0]) or die; flock(F, LOCK_EX) or die; print "held\n"; sleep 60"#,
+            ])
+            .arg(dir.join("m1:theirs"))
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut said)
+            .unwrap();
+        assert_eq!(said, "held\n");
+        // This process, older than the child, has the lock file open and
+        // holds nothing on it.
+        let _open = std::fs::File::open(dir.join("m1:theirs")).unwrap();
+        std::fs::write(dir.join("m1:gone"), "").unwrap();
+        std::fs::write(
+            dir.join("m1:gone.run"),
+            format!(r#"{{"pid":{me},"joined_at":1,"waited_ms":0,"step":null}}"#),
+        )
+        .unwrap();
+        let lock = |checkout: &str, in_set: bool| AppLock {
+            repo: "demo".to_string(),
+            lane: Lane::ANDROID,
+            checkout: checkout.to_string(),
+            in_set,
+            path: places.app_lock_file("demo", Lane::ANDROID, checkout),
+            run_file: places.app_lock_run_file("demo", Lane::ANDROID, checkout),
+            app_top: None,
+        };
+        let machine = sample(
+            &[],
+            &[],
+            &[
+                lock("m1:mine", true),
+                lock("m1:theirs", true),
+                lock("m1:gone", false),
+            ],
+            &places,
+            1_800_000_000,
+            SccacheServer::Silent,
+        )
+        .unwrap();
+        let holder = |checkout: &str| {
+            machine
+                .locks
+                .iter()
+                .find(|lock| lock.checkout == checkout)
+                .unwrap()
+                .holder
+                .as_ref()
+                .map(|holder| holder.pid)
+        };
+        let theirs = child.id() as i32;
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(holder("m1:mine"), Some(me));
+        assert_eq!(holder("m1:theirs"), Some(theirs));
+        assert_eq!(holder("m1:gone"), None);
     }
 
     #[test]

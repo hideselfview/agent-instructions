@@ -239,6 +239,30 @@ pub fn open_files(pid: i32) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The paths of the files <pid> holds a `flock` on: each descriptor whose
+/// /proc/<pid>/fdinfo entry lists a lock, which the kernel lists for the
+/// open file description that holds it, not for a process that waits.
+pub fn locked_files(pid: i32) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            std::fs::read_to_string(format!(
+                "/proc/{pid}/fdinfo/{}",
+                entry.file_name().to_string_lossy()
+            ))
+            .is_ok_and(|info| {
+                info.lines()
+                    .any(|line| line.starts_with("lock:") && line.contains("FLOCK"))
+            })
+        })
+        .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+        .filter(|path| path.is_absolute() && Path::new(path).exists())
+        .collect()
+}
+
 pub fn output_paths(pid: i32) -> impl Iterator<Item = PathBuf> {
     [1, 2]
         .into_iter()

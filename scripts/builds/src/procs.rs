@@ -21,7 +21,9 @@ pub(crate) mod os;
 pub use os::exit_after;
 #[cfg(target_os = "macos")]
 pub use os::terminate_and_wait;
-pub use os::{args, cwd, ended, environment, open_files, output_paths, tree_cpu, usage};
+pub use os::{
+    args, cwd, ended, environment, locked_files, open_files, output_paths, tree_cpu, usage,
+};
 
 /// The bytes of one value in the process's NUL-separated environment.
 pub fn environment_value<'a>(
@@ -568,6 +570,26 @@ mod tests {
             .unwrap()
             .join(path.file_name().unwrap());
         assert!(open.contains(&wanted), "{open:?}");
+    }
+
+    #[test]
+    fn lists_the_files_a_process_holds_a_flock_on_not_those_it_has_open() {
+        let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let (locked, open) = (
+            dir.join(format!("builds-locked-{}", std::process::id())),
+            dir.join(format!("builds-unlocked-{}", std::process::id())),
+        );
+        let held = crate::flock::try_lock_creating(&locked, libc::LOCK_EX)
+            .unwrap()
+            .unwrap();
+        std::fs::write(&open, "x").unwrap();
+        let file = std::fs::File::open(&open).unwrap();
+        let listed = locked_files(std::process::id() as i32);
+        drop((held, file));
+        std::fs::remove_file(&locked).unwrap();
+        std::fs::remove_file(&open).unwrap();
+        assert!(listed.contains(&locked), "{listed:?}");
+        assert!(!listed.contains(&open), "{listed:?}");
     }
 
     #[test]
