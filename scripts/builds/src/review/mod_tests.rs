@@ -2575,11 +2575,19 @@ fn call(demo: &Demo, side: &Path) -> Result<String> {
 #[test]
 fn a_review_needs_its_kind_unless_builds_knows_the_answer() {
     let demo = demo("review-kind");
+    let fake = fake(&demo.scratch.dir);
     let side = demo.add_side(1, "agent", "work");
     big_commit(&side, "big.rs", "let x = 1;\n");
     let wt = side.to_str().unwrap().to_string();
+    let root = fake.root.display().to_string();
     let run = |extra: &[&str]| {
-        let mut args = vec!["run".to_string(), wt.clone(), "main".to_string()];
+        let mut args = vec![
+            "run".to_string(),
+            wt.clone(),
+            "main".to_string(),
+            "--rules-root".to_string(),
+            root.clone(),
+        ];
         args.extend(extra.iter().map(|word| word.to_string()));
         review_words(&demo.tool, &args).map_err(|error| error.text())
     };
