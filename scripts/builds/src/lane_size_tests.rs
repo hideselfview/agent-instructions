@@ -109,12 +109,9 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
     }
 }
 
-/// `grow`, as the entry it added.
-fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Option<String>> {
-    Ok(match super::grow(at, floor_kib, now)? {
-        Grew::Added(entry) => Some(entry),
-        Grew::Unneeded | Grew::NoHost { .. } => None,
-    })
+/// Whether `grow` added a checkout.
+fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<bool> {
+    Ok(super::grow(at, floor_kib, now)? == Grew::Added)
 }
 
 /// The time the sizing tests pass as now, in seconds since 1970.
@@ -172,16 +169,13 @@ fn two_builds_that_wait_at_once_each_add_a_checkout_of_their_own() {
             });
         }
     });
-    let mut added = [heard.recv().unwrap(), heard.recv().unwrap()];
-    added.sort();
+    assert_eq!([heard.recv().unwrap(), heard.recv().unwrap()], [true, true]);
+    let mut entries = world.entries();
+    entries.sort();
     assert_eq!(
-        added,
-        [
-            Some("m1:builds-android-1".to_string()),
-            Some("m1:builds-android-2".to_string())
-        ]
+        entries,
+        ["m1:app-1", "m1:builds-android-1", "m1:builds-android-2"]
     );
-    assert_eq!(world.entries().len(), 3);
     let queue = Queue::of(&world.places, "demo", Lane::ANDROID);
     assert!(
         queue.order().unwrap().len() <= queue.pool_size().unwrap(),
@@ -203,7 +197,7 @@ fn a_lane_at_its_cap_or_a_host_with_no_room_gets_no_checkout() {
     .unwrap();
     assert_eq!(queue.order().unwrap().len() - queue.pool_size().unwrap(), 2);
     let grown = grow(world.at(Lane::ANDROID), 0, NOW).unwrap();
-    assert_eq!(grown, None, "the lane has its cap");
+    assert!(!grown, "the lane has its cap");
     assert_eq!(world.entries().len(), LANE_CAP);
 
     std::fs::write(
@@ -213,13 +207,10 @@ fn a_lane_at_its_cap_or_a_host_with_no_room_gets_no_checkout() {
     .unwrap();
     world.host_has(10, 9.5, 900_000_000);
     let grown = grow(world.at(Lane::ANDROID), 0, NOW).unwrap();
-    assert_eq!(grown, None, "the host has under a core free");
+    assert!(!grown, "the host has under a core free");
     world.host_has(10, 2.0, 35 * 1024 * 1024);
     let grown = grow(world.at(Lane::ANDROID), 30 * 1024 * 1024, NOW).unwrap();
-    assert_eq!(
-        grown, None,
-        "a checkout would take the host under its floor"
-    );
+    assert!(!grown, "a checkout would take the host under its floor");
     assert_eq!(world.entries(), ["m1:app-1"]);
 }
 
@@ -243,7 +234,7 @@ fn two_lanes_that_add_at_once_never_pass_the_host_cap() {
             std::fs::write(dir.join("order"), order).unwrap();
         }
         let start = std::sync::Barrier::new(2);
-        let grown: Vec<Option<String>> = std::thread::scope(|scope| {
+        let grown: Vec<bool> = std::thread::scope(|scope| {
             let threads: Vec<_> = [Lane::MAC, Lane::ANDROID]
                 .into_iter()
                 .map(|lane| {
@@ -258,7 +249,7 @@ fn two_lanes_that_add_at_once_never_pass_the_host_cap() {
             threads.into_iter().map(|t| t.join().unwrap()).collect()
         });
         assert_eq!(
-            grown.iter().filter(|added| added.is_some()).count(),
+            grown.iter().filter(|added| **added).count(),
             1,
             "round {round}: {grown:?}"
         );
@@ -462,11 +453,7 @@ fn the_caps_count_the_pool_and_leave_out_the_checkouts_agents_own() {
     )
     .unwrap();
     let grown = grow(world.at(Lane::ANDROID), 0, NOW).unwrap();
-    assert!(
-        grown.is_some(),
-        "the pool has {} of {LANE_CAP}",
-        LANE_CAP - 2
-    );
+    assert!(grown, "the pool has {} of {LANE_CAP}", LANE_CAP - 2);
     assert_eq!(world.entries().len(), LANE_CAP + 1);
 }
 
@@ -700,7 +687,7 @@ fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
     world.host_has(10, 2.0, 900_000_000);
     assert!(matches!(
         super::grow(world.at(Lane::ANDROID), 0, NOW).unwrap(),
-        Grew::Added(_)
+        Grew::Added
     ));
     free.send(()).unwrap();
 }

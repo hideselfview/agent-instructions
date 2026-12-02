@@ -209,7 +209,7 @@ fn fitting(
 #[derive(Debug, PartialEq, Eq)]
 pub enum Grew {
     /// Builds added the checkout.
-    Added(String),
+    Added,
     /// The lane's builds have a checkout each, or the lane has the most.
     Unneeded,
     /// Builds wait and no host can take a checkout: <reason> says how many
@@ -278,7 +278,7 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Grew> {
             lane.word(),
             host.name
         ));
-        return Ok(Grew::Added(entry));
+        return Ok(Grew::Added);
     }
     note(format!(
         "no host can take another {} lane checkout of {repo}: {}",
