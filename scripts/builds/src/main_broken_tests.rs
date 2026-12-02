@@ -143,3 +143,17 @@ fn the_words_for_a_build_that_meets_a_broken_main_name_the_lane_and_the_error() 
     assert!(words.contains("\"Add b\""), "{words}");
     assert!(words.contains("error: one | error: two"), "{words}");
 }
+
+/// A repo with a failed merge base and no main checkout on this Mac is listed
+/// as a lane health cannot check, and one with only passing builds is not.
+#[test]
+fn health_says_when_it_cannot_check_a_failed_lane_for_lack_of_a_main_checkout() {
+    let scratch = Scratch::new("main-broken-unchecked");
+    let places = scratch.places();
+    record(&scratch, 10, Lane::MAC, &"a".repeat(40), None);
+    assert_eq!(findings(&places, 100).unwrap(), Vec::new());
+    record(&scratch, 20, Lane::MAC, &"b".repeat(40), Some("error: x"));
+    let found = findings(&places, 100).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].text.contains("has no main checkout"), "{found:?}");
+}

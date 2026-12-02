@@ -132,6 +132,42 @@ pub fn write(conn: &mut Connection, run: &LandRun) -> Result<()> {
 /// The end of a recorded landing, rounded up to a whole second.
 pub const END_AT: &str = "l.started_at + (l.ms + 999) / 1000";
 
+/// The branch and the items of the newest landing of <repo> that landed
+/// <commit>, one of the commits `builds land` was asked to land: None when
+/// the store records none. A landing that rebased its commits pushed others,
+/// which no record names. The branch is None for a detached HEAD, and the
+/// items are those the landing finished or advanced, in id order.
+pub fn landing_of(
+    db: &Connection,
+    repo: &str,
+    commit: &str,
+) -> Result<Option<(Option<String>, Vec<i64>)>> {
+    use crate::fail::Context;
+    use rusqlite::OptionalExtension;
+    let what = || format!("reading the landing of {commit} in {repo}");
+    let found: Option<(i64, Option<String>)> = db
+        .query_row(
+            "SELECT l.id, l.branch FROM land_run l JOIN land_run_commit c ON c.land_id = l.id
+             WHERE l.repo = ?1 AND c.sha = ?2 AND l.landed = 1
+             ORDER BY l.id DESC LIMIT 1",
+            [repo, commit],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .context(what)?;
+    let Some((id, branch)) = found else {
+        return Ok(None);
+    };
+    let items = db
+        .prepare("SELECT item_id FROM land_run_item WHERE land_id = ?1 ORDER BY item_id")
+        .context(what)?
+        .query_map([id], |row| row.get(0))
+        .context(what)?
+        .collect::<std::result::Result<_, _>>()
+        .context(what)?;
+    Ok(Some((branch, items)))
+}
+
 pub fn branch_ends(db: &Connection) -> Result<Vec<BranchEnd>> {
     let mut statement = db
         .prepare(&format!(

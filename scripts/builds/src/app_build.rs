@@ -3227,7 +3227,9 @@ impl<'a> LaneBuild<'a> {
             self.run_commit(site, held, built_file, timing, run)
         })?;
         // A step that builds failing at the merge base says origin/main does
-        // not build in the lane at that commit.
+        // not build in the lane at that commit. A run that ended some other
+        // way (a stop, a host fault, an error) says nothing about the base,
+        // and records none.
         let broken = timing.steps[steps_before..]
             .iter()
             .position(|step| {
@@ -3237,33 +3239,41 @@ impl<'a> LaneBuild<'a> {
                     && step.result.failure().is_some()
             })
             .map(|at| steps_before + at);
-        timing.base = Some(crate::app_build_bases::BaseBuild {
-            commit: base.commit.clone(),
-            failed: broken,
-        });
-        if let Some(at) = broken {
-            let step = &timing.steps[at];
-            let failure = crate::app_build_bases::Failure {
-                step: step.name.clone(),
-                excerpt: step.result.failure().and_then(|said| said.excerpt.clone()),
-            };
-            return Err(Fail::Message(crate::main_broken::broken_words(
-                places,
-                &self.source,
-                repo,
-                lane.word(),
-                &base.commit,
-                &failure,
-            )?)
-            .into());
-        }
         let failed = match ran {
-            Ok(Ended::Finished) => None,
+            Ok(Ended::Finished) => {
+                timing.base = Some(crate::app_build_bases::BaseBuild {
+                    commit: base.commit.clone(),
+                    failed: None,
+                });
+                None
+            }
             Ok(other) => return Ok((other, Vec::new())),
             // A shots run whose pairs fail it cached its findings, and a
             // capture that failed let the prefixes' runs cache theirs: what
             // matters is whether every run is cached.
-            Err(Fail::Exit(code)) => Some(format!("a step failed (exit {code})")),
+            Err(Fail::Exit(code)) => {
+                if let Some(at) = broken {
+                    timing.base = Some(crate::app_build_bases::BaseBuild {
+                        commit: base.commit.clone(),
+                        failed: Some(at),
+                    });
+                    let step = &timing.steps[at];
+                    let failure = crate::app_build_bases::Failure {
+                        step: step.name.clone(),
+                        excerpt: step.result.failure().and_then(|said| said.excerpt.clone()),
+                    };
+                    return Err(Fail::Message(crate::main_broken::broken_words(
+                        places,
+                        &self.source,
+                        repo,
+                        lane.word(),
+                        &base.commit,
+                        &failure,
+                    )?)
+                    .into());
+                }
+                Some(format!("a step failed (exit {code})"))
+            }
             Err(other) => return Err(other.into()),
         };
         if let Some(pick) = missing(&wanted)?.first() {
