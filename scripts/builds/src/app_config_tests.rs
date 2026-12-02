@@ -160,6 +160,8 @@ fn step_lines_name_a_command_each_in_the_order_written() {
         window: None,
         ci_only: false,
         simulator: None,
+        test_limits: None,
+        reports: Vec::new(),
     };
     assert_eq!(
         config.steps,
@@ -246,6 +248,7 @@ fn a_test_line_gives_a_lane_the_command_that_runs_its_classes() {
                 program: None,
                 command: words("./t.sh --run-only {class}"),
                 opens_windows: false,
+                limits: None,
             },
             Picker {
                 lane: Lane::ANDROID,
@@ -253,6 +256,7 @@ fn a_test_line_gives_a_lane_the_command_that_runs_its_classes() {
                 program: None,
                 command: words("./g.sh --tests *{class}"),
                 opens_windows: false,
+                limits: None,
             },
         ]
     );
@@ -296,6 +300,7 @@ fn the_word_that_holds_the_class_appears_once_for_each_class() {
         program: None,
         command: words("./g.sh --tests *{class} --continue"),
         opens_windows: false,
+        limits: None,
     };
     assert_eq!(
         test.command_for(&["FooTest"]),
@@ -810,4 +815,72 @@ fn a_simulator_line_that_is_wrong_is_refused() {
         let error = parse_config(&text).unwrap_err().text();
         assert!(error.contains(says), "{text}: {error}");
     }
+}
+
+#[test]
+fn a_test_time_line_sets_the_limits_of_a_test_line() {
+    let config = parse_config(
+        "test mac ./t.sh {class}\ntest mac:ui ./t.sh --bundle baeUITests {class}\ntest-time mac:ui 10s 4s\ntest-time mac 60s\n",
+    )
+    .unwrap();
+    let limits = |program: Option<&str>| {
+        config
+            .pickers
+            .iter()
+            .find(|picker| picker.is(Lane::MAC, PickKind::Class, program))
+            .unwrap()
+            .limits
+            .clone()
+    };
+    assert_eq!(
+        limits(Some("ui")),
+        Some(TestLimits {
+            per_test: Duration::from_secs(10),
+            per_step: Some(Duration::from_secs(4)),
+            own: Vec::new(),
+        })
+    );
+    assert_eq!(
+        limits(None),
+        Some(TestLimits {
+            per_test: Duration::from_secs(60),
+            per_step: None,
+            own: Vec::new(),
+        })
+    );
+}
+
+#[test]
+fn a_test_time_line_that_does_not_name_a_test_line_or_a_time_is_refused() {
+    for text in [
+        "test-time mac:ui 10s\n",
+        "test mac ./t.sh {class}\ntest-time mac\n",
+        "test mac ./t.sh {class}\ntest-time mac soon\n",
+        "test mac ./t.sh {class}\ntest-time mac 10s 4s 2s\n",
+        "test mac ./t.sh {class}\ntest-time mac 10s\ntest-time mac 20s\n",
+    ] {
+        assert!(parse_config(text).is_err(), "{text:?}");
+    }
+}
+
+#[test]
+fn a_test_time_line_with_a_test_name_sets_that_tests_time() {
+    let config = parse_config(
+        "test mac:ui ./t.sh {class}\ntest-time mac:ui 10s\ntest-time mac:ui testScroll 20s\n",
+    )
+    .unwrap();
+    let limits = config
+        .pickers
+        .iter()
+        .find(|picker| picker.is(Lane::MAC, PickKind::Class, Some("ui")))
+        .unwrap()
+        .limits
+        .clone()
+        .unwrap();
+    assert_eq!(limits.for_test("-[A testScroll]"), Duration::from_secs(20));
+    assert_eq!(limits.for_test("-[A testTap]"), Duration::from_secs(10));
+    let error = parse_config("test mac:ui ./t.sh {class}\ntest-time mac:ui testScroll 20s\n")
+        .unwrap_err()
+        .text();
+    assert!(error.contains("no `test-time mac:ui` line"), "{error}");
 }

@@ -139,6 +139,8 @@ fn steps_stop_at_the_first_failure() {
         window: None,
         ci_only: false,
         simulator: None,
+        test_limits: None,
+        reports: Vec::new(),
     };
     let steps = [
         step("a", &["touch", "a"]),
@@ -198,6 +200,8 @@ fn a_step_that_fails_after_xcodebuild_said_it_cannot_start_is_the_hosts_failure(
         window: None,
         ci_only: false,
         simulator: None,
+        test_limits: None,
+        reports: Vec::new(),
     };
     let broken = step(format!("echo building; echo \"{said}\" >&2; exit 70"));
     assert_eq!(
@@ -276,6 +280,8 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         window: None,
         ci_only: false,
         simulator: None,
+        test_limits: None,
+        reports: Vec::new(),
     };
     let after = Step {
         name: "after".to_string(),
@@ -287,6 +293,8 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         window: None,
         ci_only: false,
         simulator: None,
+        test_limits: None,
+        reports: Vec::new(),
     };
     let started = std::time::Instant::now();
     let Err(Fail::Message(message)) = run_steps(
@@ -1193,6 +1201,8 @@ fn fake(name: &str, command: &[&str], limit: Option<Duration>) -> Step {
         window: None,
         ci_only: false,
         simulator: None,
+        test_limits: None,
+        reports: Vec::new(),
     }
 }
 
@@ -2286,6 +2296,8 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_no_run(
         window: None,
         ci_only: false,
         simulator: None,
+        test_limits: None,
+        reports: Vec::new(),
     };
     let command = store.local_command(&step);
     let at = command.iter().position(|word| word == "--empty-before");

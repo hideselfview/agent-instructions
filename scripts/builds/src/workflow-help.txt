@@ -218,6 +218,11 @@ PLAN, BRIEF, EXECUTE
   - Review: each agent reviews its branch against the rules, the judge
     settles the findings, and the agent lands the branch once no confirmed
     finding is open (REVIEW, LANDING).
+  - Test times: before it relays an agent's passing test run, the
+    coordinator reads the run's times and stalls in the agent's report. A test
+    or step that runs past the time `.app-build` expects of it fails the run,
+    and a stall passes the run but goes back to the agent, or to an item that
+    moves the wait to an event.
   - At every step, check the shape against the project's standing rules,
     which the project file names and which a plan's author never loads by
     touching files. A plan that proposes a shape they forbid is rewritten
@@ -256,7 +261,12 @@ WHAT AN IMPLEMENTING AGENT DOES
      places the brief names.
   5. Check only what the change touches: the hook, the tests of the changed
      code and, for app changes, the app build, which runs last (step 9).
-     Nobody runs a full test suite or the full CI script locally: CI runs
+     After every test run, read the run's test times and stalls (`builds
+     help`, APP BUILDS): a test that waits for a fixed time (a sleep, a
+     timeout used as a wait, an idle wait after a scroll) waits for an event
+     instead (an accessibility notification, a signal the app posts), and
+     each test's expected time goes in `.app-build`, fast and never so tight
+     that the test fails at random. Nobody runs a full test suite or the full CI script locally: CI runs
      them, and a whole app test suite also opens the app on the person's
      screen. `builds checks run --since origin/main` runs the hook's checks
      over every file the branch changed and leaves HEAD, the index and the
@@ -313,8 +323,9 @@ WHAT AN IMPLEMENTING AGENT DOES
  10. Land the branch with `builds land` in this worktree, with the brief's
      items (LANDING), once nothing is unreviewed, no confirmed finding is
      open and, for app changes, the app build has passed.
- 11. Report the landed commits, the checks and each nearest match it chose,
-     or what stopped the landing.
+ 11. Report the landed commits, the checks with their test times and the
+     stalls the runs reported, each nearest match it chose, or what stopped
+     the landing.
 
 An agent that `builds agent run` starts keeps its scratch files (commit
 messages, probes) in the scratch folder its prompt names (`builds help`,

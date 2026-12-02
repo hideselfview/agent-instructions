@@ -45,6 +45,12 @@
 //! `--test` or `--shots` copies them back to this Mac after it ends, passed
 //! or failed. A lane may have several such lines.
 //!
+//! A `test-time <lane>[:<program>] <time> [<step time>]` line sets how long a
+//! test of that test line may take, and how long a step of a test may take; a
+//! `test-time <lane>[:<program>] <part of a test's name> <time>` line gives
+//! the tests whose name has that part their own time. A test or step past its
+//! time fails the step that ran it (test_times.rs).
+//!
 //! Each step and each test line has a place, the app checkouts it may run in
 //! (`lock::Where`): any of the lane's, unless a line says otherwise. A `here
 //! <step>...` line names steps that run only in an app checkout on this Mac,
@@ -447,6 +453,32 @@ pub struct Picker {
     /// one only when its prefix starts a scene shown in its window
     /// (`Step::window`).
     pub opens_windows: bool,
+    /// The limits of a `test-time` line for this line: how long a test and a
+    /// step of a test may take (test_times.rs).
+    pub limits: Option<TestLimits>,
+}
+
+/// The time a test may take and the time a step of it may take, from a
+/// `test-time <app>[:<program>] <test> [<step>]` line (`60s`, `10s`, `4s`):
+/// a test or a step that takes longer fails the step that ran it
+/// (test_times.rs `breaches`).
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct TestLimits {
+    pub per_test: Duration,
+    pub per_step: Option<Duration>,
+    /// The time a named test may take in place of `per_test`, from a
+    /// `test-time <app>[:<program>] <part of the test's name> <time>` line.
+    pub own: Vec<(String, Duration)>,
+}
+
+impl TestLimits {
+    /// The time the test called `name` may take.
+    pub fn for_test(&self, name: &str) -> Duration {
+        self.own
+            .iter()
+            .find(|(part, _)| name.contains(part.as_str()))
+            .map_or(self.per_test, |(_, time)| *time)
+    }
 }
 
 impl Picker {
@@ -594,6 +626,14 @@ pub struct Step {
     /// run uses, when it runs in the simulator: it holds the host's
     /// simulator lock and gets the device builds keeps (simulator.rs).
     pub simulator: Option<String>,
+    /// The limits of the test line the step runs: how long a test and a step
+    /// of a test may take (`TestLimits`); None for a step that is no test
+    /// run, and for a test line with no `test-time` line.
+    pub test_limits: Option<TestLimits>,
+    /// The folders of the checkout that a test run's JUnit reports go in
+    /// (Gradle's `test-results`), from the lane's `results` lines: where the
+    /// run reads each test's time when its output has none (test_times.rs).
+    pub reports: Vec<String>,
 }
 
 impl Step {
@@ -704,6 +744,9 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut here: Vec<String> = Vec::new();
     let mut ci_only: Vec<String> = Vec::new();
     let mut windowed: Vec<(Lane, Option<String>)> = Vec::new();
+    let mut test_times: Vec<(Lane, Option<String>, TestLimits)> = Vec::new();
+    // The `test-time` lines that name a test: line, part of the name, time.
+    let mut own_times: Vec<(Lane, Option<String>, String, Duration)> = Vec::new();
     let mut shared_shot_display: Vec<Lane> = Vec::new();
     let mut rules: Vec<Rule> = Vec::new();
     let mut needs: Vec<Needs> = Vec::new();
@@ -765,6 +808,8 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     window: None,
                     ci_only: false,
                     simulator: None,
+                    test_limits: None,
+                    reports: Vec::new(),
                 });
             }
             (keyword @ ("test" | "shots"), _) => {
@@ -808,6 +853,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     program,
                     command,
                     opens_windows,
+                    limits: None,
                 });
             }
             ("shared-shot-display", _) => {
@@ -918,6 +964,46 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     windowed.push(test);
                 }
             }
+            ("test-time", _) => {
+                let Some((lane, program)) = lane_and_program(&apps, name) else {
+                    fail!(
+                        "{CONFIG}: {line:?}: a test-time line starts with its app, with a program after a colon for a named test line, not {name:?}"
+                    );
+                };
+                let value_words = words(value);
+                let times: Vec<Option<Duration>> = value_words
+                    .iter()
+                    .map(|word| parse_duration(word))
+                    .collect();
+                match (value_words.as_slice(), times.as_slice()) {
+                    ([part, _], [None, Some(time)]) => {
+                        own_times.push((lane, program, part.to_string(), *time))
+                    }
+                    _ => {
+                        let limits = match times.as_slice() {
+                            [Some(per_test)] => TestLimits {
+                                per_test: *per_test,
+                                per_step: None,
+                                own: Vec::new(),
+                            },
+                            [Some(per_test), Some(per_step)] => TestLimits {
+                                per_test: *per_test,
+                                per_step: Some(*per_step),
+                                own: Vec::new(),
+                            },
+                            _ => fail!(
+                                "{CONFIG}: {line:?} needs a test line and either the time a test may take with optionally the time a step may take (`test-time mac:ui 10s 4s`), or part of a test's name and the time that test may take (`test-time mac:ui testScroll 20s`)"
+                            ),
+                        };
+                        if test_times.iter().any(|(other, other_program, _)| {
+                            *other == lane && *other_program == program
+                        }) {
+                            fail!("{CONFIG}: test line {name} has two test-time lines");
+                        }
+                        test_times.push((lane, program, limits));
+                    }
+                }
+            }
             ("results", _) => {
                 let Some(lane) = Lane::parse_in(&apps, name) else {
                     fail!("{CONFIG}: {line:?}: a results line starts with its app, not {name:?}");
@@ -999,6 +1085,28 @@ pub fn parse_config(text: &str) -> Result<Config> {
             None => {
                 fail!("{CONFIG}: opens-windows names {named}, which has no `test {named}` line")
             }
+        }
+    }
+    for (lane, program, part, time) in own_times {
+        let named = lane_and_program_word(lane, program.as_deref());
+        match test_times
+            .iter_mut()
+            .find(|(other, other_program, _)| *other == lane && *other_program == program)
+        {
+            Some((_, _, limits)) => limits.own.push((part, time)),
+            None => fail!(
+                "{CONFIG}: test-time names a test of {named}, which has no `test-time {named}` line with the time a test of it may take"
+            ),
+        }
+    }
+    for (lane, program, limits) in test_times {
+        let named = lane_and_program_word(lane, program.as_deref());
+        match pickers
+            .iter_mut()
+            .find(|picker| picker.is(lane, PickKind::Class, program.as_deref()))
+        {
+            Some(picker) => picker.limits = Some(limits),
+            None => fail!("{CONFIG}: test-time names {named}, which has no `test {named}` line"),
         }
     }
     for step in rules

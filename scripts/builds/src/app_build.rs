@@ -112,7 +112,7 @@
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::num::NonZeroU8;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -152,6 +152,7 @@ use crate::shots_cache::MissCause;
 use crate::shots_compose;
 use crate::shots_compose::Saved;
 use crate::shots_declared::ShotDeclarations;
+use crate::step_failure::StepFailure;
 use crate::system::System;
 use crate::tool::Tool;
 use crate::window_lock::Access;
@@ -610,6 +611,18 @@ fn lane_steps_with(
             ci_only: false,
             // A run that reads its shots from the picture folder runs no app.
             simulator: simulator.filter(|_| !reads_pictures).map(str::to_string),
+            test_limits: match kind {
+                PickKind::Class => run.picker.limits.clone(),
+                PickKind::Shots => None,
+            },
+            reports: match kind {
+                PickKind::Class => config
+                    .results_of(lane)
+                    .into_iter()
+                    .filter(|path| path.rsplit('/').next() == Some("test-results"))
+                    .collect(),
+                PickKind::Shots => Vec::new(),
+            },
         });
     }
     Ok(steps)
@@ -689,6 +702,8 @@ fn capture_step(
         window: window_access(prefixes, windowed),
         ci_only: false,
         simulator: simulator.map(str::to_string),
+        test_limits: None,
+        reports: Vec::new(),
     })
 }
 
@@ -856,6 +871,30 @@ fn keep_for<'a>(
     }
 }
 
+/// What a lane prints before each line about how its tests ran, and what the
+/// build repeats when it ends (`Tail`).
+const TEST_TIMES: &str = "test times";
+
+/// The tests <step> ran, with their times: those <times> read from the
+/// step's output, else those of the JUnit reports the step wrote in the
+/// folders of <results>, a Gradle run's.
+fn test_times_of(
+    times: &crate::test_times::TestTimes,
+    step: &Step,
+    results: Option<&Path>,
+    since: i64,
+) -> Result<Vec<crate::test_times::TestTime>> {
+    let tests = times.tests();
+    let Some(results) = results.filter(|_| tests.is_empty()) else {
+        return Ok(tests);
+    };
+    let mut reported = Vec::new();
+    for path in &step.reports {
+        reported.extend(crate::test_times::junit_tests(&results.join(path), since)?);
+    }
+    Ok(reported)
+}
+
 /// <command> run with the variables <set> (`NAME`, value) in its
 /// environment; <command> itself when there are none.
 fn with_variables(command: Vec<String>, set: &[(&str, String)]) -> Vec<String> {
@@ -903,6 +942,14 @@ fn run_steps(
 trait StepRunner {
     /// The shots cache the runner's shots steps read and write.
     fn shots(&self) -> &ShotsCache;
+
+    /// The folder on this Mac that holds what a step wrote in the checkout
+    /// and agents read, by its path in the checkout (`Step::reports`): the
+    /// checkout itself here, the folder a host's results are copied back to
+    /// for a checkout there. None for a runner that has none.
+    fn results_folder(&self) -> Option<PathBuf> {
+        None
+    }
 
     /// The number of scenes <count> prints when it runs in the checkout.
     fn scenes(&mut self, count: &[String]) -> Result<usize>;
@@ -968,6 +1015,10 @@ struct LocalSteps<'a> {
 impl StepRunner for LocalSteps<'_> {
     fn shots(&self) -> &ShotsCache {
         self.shots
+    }
+
+    fn results_folder(&self) -> Option<PathBuf> {
+        Some(self.top.to_path_buf())
     }
 
     fn scenes(&mut self, count: &[String]) -> Result<usize> {
@@ -1048,6 +1099,10 @@ struct RemoteSteps<'a, 'checkout> {
 impl StepRunner for RemoteSteps<'_, '_> {
     fn shots(&self) -> &ShotsCache {
         self.with.shots
+    }
+
+    fn results_folder(&self) -> Option<PathBuf> {
+        Some(self.remote.local_folder())
     }
 
     fn scenes(&mut self, count: &[String]) -> Result<usize> {
@@ -1193,19 +1248,41 @@ fn run_steps_with(
         note(format!("step {}", step.name));
         held.runs(&step.name)?;
         let timer = Timer::start();
+        let started_at = crate::app_timing::now();
         let found = Found::default();
         let read = StepRead::default();
         let reused = ReusedRead::default();
-        let (failures, pictures) = (read.each_line(), reused.each_line());
+        let times = crate::test_times::TestTimes::default();
+        let (failures, pictures, timed) = (read.each_line(), reused.each_line(), times.each_line());
         let each: lock::EachLine = Arc::new(move |text: &str| {
             failures(text);
             pictures(text);
+            timed(text);
         });
         let outcome = runner.run(step, limit, kind, &udids, watch.then_some(&found), &each);
+        // How well a test run ran, which its reader then says, and the limits
+        // a `test-time` line sets for it.
+        let tests = if kind == StepKind::Test {
+            test_times_of(&times, step, runner.results_folder().as_deref(), started_at)?
+        } else {
+            Vec::new()
+        };
+        for line in crate::test_times::report(&tests) {
+            note(format!("{TEST_TIMES} of {}: {line}", step.name));
+        }
+        let breaches = match (&outcome, &step.test_limits) {
+            (Ok(Within::Ran(Ran::Finished)), Some(limits)) => {
+                crate::test_times::breaches(&tests, limits)
+            }
+            _ => Vec::new(),
+        };
         let failed_pairs =
             kind == StepKind::Shots && !read.failure().failed.is_empty() && !read.host_failed();
         let stopped_by = lock::stop_signal();
         let result = match &outcome {
+            Ok(Within::Ran(Ran::Finished)) if !breaches.is_empty() => StepResult::Failed(
+                StepFailure::new(Some(breaches.join("\n")), Vec::<String>::new()),
+            ),
             Ok(Within::Ran(Ran::Finished)) => StepResult::Passed,
             _ if stopped_by.is_some() => StepResult::Stopped,
             Ok(Within::Ran(Ran::Stopped)) => StepResult::TakenOver,
@@ -1239,6 +1316,16 @@ fn run_steps_with(
             );
         }
         match outcome {
+            Ok(Within::Ran(Ran::Finished)) if !breaches.is_empty() => {
+                for breach in &breaches {
+                    note(format!("{TEST_TIMES} of {}: {breach}", step.name));
+                }
+                fail!(
+                    "step {} ran tests past the time limits its test-time line in {CONFIG} sets: {}",
+                    step.name,
+                    breaches.join("; ")
+                );
+            }
             Ok(Within::Ran(Ran::Finished)) => {}
             Ok(Within::Ran(Ran::Stopped)) => return Ok(Ended::Stopped),
             Ok(Within::TimedOut) => {
@@ -3520,6 +3607,9 @@ const TAIL_LINES: usize = 30;
 struct Tail {
     last_note: String,
     lines: std::collections::VecDeque<String>,
+    /// Its lines about how its tests ran (`TEST_TIMES`), as printed after
+    /// `builds: `, which the build repeats when it ends.
+    test_times: Vec<String>,
 }
 
 impl Tail {
@@ -3530,6 +3620,9 @@ impl Tail {
         }
         if text.contains("builds: ") && !text.contains("cached its findings") {
             self.last_note = text.to_string();
+        }
+        if let Some((_, said)) = text.split_once(&format!("builds: {TEST_TIMES} of ")) {
+            self.test_times.push(format!("{TEST_TIMES} of {said}"));
         }
         if self.lines.len() == TAIL_LINES {
             self.lines.pop_front();
@@ -3718,6 +3811,8 @@ pub fn run_lanes(
     }
     let mut failed = Vec::new();
     let mut tails = Vec::new();
+    // What each lane said of how its tests ran, repeated when the build ends.
+    let mut test_times: Vec<(Lane, Vec<String>)> = Vec::new();
     let mut waiting: Vec<_> = running.into_iter().collect();
     // Each lane is looked at as it ends, so a lane that fails says so while
     // the other still builds, not after it.
@@ -3738,10 +3833,13 @@ pub fn run_lanes(
                     break;
                 }
             }
+            let tail = tail.lock().expect("no panic holding it");
+            if !tail.test_times.is_empty() {
+                test_times.push((lane, tail.test_times.clone()));
+            }
             if status.success() {
                 continue;
             }
-            let tail = tail.lock().expect("no panic holding it");
             let why = if tail.last_note.is_empty() {
                 "it printed no builds: line".to_string()
             } else {
@@ -3760,6 +3858,11 @@ pub fn run_lanes(
         }
         if !waiting.is_empty() {
             std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    for (lane, lines) in &test_times {
+        for line in lines {
+            note(format!("the {} lane's {line}", lane.word()));
         }
     }
     if failed.is_empty() {

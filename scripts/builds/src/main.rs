@@ -222,6 +222,7 @@ mod step_outcomes;
 mod stuck;
 mod system;
 mod temp_builds;
+mod test_times;
 #[cfg(test)]
 mod testing;
 mod text;

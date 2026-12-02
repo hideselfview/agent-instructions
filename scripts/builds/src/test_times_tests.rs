@@ -1,0 +1,173 @@
+use std::time::Duration;
+
+use super::*;
+
+fn read(lines: &str) -> Vec<TestTime> {
+    let times = TestTimes::default();
+    for line in lines.lines() {
+        times.line(line);
+    }
+    times.tests()
+}
+
+const SCROLL: &str = "\
+Test Case '-[baeUITests.LibraryTests testScroll]' started.
+    t =     0.00s Start Test at 2026-12-02 10:00:00.000
+    t =     0.01s Set Up
+    t =     1.20s Tap \"Albums\" Button
+    t =     1.90s Wait for fm.bae.desktop.xcode to idle
+    t =    36.00s Checking existence of \"Grid\" Table
+Test Case '-[baeUITests.LibraryTests testScroll]' passed (37.500 seconds).
+";
+
+#[test]
+fn a_test_is_read_with_its_time_and_the_time_of_each_step_in_it() {
+    let tests = read(SCROLL);
+    assert_eq!(tests.len(), 1);
+    let test = &tests[0];
+    assert_eq!(test.name, "baeUITests.LibraryTests testScroll");
+    assert!(test.passed);
+    assert_eq!(test.seconds, 37.5);
+    let idle = test
+        .steps
+        .iter()
+        .find(|step| step.activity.starts_with("Wait for"))
+        .unwrap();
+    assert!((idle.seconds - 34.1).abs() < 1e-9, "{idle:?}");
+    let last = test.steps.last().unwrap();
+    assert!(
+        (last.seconds - 1.5).abs() < 1e-9,
+        "the last step lasts to the test's end"
+    );
+}
+
+#[test]
+fn a_failed_test_and_the_runner_form_of_the_line_are_read() {
+    let tests = read(
+        "Test case '-[A b]' started.\n    t =     0.00s Set Up\nTest case '-[A b]' failed on 'My Mac - baeUITests-Runner (123)' (4.250 seconds).\n",
+    );
+    assert_eq!(tests.len(), 1);
+    assert!(!tests[0].passed);
+    assert_eq!(tests[0].seconds, 4.25);
+}
+
+#[test]
+fn lines_that_are_no_part_of_a_test_are_not_read() {
+    let tests =
+        read("    t =     0.00s Set Up\nTest Suite 'All' started at 10:00\nCompiling foo\n");
+    assert!(tests.is_empty());
+}
+
+#[test]
+fn the_report_ranks_the_slowest_tests_and_steps_and_names_each_stall() {
+    let lines = report(&read(SCROLL));
+    assert_eq!(lines[0], "1 tests ran in 37.5 s in all");
+    assert!(
+        lines.contains(&"slowest test 1: 37.5 s baeUITests.LibraryTests testScroll".to_string()),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("slowest step 1: 34.1 s") && line.contains("to idle")),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("stall: ") && line.contains("34.1 s")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_short_wait_is_no_stall_and_a_run_with_no_test_reports_nothing() {
+    let quick = "Test Case '-[A b]' started.\n    t =     0.00s Wait for app to idle\n    t =     0.50s Tap\nTest Case '-[A b]' passed (1.000 seconds).\n";
+    assert!(
+        !report(&read(quick))
+            .iter()
+            .any(|line| line.starts_with("stall"))
+    );
+    assert!(report(&[]).is_empty());
+}
+
+#[test]
+fn a_test_and_a_step_past_their_limits_are_named() {
+    let limits = TestLimits {
+        per_test: Duration::from_secs(10),
+        per_step: Some(Duration::from_secs(7)),
+        own: Vec::new(),
+    };
+    let lines = breaches(&read(SCROLL), &limits);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines[0].contains("past the limit of 10s a test")
+            && lines[0].contains("Wait for fm.bae.desktop.xcode to idle"),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].contains("past the limit of 7s a step"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_test_inside_its_limits_has_no_breach() {
+    let limits = TestLimits {
+        per_test: Duration::from_secs(60),
+        per_step: None,
+        own: Vec::new(),
+    };
+    assert!(breaches(&read(SCROLL), &limits).is_empty());
+}
+
+#[test]
+fn a_gradle_report_gives_each_test_its_time_and_whether_it_failed() {
+    let scratch = crate::testing::Scratch::new("junit-times");
+    let folder = scratch.dir.join("test-results/testDebugUnitTest");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("TEST-fm.bae.A.xml"),
+        r#"<?xml version="1.0"?>
+<testsuite name="fm.bae.A" tests="2" time="3.0">
+  <testcase name="quick" classname="fm.bae.A" time="0.100"/>
+  <testcase name="slow" classname="fm.bae.A" time="12.500">
+    <failure message="boom">trace</failure>
+  </testcase>
+</testsuite>"#,
+    )
+    .unwrap();
+    let tests = junit_tests(&scratch.dir.join("test-results"), 0).unwrap();
+    assert_eq!(tests.len(), 2);
+    assert_eq!(tests[0].name, "fm.bae.A quick");
+    assert!(tests[0].passed);
+    assert_eq!(tests[1].seconds, 12.5);
+    assert!(!tests[1].passed);
+    // An earlier run's report is not this run's.
+    assert!(
+        junit_tests(&scratch.dir.join("test-results"), i64::MAX)
+            .unwrap()
+            .is_empty()
+    );
+    // A folder that is not there has no tests.
+    assert!(
+        junit_tests(&scratch.dir.join("none"), 0)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_test_named_in_the_limits_has_its_own_time() {
+    let limits = TestLimits {
+        per_test: Duration::from_secs(60),
+        per_step: None,
+        own: vec![("testScroll".to_string(), Duration::from_secs(20))],
+    };
+    let lines = breaches(&read(SCROLL), &limits);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("past the limit of 20s a test"),
+        "{lines:?}"
+    );
+}

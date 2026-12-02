@@ -1,0 +1,362 @@
+//! How well a run of tests ran: each test's time, the steps inside it, and
+//! the waits that stalled it, read from the lines a test step prints.
+//!
+//! xcodebuild prints, for each XCTest test, `Test Case '-[Class test]'
+//! started.`, then a line `t =    34.10s <activity>` as each activity of the
+//! test starts (`t` is seconds since the test started), then `Test Case
+//! '-[Class test]' passed (45.321 seconds).` An activity lasts until the next
+//! line's `t`, or until the test ends. A newer xcodebuild adds `on '<runner>'`
+//! after `passed` or `failed`. `TestTimes` reads these lines as they pass
+//! through (app_build.rs), and a repo's `test-time` line sets the limits a
+//! test and a step of it must stay under (app_config.rs `TestLimits`).
+//!
+//! A wait for an app to idle or for an event is a stall when it lasts
+//! `STALL_SECONDS` or more, in a test that passed as in one that failed: the
+//! app answered late, or never sent what the test waited for and the wait
+//! ran to its own timeout.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::app_config::{TestLimits, show_duration};
+use crate::fail::{Context, Result};
+use crate::lock::EachLine;
+
+/// How long an idle wait or an event wait may last before the run reports it.
+pub const STALL_SECONDS: f64 = 3.0;
+
+/// How many of the slowest tests and steps a report lists.
+const LISTED: usize = 5;
+
+/// One activity of a test and how long it lasted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepTime {
+    pub activity: String,
+    pub seconds: f64,
+}
+
+/// One test of a run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TestTime {
+    /// The class and the test, as the run printed them (`Class test`).
+    pub name: String,
+    pub seconds: f64,
+    pub passed: bool,
+    pub steps: Vec<StepTime>,
+}
+
+impl TestTime {
+    /// The activity that lasted longest.
+    fn slowest_step(&self) -> Option<&StepTime> {
+        self.steps
+            .iter()
+            .max_by(|a, b| a.seconds.total_cmp(&b.seconds))
+    }
+}
+
+/// The test that has started and not ended.
+struct Running {
+    name: String,
+    /// Each activity's start, in seconds since the test started.
+    activities: Vec<(f64, String)>,
+}
+
+#[derive(Default)]
+struct Read {
+    running: Option<Running>,
+    tests: Vec<TestTime>,
+}
+
+/// Reads the lines of a test step, from both streams. Clones share what they
+/// read.
+#[derive(Clone, Default)]
+pub struct TestTimes(Arc<Mutex<Read>>);
+
+impl TestTimes {
+    /// Reads one line, without its newline.
+    pub fn line(&self, text: &str) {
+        let mut read = self.0.lock().expect("no panic holding it");
+        let text = text.trim();
+        if let Some(rest) = test_case(text) {
+            match rest {
+                CaseLine::Started(name) => {
+                    read.running = Some(Running {
+                        name,
+                        activities: Vec::new(),
+                    });
+                }
+                CaseLine::Ended {
+                    name,
+                    passed,
+                    seconds,
+                } => {
+                    let running = read.running.take().filter(|running| running.name == name);
+                    let activities = running.map(|running| running.activities);
+                    read.tests.push(TestTime {
+                        name,
+                        seconds,
+                        passed,
+                        steps: durations(activities.unwrap_or_default(), seconds),
+                    });
+                }
+            }
+        } else if let Some((at, activity)) = activity(text)
+            && let Some(running) = &mut read.running
+        {
+            running.activities.push((at, activity));
+        }
+    }
+
+    /// The reader a run gives each line of the step's output to.
+    pub fn each_line(&self) -> EachLine {
+        let read = self.clone();
+        Arc::new(move |text: &str| read.line(text))
+    }
+
+    /// The tests the step ran, in the order they ended.
+    pub fn tests(&self) -> Vec<TestTime> {
+        self.0.lock().expect("no panic holding it").tests.clone()
+    }
+}
+
+/// The tests that the JUnit reports in <folder> (Gradle's `test-results`)
+/// name, from the reports a step wrote at or after <since> (seconds since
+/// 1970): an older report is an earlier run's. A test has no steps.
+pub fn junit_tests(folder: &Path, since: i64) -> Result<Vec<TestTime>> {
+    let mut tests = Vec::new();
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Ok(tests);
+    };
+    for entry in entries {
+        let path = entry
+            .context(|| format!("listing {}", folder.display()))?
+            .path();
+        if path.is_dir() {
+            tests.extend(junit_tests(&path, since)?);
+            continue;
+        }
+        if path.extension().is_none_or(|extension| extension != "xml") {
+            continue;
+        }
+        let written = std::fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .context(|| format!("reading the time of {}", path.display()))?
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since_epoch| since_epoch.as_secs() as i64);
+        if written < since {
+            continue;
+        }
+        let text =
+            std::fs::read_to_string(&path).context(|| format!("reading {}", path.display()))?;
+        tests.extend(junit_cases(&text));
+    }
+    tests.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(tests)
+}
+
+/// The `<testcase>` elements of the JUnit report <text>.
+fn junit_cases(text: &str) -> Vec<TestTime> {
+    let mut cases = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("<testcase ") {
+        rest = &rest[at + "<testcase ".len()..];
+        let Some(end) = rest.find('>') else { break };
+        let (attributes, after) = rest.split_at(end);
+        let seconds = attribute(attributes, "time").and_then(|time| time.parse().ok());
+        let (Some(name), Some(seconds)) = (attribute(attributes, "name"), seconds) else {
+            continue;
+        };
+        let name = match attribute(attributes, "classname") {
+            Some(class) => format!("{class} {name}"),
+            None => name,
+        };
+        // A self-closing element has no failure inside it.
+        let body = if attributes.ends_with('/') {
+            ""
+        } else {
+            after.split("</testcase>").next().unwrap_or("")
+        };
+        cases.push(TestTime {
+            name,
+            seconds,
+            passed: !body.contains("<failure") && !body.contains("<error"),
+            steps: Vec::new(),
+        });
+    }
+    cases
+}
+
+/// The value of <name> in the attributes <text> of an element.
+fn attribute(text: &str, name: &str) -> Option<String> {
+    let start = text.find(&format!("{name}=\""))? + name.len() + 2;
+    let value = &text[start..];
+    Some(value[..value.find('"')?].to_string())
+}
+
+/// What a `Test Case` line says.
+enum CaseLine {
+    Started(String),
+    Ended {
+        name: String,
+        passed: bool,
+        seconds: f64,
+    },
+}
+
+/// <text> as a `Test Case '<name>' ...` line; the name is the class and the
+/// test without the `-[` and `]` around them.
+fn test_case(text: &str) -> Option<CaseLine> {
+    let rest = text
+        .strip_prefix("Test Case '")
+        .or_else(|| text.strip_prefix("Test case '"))?;
+    let (name, after) = rest.split_once('\'')?;
+    let name = name
+        .strip_prefix("-[")
+        .and_then(|name| name.strip_suffix(']'))
+        .unwrap_or(name)
+        .to_string();
+    let after = after.trim();
+    if after.starts_with("started") {
+        return Some(CaseLine::Started(name));
+    }
+    let passed = if after.starts_with("passed") {
+        true
+    } else if after.starts_with("failed") {
+        false
+    } else {
+        return None;
+    };
+    let (_, timed) = after.rsplit_once('(')?;
+    let seconds = timed.strip_suffix(" seconds).")?.trim().parse().ok()?;
+    Some(CaseLine::Ended {
+        name,
+        passed,
+        seconds,
+    })
+}
+
+/// <text> as an activity line, `t =    34.10s <activity>`: when it started
+/// and what it is.
+fn activity(text: &str) -> Option<(f64, String)> {
+    let rest = text.strip_prefix("t =")?.trim_start();
+    let (at, activity) = rest.split_once("s ")?;
+    Some((at.trim().parse().ok()?, activity.trim().to_string()))
+}
+
+/// How long each of <activities> lasted in a test of <total> seconds.
+fn durations(activities: Vec<(f64, String)>, total: f64) -> Vec<StepTime> {
+    let ends: Vec<f64> = activities
+        .iter()
+        .skip(1)
+        .map(|(at, _)| *at)
+        .chain(std::iter::once(total))
+        .collect();
+    activities
+        .into_iter()
+        .zip(ends)
+        .map(|((at, activity), end)| StepTime {
+            activity,
+            seconds: (end - at).max(0.0),
+        })
+        .collect()
+}
+
+/// Whether <activity> is a wait for an app to idle or for an event.
+fn is_stalling_kind(activity: &str) -> bool {
+    let lower = activity.to_lowercase();
+    lower.starts_with("wait") && (lower.contains("idle") || lower.contains("event"))
+}
+
+/// What <tests> say of how the run went, one line each: the totals, the
+/// slowest tests and steps ranked, and each stall.
+pub fn report(tests: &[TestTime]) -> Vec<String> {
+    if tests.is_empty() {
+        return Vec::new();
+    }
+    let total: f64 = tests.iter().map(|test| test.seconds).sum();
+    let mut lines = vec![format!("{} tests ran in {total:.1} s in all", tests.len())];
+    let mut by_time: Vec<&TestTime> = tests.iter().collect();
+    by_time.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
+    for (rank, test) in by_time.iter().take(LISTED).enumerate() {
+        lines.push(format!(
+            "slowest test {}: {:.1} s {}{}",
+            rank + 1,
+            test.seconds,
+            test.name,
+            if test.passed { "" } else { " (failed)" }
+        ));
+    }
+    let mut steps: Vec<(&TestTime, &StepTime)> = tests
+        .iter()
+        .flat_map(|test| test.steps.iter().map(move |step| (test, step)))
+        .collect();
+    steps.sort_by(|a, b| b.1.seconds.total_cmp(&a.1.seconds));
+    for (rank, (test, step)) in steps.iter().take(LISTED).enumerate() {
+        lines.push(format!(
+            "slowest step {}: {:.1} s {}: {}",
+            rank + 1,
+            step.seconds,
+            test.name,
+            step.activity
+        ));
+    }
+    for test in tests {
+        for step in test
+            .steps
+            .iter()
+            .filter(|step| is_stalling_kind(&step.activity) && step.seconds >= STALL_SECONDS)
+        {
+            lines.push(format!(
+                "stall: {} waited {:.1} s in {:?}, {} seconds or more",
+                test.name, step.seconds, step.activity, STALL_SECONDS
+            ));
+        }
+    }
+    lines
+}
+
+/// How <tests> go past <limits>, one line each: a test over the limit of a
+/// test names its slowest step, and a step over the limit of a step names its
+/// test.
+pub fn breaches(tests: &[TestTime], limits: &TestLimits) -> Vec<String> {
+    let seconds = |limit: Duration| limit.as_secs_f64();
+    let mut lines = Vec::new();
+    for test in tests {
+        let per_test = limits.for_test(&test.name);
+        if test.seconds > seconds(per_test) {
+            let slowest = test.slowest_step().map_or(String::new(), |step| {
+                format!(
+                    "; its slowest step was {:?}, {:.1} s",
+                    step.activity, step.seconds
+                )
+            });
+            lines.push(format!(
+                "{} took {:.1} s, past the limit of {} a test{slowest}",
+                test.name,
+                test.seconds,
+                show_duration(per_test)
+            ));
+        }
+        if let Some(per_step) = limits.per_step {
+            for step in test
+                .steps
+                .iter()
+                .filter(|step| step.seconds > seconds(per_step))
+            {
+                lines.push(format!(
+                    "{} step {:?} took {:.1} s, past the limit of {} a step",
+                    test.name,
+                    step.activity,
+                    step.seconds,
+                    show_duration(per_step)
+                ));
+            }
+        }
+    }
+    lines
+}
+
+#[cfg(test)]
+#[path = "test_times_tests.rs"]
+mod tests;

@@ -1570,6 +1570,23 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
   limit <step> <time>
                     how long the step may print nothing (90s, 30m, 2h), in
                     place of 45 minutes
+  test-time <app>[:<program>] <time> [<step time>]
+  test-time <app>[:<program>] <part of a test's name> <time>
+                    how long each test of the test line may take, and
+                    optionally each step of a test (10s 4s); the second form
+                    gives the tests whose name contains the part their own
+                    time, and needs the first. Set each time to what that test
+                    needs when it waits for events and never for a fixed time:
+                    fast, and never so tight that the test fails at random
+
+A step that runs tests reads each test's time and each step's time from the
+run's output (XCTest's `t =` lines, or the JUnit XML in a folder a `results`
+line names). When the step ends, it prints each test's time, the slowest tests
+and the slowest steps, ranked, and each XCTest idle wait or event wait of 3
+seconds or more as a stall, even when the test passed. A test or step past its
+`test-time` limit fails the step and names the test and step. When the build
+ends, it repeats these lines for each lane, with the lines of a lane that
+failed. Read them after every test run and fix a test that runs badly.
 
 A step that prints nothing for its limit gets SIGTERM to its whole process group, and
 what of the group still runs ten seconds later gets SIGKILL. The step fails the
