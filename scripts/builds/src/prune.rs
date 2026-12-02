@@ -89,7 +89,7 @@ pub fn prune_root(
         return Ok(());
     }
     let lane = checkout.app_lane(&tool.places)?;
-    let mut freed = prune_copies(tool, root, checkout, lane, run)?;
+    let mut freed = prune_copies(tool, root, &manifest, lane, run)?;
     freed.extend(prune_trees(tool, root, checkout, &folders, run, pruner)?);
     let claimed = checkout.claim_file().is_file();
     // Measured together, after the pruning: deleting one folder changes no
@@ -167,23 +167,23 @@ pub fn prune_after_build(tool: &Tool, checkout: &Checkout) -> Result<()> {
     }
     let root = checkout.build_root(&tool.places);
     let lane = checkout.app_lane(&tool.places)?;
-    prune_copies(tool, &root, checkout, lane, Run::Real)?;
+    prune_copies(tool, &root, &build_dirs(&checkout.top)?, lane, Run::Real)?;
     Ok(())
 }
 
-/// `units::prune` for <checkout>'s cargo folders in <root>: the folders its
+/// `units::prune` for the cargo folders of a checkout's <manifest> in <root>: the folders its
 /// own lane builds into when it is an app checkout, which keep one copy of
 /// each build product (`APP_COPIES_KEEP`), and the others by `cargo_ages`.
 /// Returns the KiB freed per folder.
 fn prune_copies(
     tool: &Tool,
     root: &Path,
-    checkout: &Checkout,
+    manifest: &[crate::manifest::BuildDir],
     lane: Option<crate::lane::Lane>,
     run: Run,
 ) -> Result<Vec<(PathBuf, u64)>> {
-    let (own, rest): (Vec<_>, Vec<_>) = build_dirs(&checkout.top)?
-        .into_iter()
+    let (own, rest): (Vec<_>, Vec<_>) = manifest
+        .iter()
         .map(|entry| (root.join(&entry.path), entry.is_app_in(lane)))
         .filter(|(folder, _)| folder.is_dir())
         .partition(|(_, own)| *own);
