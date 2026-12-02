@@ -29,6 +29,7 @@ use crate::lists::store::{Store, resolve_by};
 use crate::lists::{Id, Lists};
 use crate::model_tier::Tier;
 use crate::output::note;
+use crate::places::Places;
 use crate::review::provider::Provider;
 use crate::tool::Tool;
 
@@ -332,7 +333,7 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
         made.log.display()
     );
     let _ = out.flush();
-    drive(&store, &session, 1, model, started, out)
+    drive(&tool.places, &store, &session, 1, model, started, out)
 }
 
 /// Reads the agent's stream until its process ends: checks what Claude Code
@@ -340,6 +341,7 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
 /// the end of process <number>, prints the agent's last result whole and
 /// the exit status, and fails with the status when it is not 0.
 fn drive(
+    places: &Places,
     store: &Store,
     session: &str,
     number: u32,
@@ -377,18 +379,17 @@ fn drive(
         number,
         at: crate::app_timing::now(),
         status,
-        context,
-        window: report
-            .as_ref()
-            .and_then(|r| r.window)
-            .filter(|_| context.is_some()),
+        turn: context.map(|context| Turn {
+            context,
+            window: report.as_ref().and_then(|r| r.window),
+        }),
     };
     let ended = record_ending(
         &store.database(),
         session,
         &ending,
         crate::install_gate::install_ran,
-        |ending| hand_to_installed(store, session, ending),
+        |ending| hand_to_installed(places, &store.project, session, ending),
     );
     read?;
     ended?;
@@ -407,36 +408,41 @@ fn drive(
     Ok(())
 }
 
+/// The last turn of an agent: its context, and the context window its
+/// result reported.
+struct Turn {
+    context: u64,
+    window: Option<u64>,
+}
+
 /// What an agent's process leaves in the store when it ends.
 struct Ending {
     number: u32,
     at: i64,
     status: i32,
-    /// The context of the agent's last turn, if it had one.
-    context: Option<u64>,
-    /// The context window the agent's result reported, for an agent that had
-    /// a turn.
-    window: Option<u64>,
+    /// The agent's last turn, if it had one.
+    turn: Option<Turn>,
 }
 
 /// Records <ending> of <session> in one transaction: the context, the window
-/// and the end of the process commit together or not at all.
+/// and the end of process commit together or not at all.
 fn apply_ending(conn: &rusqlite::Connection, session: &str, ending: &Ending) -> Result<()> {
     let transaction = conn.unchecked_transaction().sql()?;
-    if let Some(tokens) = ending.context {
-        agent_record::set_tokens(conn, session, tokens)?;
-    }
-    if let Some(window) = ending.window {
-        agent_record::set_window(conn, session, window)?;
+    if let Some(turn) = &ending.turn {
+        agent_record::set_tokens(conn, session, turn.context)?;
+        if let Some(window) = turn.window {
+            agent_record::set_window(conn, session, window)?;
+        }
     }
     agent_record::end_process(conn, session, ending.number, ending.at, ending.status)?;
     transaction.commit().sql()
 }
 
-/// Records <ending> in the store at <database>. When opening the store fails
-/// because an install ran while this command ran (<install_ran>), this
-/// program cannot read the store's new schema, so <hand_off> gives the
-/// ending to the installed program, which writes it.
+/// Records <ending> in the store at <database>. A store that an install
+/// moved to another schema while this command ran (<install_ran>) is one this
+/// program cannot write, so <hand_off> gives the ending to the installed
+/// program, which writes it. A store of another schema that no install moved
+/// fails when opened.
 fn record_ending(
     database: &Path,
     session: &str,
@@ -444,52 +450,52 @@ fn record_ending(
     install_ran: impl FnOnce() -> Result<bool>,
     hand_off: impl FnOnce(&Ending) -> Result<()>,
 ) -> Result<()> {
-    match db::open(database, db::Make::Never) {
-        Ok(conn) => apply_ending(&conn, session, ending),
-        Err(error) => {
-            if install_ran()? {
-                hand_off(ending)
-            } else {
-                Err(error)
-            }
-        }
+    if db::stamp_at(database)? != db::stamp() && install_ran()? {
+        return hand_off(ending);
     }
+    let conn = db::open(database, db::Make::Never)?;
+    apply_ending(&conn, session, ending)
 }
 
 /// Runs the installed builds as `builds agent record-end`, which records
-/// <ending> of <session> in the store under the schema the install moved it
-/// to.
-fn hand_to_installed(store: &Store, session: &str, ending: &Ending) -> Result<()> {
-    let places = crate::places::Places::from_env()?;
-    let installed = crate::links::path(&places.home, "builds");
-    let mut command = std::process::Command::new(&installed);
-    command
-        .args(crate::command::Command::Agent(crate::command::agent::RecordEnd).words()[0])
-        .arg(session)
-        .args(["--project", &store.project])
-        .args(["--number", &ending.number.to_string()])
-        .args(["--at", &ending.at.to_string()])
-        .args(["--status", &ending.status.to_string()])
-        .stdin(std::process::Stdio::null());
-    if let Some(context) = ending.context {
-        command.args(["--context", &context.to_string()]);
+/// <ending> of <session> in the store of <project> under the schema the
+/// install moved it to.
+fn hand_to_installed(places: &Places, project: &str, session: &str, ending: &Ending) -> Result<()> {
+    let mut arguments: Vec<std::ffi::OsString> = vec![
+        session.into(),
+        "--project".into(),
+        project.into(),
+        "--number".into(),
+        ending.number.to_string().into(),
+        "--at".into(),
+        ending.at.to_string().into(),
+        "--status".into(),
+        ending.status.to_string().into(),
+    ];
+    if let Some(turn) = &ending.turn {
+        arguments.extend(["--context".into(), turn.context.to_string().into()]);
+        if let Some(window) = turn.window {
+            arguments.extend(["--window".into(), window.to_string().into()]);
+        }
     }
-    if let Some(window) = ending.window {
-        command.args(["--window", &window.to_string()]);
-    }
-    if let Some(using_stores) = crate::install_gate::for_connection()? {
-        using_stores.cover(&mut command);
-    }
-    let status = command
-        .status()
-        .context(|| format!("running {}", installed.display()))?;
-    if !status.success() {
-        fail!(
-            "{} could not record the end of agent {session} ({status})",
-            installed.display()
-        );
-    }
-    Ok(())
+    let using_stores = crate::install_gate::for_connection()?;
+    crate::install_gate::hand_to_installed(
+        places,
+        crate::command::Command::Agent(crate::command::agent::RecordEnd),
+        &arguments,
+        using_stores.as_ref(),
+        &format!("the end of agent {session}"),
+    )
+}
+
+/// The number that flag --<name> of <args> gives, None when it is absent.
+fn number_flag<T: std::str::FromStr>(args: &Args, name: &str) -> Result<Option<T>> {
+    args.value(name)?
+        .map(|text| {
+            text.parse()
+                .map_err(|_| Fail::Message(format!("--{name} takes a number, not {text:?}")))
+        })
+        .transpose()
 }
 
 /// `builds agent record-end`: records the end of a process that an older
@@ -498,29 +504,22 @@ pub fn record_end(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     let [session] = args.exactly(1)? else {
         unreachable!("exactly one")
     };
-    let number = |name: &str| -> Result<Option<u64>> {
-        args.value(name)?
-            .map(|text| {
-                text.parse()
-                    .map_err(|_| Fail::Message(format!("--{name} takes a number, not {text:?}")))
-            })
-            .transpose()
+    fn required<T: std::str::FromStr>(args: &Args, name: &str) -> Result<T> {
+        match number_flag(args, name)? {
+            Some(value) => Ok(value),
+            None => fail!("--{name} is required"),
+        }
+    }
+    let turn = match (number_flag(args, "context")?, number_flag(args, "window")?) {
+        (Some(context), window) => Some(Turn { context, window }),
+        (None, None) => None,
+        (None, Some(_)) => fail!("--window needs --context: a window belongs to a turn"),
     };
-    let at = args.require("at")?;
     let ending = Ending {
-        number: args
-            .require("number")?
-            .parse()
-            .map_err(|_| Fail::Message("--number takes a number".into()))?,
-        at: at
-            .parse()
-            .map_err(|_| Fail::Message(format!("--at takes a number, not {at:?}")))?,
-        status: args
-            .require("status")?
-            .parse()
-            .map_err(|_| Fail::Message("--status takes a number".into()))?,
-        context: number("context")?,
-        window: number("window")?,
+        number: required(args, "number")?,
+        at: required(args, "at")?,
+        status: required(args, "status")?,
+        turn,
     };
     let store = Store::resolve(&tool.places, args, cwd)?;
     let conn = db::open(&store.database(), db::Make::Never)?;
@@ -724,7 +723,15 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
         log.display()
     );
     let _ = out.flush();
-    drive(&store, session, number, &agent.model, started, out)
+    drive(
+        &tool.places,
+        &store,
+        session,
+        number,
+        &agent.model,
+        started,
+        out,
+    )
 }
 
 /// The record in <running> of Claude Code session <session>, None when it

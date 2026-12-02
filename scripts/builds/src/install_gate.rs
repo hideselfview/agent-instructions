@@ -573,6 +573,36 @@ pub fn run_installed(why: &str) -> Fail {
     run_again()
 }
 
+/// Runs the builds that install put on PATH with the subcommand <command>
+/// and <arguments>, covered by <using_stores> when the caller holds a use,
+/// and fails with <what> when it exits with a status other than 0. A command
+/// hands a write to the installed builds this way when an install moved the
+/// stores to a schema this program cannot write.
+pub fn hand_to_installed(
+    places: &Places,
+    command: crate::command::Command,
+    arguments: &[std::ffi::OsString],
+    using_stores: Option<&ConnectionUse>,
+    what: &str,
+) -> Result<()> {
+    let installed = crate::links::path(&places.home, "builds");
+    let mut child = std::process::Command::new(&installed);
+    child
+        .args(command.words()[0])
+        .args(arguments)
+        .stdin(std::process::Stdio::null());
+    if let Some(using_stores) = using_stores {
+        using_stores.cover(&mut child);
+    }
+    let status = child
+        .status()
+        .context(|| format!("running {}", installed.display()))?;
+    if !status.success() {
+        fail!("{} could not record {what} ({status})", installed.display());
+    }
+    Ok(())
+}
+
 /// Whether some process holds the lock of the gate or lock file at <path>
 /// exclusively. Asks for a shared lock without waiting and lets it go at
 /// once, so it takes no use and holds up no install.

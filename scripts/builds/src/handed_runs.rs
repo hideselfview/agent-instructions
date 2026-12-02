@@ -34,9 +34,8 @@ fn folder(places: &Places) -> PathBuf {
 /// prevents a schema move between choosing the writer and committing the run.
 pub fn record(places: &Places, run: &RunRecord, project: Option<&str>) -> Result<()> {
     let using_stores = install_gate::for_connection()?;
-    let installed = crate::links::path(&places.home, "builds");
     write(places, run, project, install_gate::install_ran, |store| {
-        hand_to(&installed, &run.repo, store, project, using_stores.as_ref())
+        hand_to(places, &run.repo, store, project, using_stores.as_ref())
     })
 }
 
@@ -65,35 +64,24 @@ fn write(
     crate::fail::with_cleanup(handed, removed)
 }
 
-/// Runs the builds that install put on PATH, <installed>, to record the
-/// runs of the handed store <store> for <repo>.
+/// Runs the builds that install put on PATH to record the runs of the
+/// handed store <store> for <repo>.
 fn hand_to(
-    installed: &Path,
+    places: &Places,
     repo: &str,
     store: &Path,
     project: Option<&str>,
     using_stores: Option<&ConnectionUse>,
 ) -> Result<()> {
-    let mut command = std::process::Command::new(installed);
-    command
-        .args(crate::command::Command::AppBuild(crate::command::app_build::RecordHanded).words()[0])
-        .arg(repo)
-        .arg(store)
-        .args(project)
-        .stdin(std::process::Stdio::null());
-    if let Some(using_stores) = using_stores {
-        using_stores.cover(&mut command);
-    }
-    let status = command
-        .status()
-        .context(|| format!("running {}", installed.display()))?;
-    if !status.success() {
-        fail!(
-            "{} could not record the run that this lane handed it ({status})",
-            installed.display()
-        );
-    }
-    Ok(())
+    let mut arguments = vec![repo.into(), store.into()];
+    arguments.extend(project.map(Into::into));
+    install_gate::hand_to_installed(
+        places,
+        crate::command::Command::AppBuild(crate::command::app_build::RecordHanded),
+        &arguments,
+        using_stores,
+        "the run that this lane handed it",
+    )
 }
 
 /// `builds app-build --record-handed <repo> <store> [<project>]`: moves the

@@ -231,8 +231,10 @@ fn an_ending_that_meets_a_store_an_install_moved_goes_to_the_installed_program()
         number: 1,
         at: crate::app_timing::now(),
         status: 0,
-        context: Some(2203),
-        window: Some(1_000_000),
+        turn: Some(Turn {
+            context: 2203,
+            window: Some(1_000_000),
+        }),
     };
     let mut handed = false;
     record_ending(
@@ -279,8 +281,7 @@ fn an_ending_that_meets_another_schema_with_no_install_fails() {
         number: 1,
         at: 1,
         status: 0,
-        context: None,
-        window: None,
+        turn: None,
     };
     let result = record_ending(&database, &session, &ending, || Ok(false), |_| Ok(()));
     assert!(result.is_err());
