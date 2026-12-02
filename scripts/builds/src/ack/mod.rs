@@ -670,7 +670,8 @@ impl Args {
                 | host::List
                 | host::Cache
                 | host::Remove
-                | host::ClearXcode,
+                | host::ClearXcode
+                | host::AlertsEnd,
             )
             | Remote(remote::Run | remote::Step)
             | Units(units::Prune | units::GitCheckouts | units::AfterBuild)

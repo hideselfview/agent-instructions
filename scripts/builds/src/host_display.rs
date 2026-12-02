@@ -48,6 +48,12 @@ const SYSTEM_ALERTS: [&str; 3] = [
     "CoreServicesUIAgent",
 ];
 
+/// The lines a Mac runs to print `alerts=`, each running process of an app of
+/// `SYSTEM_ALERTS` as `<name>:<pid>`, separated by spaces (`parse_alerts`),
+/// whether it is in front or not: alerts come in waves, and the ones behind
+/// the first appear as it closes.
+pub const ALERTS_SCRIPT: &str = r#"echo "alerts=$(for app in UserNotificationCenter SecurityAgent CoreServicesUIAgent; do for pid in $(pgrep -x "$app" 2>/dev/null); do printf '%s:%s ' "$app" "$pid"; done; done)""#;
+
 /// The lines a Mac runs to print what `parse` reads, each `<key>=<value>`,
 /// with the programs of the system table (system.rs):
 ///
@@ -61,6 +67,7 @@ const SYSTEM_ALERTS: [&str; 3] = [
 ///   user's session has its screen locked (`"CGSSessionScreenIsLocked"=Yes`),
 ///   on one line.
 /// - `front_app=`, lsappinfo's name and pid of the front app, on one line.
+/// - `alerts=`, every running system alert (`ALERTS_SCRIPT`).
 ///
 /// A program that fails makes its line say so, `<key>=failed: <what it
 /// said>`, and `parse` fails on it; the script goes on to its next line, so
@@ -81,7 +88,8 @@ else
   echo "lid=failed: $(printf '%s\n' "$said" | head -n 1)"
 fi
 if said=$(ioreg -n Root -d1 2>&1); then echo "screen_locked=$(printf '%s\n' "$said" | tr ',' '\n' | grep -E 'IOConsoleLocked|CGSSessionScreenIsLocked' | tr '\n' ' ')"; else echo "screen_locked=failed: $(printf '%s\n' "$said" | head -n 1)"; fi
-echo "front_app=$(lsappinfo info -only name,pid "$(lsappinfo front)" 2>&1 | tr '\n' ' ')""#;
+echo "front_app=$(lsappinfo info -only name,pid "$(lsappinfo front)" 2>&1 | tr '\n' ' ')"
+echo "alerts=$(for app in UserNotificationCenter SecurityAgent CoreServicesUIAgent; do for pid in $(pgrep -x "$app" 2>/dev/null); do printf '%s:%s ' "$app" "$pid"; done; done)""#;
 
 /// A Mac's lid, as `SCRIPT` reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,12 +111,28 @@ pub struct FrontApp {
     pub pid: i32,
 }
 
+/// A running system alert: the process of an app of `SYSTEM_ALERTS`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alert {
+    pub name: String,
+    pub pid: i32,
+}
+
+impl Alert {
+    /// `UserNotificationCenter (pid 812)`.
+    fn words(&self) -> String {
+        format!("{} (pid {})", self.name, self.pid)
+    }
+}
+
 /// What a Mac's display reading (`SCRIPT`) says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Display {
     pub lid: Lid,
     pub locked: bool,
     pub front: FrontApp,
+    /// Every running system alert, in front or not.
+    pub alerts: Vec<Alert>,
 }
 
 /// Why a host cannot run a step that opens windows, by what builds does
@@ -130,8 +154,9 @@ pub enum WaitReason {
     /// Its screen is locked, which keeps every window from rendering.
     ScreenLocked,
     /// A system alert in front of every app keeps the focus from every window
-    /// a step brings forward.
-    SystemAlert { name: String, pid: i32 },
+    /// a step brings forward. <alerts> lists the one in front first, then each
+    /// other running system alert, which takes the front once the first ends.
+    SystemAlert { alerts: Vec<Alert> },
     /// Its lid is closed and it lists no other display, so macOS makes no
     /// display for the shot renderer to draw window scenes on.
     LidClosed,
@@ -158,9 +183,19 @@ impl WaitReason {
     pub fn words(&self) -> String {
         match self {
             WaitReason::ScreenLocked => "its screen is locked".to_string(),
-            WaitReason::SystemAlert { name, pid } => {
-                format!("the system alert {name} (pid {pid}) is in front of every app")
-            }
+            WaitReason::SystemAlert { alerts } => match alerts.as_slice() {
+                [only] => format!("the system alert {} is in front of every app", only.words()),
+                [front, behind @ ..] => format!(
+                    "the system alert {} is in front of every app, and these run behind it: {}",
+                    front.words(),
+                    behind
+                        .iter()
+                        .map(Alert::words)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                [] => "a system alert is in front of every app".to_string(),
+            },
             WaitReason::LidClosed => "its lid is closed and it lists no other display".to_string(),
             WaitReason::ChromeCannotStart { why } => {
                 format!("Chrome cannot start there, since the window server does not answer: {why}")
@@ -239,9 +274,15 @@ impl Display {
             .as_deref()
             .filter(|name| SYSTEM_ALERTS.contains(name))
         {
-            reasons.push(WaitReason::SystemAlert {
+            let front = Alert {
                 name: name.to_string(),
                 pid: self.front.pid,
+            };
+            let behind = self.alerts.iter().filter(|alert| alert.pid != front.pid);
+            reasons.push(WaitReason::SystemAlert {
+                alerts: std::iter::once(front.clone())
+                    .chain(behind.cloned())
+                    .collect(),
             });
         }
         if draws && self.lid == (Lid::Closed { screens: 0 }) {
@@ -258,6 +299,7 @@ pub fn parse(text: &str) -> std::result::Result<Option<Display>, String> {
     let lid = answer_value(text, "lid");
     let locked = answer_value(text, "screen_locked");
     let front = answer_value(text, "front_app");
+    let alerts = answer_value(text, "alerts");
     if lid.is_none() && locked.is_none() && front.is_none() {
         return Ok(None);
     }
@@ -269,7 +311,25 @@ pub fn parse(text: &str) -> std::result::Result<Option<Display>, String> {
         )?,
         locked: parse_lock(locked.ok_or_else(|| missing("screen_locked"))?)?,
         front: parse_front_app(front.ok_or_else(|| missing("front_app"))?)?,
+        alerts: parse_alerts(alerts.ok_or_else(|| missing("alerts"))?)?,
     }))
+}
+
+/// The alerts that the `alerts` line <line> names, each `<name>:<pid>`; an
+/// error that quotes the entry it cannot read.
+pub fn parse_alerts(line: &str) -> std::result::Result<Vec<Alert>, String> {
+    line.split_whitespace()
+        .map(|entry| {
+            let (name, pid) = entry
+                .split_once(':')
+                .and_then(|(name, pid)| Some((name, pid.parse().ok()?)))
+                .ok_or_else(|| format!("the alerts line has an entry with no pid: {entry:?}"))?;
+            Ok(Alert {
+                name: name.to_string(),
+                pid,
+            })
+        })
+        .collect()
 }
 
 /// The lid that the `lid` line <line> and the `screens` line <screens> name.
@@ -512,15 +572,16 @@ pub fn finding(
     }
 }
 
-/// What the person does on host <name>, which <target> reaches, about
-/// <reason>, and the command that does it when one does.
-fn fix(name: &str, target: Option<&str>, reason: &WaitReason) -> (String, Option<String>) {
+/// What the person does on host <name> about <reason>, and the command that does it when one does.
+fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
     let at = place(name);
     match reason {
         WaitReason::ScreenLocked => (format!("Unlock the screen on {at}."), None),
-        WaitReason::SystemAlert { pid, .. } => (
-            format!("Answer or close the alert on {at}, or end it with"),
-            Some(crate::host::person_command(target, &format!("kill {pid}"))),
+        WaitReason::SystemAlert { .. } => (
+            format!(
+                "Answer or close the alerts on {at}, or end every one, and any that follow, with"
+            ),
+            Some(format!("builds host alerts end {name}")),
         ),
         WaitReason::LidClosed => (
             format!("Open the lid of {at}, or attach a display to it."),
@@ -550,7 +611,7 @@ pub fn held_findings(locks: &[LockHealth]) -> Vec<Advice> {
     let mut found = Vec::new();
     for (lock, step, wait) in held_steps(locks) {
         for reason in &wait.reasons {
-            let (fix, run) = fix(&wait.host, wait.target.as_deref(), reason);
+            let (fix, run) = fix(&wait.host, reason);
             found.push(finding(
                 &wait.host,
                 &Reason::Waits(reason.clone()),
@@ -601,10 +662,15 @@ pub fn findings(
             }
         };
         for reason in display.reasons(false) {
-            if held.contains(&(name.as_str(), &reason)) {
+            // The alerts that run change between the lane's record and the
+            // scan, so a held step's reason counts by its kind.
+            if held.iter().any(|(held_host, held_reason)| {
+                *held_host == name.as_str()
+                    && std::mem::discriminant(*held_reason) == std::mem::discriminant(&reason)
+            }) {
                 continue;
             }
-            let (fix, run) = fix(name, host.target.as_deref(), &reason);
+            let (fix, run) = fix(name, &reason);
             found.push(finding(name, &Reason::Waits(reason), "", &fix, run));
         }
     }

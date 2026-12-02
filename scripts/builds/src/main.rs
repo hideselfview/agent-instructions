@@ -113,6 +113,7 @@ mod hook_check_starts;
 mod hook_impact;
 mod hook_stats;
 mod host;
+mod host_alerts;
 mod host_band;
 mod host_chrome;
 mod host_display;
@@ -691,6 +692,7 @@ fn run(
         Host(host::Cache) => crate::host::cmd_cache(&tool(session)?),
         Host(host::Remove) => crate::host::cmd_remove(&tool(session)?, args),
         Host(host::ClearXcode) => crate::host::cmd_clear_xcode(&tool(session)?, args),
+        Host(host::AlertsEnd) => host_alerts::cmd_end(&tool(session)?, &ssh(), args),
         Remote(remote::Run) => crate::remote::cmd_run(&tool(session)?, &ssh(), args),
         Remote(remote::Step) => crate::remote::cmd_step(&tool(session)?, &ssh(), args),
         Command::Tool => built_tools::cmd_tool(&tool(session)?.places, &ssh(), args),

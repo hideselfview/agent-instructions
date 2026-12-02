@@ -23,6 +23,7 @@ fn reading(change: &[(&str, &str)]) -> String {
             "front_app",
             r#""LSDisplayName"="Terminal" "pid"=43839 "#.to_string(),
         ),
+        ("alerts", String::new()),
     ];
     for (key, value) in change {
         match lines.iter_mut().find(|(known, _)| known == key) {
@@ -34,6 +35,23 @@ fn reading(change: &[(&str, &str)]) -> String {
         .iter()
         .map(|(key, value)| format!("{key}={value}\n"))
         .collect()
+}
+
+fn alert(name: &str, pid: i32) -> Alert {
+    Alert {
+        name: name.to_string(),
+        pid,
+    }
+}
+
+/// The script's alerts line is the one `ALERTS_SCRIPT` runs alone, and it
+/// names the apps of `SYSTEM_ALERTS`.
+#[test]
+fn the_display_script_ends_with_the_alerts_script() {
+    assert!(SCRIPT.ends_with(ALERTS_SCRIPT));
+    for app in SYSTEM_ALERTS {
+        assert!(ALERTS_SCRIPT.contains(app), "{app}");
+    }
 }
 
 fn display(change: &[(&str, &str)]) -> Display {
@@ -73,8 +91,7 @@ fn each_reason_says_what_builds_does_about_it() {
     for reason in [
         WaitReason::ScreenLocked,
         WaitReason::SystemAlert {
-            name: "SecurityAgent".to_string(),
-            pid: 90,
+            alerts: vec![alert("SecurityAgent", 90)],
         },
         WaitReason::LidClosed,
         WaitReason::ChromeCannotStart {
@@ -112,9 +129,31 @@ fn a_reading_gives_each_reason_it_finds() {
     assert_eq!(
         display(&[("front_app", ALERT)]).reasons(false),
         [WaitReason::SystemAlert {
-            name: "UserNotificationCenter".to_string(),
-            pid: 812
+            alerts: vec![alert("UserNotificationCenter", 812)]
         }]
+    );
+    assert_eq!(
+        display(&[
+            ("front_app", ALERT),
+            (
+                "alerts",
+                "SecurityAgent:90 UserNotificationCenter:812 CoreServicesUIAgent:7"
+            ),
+        ])
+        .reasons(false),
+        [WaitReason::SystemAlert {
+            alerts: vec![
+                alert("UserNotificationCenter", 812),
+                alert("SecurityAgent", 90),
+                alert("CoreServicesUIAgent", 7),
+            ]
+        }],
+        "the one in front first, then each other that runs"
+    );
+    assert_eq!(
+        display(&[("alerts", "SecurityAgent:90")]).reasons(false),
+        [],
+        "an alert process that is not in front holds nothing"
     );
     let closed = display(&[("lid", "closed"), ("screens", "0")]);
     assert_eq!(closed.reasons(true), [WaitReason::LidClosed]);
@@ -198,7 +237,8 @@ fn the_script_reads_the_display_with_the_systems_programs() {
             front: FrontApp {
                 name: Some("bae".to_string()),
                 pid: 93913
-            }
+            },
+            alerts: Vec::new(),
         }
     );
 }
@@ -243,7 +283,7 @@ fn each_reason_in_a_hosts_reading_needs_action() {
     assert_eq!(
         lines,
         [
-            "host m1 cannot run steps that open windows: the system alert UserNotificationCenter (pid 812) is in front of every app. builds holds each step that needs windows on host m1 until it ends. Answer or close the alert on host m1, or end it with `ssh u@m1 'kill 812'`",
+            "host m1 cannot run steps that open windows: the system alert UserNotificationCenter (pid 812) is in front of every app. builds holds each step that needs windows on host m1 until it ends. Answer or close the alerts on host m1, or end every one, and any that follow, with `builds host alerts end m1`",
             "this Mac cannot run steps that open windows: its screen is locked. builds holds each step that needs windows on this Mac until it ends. Unlock the screen on this Mac.",
             "health could not read the display of host m5: ioreg named no console lock state",
         ]
@@ -288,8 +328,10 @@ fn held_lock(lane: Lane, checkout: &str, step: &str, wait: Option<Wait>) -> Lock
 #[test]
 fn each_reason_that_holds_a_step_needs_action_with_how_long_it_waited() {
     let alert = WaitReason::SystemAlert {
-        name: "UserNotificationCenter".to_string(),
-        pid: 812,
+        alerts: vec![
+            alert("UserNotificationCenter", 812),
+            alert("UserNotificationCenter", 900),
+        ],
     };
     let locks = [
         held_lock(
@@ -332,7 +374,7 @@ fn each_reason_that_holds_a_step_needs_action_with_how_long_it_waited() {
         [
             "host m2 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of bae has waited 7 minutes on checkout m2:mac-1 to run step shots. builds holds each step that needs windows on host m2 until it ends. Open the lid of host m2, or attach a display to it.",
             "host m1 cannot run steps that open windows: Chrome cannot start there, since the window server does not answer: no address in 120 seconds; the android app build of bae has waited 7 minutes on checkout m1:app-2 to run step start Chrome. builds holds each step that needs windows on host m1 until it ends. The build goes on once the window server on host m1 answers.",
-            "host m1 cannot run steps that open windows: the system alert UserNotificationCenter (pid 812) is in front of every app; the mac app build of bae has waited 7 minutes on checkout m1:mac-2 to run step test UITests. builds holds each step that needs windows on host m1 until it ends. Answer or close the alert on host m1, or end it with `ssh u@m1 'kill 812'`",
+            "host m1 cannot run steps that open windows: the system alert UserNotificationCenter (pid 812) is in front of every app, and these run behind it: UserNotificationCenter (pid 900); the mac app build of bae has waited 7 minutes on checkout m1:mac-2 to run step test UITests. builds holds each step that needs windows on host m1 until it ends. Answer or close the alerts on host m1, or end every one, and any that follow, with `builds host alerts end m1`",
         ]
     );
 }
@@ -343,8 +385,7 @@ fn each_reason_that_holds_a_step_needs_action_with_how_long_it_waited() {
 #[test]
 fn the_lane_holds_a_step_while_the_host_gives_a_reason_the_person_fixes() {
     let alert = WaitReason::SystemAlert {
-        name: "SecurityAgent".to_string(),
-        pid: 90,
+        alerts: vec![alert("SecurityAgent", 90)],
     };
     let readings = RefCell::new(
         vec![

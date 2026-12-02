@@ -3295,6 +3295,7 @@ builds use its checkouts again.
   {host cache}
   {host remove}
   {host clear-xcode}
+  {host alerts end}
                               manage the hosts. `add` asks the host (over ssh,
                               by key, with no password) for its cores and
                               records it in the file `hosts` beside the lists
@@ -3405,7 +3406,24 @@ builds use its checkouts again.
                               `clear-xcode` removes the record that the host's
                               Xcode cannot start, once the fix xcodebuild
                               named has run there, so mac and ios app builds
-                              use its checkouts again
+                              use its checkouts again.
+                              `alerts end` ends every system alert process on
+                              the host (UserNotificationCenter,
+                              SecurityAgent and CoreServicesUIAgent; `local`
+                              is this Mac): it first says what each alert is
+                              (its start time, command line, parent
+                              process and last lines in the unified log,
+                              which name who asked for it), sends each a TERM, waits 3
+                              seconds for the window server to settle, lists
+                              the alerts again, and repeats until none runs,
+                              because ending one often shows the next. An
+                              alert that a TERM and then a KILL leave
+                              running fails the command, which names it
+                              and what kill said; 20 readings that each
+                              find an alert fail it too. It ends an alert
+                              that asks the person for an answer, a
+                              password prompt among them, without that
+                              answer
   {remote run}
                               run the command on a host, in a worktree of the
                               host's clone with the commit <ref> names checked

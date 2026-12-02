@@ -221,7 +221,8 @@ esac"#,
             front: crate::host_display::FrontApp {
                 name: Some("UserNotificationCenter".to_string()),
                 pid: 812,
-            }
+            },
+            alerts: Vec::new(),
         }))
     );
     assert_eq!(

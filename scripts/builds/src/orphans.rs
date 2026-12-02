@@ -313,7 +313,8 @@ impl crate::command::Command {
                 | host::List
                 | host::Cache
                 | host::Remove
-                | host::ClearXcode,
+                | host::ClearXcode
+                | host::AlertsEnd,
             )
             | Checks(checks::Whole | checks::Stats | checks::List | checks::Tests)
             | Review(

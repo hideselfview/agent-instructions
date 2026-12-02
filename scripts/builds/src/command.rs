@@ -254,6 +254,7 @@ declare! {
             Cache => [["host", "cache"]], ["builds host cache"];
             Remove => [["host", "remove"]], ["builds host remove <name>"];
             ClearXcode => [["host", "clear-xcode"]], ["builds host clear-xcode <name>"];
+            AlertsEnd => [["host", "alerts", "end"]], ["builds host alerts end <name>"];
         }
         Remote(remote::Remote) {
             Run => [["remote", "run"]], [

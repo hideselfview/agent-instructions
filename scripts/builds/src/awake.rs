@@ -411,7 +411,8 @@ impl crate::command::Command {
                 | host::List
                 | host::Cache
                 | host::Remove
-                | host::ClearXcode,
+                | host::ClearXcode
+                | host::AlertsEnd,
             ) => true,
             Help
             | Ack

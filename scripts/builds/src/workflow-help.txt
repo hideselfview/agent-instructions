@@ -846,7 +846,9 @@ leaves to the coordinator.
     does not answer. builds holds each such step there until the reason
     ends. The line names the host and the reason, and for a held step its
     build, its checkout, the step and how long it has waited; for an alert,
-    it names the alert, its pid and the command that ends it. Unlock the
-    screen, answer or close the alert, or open the lid or attach a display,
+    it names the alert in front and each other alert that runs, with their
+    pids, and the command that ends them all and looks again until none
+    runs (`builds host alerts end <host>`), since alerts come in waves.
+    Unlock the screen, answer or close the alerts, or open the lid or attach a display,
     on that Mac. A build that Chrome holds goes on once the window server
     answers (`builds help`, APP BUILDS).
