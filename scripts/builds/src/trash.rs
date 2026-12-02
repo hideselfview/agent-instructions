@@ -117,7 +117,7 @@ pub fn remove_or_warn(path: &Path) -> bool {
 /// harmlessly while something is left in it). The files in <holds> stay open
 /// in it, so their locks last as long as it runs. <volume> is the build
 /// volume that records it (process.rs).
-fn spawn_rm(
+pub fn spawn_rm(
     volume: &Path,
     paths: &[PathBuf],
     then_rmdir: Option<&Path>,

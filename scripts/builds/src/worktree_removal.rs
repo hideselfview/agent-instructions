@@ -24,7 +24,6 @@ use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::output::note;
 use crate::places::Places;
-use crate::process::Detached;
 
 /// The folder of <main>'s repo that holds the entries.
 fn entries_folder(main: &Path) -> PathBuf {
@@ -134,19 +133,13 @@ pub fn finish(main: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Starts the deletion of <entry>, in the order `delete` takes, in a process
-/// that runs on when this one ends. A failure to start leaves only bytes
-/// nothing references, which the next `finish` deletes, so it fails no caller.
+/// Starts the deletion of <entry>, files first and then the git dir, which
+/// is the order `delete` takes, in a process that runs on when this one ends.
+/// A failure to start leaves only bytes nothing references, which the next
+/// `finish` deletes, so it fails no caller.
 fn delete_in_background(places: &Places, entry: &Path) {
-    let mut command = std::process::Command::new("sh");
-    command
-        .args(["-c", r#"rm -rf "$1/files" && rm -rf "$1""#, "sh"])
-        .arg(entry)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let purpose = format!("delete the removed worktree in {}", entry.display());
-    if let Err(error) = Detached::start(&places.root, &mut command, &purpose) {
+    let parts = [entry.join("files"), entry.join("git")];
+    if let Err(error) = crate::trash::spawn_rm(&places.root, &parts, Some(entry), &[]) {
         note(format!(
             "warning: could not start deleting the removed worktree in {}: {}; the next command that picks or retires a worktree of the repo deletes it",
             entry.display(),

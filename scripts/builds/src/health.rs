@@ -1454,11 +1454,14 @@ pub struct WorktreeReads<'a> {
 pub fn health(tool: &Tool) -> Result<Health> {
     let projects = stores(&tool.places);
     let mut timing = crate::health_timing::Timing::start("the health reading");
+    let reads = crate::review::verdicts::Reads::with_root(crate::review::rules::installed_root(
+        &tool.places.home,
+    ));
     let health = read_health(
         tool,
         &project_lists(&projects),
         &projects,
-        ReviewRecords::Read,
+        Judging::Now(&reads),
         &mut timing,
     );
     if let Some(line) = timing.slow_line() {
@@ -1474,17 +1477,9 @@ fn project_lists(projects: &Result<Vec<Store>>) -> std::result::Result<Vec<Loade
         .map_err(ToString::to_string)
 }
 
-/// Whether a reading judges each branch's review records now
-/// (`Judging`): the report's fallback reading does not.
-#[derive(Clone, Copy)]
-enum ReviewRecords {
-    Read,
-    Skip,
-}
-
 /// The reading that `builds health` reports: the daemon's, when it answers,
 /// else one read here that leaves out the review records of each branch
-/// (`ReviewRecords`), so that the report comes within the minute whether or
+/// (`Judging::Skipped`), so that the report comes within the minute whether or
 /// not the daemon has finished reading.
 fn report_health(
     tool: &Tool,
@@ -1500,7 +1495,7 @@ fn report_health(
     timing.done("ask the daemon");
     match cached {
         Some(health) => Ok(health),
-        None => read_health(tool, loaded, projects, ReviewRecords::Skip, timing),
+        None => read_health(tool, loaded, projects, Judging::Skipped, timing),
     }
 }
 
@@ -1508,7 +1503,7 @@ fn read_health(
     tool: &Tool,
     loaded: &std::result::Result<Vec<Loaded>, String>,
     projects: &Result<Vec<Store>>,
-    reviews: ReviewRecords,
+    reviews: Judging,
     timing: &mut crate::health_timing::Timing,
 ) -> Result<Health> {
     let now = tool.now;
@@ -1589,9 +1584,6 @@ fn read_health(
         });
     }
     timing.done("read: claims and git");
-    let review_reads = crate::review::verdicts::Reads::with_root(
-        crate::review::rules::installed_root(&tool.places.home),
-    );
     let lists = lists_findings(
         &tool.places,
         projects
@@ -1610,10 +1602,7 @@ fn read_health(
                     tool.program.clone(),
                 ),
             ),
-            reviews: match reviews {
-                ReviewRecords::Read => Judging::Now(&review_reads),
-                ReviewRecords::Skip => Judging::Skipped,
-            },
+            reviews,
         },
     )?;
     timing.done("read: lists findings");
