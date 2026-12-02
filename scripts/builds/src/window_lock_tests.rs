@@ -138,12 +138,9 @@ fn two_shot_captures_share_a_host_and_a_focus_run_waits_for_both() {
     });
 }
 
-/// A shared capture holds the display, an exclusive run begins to wait, and
-/// then a second shared capture begins to wait: the second takes the display
-/// only after the exclusive run has had it, on a remote host and on this Mac.
-#[test]
-fn runs_take_a_hosts_display_in_the_order_they_began_to_wait() {
-    for host in ["m1", crate::host::LOCAL] {
+/// Runs the case both tests below name on <host>.
+fn runs_take_the_display_in_the_order_they_began_to_wait(host: &str) {
+    {
         let scratch = Scratch::new("window-order");
         let places = scratch.places();
         let first = take_access(&places, host, "shots", Access::Shared, &|_| (), &|| false)
@@ -168,8 +165,6 @@ fn runs_take_a_hosts_display_in_the_order_they_began_to_wait() {
                     .unwrap()
                     .unwrap();
                     taken.send(name).unwrap();
-                    // The next run takes the display once this one lets go.
-                    std::thread::sleep(SETTLE);
                     drop(window);
                 }));
                 // The run joined the line and found the display held before
@@ -187,6 +182,20 @@ fn runs_take_a_hosts_display_in_the_order_they_began_to_wait() {
             assert_eq!(names, ["ui tests", "shots"], "on {host}");
         });
     }
+}
+
+/// A shared capture holds the display, an exclusive run begins to wait, and
+/// then a second shared capture begins to wait: the second takes the display
+/// only after the exclusive run has had it, on a remote host.
+#[test]
+fn runs_take_a_remote_hosts_display_in_the_order_they_began_to_wait() {
+    runs_take_the_display_in_the_order_they_began_to_wait("m1");
+}
+
+/// The same order on this Mac.
+#[test]
+fn runs_take_this_macs_display_in_the_order_they_began_to_wait() {
+    runs_take_the_display_in_the_order_they_began_to_wait(crate::host::LOCAL);
 }
 
 #[test]

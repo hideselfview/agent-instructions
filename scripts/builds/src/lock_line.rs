@@ -115,9 +115,20 @@ impl Ticket {
                     crate::whole_file::remove_if_present(&ahead)?;
                 }
                 Ok(None) => return Ok(false),
-                // The file went between the listing and the wait.
-                Err(_) if !ahead.exists() => {}
-                Err(error) => return Err(error),
+                Err(error) => {
+                    // A stop signal ends the wait, whether or not the file
+                    // is gone.
+                    crate::lock::refuse_when_stopped(&format!("waited for {waiting_for}"))?;
+                    if ahead.exists() {
+                        return Err(error);
+                    }
+                    // The run ahead removed its file between the listing and
+                    // the wait: it no longer waits.
+                    crate::output::note(format!(
+                        "{} went before this run waited on it",
+                        ahead.display()
+                    ));
+                }
             }
         }
         Ok(true)
