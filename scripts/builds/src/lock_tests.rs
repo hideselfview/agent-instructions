@@ -105,6 +105,27 @@ fn a_build_in_a_group_finishes_or_fails_with_its_exit_status() {
 }
 
 #[test]
+fn a_build_holds_its_checkouts_build_guard_so_no_deletion_empties_the_checkout() {
+    let scratch = Scratch::new("lock-guard");
+    let places = places(&scratch);
+    let lane = Lane::MAC;
+    let root = places.root.join("demo").join("app-1");
+    std::fs::create_dir_all(root.join("target")).unwrap();
+    std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
+    let held = take(&places, &crate::testing::no_ssh(), "demo", lane).unwrap();
+    assert_eq!(held.checkout, "app-1");
+    assert!(matches!(
+        crate::units::lock_guard_creating(&root.join("target")).unwrap(),
+        crate::units::Guard::Busy
+    ));
+    held.release();
+    assert!(matches!(
+        crate::units::lock_guard_creating(&root.join("target")).unwrap(),
+        crate::units::Guard::Held(_)
+    ));
+}
+
+#[test]
 fn an_android_step_can_leave_a_daemon_without_holding_the_checkout() {
     use std::io::Read;
     use std::os::fd::OwnedFd;

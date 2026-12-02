@@ -290,6 +290,11 @@ struct Takes {
 
 /// A build's reservation of an app checkout and its place in the lane's queue.
 pub struct Held {
+    /// The shared hold on the checkout's build guard (`checkout_guard`),
+    /// declared first so it drops first: no deletion of the checkout's build
+    /// files may start while the build still uses the checkout, and none is
+    /// held up once it ends.
+    _guard: Option<File>,
     /// Declared before the ticket, so it drops first: a waiter that gets the
     /// ticket must find the checkout free.
     lock: File,
@@ -495,6 +500,7 @@ impl Held {
             (None, None) => unreachable!("a build with no place is in its agent's checkout"),
         };
         let held = Held {
+            _guard: checkout_guard(&places, &repo, &checkout)?,
             lock,
             ticket,
             queue,
@@ -531,6 +537,24 @@ impl Drop for Held {
             ));
         }
     }
+}
+
+/// The shared hold on the build guard of <checkout>, an app checkout of <repo>
+/// on this Mac, taken once a build has the checkout's lock. Every deletion of
+/// the checkout's build files (a prune, the floor, a relief) takes that guard
+/// exclusively without waiting and leaves the files while a build holds it
+/// (`units::hold_guard`), so none empties a checkout a build is about to
+/// use. None for a checkout on a host, whose build files are on that host,
+/// and for one with no build root yet.
+fn checkout_guard(places: &Places, repo: &str, checkout: &str) -> Result<Option<File>> {
+    if crate::app_remote::split(checkout).is_some() {
+        return Ok(None);
+    }
+    let root = places.root.join(repo).join(checkout);
+    if !root.is_dir() {
+        return Ok(None);
+    }
+    crate::flock::lock_creating(&root.join(crate::units::GUARD), libc::LOCK_SH).map(Some)
 }
 
 /// What each host answered to one question, asked once for each when a build
@@ -1331,6 +1355,7 @@ fn take_in(
     let mut hosts = Hosts::new(at);
     let (ticket, lock, checkout) = acquire(at, takes, grows, owner, &mut hosts)?;
     let held = Held {
+        _guard: checkout_guard(places, repo, &checkout)?,
         lock,
         ticket,
         queue,
