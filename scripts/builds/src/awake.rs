@@ -8,9 +8,7 @@
 //! holds PreventUserIdleSystemSleep from its start to its end, which keeps
 //! the Mac from sleeping because nobody uses it, on battery as on power, and
 //! PreventSystemSleep, which on power also keeps it awake with its lid closed
-//! and through maintenance wakes, where the first has no effect: on
-//! 2026-12-01 a MacBook host on power slept for two to three seconds every
-//! ten while it held only the first, and ssh ended its builds' connections. A
+//! and through maintenance wakes, where the first has no effect. A
 //! command that runs on a host for another Mac has no builds process of its
 //! own there, so the script that runs it starts one that holds the host's
 //! assertion until the script ends (`hold_while`, remote.rs `run_script`).
