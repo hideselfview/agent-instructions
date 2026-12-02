@@ -50,7 +50,7 @@ class Stopped extends Error {}
 // Makes `el` a copy that waits on the frame `start` draws and, on each tap,
 // goes back there and runs `run` once. Each rest takes a length within 7% of
 // what the scene asks, different on each play. `head` follows the run on the
-// copy's timeline: `run` moves it on to each next row. A click on a row of the
+// copy's timeline: `run` starts each of its rows. A click on a row of the
 // timeline plays the copy from that row: the run goes through the rows before
 // it at once, with transitions off, and plays on from the row's start.
 const playable = (el: HTMLElement, start: () => void, run: Run, head: Playhead) => {
@@ -167,12 +167,12 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
 };
 
 // A timeline's playhead while its copy plays: a line that moves across the
-// bars, and a highlight on the row that plays. `next` starts the next row,
+// bars, and a highlight on the row that plays. `at` starts a row,
 // `end` puts the line at the end, `clear` hides both, and `index` is the row
 // that plays, -1 before the first. `reached` sets what runs each time a row
 // starts, and `pick` what runs when the person clicks a row, with its index.
 type Playhead = {
-  next: () => void;
+  at: (row: number) => void;
   end: () => void;
   clear: () => void;
   index: () => number;
@@ -230,9 +230,11 @@ const drawTimeline = (after: HTMLElement, { beats, end }: Timeline): Playhead =>
     pick(then) {
       rows.forEach((row, n) => row.addEventListener('click', () => then(n)));
     },
-    next() {
-      if (k + 1 >= beats.length) return;
-      k++;
+    at(row) {
+      // The timeline measured the same run, so a play that reaches a row it
+      // lacks does not play the same way each time.
+      if (row < 0 || row >= beats.length) throw new Error(`The play reached row ${row + 1} of a timeline that measured ${beats.length}.`);
+      k = row;
       since = performance.now();
       onReach();
       light(k);
@@ -278,8 +280,8 @@ export async function sceneCards(whole: HTMLElement, grid: HTMLElement, make: (s
     };
     const timeline = await timelineOf(make, startPart, runPart);
     const head = drawTimeline(one.el.parentElement!, timeline);
-    // The part's beats move its playhead on, as the scene names each one.
-    one.el.addEventListener('scene-beat', () => head.next());
+    // Each beat the scene names starts the next row of the part's timeline.
+    one.el.addEventListener('scene-beat', () => head.at(head.index() + 1));
     playable(one.el, () => startPart(one.scene), (step, tween, rest) => runPart(one.scene, step, tween, rest), head);
     const last = parts[parts.length - 1];
     parts.push({ what: all.scene.parts[k].name, at: last ? last.at + last.ms : 0, ms: timeline.end });
@@ -289,8 +291,8 @@ export async function sceneCards(whole: HTMLElement, grid: HTMLElement, make: (s
   // The whole scene's timeline lists its parts, so each part moves it on.
   playable(all.el, all.scene.reset, async (step, tween, rest) => {
     all.scene.listen?.();
-    for (const part of all.scene.parts) {
-      head.next();
+    for (const [row, part] of all.scene.parts.entries()) {
+      head.at(row);
       await part.run(step, tween, rest);
     }
   }, head);
