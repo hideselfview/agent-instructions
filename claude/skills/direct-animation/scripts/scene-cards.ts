@@ -97,12 +97,16 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
   const beats: Beat[] = [];
   el.addEventListener('scene-beat', (e) => beats.push({ what: (e as CustomEvent<string>).detail, at: now, ms: 0 }));
   start(scene);
-  let finished = false;
-  const running = run(scene, step, tween, step).then(() => { finished = true; });
+  // The run's outcome once it settles: done, or the error it threw.
+  let outcome: { error?: unknown } | undefined;
+  const running = run(scene, step, tween, step).then(
+    () => { outcome = {}; },
+    (error) => { outcome = { error }; },
+  );
   const drained = () => new Promise((resolve) => setTimeout(resolve, 0));
   try {
     await drained();
-    while (!finished) {
+    while (!outcome) {
       if (!timers.length) throw new Error('A scene awaited something other than step, tween or rest, so its timeline cannot be measured.');
       timers.sort((a, b) => a.at - b.at);
       const next = timers.shift()!;
@@ -111,6 +115,7 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
       await drained();
     }
     await running;
+    if ('error' in outcome) throw outcome.error;
   } finally {
     scene.reset();
     slot.remove();
