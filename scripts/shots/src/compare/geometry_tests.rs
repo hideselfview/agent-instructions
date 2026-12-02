@@ -28,7 +28,7 @@ fn board() -> Vec<Element> {
 fn warnings(board: &[Element], shot: &[Element]) -> Vec<Warning> {
     let pairs = compare(Platform::Android, board, shot, Slots::NONE).pairs;
     let offset = frame_offset(board, shot, &pairs);
-    let mut all = boxes(board, shot, &pairs, offset, 0.0);
+    let mut all = boxes(board, shot, &pairs, offset, 0.0, false);
     all.extend(fonts(board, shot, &pairs));
     all
 }
@@ -218,7 +218,7 @@ fn texts_of_another_width_give_the_horizontal_offset_when_nothing_else_does() {
 fn warnings_with_slack(board: &[Element], shot: &[Element], slack: f64) -> Vec<String> {
     let pairs = compare(Platform::Android, board, shot, Slots::NONE).pairs;
     let offset = frame_offset(board, shot, &pairs);
-    boxes(board, shot, &pairs, offset, slack)
+    boxes(board, shot, &pairs, offset, slack, false)
         .iter()
         .map(Warning::sentence)
         .collect()
@@ -248,6 +248,52 @@ fn a_text_width_within_the_rounding_of_its_glyph_advances_is_the_same_layout() {
     assert_eq!(warnings_with_slack(&board, &shot, 0.25).len(), 1);
     shot[0].bounds.width += 4.0;
     assert!(warnings_with_slack(&board, &shot, 0.25).is_empty());
+}
+
+/// The geometry warnings of two lists whose shot sets its text in another font
+/// than the board: `slack` points for each glyph, and a wrap that may differ.
+fn warnings_in_another_font(board: &[Element], shot: &[Element], slack: f64) -> Vec<String> {
+    let pairs = compare(Platform::Ios, board, shot, Slots::NONE).pairs;
+    let offset = frame_offset(board, shot, &pairs);
+    boxes(board, shot, &pairs, offset, slack, true)
+        .iter()
+        .map(Warning::sentence)
+        .collect()
+}
+
+fn note(width: f64, height: f64) -> Element {
+    let mut e = boxed(
+        Role::Text,
+        "Shared so they can join.",
+        20.0,
+        10.0,
+        width,
+        height,
+    );
+    e.text = Some(TextStyle {
+        size: Some(12.0),
+        weight: Some(400),
+        color: None,
+    });
+    e
+}
+
+#[test]
+fn a_text_in_another_font_may_wrap_at_another_word() {
+    // The board wraps the note on three lines, the shot on two, 70 pt of
+    // width apart: the fonts set that apart, so no height or width is compared.
+    let board = vec![note(320.0, 46.0)];
+    let shot = vec![note(250.0, 30.0)];
+    assert!(warnings_in_another_font(&board, &shot, 0.5).is_empty());
+    // The same heights in the same font are a difference.
+    assert!(!warnings(&board, &shot).is_empty());
+}
+
+#[test]
+fn a_single_line_text_keeps_its_height_in_another_font() {
+    let board = vec![note(120.0, 15.0)];
+    let shot = vec![note(120.0, 18.0)];
+    assert_eq!(warnings_in_another_font(&board, &shot, 0.5).len(), 1);
 }
 
 #[test]
@@ -414,10 +460,13 @@ fn a_folded_run_is_compared_by_the_union_of_its_boxes() {
     let shot = vec![boxed(Role::Text, "Title Artist", 10.0, 10.0, 60.0, 30.0)];
     let pairs = compare(Platform::Android, &board, &shot, Slots::NONE).pairs;
     assert_eq!(pairs.len(), 1);
-    assert!(boxes(&board, &shot, &pairs, (0.0, 0.0), 0.0).is_empty());
+    assert!(boxes(&board, &shot, &pairs, (0.0, 0.0), 0.0, false).is_empty());
     assert_eq!(frame_offset(&board, &shot, &pairs), (0.0, 0.0));
     // A shot text that is taller than the run still warns.
     let tall = vec![boxed(Role::Text, "Title Artist", 10.0, 10.0, 60.0, 50.0)];
     let pairs = compare(Platform::Android, &board, &tall, Slots::NONE).pairs;
-    assert_eq!(boxes(&board, &tall, &pairs, (0.0, 0.0), 0.0).len(), 1);
+    assert_eq!(
+        boxes(&board, &tall, &pairs, (0.0, 0.0), 0.0, false).len(),
+        1
+    );
 }

@@ -49,6 +49,12 @@ pub(crate) struct Allowances {
     /// platform's text rounds each glyph's advance to a whole pixel. None
     /// when the platform's text does not round.
     pub(crate) glyph_advance_pixels: Option<f64>,
+    /// How far, in points, a text's width or place may differ for each glyph
+    /// because the board draws it in the browser's font and the shot in the
+    /// platform's own (SF on iOS), whose advances differ. The same difference
+    /// moves a line's wrap point, so a text of several lines may have another
+    /// number of lines. None when the shot's font is the board's.
+    pub(crate) board_font_advance_points: Option<f64>,
     /// Whether a title text's box spans the title bar, so that a board's text
     /// box is the line it sits on.
     pub(crate) spanning_title_box: bool,
@@ -147,6 +153,7 @@ impl Backend for Mac {
     fn allowances(&self) -> Allowances {
         Allowances {
             glyph_advance_pixels: None,
+            board_font_advance_points: None,
             spanning_title_box: true,
             window_corners: true,
             text_joints: SWIFTUI_JOINTS,
@@ -197,6 +204,9 @@ impl Backend for Ios {
     // for the joints of SwiftUI's texts.
     fn allowances(&self) -> Allowances {
         Allowances {
+            // The boards' text is measured in the browser's font and the
+            // app's in SF: they differ by up to half a point for a glyph.
+            board_font_advance_points: Some(0.5),
             text_joints: SWIFTUI_JOINTS,
             ..Web.allowances()
         }
@@ -240,6 +250,7 @@ impl Backend for Android {
             // pixel, so each glyph sets a width or a place off by up to half
             // a pixel.
             glyph_advance_pixels: Some(0.5),
+            board_font_advance_points: None,
             spanning_title_box: false,
             window_corners: false,
             text_joints: &[" "],
@@ -279,6 +290,7 @@ impl Backend for Web {
     fn allowances(&self) -> Allowances {
         Allowances {
             glyph_advance_pixels: None,
+            board_font_advance_points: None,
             spanning_title_box: false,
             window_corners: false,
             text_joints: &[" "],

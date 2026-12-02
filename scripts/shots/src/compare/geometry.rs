@@ -140,6 +140,17 @@ fn lies_inside(board: &Bounds, shot: &Bounds) -> bool {
         && shot.y + shot.height <= board.y + board.height + EDGE_TOLERANCE
 }
 
+/// Whether the text <board> or its pair <shot> is set on more than one line:
+/// taller than one and a half times its font size.
+fn has_several_lines(board: &Element, shot: &Element) -> bool {
+    [board, shot].into_iter().any(|e| {
+        e.text
+            .as_ref()
+            .and_then(|text| text.size)
+            .is_some_and(|size| e.bounds.height > size * 1.5)
+    })
+}
+
 /// The glyphs of the labels of <pairs> that start at or left of the left edge
 /// of <at>, a box of <board>, and share most of its height: its own label and
 /// those before it on its line.
@@ -174,12 +185,18 @@ fn spans_container(board: &Bounds, shot: &Bounds) -> bool {
 /// every element with a label, a text and a control alike (a chip's width and
 /// place come from its label), also for a control that no label sizes, which
 /// the checker cannot tell from a chip.
+///
+/// When `wraps_by_font` (the board's font differs from the shot's, so
+/// `glyph_slack` is the font's), a text of several lines on either side may
+/// wrap at another word, so its height is not compared: no board or app change
+/// closes a line count that the two fonts set apart.
 pub(crate) fn boxes(
     board: &[Element],
     shot: &[Element],
     pairs: &[(Entry, Entry)],
     offset: (f64, f64),
     glyph_slack: f64,
+    wraps_by_font: bool,
 ) -> Vec<Warning> {
     let mut warnings = Vec::new();
     for (b, s) in pairs {
@@ -208,7 +225,14 @@ pub(crate) fn boxes(
                     .then(|| {
                         Axis::start_and_length(from.y, from.height, to_bounds.y, to_bounds.height)
                     })
-                    .flatten(),
+                    .flatten()
+                    .map(|axis| {
+                        if wraps_by_font && has_several_lines(&board[b.index], to) {
+                            Axis { grow: 0.0, ..axis }
+                        } else {
+                            axis
+                        }
+                    }),
             )
         } else if is_glyph_in_box(b.kind, &from, &to_bounds) && lies_inside(&from, &to_bounds) {
             (None, None)

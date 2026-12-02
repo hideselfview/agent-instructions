@@ -510,13 +510,15 @@ pub(crate) fn warnings(
     let allowances = backend::of(platform).allowances();
     let glyph_slack = allowances
         .glyph_advance_pixels
-        .map_or(0.0, |pixels| pixels / shot.scale);
+        .map_or(0.0, |pixels| pixels / shot.scale)
+        + allowances.board_font_advance_points.unwrap_or(0.0);
     found.extend(geometry::boxes(
         board.elements,
         shot.elements,
         pairs,
         offset,
         glyph_slack,
+        allowances.board_font_advance_points.is_some(),
     ));
     found.extend(geometry::fonts(board.elements, shot.elements, pairs));
     found.extend(colour::pairs(platform, board, shot, pairs));
