@@ -96,52 +96,32 @@ fn script(rows: Option<&str>) -> String {
   }};
   const plain = (text) => text.replace(/\s+/g, ' ').trim();
   const ATTRIBUTES = ['aria-label', 'title', 'placeholder', 'alt', 'value'];
-  // The words the elements show: each element's whole text and each of its
-  // text nodes', and the attributes that name or fill an element.
+  // The words the elements show, as [whole texts, pieces]: the pieces are the
+  // attributes that name or fill an element and each of its text nodes, which
+  // a prop's value can be part of ("Back to " and `albums`); the whole texts
+  // are each element's text, which holds its children's, and a prop's value
+  // can only equal one.
   const wordsOf = (nodes) => {{
-    const words = new Set();
+    const wholes = new Set();
+    const pieces = new Set();
     for (const top of nodes) {{
       if (top instanceof Text) {{
-        words.add(plain(top.textContent));
+        pieces.add(plain(top.textContent));
         continue;
       }}
       for (const element of [top, ...top.querySelectorAll('*')]) {{
-        words.add(plain(element.textContent || ''));
+        wholes.add(plain(element.textContent || ''));
         for (const name of ATTRIBUTES) {{
           const value = element.getAttribute(name);
-          if (value) words.add(plain(value));
+          if (value) pieces.add(plain(value));
         }}
-        if (typeof element.value === 'string') words.add(plain(element.value));
+        if (typeof element.value === 'string') pieces.add(plain(element.value));
         for (const child of element.childNodes) {{
-          if (child.nodeType === 3) words.add(plain(child.textContent));
+          if (child.nodeType === 3) pieces.add(plain(child.textContent));
         }}
       }}
     }}
-    return words;
-  }};
-  // The words an element shows in one piece: the attributes that name or fill
-  // it and each of its text nodes, which a prop's value can be part of
-  // ("Back to " and `albums`), unlike an element's whole text, which holds
-  // its children's.
-  const piecesOf = (nodes) => {{
-    const pieces = [];
-    for (const top of nodes) {{
-      if (top instanceof Text) {{
-        pieces.push(plain(top.textContent));
-        continue;
-      }}
-      for (const element of [top, ...top.querySelectorAll('*')]) {{
-        for (const name of ATTRIBUTES) {{
-          const value = element.getAttribute(name);
-          if (value) pieces.push(plain(value));
-        }}
-        if (typeof element.value === 'string') pieces.push(plain(element.value));
-        for (const child of element.childNodes) {{
-          if (child.nodeType === 3) pieces.push(plain(child.textContent));
-        }}
-      }}
-    }}
-    return pieces;
+    return [wholes, pieces];
   }};
   // Does <piece> contain <value> as whole words?
   const within = (piece, value) => {{
@@ -191,10 +171,9 @@ fn script(rows: Option<&str>) -> String {
         const props = kept(given === null ? actual : given);
         const nodes = nodesOf(fiber);
         const strings = Object.entries(props).filter(([, v]) => typeof v === 'string' && plain(v));
-        const shown = strings.length ? wordsOf(nodes) : new Set();
-        const pieces = strings.length ? piecesOf(nodes) : [];
+        const [wholes, pieces] = strings.length ? wordsOf(nodes) : [new Set(), new Set()];
         const words = strings
-          .filter(([, v]) => shown.has(plain(v)) || pieces.some((piece) => within(piece, plain(v))))
+          .filter(([, v]) => wholes.has(plain(v)) || [...pieces].some((piece) => within(piece, plain(v))))
           .map(([k]) => k);
         found.push({{ component, props, words, in_row: inRow(nodes), draws: nodes.length > 0, by_page }});
       }}
