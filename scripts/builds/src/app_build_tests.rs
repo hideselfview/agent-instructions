@@ -1966,6 +1966,7 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
                 step("macos", StepKind::Step, StepResult::Passed),
                 step("shots mac.a.one", StepKind::Shots, shots),
             ],
+            base: None,
         };
         crate::app_timing::record(&store.database(), &run).unwrap();
     };

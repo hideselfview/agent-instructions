@@ -497,6 +497,7 @@ mod stalled_claims {
                 outcome: crate::run_end::RunEnd::Passed,
                 load: None,
                 steps: Vec::new(),
+                base: None,
             },
         )
         .unwrap();

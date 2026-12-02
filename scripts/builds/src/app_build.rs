@@ -2190,6 +2190,8 @@ struct Timing {
     steps: Vec<StepRecord>,
     /// The commit the run checked out to build; None until it checks one out.
     commit: Option<String>,
+    /// The merge base the run built, once it has (`ensure_base`).
+    base: Option<crate::app_build_bases::BaseBuild>,
 }
 
 /// The queue wait and checkout `lock::Held` records, with the checkout
@@ -2220,6 +2222,7 @@ impl Timing {
             held: None,
             steps: Vec::new(),
             commit: None,
+            base: None,
         }
     }
 
@@ -2263,6 +2266,7 @@ impl Timing {
             outcome,
             load: held.load,
             steps: self.steps,
+            base: self.base,
         };
         crate::handed_runs::record(places, &run, project).context(|| {
             format!(
@@ -3204,6 +3208,7 @@ impl<'a> LaneBuild<'a> {
         let pictures = shots_cache::AppPictures::of(places, repo, lane, &tree);
         let query = capture_query(&config, lane, &wanted)?;
         let selection = MergeBase::commands(lane, &wanted);
+        let steps_before = timing.steps.len();
         let ran = pictures.while_held(Some(&query), |cached_shots| {
             let run = CommitRun {
                 sha: &sha,
@@ -3221,6 +3226,37 @@ impl<'a> LaneBuild<'a> {
             };
             self.run_commit(site, held, built_file, timing, run)
         })?;
+        // A step that builds failing at the merge base says origin/main does
+        // not build in the lane at that commit.
+        let broken = timing.steps[steps_before..]
+            .iter()
+            .position(|step| {
+                step.at_merge_base == Some(true)
+                    && step.kind == StepKind::Step
+                    && !is_capture(&step.name)
+                    && step.result.failure().is_some()
+            })
+            .map(|at| steps_before + at);
+        timing.base = Some(crate::app_build_bases::BaseBuild {
+            commit: base.commit.clone(),
+            failed: broken,
+        });
+        if let Some(at) = broken {
+            let step = &timing.steps[at];
+            let failure = crate::app_build_bases::Failure {
+                step: step.name.clone(),
+                excerpt: step.result.failure().and_then(|said| said.excerpt.clone()),
+            };
+            return Err(Fail::Message(crate::main_broken::broken_words(
+                places,
+                &self.source,
+                repo,
+                lane.word(),
+                &base.commit,
+                &failure,
+            )?)
+            .into());
+        }
         let failed = match ran {
             Ok(Ended::Finished) => None,
             Ok(other) => return Ok((other, Vec::new())),

@@ -31,6 +31,7 @@ fn run() -> RunRecord {
             result: StepResult::Passed,
             shots: None,
         }],
+        base: None,
     }
 }
 

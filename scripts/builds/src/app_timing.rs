@@ -162,6 +162,9 @@ pub struct RunRecord {
     /// checkout; None when the host did not answer.
     pub load: Option<crate::host::Load>,
     pub steps: Vec<StepRecord>,
+    /// The merge base the run built to make the runs its shots compare with;
+    /// None when it built none.
+    pub base: Option<crate::app_build_bases::BaseBuild>,
 }
 
 /// The checked-out commit and the comparisons the run reused for it.
@@ -412,6 +415,9 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     }
     crate::app_build_step_failure::record(&tx, id, &run.steps)?;
     crate::app_build_step_shots::record(&tx, id, &run.steps)?;
+    if let Some(base) = &run.base {
+        crate::app_build_bases::record(&tx, id, base)?;
+    }
     if let Some(commit) = &run.requested_commit {
         crate::app_build_requested_commit::record(&tx, id, commit).context(what)?;
     }
@@ -509,6 +515,7 @@ pub fn read_run(
                 one_minute,
             }),
         steps: Vec::new(),
+        base: crate::app_build_bases::read(&conn, id)?,
     };
     let mut said = crate::app_build_step_failure::read(&conn, id)?;
     let mut used = crate::app_build_step_shots::read(&conn, id)?;

@@ -136,6 +136,7 @@ fn each_shots_step_keeps_its_base_run_and_its_screenshots_in_the_store() {
         outcome: RunEnd::Passed,
         load: None,
         steps: steps(),
+        base: None,
     };
     crate::app_timing::record(&store.database(), &run).unwrap();
     let conn = crate::db::open(&store.database(), crate::db::Make::Never).unwrap();
@@ -175,6 +176,7 @@ fn a_run_read_back_holds_the_steps_with_what_they_used() {
         outcome: RunEnd::Passed,
         load: None,
         steps: steps(),
+        base: None,
     };
     crate::app_timing::record(&path, &run).unwrap();
     assert_eq!(crate::app_timing::read_named_run(&path).unwrap(), run);

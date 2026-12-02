@@ -53,6 +53,7 @@ fn a_web_lanes_build_and_dropped_prefix_are_recorded() {
         outcome: RunEnd::Passed,
         load: None,
         steps: Vec::new(),
+        base: None,
     };
     crate::app_timing::record(&store.database(), &run).unwrap();
     drop_of(&store, "work", Lane::WEB, "web.dashboard.", NOON).unwrap();
@@ -145,6 +146,7 @@ fn the_drop_command_accepts_a_prefix_from_a_build_named_by_commit() {
             result: StepResult::Failed(Default::default()),
             shots: None,
         }],
+        base: None,
     };
     crate::app_timing::record(&store.database(), &run).unwrap();
     let args = [

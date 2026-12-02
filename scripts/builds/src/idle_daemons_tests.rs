@@ -233,6 +233,7 @@ fn a_repo_two_projects_hold_is_read_in_both_projects() {
         outcome: RunEnd::Passed,
         load: None,
         steps: Vec::new(),
+        base: None,
     };
     let android = || lane_use(&places, &ssh, &m1, Platform::Android).unwrap();
 

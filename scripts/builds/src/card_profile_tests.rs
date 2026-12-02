@@ -272,6 +272,7 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
                 result: crate::app_timing::StepResult::Passed,
                 shots: None,
             }],
+            base: None,
         },
     )
     .unwrap();
@@ -605,6 +606,7 @@ fn a_failed_shots_step_names_its_shots_in_the_cards_failures_and_totals() {
                 }),
                 shots: None,
             }],
+            base: None,
         },
     )
     .unwrap();

@@ -351,7 +351,7 @@ pub fn cmd_sync(
 }
 
 /// Where the main checkout of <repo> is on this Mac, whether or not it exists.
-fn main_checkout_path(home: &Path, repo: &str) -> std::path::PathBuf {
+pub fn main_checkout_path(home: &Path, repo: &str) -> std::path::PathBuf {
     home.join(crate::host::clone_path(repo))
 }
 

@@ -96,6 +96,8 @@ pub enum FindingKind {
     LastRun,
     /// A build that holds the lock of a checkout its lane no longer has.
     Lock,
+    /// A lane whose app origin/main failed to build (main_broken.rs).
+    MainBuild,
 }
 
 /// What a finding says, and the command it suggests running, if any. The
@@ -2423,6 +2425,20 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
             .map(|advice| Finding::new(FindingKind::Prune, advice)),
     );
     health.findings.extend(shots_cache_findings(tool));
+    match crate::main_broken::findings(&tool.places, tool.now) {
+        Ok(broken) => health.findings.extend(
+            broken
+                .into_iter()
+                .map(|advice| Finding::new(FindingKind::MainBuild, advice)),
+        ),
+        Err(error) => health.findings.push(Finding::new(
+            FindingKind::MainBuild,
+            Advice::said(format!(
+                "main: builds cannot tell whether origin/main builds in each app lane: {}",
+                error.text()
+            )),
+        )),
+    }
     let shots_hits = crate::shots_hits::read(&tool.places, tool.now).map_err(Fail::text);
     match &shots_hits {
         Ok(rows) => health.findings.extend(

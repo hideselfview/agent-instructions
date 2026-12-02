@@ -3960,6 +3960,23 @@ STATUS, HEALTH AND THE DASHBOARD
                                 saved base run in under 20% of at least 5
                                 comparisons, since a changing environment key
                                 makes every build make the base run again
+                              - under "needs action", each lane whose app
+                                origin/main did not build: a build of a branch
+                                builds the branch's merge base, a commit of
+                                origin/main, to make the runs its shots
+                                compare with, and when a step that builds
+                                fails there, builds records the commit and
+                                the step (the merge base each app-build run
+                                built is in the project's store). The line
+                                names the lane, the commit with its subject
+                                and, when a landing's record names that
+                                commit, the landing's branch and items, and
+                                the lines the step printed. It stays until a
+                                build of a later main commit builds in the
+                                lane. The app-build that met the failure
+                                fails with the same words, "origin/main is
+                                broken for <lane>", since the branch did not
+                                cause it
                               - the busy processes on this Mac and every host
                                 that answers (over 50% of a core
                                 since the host's previous reading, which is
