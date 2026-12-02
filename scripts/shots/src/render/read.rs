@@ -436,8 +436,10 @@ pub(crate) struct Geometry {
 /// applies to the viewport, as does the body's when the root lets overflow
 /// through, so neither clips. With `keepsScrolled`, an ancestor whose content
 /// overflows its box on an axis (a scroll container) does not clip on that
-/// axis: the platform's tree keeps the rows scrolled out of it. The element reader (`GEOMETRY`) and an iOS row's board (preview.rs) clip
-/// alike.
+/// axis: the platform's tree keeps the rows scrolled out of it. The element
+/// reader (`GEOMETRY`) passes the platform's setting. An iOS row's board
+/// (preview.rs) passes none, because its box is the part of the picture that
+/// shows, which a scroll container clips.
 macro_rules! clipping_js {
     () => {
         r#"
