@@ -586,7 +586,7 @@ fn this_mac(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe, 
 }
 
 /// Runs `grow_here` for the android lane of <world>, whose only checkout a
-/// build holds (so a build that joins the line would wait), with this Mac
+/// build holds, for a build that joined the line behind it, with this Mac
 /// answering <probes> one after another and the floor's deletions made as
 /// <rooms> counts; returns what it did and the entries its `add` made.
 fn grow_here_while_a_build_holds_the_lane(
@@ -597,6 +597,10 @@ fn grow_here_while_a_build_holds_the_lane(
     let (said, heard) = channel();
     let free = world.build_on_thread(said);
     heard.recv_timeout(Duration::from_secs(30)).unwrap();
+    // The build that asks has joined the line behind it.
+    let (_ticket, _) = Queue::of(&world.places, "demo", Lane::ANDROID)
+        .join(Where::Anywhere)
+        .unwrap();
     let asked = std::cell::Cell::new(0);
     let added = std::cell::RefCell::new(Vec::new());
     let here = Here {

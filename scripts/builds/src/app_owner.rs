@@ -119,13 +119,6 @@ impl Owners {
             .map(|(_, pid)| *pid)
     }
 
-    /// Whether <owner>'s builds wait for no place in the line: it has a
-    /// checkout, and no build of another agent has it lent.
-    pub fn builds_in_its_own(&self, owner: &Owner) -> bool {
-        self.checkout_of(owner)
-            .is_some_and(|checkout| self.lent_to(checkout).is_none())
-    }
-
     /// Whether <checkout> belongs to an owner, so no other build takes it.
     pub fn reserves(&self, checkout: &str) -> bool {
         self.owner_of(checkout).is_some()

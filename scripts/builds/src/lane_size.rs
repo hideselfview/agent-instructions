@@ -142,14 +142,6 @@ pub fn builds_name(lane: Lane, n: usize) -> String {
     format!("builds-{}-{n}", lane.word())
 }
 
-/// Whether the build that asks has joined the lane's queue.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Joining {
-    Joined,
-    /// It is about to join, and counts as one more that waits.
-    Before,
-}
-
 /// What a lane's queue needs of its pool's checkouts.
 enum Demand {
     /// The builds in the lane's queue have a checkout each.
@@ -167,9 +159,9 @@ enum Demand {
 /// asks the pool for nothing, so the pool, its checkouts and the tickets that
 /// ask it, is what sizing counts (app_owner.rs). The caller holds the lane's
 /// queue guard.
-fn demand(queue: &Queue, lane: Lane, joining: Joining) -> Result<Demand> {
+fn demand(queue: &Queue, lane: Lane) -> Result<Demand> {
     let slots = queue.pool_size()?;
-    let waiting = queue.pool_tickets()? + usize::from(joining == Joining::Before);
+    let waiting = queue.pool_tickets()?;
     if waiting <= slots {
         return Ok(Demand::None);
     }
@@ -179,12 +171,7 @@ fn demand(queue: &Queue, lane: Lane, joining: Joining) -> Result<Demand> {
             lane.word()
         )));
     }
-    let builds = match joining {
-        Joining::Joined => crate::text::counted(waiting - slots, "build waited", "builds waited"),
-        Joining::Before => {
-            crate::text::counted(waiting - slots, "build would wait", "builds would wait")
-        }
-    };
+    let builds = crate::text::counted(waiting - slots, "build waited", "builds waited");
     Ok(Demand::Waits(format!(
         "{builds} for the {} lane's {}",
         lane.word(),
@@ -239,7 +226,7 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Option<String>> {
     let queue = Queue::of(places, repo, lane);
     let lane_guard = queue.guard()?;
     let mut set = places.app_checkouts_recorded(repo, lane)?;
-    let reason = match demand(&queue, lane, Joining::Joined)? {
+    let reason = match demand(&queue, lane)? {
         Demand::None => return Ok(None),
         Demand::AtCap(said) => {
             note(format!("{repo}'s {said}, so builds adds none"));
@@ -308,9 +295,9 @@ pub struct Here<'a> {
     pub add: &'a dyn Fn(AddedBy) -> Result<String>,
 }
 
-/// Adds a checkout of <at>'s lane on this Mac for a build that is about to
-/// join the lane's queue and would wait behind the builds that hold the
-/// lane's locks, when no host can take one (`grow` places a checkout on a
+/// Adds a checkout of <at>'s lane on this Mac for a build that joined the
+/// lane's queue and waits behind the builds that hold the lane's locks, when
+/// no host can take one (`grow` places a checkout on a
 /// host with room first) and this Mac has a core free (`FREE_CORES`): so one
 /// Mac never idles while every build of the lane waits on another. This Mac
 /// takes one only with disk above <floor_kib> by one checkout of the lane;
@@ -334,7 +321,7 @@ pub fn grow_here(
     let queue = Queue::of(places, repo, lane);
     let demanded = {
         let _guard = queue.guard()?;
-        demand(&queue, lane, Joining::Before)?
+        demand(&queue, lane)?
     };
     let reason = match demanded {
         Demand::None => return Ok(None),

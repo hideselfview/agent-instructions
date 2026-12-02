@@ -978,7 +978,7 @@ fn take_free_lock(
 fn acquire(
     at: RepoLane,
     takes: Takes,
-    grows: Option<u64>,
+    grows: Option<Growth>,
     owner: Option<&Owner>,
     hosts: &mut Hosts,
 ) -> Result<(Option<Ticket>, File, String)> {
@@ -1042,8 +1042,11 @@ fn acquire(
                 "{ahead} ahead in {repo}'s {} app queue",
                 lane.word()
             ));
-            if let Some(floor_kib) = grows {
-                crate::lane_size::grow(at, floor_kib, crate::app_timing::now())?;
+            if let Some(growth) = grows {
+                let added = crate::lane_size::grow(at, growth.floor_kib, crate::app_timing::now())?;
+                if let (None, Some(here)) = (added, growth.here) {
+                    here()?;
+                }
             }
         }
         queue.wait_for_turn(&ticket.name)?;
@@ -1125,34 +1128,53 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
     )
 }
 
+/// How a build that has to wait asks for another app checkout: the free-disk
+/// floor a host keeps above (lane_size.rs `grow`), and, for a caller that can
+/// make a checkout on this Mac, how it tries that when no host takes one
+/// (lane_size.rs `grow_here`). A bare floor asks hosts alone.
+#[derive(Clone, Copy)]
+pub struct Growth<'a> {
+    pub floor_kib: u64,
+    pub here: Option<&'a dyn Fn() -> Result<()>>,
+}
+
+impl From<u64> for Growth<'_> {
+    fn from(floor_kib: u64) -> Self {
+        Growth {
+            floor_kib,
+            here: None,
+        }
+    }
+}
+
 /// `take_where_owning` for a build of no agent.
-pub fn take_where(
+pub fn take_where<'a>(
     places: &Places,
     ssh: &Ssh,
     repo: &str,
     lane: Lane,
     allowed: Where,
-    floor_kib: u64,
+    growth: impl Into<Growth<'a>>,
 ) -> Result<Held> {
-    take_where_owning(places, ssh, repo, lane, allowed, floor_kib, None)
+    take_where_owning(places, ssh, repo, lane, allowed, growth, None)
 }
 
 /// `take` with <allowed>: with `Where::Anywhere`, the checkouts on hosts too,
 /// the one on the less loaded host first.
 /// A build that may take a checkout on a host and has to wait adds one on a
-/// host whose free disk stays above <floor_kib> (lane_size.rs). A build of
+/// host whose free disk stays above <growth>'s floor (lane_size.rs). A build of
 /// <owner>, an agent, runs in the checkout the agent owns, which the agent's
 /// first build in the lane takes from the pool (app_owner.rs).
-pub fn take_where_owning(
+pub fn take_where_owning<'a>(
     places: &Places,
     ssh: &Ssh,
     repo: &str,
     lane: Lane,
     allowed: Where,
-    floor_kib: u64,
+    growth: impl Into<Growth<'a>>,
     owner: Option<&Owner>,
 ) -> Result<Held> {
-    let grows = (allowed != Where::Here).then_some(floor_kib);
+    let grows = (allowed != Where::Here).then(|| growth.into());
     take_in(
         RepoLane {
             places,
@@ -1174,13 +1196,13 @@ pub fn take_where_owning(
 /// less the hosts whose lid is closed with no display (host_display.rs) while
 /// another can draw them. When none can, it takes one of those, and its
 /// window steps wait until the host can draw.
-pub fn take_drawing_owning(
+pub fn take_drawing_owning<'a>(
     places: &Places,
     ssh: &Ssh,
     repo: &str,
     lane: Lane,
     allowed: Where,
-    floor_kib: u64,
+    growth: impl Into<Growth<'a>>,
     owner: Option<&Owner>,
 ) -> Result<Held> {
     take_in(
@@ -1194,7 +1216,7 @@ pub fn take_drawing_owning(
             allowed,
             screen: true,
         },
-        Some(floor_kib),
+        Some(growth.into()),
         (owner, crate::app_timing::now()),
     )
 }
@@ -1208,7 +1230,7 @@ pub fn take_drawing_owning(
 fn take_in(
     at: RepoLane,
     takes: Takes,
-    grows: Option<u64>,
+    grows: Option<Growth>,
     started: (Option<&Owner>, i64),
 ) -> Result<Held> {
     let RepoLane {
