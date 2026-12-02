@@ -22,6 +22,10 @@ fix mdformat *.md mdformat {files}
 # library, so a change to a library checks each crate that compiles it.
 fix rustfmt scripts/builds/**/*.rs,scripts/boards/**/*.rs,scripts/shots/**/*.rs rustfmt --edition 2024 {files}
 check clippy scripts/builds/**/*.rs,scripts/builds/**/*.sql,scripts/builds/Cargo.toml,scripts/builds/Cargo.lock,scripts/builds/clippy.toml,scripts/clippy.sh,scripts/boards/**/*.rs,scripts/boards/Cargo.toml,scripts/shots/**/*.rs,scripts/shots/Cargo.toml,scripts/shots/canvas/*,scripts/shots/harness/** scripts/clippy.sh scripts/builds
+# builds for Linux: its Linux-only code and what macOS-only parts leave out
+# (scripts/clippy-linux.sh). A change to a library checks builds, which
+# compiles both libraries.
+check clippy-linux scripts/builds/**/*.rs,scripts/builds/**/*.sql,scripts/builds/Cargo.toml,scripts/builds/Cargo.lock,scripts/builds/clippy.toml,scripts/builds/rust-toolchain.toml,scripts/clippy-linux.sh,scripts/boards/**/*.rs,scripts/boards/Cargo.toml,scripts/shots/**/*.rs,scripts/shots/Cargo.toml scripts/clippy-linux.sh scripts/builds
 check clippy-boards scripts/boards/**/*.rs,scripts/clippy.sh,scripts/boards/Cargo.toml,scripts/boards/Cargo.lock,scripts/boards/runtime/* scripts/clippy.sh scripts/boards
 check clippy-shots scripts/shots/**/*.rs,scripts/clippy.sh,scripts/shots/Cargo.toml,scripts/shots/Cargo.lock,scripts/shots/canvas/*,scripts/shots/harness/**,scripts/boards/**/*.rs,scripts/boards/Cargo.toml,scripts/boards/runtime/* scripts/clippy.sh scripts/shots
 
