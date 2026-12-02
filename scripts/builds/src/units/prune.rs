@@ -594,7 +594,7 @@ fn single_link(path: &Path) -> Result<bool> {
 fn prune_profile(
     profile: &Path,
     units: &Units,
-    (replaced, crowded): (&HashSet<String>, &HashSet<String>),
+    (replaced, crowded): (&HashSet<String>, Option<(Cramped, &HashSet<String>)>),
     kept: &HashSet<String>,
     ages: &Ages,
     run: Run,
@@ -689,6 +689,11 @@ fn prune_profile(
     let objects = unheld;
     let seen = Seen::default();
     let mut freed = 0;
+    let no_crowd = HashSet::new();
+    let (cramped, crowded) = match crowded {
+        Some((cramped, crowded)) => (Some(cramped), crowded),
+        None => (None, &no_crowd),
+    };
     let (crowded_older, replaced_older): (Vec<&Unit>, Vec<&Unit>) = older
         .iter()
         .copied()
@@ -701,19 +706,12 @@ fn prune_profile(
         ),
         (
             &crowded_older,
-            match ages.cramped {
-                Some(cramped) => format!(
+            cramped.map_or_else(String::new, |cramped| {
+                format!(
                     "no build used in {} hours, beyond the {} newest copies of the same thing, while the volume is under its free-space floor",
                     cramped.hours, cramped.keep
-                ),
-                None => {
-                    assert!(
-                        crowded_older.is_empty(),
-                        "units judged copies crowded with no floor rule"
-                    );
-                    String::new()
-                }
-            },
+                )
+            }),
         ),
     ];
     for (group, why) in groups {
@@ -951,10 +949,14 @@ pub fn prune(
                     .map(|(_, hash)| hash.clone())
                     .collect()
             };
+            let crowded_here = here(&judged.crowded);
             freed += prune_profile(
                 profile,
                 units,
-                (&here(&judged.replaced), &here(&judged.crowded)),
+                (
+                    &here(&judged.replaced),
+                    ages.cramped.map(|cramped| (cramped, &crowded_here)),
+                ),
                 &here(&judged.unreadable),
                 ages,
                 run,
