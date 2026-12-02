@@ -635,23 +635,29 @@ pub fn tell_waits(store_dir: &Path) -> Result<()> {
 pub(super) fn waiting_matters(db: &Connection, landing: i64) -> Result<Vec<Waiting>> {
     let mut found = Vec::new();
     for finding in record::findings_of_landing(db, landing)? {
-        if finding.is_unsettled() {
-            found.push(Waiting {
-                finding,
-                wait: Wait::Settle,
-            });
-        } else if let Some(dispute) = dispute_of(db, finding.id)?
-            && waits_for_answer(&finding, &dispute)
-        {
-            found.push(Waiting {
-                finding,
-                wait: Wait::Answer {
-                    disputed_at: dispute.at,
-                },
-            });
-        }
+        found.extend(waiting_on(db, finding)?);
     }
     Ok(found)
+}
+
+/// What <finding> waits on the judge for, or None when it waits for
+/// nothing.
+pub(super) fn waiting_on(db: &Connection, finding: Finding) -> Result<Option<Waiting>> {
+    if finding.is_unsettled() {
+        return Ok(Some(Waiting {
+            finding,
+            wait: Wait::Settle,
+        }));
+    }
+    Ok(match dispute_of(db, finding.id)? {
+        Some(dispute) if waits_for_answer(&finding, &dispute) => Some(Waiting {
+            finding,
+            wait: Wait::Answer {
+                disputed_at: dispute.at,
+            },
+        }),
+        _ => None,
+    })
 }
 
 /// A finding that waits on the judge, and why.

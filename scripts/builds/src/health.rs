@@ -2096,13 +2096,18 @@ pub(crate) fn finish_health(
             tool.rules.still_minutes,
         );
     };
+    let mut timing = crate::health_timing::Timing::start("health's finish");
     assess(&mut health, loaded);
+    timing.done("stillness");
     let lines = match crate::health_fix::release_stalled_claims(tool, ssh, &health) {
         Ok(lines) => {
+            timing.done("release stalled claims");
             if !lines.is_empty() {
                 *loaded = project_lists(projects);
                 health = read_health(tool, loaded, projects)?;
+                timing.done("read health again");
                 assess(&mut health, loaded);
+                timing.done("stillness again");
             }
             lines
         }
@@ -2115,6 +2120,10 @@ pub(crate) fn finish_health(
         Ok(stores) => judge_findings(tool, stores, running),
         Err(error) => vec![judge_discovery_failure(error)],
     };
+    timing.done("judges");
+    if let Some(line) = timing.slow_line() {
+        crate::output::note(line);
+    }
     health.schedule_needed |= !findings.is_empty();
     health.findings.extend(findings);
     Ok((health, lines))
@@ -2127,6 +2136,7 @@ pub fn cmd_health(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         crate::fail!("{}", crate::command::Command::Health.usage_text());
     }
     tool.places.require_volume()?;
+    let mut timing = crate::health_timing::Timing::start("health");
     let mut release_failures = Vec::new();
     if !stop_junk {
         // Before health reads the claims, so the reading shows what is left.
@@ -2146,6 +2156,7 @@ pub fn cmd_health(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             )),
         }
     }
+    timing.done("release idle claims");
     if !stop_junk {
         // After the releases, so a worktree whose claim health just released
         // goes in the same check.
@@ -2162,7 +2173,11 @@ pub fn cmd_health(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             ));
         }
     }
-    let result = report(tool, json, stop_junk, release_failures.clone());
+    timing.done("retire free worktrees");
+    let result = report(tool, json, stop_junk, release_failures.clone(), &mut timing);
+    if let Some(line) = timing.slow_line() {
+        crate::output::note(line);
+    }
     // A later error replaces the report, which would hold the failures, so
     // the failures go to the person here. An exit code 1 follows a printed
     // report.
@@ -2212,7 +2227,13 @@ fn claim_findings(failures: Vec<Advice>) -> Vec<Finding> {
 /// What `builds health` prints once the claims it may release are released:
 /// <release_failures> are the claims it could not check, which the report
 /// lists as findings.
-fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice>) -> Result<()> {
+fn report(
+    tool: &Tool,
+    json: bool,
+    stop_junk: bool,
+    release_failures: Vec<Advice>,
+    timing: &mut crate::health_timing::Timing,
+) -> Result<()> {
     if !stop_junk {
         // Before health reads the main checkouts, so the reading lists only
         // the ones builds could not move.
@@ -2241,6 +2262,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
             )),
         }
     }
+    timing.done("forward mains, close reviews");
     if stop_junk {
         // Judge the shells now, never from the daemon's last reading.
         let (mut lines, mut failed) = crate::shells::stop(&health(tool)?.shells, &tool.places)?;
@@ -2269,6 +2291,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
         }
         Err(error) => crate::output::note(judge_discovery_failure(error).advice.line()),
     }
+    timing.done("tell judges");
     let mut loaded = project_lists(&projects);
     let cached = loaded
         .as_ref()
@@ -2279,6 +2302,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
         Some(health) => health,
         None => read_health(tool, &loaded, &projects)?,
     };
+    timing.done("read health (daemon or fallback)");
     // builds health reads the busy processes itself: the daemon's health
     // holds none, and builds health prints every busy process, not only the
     // ones stuck.rs judges stuck.
@@ -2304,6 +2328,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
     })
     .into_iter()
     .unzip();
+    timing.done("scan and probe hosts");
     let fixed = crate::health_fix::fix_hosts(
         &mut hosts,
         &mut probes,
@@ -2350,6 +2375,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
     for line in &fixed {
         crate::output::note(line);
     }
+    timing.done("fix hosts");
     let mut scans = Vec::new();
     let mut busy = Vec::new();
     let mut measured = Vec::new();
@@ -2389,6 +2415,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
         scans.push((host.clone(), processes.scan));
         busy.push(processes.busy);
     }
+    timing.done("sweep run folders");
     let mut scanned = Scanned::judge(&tool.places, scans, &holders, tool.now);
     let stops =
         crate::health_fix::stop_orphans(std::mem::take(&mut scanned.orphans), &|host, script| {
@@ -2404,6 +2431,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
     }
     scanned.orphans = stops.remaining;
     scanned.forget_stopped(&stops.stopped);
+    timing.done("judge scans, stop orphans");
     let (mut health, releases) = finish_health(
         tool,
         &ssh,
@@ -2416,6 +2444,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
     for line in &releases {
         crate::output::note(line);
     }
+    timing.done("finish health");
     health.findings.extend(claim_findings(release_failures));
     health.findings.extend(dashboard_finding(dashboard));
     let (prune_line, prune_late) = crate::prune_schedule::health(&tool.places, tool.now);
@@ -2456,6 +2485,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
     health
         .findings
         .extend(crate::fsevents_log::finding(&tool.places));
+    timing.done("shots, fsevents findings");
     let queue = crate::host_load::queue(&loaded);
     health.findings.extend(
         crate::host_load::findings(&measured, queue, tool.rules.floor_kib)
@@ -2499,6 +2529,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
             ));
         }
     }
+    timing.done("lane sizes");
     health.findings.extend(process_limits);
     // Read now: a probe in another command, or this one, may have just
     // written or removed one.
@@ -2511,6 +2542,7 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
         &installed,
         &health.locks,
     ));
+    timing.done("read installed builds");
     let caller = crate::health_new::caller_name(&tool.session)?;
     // Read before this run writes its own. A record that cannot be read is a
     // finding, and every line counts as new, since none can be compared.

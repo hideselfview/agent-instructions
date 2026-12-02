@@ -854,6 +854,18 @@ pub fn findings_of_landing(db: &Connection, landing: i64) -> Result<Vec<Finding>
     rows.map(|row| row.sql()).collect()
 }
 
+/// Every finding of a landing that did not end abandoned that nobody has
+/// settled or that has a dispute, which are the only findings that can wait
+/// on the judge, oldest landing first and in the order raised within it.
+pub fn findings_that_may_wait(db: &Connection) -> Result<Vec<Finding>> {
+    let sql = format!(
+        "SELECT {FINDING_COLUMNS} {FINDING_FROM} JOIN review_landing l ON l.id = r.landing_id WHERE l.abandoned_at IS NULL AND (f.settled IS NULL OR f.id IN (SELECT finding_id FROM review_dispute)) ORDER BY r.landing_id, f.id"
+    );
+    let mut statement = db.prepare(&sql).sql()?;
+    let rows = statement.query_map([], finding_from).sql()?;
+    rows.map(|row| row.sql()).collect()
+}
+
 /// Finding <id> as the store holds it.
 pub fn finding_of(db: &Connection, id: i64) -> Result<Finding> {
     let sql = format!("SELECT {FINDING_COLUMNS} {FINDING_FROM} WHERE f.id = ?1");
