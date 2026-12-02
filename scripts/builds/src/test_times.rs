@@ -535,12 +535,9 @@ pub fn breaches(tests: &[TestTime], limits: &TestLimits) -> Vec<String> {
             ));
         }
         if let Some(per_step) = limits.per_step {
+            // A test that reports no steps (Swift Testing's, a JUnit report's)
+            // has none to check.
             let Some(steps) = &test.steps else {
-                lines.push(format!(
-                    "{} has no step times in the run's output, so the limit of {} a step could not be checked",
-                    test.name,
-                    show_duration(per_step)
-                ));
                 continue;
             };
             for step in steps.iter().filter(|step| step.seconds > seconds(per_step)) {

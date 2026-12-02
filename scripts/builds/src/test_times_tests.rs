@@ -175,22 +175,18 @@ fn a_test_named_in_the_limits_has_its_own_time() {
 }
 
 #[test]
-fn a_step_limit_on_a_test_without_step_times_is_named() {
+fn a_step_limit_checks_only_tests_that_report_steps() {
     let limits = TestLimits {
         per_test: Duration::from_secs(60),
         per_step: Some(Duration::from_secs(4)),
         own: Vec::new(),
     };
-    let test = TestTime {
-        is_suite: false,
-        name: "A b".to_string(),
-        seconds: 1.0,
-        passed: true,
-        steps: None,
-    };
-    let lines = breaches(&[test], &limits);
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains("has no step times"), "{lines:?}");
+    assert!(breaches(&read(SWIFT_TESTING), &limits).is_empty());
+    let mut lines = SWIFT_TESTING.to_string();
+    lines.push_str(SCROLL);
+    let breached = breaches(&read(&lines), &limits);
+    assert_eq!(breached.len(), 1, "{breached:?}");
+    assert!(breached[0].contains("testScroll"), "{breached:?}");
 }
 
 #[test]
