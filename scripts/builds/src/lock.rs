@@ -530,6 +530,7 @@ impl Held {
         let repo = self.repo.clone();
         let ssh = self.ssh.clone();
         let owner = self.owner.clone();
+        let worktree = self.worktree.clone();
         let own = self.ticket.is_none().then(|| self.checkout.clone());
         let (lane, takes, joined_at, waited) =
             (self.lane, self.takes.clone(), self.joined_at, self.waited);
@@ -586,7 +587,7 @@ impl Held {
             owner,
             joined_at,
             waited: waited + waiting.elapsed(),
-            worktree: None,
+            worktree,
         };
         held.record(None)?;
         queue::repoint(&held.places, &held.repo, held.lane)?;
