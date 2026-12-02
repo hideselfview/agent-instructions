@@ -3031,3 +3031,40 @@ fn a_file_changed_only_in_comments_is_read_only_by_the_groups_that_judge_comment
         ]
     );
 }
+
+/// A wait that holds a dispute no judge answers ends when a review run closes
+/// the finding, since a closed finding waits for nothing.
+#[test]
+fn a_review_run_that_closes_a_disputed_finding_ends_the_wait_on_it() {
+    let demo = demo("review-close-ends-wait");
+    let fake = fake(&demo.scratch.dir);
+    let side = demo.add_side(1, "agent", "work");
+    demo.commit(&side, "a.rs");
+    fake.answer("alpha", &[("rule-a", Some(BAD))]);
+    let landing = run_review(&demo, &fake, &side, "k").landing.unwrap();
+    let finding = findings_of(&demo, landing)[0].id;
+    settle_as(&demo, finding, "confirmed", "a real break");
+    let stamp = stamp();
+    demo.store
+        .write(&stamp, "dispute", |db| {
+            judge::dispute(db, finding, "the rule allows it", &stamp).map(drop)
+        })
+        .unwrap();
+    let store = demo.store.clone();
+    let waiting = std::thread::spawn(move || {
+        let began = std::time::Instant::now();
+        let said = judge::wait(&store, landing, std::time::Duration::from_secs(60));
+        (said, began.elapsed())
+    });
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    write_commit(&side, "a.rs", "fixed\n");
+    fake.closes("alpha", "rule-a", &[finding]);
+    run_review(&demo, &fake, &side, "k");
+    let (said, waited) = waiting.join().unwrap();
+    let said = said.unwrap();
+    assert!(
+        waited < std::time::Duration::from_secs(30),
+        "the wait ended only at its limit: {waited:?}"
+    );
+    assert!(said.contains("No confirmed finding is open."), "{said}");
+}

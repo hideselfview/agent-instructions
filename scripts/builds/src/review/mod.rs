@@ -484,6 +484,8 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
             }
             Ok((landing, runs))
         })?;
+    // The run may have closed findings that a wait counts as waiting.
+    judge::tell_waits(&inputs.store.dir)?;
     drop(running);
     let mut text = String::new();
     for (at, ((ask, asked), (run_id, calls, findings))) in
