@@ -176,6 +176,10 @@ pub struct RemoteApp<'a> {
     /// asked.
     worktree: Option<String>,
     checkout: CheckoutLock<'a>,
+    /// The connection that holds the checkout's build guard on the host,
+    /// from the switch that made the checkout there (`switch_to`) until this
+    /// value ends (`host_guard`). Declared before `_awake`, so it drops first.
+    guard: Option<crate::awake::HostHold>,
     _awake: KeepAwake,
 }
 
@@ -261,6 +265,7 @@ impl<'a> RemoteApp<'a> {
             lane,
             worktree: None,
             checkout,
+            guard: None,
             _awake: awake,
         })
     }
@@ -356,6 +361,9 @@ impl<'a> RemoteApp<'a> {
     /// when it has none (set up as a side worktree is) and switches it to
     /// <sha>. Fails, naming the host, when the checkout has changes.
     pub fn switch_to(&mut self, source: &Path, sha: &str) -> Result<()> {
+        // The switch runs `builds setup` there, which deletes a folder of an
+        // older layout and refuses one whose guard is held.
+        self.guard = None;
         let id = self.send(source, sha)?;
         let made = self.capture(
             &ensure_script(&self.host, &self.repo, &self.name, sha, self.lane),
@@ -367,6 +375,10 @@ impl<'a> RemoteApp<'a> {
         if made.lines().any(|line| line == NEW_CHECKOUT) {
             self.start_from_warmest()?;
         }
+        // The checkout and its build root exist now, and the clone above
+        // has filled it: from here no prune on the host empties it.
+        let worktree = self.locate()?;
+        self.guard = Some(crate::host_guard::start(&self.ssh, &self.host, &worktree)?);
         Ok(())
     }
 

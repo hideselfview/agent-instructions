@@ -120,6 +120,7 @@ mod host_alerts;
 mod host_band;
 mod host_chrome;
 mod host_display;
+mod host_guard;
 mod host_hold;
 mod host_installed;
 mod host_linux;
@@ -280,13 +281,20 @@ fn run_program() -> ExitCode {
             Err(error) => exit_code_after(awake::HOLD_COMMAND, error),
         };
     }
-    if let [word, stdin, what, checkout] = args.as_slice()
-        && word == awake::HOLD_COMMAND
-        && stdin == awake::UNTIL_INPUT_ENDS
+    if let [word, worktree] = args.as_slice()
+        && word == host_guard::COMMAND
     {
-        return match system.and_then(|system| hold_checkout(&system, what, checkout)) {
+        let held = Places::from_env().and_then(|places| {
+            host_guard::hold(
+                &places,
+                std::path::Path::new(worktree),
+                &mut std::io::stdin().lock(),
+                &mut output::answer_handle(),
+            )
+        });
+        return match held {
             Ok(()) => ExitCode::SUCCESS,
-            Err(error) => exit_code_after(awake::HOLD_COMMAND, error),
+            Err(error) => exit_code_after(host_guard::COMMAND, error),
         };
     }
     if let Some(fail) = links::run_as(&program, &args) {
@@ -407,35 +415,30 @@ fn awake_for(
 }
 
 /// `builds __hold-awake <pid> <what>` (`awake::hold_while`), which a job's
-/// script runs on a host.
+/// script runs on a host, and `builds __hold-awake stdin <what>`
+/// (`awake::hold_until_input_ends`), which a build's connection to a host
+/// runs.
 fn hold_awake(
     system: &system::System,
     pid: &std::ffi::OsStr,
     what: &std::ffi::OsStr,
 ) -> Result<()> {
+    if pid == awake::UNTIL_INPUT_ENDS {
+        return awake::hold_until_input_ends(
+            &system.power(),
+            &what.to_string_lossy(),
+            &mut std::io::stdin().lock(),
+            &mut output::answer_handle(),
+        );
+    }
     let Some(pid) = pid.to_str().and_then(|pid| pid.parse().ok()) else {
-        crate::fail!("{} takes a process id", awake::HOLD_COMMAND);
+        crate::fail!(
+            "{} takes a process id or {}",
+            awake::HOLD_COMMAND,
+            awake::UNTIL_INPUT_ENDS
+        );
     };
     awake::hold_while(&system.power(), pid, &what.to_string_lossy())
-}
-
-/// `builds __hold-awake stdin <what> <checkout>` (`awake::hold_until_input_ends`),
-/// which a build's connection to a host runs: it also holds the build guard of
-/// the checkout whose folder is <checkout> shared, until the connection ends,
-/// so no prune on the host empties the checkout between the build's steps.
-fn hold_checkout(
-    system: &system::System,
-    what: &std::ffi::OsStr,
-    worktree: &std::ffi::OsStr,
-) -> Result<()> {
-    let checkout = checkout::Checkout::find(&worktree.to_string_lossy())?;
-    let _guard = units::hold_guard(&places::Places::from_env()?, Some(&checkout))?;
-    awake::hold_until_input_ends(
-        &system.power(),
-        &what.to_string_lossy(),
-        &mut std::io::stdin().lock(),
-        &mut output::answer_handle(),
-    )
 }
 
 /// The command that <args> name: the first word that is not `--agent ID`, ""

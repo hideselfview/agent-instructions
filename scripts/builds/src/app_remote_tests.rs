@@ -91,7 +91,15 @@ fn setup(name: &str, lane: Lane) -> Setup {
             &home.join("dev/demo").display().to_string(),
         ],
     );
-    host_builds(&home, r#"echo "builds $*" >> "$HOME/runs.txt""#);
+    // The checkout's guard is held by a `builds __hold-guard` that says so
+    // and runs until the connection ends.
+    host_builds(
+        &home,
+        r#"case "$1" in
+__hold-guard) echo "$2" >> "$HOME/guards.txt"; echo held; cat >/dev/null ;;
+*) echo "builds $*" >> "$HOME/runs.txt" ;;
+esac"#,
+    );
     let ssh = fake_ssh(&scratch, &home);
     let places = scratch.places();
     host::add(&places, &ssh, "m1", "user@m1").unwrap();
@@ -198,6 +206,16 @@ fn the_mac_lane_gets_no_local_properties() {
             .join("dev/demo-worktrees/app-1/droid/local.properties")
             .exists()
     );
+}
+
+#[test]
+fn a_switch_has_the_host_hold_the_guard_of_the_checkout_it_made() {
+    let s = setup("remote-app-guard", Lane::ANDROID);
+    let mut app = remote_app(&s);
+    app.switch_to(&s.source, &head_of(&s.source)).unwrap();
+    let wt = s.home.join("dev/demo-worktrees/app-1");
+    let guards = std::fs::read_to_string(s.home.join("guards.txt")).unwrap();
+    assert_eq!(guards.trim(), wt.display().to_string());
 }
 
 #[test]
@@ -330,7 +348,10 @@ fn a_new_checkout_gets_its_lane_file_before_the_hosts_setup_runs() {
     // its setup runs.
     host_builds(
         &s.home,
-        r#"echo "builds $* $(cat "$(git -C "$2" rev-parse --absolute-git-dir)/builds-app-lane")" >> "$HOME/runs.txt""#,
+        r#"case "$1" in
+__hold-guard) echo held; cat >/dev/null ;;
+*) echo "builds $* $(cat "$(git -C "$2" rev-parse --absolute-git-dir)/builds-app-lane")" >> "$HOME/runs.txt" ;;
+esac"#,
     );
     let mut app = remote_app(&s);
     app.switch_to(&s.source, &head_of(&s.source)).unwrap();

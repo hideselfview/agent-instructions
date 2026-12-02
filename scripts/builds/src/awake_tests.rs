@@ -124,19 +124,11 @@ fn a_host_is_held_awake_by_one_connection_that_lasts_until_it_is_dropped() {
 echo held
 cat >/dev/null"#,
     );
-    let hold = HostHold::start(
-        &ssh,
-        &host,
-        "the ios build of demo in m1:app-1",
-        "/home/dev/demo-worktrees/app-1",
-    )
-    .unwrap();
+    let hold = HostHold::start(&ssh, &host, "the ios build of demo in m1:app-1").unwrap();
     let args = std::fs::read_to_string(scratch.dir.join("host-home/args")).unwrap();
     assert_eq!(
         args.trim(),
-        format!(
-            "{HOLD_COMMAND} {UNTIL_INPUT_ENDS} the ios build of demo in m1:app-1 /home/dev/demo-worktrees/app-1"
-        )
+        format!("{HOLD_COMMAND} {UNTIL_INPUT_ENDS} the ios build of demo in m1:app-1")
     );
     drop(hold);
 }
@@ -145,8 +137,7 @@ cat >/dev/null"#,
 fn a_host_that_cannot_hold_awake_fails_the_build_naming_what_it_said() {
     let (_scratch, ssh, host) =
         host_running("host-hold-fails", "echo 'no assertions here' >&2\nexit 7");
-    let Err(error) = HostHold::start(&ssh, &host, "a build", "/home/dev/demo-worktrees/app-1")
-    else {
+    let Err(error) = HostHold::start(&ssh, &host, "a build") else {
         panic!("a host that holds nothing must fail");
     };
     let said = error.text();

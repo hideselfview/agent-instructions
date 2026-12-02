@@ -2646,18 +2646,12 @@ fn build_lane(
         }
         // The host stays awake for the whole build in its checkout, between
         // steps as well as during them.
-        // The same connection holds the checkout's build guard there, so no
-        // prune on the host empties the checkout between the steps.
-        let _host_awake = match &mut site {
-            Site::Remote(remote) => {
-                let worktree = remote.locate()?;
-                Some(crate::awake::HostHold::start(
-                    &ssh,
-                    &remote.host,
-                    &format!("the {} build of {repo} in {}", lane.word(), held.checkout),
-                    &worktree,
-                )?)
-            }
+        let _host_awake = match &site {
+            Site::Remote(remote) => Some(crate::awake::HostHold::start(
+                &ssh,
+                &remote.host,
+                &format!("the {} build of {repo} in {}", lane.word(), held.checkout),
+            )?),
             _ => None,
         };
         let built_file = places.app_built_file(repo, &held.checkout);
