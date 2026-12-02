@@ -444,7 +444,7 @@ impl crate::command::Command {
             | Brief
             | Version
             | Next
-            | Agent(agent::Start | agent::List | agent::Show)
+            | Agent(agent::Start | agent::List | agent::Show | agent::RecordEnd)
             | Shots(shots::Findings | shots::Picture | shots::CheckProgram | shots::Checker)
             | Remote(remote::Run | remote::Step)
             | Units(units::Prune | units::GitCheckouts | units::AfterBuild)

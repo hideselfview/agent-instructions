@@ -203,6 +203,90 @@ fn an_implementing_agent_starts_in_its_worktree_with_the_prompt_the_flags_and_re
 }
 
 #[test]
+fn an_ending_that_meets_a_store_an_install_moved_goes_to_the_installed_program() {
+    let (demo, session) = ended_agent("agent-run-install-moved");
+    let database = demo.store.database();
+    let stamp = {
+        let conn = db::open(&database, db::Make::Never).unwrap();
+        conn.execute(
+            "UPDATE agent SET context_tokens = NULL, context_window = NULL WHERE session = ?1",
+            [&session],
+        )
+        .sql()
+        .unwrap();
+        conn.execute(
+            "UPDATE agent_process SET ended_at = NULL, exit_status = NULL WHERE session = ?1",
+            [&session],
+        )
+        .sql()
+        .unwrap();
+        db::stamp_of(&conn, &database).unwrap()
+    };
+    // An install moved the store to another schema.
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .pragma_update(None, "user_version", stamp + 1)
+        .unwrap();
+    let ending = Ending {
+        number: 1,
+        at: crate::app_timing::now(),
+        status: 0,
+        context: Some(2203),
+        window: Some(1_000_000),
+    };
+    let mut handed = false;
+    record_ending(
+        &database,
+        &session,
+        &ending,
+        || Ok(true),
+        |ending| {
+            handed = true;
+            // The installed program reads the new schema.
+            rusqlite::Connection::open(&database)
+                .unwrap()
+                .pragma_update(None, "user_version", stamp)
+                .unwrap();
+            let conn = db::open(&database, db::Make::Never).unwrap();
+            apply_ending(&conn, &session, ending)
+        },
+    )
+    .unwrap();
+    assert!(handed);
+    assert_eq!(
+        rows(&demo, "SELECT context_tokens, context_window FROM agent"),
+        ["Integer(2203)|Integer(1000000)"]
+    );
+    assert_eq!(
+        rows(
+            &demo,
+            "SELECT ended_at IS NOT NULL, exit_status FROM agent_process"
+        ),
+        ["Integer(1)|Integer(0)"]
+    );
+}
+
+#[test]
+fn an_ending_that_meets_another_schema_with_no_install_fails() {
+    let (demo, session) = ended_agent("agent-run-other-schema");
+    let database = demo.store.database();
+    let stamp = db::stamp_of(&db::open(&database, db::Make::Never).unwrap(), &database).unwrap();
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .pragma_update(None, "user_version", stamp + 1)
+        .unwrap();
+    let ending = Ending {
+        number: 1,
+        at: 1,
+        status: 0,
+        context: None,
+        window: None,
+    };
+    let result = record_ending(&database, &session, &ending, || Ok(false), |_| Ok(()));
+    assert!(result.is_err());
+}
+
+#[test]
 fn claudes_exit_status_is_buildss_and_the_report_still_prints() {
     let demo = project_demo("agent-run-exit");
     let side = demo.add_side(1, "agent A", "work");

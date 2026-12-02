@@ -61,7 +61,14 @@ impl Args {
             | Next
             | RulesOnEdit
             | Waits
-            | Agent(agent::Start | agent::Run | agent::Resume | agent::List | agent::Show)
+            | Agent(
+                agent::Start
+                | agent::Run
+                | agent::Resume
+                | agent::List
+                | agent::Show
+                | agent::RecordEnd,
+            )
             | Area(area::Add | area::Rename | area::Move | area::Remove)
             | Decision(
                 decision::Add | decision::Edit | decision::Find | decision::Show | decision::List,

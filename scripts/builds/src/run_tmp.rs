@@ -321,7 +321,14 @@ impl crate::command::Command {
             | Install
             | Version
             | Next
-            | Agent(agent::Start | agent::Run | agent::Resume | agent::List | agent::Show)
+            | Agent(
+                agent::Start
+                | agent::Run
+                | agent::Resume
+                | agent::List
+                | agent::Show
+                | agent::RecordEnd,
+            )
             | Shots(shots::Findings | shots::Picture | shots::CheckProgram)
             | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
             | Host(

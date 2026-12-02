@@ -373,13 +373,23 @@ fn drive(
         Ok(())
     });
     let status = started.finish()?;
-    let ended = (|| -> Result<()> {
-        let conn = db::open(&store.database(), db::Make::Never)?;
-        if let (Some(_), Some(window)) = (context, report.as_ref().and_then(|r| r.window)) {
-            agent_record::set_window(&conn, session, window)?;
-        }
-        agent_record::end_process(&conn, session, number, crate::app_timing::now(), status)
-    })();
+    let ending = Ending {
+        number,
+        at: crate::app_timing::now(),
+        status,
+        context,
+        window: report
+            .as_ref()
+            .and_then(|r| r.window)
+            .filter(|_| context.is_some()),
+    };
+    let ended = record_ending(
+        &store.database(),
+        session,
+        &ending,
+        crate::install_gate::install_ran,
+        |ending| hand_to_installed(store, session, ending),
+    );
     read?;
     ended?;
     match &report {
@@ -395,6 +405,126 @@ fn drive(
         return Err(Fail::Exit(status));
     }
     Ok(())
+}
+
+/// What an agent's process leaves in the store when it ends.
+struct Ending {
+    number: u32,
+    at: i64,
+    status: i32,
+    /// The context of the agent's last turn, if it had one.
+    context: Option<u64>,
+    /// The context window the agent's result reported, for an agent that had
+    /// a turn.
+    window: Option<u64>,
+}
+
+/// Records <ending> of <session> in one transaction: the context, the window
+/// and the end of the process commit together or not at all.
+fn apply_ending(conn: &rusqlite::Connection, session: &str, ending: &Ending) -> Result<()> {
+    let transaction = conn.unchecked_transaction().sql()?;
+    if let Some(tokens) = ending.context {
+        agent_record::set_tokens(conn, session, tokens)?;
+    }
+    if let Some(window) = ending.window {
+        agent_record::set_window(conn, session, window)?;
+    }
+    agent_record::end_process(conn, session, ending.number, ending.at, ending.status)?;
+    transaction.commit().sql()
+}
+
+/// Records <ending> in the store at <database>. When opening the store fails
+/// because an install ran while this command ran (<install_ran>), this
+/// program cannot read the store's new schema, so <hand_off> gives the
+/// ending to the installed program, which writes it.
+fn record_ending(
+    database: &Path,
+    session: &str,
+    ending: &Ending,
+    install_ran: impl FnOnce() -> Result<bool>,
+    hand_off: impl FnOnce(&Ending) -> Result<()>,
+) -> Result<()> {
+    match db::open(database, db::Make::Never) {
+        Ok(conn) => apply_ending(&conn, session, ending),
+        Err(error) => {
+            if install_ran()? {
+                hand_off(ending)
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
+/// Runs the installed builds as `builds agent record-end`, which records
+/// <ending> of <session> in the store under the schema the install moved it
+/// to.
+fn hand_to_installed(store: &Store, session: &str, ending: &Ending) -> Result<()> {
+    let places = crate::places::Places::from_env()?;
+    let installed = crate::links::path(&places.home, "builds");
+    let mut command = std::process::Command::new(&installed);
+    command
+        .args(crate::command::Command::Agent(crate::command::agent::RecordEnd).words()[0])
+        .arg(session)
+        .args(["--project", &store.project])
+        .args(["--number", &ending.number.to_string()])
+        .args(["--at", &ending.at.to_string()])
+        .args(["--status", &ending.status.to_string()])
+        .stdin(std::process::Stdio::null());
+    if let Some(context) = ending.context {
+        command.args(["--context", &context.to_string()]);
+    }
+    if let Some(window) = ending.window {
+        command.args(["--window", &window.to_string()]);
+    }
+    if let Some(using_stores) = crate::install_gate::for_connection()? {
+        using_stores.cover(&mut command);
+    }
+    let status = command
+        .status()
+        .context(|| format!("running {}", installed.display()))?;
+    if !status.success() {
+        fail!(
+            "{} could not record the end of agent {session} ({status})",
+            installed.display()
+        );
+    }
+    Ok(())
+}
+
+/// `builds agent record-end`: records the end of a process that an older
+/// builds program handed over because an install moved the store.
+pub fn record_end(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
+    let [session] = args.exactly(1)? else {
+        unreachable!("exactly one")
+    };
+    let number = |name: &str| -> Result<Option<u64>> {
+        args.value(name)?
+            .map(|text| {
+                text.parse()
+                    .map_err(|_| Fail::Message(format!("--{name} takes a number, not {text:?}")))
+            })
+            .transpose()
+    };
+    let at = args.require("at")?;
+    let ending = Ending {
+        number: args
+            .require("number")?
+            .parse()
+            .map_err(|_| Fail::Message("--number takes a number".into()))?,
+        at: at
+            .parse()
+            .map_err(|_| Fail::Message(format!("--at takes a number, not {at:?}")))?,
+        status: args
+            .require("status")?
+            .parse()
+            .map_err(|_| Fail::Message("--status takes a number".into()))?,
+        context: number("context")?,
+        window: number("window")?,
+    };
+    let store = Store::resolve(&tool.places, args, cwd)?;
+    let conn = db::open(&store.database(), db::Make::Never)?;
+    apply_ending(&conn, session, &ending)
 }
 
 /// An agent as a resume with new items leaves it.

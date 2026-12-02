@@ -178,6 +178,10 @@ declare! {
             ];
             List => [["agent", "list"]], ["builds agent list [--running] [--project P]"];
             Show => [["agent", "show"]], ["builds agent show SESSION [--project P]"];
+            RecordEnd => [["agent", "record-end"]], [
+                "builds agent record-end SESSION --number N --at T --status S [--context N] \
+                 [--window N] [--project P]",
+            ];
         }
         AppBuild(app_build::AppBuild) {
             /// A build of a ref, the process of one of its lanes, or the list

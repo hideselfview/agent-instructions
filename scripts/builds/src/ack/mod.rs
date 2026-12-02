@@ -657,7 +657,14 @@ impl Args {
             | Install
             | Version
             | Next
-            | Agent(agent::Start | agent::Run | agent::Resume | agent::List | agent::Show)
+            | Agent(
+                agent::Start
+                | agent::Run
+                | agent::Resume
+                | agent::List
+                | agent::Show
+                | agent::RecordEnd,
+            )
             | Shots(shots::Findings | shots::Picture | shots::CheckProgram | shots::Checker)
             | Web(web::Picture)
             | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
