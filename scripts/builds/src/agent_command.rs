@@ -488,13 +488,16 @@ fn hand_to_installed(places: &Places, project: &str, session: &str, ending: &End
     )
 }
 
+/// <text>, the value of flag --<name>, as a number.
+fn parse_number<T: std::str::FromStr>(name: &str, text: &str) -> Result<T> {
+    text.parse()
+        .map_err(|_| Fail::Message(format!("--{name} takes a number, not {text:?}")))
+}
+
 /// The number that flag --<name> of <args> gives, None when it is absent.
 fn number_flag<T: std::str::FromStr>(args: &Args, name: &str) -> Result<Option<T>> {
     args.value(name)?
-        .map(|text| {
-            text.parse()
-                .map_err(|_| Fail::Message(format!("--{name} takes a number, not {text:?}")))
-        })
+        .map(|text| parse_number(name, text))
         .transpose()
 }
 
@@ -505,10 +508,7 @@ pub fn record_end(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         unreachable!("exactly one")
     };
     fn required<T: std::str::FromStr>(args: &Args, name: &str) -> Result<T> {
-        match number_flag(args, name)? {
-            Some(value) => Ok(value),
-            None => fail!("--{name} is required"),
-        }
+        parse_number(name, args.require(name)?)
     }
     let turn = match (number_flag(args, "context")?, number_flag(args, "window")?) {
         (Some(context), window) => Some(Turn { context, window }),
