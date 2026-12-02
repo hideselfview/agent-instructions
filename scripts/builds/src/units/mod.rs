@@ -296,12 +296,15 @@ pub fn hold_guard(
         .map(|checkout| checkout.build_root(places))
         .filter(|root| root.is_dir());
     match root {
-        Some(root) => Ok(Some(crate::flock::lock_creating(
-            &root.join(GUARD),
-            libc::LOCK_SH,
-        )?)),
+        Some(root) => hold_guard_in(&root).map(Some),
         None => Ok(None),
     }
+}
+
+/// Takes the guard of the build root <root> shared, waiting while a deletion
+/// holds it.
+pub fn hold_guard_in(root: &Path) -> Result<File> {
+    crate::flock::lock_creating(&root.join(GUARD), libc::LOCK_SH)
 }
 
 /// The guard of the checkout <path> is in: the nearest <GUARD> at <path> or

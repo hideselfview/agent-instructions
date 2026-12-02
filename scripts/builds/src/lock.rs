@@ -554,7 +554,7 @@ fn checkout_guard(places: &Places, repo: &str, checkout: &str) -> Result<Option<
     if !root.is_dir() {
         return Ok(None);
     }
-    crate::flock::lock_creating(&root.join(crate::units::GUARD), libc::LOCK_SH).map(Some)
+    crate::units::hold_guard_in(&root).map(Some)
 }
 
 /// What each host answered to one question, asked once for each when a build

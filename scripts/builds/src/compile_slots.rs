@@ -1,7 +1,7 @@
 //! The `builds cargo` runs of app builds that a host compiles at once. A run
 //! compiles one job per core, so a few runs fill the host and the rest only
-//! lengthen sccache's queue: on 2026-12-02 twelve cold bridge builds ran at
-//! once on one Mac, each too slow to finish. A run that an app build's step
+//! lengthen sccache's queue, so that each takes longer than if they ran one
+//! after another. A run that an app build's step
 //! starts (`BUILDS_APP_BUILD_PROJECT`) and that runs on this machine takes a
 //! slot first, and waits in line while the machine has no room for it.
 //!
@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use crate::fail::{Context, Result};
 use crate::host_band::Band;
+use crate::output::note;
 use crate::places::Places;
 
 /// How long a run that started counts as recent: the window of the one-minute
@@ -38,7 +39,7 @@ const READ_EVERY: Duration = Duration::from_secs(2);
 
 /// How often a waiting run says that it still waits. A step's time limit
 /// counts from its last output, so a run in line is not a stuck one.
-const SAY_EVERY: Duration = Duration::from_secs(60);
+const SAY_EVERY_SECONDS: i64 = 60;
 
 /// The slot a run holds while it compiles: its file in the record, deleted
 /// when the run ends.
@@ -47,8 +48,17 @@ pub struct Slot {
 }
 
 impl Drop for Slot {
+    /// A file that stays counts the run until its process ends, which makes
+    /// the runs behind it wait, so a failure to remove it says so.
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        if let Err(error) = std::fs::remove_file(&self.path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            note(format!(
+                "builds could not remove {}, which makes other runs wait until this one's process ends: {error}",
+                self.path.display()
+            ));
+        }
     }
 }
 
@@ -68,12 +78,10 @@ pub fn admits(room: Room, running: u32, recent: u32) -> bool {
     running == 0 || room.load + f64::from(recent) * cores + cores <= room.band.high
 }
 
-#[derive(Debug, PartialEq)]
 struct Entry {
     running: bool,
     joined: i64,
     pid: i32,
-    path: PathBuf,
 }
 
 fn dir_of(places: &Places) -> PathBuf {
@@ -97,7 +105,6 @@ fn parse(path: &Path) -> Option<Entry> {
         running,
         joined: parts.next()?.parse().ok()?,
         pid: parts.next()?.parse().ok()?,
-        path: path.to_path_buf(),
     })
 }
 
@@ -140,7 +147,7 @@ pub fn take(
     let mut mine = Slot {
         path: waiting.clone(),
     };
-    let mut said: Option<std::time::Instant> = None;
+    let mut said: Option<i64> = None;
     loop {
         {
             let _lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
@@ -163,8 +170,8 @@ pub fn take(
                 mine.path = taken;
                 return Ok(mine);
             }
-            if said.is_none_or(|at| at.elapsed() >= SAY_EVERY) {
-                said = Some(std::time::Instant::now());
+            if said.is_none_or(|at| now() - at >= SAY_EVERY_SECONDS) {
+                said = Some(now());
                 let ahead = entries
                     .iter()
                     .filter(|entry| {
@@ -184,13 +191,10 @@ pub fn take(
 /// The room this machine has now.
 pub fn room_here(places: &Places) -> Result<Room> {
     let cores = crate::procs::cores() as u32;
-    let band = crate::host::read_file(places)?
-        .local_band
-        .unwrap_or_else(|| Band::of_cores(cores));
     Ok(Room {
         cores,
         load: crate::procs::load_average()[1],
-        band,
+        band: crate::host::local_host(places)?.band_for(cores),
     })
 }
 

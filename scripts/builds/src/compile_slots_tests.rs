@@ -55,35 +55,38 @@ fn runs_wait_in_the_order_they_joined_and_one_runs_at_a_time_on_a_loaded_machine
 
     let (said, heard) = mpsc::channel();
     let (second_ran, second_slot) = mpsc::channel();
-    let (third_ran, third_slot) = mpsc::channel();
+    let (third_said, third_waits) = mpsc::channel();
+    let (events, happened) = mpsc::channel();
     std::thread::scope(|scope| {
         let (places, now, loaded) = (&places, &now, &loaded);
+        let second_events = events.clone();
         scope.spawn(move || {
             let slot = take(places, loaded, now, &|words| {
                 let _ = said.send(words);
             })
             .unwrap();
             second_ran.send(()).unwrap();
-            // Held until the third has been seen waiting behind it.
-            std::thread::sleep(Duration::from_millis(500));
+            // Held until the third run has said that it waits behind this one.
+            third_waits.recv().unwrap();
+            second_events.send("the second ends").unwrap();
             drop(slot);
         });
         // The second run waits behind the first.
         assert!(heard.recv().unwrap().contains("compiles 1 app build runs"));
-        scope.spawn(move || {
-            let _slot = take(places, loaded, now, &|_| {}).unwrap();
-            third_ran.send(()).unwrap();
-        });
-        assert!(second_slot.try_recv().is_err());
-        assert!(third_slot.try_recv().is_err());
         drop(first);
         second_slot.recv().unwrap();
-        assert!(
-            third_slot.try_recv().is_err(),
-            "the third ran before the second ended"
-        );
-        third_slot.recv().unwrap();
+        scope.spawn(move || {
+            let _slot = take(places, loaded, now, &|words| {
+                let _ = third_said.send(words);
+            })
+            .unwrap();
+            events.send("the third runs").unwrap();
+        });
     });
+    assert_eq!(
+        happened.iter().collect::<Vec<_>>(),
+        ["the second ends", "the third runs"]
+    );
     assert_eq!(
         std::fs::read_dir(dir_of(&places))
             .unwrap()
