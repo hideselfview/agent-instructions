@@ -2673,13 +2673,14 @@ fn place_on_this_mac(
             crate::worktree::add_builds_local_app_checkout(tool, ssh, repo, lane, added_by)
         },
     };
-    match crate::lane_size::grow_here(at, floor_kib, crate::app_timing::now(), &here)? {
-        crate::lane_size::GrewHere::Added(_) | crate::lane_size::GrewHere::NotNeeded => {}
-        crate::lane_size::GrewHere::Lacks(lacks) => note(format!(
+    if let Some(lacks) =
+        crate::lane_size::grow_here(at, floor_kib, crate::app_timing::now(), &here)?
+    {
+        note(format!(
             "this Mac takes no {} lane checkout of {repo}: {}",
             lane.word(),
             lacks.join("; ")
-        )),
+        ));
     }
     Ok(())
 }

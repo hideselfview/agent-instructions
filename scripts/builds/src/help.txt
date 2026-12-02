@@ -1280,7 +1280,7 @@ take 10-20 GB per platform per checkout, so a repo keeps them built only in
 main, for the person's installs and releases, and in its app checkouts, one or
 more per lane: the long-lived ones a person records with `builds app-checkout`
 (worktrees here or on a host), and the ones the builds tool adds on a host
-while other builds wait for the lane and removes once no build uses them.
+or, when no host can take one, on this Mac while other builds wait for the lane and removes once no build uses them.
 Every side worktree builds host output only (for Rust, target, which tests,
 clippy and the hook use).
 
@@ -1293,7 +1293,8 @@ builds fails on a lane's set that names one.
 
 The builds tool adds checkouts to a lane while other builds wait in its queue,
 and removes the ones it added that no build uses. A build that joins a lane's
-queue and has to wait adds a checkout `builds-<lane>-<n>` on a host.
+queue and has to wait adds a checkout `builds-<lane>-<n>` on a host, or on
+this Mac when no host can take one (below).
 builds picks the host with the most free cores (its cores less its one-minute
 load) among those with at least one core free, free disk above the floor
 (BUILDS_FREE_FLOOR_GIB) by one checkout of the lane (about 22 GB for mac, 26
@@ -1324,7 +1325,7 @@ target-macos, for the ios lane the host target and target-ios, for the
 android lane the host target and target-android. builds
 holds the source's lock while it clones, so no build runs there, and waits
 for it when every source is building. A takeover ends the wait, and the new
-checkout then starts empty. This holds for a checkout builds adds on a host, for a
+checkout then starts empty. This holds for a checkout builds adds on a host or here, for a
 checkout `builds app-checkout --host` records (its first build makes it there),
 and for a worktree here that `builds app-checkout` adds to a lane that already
 has a checkout on this Mac; it fills only folders that are empty. builds clones
@@ -1360,8 +1361,8 @@ which say where its build may run.
 
 Each agent owns one app checkout in each lane it builds in. The first `builds
 app-build` that an agent runs in a lane, from its claimed side worktree, takes
-a checkout out of the lane's pool as any build does, adding one on a host when
-every checkout is held and the disk allows it, and that checkout stays the
+a checkout out of the lane's pool as any build does, adding one on a host or on this
+Mac when every checkout is held and the disk allows it, and that checkout stays the
 agent's. Every later build of the agent in the lane, of any commit or probe
 branch, runs in that checkout and joins no queue, so it is an incremental
 build of the agent's last commit, and no other build takes the checkout while
@@ -1379,8 +1380,8 @@ not take another checkout, since that one would build cold; two builds of one
 agent in a lane therefore run one after the other. A build that the agent's
 checkout cannot take (the checkout is on a host that refuses the lane's builds
 or cannot draw the build's windows, or the build may run only on this Mac)
-takes a checkout of the pool for that build alone, adding one on a host when
-every checkout is held and the disk allows it, and the agent keeps its own;
+takes a checkout of the pool for that build alone, adding one on a host or on
+this Mac when every checkout is held and the disk allows it, and the agent keeps its own;
 the build says which checkout it skipped and why. The owner is the worktree, so a fresh agent that takes over
 the worktree's items keeps its checkout. A landing, `builds item stop` or
 `builds release` removes the worktree's claim, and then the checkout is the
@@ -3549,7 +3550,7 @@ cache whole but for the settings it holds. Last, and only in prune, it removes
 the app checkouts no build holds and no agent that runs owns, the one no build
 used for longest first, each lane's last checkout excepted: it takes the checkout out of its lane and
 deletes its worktree and build folders, which costs the lane a checkout until
-a waiting build adds one on a host with room (APP BUILDS). An app checkout goes
+a waiting build adds one on a host or on this Mac with room (APP BUILDS). An app checkout goes
 last because a lane with fewer checkouts runs fewer builds at once. For a host,
 the host's own prune does all but the last step, and this Mac's prune, or
 `builds health`, removes the host's app checkouts while its volume stays under

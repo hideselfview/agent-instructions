@@ -593,7 +593,7 @@ fn grow_here_while_a_build_holds_the_lane(
     world: &World,
     probes: Vec<std::result::Result<Probe, String>>,
     rooms: &std::cell::Cell<usize>,
-) -> (GrewHere, Vec<String>) {
+) -> (Option<Vec<String>>, Vec<String>) {
     let (said, heard) = channel();
     let free = world.build_on_thread(said);
     heard.recv_timeout(Duration::from_secs(30)).unwrap();
@@ -637,7 +637,7 @@ fn this_mac_takes_a_checkout_when_every_host_is_full_and_it_has_room() {
         vec![this_mac(14, 6.0, 900_000_000)],
         &rooms,
     );
-    assert_eq!(did, GrewHere::Added("builds-android-1".into()));
+    assert_eq!(did, None);
     assert_eq!(added, ["builds-android-1"]);
     assert_eq!(rooms.get(), 0, "the disk was enough");
     let set = world.set();
@@ -657,7 +657,7 @@ fn this_mac_takes_none_while_a_host_has_room_or_it_has_none() {
         vec![this_mac(14, 6.0, 900_000_000)],
         &rooms,
     );
-    assert_eq!((did, added.len()), (GrewHere::NotNeeded, 0));
+    assert_eq!((did, added.len()), (None, 0));
     // Neither has room.
     world.host_has(10, 38.0, 900_000_000);
     let (did, added) = grow_here_while_a_build_holds_the_lane(
@@ -665,7 +665,7 @@ fn this_mac_takes_none_while_a_host_has_room_or_it_has_none() {
         vec![this_mac(14, 14.0, 900_000_000)],
         &rooms,
     );
-    assert!(matches!(did, GrewHere::Lacks(_)), "{did:?}");
+    assert!(did.is_some(), "{did:?}");
     assert!(added.is_empty());
 }
 
@@ -681,7 +681,7 @@ fn this_mac_deletes_what_the_floor_may_once_when_its_disk_is_short_for_a_checkou
         vec![this_mac(14, 6.0, 33 << 20), this_mac(14, 6.0, 60 << 20)],
         &rooms,
     );
-    assert_eq!(did, GrewHere::Added("builds-android-1".into()));
+    assert_eq!(did, None);
     assert_eq!(rooms.get(), 1);
     // The deletions free too little.
     let world = World::new("size-here-room-short", "m1:app-1\n");
@@ -689,6 +689,6 @@ fn this_mac_deletes_what_the_floor_may_once_when_its_disk_is_short_for_a_checkou
     let rooms = std::cell::Cell::new(0);
     let (did, added) =
         grow_here_while_a_build_holds_the_lane(&world, vec![this_mac(14, 6.0, 33 << 20)], &rooms);
-    assert!(matches!(did, GrewHere::Lacks(_)), "{did:?}");
+    assert!(did.is_some(), "{did:?}");
     assert_eq!((rooms.get(), added.len()), (1, 0));
 }

@@ -142,6 +142,82 @@ pub fn builds_name(lane: Lane, n: usize) -> String {
     format!("builds-{}-{n}", lane.word())
 }
 
+/// Whether the build that asks has joined the lane's queue.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Joining {
+    Joined,
+    /// It is about to join, and counts as one more that waits.
+    Before,
+}
+
+/// What a lane's queue needs of its pool's checkouts.
+enum Demand {
+    /// The builds in the lane's queue have a checkout each.
+    None,
+    /// The lane has `LANE_CAP` checkouts: the most; says so.
+    AtCap(String),
+    /// Builds wait: how many, for how many checkouts.
+    Waits(String),
+}
+
+/// Whether more builds wait in <queue> than its pool has checkouts. This
+/// counts every waiting build, not only the asking one: of two that wait, the
+/// first to add may add the checkout that the queue then gives to the other. A
+/// checkout an agent owns is no place for them, and the build that holds it
+/// asks the pool for nothing, so the pool, its checkouts and the tickets that
+/// ask it, is what sizing counts (app_owner.rs). The caller holds the lane's
+/// queue guard.
+fn demand(queue: &Queue, lane: Lane, joining: Joining) -> Result<Demand> {
+    let slots = queue.pool_size()?;
+    let waiting = queue.pool_tickets()? + usize::from(joining == Joining::Before);
+    if waiting <= slots {
+        return Ok(Demand::None);
+    }
+    if slots >= LANE_CAP {
+        return Ok(Demand::AtCap(format!(
+            "{} lane has {LANE_CAP} app checkouts that no agent owns, the most the pool has",
+            lane.word()
+        )));
+    }
+    let builds = match joining {
+        Joining::Joined => crate::text::counted(waiting - slots, "build waited", "builds waited"),
+        Joining::Before => {
+            crate::text::counted(waiting - slots, "build would wait", "builds would wait")
+        }
+    };
+    Ok(Demand::Waits(format!(
+        "{builds} for the {} lane's {}",
+        lane.word(),
+        crate::text::counted(slots, "checkout", "checkouts")
+    )))
+}
+
+/// The hosts that may take a checkout, and what each other host lacks.
+type Fitting = (Vec<(Host, Probe)>, Vec<String>);
+
+/// The hosts of <probes> that may take a checkout of <at>'s lane, and what
+/// each other lacks (`fitting_hosts`), judged with the hosts that have a
+/// checkout of the lane to clone from.
+fn fitting(
+    at: RepoLane,
+    floor_kib: u64,
+    probes: &[(Host, std::result::Result<Probe, String>)],
+) -> Result<Fitting> {
+    let refusing: Vec<String> = host::refusing_builds_of(at.places, at.lane)?
+        .into_iter()
+        .map(|refusal| refusal.host)
+        .collect();
+    let mut cloning = Vec::new();
+    for (host, _) in probes {
+        if crate::app_clone::has_source(at, &host.name)? {
+            cloning.push(host.name.clone());
+        }
+    }
+    Ok(fitting_hosts(
+        at.lane, floor_kib, probes, &refusing, &cloning,
+    ))
+}
+
 /// Adds a checkout of <at>'s lane on a host for a build that joined the queue
 /// and waits behind the builds that hold the lane's locks, when a host and the
 /// caps allow it, and returns its entry. A host whose
@@ -160,43 +236,18 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Option<String>> {
         return Ok(None);
     }
     let probes = host::probe_all(places, ssh, hosts);
-    let refusing: Vec<String> = host::refusing_builds_of(places, lane)?
-        .into_iter()
-        .map(|refusal| refusal.host)
-        .collect();
     let queue = Queue::of(places, repo, lane);
     let lane_guard = queue.guard()?;
     let mut set = places.app_checkouts_recorded(repo, lane)?;
-    // This counts every waiting build, not only this one: of two that wait,
-    // the first to add may add the checkout that the queue then gives to the
-    // other. A checkout an agent owns is no place for them, and the build
-    // that holds it asks the pool for nothing, so the pool, its checkouts
-    // and the tickets that ask it, is what sizing counts (app_owner.rs).
-    let slots = queue.pool_size()?;
-    let demand = queue.pool_tickets()?;
-    if demand <= slots {
-        return Ok(None);
-    }
-    let reason = format!(
-        "{} for the {} lane's {}",
-        crate::text::counted(demand - slots, "build waited", "builds waited"),
-        lane.word(),
-        crate::text::counted(slots, "checkout", "checkouts")
-    );
-    if slots >= LANE_CAP {
-        note(format!(
-            "{repo}'s {} lane has {LANE_CAP} app checkouts that no agent owns, the most the pool has, so builds adds none",
-            lane.word()
-        ));
-        return Ok(None);
-    }
-    let mut cloning = Vec::new();
-    for (host, _) in &probes {
-        if crate::app_clone::has_source(at, &host.name)? {
-            cloning.push(host.name.clone());
+    let reason = match demand(&queue, lane, Joining::Joined)? {
+        Demand::None => return Ok(None),
+        Demand::AtCap(said) => {
+            note(format!("{repo}'s {said}, so builds adds none"));
+            return Ok(None);
         }
-    }
-    let (fits, mut lacks) = fitting_hosts(lane, floor_kib, &probes, &refusing, &cloning);
+        Demand::Waits(reason) => reason,
+    };
+    let (fits, mut lacks) = fitting(at, floor_kib, &probes)?;
     for (host, probe) in fits {
         let host_guard = queue::guard_at(&places.app_host_guard_file(&host.name))?;
         let held = checkouts_on(places, &host.name)?;
@@ -257,18 +308,6 @@ pub struct Here<'a> {
     pub add: &'a dyn Fn(AddedBy) -> Result<String>,
 }
 
-/// What `grow_here` did.
-#[derive(Debug, PartialEq, Eq)]
-pub enum GrewHere {
-    /// A build that joins the lane's queue now gets a checkout without a
-    /// wait, or a host may take one (`grow`): this Mac has nothing to add.
-    NotNeeded,
-    /// Builds added the checkout.
-    Added(String),
-    /// Builds added none, for the reasons.
-    Lacks(Vec<String>),
-}
-
 /// Adds a checkout of <at>'s lane on this Mac for a build that is about to
 /// join the lane's queue and would wait behind the builds that hold the
 /// lane's locks, when no host can take one (`grow` places a checkout on a
@@ -278,8 +317,14 @@ pub enum GrewHere {
 /// when it lacks that, `Here::make_room` deletes what the floor may delete
 /// first, once. The checkout is recorded as builds' own, so `shrink` removes
 /// it once no build has used it. <now> is the time the record gives, in
-/// seconds since 1970.
-pub fn grow_here(at: RepoLane, floor_kib: u64, now: i64, here: &Here) -> Result<GrewHere> {
+/// seconds since 1970. Returns why this Mac takes none when it should have
+/// taken one, and None when it added one or none was needed.
+pub fn grow_here(
+    at: RepoLane,
+    floor_kib: u64,
+    now: i64,
+    here: &Here,
+) -> Result<Option<Vec<String>>> {
     let RepoLane {
         places,
         ssh,
@@ -287,56 +332,31 @@ pub fn grow_here(at: RepoLane, floor_kib: u64, now: i64, here: &Here) -> Result<
         lane,
     } = at;
     let queue = Queue::of(places, repo, lane);
-    let (slots, waiting) = {
+    let demanded = {
         let _guard = queue.guard()?;
-        (queue.pool_size()?, queue.pool_tickets()?)
+        demand(&queue, lane, Joining::Before)?
     };
-    // This build is the one more that waits.
-    if waiting < slots {
-        return Ok(GrewHere::NotNeeded);
-    }
-    let reason = format!(
-        "{} for the {} lane's {}",
-        crate::text::counted(waiting + 1 - slots, "build would wait", "builds would wait"),
-        lane.word(),
-        crate::text::counted(slots, "checkout", "checkouts")
-    );
-    if slots >= LANE_CAP {
-        return Ok(GrewHere::Lacks(vec![format!(
-            "{repo}'s {} lane has {LANE_CAP} app checkouts that no agent owns, the most the pool has",
-            lane.word()
-        )]));
-    }
-    let refusing: Vec<String> = host::refusing_builds_of(places, lane)?
-        .into_iter()
-        .map(|refusal| refusal.host)
-        .collect();
+    let reason = match demanded {
+        Demand::None => return Ok(None),
+        Demand::AtCap(said) => return Ok(Some(vec![format!("{repo}'s {said}")])),
+        Demand::Waits(reason) => reason,
+    };
     let remote = host::probe_all(places, ssh, host::read_remote(places)?);
-    let mut cloning = Vec::new();
-    for (host, _) in &remote {
-        if crate::app_clone::has_source(at, &host.name)? {
-            cloning.push(host.name.clone());
-        }
-    }
-    let (fits, _) = fitting_hosts(lane, floor_kib, &remote, &refusing, &cloning);
-    if !fits.is_empty() {
-        return Ok(GrewHere::NotNeeded);
+    if !fitting(at, floor_kib, &remote)?.0.is_empty() {
+        return Ok(None);
     }
     let local = host::local_host(places)?;
-    let cloning_here: Vec<String> = if crate::app_clone::has_source(at, &local.name)? {
-        vec![local.name.clone()]
-    } else {
-        Vec::new()
-    };
     let mut probe = (here.probe)();
     let mut made_room = false;
     let (fits, lacks) = loop {
         let probes = [(local.clone(), probe.clone())];
-        let (fits, lacks) = fitting_hosts(lane, floor_kib, &probes, &refusing, &cloning_here);
+        let (fits, lacks) = fitting(at, floor_kib, &probes)?;
         let short_of_disk = matches!(
             &probe,
             Ok(read) if read.room() >= FREE_CORES
-                && read.free_kib < floor_kib + new_checkout_kib(lane, !cloning_here.is_empty())
+                && read.free_kib
+                    < floor_kib
+                        + new_checkout_kib(lane, crate::app_clone::has_source(at, &local.name)?)
         );
         if short_of_disk && !made_room {
             made_room = true;
@@ -347,11 +367,11 @@ pub fn grow_here(at: RepoLane, floor_kib: u64, now: i64, here: &Here) -> Result<
         break (fits, lacks);
     };
     let Some((_, probe)) = fits.into_iter().next() else {
-        return Ok(GrewHere::Lacks(lacks));
+        return Ok(Some(lacks));
     };
     let held = checkouts_on(places, &local.name)?;
     if held >= HOST_CAP {
-        return Ok(GrewHere::Lacks(vec![format!(
+        return Ok(Some(vec![format!(
             "this Mac holds {held} app checkouts, the most a host holds"
         )]));
     }
@@ -369,7 +389,7 @@ pub fn grow_here(at: RepoLane, floor_kib: u64, now: i64, here: &Here) -> Result<
         "builds added {entry} to {repo}'s {} app checkouts on this Mac: {why}",
         lane.word()
     ));
-    Ok(GrewHere::Added(entry))
+    Ok(None)
 }
 
 /// The hosts that may take a checkout of <lane>, the one with the most cores
