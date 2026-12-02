@@ -574,7 +574,7 @@ pub fn schema_before_unreported_usage() -> String {
 /// function.
 #[cfg(test)]
 pub fn with_deleted_boards_only(schema: String) -> String {
-    let schema = with_required_cpu(without_at_merge_base(without_step_shots(schema)));
+    let schema = without_at_merge_base(without_step_shots(schema));
     with_table_as(
         schema,
         "-- A board or component the change deletes",
