@@ -182,6 +182,7 @@ fn a_step_limit_on_a_test_without_step_times_is_named() {
         own: Vec::new(),
     };
     let test = TestTime {
+        is_suite: false,
         name: "A b".to_string(),
         seconds: 1.0,
         passed: true,
@@ -217,4 +218,80 @@ fn a_nextest_line_that_ends_a_test_gives_its_time() {
         .unwrap_err()
         .text();
     assert!(error.contains("no number of seconds"), "{error}");
+}
+
+const SWIFT_TESTING: &str = "\
+◇ Test run started.
+↳ Testing Library Version: 2403
+◇ Suite \"Catalog plural forms\" started.
+◇ Test \"each count key has the locale's plural categories\" started.
+◇ Test case passing 1 argument key → \"%lld releases\" to \"each count key has the locale's plural categories\" started.
+\u{200b}◇ Test case passing 1 argument key → \"%llu files\" to \"each count key has the locale's plural categories\" started.
+2026-12-02 13:03:14.399789-0500 bae[99333:122099065] [Connection] Unable to get remoteObjectProxy
+\u{200b}✔ Test \"each count key has the locale's plural categories\" with 3 test cases passed after 2.287 seconds.
+◇ Test \"English words one as singular\" started.
+✔ Test \"English words one as singular\" passed after 0.054 seconds.
+✘ Test \"Polish tells 1, 2-4 and 5+ apart\" failed after 0.066 seconds with 2 issues.
+✔ Test lightboxOpens() passed after 0.500 seconds.
+✘ Suite \"Catalog plural forms\" failed after 2.409 seconds with 2 issues.
+✔ Suite CoverLightboxTests passed after 2.671 seconds.
+✔ Test run with 14 tests in 5 suites passed after 6.305 seconds.
+";
+
+#[test]
+fn swift_testing_tests_and_suites_are_read_with_their_times() {
+    let tests = read(SWIFT_TESTING);
+    let seen: Vec<(&str, f64, bool, bool)> = tests
+        .iter()
+        .map(|test| (test.name.as_str(), test.seconds, test.passed, test.is_suite))
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            (
+                "each count key has the locale's plural categories",
+                2.287,
+                true,
+                false
+            ),
+            ("English words one as singular", 0.054, true, false),
+            ("Polish tells 1, 2-4 and 5+ apart", 0.066, false, false),
+            ("lightboxOpens()", 0.5, true, false),
+            ("suite Catalog plural forms", 2.409, false, true),
+            ("suite CoverLightboxTests", 2.671, true, true),
+        ]
+    );
+    assert!(tests.iter().all(|test| test.steps.is_none()));
+}
+
+#[test]
+fn the_report_counts_swift_testing_tests_and_lists_its_suites_apart() {
+    let lines = report(&read(SWIFT_TESTING));
+    assert_eq!(lines[0], "4 tests ran in 2.9 s in all", "{lines:?}");
+    assert!(
+        lines.contains(&"slowest suite 1: 2.7 s CoverLightboxTests".to_string()),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("(failed)") && line.contains("Polish")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_swift_testing_test_has_the_limit_of_a_test_and_a_suite_only_one_that_names_it() {
+    let limits = TestLimits {
+        per_test: Duration::from_secs(2),
+        per_step: None,
+        own: vec![("CoverLightboxTests".to_string(), Duration::from_secs(1))],
+    };
+    let lines = breaches(&read(SWIFT_TESTING), &limits);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with("each count key"), "{lines:?}");
+    assert!(
+        lines[1].starts_with("suite CoverLightboxTests took 2.7 s"),
+        "{lines:?}"
+    );
 }

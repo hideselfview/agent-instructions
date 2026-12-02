@@ -6,7 +6,10 @@
 //! test starts (`t` is seconds since the test started), then `Test Case
 //! '-[Class test]' passed (45.321 seconds).` An activity lasts until the next
 //! line's `t`, or until the test ends. A newer xcodebuild adds `on '<runner>'`
-//! after `passed` or `failed`. `TestTimes` reads these lines as they pass
+//! after `passed` or `failed`. Swift Testing prints `✔ Test "name" passed
+//! after 0.054 seconds.` for each test and `✔ Suite Name passed after 2.4
+//! seconds.` for each suite, with `✘` and `failed` for one that failed, and
+//! no steps. `TestTimes` reads these lines as they pass
 //! through (app_build.rs), and a repo's `test-time` line sets the limits a
 //! test and a step of it must stay under (app_config.rs `TestLimits`).
 //!
@@ -43,6 +46,9 @@ pub struct TestTime {
     pub name: String,
     pub seconds: f64,
     pub passed: bool,
+    /// True for a Swift Testing suite, whose time is its tests' together: a
+    /// suite has the limit of a test only when a `test-time` line names it.
+    pub is_suite: bool,
     /// The activities of the test, or None when the run's output does not
     /// give them (a JUnit report, or a test whose start line was not read).
     pub steps: Option<Vec<StepTime>>,
@@ -80,8 +86,10 @@ impl TestTimes {
     /// Reads one line, without its newline.
     pub fn line(&self, text: &str) {
         let mut read = self.0.lock().expect("no panic holding it");
-        let text = text.trim();
-        if let Some(rest) = test_case(text) {
+        let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{200b}');
+        if let Some(ended) = swift_testing_end(text) {
+            read.tests.push(ended);
+        } else if let Some(rest) = test_case(text) {
             match rest {
                 CaseLine::Started(name) => {
                     read.running = Some(Running {
@@ -100,6 +108,7 @@ impl TestTimes {
                         name,
                         seconds,
                         passed,
+                        is_suite: false,
                         steps: activities.map(|activities| durations(activities, seconds)),
                     });
                 }
@@ -196,6 +205,7 @@ fn junit_cases(text: &str) -> Result<Vec<TestTime>> {
             name,
             seconds,
             passed: !body.contains("<failure") && !body.contains("<error"),
+            is_suite: false,
             steps: None,
         });
     }
@@ -248,6 +258,59 @@ fn test_case(text: &str) -> Option<CaseLine> {
         name,
         passed,
         seconds,
+    })
+}
+
+/// <text> as a line of Swift Testing's output that ends a test or a suite:
+/// `✔ Test "name" passed after 0.054 seconds.`, `✔ Suite Name passed after
+/// 2.4 seconds.`, or `✘ Test "name" failed after 0.2 seconds with 1 issue.`.
+/// A parameterized test ends with one line for all its cases (`with 3 test
+/// cases passed after ...`), which is the line read; the lines of its cases
+/// (`Test case passing ...`) and of the whole run (`Test run with ...`) are
+/// not. Swift Testing prints no steps.
+fn swift_testing_end(text: &str) -> Option<TestTime> {
+    let (passed, rest) = if let Some(rest) = text.strip_prefix('✔') {
+        (true, rest)
+    } else {
+        (false, text.strip_prefix('✘')?)
+    };
+    let rest = rest.trim_start();
+    let (is_suite, rest) = match rest.strip_prefix("Suite ") {
+        Some(rest) => (true, rest),
+        None => (false, rest.strip_prefix("Test ")?),
+    };
+    let word = if passed {
+        " passed after "
+    } else {
+        " failed after "
+    };
+    let (name, timed) = rest.rsplit_once(word)?;
+    let name = match name.rfind(" with ") {
+        Some(at) if name[at..].ends_with(" test cases") => &name[..at],
+        _ => name,
+    };
+    // A test is a quoted display name or a function (`name()`); a suite is
+    // either too, or a bare type name.
+    let quoted = name.len() >= 2 && name.starts_with('"') && name.ends_with('"');
+    if !(quoted || is_suite || name.ends_with(')')) {
+        return None;
+    }
+    let name = if quoted {
+        &name[1..name.len() - 1]
+    } else {
+        name
+    };
+    let seconds = timed.split_once(" seconds")?.0.trim().parse().ok()?;
+    Some(TestTime {
+        name: if is_suite {
+            format!("suite {name}")
+        } else {
+            name.to_string()
+        },
+        seconds,
+        passed,
+        is_suite,
+        steps: None,
     })
 }
 
@@ -334,6 +397,7 @@ pub fn nextest_line(line: &str) -> Result<Option<TestTime>> {
         name: end.name.to_string(),
         seconds,
         passed: end.passed,
+        is_suite: false,
         steps: None,
     }))
 }
@@ -344,9 +408,14 @@ pub fn report(tests: &[TestTime]) -> Vec<String> {
     if tests.is_empty() {
         return Vec::new();
     }
+    let (suites, tests): (Vec<&TestTime>, Vec<&TestTime>) =
+        tests.iter().partition(|test| test.is_suite);
+    if tests.is_empty() {
+        return Vec::new();
+    }
     let total: f64 = tests.iter().map(|test| test.seconds).sum();
     let mut lines = vec![format!("{} tests ran in {total:.1} s in all", tests.len())];
-    let mut by_time: Vec<&TestTime> = tests.iter().collect();
+    let mut by_time = tests.clone();
     by_time.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
     for (rank, test) in by_time.iter().take(LISTED).enumerate() {
         lines.push(format!(
@@ -357,9 +426,20 @@ pub fn report(tests: &[TestTime]) -> Vec<String> {
             if test.passed { "" } else { " (failed)" }
         ));
     }
+    let mut by_suite = suites;
+    by_suite.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
+    for (rank, suite) in by_suite.iter().take(LISTED).enumerate() {
+        lines.push(format!(
+            "slowest suite {}: {:.1} s {}{}",
+            rank + 1,
+            suite.seconds,
+            suite.name.strip_prefix("suite ").unwrap_or(&suite.name),
+            if suite.passed { "" } else { " (failed)" }
+        ));
+    }
     let mut steps: Vec<(&TestTime, &StepTime)> = tests
         .iter()
-        .flat_map(|test| test.steps.iter().flatten().map(move |step| (test, step)))
+        .flat_map(|test| test.steps.iter().flatten().map(move |step| (*test, step)))
         .collect();
     steps.sort_by(|a, b| b.1.seconds.total_cmp(&a.1.seconds));
     for (rank, (test, step)) in steps.iter().take(LISTED).enumerate() {
@@ -394,7 +474,16 @@ pub fn breaches(tests: &[TestTime], limits: &TestLimits) -> Vec<String> {
     let seconds = |limit: Duration| limit.as_secs_f64();
     let mut lines = Vec::new();
     for test in tests {
-        let per_test = limits.for_test(&test.name);
+        // A suite takes its tests' times together, so only a limit that names
+        // it applies.
+        let per_test = if test.is_suite {
+            let Some(own) = limits.own_for(&test.name) else {
+                continue;
+            };
+            own
+        } else {
+            limits.for_test(&test.name)
+        };
         if test.seconds > seconds(per_test) {
             let slowest = test.slowest_step().map_or(String::new(), |step| {
                 format!(

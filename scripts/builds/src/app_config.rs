@@ -474,10 +474,16 @@ pub struct TestLimits {
 impl TestLimits {
     /// The time the test called `name` may take.
     pub fn for_test(&self, name: &str) -> Duration {
+        self.own_for(name).unwrap_or(self.per_test)
+    }
+
+    /// The time a `test-time` line gives the test called `name` by name, or
+    /// None when no line names it.
+    pub fn own_for(&self, name: &str) -> Option<Duration> {
         self.own
             .iter()
             .find(|(part, _)| name.contains(part.as_str()))
-            .map_or(self.per_test, |(_, time)| *time)
+            .map(|(_, time)| *time)
     }
 }
 
