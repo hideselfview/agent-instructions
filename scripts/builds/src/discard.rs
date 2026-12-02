@@ -80,10 +80,7 @@ fn discard_worktree(
     // HEAD's commits count as the worktree's work even when another branch
     // has copies of them, since the worktree checks the branch out.
     let head = &held.past_main;
-    if held.left.iter().all(|(_, commits)| commits.is_empty())
-        && head.is_empty()
-        && held.uncommitted.is_empty()
-    {
+    if held.git_is_empty() && head.is_empty() {
         fail!("{top} holds no work to throw away; `builds release {top}` removes its claim");
     }
     let named = crate::unlanded::named_branches(every.iter());

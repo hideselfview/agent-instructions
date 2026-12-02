@@ -2,7 +2,9 @@
 //! step made it slow. `builds health` prints one line, and so does each part that times itself, when a run takes
 //! `SLOW` or longer.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::clock::Moment;
 
 /// A run that takes this long or longer prints its steps' times.
 const SLOW: Duration = Duration::from_secs(30);
@@ -11,7 +13,7 @@ const SLOW: Duration = Duration::from_secs(30);
 /// before it.
 pub struct Timing {
     what: &'static str,
-    last: Instant,
+    last: Moment,
     steps: Vec<(&'static str, Duration)>,
 }
 
@@ -19,15 +21,15 @@ impl Timing {
     pub fn start(what: &'static str) -> Timing {
         Timing {
             what,
-            last: Instant::now(),
+            last: Moment::now(),
             steps: Vec::new(),
         }
     }
 
     /// Ends the step <name>, which began where the last step ended.
     pub fn done(&mut self, name: &'static str) {
-        let now = Instant::now();
-        self.steps.push((name, now - self.last));
+        let now = Moment::now();
+        self.steps.push((name, now.duration_since(self.last)));
         self.last = now;
     }
 
