@@ -173,7 +173,8 @@ pub fn prune_after_build(tool: &Tool, checkout: &Checkout) -> Result<()> {
 
 /// `units::prune` for the cargo folders of a checkout's <manifest> in <root>: the folders its
 /// own lane builds into when it is an app checkout, which keep one copy of
-/// each build product (`APP_COPIES_KEEP`), and the others by `cargo_ages`.
+/// each build product (`APP_COPIES_KEEP`), and the others, which keep two
+/// (`CHECKOUT_COPIES_KEEP`), as well as `cargo_ages` says.
 /// Returns the KiB freed per folder.
 fn prune_copies(
     tool: &Tool,
@@ -190,7 +191,13 @@ fn prune_copies(
     let ages = cargo_ages(tool);
     let mut freed = Vec::new();
     for (folders, ages) in [
-        (rest, ages.clone()),
+        (
+            rest,
+            ages.clone().surplus(
+                crate::places::CHECKOUT_COPIES_KEEP,
+                crate::places::CHECKOUT_COPIES_IDLE_HOURS,
+            ),
+        ),
         (
             own,
             ages.surplus(

@@ -3572,6 +3572,15 @@ library takes its out folder's disk once. bae's iOS script merges FFmpeg into
 the library with libtool, and that file is a second real copy that nothing in
 builds touches.
 
+Two copies in every other cargo folder. In every other cargo folder of every
+checkout, side worktrees included, every prune and each build's after-build
+step keep the 2 newest copies of each thing, and delete a copy beyond them that
+no build used for 3 hours, so a worktree that changed features or dependencies
+all day keeps two sets of packages, not one set for each change of its three
+days. A new checkout's clone of another checkout's build folder keeps each
+folder's modification time, so a cloned copy is as idle as it was in the
+source.
+
 Incremental folders. builds deletes the incremental folders that only deleted
 units used, and every incremental folder that nothing wrote anywhere inside
 for BUILDS_INCREMENTAL_HOURS hours (default 6), in every checkout: main's

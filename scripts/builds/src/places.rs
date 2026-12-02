@@ -604,6 +604,20 @@ pub const FLOOR_CRAMPED_IDLE_HOURS: u64 = 3;
 /// age (`FLOOR_CRAMPED_IDLE_HOURS`).
 pub const FLOOR_CRAMPED_KEEP: usize = 2;
 
+/// Every checkout, not only under the free-space floor, keeps the
+/// `CHECKOUT_COPIES_KEEP` newest copies of each build product in its cargo
+/// folders that are not an app checkout's own lane's (those keep
+/// `APP_COPIES_KEEP`): a copy beyond them that no build used for this many
+/// hours goes. A side worktree's folder otherwise collects a copy for each
+/// feature or dependency change of its three days and fills the volume, and
+/// a build rebuilds a deleted copy from sccache. The two newest stay so that
+/// an agent that alternates two sets of packages stays warm.
+pub const CHECKOUT_COPIES_IDLE_HOURS: u64 = 3;
+
+/// How many of the newest copies of one thing `CHECKOUT_COPIES_IDLE_HOURS`
+/// keeps.
+pub const CHECKOUT_COPIES_KEEP: usize = 2;
+
 /// An app checkout keeps one copy of each build product its lane builds: of
 /// the copies of one thing in the folders its own lane builds into, those
 /// beyond the `APP_COPIES_KEEP` newest that no build used for this many hours

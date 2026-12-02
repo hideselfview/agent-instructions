@@ -125,6 +125,57 @@ fn a_side_worktree_keeps_its_incremental_folders_for_the_idle_hours() {
     assert!(!idle.exists(), "pruning kept an idle incremental folder");
 }
 
+/// A side worktree's build copies of one crate, as many as feature and
+/// dependency changes made in three days, shrink to the two newest once the
+/// older ones sit idle for the copies' idle hours, whatever the days rule says.
+#[test]
+fn a_side_worktree_keeps_its_two_newest_build_copies_of_a_crate() {
+    let scratch = Scratch::new("prune-side-copies");
+    let tool = scratch.tool(0);
+    let main = scratch.dir.join("demo");
+    crate::testing::repo(&main, "target 1G\n");
+    let side = scratch.dir.join("demo-worktrees/side-1");
+    crate::testing::git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &side.display().to_string(),
+        ],
+    );
+    let checkout = Checkout::find(&side.display().to_string()).unwrap();
+    crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    let profile = checkout.build_root(&tool.places).join("target/debug");
+    let copies: Vec<_> = [("a", 10), ("b", 9), ("c", 5), ("d", 1)]
+        .iter()
+        .map(|(hash, hours)| {
+            let hash = hash.repeat(16);
+            let folder = profile.join("build/dep").join(&hash);
+            std::fs::create_dir_all(folder.join("fingerprint")).unwrap();
+            std::fs::write(folder.join("fingerprint/lib-dep"), "0000000000000000").unwrap();
+            std::fs::write(
+                folder.join("fingerprint/lib-dep.json"),
+                "{\"rustc\": 1, \"features\": \"x\"}",
+            )
+            .unwrap();
+            fill(&folder.join(format!("out/libdep-{hash}.rlib")), 64);
+            age_all(&folder, *hours);
+            folder
+        })
+        .collect();
+    prune_after_build(&tool, &checkout).unwrap();
+    assert!(
+        !copies[0].exists() && !copies[1].exists(),
+        "a side worktree kept the older idle copies"
+    );
+    assert!(
+        copies[2].exists() && copies[3].exists(),
+        "a side worktree lost one of its two newest copies"
+    );
+}
+
 /// Pruning deletes an installed tool's version once no live checkout's file
 /// names it. It keeps the version that the file of a checkout without the
 /// `installed` line names, and an install that a script is still writing.
