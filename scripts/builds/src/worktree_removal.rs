@@ -3,7 +3,9 @@
 //! folder with some files gone and a .git file that points at nothing.
 //! `remove` renames two folders into a new folder, the entry
 //! <main>/.git/builds-retiring/<name>.XXXXXXXX, and deletes files only after
-//! both renames, neither of which can happen in part:
+//! both renames, neither of which can happen in part (a worktree of
+//! thousands of files takes seconds to delete, so `remove` starts the deletion
+//! in the background and returns):
 //!
 //! 1. the worktree's folder, to <entry>/files
 //! 2. its git dir, which is how git knows the worktree, to <entry>/git
@@ -21,6 +23,8 @@ use crate::checkout::Checkout;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::output::note;
+use crate::places::Places;
+use crate::process::Detached;
 
 /// The folder of <main>'s repo that holds the entries.
 fn entries_folder(main: &Path) -> PathBuf {
@@ -42,7 +46,7 @@ fn rename(from: &Path, to: &Path) -> Result<()> {
 /// whose git dir holds submodules, whose commits may be nowhere else, as
 /// `git worktree remove` does. The caller holds the picking lock and has
 /// judged that the worktree's files can go.
-pub fn remove(checkout: &Checkout) -> Result<()> {
+pub fn remove(places: &Places, checkout: &Checkout) -> Result<()> {
     let top = &checkout.top;
     for (name, why) in [
         (
@@ -68,7 +72,7 @@ pub fn remove(checkout: &Checkout) -> Result<()> {
         let undone = rename(&files, top).and_then(|()| remove_empty(&entry));
         return Err(also(error, undone));
     }
-    delete(&entry);
+    delete_in_background(places, &entry);
     Ok(())
 }
 
@@ -128,6 +132,27 @@ pub fn finish(main: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Starts the deletion of <entry>, in the order `delete` takes, in a process
+/// that runs on when this one ends. A failure to start leaves only bytes
+/// nothing references, which the next `finish` deletes, so it fails no caller.
+fn delete_in_background(places: &Places, entry: &Path) {
+    let mut command = std::process::Command::new("sh");
+    command
+        .args(["-c", r#"rm -rf "$1/files" && rm -rf "$1""#, "sh"])
+        .arg(entry)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let purpose = format!("delete the removed worktree in {}", entry.display());
+    if let Err(error) = Detached::start(&places.root, &mut command, &purpose) {
+        note(format!(
+            "warning: could not start deleting the removed worktree in {}: {}; the next command that picks or retires a worktree of the repo deletes it",
+            entry.display(),
+            error.text()
+        ));
+    }
 }
 
 fn remove_empty(entry: &Path) -> Result<()> {

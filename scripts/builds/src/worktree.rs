@@ -217,7 +217,7 @@ fn undo_add(tool: &Tool, main: &Path, dir: &Path, start: &Start) -> Result<()> {
         crate::checkout::file_name(main),
         crate::checkout::file_name(dir),
     );
-    crate::worktree_removal::remove(&Checkout::find(&dir.display().to_string())?)?;
+    crate::worktree_removal::remove(&tool.places, &Checkout::find(&dir.display().to_string())?)?;
     delete_made_branch(main, start)?;
     if root.is_dir() && delete(tool, &root, Recreate::No, Removal::Background)? == Evicted::InUse {
         fail!(
@@ -407,7 +407,7 @@ pub(crate) fn retire_checkout(
         );
     }
     kept.require_removable("retire", &checkout.top)?;
-    crate::worktree_removal::remove(checkout)?;
+    crate::worktree_removal::remove(&tool.places, checkout)?;
     if root.is_dir() && delete(tool, &root, Recreate::No, Removal::Background)? == Evicted::InUse {
         fail!(
             "worktree removed, but a process holds files in {}; run builds prune once it exits",
