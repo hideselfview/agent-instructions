@@ -73,7 +73,7 @@ echo "alerts=$alerts""#
 pub const ALERTS_SCRIPT: &str = alerts_script!();
 
 /// The lines a Mac runs to print `login_dialogs=`, each on-screen window of
-/// loginwindow as `<pid>:<width>x<height>+<x>+<y>`, separated by spaces
+/// loginwindow as `<width>x<height>+<x>+<y>`, separated by spaces
 /// (`parse_login_dialogs`). loginwindow always runs and has no window on the
 /// screen of a Mac with no dialog; when it asks something (its low-memory
 /// panel, a logout or restart prompt), it puts a window there that covers
@@ -83,7 +83,7 @@ pub const ALERTS_SCRIPT: &str = alerts_script!();
 /// `login_dialogs=failed: <what it said>`.
 macro_rules! login_dialogs_script {
     () => {
-        r#"if said=$(osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0))).filter(function (w) { return w.kCGWindowOwnerName === "loginwindow" && w.kCGWindowAlpha > 0; }).map(function (w) { var b = w.kCGWindowBounds; return w.kCGWindowOwnerPID + ":" + b.Width + "x" + b.Height + "+" + b.X + "+" + b.Y; }).join(" ")' 2>&1); then
+        r#"if said=$(osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0))).filter(function (w) { return w.kCGWindowOwnerName === "loginwindow" && w.kCGWindowAlpha > 0; }).map(function (w) { var b = w.kCGWindowBounds; return b.Width + "x" + b.Height + "+" + b.X + "+" + b.Y; }).join(" ")' 2>&1); then
   echo "login_dialogs=$said"
 else
   echo "login_dialogs=failed: $(printf '%s\n' "$said" | head -n 1)"
@@ -172,7 +172,6 @@ impl Alert {
 /// A window of loginwindow on the screen, as the window list gives it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginDialog {
-    pub pid: i32,
     pub width: u32,
     pub height: u32,
     pub x: i32,
@@ -403,7 +402,7 @@ pub fn parse(text: &str) -> std::result::Result<Option<Display>, String> {
 }
 
 /// The windows that the `login_dialogs` line <line> names, each
-/// `<pid>:<width>x<height>+<x>+<y>`; an error that quotes the entry it cannot
+/// `<width>x<height>+<x>+<y>`; an error that quotes the entry it cannot
 /// read.
 pub fn parse_login_dialogs(line: &str) -> std::result::Result<Vec<LoginDialog>, String> {
     if line.starts_with("failed:") {
@@ -412,12 +411,10 @@ pub fn parse_login_dialogs(line: &str) -> std::result::Result<Vec<LoginDialog>, 
     line.split_whitespace()
         .map(|entry| {
             let unread = || format!("the login_dialogs line has an unreadable entry: {entry:?}");
-            let (pid, rest) = entry.split_once(':').ok_or_else(unread)?;
-            let (size, at) = rest.split_once('+').ok_or_else(unread)?;
+            let (size, at) = entry.split_once('+').ok_or_else(unread)?;
             let (width, height) = size.split_once('x').ok_or_else(unread)?;
             let (x, y) = at.split_once('+').ok_or_else(unread)?;
             Ok(LoginDialog {
-                pid: pid.parse().map_err(|_| unread())?,
                 width: width.parse().map_err(|_| unread())?,
                 height: height.parse().map_err(|_| unread())?,
                 x: x.parse().map_err(|_| unread())?,

@@ -156,10 +156,9 @@ fn a_reading_gives_each_reason_it_finds() {
         "an alert process that is not in front holds nothing"
     );
     assert_eq!(
-        display(&[("login_dialogs", "409:392x458+261+433")]).reasons(false),
+        display(&[("login_dialogs", "392x458+261+433")]).reasons(false),
         [WaitReason::LoginWindowDialog {
             dialog: LoginDialog {
-                pid: 409,
                 width: 392,
                 height: 458,
                 x: 261,
@@ -171,7 +170,7 @@ fn a_reading_gives_each_reason_it_finds() {
     assert_eq!(
         display(&[
             ("screen_locked", r#""IOConsoleLocked" = Yes"#),
-            ("login_dialogs", "409:1512x982+0+0"),
+            ("login_dialogs", "1512x982+0+0"),
         ])
         .reasons(false),
         [WaitReason::ScreenLocked],
@@ -253,7 +252,7 @@ fn the_script_reads_the_display_with_the_systems_programs() {
     );
     scratch.stand_in(
         "osascript",
-        r#"case "$*" in *loginwindow*) echo '409:392x458+261+433';; *) exit 1;; esac"#,
+        r#"case "$*" in *loginwindow*) echo '392x458+261+433';; *) exit 1;; esac"#,
     );
     scratch.stand_in(
         "pgrep",
@@ -270,7 +269,6 @@ fn the_script_reads_the_display_with_the_systems_programs() {
                 pid: 93913
             },
             login_dialogs: vec![LoginDialog {
-                pid: 409,
                 width: 392,
                 height: 458,
                 x: 261,
@@ -701,17 +699,15 @@ fn a_wait_whose_parent_is_gone_ends_with_its_sleep() {
 fn the_login_dialogs_line_reads_windows_and_a_failed_osascript_fails_it() {
     assert_eq!(parse_login_dialogs("").unwrap(), []);
     assert_eq!(
-        parse_login_dialogs("409:392x458+261+433 409:10x20+-5+0").unwrap(),
+        parse_login_dialogs("392x458+261+433 10x20+-5+0").unwrap(),
         [
             LoginDialog {
-                pid: 409,
                 width: 392,
                 height: 458,
                 x: 261,
                 y: 433
             },
             LoginDialog {
-                pid: 409,
                 width: 10,
                 height: 20,
                 x: -5,
@@ -720,9 +716,9 @@ fn the_login_dialogs_line_reads_windows_and_a_failed_osascript_fails_it() {
         ]
     );
     assert!(
-        parse_login_dialogs("409:392x458")
+        parse_login_dialogs("392x458")
             .unwrap_err()
-            .contains("409:392x458")
+            .contains("392x458")
     );
     assert!(
         parse_login_dialogs("failed: no osascript")
@@ -732,7 +728,6 @@ fn the_login_dialogs_line_reads_windows_and_a_failed_osascript_fails_it() {
     assert_eq!(
         WaitReason::LoginWindowDialog {
             dialog: LoginDialog {
-                pid: 409,
                 width: 392,
                 height: 458,
                 x: 261,
