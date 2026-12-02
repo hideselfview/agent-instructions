@@ -245,7 +245,36 @@ pub(crate) fn clone_dir(source: &Path, staging: &Path) -> Result<()> {
             std::io::Error::last_os_error()
         );
     }
-    Ok(())
+    match_dir_times(source, staging)
+}
+
+/// Gives each folder under <to>, and <to> itself, the modification time of the
+/// same folder under <from>, which a clone is of. clonefile(2) keeps a cloned
+/// file's times but gives each cloned folder the time of the clone, and
+/// builds reads a build copy's last use from its fingerprint folder's time
+/// (units/mod.rs), so without this every copy in a clone looks used at the
+/// moment of the clone and the rules that delete the copies no build used for
+/// hours wait that long again. A folder <to> lacks is skipped.
+fn match_dir_times(from: &Path, to: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(from).context(|| format!("listing {}", from.display()))? {
+        let entry = entry.context(|| format!("listing {}", from.display()))?;
+        let is_dir = entry
+            .file_type()
+            .context(|| format!("reading {}", entry.path().display()))?
+            .is_dir();
+        if is_dir {
+            let child = to.join(entry.file_name());
+            if std::fs::symlink_metadata(&child).is_ok_and(|meta| meta.is_dir()) {
+                match_dir_times(&entry.path(), &child)?;
+            }
+        }
+    }
+    let when = std::fs::metadata(from)
+        .and_then(|meta| meta.modified())
+        .context(|| format!("reading the time of {}", from.display()))?;
+    std::fs::File::open(to)
+        .and_then(|folder| folder.set_modified(when))
+        .context(|| format!("setting the time of {}", to.display()))
 }
 
 pub(crate) fn is_empty_dir(dir: &Path) -> Result<bool> {

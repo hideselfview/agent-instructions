@@ -737,3 +737,43 @@ fn a_new_target_forgets_the_build_script_runs_that_name_any_other_checkout() {
         );
     }
 }
+
+/// A clone keeps the times of its folders as well as its files, so the build
+/// copies in it are as old as their sources say (units' last use is the
+/// fingerprint folder's time).
+#[test]
+fn a_clone_keeps_the_modification_times_of_its_folders() {
+    let scratch = Scratch::new("clone-dir-times");
+    let from = scratch.dir.join("from");
+    let unit = from.join("debug/build/dep/aaaaaaaaaaaaaaaa/fingerprint");
+    fill_file(&unit.join("lib-dep"), 1);
+    let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    for folder in [
+        &unit,
+        unit.parent().unwrap(),
+        &from.join("debug/build/dep"),
+        &from,
+    ] {
+        std::fs::File::open(folder)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+    }
+    let to = scratch.dir.join("to");
+    clone_dir(&from, &to).unwrap();
+    for folder in [
+        "debug/build/dep/aaaaaaaaaaaaaaaa/fingerprint",
+        "debug/build/dep/aaaaaaaaaaaaaaaa",
+        "debug/build/dep",
+        "",
+    ] {
+        assert_eq!(
+            std::fs::metadata(to.join(folder))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            long_ago,
+            "the clone's {folder:?} has a new time"
+        );
+    }
+}
