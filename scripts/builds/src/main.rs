@@ -78,6 +78,7 @@ mod command;
 mod comment_change;
 mod comments;
 mod commit_gate;
+mod compile_slots;
 #[cfg(target_os = "macos")]
 mod core_foundation;
 mod core_speed;

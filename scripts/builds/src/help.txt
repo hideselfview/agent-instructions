@@ -1597,6 +1597,16 @@ taken a checkout, builds records its run as stopped, with the step that the
 signal ended as stopped. Once every lane has ended, app-build exits and says
 which signal stopped it.
 
+A `builds cargo` run that an app build's step starts takes a slot on the
+machine that compiles it before cargo starts, and waits in line, in the order
+the runs joined, while the machine has no room for another compile: it runs one
+when none runs, or when its 5-minute load, with each run that started in the
+last minute counted as its cores, leaves the cores of one more run under the
+top of its load band (`builds host band`). A run in line says so each minute,
+which keeps the step's time limit from counting the wait. A build that holds an
+app checkout also holds the checkout's build guard, so no prune, floor or
+relief deletes the checkout's build files until the build ends.
+
 The same signals stop `builds build-app` and `builds lock`. Each passes the
 signal to the process group of the command that runs, and a build on a host
 stops there. Each stops waiting for its turn in the queue, starts nothing

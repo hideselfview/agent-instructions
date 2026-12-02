@@ -440,21 +440,25 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
                     run_mutants_here(&places, checkout.as_ref(), &args, &env)
                 })?
         }
-        None => prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env)
-            .and_then(|()| run_before_here(checkout.as_ref(), &env))
-            .and_then(|()| build_runner_here(&places, checkout.as_ref(), runner.as_ref(), &env))
-            .and_then(|runner| {
-                let setup = CargoSetup::read(&places, checkout.as_ref(), &env)?.with_runner(runner);
-                run_here(
-                    &places,
-                    checkout.as_ref(),
-                    subcommand,
-                    format,
-                    args,
-                    &setup,
-                    &watch,
-                )
-            })?,
+        None => take_compile_slot(&places, project.as_deref()).and_then(|_slot| {
+            // Held until cargo has exited.
+            prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env)
+                .and_then(|()| run_before_here(checkout.as_ref(), &env))
+                .and_then(|()| build_runner_here(&places, checkout.as_ref(), runner.as_ref(), &env))
+                .and_then(|runner| {
+                    let setup =
+                        CargoSetup::read(&places, checkout.as_ref(), &env)?.with_runner(runner);
+                    run_here(
+                        &places,
+                        checkout.as_ref(),
+                        subcommand,
+                        format,
+                        args,
+                        &setup,
+                        &watch,
+                    )
+                })
+        })?,
         Some(job) => cargo_place::finish(job, &watch)?,
     };
     let tree = tree.and_then(|read| match read.join().expect("the read does not panic") {
@@ -770,6 +774,25 @@ fn run_here(
         crate::fail::exit_code(status)
     };
     Ok(Exited { code, lock_wait })
+}
+
+/// The slot a run that an app build's step started takes before it compiles on
+/// this machine (`compile_slots`); None for any other run, which compiles at
+/// once.
+fn take_compile_slot(
+    places: &Places,
+    app_build_project: Option<&str>,
+) -> Result<Option<crate::compile_slots::Slot>> {
+    if app_build_project.is_none() {
+        return Ok(None);
+    }
+    crate::compile_slots::take(
+        places,
+        &|| crate::compile_slots::room_here(places),
+        &crate::app_timing::now,
+        &|words| crate::output::note(words),
+    )
+    .map(Some)
 }
 
 /// What cargo gets from the checkout's role and from the caller's
