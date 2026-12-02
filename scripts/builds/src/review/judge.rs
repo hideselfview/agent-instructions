@@ -692,6 +692,17 @@ fn waiting(db: &Connection, landing: i64) -> Result<Vec<Finding>> {
 /// waited were settled and what is left to do. Fails when the limit ends
 /// first.
 pub fn wait(store: &Store, landing: i64, limit: Duration) -> Result<String> {
+    wait_watching(store, landing, limit, || {})
+}
+
+/// `wait`, which calls <watching> once the watch has started and the first
+/// read of the findings is done: from then on, a change is heard.
+pub(super) fn wait_watching(
+    store: &Store,
+    landing: i64,
+    limit: Duration,
+    watching: impl FnOnce(),
+) -> Result<String> {
     let dir = settles_dir(&store.dir);
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
     let (told, heard) = mpsc::channel();
@@ -706,6 +717,7 @@ pub fn wait(store: &Store, landing: i64, limit: Duration) -> Result<String> {
         record::landing(&conn, landing)?;
         waiting(&conn, landing)?.iter().map(|f| f.id).collect()
     };
+    watching();
     loop {
         {
             let conn = store.open_existing()?;

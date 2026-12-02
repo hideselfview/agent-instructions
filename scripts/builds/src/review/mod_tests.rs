@@ -3051,12 +3051,16 @@ fn a_review_run_that_closes_a_disputed_finding_ends_the_wait_on_it() {
         })
         .unwrap();
     let store = demo.store.clone();
+    let (ready, watching) = std::sync::mpsc::channel();
     let waiting = std::thread::spawn(move || {
         let began = std::time::Instant::now();
-        let said = judge::wait(&store, landing, std::time::Duration::from_secs(60));
+        let said =
+            judge::wait_watching(&store, landing, std::time::Duration::from_secs(60), || {
+                ready.send(()).unwrap()
+            });
         (said, began.elapsed())
     });
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    watching.recv().unwrap();
     write_commit(&side, "a.rs", "fixed\n");
     fake.closes("alpha", "rule-a", &[finding]);
     run_review(&demo, &fake, &side, "k");
