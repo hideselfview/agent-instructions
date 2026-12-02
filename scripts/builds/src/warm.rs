@@ -254,7 +254,7 @@ pub(crate) fn clone_dir(source: &Path, staging: &Path) -> Result<()> {
 /// builds reads a build copy's last use from its fingerprint folder's time
 /// (units/mod.rs), so without this every copy in a clone looks used at the
 /// moment of the clone and the rules that delete the copies no build used for
-/// hours wait that long again. A folder <to> lacks is skipped.
+/// hours wait that long again. A folder <to> lacks is an error.
 fn match_dir_times(from: &Path, to: &Path) -> Result<()> {
     for entry in std::fs::read_dir(from).context(|| format!("listing {}", from.display()))? {
         let entry = entry.context(|| format!("listing {}", from.display()))?;
@@ -263,10 +263,7 @@ fn match_dir_times(from: &Path, to: &Path) -> Result<()> {
             .context(|| format!("reading {}", entry.path().display()))?
             .is_dir();
         if is_dir {
-            let child = to.join(entry.file_name());
-            if std::fs::symlink_metadata(&child).is_ok_and(|meta| meta.is_dir()) {
-                match_dir_times(&entry.path(), &child)?;
-            }
+            match_dir_times(&entry.path(), &to.join(entry.file_name()))?;
         }
     }
     let when = std::fs::metadata(from)
