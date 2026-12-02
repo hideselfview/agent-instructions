@@ -1361,9 +1361,15 @@ fn take_in(
     } = at;
     let (owner, now) = started;
     let allowed = takes.allowed.clone();
-    if let (Where::On(host), Some(growth)) = (&allowed, &grows) {
-        crate::lane_size::ensure_on(at, growth.floor_kib, host, now)?;
-    }
+    // A build that chose a host waits for that host's checkouts, and builds
+    // adds none elsewhere for it.
+    let grows = match (&allowed, grows) {
+        (Where::On(host), Some(growth)) => {
+            crate::lane_size::ensure_on(at, growth.floor_kib, host, now)?;
+            None
+        }
+        (_, grows) => grows,
+    };
     let has_one = places
         .app_checkouts_of(repo, lane)?
         .iter()

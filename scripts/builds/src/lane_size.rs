@@ -269,13 +269,7 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Grew> {
     for (host, probe) in fits {
         match add_on_host(at, &host, &probe, (&reason, now), &mut set)? {
             Ok((entry, why)) => {
-                drop(lane_guard);
-                queue::repoint(places, repo, lane)?;
-                note(format!(
-                    "builds added {entry} to {repo}'s {} app checkouts: {why}; its first build makes it on host {}",
-                    lane.word(),
-                    host.name
-                ));
+                announce_added(at, lane_guard, (&entry, &why), &host.name)?;
                 return Ok(Grew::Added);
             }
             Err(lack) => lacks.push(lack),
@@ -331,6 +325,27 @@ fn add_on_host(
     Ok(Ok((entry, why)))
 }
 
+/// Ends the addition of the checkout <added> (its entry and why builds added
+/// it) on the host <host>: lets go of the lane's queue guard, tells the
+/// waiters, and says so.
+fn announce_added(
+    at: RepoLane,
+    lane_guard: queue::Guard,
+    (entry, why): (&str, &str),
+    host: &str,
+) -> Result<()> {
+    let RepoLane {
+        places, repo, lane, ..
+    } = at;
+    drop(lane_guard);
+    queue::repoint(places, repo, lane)?;
+    note(format!(
+        "builds added {entry} to {repo}'s {} app checkouts: {why}; its first build makes it on host {host}",
+        lane.word()
+    ));
+    Ok(())
+}
+
 /// Makes sure <at>'s lane has a checkout on the host <name>, which a build
 /// that chose the host takes (`Where::On`): when the lane has none there,
 /// adds one on the same terms as `grow` (the host answers, its free disk stays
@@ -343,11 +358,12 @@ pub fn ensure_on(at: RepoLane, floor_kib: u64, name: &str, now: i64) -> Result<(
         repo,
         lane,
     } = at;
+    let chosen = crate::lock::Where::On(name.to_string());
     let on_host = |places: &Places| -> Result<bool> {
         Ok(places
             .app_checkouts_of(repo, lane)?
             .iter()
-            .any(|entry| crate::app_remote::host_of(entry) == name))
+            .any(|entry| chosen.allows(entry)))
     };
     if on_host(places)? {
         return Ok(());
@@ -371,15 +387,7 @@ pub fn ensure_on(at: RepoLane, floor_kib: u64, name: &str, now: i64) -> Result<(
         );
     };
     match add_on_host(at, &host, &probe, (&reason, now), &mut set)? {
-        Ok((entry, why)) => {
-            drop(lane_guard);
-            queue::repoint(places, repo, lane)?;
-            note(format!(
-                "builds added {entry} to {repo}'s {} app checkouts: {why}; its first build makes it on host {name}",
-                lane.word()
-            ));
-            Ok(())
-        }
+        Ok((entry, why)) => announce_added(at, lane_guard, (&entry, &why), name),
         Err(lack) => fail!(
             "host {name} cannot take a {} lane checkout of {repo}: {lack}",
             lane.word()
