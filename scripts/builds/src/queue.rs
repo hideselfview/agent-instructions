@@ -745,7 +745,7 @@ impl Queue {
 
     /// Moves the ticket of <pid> to right behind the builds that hold a
     /// lock.
-    fn move_to_top(&self, pid: i32) -> Result<()> {
+    pub fn move_to_top(&self, pid: i32) -> Result<()> {
         let _guard = self.guard()?;
         let holders = self.locks()?.holders();
         let mut order = self.order()?;

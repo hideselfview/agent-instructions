@@ -1383,7 +1383,8 @@ build with no checkout of its own. When the free-space floor needs disk, builds 
 checkouts that no agent owns and never one an agent that runs owns: when
 that leaves the disk under the floor, the prune says which owned checkouts it
 kept. When a person removes an agent's checkout, the agent's next build says
-so, then takes another checkout from the pool, which it keeps. `builds queue` names each checkout's agent, and `builds
+so and goes to the front of the lane's line, then takes another checkout from
+the pool, which it keeps. `builds queue` names each checkout's agent, and `builds
 agent show` names the checkout of each of an agent's worktrees. A build run in
 a folder with no claim, such as the main checkout, owns nothing.
 

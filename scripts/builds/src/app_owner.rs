@@ -85,6 +85,9 @@ pub struct Owners {
     /// A checkout builds took from an owner, and why, for the owner's next
     /// build to say.
     lost: Vec<(Owner, String)>,
+    /// The owners of the first list's checkouts that builds took from them,
+    /// the others of which were only lent to another agent's build.
+    took: Vec<Owner>,
     /// A checkout of an owner that was not building, which a build of
     /// another agent runs in, with that build's process.
     lent: Vec<(String, i32)>,
@@ -194,6 +197,12 @@ pub fn read_file(file: &Path) -> Result<Owners> {
                     owners.lost.push((owner, why.to_string()));
                 }
             }
+            ["took", worktree, claim] => {
+                let owner = owner(worktree, claim);
+                if owner.lives()? {
+                    owners.took.push(owner);
+                }
+            }
             _ => fail!("{} has a line that is no record: {line:?}", file.display()),
         }
     }
@@ -222,6 +231,13 @@ fn write(places: &Places, repo: &str, lane: Lane, owners: &Owners) -> Result<()>
             why.replace(['\n', '\t'], " ")
         ));
     }
+    for owner in &owners.took {
+        text.push_str(&format!(
+            "took\t{}\t{}\n",
+            owner.worktree.display(),
+            owner.claim.display()
+        ));
+    }
     if text.is_empty() {
         return crate::whole_file::remove_if_present(&file).map(|_| ());
     }
@@ -244,6 +260,7 @@ pub fn give(places: &Places, repo: &str, lane: Lane, owner: &Owner, checkout: &s
         owner: owner.clone(),
     });
     owners.lost.retain(|(lost, _)| lost != owner);
+    owners.took.retain(|took| took != owner);
     write(places, repo, lane, &owners)
 }
 
@@ -269,6 +286,8 @@ pub fn take_from_owner(
     };
     let owned = owners.owned.remove(at);
     owners.lost.retain(|(lost, _)| *lost != owned.owner);
+    owners.took.retain(|took| *took != owned.owner);
+    owners.took.push(owned.owner.clone());
     owners.lost.push((
         owned.owner.clone(),
         format!(
@@ -299,6 +318,13 @@ pub fn lend(places: &Places, repo: &str, lane: Lane, checkout: &str, pid: i32) -
     ));
     write(places, repo, lane, &owners)?;
     Ok(true)
+}
+
+/// Whether builds took <owner>'s checkout from it, and a build of <owner> has
+/// not yet got another: a running agent that lost its checkout. A lent
+/// checkout is no loss. The caller holds the lane's queue guard.
+pub fn took_checkout_from(places: &Places, repo: &str, lane: Lane, owner: &Owner) -> Result<bool> {
+    Ok(read(places, repo, lane)?.took.contains(owner))
 }
 
 /// What builds told <owner> of its checkout and no build has said yet, joined

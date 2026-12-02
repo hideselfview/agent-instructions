@@ -968,9 +968,11 @@ fn acquire(
     } = at;
     let queue = Queue::of(places, repo, lane);
     loop {
+        let mut lost_its_own = false;
         let own = match owner {
             Some(owner) => {
                 let _guard = queue.guard()?;
+                lost_its_own = app_owner::took_checkout_from(places, repo, lane, owner)?;
                 if let Some(told) = app_owner::take_notice(places, repo, lane, owner)? {
                     note(told);
                 }
@@ -1009,6 +1011,11 @@ fn acquire(
             }
         }
         let (ticket, ahead) = queue.join(takes.allowed)?;
+        if lost_its_own && ahead > 0 {
+            // A running agent whose checkout builds took waits for no build
+            // of an agent that has its own.
+            queue.move_to_top(std::process::id() as i32)?;
+        }
         if ahead >= queue.pool_size()? {
             note(format!(
                 "{ahead} ahead in {repo}'s {} app queue",

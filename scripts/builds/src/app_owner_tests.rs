@@ -149,3 +149,31 @@ fn a_claim_that_cannot_be_looked_for_is_an_error_and_not_an_ended_agent() {
     // The record is still there once the claim can be looked for.
     assert!(read(&places, "demo", Lane::MAC).unwrap().reserves("app-1"));
 }
+
+#[test]
+fn an_owner_whose_checkout_builds_took_is_one_that_lost_it_until_it_gets_another() {
+    let scratch = Scratch::new("owner-took");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.root.join("demo")).unwrap();
+    let owner = owner_in(&scratch, "one");
+    let lent_to = owner_in(&scratch, "two");
+    give(&places, "demo", Lane::MAC, &owner, "app-1").unwrap();
+    give(&places, "demo", Lane::MAC, &lent_to, "app-2").unwrap();
+    assert!(!took_checkout_from(&places, "demo", Lane::MAC, &owner).unwrap());
+    lend(
+        &places,
+        "demo",
+        Lane::MAC,
+        "app-2",
+        std::process::id() as i32,
+    )
+    .unwrap();
+    assert!(!took_checkout_from(&places, "demo", Lane::MAC, &lent_to).unwrap());
+    take_from_owner(&places, "demo", Lane::MAC, "app-1", "disk was low").unwrap();
+    assert!(took_checkout_from(&places, "demo", Lane::MAC, &owner).unwrap());
+    // Hearing of the loss does not end it.
+    take_notice(&places, "demo", Lane::MAC, &owner).unwrap();
+    assert!(took_checkout_from(&places, "demo", Lane::MAC, &owner).unwrap());
+    give(&places, "demo", Lane::MAC, &owner, "app-3").unwrap();
+    assert!(!took_checkout_from(&places, "demo", Lane::MAC, &owner).unwrap());
+}
