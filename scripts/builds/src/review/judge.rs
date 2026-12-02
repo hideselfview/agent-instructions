@@ -745,17 +745,7 @@ fn settled_words(db: &Connection, landing: i64, waited: &[i64]) -> Result<String
     for finding in findings.iter().filter(|f| waited.contains(&f.id)) {
         text.push_str(&render::finding_text(finding));
         if let Some(dispute) = dispute_of(db, finding.id)? {
-            text.push_str(&format!(
-                "    disputed by {}: {}\n",
-                dispute.by,
-                crate::text::one_line(&dispute.why)
-            ));
-            if let Some((why, by)) = &dispute.kept {
-                text.push_str(&format!(
-                    "    kept by {by} after the dispute: {}\n",
-                    crate::text::one_line(why)
-                ));
-            }
+            text.push_str(&render::dispute_text(&dispute));
         }
     }
     let open: Vec<&Finding> = findings.iter().filter(|f| f.is_open()).collect();

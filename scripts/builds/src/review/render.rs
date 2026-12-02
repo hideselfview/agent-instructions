@@ -54,14 +54,17 @@ pub fn run_report_with_disputes(
 /// The dispute of a finding, indented under the finding's settles: who
 /// disputed it and why, and the judge's keep when the judge kept the finding.
 /// A second settle of the finding is in the finding's own lines.
-fn dispute_text(dispute: &Dispute) -> String {
+pub(super) fn dispute_text(dispute: &Dispute) -> String {
     let mut out = format!(
         "    disputed by {}: {}\n",
         dispute.by,
         one_line(&dispute.why)
     );
     if let Some((why, by)) = &dispute.kept {
-        out.push_str(&format!("    kept confirmed by {by}: {}\n", one_line(why)));
+        out.push_str(&format!(
+            "    kept by {by} after the dispute: {}\n",
+            one_line(why)
+        ));
     }
     out
 }

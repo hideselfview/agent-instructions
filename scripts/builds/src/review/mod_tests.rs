@@ -1564,7 +1564,7 @@ fn review_show_prints_each_dispute_under_its_finding() {
         shown.contains("disputed by tester: the line is needed"),
         "{shown}"
     );
-    assert!(!shown.contains("kept confirmed"), "{shown}");
+    assert!(!shown.contains("kept by"), "{shown}");
 
     demo.store
         .write(&stamp, "keep", |db| {
@@ -1579,7 +1579,7 @@ fn review_show_prints_each_dispute_under_its_finding() {
     };
     assert!(at("finding ") < at("disputed by tester: the line is needed"));
     assert!(
-        at("disputed by tester") < at("kept confirmed by tester: it is not needed"),
+        at("disputed by tester") < at("kept by tester after the dispute: it is not needed"),
         "{shown}"
     );
 }
