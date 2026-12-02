@@ -3152,12 +3152,13 @@ runs reviewers, `land`, `health`, `checks run`, `item take`, `new`, `setup`,
 `app-checkout`, `app-clone`, `prune`, `install`, `host` and `tool`. A command
 that only reads or waits, such as `review wait` or `judge listen`, holds
 none, and neither does the dashboard, whose own runs are builds processes
-that do. When builds runs a command on a host that is a Mac, a builds there
-holds the assertions until the command ends, and the command does not run when
-it cannot. An app build in a checkout on a host also keeps one ssh connection
-to the host open from its start in the checkout to its end, which runs a builds
-there that holds the assertions until the connection ends, so the host stays
-awake between the build's steps as well as during them; the build fails when
+that do. When builds runs a job on a host that is a Mac (`builds remote run`
+or `builds cargo`), a builds there holds the assertions until the job ends, and
+the job does not run when it cannot. An app build in a checkout on a host
+keeps one ssh connection to the host open from its start in the checkout to
+its end instead, which runs a builds there that holds the assertions until the
+connection ends, so the host stays awake between the build's steps as well as
+during them, and the steps start no hold of their own; the build fails when
 the host cannot hold them.
 
 builds lists in one table each program it runs that reads or changes more

@@ -9,9 +9,12 @@
 //! the Mac from sleeping because nobody uses it, on battery as on power, and
 //! PreventSystemSleep, which on power also keeps it awake with its lid closed
 //! and through maintenance wakes, where the first has no effect. A
-//! command that runs on a host for another Mac has no builds process of its
-//! own there, so the script that runs it starts one that holds the host's
-//! assertion until the script ends (`hold_while`, remote.rs `run_script`).
+//! job that runs on a host for another Mac (`builds remote run`, `builds
+//! cargo`) has no builds process of its own there, so the script that runs it
+//! starts one that holds the host's assertion until the script ends
+//! (`hold_while`, remote.rs `run_script`). An app build keeps one connection
+//! to the host of its checkout for the whole build instead (`HostHold`), and
+//! the steps it runs there start no hold of their own.
 //!
 //! A Mac that sleeps also answers nothing on its connections. A host that
 //! keeps sending a command's output and hears nothing back ends the

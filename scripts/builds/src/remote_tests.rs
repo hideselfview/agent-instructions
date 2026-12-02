@@ -344,6 +344,22 @@ fn this_mac_runs_a_job_without_pushing() {
 }
 
 #[test]
+fn a_job_script_holds_its_host_awake_and_a_steps_leaves_that_to_the_build_around_it() {
+    let host = crate::host::Host {
+        name: "m1".to_string(),
+        target: Some("u@m1".to_string()),
+        cores: 10,
+        speed: None,
+        band: None,
+    };
+    let command = ["true".to_string()];
+    let job = run_script(&host, "wt", &command, "1-1", Hold::Script);
+    let step = run_script(&host, "wt", &command, "1-1", Hold::Caller);
+    assert!(job.contains(crate::awake::HOLD_COMMAND), "{job}");
+    assert!(!step.contains(crate::awake::HOLD_COMMAND), "{step}");
+}
+
+#[test]
 fn a_host_that_cannot_stay_awake_runs_no_command() {
     let s = setup("remote-no-hold");
     let places = s.scratch.places();
@@ -1057,6 +1073,7 @@ fn a_command_passes_on_all_it_printed() {
             &wt.display().to_string(),
             &args(&["sh", "-c", "seq 1 20000; printf 'no end of line'; exit 4"]),
             "test",
+            Hold::Script,
         ))
         .unwrap();
     let mut started = start
@@ -1095,6 +1112,7 @@ fn a_finished_job_leaves_no_job_status_lines_on_stderr() {
             &wt.display().to_string(),
             &args(&["sh", "-c", "echo out; echo oops >&2"]),
             "test",
+            Hold::Script,
         ))
         .unwrap();
     let mut started = start
@@ -1247,6 +1265,7 @@ fn a_group_that_ends_before_its_sigterm_fails_no_job() {
         &worktree.display().to_string(),
         &["true".to_string()],
         "77-1795067690799282000",
+        Hold::Script,
     );
     std::fs::create_dir_all(&worktree).unwrap();
     // `true` leaves nothing in its group. Until the script has sent the

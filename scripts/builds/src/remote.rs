@@ -781,6 +781,19 @@ echo "worktree=$wt""#,
     )
 }
 
+/// Who keeps a host that is a Mac awake while a command runs there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// The command's script, which starts a builds on the host that holds
+    /// the assertions until the script ends (`awake_script`): a job of
+    /// `builds remote run` or `builds cargo`, which has no build around it.
+    Script,
+    /// The caller, which keeps one connection to the host open for the whole
+    /// build that runs the command (awake.rs `HostHold`): a step of an app
+    /// build, which `builds remote step` runs.
+    Caller,
+}
+
 /// Runs <command> in <worktree> as a process group of its own, and exits with
 /// the command's exit status as soon as the command ends.
 ///
@@ -811,7 +824,13 @@ echo "worktree=$wt""#,
 /// While the command runs, the script records its process group and <run>
 /// in the claim folder's `RUN_FILE`. It writes the record whole, through a
 /// file it then renames, so a reader never sees half of it.
-pub fn run_script(host: &Host, worktree: &str, command: &[String], run: &str) -> String {
+pub fn run_script(
+    host: &Host,
+    worktree: &str,
+    command: &[String],
+    run: &str,
+    hold: Hold,
+) -> String {
     let words: Vec<String> = command.iter().map(|word| sh_quote(word)).collect();
     format!(
         r#"{root}{tmp_setup}# ssh's shell starts with macOS's default of 256 open files, which cargo's
@@ -871,7 +890,10 @@ wait $out $err
 rm -f "$job/out" "$job/err"
 {tmp_cleanup}exit $status"#,
         root = root_script(host),
-        awake = awake_script(host, worktree, command),
+        awake = match hold {
+            Hold::Script => awake_script(host, worktree, command),
+            Hold::Caller => String::new(),
+        },
         tmp_setup = crate::run_tmp::remote_setup(host, run),
         tmp_cleanup = crate::run_tmp::remote_cleanup(host),
         wt = sh_quote(worktree),
@@ -948,6 +970,17 @@ pub fn run_command(
     command: &[String],
     cargo: Option<&crate::cargo_run_outcome::Watch>,
 ) -> Result<(i32, Option<Duration>)> {
+    run_command_holding(transport, worktree, command, cargo, Hold::Script)
+}
+
+/// `run_command`, with <hold> saying who keeps the host awake.
+pub fn run_command_holding(
+    transport: &Transport,
+    worktree: &str,
+    command: &[String],
+    cargo: Option<&crate::cargo_run_outcome::Watch>,
+    hold: Hold,
+) -> Result<(i32, Option<Duration>)> {
     use std::os::unix::io::IntoRawFd;
     use std::os::unix::process::CommandExt;
     stop_on_signals();
@@ -955,7 +988,7 @@ pub fn run_command(
     let run = job_id();
     let started = crate::app_timing::now();
     let mut child = transport
-        .command(&run_script(transport.host, worktree, command, &run))?
+        .command(&run_script(transport.host, worktree, command, &run, hold))?
         // The command's lifeline (`run_script`): this process holds the
         // pipe's only write end until the command has ended or a stop signal
         // cuts it (`Lifeline`), and the kernel closes it when this process
@@ -1363,7 +1396,8 @@ pub fn cmd_step(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> 
         ssh,
         host: &host,
     };
-    match run_command(&transport, worktree, command, None)?.0 {
+    // The app build that runs the step keeps the host awake (`Hold::Caller`).
+    match run_command_holding(&transport, worktree, command, None, Hold::Caller)?.0 {
         0 => Ok(()),
         code => Err(Fail::Exit(code)),
     }

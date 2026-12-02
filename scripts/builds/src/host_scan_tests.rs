@@ -200,6 +200,7 @@ esac"#,
                     "echo $$ > started; read line < release".to_string(),
                 ],
                 run,
+                crate::remote::Hold::Script,
             ),
         ])
         .stdin(std::process::Stdio::piped())
