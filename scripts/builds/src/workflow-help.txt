@@ -266,7 +266,11 @@ WHAT AN IMPLEMENTING AGENT DOES
      timeout used as a wait, an idle wait after a scroll) waits for an event
      instead (an accessibility notification, a signal the app posts), and
      each test's expected time goes in `.app-build`, fast and never so tight
-     that the test fails at random. Nobody runs a full test suite or the full CI script locally: CI runs
+     that the test fails at random. A time longer than its suite's default
+     carries a comment that says what the test spends it on and why it
+     cannot spend less
+     (rules/timing-and-tests/every-test-runs-as-fast-as-what-it-checks-allows.md).
+     Nobody runs a full test suite or the full CI script locally: CI runs
      them, and a whole app test suite also opens the app on the person's
      screen. `builds checks run --since origin/main` runs the hook's checks
      over every file the branch changed and leaves HEAD, the index and the
@@ -362,15 +366,21 @@ HANDOFF, AUDITS AND FLAKY TESTS
     closed or a fresh agent has taken it over (`builds help`, BUILD VOLUME).
   - Read-only agents (planners, audits) read origin/main through `git show`
     and `git grep`, never a checkout.
-  - Flaky tests and speed work (profiling, benchmarks, timing a build) never
-    go in the work queue, because they need a quiet machine: on a loaded one,
-    load hides the cause and skews every number, and repeated runs slow every
-    other agent. Make a backlog item for each one instead (`builds item add
-    --backlog WHY`), with what you know so far, and the person starts it when
-    the machine is quiet. Whoever works the item does it on a quiet machine,
-    and finds a flaky test's cause from its failure output, code and logs that
-    record the state at the failure. Run one test alone, by name, never the
-    whole suite in a loop.
+  - Flaky tests and speed work never go in the work queue, because they need
+    a quiet machine: on a loaded one, load hides the cause and skews every
+    number, and repeated runs slow every other agent.
+    - Speed work means measuring: profiling, benchmarking or timing a build.
+    - A test that does more work than its behavior needs, such as one that
+      builds setup it could share or runs its cases in a loop, is queue work,
+      never backlog work. An agent fixes it from the test's code, under
+      rules/timing-and-tests/every-test-runs-as-fast-as-what-it-checks-allows.md.
+    - Make a backlog item for each flaky test and each piece of speed work
+      (`builds item add --backlog WHY`), with what you know so far, and the
+      person starts it when the machine is quiet.
+    - Whoever works the item does it on a quiet machine, and finds a flaky
+      test's cause from its failure output, code and logs that record the
+      state at the failure. Run one test alone, by name, never the whole suite
+      in a loop.
 
 
 DISPATCH

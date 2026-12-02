@@ -1601,7 +1601,10 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     gives the tests whose name contains the part their own
                     time, and needs the first. Set each time to what that test
                     needs when it waits for events and never for a fixed time:
-                    fast, and never so tight that the test fails at random
+                    fast, and never so tight that the test fails at random. A
+                    second-form time longer than the first form's carries a
+                    `#` comment above it that says what the test spends that
+                    time on and why it cannot spend less
 
 A step that runs tests reads each test's time and each step's time from the
 run's output (XCTest's `t =` lines, Swift Testing's `✔ Test` and `✔ Suite`
