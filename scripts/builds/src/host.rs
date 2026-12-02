@@ -337,7 +337,7 @@ pub struct Probe {
 }
 
 /// A host's cores and its one-minute load average at one moment.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Load {
     pub cores: u32,
     pub one_minute: f64,

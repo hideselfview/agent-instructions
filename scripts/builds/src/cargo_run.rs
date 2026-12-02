@@ -11,7 +11,9 @@
 //! when one did, and how it ended, from each line of its output
 //! (cargo_run_outcome.rs). When builds cannot write the record, it says so on stderr,
 //! and the run ends as cargo did. A host that runs cargo for a job records
-//! nothing there: only this Mac holds the projects' stores.
+//! nothing there: only this Mac holds the projects' stores. A run that a step
+//! of an app build starts on a host hands its record to the build that runs
+//! the step, which records it here (cargo_run_return.rs).
 
 use std::collections::HashMap;
 use std::io::BufReader;
@@ -130,7 +132,7 @@ pub fn test_waits(conn: &Connection, since: i64, path: &Path) -> Result<Vec<crat
 }
 
 /// One `builds cargo` run, as builds records it once cargo exits.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CargoRun {
     pub worktree: String,
     /// When `builds cargo` started, seconds since 1970.
@@ -436,24 +438,39 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
     });
     if let (Some(checkout), Some(key)) = (&checkout, key) {
         let recorded = hook_check(&env).and_then(|hook_check| {
-            record_finished(
-                &places,
-                checkout,
-                project.as_deref(),
-                &CargoRun {
-                    worktree: key.worktree,
-                    started_at,
-                    subcommand: Some(key.subcommand),
-                    host,
-                    load,
-                    lock_wait: exited.lock_wait,
-                    took: began.elapsed(),
-                    hook_check,
-                },
-                &crate::cargo_run_crate::named(args),
-                &watch.outcome(exited.code),
-                tree.as_ref(),
-            )
+            let run = CargoRun {
+                worktree: key.worktree,
+                started_at,
+                subcommand: Some(key.subcommand),
+                host,
+                load,
+                lock_wait: exited.lock_wait,
+                took: began.elapsed(),
+                hook_check,
+            };
+            let crates = crate::cargo_run_crate::named(args);
+            let outcome = watch.outcome(exited.code);
+            match cargo_place::text_variable(&env, crate::cargo_run_return::FILE_VARIABLE)? {
+                // A step of an app build on a host: only this Mac holds the
+                // store, so the row goes to the build that runs the step.
+                Some(file) => crate::cargo_run_return::append(
+                    Path::new(&file),
+                    &crate::cargo_run_return::Returned {
+                        run,
+                        crates,
+                        outcome,
+                    },
+                ),
+                None => record_finished(
+                    &places,
+                    checkout,
+                    project.as_deref(),
+                    &run,
+                    &crates,
+                    &outcome,
+                    tree.as_ref(),
+                ),
+            }
         });
         if let Err(error) = recorded {
             crate::output::note(format!(

@@ -14,7 +14,7 @@ use crate::output_excerpt::Excerpt;
 use crate::run_end::RunEnd;
 
 /// How a run ended, the tests it reported failed and why.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Outcome {
     pub ended: RunEnd,
     /// In the order cargo first reported them.

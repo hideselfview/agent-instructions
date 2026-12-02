@@ -189,16 +189,33 @@ pub struct RemoteApp<'a> {
 pub struct StepFiles {
     /// The step's measures (step_measure.rs).
     measures: String,
+    /// The rows of the `builds cargo` runs the step starts, one line each
+    /// (cargo_run_return.rs).
+    cargo_runs: String,
 }
 
 impl StepFiles {
     /// The files of a step that runs in <worktree>, named for no other step.
     fn in_job_folder(worktree: &str) -> StepFiles {
+        let id = job_id();
         StepFiles {
-            measures: format!("{worktree}.job/step-measures-{}", job_id()),
+            measures: format!("{worktree}.job/step-measures-{id}"),
+            cargo_runs: format!("{worktree}.job/step-cargo-runs-{id}"),
         }
     }
+
+    /// The variable that has the step's `builds cargo` runs write their rows
+    /// to the step's file, as a `NAME=value` word of `env`.
+    pub fn cargo_runs_variable(&self) -> (&'static str, String) {
+        (
+            crate::cargo_run_return::FILE_VARIABLE,
+            self.cargo_runs.clone(),
+        )
+    }
 }
+
+/// What `take_results` prints between the step's measures and its cargo runs.
+const END_OF_MEASURES: &str = "builds-end-of-measures";
 
 /// <command>, run under the `builds programs hold` of the folder <there>.
 fn held_by(there: &str, command: &[String]) -> Vec<String> {
@@ -594,23 +611,43 @@ impl<'a> RemoteApp<'a> {
         Ok((held, files))
     }
 
+    /// The database of the project <project>'s store on this Mac, which
+    /// records the cargo runs of the checkout's steps (`take_results`).
+    pub fn database_of_project(&self, project: &str) -> PathBuf {
+        self.places.lists.join(project).join(crate::db::DATABASE)
+    }
+
     /// What the step that wrote <files> left on the host: its measures, None
-    /// when it left none (`MeasureFile::read`). The files are deleted.
+    /// when it left none (`MeasureFile::read`), and the rows of its `builds
+    /// cargo` runs, which the function records in the database at <database>
+    /// (None for a repo in no project) as runs on this checkout's host
+    /// (cargo_run_return.rs). The files are deleted.
     pub fn take_results(
         &mut self,
         files: &StepFiles,
+        database: Option<&Path>,
     ) -> Result<Option<crate::step_measure::Measures>> {
-        let measures = sh_quote(&files.measures);
+        let (measures, runs) = (sh_quote(&files.measures), sh_quote(&files.cargo_runs));
         let said = self.capture(
             &format!(
-                "if [ -f {measures} ]; then cat {measures}; fi; rm -f {measures} {measures}.part"
+                "if [ -f {measures} ]; then cat {measures}; fi; echo {END_OF_MEASURES}; if [ -f {runs} ]; then cat {runs}; fi; rm -f {measures} {measures}.part {runs}"
             ),
-            "reading what the step measured",
+            "reading what the step measured and its cargo runs",
         )?;
-        if said.trim().is_empty() {
+        let Some((measured, runs)) = said.split_once(&format!("{END_OF_MEASURES}\n")) else {
+            fail!(
+                "host {} did not end the step's measures: {said:?}",
+                self.host.name
+            );
+        };
+        let rows = crate::cargo_run_return::parse(runs)?;
+        if let Some(database) = database {
+            crate::cargo_run_return::record(database, &self.host.name, rows)?;
+        }
+        if measured.trim().is_empty() {
             return Ok(None);
         }
-        crate::step_measure::Measures::parse(&said).map(Some)
+        crate::step_measure::Measures::parse(measured).map(Some)
     }
 
     /// Starts Chrome on the host, as `builds shots chrome` from the host's

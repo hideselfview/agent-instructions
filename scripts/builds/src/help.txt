@@ -1235,7 +1235,10 @@ restart the server.
                               test panic or compiler error, else the last
                               lines. builds records nothing for a repo in no
                               project, and a host that runs cargo for a job
-                              records nothing there.
+                              records nothing there. A run that a step of an
+                              app build starts on a host hands its row to the
+                              build that runs the step, which records it in
+                              the project's store with the host's name.
   {cargo #2}
                               run cargo update on this Mac, which rewrites the
                               Cargo.lock entries of the named packages, or with

@@ -1655,16 +1655,25 @@ fn run_remote_step(
     }
     // The step's `builds cargo` runs take a compile slot on the host, as a
     // step on this Mac's do (compile_slots.rs).
-    let held = with_variables(
-        held,
-        with.project
-            .map(|project| (APP_BUILD_PROJECT_VARIABLE, project.to_string()))
-            .as_slice(),
-    );
+    // Its `builds cargo` runs hand their rows back to this build, which
+    // records them (cargo_run_return.rs).
+    let variables: Vec<(&str, String)> = with
+        .project
+        .map(|project| {
+            vec![
+                (APP_BUILD_PROJECT_VARIABLE, project.to_string()),
+                files.cargo_runs_variable(),
+            ]
+        })
+        .unwrap_or_default();
+    let held = with_variables(held, &variables);
     let kept = lock::Captured::default();
     let keep = keep_for(kind, &kept, fault, read);
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
-    *measures = read_measures(remote.take_results(&files), &step.name);
+    let database = with
+        .project
+        .map(|project| remote.database_of_project(project));
+    *measures = read_measures(remote.take_results(&files, database.as_deref()), &step.name);
     for there in &placed {
         if let Err(error) = remote.remove_temporary(there) {
             note(error.text());

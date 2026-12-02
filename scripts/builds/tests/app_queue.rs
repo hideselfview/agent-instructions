@@ -859,6 +859,47 @@ fn a_steps_cargo_run_records_in_the_app_builds_project() {
     assert_eq!((runs("one"), runs("two")), (0, 1), "{said}");
 }
 
+/// A `builds cargo` run in a step on a host names a file in
+/// `BUILDS_STEP_CARGO_RUNS`: it appends its row there and records nothing in
+/// the store, since only this Mac holds the stores and the build that runs the
+/// step records the row.
+#[test]
+fn a_cargo_run_that_names_a_rows_file_appends_its_row_there_and_records_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let volume = Volume::new("app-build-cargo-rows");
+    let rows = volume.dir.join("rows");
+    volume.app_repo_at(
+        &volume.dir.join("home/dev/demo"),
+        &format!(
+            "mac build ./one.sh\nmac app out.app\nmac bundle demo.test\nstep mac compile env BUILDS_STEP_CARGO_RUNS={} builds cargo check\n",
+            rows.display()
+        ),
+    );
+    let cargo = volume.dir.join("bin/cargo");
+    std::fs::write(&cargo, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let made = volume.run(&["lists", "init", "one", "--repos", "demo", "--by", "test"]);
+    assert!(made.status.success(), "{made:?}");
+    let built = volume.run(&["app-build", "demo", "main", "compile"]);
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{said}");
+    let store = volume
+        .dir
+        .join("home/Library/Application Support/builds/lists/one/builds.sqlite");
+    let recorded: u32 = rusqlite::Connection::open(store)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM builds_cargo_runs", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(recorded, 0, "{said}");
+    let lines = std::fs::read_to_string(&rows).unwrap();
+    let row: serde_json::Value = serde_json::from_str(lines.trim()).unwrap();
+    assert_eq!(row["run"]["subcommand"], "check", "{lines}");
+    assert_eq!(row["outcome"]["ended"], "passed", "{lines}");
+}
+
 #[test]
 fn a_step_that_changes_the_checkout_fails_the_build_which_puts_the_checkout_back() {
     let volume = Volume::new("app-build-dirty");

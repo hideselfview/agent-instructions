@@ -584,10 +584,11 @@ fn a_step_on_a_host_runs_under_this_builds_programs_there() {
 }
 
 /// A step on a host runs under the `__measure` of the host's folder of this
-/// version, and what the measure wrote in the checkout's job folder comes back
-/// once, as the step's measures.
+/// version, and what the measure wrote in the checkout's job folder and the
+/// rows of the step's `builds cargo` runs come back once: the measures to the
+/// build, and each row to the project's store as a run on the host.
 #[test]
-fn a_step_on_a_host_runs_under_its_measure_and_brings_back_what_it_measured() {
+fn a_step_on_a_host_runs_under_its_measure_and_brings_back_its_measures_and_cargo_rows() {
     let s = setup("remote-app-measured", Lane::MAC);
     let bin = s.places.home.join("bin");
     let pinned = crate::testing::pinned_programs(&bin, &s.places.home);
@@ -607,26 +608,72 @@ fn a_step_on_a_host_runs_under_its_measure_and_brings_back_what_it_measured() {
         words(&["--", &builds, "programs", "hold", "--", "true"])[..]
     );
     // The host's builds is a stand-in whose measure writes the file it is
-    // given, as the real one does when its command ends.
+    // given, as the real one does when its command ends, and appends a cargo
+    // run's row to the step's file, as a `builds cargo` run in the step does.
+    let (name, variable) = files.cargo_runs_variable();
+    assert_eq!(name, crate::cargo_run_return::FILE_VARIABLE);
+    let row = crate::cargo_run_return::Returned {
+        run: crate::cargo_run::CargoRun {
+            worktree: "/h/dev/demo-worktrees/app-1".to_string(),
+            started_at: 1_790_000_000,
+            subcommand: Some("check".to_string()),
+            host: crate::host::LOCAL.to_string(),
+            load: crate::host::Load {
+                cores: 10,
+                one_minute: 2.0,
+            },
+            lock_wait: None,
+            took: std::time::Duration::from_millis(900),
+            hook_check: None,
+        },
+        crates: vec!["demo".to_string()],
+        outcome: crate::cargo_run_outcome::Outcome::passed(),
+    };
     std::fs::write(
         there.join("builds"),
-        "#!/bin/sh\n[ \"$1\" = __measure ] && echo '{\"cpu_ms\":1234,\"peak_kib\":5678}' > \"$2\"\n",
+        format!(
+            "#!/bin/sh\n[ \"$1\" = __measure ] || exit 99\necho '{{\"cpu_ms\":1234,\"peak_kib\":5678}}' > \"$2\"\necho '{}' >> \"${name}\"\n",
+            serde_json::to_string(&row).unwrap()
+        ),
     )
     .unwrap();
     std::fs::set_permissions(there.join("builds"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let worktree = app.locate().unwrap();
     std::fs::create_dir_all(format!("{worktree}.job")).unwrap();
-    assert_eq!(app.take_results(&files).unwrap(), None);
+    let database = s.places.lists.join("demo").join(crate::db::DATABASE);
+    std::fs::create_dir_all(database.parent().unwrap()).unwrap();
+    assert_eq!(app.take_results(&files, Some(&database)).unwrap(), None);
+    assert!(!database.exists(), "no row, so nothing recorded");
+    let held = [vec!["env".to_string(), format!("{name}={variable}")], held].concat();
     app.on_host(&shell_line(&held), "running the step").unwrap();
     assert_eq!(
-        app.take_results(&files).unwrap(),
+        app.take_results(&files, Some(&database)).unwrap(),
         Some(crate::step_measure::Measures {
             cpu_ms: 1234,
             peak_kib: 5678
         })
     );
-    // The first read deleted the file, so the next step cannot read it.
-    assert_eq!(app.take_results(&files).unwrap(), None);
+    let conn = crate::db::open_reader(&database).unwrap().unwrap();
+    let recorded: Vec<(String, String)> = conn
+        .prepare("SELECT host, worktree FROM builds_cargo_runs")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        recorded,
+        [("m1".to_string(), "/h/dev/demo-worktrees/app-1".to_string())]
+    );
+    // The first read deleted the files, so the next step cannot read them.
+    assert_eq!(app.take_results(&files, Some(&database)).unwrap(), None);
+    let conn = crate::db::open_reader(&database).unwrap().unwrap();
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM builds_cargo_runs", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, 1);
 }
 
 /// `builds shots chrome` starts Chrome on the host from the host's folder of
