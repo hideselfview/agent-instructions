@@ -314,3 +314,18 @@ fn an_xctest_test_with_no_start_line_is_named_when_a_step_limit_applies() {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("has no step times"), "{lines:?}");
 }
+
+#[test]
+fn the_report_names_an_xctest_test_whose_start_line_was_not_read() {
+    let lines = report(&read("Test Case '-[A b]' passed (1.000 seconds).\n"));
+    assert!(
+        lines.contains(&"A b has no step times: its start line was not read".to_string()),
+        "{lines:?}"
+    );
+    assert!(
+        !report(&read(SWIFT_TESTING))
+            .iter()
+            .any(|line| line.contains("no step times")),
+        "a run that prints no steps is not named"
+    );
+}

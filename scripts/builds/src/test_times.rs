@@ -480,7 +480,8 @@ fn slowest(word: &str, mut tests: Vec<&TestTime>) -> Vec<String> {
 }
 
 /// What <tests> say of how the run went, one line each: the totals, the
-/// slowest tests and steps ranked, and each stall.
+/// slowest tests and steps ranked, each test whose steps were not read, and
+/// each stall.
 pub fn report(tests: &[TestTime]) -> Vec<String> {
     if tests.is_empty() {
         return Vec::new();
@@ -509,6 +510,12 @@ pub fn report(tests: &[TestTime]) -> Vec<String> {
         ));
     }
     for test in tests {
+        if test.steps == Steps::Missing {
+            lines.push(format!(
+                "{} has no step times: its start line was not read",
+                test.name
+            ));
+        }
         for step in test
             .steps
             .read()
