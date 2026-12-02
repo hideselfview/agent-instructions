@@ -42,7 +42,7 @@ impl<'a> Site<'a> {
             match RemoteApp::find(places, ssh, repo, lane, entry, checkout)? {
                 Some(remote) => Site::Remote(Box::new(remote)),
                 None => {
-                    changed.add(places.root.join(repo).join(entry));
+                    changed.add(places.checkout_root(repo, entry));
                     let top = app_checkout_top(places, repo, entry)?;
                     let settings = crate::xcode_cache::settings_for(places, ssh.system(), &top)?;
                     Site::Local(top, settings, checkout, ssh.system().clone())

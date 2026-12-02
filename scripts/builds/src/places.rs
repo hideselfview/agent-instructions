@@ -327,7 +327,7 @@ impl Places {
 
     /// What <repo>'s app checkout <checkout> last built (app_build.rs `Built`).
     pub fn app_built_file(&self, repo: &str, checkout: &str) -> PathBuf {
-        self.root.join(repo).join(checkout).join(".last-app-build")
+        self.checkout_root(repo, checkout).join(".last-app-build")
     }
 
     /// <repo>'s app checkouts in <lane>, with who added each, in the order

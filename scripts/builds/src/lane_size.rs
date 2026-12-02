@@ -768,7 +768,7 @@ fn write_out(
             .map(|removal| format!("{}\n", removal.line()))
             .collect();
         crate::whole_file::write(&places.app_checkouts_removed_file(repo, lane), text)?;
-        let folder = places.root.join(repo).join(entry);
+        let folder = places.checkout_root(repo, entry);
         match std::fs::remove_dir_all(&folder) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 fail!("removing {}: {error}", folder.display())

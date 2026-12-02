@@ -400,7 +400,7 @@ fn remove_app_checkouts(tool: &Tool, free: &mut Free, target: u64) -> Result<Opt
     let found = crate::lane_size::removable(&tool.places, &ssh, &here)?;
     let roots: Vec<PathBuf> = found
         .iter()
-        .map(|checkout| tool.places.root.join(&checkout.repo).join(&checkout.entry))
+        .map(|checkout| tool.places.checkout_root(&checkout.repo, &checkout.entry))
         .collect();
     let measured = tool.measure_all(&roots)?;
     let mut kept: Option<String> = None;

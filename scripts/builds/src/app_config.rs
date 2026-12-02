@@ -1294,7 +1294,7 @@ pub fn run_command_keeping(
 
 /// The folder of <repo>'s app checkout <name>.
 pub fn app_checkout_top(places: &Places, repo: &str, name: &str) -> Result<PathBuf> {
-    let root = places.root.join(repo).join(name);
+    let root = places.checkout_root(repo, name);
     match crate::checkout::Root::named_top(&root)? {
         Some(top) => Ok(top),
         None => fail!("{} has no marker that names its checkout", root.display()),
