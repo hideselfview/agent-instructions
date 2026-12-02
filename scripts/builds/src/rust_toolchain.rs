@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::flock::try_lock_creating;
+use crate::flock::{lock_creating, try_lock_creating};
 use crate::host::sh_quote;
 use crate::output::note;
 use crate::places::Places;
@@ -218,9 +218,6 @@ fn last_attempt(path: &Path) -> Result<Option<Attempt>> {
 /// would count against the step.
 const WAIT_SAYS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// How often a wait tries the lock again.
-const WAIT_TRIES_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
-
 /// Takes <how> on the lock at <path>. When another process holds it, tells
 /// <say> that builds waits while another job <what>, and again each
 /// `WAIT_SAYS_EVERY` until it has the lock.
@@ -228,7 +225,9 @@ fn wait_for(path: &Path, how: libc::c_int, what: &str, say: &dyn Fn(String)) -> 
     wait_for_saying_every(path, how, what, say, WAIT_SAYS_EVERY)
 }
 
-/// `wait_for`, saying again each <every>.
+/// `wait_for`, saying again each <every>. The lock is taken on a thread that
+/// blocks on it, and this thread says the words each time <every> passes
+/// without the lock.
 fn wait_for_saying_every(
     path: &Path,
     how: libc::c_int,
@@ -241,17 +240,21 @@ fn wait_for_saying_every(
     }
     let words = format!("builds waits while another builds job {what}");
     say(words.clone());
-    let mut said = std::time::Instant::now();
-    loop {
-        std::thread::sleep(WAIT_TRIES_EVERY);
-        if let Some(lock) = try_lock_creating(path, how)? {
-            return Ok(lock);
+    std::thread::scope(|scope| {
+        let (taken, taking) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = taken.send(lock_creating(path, how));
+        });
+        loop {
+            match taking.recv_timeout(every) {
+                Ok(lock) => return lock,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => say(words.clone()),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    unreachable!("the thread sends before it ends")
+                }
+            }
         }
-        if said.elapsed() >= every {
-            say(words.clone());
-            said = std::time::Instant::now();
-        }
-    }
+    })
 }
 
 /// The hold on the prepare lock of the channel a checkout pins; none for a

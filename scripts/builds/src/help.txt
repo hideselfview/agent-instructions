@@ -1574,10 +1574,10 @@ A --shots or --all-shots run of the shots checker (a `shots` line that runs
 the run, builds counts the scenes with `builds shots scenes`, the same command
 with the same arguments, in the checkout where the run happens (on a host, under
 the build's programs there), prints the count and the limit it gives, and kills
-the run past that limit. A whole lane's run (467 Android scenes, 702 Mac scenes
-in bae) so finishes on the hosts builds has, and a run that hangs is still
-killed, since its limit is fixed before it starts. A `shots` line that runs
-another program has 20 minutes. `builds build-app` and `builds lock` set no
+the run once it has printed nothing for that limit. A whole lane's run (467
+Android scenes, 702 Mac scenes in bae) so finishes on the hosts builds has, and
+a run that hangs is still killed, since its limit is fixed before it starts. A
+`shots` line that runs another program has 20 minutes without output. `builds build-app` and `builds lock` set no
 limit.
 
 SIGTERM, SIGINT or SIGHUP stops an app build. `builds app-build` passes the
