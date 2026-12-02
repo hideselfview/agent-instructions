@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::flock::{lock_creating, try_lock_creating};
+use crate::flock::try_lock_creating;
 use crate::host::sh_quote;
 use crate::output::note;
 use crate::places::Places;
@@ -213,14 +213,45 @@ fn last_attempt(path: &Path) -> Result<Option<Attempt>> {
     }
 }
 
-/// Takes <how> on the lock at <path>. When another process holds it, first
-/// tells <say> that builds waits while another job <what>.
+/// How often a wait for another job says that it still waits. A step's time
+/// limit counts from the step's last output, so a wait that says nothing
+/// would count against the step.
+const WAIT_SAYS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How often a wait tries the lock again.
+const WAIT_TRIES_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Takes <how> on the lock at <path>. When another process holds it, tells
+/// <say> that builds waits while another job <what>, and again each
+/// `WAIT_SAYS_EVERY` until it has the lock.
 fn wait_for(path: &Path, how: libc::c_int, what: &str, say: &dyn Fn(String)) -> Result<File> {
+    wait_for_saying_every(path, how, what, say, WAIT_SAYS_EVERY)
+}
+
+/// `wait_for`, saying again each <every>.
+fn wait_for_saying_every(
+    path: &Path,
+    how: libc::c_int,
+    what: &str,
+    say: &dyn Fn(String),
+    every: std::time::Duration,
+) -> Result<File> {
     if let Some(lock) = try_lock_creating(path, how)? {
         return Ok(lock);
     }
-    say(format!("builds waits while another builds job {what}"));
-    lock_creating(path, how)
+    let words = format!("builds waits while another builds job {what}");
+    say(words.clone());
+    let mut said = std::time::Instant::now();
+    loop {
+        std::thread::sleep(WAIT_TRIES_EVERY);
+        if let Some(lock) = try_lock_creating(path, how)? {
+            return Ok(lock);
+        }
+        if said.elapsed() >= every {
+            say(words.clone());
+            said = std::time::Instant::now();
+        }
+    }
 }
 
 /// The hold on the prepare lock of the channel a checkout pins; none for a
