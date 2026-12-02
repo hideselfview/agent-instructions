@@ -116,7 +116,9 @@ declare! {
         ];
         Claim => [["claim"]], ["builds claim <checkout> <who> [--project P]"];
         Note => [["note"]], [
-            "builds note <checkout> [--state waiting-on-you|winding-down|held] [<text>...]",
+            "builds note <checkout>",
+            "builds note <checkout> --clear",
+            "builds note <checkout> [--state waiting-on-you|winding-down|held] <text>...",
         ];
         Release => [["release"]], ["builds release <checkout>"];
         Retire => [["retire"]], ["builds retire <checkout>"];

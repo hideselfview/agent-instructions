@@ -774,8 +774,9 @@ state that git can't show:
                   doesn't call it idle while that record stays open; once the
                   record closes, `health` lists the worktree
 
-A note set without --state has no state, so writing the next note clears the
-state. Claiming the worktree again for the same <who> renews the claim's date
+`builds note <checkout>` with no text prints the claim's note and changes
+nothing, and `builds note <checkout> --clear` removes the note. A note set
+without --state has no state, so writing the next note clears the state. Claiming the worktree again for the same <who> renews the claim's date
 and keeps the note.
 
 The dashboard gives each side worktree the first state that matches: Waits met

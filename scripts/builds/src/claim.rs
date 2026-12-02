@@ -18,7 +18,7 @@ use std::path::Path;
 use crate::checkout::Checkout;
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::output::note;
+use crate::output::{answer_line, note};
 use crate::places::Places;
 use crate::text::{local_minute, local_minute_epoch};
 use crate::whole_file::remove_if_present;
@@ -362,9 +362,50 @@ pub fn cmd_claim(places: &Places, args: &crate::args::Args, now: i64) -> Result<
     Ok(())
 }
 
-/// `builds note <checkout> [--state <state>] [<text>]`: sets the claim's
+/// What a `builds note` command asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NoteRequest {
+    /// Print the claim's note.
+    Show,
+    /// Remove the claim's note and its state.
+    Clear,
+    /// Set the note to <text> with the state <state> names, or none.
+    Set { state: Option<String>, text: String },
+}
+
+impl NoteRequest {
+    /// The request of a `builds note` command's arguments: <text>, with
+    /// --state <state> or not, sets the note; --clear clears it; neither
+    /// shows it, so reading a note never changes it.
+    pub fn read(args: &crate::args::Args, text: &[String]) -> Result<NoteRequest> {
+        let state = args.value("state")?.map(str::to_string);
+        if let Some(named) = &state
+            && !NOTE_STATES.contains(&named.as_str())
+        {
+            fail!(
+                "note: --state is one of {}, got '{named}'",
+                NOTE_STATES.join(", ")
+            );
+        }
+        let text = text.join(" ");
+        require_one_line("a note", &text)?;
+        match (args.switch("clear"), text.is_empty(), state) {
+            (true, false, _) => fail!("note: --clear takes no text"),
+            (true, true, Some(_)) => fail!("note: --clear takes no --state"),
+            (true, true, None) => Ok(NoteRequest::Clear),
+            (false, true, Some(state)) => {
+                fail!("note: --state {state} needs the note's text, what it is about")
+            }
+            (false, true, None) => Ok(NoteRequest::Show),
+            (false, false, state) => Ok(NoteRequest::Set { state, text }),
+        }
+    }
+}
+
+/// `builds note <checkout> [--state <state>] <text>...`: sets the claim's
 /// note to the rest of the arguments joined by spaces, with the state
-/// --state names or none, or clears note and state when there is no text. The
+/// --state names or none. With `--clear` it clears note and state, and with
+/// neither text nor --clear it prints the note and changes nothing. The
 /// claim's date stays. --state held is refused unless every item running in
 /// the worktree waits on an open record (lists/held.rs). A note that makes
 /// the worktree held, or ends its hold, starts or ends at <now> the `held`
@@ -374,28 +415,29 @@ pub fn cmd_note(places: &Places, args: &crate::args::Args, now: i64) -> Result<(
         fail!("{}", crate::command::Command::Note.usage_text())
     };
     let checkout = Checkout::find(checkout)?;
-    let state = args.value("state")?.map(str::to_string);
-    if let Some(named) = &state
-        && !NOTE_STATES.contains(&named.as_str())
-    {
-        fail!(
-            "note: --state is one of {}, got '{named}'",
-            NOTE_STATES.join(", ")
-        );
-    }
-    let text = rest.join(" ");
-    require_one_line("a note", &text)?;
-    if text.is_empty()
-        && let Some(state) = &state
-    {
-        fail!("note: --state {state} needs the note's text, what it is about");
-    }
+    let request = NoteRequest::read(args, rest)?;
     let file = checkout.claim_file();
     let Some(claim) = Claim::read(&file)? else {
         fail!(
             "{} has no claim; a note belongs to a claim (builds claim it first)",
             checkout.top.display()
         );
+    };
+    let (state, text) = match request {
+        NoteRequest::Show => {
+            match &claim.note {
+                Some(kept) => match kept.state() {
+                    Some(state) => {
+                        answer_line(format!("{} ({})", kept.text(), state.replace('-', " ")))
+                    }
+                    None => answer_line(kept.text()),
+                },
+                None => answer_line(format!("{} has no note", checkout.top.display())),
+            }
+            return Ok(());
+        }
+        NoteRequest::Clear => (None, String::new()),
+        NoteRequest::Set { state, text } => (state, text),
     };
     if state.as_deref() == Some("held") {
         crate::lists::held::require_hold_allowed(places, &checkout)?;

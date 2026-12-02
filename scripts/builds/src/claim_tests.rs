@@ -22,3 +22,36 @@ fn the_note_usage_names_each_note_state() {
         "{usage}"
     );
 }
+
+/// The request of `builds note <words>`.
+fn request(words: &[&str]) -> Result<NoteRequest> {
+    let mut all = vec!["note".to_string()];
+    all.extend(words.iter().map(|word| word.to_string()));
+    let parsed = crate::command::Command::parse(&all)?;
+    let args = crate::args::Args::of(parsed.command, parsed.rest)?;
+    let (_, text) = args.positional().split_first().unwrap();
+    NoteRequest::read(&args, text)
+}
+
+#[test]
+fn a_note_command_with_no_text_shows_the_note_and_only_clear_clears_it() {
+    assert_eq!(request(&["/w"]).unwrap(), NoteRequest::Show);
+    assert_eq!(request(&["/w", "--clear"]).unwrap(), NoteRequest::Clear);
+    assert_eq!(
+        request(&["/w", "waiting", "on", "CI"]).unwrap(),
+        NoteRequest::Set {
+            state: None,
+            text: "waiting on CI".to_string()
+        }
+    );
+    assert_eq!(
+        request(&["/w", "--state", "held", "until", "main"]).unwrap(),
+        NoteRequest::Set {
+            state: Some("held".to_string()),
+            text: "until main".to_string()
+        }
+    );
+    assert!(request(&["/w", "--clear", "text"]).is_err());
+    assert!(request(&["/w", "--clear", "--state", "held"]).is_err());
+    assert!(request(&["/w", "--state", "held"]).is_err());
+}
