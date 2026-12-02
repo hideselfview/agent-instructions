@@ -70,7 +70,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::app_lock_guard::CheckoutLock;
 use crate::app_owner::{self, Owner};
@@ -1411,7 +1411,10 @@ pub fn run_in_group(start: Command, command: &str) -> Result<Ran> {
 }
 
 /// `run_in_group`, killing the group once <limit> has passed (when there is
-/// one) and saying `Within::TimedOut`.
+/// one) and saying `Within::TimedOut`. A command whose output the run reads
+/// (`run_in_group_keeping`) gets <limit> from its last output, not from its
+/// start: a command that prints is making progress, and only one that goes
+/// quiet for <limit> is stuck.
 pub fn run_in_group_within(
     start: Command,
     command: &str,
@@ -1517,6 +1520,7 @@ fn copy_and_keep(
     mut to: impl std::io::Write,
     all: Option<Captured>,
     mut watch: Option<StreamLines>,
+    last_output: Arc<Mutex<Instant>>,
     done: std::sync::mpsc::Sender<()>,
 ) {
     let mut chunk = [0u8; 8192];
@@ -1525,6 +1529,7 @@ fn copy_and_keep(
             break;
         }
         let _ = to.write_all(&chunk[..read]);
+        *last_output.lock().expect("no thread panicked holding it") = Instant::now();
         if let Some(all) = &all {
             all.lock()
                 .expect("no thread panicked holding it")
@@ -1601,20 +1606,37 @@ fn run_group(
     let group = child.id() as i32;
     GROUP.store(group, Ordering::SeqCst);
     let (output_done, output_ended) = channel::<()>();
+    let last_output = Arc::new(Mutex::new(Instant::now()));
     let mut copies = 0;
     let all = || keep.all.cloned();
     let watch = || keep.lines();
     if let Some(stdout) = child.stdout.take() {
         let (all, watch, done) = (all(), watch(), output_done.clone());
+        let last_output = last_output.clone();
         std::thread::spawn(move || {
-            copy_and_keep(stdout, crate::output::child_stdout(), all, watch, done)
+            copy_and_keep(
+                stdout,
+                crate::output::child_stdout(),
+                all,
+                watch,
+                last_output,
+                done,
+            )
         });
         copies += 1;
     }
     if let Some(stderr) = child.stderr.take() {
         let (all, watch, done) = (all(), watch(), output_done.clone());
+        let last_output = last_output.clone();
         std::thread::spawn(move || {
-            copy_and_keep(stderr, crate::output::child_stderr(), all, watch, done)
+            copy_and_keep(
+                stderr,
+                crate::output::child_stderr(),
+                all,
+                watch,
+                last_output,
+                done,
+            )
         });
         copies += 1;
     }
@@ -1635,9 +1657,21 @@ fn run_group(
     let timed_out = Arc::new(AtomicBool::new(false));
     let watcher = limit.map(|limit| {
         let timed_out = timed_out.clone();
+        let last_output = last_output.clone();
         std::thread::spawn(move || {
-            if over.recv_timeout(limit) != Err(RecvTimeoutError::Timeout) {
-                return Ok(());
+            // Each output moves the end of the wait on, so the command stops
+            // only once it has been quiet for <limit>.
+            loop {
+                let quiet = last_output
+                    .lock()
+                    .expect("no thread panicked holding it")
+                    .elapsed();
+                let Some(left) = limit.checked_sub(quiet).filter(|left| !left.is_zero()) else {
+                    break;
+                };
+                if over.recv_timeout(left) != Err(RecvTimeoutError::Timeout) {
+                    return Ok(());
+                }
             }
             timed_out.store(true, Ordering::SeqCst);
             stop_group(group, STOP_GRACE)

@@ -100,9 +100,11 @@
 //! A step belongs to a lane (`mac` or `android`, lane.rs), named first: the
 //! lane's app checkout and lock are where it runs.
 //!
-//! A step runs for at most `DEFAULT_STEP_LIMIT`, or the time a `limit <step>
-//! <duration>` line gives it (`90s`, `30m`, `2h`). A shots run has its kind's
-//! limit and, for each scene it takes, the time of one scene more (`Scenes`):
+//! A step may go `DEFAULT_STEP_LIMIT`, or the time a `limit <step>
+//! <duration>` line gives it (`90s`, `30m`, `2h`), without printing a line.
+//! Each line it prints starts the time again, so a step that compiles slowly
+//! on a loaded host runs on and only a step that hangs is stopped. A shots run
+//! has its kind's limit and, for each scene it takes, the time of one scene more (`Scenes`):
 //! its limit grows with its work, so a whole lane's run is not cut off at the
 //! limit of a run of one screen's shots, and a run that hangs still is.
 
@@ -123,8 +125,8 @@ use boards::{git, git_stdout, git_text};
 
 pub const CONFIG: &str = ".app-build";
 
-/// How long a step may run unless its `limit` line says otherwise. Past it the
-/// step is killed and the build fails, so the lock goes on to the next in
+/// How long a step may print nothing unless its `limit` line says otherwise.
+/// Past it the step is killed and the build fails, so the lock goes on to the next in
 /// line. A hung macOS test once held the lock for 33 minutes with five builds
 /// waiting. Steps measured on this machine ran well under ten minutes warm
 /// (an Xcode build, a Gradle compile); a cold bridge build for a platform,

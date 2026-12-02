@@ -1561,13 +1561,14 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     leaves it out when it runs every step of a lane, and
                     refuses an `on` or `needs` line that names it
   limit <step> <time>
-                    the step's time limit (90s, 30m, 2h), in place of 45
-                    minutes
+                    how long the step may print nothing (90s, 30m, 2h), in
+                    place of 45 minutes
 
-A step that runs past its limit gets SIGTERM to its whole process group, and
+A step that prints nothing for its limit gets SIGTERM to its whole process group, and
 what of the group still runs ten seconds later gets SIGKILL. The step fails the
 build, which gives up the lock.
-builds limits each run of a test line, with all of its classes, to 10 minutes.
+builds limits each run of a test line, with all of its classes, to 10 minutes
+without output.
 A --shots or --all-shots run of the shots checker (a `shots` line that runs
 `builds shots run`) has 20 minutes and 6 seconds for each scene it takes: before
 the run, builds counts the scenes with `builds shots scenes`, the same command

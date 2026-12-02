@@ -1239,7 +1239,7 @@ fn run_steps_with(
                     )
                 };
                 fail!(
-                    "step {} ran past its limit of {} and its process group was killed; the lock goes to the next build{hint}",
+                    "step {} printed nothing for its limit of {} and its process group was killed; the lock goes to the next build{hint}",
                     step.name,
                     show_duration(limit),
                 );

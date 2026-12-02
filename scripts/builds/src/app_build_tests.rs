@@ -416,7 +416,10 @@ fn a_shots_run_that_hangs_is_killed_whatever_its_scenes() {
         started.elapsed() < Duration::from_secs(20),
         "killed at the limit"
     );
-    assert!(message.contains("ran past its limit of"), "{message}");
+    assert!(
+        message.contains("printed nothing for its limit of"),
+        "{message}"
+    );
 }
 
 fn args(words: &[&str]) -> Vec<String> {

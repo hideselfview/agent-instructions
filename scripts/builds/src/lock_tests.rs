@@ -590,6 +590,35 @@ wait"#,
     );
 }
 
+#[test]
+fn a_command_that_keeps_printing_runs_past_its_limit_and_one_gone_quiet_does_not() {
+    let each: EachLine = Arc::new(|_| {});
+    let keep = || Keep {
+        all: None,
+        line_with: None,
+        each_line: Some(&each),
+    };
+    let mut printing = Command::new("sh");
+    printing.args([
+        "-c",
+        "for i in 1 2 3 4 5 6 7 8; do echo $i; sleep 0.2; done",
+    ]);
+    let within = run_in_group_keeping(
+        printing,
+        "printing",
+        Some(Duration::from_millis(600)),
+        keep(),
+    )
+    .unwrap();
+    assert_eq!(within, Within::Ran(Ran::Finished));
+
+    let mut quiet = Command::new("sh");
+    quiet.args(["-c", "echo started; sleep 30"]);
+    let within =
+        run_in_group_keeping(quiet, "quiet", Some(Duration::from_millis(600)), keep()).unwrap();
+    assert_eq!(within, Within::TimedOut);
+}
+
 /// Waits for app-1's lock, which this test holds, on a thread of its own,
 /// and sends how the wait ended.
 fn wait_for_checkout_on_thread(places: &Places) -> Receiver<Result<std::fs::File>> {
