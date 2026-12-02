@@ -218,3 +218,41 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         "place is Frame's"
     );
 }
+
+#[tokio::test]
+async fn a_value_the_component_draws_inside_longer_words_is_words() {
+    let board = r#"<x-dc>
+<x-import component-from-global-scope="Demo.Back" to="albums"></x-import>
+<x-import component-from-global-scope="Demo.Box" kind="hell"></x-import>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>"#;
+    let root = fixture::tree(&[("fixture.inside", board)]);
+    let found = fixture::with_browser(root.path(), async |server, chrome| {
+        let page = chrome.new_page().await.unwrap();
+        let url = server.board_url("fixture.inside");
+        load(
+            &page,
+            "fixture.inside",
+            &url,
+            Frame { w: 300, h: 200 },
+            BOARD_MOUNTED,
+            None,
+        )
+        .await
+        .unwrap();
+        instances(&page, None).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        found[0].words,
+        ["to"],
+        "Back names its button Back to albums"
+    );
+    assert!(
+        found[1].words.is_empty(),
+        "hell is part of the word hello, not words of its own"
+    );
+}

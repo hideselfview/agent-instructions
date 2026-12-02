@@ -19,7 +19,8 @@
 //!
 //! The other props are not state: `children`, callbacks and every prop that
 //! holds a React element, an array or an object; numbers, which measure;
-//! words, the strings a component draws as text, an accessible name, a
+//! words, the strings a component draws as text, whole or as part of longer
+//! text (`albums` in the button name "Back to albums"), an accessible name, a
 //! title, a placeholder, alt text or a field's value, or that are no code
 //! word; `className`, which styles an element from outside; and an icon's
 //! name (`icon`, `name`, or a prop whose name ends in `Icon`), which picks a

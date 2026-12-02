@@ -22,7 +22,8 @@ pub(crate) struct Instance {
     /// The string props whose value the instance draws as words: the whole
     /// text of an element it draws or of one of that element's text nodes,
     /// or an element's accessible name, title, placeholder, alt text or
-    /// value.
+    /// value; or, as whole words, part of a text node or of one of those
+    /// attributes ("Back to albums" draws `albums`).
     pub(crate) words: Vec<String>,
     /// On a preview page, whether the instance draws inside one of the
     /// page's rows; on a preview page with no rows, which draws one state,
@@ -118,6 +119,39 @@ fn script(rows: Option<&str>) -> String {
     }}
     return words;
   }};
+  // The words an element shows in one piece: the attributes that name or fill
+  // it and each of its text nodes, which a prop's value can be part of
+  // ("Back to " and `albums`), unlike an element's whole text, which holds
+  // its children's.
+  const piecesOf = (nodes) => {{
+    const pieces = [];
+    for (const top of nodes) {{
+      if (top instanceof Text) {{
+        pieces.push(plain(top.textContent));
+        continue;
+      }}
+      for (const element of [top, ...top.querySelectorAll('*')]) {{
+        for (const name of ATTRIBUTES) {{
+          const value = element.getAttribute(name);
+          if (value) pieces.push(plain(value));
+        }}
+        if (typeof element.value === 'string') pieces.push(plain(element.value));
+        for (const child of element.childNodes) {{
+          if (child.nodeType === 3) pieces.push(plain(child.textContent));
+        }}
+      }}
+    }}
+    return pieces;
+  }};
+  // Does <piece> contain <value> as whole words?
+  const within = (piece, value) => {{
+    for (let at = piece.indexOf(value); at >= 0; at = piece.indexOf(value, at + 1)) {{
+      const before = piece[at - 1];
+      const after = piece[at + value.length];
+      if (!(before && /[\p{{L}}\p{{N}}]/u.test(before)) && !(after && /[\p{{L}}\p{{N}}]/u.test(after))) return true;
+    }}
+    return false;
+  }};
   const kept = (props) => {{
     const out = {{}};
     for (const [key, value] of Object.entries(props || {{}})) {{
@@ -158,7 +192,10 @@ fn script(rows: Option<&str>) -> String {
         const nodes = nodesOf(fiber);
         const strings = Object.entries(props).filter(([, v]) => typeof v === 'string' && plain(v));
         const shown = strings.length ? wordsOf(nodes) : new Set();
-        const words = strings.filter(([, v]) => shown.has(plain(v))).map(([k]) => k);
+        const pieces = strings.length ? piecesOf(nodes) : [];
+        const words = strings
+          .filter(([, v]) => shown.has(plain(v)) || pieces.some((piece) => within(piece, plain(v))))
+          .map(([k]) => k);
         found.push({{ component, props, words, in_row: inRow(nodes), draws: nodes.length > 0, by_page }});
       }}
       const below = component ? [fiber, ...drawers] : drawers;
