@@ -2615,6 +2615,16 @@ fn build_lane(
             std::fs::create_dir_all(&folder)
                 .context(|| format!("creating {}", folder.display()))?;
         }
+        // The host stays awake for the whole build in its checkout, between
+        // steps as well as during them.
+        let _host_awake = match &site {
+            Site::Remote(remote) => Some(crate::awake::HostHold::start(
+                &ssh,
+                &remote.host,
+                &format!("the {} build of {repo} in {}", lane.word(), held.checkout),
+            )?),
+            _ => None,
+        };
         let built_file = places.app_built_file(repo, &held.checkout);
         match build.attempt(&mut site, &held, &built_file, timing)? {
             Ended::Finished => return Ok(()),

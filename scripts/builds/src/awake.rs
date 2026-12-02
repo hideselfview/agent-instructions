@@ -89,6 +89,102 @@ impl KeepAwake {
     }
 }
 
+/// The word that `HOLD_COMMAND` takes in place of a process id to hold the
+/// assertion until its standard input ends (`hold_until_input_ends`).
+pub const UNTIL_INPUT_ENDS: &str = "stdin";
+
+/// Holds the assertions for <what> from now until <input> ends, and writes
+/// `HELD` and a newline to <out> once it holds them. A builds process on this
+/// Mac that drives a host over ssh runs this there with the ssh connection as
+/// its input, so the host stays awake for as long as the connection lasts,
+/// between the commands that run on it (`HostHold`).
+pub fn hold_until_input_ends(
+    power: &Power,
+    what: &str,
+    input: &mut dyn std::io::Read,
+    out: &mut dyn std::io::Write,
+) -> Result<()> {
+    use crate::fail::Context;
+
+    let _awake = KeepAwake::while_working(power, what)?;
+    writeln!(out, "{HELD}")
+        .and_then(|()| out.flush())
+        .context(|| "Builds could not say that it keeps this Mac awake".into())?;
+    std::io::copy(input, &mut std::io::sink())
+        .context(|| "Builds could not read the connection that keeps this Mac awake".into())?;
+    Ok(())
+}
+
+/// A Mac host kept awake for as long as this value lives: one ssh connection
+/// to it that runs `builds __hold-awake stdin` there, which holds the host's
+/// assertions until the connection ends, however it ends. Every command that
+/// builds runs on the host for the build, between steps as well as during
+/// them, runs while the host stays awake. A host that is no Mac holds nothing
+/// and keeps the connection open.
+pub struct HostHold {
+    child: std::process::Child,
+}
+
+impl HostHold {
+    /// Connects to <host>, which has a target, and returns once the host
+    /// says it holds its assertions; fails, naming the host and what it
+    /// printed, when it cannot.
+    pub fn start(ssh: &crate::host::Ssh, host: &Host, what: &str) -> Result<HostHold> {
+        use std::io::BufRead;
+        use std::process::Stdio;
+
+        use crate::fail::Context;
+
+        let script = format!(
+            "if [ \"$(uname -s)\" = Darwin ]; then exec \"$HOME/.local/bin/builds\" {HOLD_COMMAND} {UNTIL_INPUT_ENDS} {what}; fi; echo {HELD}; cat >/dev/null",
+            what = crate::host::sh_quote(what),
+        );
+        let mut command = crate::host::command_at(ssh, host, &script, crate::host::Terminal::None)?;
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context(|| {
+                format!(
+                    "starting the connection that keeps host {} awake",
+                    host.name
+                )
+            })?;
+        let mut first = String::new();
+        let mut out = std::io::BufReader::new(child.stdout.take().expect("stdout is piped"));
+        let read = out.read_line(&mut first);
+        if read.is_ok() && first.trim() == HELD {
+            return Ok(HostHold { child });
+        }
+        drop(child.stdin.take());
+        let output = child.wait_with_output();
+        let said = output
+            .map(|output| String::from_utf8_lossy(&output.stderr).trim().to_string())
+            .unwrap_or_default();
+        crate::fail!(
+            "builds could not keep host {} awake for the build: it printed {:?} where it should say {HELD}{}",
+            host.name,
+            first.trim(),
+            if said.is_empty() {
+                String::new()
+            } else {
+                format!(": {said}")
+            }
+        )
+    }
+}
+
+impl Drop for HostHold {
+    /// Ends the connection: closing its input releases the host's
+    /// assertions, and killing ssh ends the connection if that does not.
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// Holds the assertion for <what> from now until process <pid> ends, and
 /// prints `HELD` once it holds it.
 pub fn hold_while(power: &Power, pid: i32, what: &str) -> Result<()> {

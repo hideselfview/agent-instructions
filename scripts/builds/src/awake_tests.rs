@@ -85,3 +85,74 @@ fn work_on_this_mac_opens_no_connection_to_keep_answering() {
     drop(KeepAwake::for_host(&record.power(), &host(None), "a job of demo").unwrap());
     assert_eq!(record.lines(), Vec::<String>::new());
 }
+
+#[test]
+fn a_hold_until_the_input_ends_takes_both_assertions_says_so_and_releases_at_the_end() {
+    let record = Record::new("until-input");
+    let mut input = std::io::Cursor::new(Vec::<u8>::new());
+    let mut out = Vec::new();
+    hold_until_input_ends(&record.power(), "a build", &mut input, &mut out).unwrap();
+    assert_eq!(String::from_utf8(out).unwrap(), format!("{HELD}\n"));
+    let [take_idle, release_idle] =
+        took_and_released("PreventUserIdleSystemSleep", "builds: a build");
+    let [take_system, release_system] = took_and_released("PreventSystemSleep", "builds: a build");
+    assert_eq!(
+        record.lines(),
+        [take_idle, take_system, release_idle, release_system]
+    );
+}
+
+/// A host that answers over a stand-in ssh by running the command at once in
+/// the folder `host-home`, whose `builds` runs the lines <body>.
+fn host_running(name: &str, body: &str) -> (crate::testing::Scratch, crate::host::Ssh, Host) {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = crate::testing::Scratch::new(name);
+    let home = scratch.dir.join("host-home");
+    let bin = crate::links::bin(&home);
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("builds"), format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(bin.join("builds"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = scratch.dir.join("ssh");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) shift 2;; -*) shift;; *) break;; esac; done\nshift\nHOME='{}' exec sh -c \"$*\"\n",
+            home.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ssh = crate::testing::ssh_at(&program);
+    (scratch, ssh, host(Some("u@m1")))
+}
+
+#[test]
+fn a_host_is_held_awake_by_one_connection_that_lasts_until_it_is_dropped() {
+    let (scratch, ssh, host) = host_running(
+        "host-hold",
+        r#"echo "$*" >> "$HOME/args"
+echo held
+cat >/dev/null"#,
+    );
+    let hold = HostHold::start(&ssh, &host, "the ios build of demo in m1:app-1").unwrap();
+    let args = std::fs::read_to_string(scratch.dir.join("host-home/args")).unwrap();
+    assert_eq!(
+        args.trim(),
+        format!("{HOLD_COMMAND} {UNTIL_INPUT_ENDS} the ios build of demo in m1:app-1")
+    );
+    drop(hold);
+}
+
+#[test]
+fn a_host_that_cannot_hold_awake_fails_the_build_naming_what_it_said() {
+    let (_scratch, ssh, host) =
+        host_running("host-hold-fails", "echo 'no assertions here' >&2\nexit 7");
+    let Err(error) = HostHold::start(&ssh, &host, "a build") else {
+        panic!("a host that holds nothing must fail");
+    };
+    let said = error.text();
+    assert!(
+        said.contains("host m1") && said.contains("no assertions here"),
+        "{said}"
+    );
+}

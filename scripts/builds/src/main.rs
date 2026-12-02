@@ -392,14 +392,28 @@ fn awake_for(
 }
 
 /// `builds __hold-awake <pid> <what>` (`awake::hold_while`), which a job's
-/// script runs on a host.
+/// script runs on a host, and `builds __hold-awake stdin <what>`
+/// (`awake::hold_until_input_ends`), which a build's connection to a host
+/// runs.
 fn hold_awake(
     system: &system::System,
     pid: &std::ffi::OsStr,
     what: &std::ffi::OsStr,
 ) -> Result<()> {
+    if pid == awake::UNTIL_INPUT_ENDS {
+        return awake::hold_until_input_ends(
+            &system.power(),
+            &what.to_string_lossy(),
+            &mut std::io::stdin().lock(),
+            &mut output::answer_handle(),
+        );
+    }
     let Some(pid) = pid.to_str().and_then(|pid| pid.parse().ok()) else {
-        crate::fail!("{} takes a process id", awake::HOLD_COMMAND);
+        crate::fail!(
+            "{} takes a process id or {}",
+            awake::HOLD_COMMAND,
+            awake::UNTIL_INPUT_ENDS
+        );
     };
     awake::hold_while(&system.power(), pid, &what.to_string_lossy())
 }
