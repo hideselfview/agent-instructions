@@ -4,7 +4,8 @@
 // starts it again. Under each card, a timeline lists the beats: when each
 // starts, how long it lasts, what happens, and a bar for where it falls.
 // While a card plays, a line moves across its timeline's bars and its
-// playing row lights up. A click on a row plays the card from that row.
+// playing row lights up. A click on a row plays the card from that row. A
+// button at the page's top right hides the timelines and shows them again.
 //
 // Copy this file next to the scratch page and call `sceneCards` once per
 // scene. The scene module must follow the shape in SKILL.md (Build): `reset`,
@@ -41,6 +42,9 @@ const STYLE = `
 .tl li:not(.total):hover{background:rgba(127,127,127,.08);}
 .tl li.on{background:rgba(127,127,127,.15);color:var(--text-primary,#fff);}
 .tl li.on .t{color:var(--text-secondary,#aaa);}
+.tl-hidden .tl{visibility:hidden;}
+.tl-toggle{position:fixed;top:12px;right:12px;z-index:100;font:500 12px/1 system-ui,sans-serif;padding:7px 10px;border-radius:6px;border:1px solid rgba(127,127,127,.3);background:rgba(20,20,24,.85);color:var(--text-primary,#fff);cursor:pointer;}
+.kf-error{margin:8px 0 0;font-size:12px;color:#ff6b6b;}
 .tl-head{position:absolute;top:0;width:2px;margin-left:-1px;border-radius:1px;background:var(--text-primary,#fff);pointer-events:none;display:none;}
 .tl.playing .tl-head{display:block;}
 `;
@@ -54,8 +58,13 @@ class Stopped extends Error {}
 // copy's timeline: `run` starts each of its rows. A click on a row of the
 // timeline plays the copy from that row: the run goes through the rows before
 // it at once, with transitions off, and plays on from the row's start.
+//
+// `fail` stops the play that runs with an error that arose outside the run,
+// such as in an event listener: the run's next wait rejects with it. A play
+// that fails shows the error under the copy and throws it.
 const playable = (el: HTMLElement, start: () => void, run: Run, head: Playhead) => {
   let generation = 0;
+  let failure: unknown;
   const snap = () => {
     el.classList.add(SNAP);
     start();
@@ -65,12 +74,15 @@ const playable = (el: HTMLElement, start: () => void, run: Run, head: Playhead) 
   snap();
   const play = async (from: number) => {
     const mine = ++generation;
+    failure = undefined;
+    el.parentElement!.querySelector('.kf-error')?.remove();
     // Until the run reaches the row it plays from, every wait ends at once and
     // transitions stay off.
     let row = -1;
     const skipping = () => row < from;
     const tween: Tween = (ms, frame) => {
       if (mine !== generation) return Promise.reject(new Stopped());
+      if (failure !== undefined) return Promise.reject(failure);
       if (skipping()) {
         frame(1);
         return Promise.resolve();
@@ -79,6 +91,7 @@ const playable = (el: HTMLElement, start: () => void, run: Run, head: Playhead) 
         const begin = performance.now();
         const tick = (now: number) => {
           if (mine !== generation) return reject(new Stopped());
+          if (failure !== undefined) return reject(failure);
           const progress = Math.min(1, (now - begin) / ms);
           frame(progress);
           if (progress < 1) requestAnimationFrame(tick);
@@ -106,11 +119,21 @@ const playable = (el: HTMLElement, start: () => void, run: Run, head: Playhead) 
       snap();
       head.clear();
     } catch (error) {
-      if (!(error instanceof Stopped)) throw error;
+      if (error instanceof Stopped) return;
+      const shown = document.createElement('p');
+      shown.className = 'kf-error';
+      shown.textContent = String(error);
+      el.after(shown);
+      throw error;
     }
   };
   el.addEventListener('click', () => play(0));
   head.pick(play);
+  return {
+    fail(error: unknown) {
+      failure ??= error;
+    },
+  };
 };
 
 type Beat = { what: string; at: number; ms: number };
@@ -142,9 +165,12 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
     return wait(ms, () => frame(1));
   };
   const beats: Beat[] = [];
+  // A beat numbered out of order stops the measurement: a listener's error
+  // never reaches the scene's run, so the loop below throws it.
+  let misnumbered: Error | undefined;
   el.addEventListener('scene-beat', (e) => {
     const { row, what } = (e as CustomEvent<BeatEvent>).detail;
-    if (row !== beats.length) throw new Error(`The scene numbered its beat "${what}" ${row}, after ${beats.length} beats.`);
+    if (row !== beats.length) misnumbered ??= new Error(`The scene numbered its beat "${what}" ${row}, after ${beats.length} beats.`);
     beats.push({ what, at: now, ms: 0 });
   });
   start(scene);
@@ -157,7 +183,7 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
   const drained = () => new Promise((resolve) => setTimeout(resolve, 0));
   try {
     await drained();
-    while (!outcome) {
+    while (!outcome && !misnumbered) {
       if (!timers.length) throw new Error('A scene awaited something other than step, tween or rest, so its timeline cannot be measured.');
       timers.sort((a, b) => a.at - b.at);
       const next = timers.shift()!;
@@ -165,6 +191,7 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
       next.done();
       await drained();
     }
+    if (misnumbered) throw misnumbered;
     await running;
     if ('error' in outcome) throw outcome.error;
   } finally {
@@ -271,6 +298,17 @@ export async function sceneCards(whole: HTMLElement, grid: HTMLElement, make: (s
     style.id = 'scene-cards-style';
     style.textContent = STYLE;
     document.head.append(style);
+    // A button that hides every timeline and shows it again. A hidden
+    // timeline keeps its space, so nothing on the page moves.
+    const toggle = document.createElement('button');
+    toggle.className = 'tl-toggle';
+    const label = () => (toggle.textContent = document.body.classList.contains('tl-hidden') ? 'Show timelines' : 'Hide timelines');
+    label();
+    toggle.addEventListener('click', () => {
+      document.body.classList.toggle('tl-hidden');
+      label();
+    });
+    document.body.append(toggle);
   }
   const all = make(whole);
   const parts: Beat[] = [];
@@ -287,9 +325,16 @@ export async function sceneCards(whole: HTMLElement, grid: HTMLElement, make: (s
     };
     const timeline = await timelineOf(make, startPart, runPart);
     const head = drawTimeline(one.el.parentElement!, timeline);
-    // Each beat the scene names starts its row of the part's timeline.
-    one.el.addEventListener('scene-beat', (e) => head.at((e as CustomEvent<BeatEvent>).detail.row));
-    playable(one.el, () => startPart(one.scene), (step, tween, rest) => runPart(one.scene, step, tween, rest), head);
+    const player = playable(one.el, () => startPart(one.scene), (step, tween, rest) => runPart(one.scene, step, tween, rest), head);
+    // Each beat the scene names starts its row of the part's timeline. A beat
+    // the timeline lacks stops the play.
+    one.el.addEventListener('scene-beat', (e) => {
+      try {
+        head.at((e as CustomEvent<BeatEvent>).detail.row);
+      } catch (error) {
+        player.fail(error);
+      }
+    });
     const last = parts[parts.length - 1];
     parts.push({ what: all.scene.parts[k].name, at: last ? last.at + last.ms : 0, ms: timeline.end });
   }

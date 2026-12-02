@@ -152,7 +152,9 @@ scene's timeline lists its parts the same way.
 
 While a card plays, a line moves across its timeline's bars at the scene's pace,
 and the row that plays lights up. A click on a row plays the card from that row:
-the rows before it pass at once, and the row plays at its own pace.
+the rows before it pass at once, and the row plays at its own pace. A button at
+the page's top right hides every timeline and shows it again; a hidden timeline
+keeps its space, so nothing on the page moves.
 
 `scripts/scene-cards.ts` builds these cards and timelines from a scene module of
 the shape above. Copy it next to the scratch page and call `sceneCards` once for
