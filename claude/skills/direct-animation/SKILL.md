@@ -25,6 +25,12 @@ each stage first. When the person asks for a change at a later stage that
 changes an earlier one, such as a new moment in the story, go back to that
 stage, update it and show it again.
 
+The person decides matters of taste: what the story shows, whether a move feels
+right, how close the camera comes. Settle questions of craft yourself, from this
+skill's rules and common animation practice, such as which curve a camera move
+takes or whether one motion overlaps the next. Bring the person only choices of
+taste, and never a question this skill or animation practice already answers.
+
 ## 1. Story
 
 Write the story the way you would tell it to a friend: three to five bullets,
