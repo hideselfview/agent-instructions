@@ -516,7 +516,7 @@ fn ssh_with_lids(dir: &std::path::Path, lids: &[(&str, &str)]) -> Ssh {
     std::fs::write(
         &program,
         format!(
-            "#!/bin/sh\nlid='lid=open\\n'\ncase \" $* \" in\n{arms}esac\nprintf \"os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\ncpu_idle_percent=100\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n$lid\"\nprintf '%s\\n' 'screen_locked=\"IOConsoleLocked\" = No' 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\nprintf 'alerts=\\n'\n"
+            "#!/bin/sh\nlid='lid=open\\n'\ncase \" $* \" in\n{arms}esac\nprintf \"os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\ncpu_idle_percent=100\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n$lid\"\nprintf '%s\\n' 'screen_locked=\"IOConsoleLocked\" = No' 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\nprintf 'login_dialogs=\\n'\nprintf 'alerts=\\n'\n"
         ),
     )
     .unwrap();
