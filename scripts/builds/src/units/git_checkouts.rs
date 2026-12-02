@@ -46,16 +46,23 @@ fn pinned_revisions(lockfiles: &[PathBuf]) -> Result<HashSet<String>> {
     Ok(pinned)
 }
 
-/// Deletes each checkout no Cargo.lock in <lockfiles> pins, while holding
-/// cargo's package cache locks, which a cargo checking one out holds. The git
+/// Deletes each checkout no Cargo.lock that <lockfiles> returns pins, while
+/// holding cargo's package cache locks, which a cargo checking one out holds.
+/// <lockfiles> runs after the locks are taken: a cargo that checked out a
+/// commit before the locks were free has already written the Cargo.lock that
+/// pins it, so a list read earlier would miss that commit and delete its
+/// checkout under the build. It returns None to keep every checkout. The git
 /// databases (git/db) stay: cargo checks a commit out of them again in
 /// seconds. Returns the KiB freed.
-pub fn prune_git_checkouts(cargo_home: &Path, run: Run, lockfiles: &[PathBuf]) -> Result<u64> {
+pub fn prune_git_checkouts(
+    cargo_home: &Path,
+    run: Run,
+    lockfiles: impl FnOnce() -> Result<Option<Vec<PathBuf>>>,
+) -> Result<u64> {
     let checkouts = cargo_home.join("git").join("checkouts");
     if !super::is_folder(&checkouts)? {
         return Ok(0);
     }
-    let pinned = pinned_revisions(lockfiles)?;
     let mut locks = Vec::new();
     if !run.dry() {
         for name in [".package-cache", ".package-cache-mutate"] {
@@ -71,6 +78,10 @@ pub fn prune_git_checkouts(cargo_home: &Path, run: Run, lockfiles: &[PathBuf]) -
             }
         }
     }
+    let Some(lockfiles) = lockfiles()? else {
+        return Ok(0);
+    };
+    let pinned = pinned_revisions(&lockfiles)?;
     let mut repos = super::names_in(&checkouts)?;
     repos.sort();
     let mut unpinned = Vec::new();
@@ -109,4 +120,43 @@ pub fn prune_git_checkouts(cargo_home: &Path, run: Run, lockfiles: &[PathBuf]) -
     }
     drop(locks);
     Ok(size / 1024)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cargo that checks a commit out and writes the Cargo.lock that pins it
+    /// while the prune waits for the package cache locks: the prune reads the
+    /// lockfiles only once it holds them, so it keeps that checkout.
+    #[test]
+    fn a_commit_pinned_while_the_locks_were_taken_keeps_its_checkout() {
+        let scratch = crate::testing::Scratch::new("git-checkouts-pinned-late");
+        let home = scratch.dir.join("cargo");
+        let sha = "c".repeat(40);
+        let checkout = home.join("git/checkouts/dep-1").join(&sha[..7]);
+        std::fs::create_dir_all(&checkout).unwrap();
+        let lockfile = scratch.dir.join("Cargo.lock");
+        std::fs::write(&lockfile, "").unwrap();
+        let lock_path = lockfile.clone();
+        let freed = prune_git_checkouts(&home, Run::Real, || {
+            for name in [".package-cache", ".package-cache-mutate"] {
+                assert!(
+                    crate::flock::try_lock_creating(&home.join(name), libc::LOCK_EX)
+                        .unwrap()
+                        .is_none(),
+                    "{name} was not held when the lockfiles were read"
+                );
+            }
+            std::fs::write(
+                &lock_path,
+                format!("source = \"git+https://example.com/dep#{sha}\"\n"),
+            )
+            .unwrap();
+            Ok(Some(vec![lock_path.clone()]))
+        })
+        .unwrap();
+        assert_eq!(freed, 0);
+        assert!(checkout.exists(), "the pinned checkout was deleted");
+    }
 }

@@ -674,16 +674,16 @@ fn prune_listed_temp_builds(
 /// out of them again in seconds when a branch needs it.
 fn prune_cargo_git(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     let live: Vec<&Root> = roots.iter().filter(|root| root.live.is_some()).collect();
-    let listed = crate::checkout::parallel_map(&live, |root| lockfiles_of(&tool.places, root));
-    let mut lockfiles = Vec::new();
-    for found in listed {
-        lockfiles.extend(found?);
-    }
-    // With no lockfile to read, every checkout would read as unpinned.
-    if lockfiles.is_empty() {
-        return Ok(());
-    }
-    units::git_checkouts::prune_git_checkouts(&tool.places.cargo_home, run, &lockfiles)?;
+    // Listed once the package cache locks are held (`prune_git_checkouts`).
+    units::git_checkouts::prune_git_checkouts(&tool.places.cargo_home, run, || {
+        let listed = crate::checkout::parallel_map(&live, |root| lockfiles_of(&tool.places, root));
+        let mut lockfiles = Vec::new();
+        for found in listed {
+            lockfiles.extend(found?);
+        }
+        // With no lockfile to read, every checkout would read as unpinned.
+        Ok((!lockfiles.is_empty()).then_some(lockfiles))
+    })?;
     Ok(())
 }
 

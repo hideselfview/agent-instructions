@@ -528,7 +528,9 @@ pub fn cmd_git_checkouts(args: &crate::args::Args) -> Result<()> {
         );
     };
     let lockfiles: Vec<PathBuf> = lockfiles.iter().map(PathBuf::from).collect();
-    let freed = git_checkouts::prune_git_checkouts(Path::new(cargo_home), run(dry)?, &lockfiles)?;
+    let freed = git_checkouts::prune_git_checkouts(Path::new(cargo_home), run(dry)?, || {
+        Ok(Some(lockfiles))
+    })?;
     crate::output::answer_line(freed);
     Ok(())
 }
