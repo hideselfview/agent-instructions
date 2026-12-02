@@ -2333,19 +2333,12 @@ fn report(
     .into_iter()
     .unzip();
     timing.done("scan and probe hosts");
-    let started_prune = std::cell::Cell::new(false);
     let fixed = crate::health_fix::fix_hosts(
         &mut hosts,
         &mut probes,
         tool.rules.floor_kib,
         &crate::health_fix::Fixes {
-            // One prune frees every host under the floor (`cmd_prune` prunes
-            // each host and relieves each one's app checkouts), so a second
-            // host under the floor starts none.
-            prune: &|_| {
-                if started_prune.replace(true) {
-                    return Ok(());
-                }
+            prune: &|| {
                 crate::prune_schedule::start_for_health(&tool.places, &tool.program)
                     .map(drop)
                     .map_err(|fault| fault.text())

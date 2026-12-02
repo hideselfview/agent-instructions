@@ -31,9 +31,9 @@ pub type Stopped = std::result::Result<Vec<String>, String>;
 /// How health fixes a host: `cmd_health` gives the real commands, and a test
 /// gives its own.
 pub struct Fixes<'a> {
-    /// Starts the prune that frees a host under the floor, in the background,
-    /// and returns at once, or says why it did not start.
-    pub prune: &'a dyn Fn(&Host) -> std::result::Result<(), String>,
+    /// Starts the one prune that frees every host under the floor, in the
+    /// background, and returns at once, or says why it did not start.
+    pub prune: &'a dyn Fn() -> std::result::Result<(), String>,
     /// Probes a host again.
     pub probe: &'a dyn Fn(&Host) -> Probed,
     /// Measures a host's core speed against this Mac's and records it.
@@ -59,6 +59,8 @@ pub fn fix_hosts(
     fixes: &Fixes,
 ) -> Vec<String> {
     let mut lines = Vec::new();
+    // One prune serves every host under the floor, so it starts once.
+    let mut prune = None;
     for (host, probe) in hosts.iter_mut().zip(probes.iter_mut()) {
         let name = host.name.clone();
         let place = crate::host::place(&name);
@@ -66,7 +68,7 @@ pub fn fix_hosts(
             crate::host::takes_cargo(host, probe, floor_kib).err()
         {
             let had = human(free_kib);
-            match (fixes.prune)(host) {
+            match prune.get_or_insert_with(|| (fixes.prune)()) {
                 Ok(()) => lines.push(format!(
                     "started a prune for {place}, which has {had} free, under the floor of {}: a later health run says what it did",
                     human(floor_kib)

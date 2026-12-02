@@ -83,6 +83,30 @@ fn next_start(finished: Option<i64>, started: Option<i64>) -> i64 {
         .map_or(0, |at| at + PRUNE_HOURS * 3600)
 }
 
+/// Starts `<exe> prune` detached with what it says written to <log>.
+/// The prune is not the work of the agent whose session starts it (an install
+/// restarts the daemon from the session that landed), and it takes its own
+/// use of the stores.
+fn spawn_prune(
+    places: &Places,
+    exe: &Path,
+    log: File,
+    purpose: &str,
+) -> Result<std::process::Child> {
+    let errors = log
+        .try_clone()
+        .context(|| "copying the prune log's handle".to_string())?;
+    let mut command = Command::new(exe);
+    command
+        .arg("prune")
+        .env_remove(crate::ack::SESSION)
+        .env_remove(crate::install_gate::VARIABLE)
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(errors);
+    Detached::start(&places.root, &mut command, purpose)
+}
+
 /// Runs `<exe> prune`, with what it says written to the prune log, and says
 /// in the daemon's log how it ended.
 fn run_once(places: &Places, exe: &Path) {
@@ -90,26 +114,10 @@ fn run_once(places: &Places, exe: &Path) {
     let ended = (|| -> Result<std::process::ExitStatus> {
         let what = || format!("opening {}", log_path.display());
         let log = File::create(&log_path).context(what)?;
-        let errors = log.try_clone().context(what)?;
-        // The prune is the daemon's, not the work of the agent whose session
-        // started the daemon (an install restarts it from the session that
-        // landed), and it takes its own use of the stores.
-        let mut command = Command::new(exe);
-        command
-            .arg("prune")
-            .env_remove(crate::ack::SESSION)
-            .env_remove(crate::install_gate::VARIABLE)
-            .stdin(Stdio::null())
-            .stdout(log)
-            .stderr(errors);
         // Detached: a daemon that restarts leaves the prune running.
-        Detached::start(
-            &places.root,
-            &mut command,
-            "prune on the dashboard's schedule",
-        )?
-        .wait()
-        .context(|| "waiting for the prune".to_string())
+        spawn_prune(places, exe, log, "prune on the dashboard's schedule")?
+            .wait()
+            .context(|| "waiting for the prune".to_string())
     })();
     match ended {
         Ok(status) if status.success() => {}
@@ -132,30 +140,14 @@ fn run_once(places: &Places, exe: &Path) {
 /// this prune said (`health_started_lines`). Returns the process, which health
 /// does not wait for.
 pub fn start_for_health(places: &Places, exe: &Path) -> Result<std::process::Child> {
-    if crate::flock::try_lock_creating(&places.prune_lock(), libc::LOCK_EX)?.is_none() {
-        fail!("prune: {BUSY} and holds {}", places.prune_lock().display());
-    }
+    drop(hold(places)?);
     let log_path = places.health_prune_log();
-    let what = || format!("opening {}", log_path.display());
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&log_path)
-        .context(what)?;
-    let errors = log.try_clone().context(what)?;
-    let mut command = Command::new(exe);
-    command
-        .arg("prune")
-        .env_remove(crate::ack::SESSION)
-        .env_remove(crate::install_gate::VARIABLE)
-        .stdin(Stdio::null())
-        .stdout(log)
-        .stderr(errors);
-    Detached::start(
-        &places.root,
-        &mut command,
-        "prune that builds health started",
-    )
+        .context(|| format!("opening {}", log_path.display()))?;
+    spawn_prune(places, exe, log, "prune that builds health started")
 }
 
 /// The lines of the prune that `builds health` started in an earlier run,

@@ -46,8 +46,8 @@ fn a_host_under_the_floor_gets_a_prune_started_and_is_not_probed_again() {
         &mut probes,
         30 * GIB,
         &Fixes {
-            prune: &|host| {
-                pruned.borrow_mut().push(host.name.clone());
+            prune: &|| {
+                pruned.borrow_mut().push("started");
                 Ok(())
             },
             probe: &|_| panic!("a started prune is not waited for"),
@@ -55,7 +55,7 @@ fn a_host_under_the_floor_gets_a_prune_started_and_is_not_probed_again() {
             stop_idle: &|_, _| panic!("no host is under memory pressure"),
         },
     );
-    assert_eq!(*pruned.borrow(), ["m1"]);
+    assert_eq!(*pruned.borrow(), ["started"]);
     assert_eq!(
         lines,
         [
@@ -66,6 +66,37 @@ fn a_host_under_the_floor_gets_a_prune_started_and_is_not_probed_again() {
         probes[0].as_ref().unwrap().free_kib,
         (29.7 * GIB as f64) as u64
     );
+}
+
+/// Two hosts under the floor start one prune, and each host's line says what
+/// that start did, a failure included.
+#[test]
+fn two_hosts_under_the_floor_start_one_prune_and_each_line_says_how_it_went() {
+    for (result, wanted) in [
+        (Ok(()), "started a prune for"),
+        (Err("ssh failed".to_string()), "failed: ssh failed"),
+    ] {
+        let mut hosts = [host("m1", Some(0.8)), host("m2", Some(0.8))];
+        let mut probes = [probe(10.0, None), probe(12.0, None)];
+        let starts = Cell::new(0);
+        let lines = fix_hosts(
+            &mut hosts,
+            &mut probes,
+            30 * GIB,
+            &Fixes {
+                prune: &|| {
+                    starts.set(starts.get() + 1);
+                    result.clone()
+                },
+                probe: &|_| panic!("not probed again"),
+                measure: &|_| panic!("not measured"),
+                stop_idle: &|_, _| panic!("no host is under memory pressure"),
+            },
+        );
+        assert_eq!(starts.get(), 1);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines.iter().all(|line| line.contains(wanted)), "{lines:?}");
+    }
 }
 
 /// A prune that finds another prune running says so and is no failure, and a
@@ -81,7 +112,7 @@ fn a_prune_that_is_running_or_fails_is_said() {
                 probes,
                 30 * GIB,
                 &Fixes {
-                    prune: &|_| Err(said.to_string()),
+                    prune: &|| Err(said.to_string()),
                     probe: &|_| {
                         again.set(again.get() + 1);
                         probe(50.0, None)
@@ -131,7 +162,7 @@ fn a_host_with_no_speed_is_measured_and_a_host_needing_judgment_is_left() {
         &mut probes,
         30 * GIB,
         &Fixes {
-            prune: &|_| panic!("no host is under the floor"),
+            prune: &|| panic!("no host is under the floor"),
             probe: &|_| panic!("no host was pruned"),
             stop_idle: &|_, _| panic!("no host is under memory pressure"),
             measure: &|host| {
@@ -161,7 +192,7 @@ fn a_host_under_the_floor_with_no_speed_is_not_measured_until_a_run_finds_it_abo
         &mut probes,
         30 * GIB,
         &Fixes {
-            prune: &|_| Ok(()),
+            prune: &|| Ok(()),
             probe: &|_| panic!("a started prune is not waited for"),
             measure: &|_| panic!("a host under the floor is not measured"),
             stop_idle: &|_, _| panic!("no host is under memory pressure"),
@@ -190,7 +221,7 @@ fn a_host_under_memory_pressure_has_its_idle_daemons_stopped_and_is_probed_again
         &mut probes,
         30 * GIB,
         &Fixes {
-            prune: &|_| panic!("no host is under the floor"),
+            prune: &|| panic!("no host is under the floor"),
             probe: &|_| probe(100.0, None),
             measure: &|_| panic!("not measured"),
             stop_idle: &|host, pressure| {
@@ -223,7 +254,7 @@ fn a_host_with_nothing_to_stop_is_left_and_a_failed_stop_is_said() {
         &mut probes,
         30 * GIB,
         &Fixes {
-            prune: &|_| panic!("no prune"),
+            prune: &|| panic!("no prune"),
             probe: &|_| panic!("nothing stopped, so no probe"),
             measure: &|_| panic!("not measured"),
             stop_idle: &|_, _| Ok(Vec::new()),
@@ -235,7 +266,7 @@ fn a_host_with_nothing_to_stop_is_left_and_a_failed_stop_is_said() {
         &mut probes,
         30 * GIB,
         &Fixes {
-            prune: &|_| panic!("no prune"),
+            prune: &|| panic!("no prune"),
             probe: &|_| panic!("nothing stopped, so no probe"),
             measure: &|_| panic!("not measured"),
             stop_idle: &|_, _| Err("ssh to u@m1 failed".to_string()),
