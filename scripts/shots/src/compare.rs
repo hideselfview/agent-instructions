@@ -14,7 +14,7 @@ mod window;
 
 use crate::backend;
 use crate::names::Platform;
-use crate::shots::{Bounds, Element, Picture, Size, WindowShape};
+use crate::shots::{Bounds, Element, Picture, Role, Size, WindowShape};
 use align::Step;
 use colour::{Rgb, hex};
 use normalize::{Entry, entries, fold_merged};
@@ -161,7 +161,17 @@ pub(crate) fn compare<'a>(
     shot: &'a [Element],
     slots: Slots,
 ) -> Comparison {
-    let joints = backend::of(platform).allowances().text_joints;
+    let allowances = backend::of(platform).allowances();
+    let joints = allowances.text_joints;
+    // A confirmation dialog the system draws as a sheet has no Cancel button
+    // (a tap outside it cancels), though the board draws one under it.
+    let omits_cancel = allowances.sheet_omits_cancel && shot_is_cancelless_sheet(shot);
+    let without_cancel = |entry: &Entry| {
+        !(omits_cancel
+            && entry.kind == Role::Button
+            && entry.words == "Cancel"
+            && inside_dialog(boards, entry.index))
+    };
     let covered = slots.covered();
     let outside = |list: &'a [Element], shift: (f64, f64)| {
         let slots: Vec<Bounds> = covered
@@ -178,17 +188,22 @@ pub(crate) fn compare<'a>(
         }
     };
     if covered.is_empty() {
-        return compare_kept(joints, boards, shot, |_| true, |_| true);
+        return compare_kept(joints, boards, shot, without_cancel, |_| true);
     }
-    let rough = compare_kept(joints, boards, shot, outside(boards, (0.0, 0.0)), |_| true);
+    let kept = outside(boards, (0.0, 0.0));
+    let kept_board = |entry: &Entry| kept(entry) && without_cancel(entry);
+    let rough = compare_kept(joints, boards, shot, kept_board, |_| true);
     let offset = geometry::frame_offset(boards, shot, &rough.pairs);
-    compare_kept(
-        joints,
-        boards,
-        shot,
-        outside(boards, (0.0, 0.0)),
-        outside(shot, offset),
-    )
+    compare_kept(joints, boards, shot, kept_board, outside(shot, offset))
+}
+
+/// Whether the shot shows a sheet (a confirmation dialog the system draws)
+/// and lists no Cancel button.
+fn shot_is_cancelless_sheet(shot: &[Element]) -> bool {
+    shot.iter().any(|e| e.native == "Sheet")
+        && !shot
+            .iter()
+            .any(|e| e.role == Role::Button && e.label.as_deref() == Some("Cancel"))
 }
 
 /// Whether the middle of `inner` lies within `outer`. A shot's real content

@@ -59,6 +59,10 @@ pub(crate) struct Allowances {
     /// moves a line's wrap point, so a text of several lines may have another
     /// number of lines. None when the shot's font is the board's.
     pub(crate) board_font_advance_points: Option<f64>,
+    /// Whether the system draws a confirmation dialog as a sheet with no
+    /// Cancel button, which a tap outside the sheet replaces, so the shot
+    /// lists none for the Cancel a board draws under it.
+    pub(crate) sheet_omits_cancel: bool,
     /// Whether a title text's box spans the title bar, so that a board's text
     /// box is the line it sits on.
     pub(crate) spanning_title_box: bool,
@@ -159,6 +163,7 @@ impl Backend for Mac {
         Allowances {
             glyph_advance_pixels: None,
             board_font_advance_points: None,
+            sheet_omits_cancel: false,
             spanning_title_box: true,
             window_corners: true,
             text_joints: SWIFTUI_JOINTS,
@@ -213,6 +218,7 @@ impl Backend for Ios {
             // The boards' text is measured in the browser's font and the
             // app's in SF: they differ by up to half a point for a glyph.
             board_font_advance_points: Some(0.5),
+            sheet_omits_cancel: true,
             text_joints: SWIFTUI_JOINTS,
             ..Web.allowances()
         }
@@ -258,6 +264,7 @@ impl Backend for Android {
             // a pixel.
             glyph_advance_pixels: Some(0.5),
             board_font_advance_points: None,
+            sheet_omits_cancel: false,
             spanning_title_box: false,
             window_corners: false,
             text_joints: &[" "],
@@ -299,6 +306,7 @@ impl Backend for Web {
         Allowances {
             glyph_advance_pixels: None,
             board_font_advance_points: None,
+            sheet_omits_cancel: false,
             spanning_title_box: false,
             window_corners: false,
             text_joints: &[" "],

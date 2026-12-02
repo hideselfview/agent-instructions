@@ -589,3 +589,61 @@ fn a_value_of_a_role_whose_value_the_board_never_states_is_no_finding() {
     with_value.value = Some("0.5".to_string());
     assert!(sentences(&[button("Go")], &[with_value]).is_empty());
 }
+
+fn child_of_dialog(mut e: Element) -> Element {
+    e.parent = Some(1);
+    e
+}
+
+fn sheet() -> Element {
+    let mut sheet = element(Role::Other, Some("Discard the join?"), None);
+    sheet.native = "Sheet".to_string();
+    sheet
+}
+
+#[test]
+fn an_ios_confirmation_sheet_has_no_cancel_for_the_boards_cancel() {
+    let mut named = dialog();
+    named.label = Some("Discard the join?".to_string());
+    let board = [
+        text("Home"),
+        named,
+        child_of_dialog(button("Discard")),
+        child_of_dialog(button("Cancel")),
+    ];
+    let shot = [text("Home"), sheet(), button("Discard")];
+    let found = |platform| {
+        compare(platform, &board, &shot, Slots::NONE)
+            .findings
+            .iter()
+            .map(Finding::sentence)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        found(Platform::Ios).is_empty(),
+        "{:?}",
+        found(Platform::Ios)
+    );
+    assert_eq!(
+        found(Platform::Mac),
+        ["Shot is missing the button “Cancel”"]
+    );
+}
+
+#[test]
+fn an_ios_alert_that_lists_its_cancel_is_compared_with_it() {
+    let board = [
+        dialog(),
+        child_of_dialog(button("Remove")),
+        child_of_dialog(button("Cancel")),
+    ];
+    let shot = [button("Remove")];
+    assert_eq!(
+        compare(Platform::Ios, &board, &shot, Slots::NONE)
+            .findings
+            .iter()
+            .map(Finding::sentence)
+            .collect::<Vec<_>>(),
+        ["Shot is missing the button “Cancel”"]
+    );
+}
