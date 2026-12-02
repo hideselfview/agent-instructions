@@ -609,7 +609,7 @@ fn prune_profile(
         // Under the floor, a unit without a fingerprint record is no
         // current copy of anything: cargo builds it again before using it.
         let orphan = found.fingerprint.is_none()
-            && ages.cramped.is_some_and(|cramped| used < cramped.cutoff);
+            && crowded.is_some_and(|(cramped, _)| used < cramped.cutoff);
         if used < ages.cutoff || orphan {
             stale.push(found);
         }
@@ -689,31 +689,31 @@ fn prune_profile(
     let objects = unheld;
     let seen = Seen::default();
     let mut freed = 0;
-    let no_crowd = HashSet::new();
-    let (cramped, crowded) = match crowded {
-        Some((cramped, crowded)) => (Some(cramped), crowded),
-        None => (None, &no_crowd),
-    };
-    let (crowded_older, replaced_older): (Vec<&Unit>, Vec<&Unit>) = older
-        .iter()
-        .copied()
-        .partition(|u| crowded.contains(&u.hash));
-    let groups = [
+    let (replaced_older, crowded_older, why_crowded): (Vec<&Unit>, Vec<&Unit>, Option<String>) =
+        match crowded {
+            Some((cramped, crowded)) => {
+                let (crowded_older, replaced_older) = older
+                    .iter()
+                    .copied()
+                    .partition(|u| crowded.contains(&u.hash));
+                let why = format!(
+                    "no build used in {} hours, beyond the {} newest copies of the same thing, while the volume is under its free-space floor",
+                    cramped.hours, cramped.keep
+                );
+                (replaced_older, crowded_older, Some(why))
+            }
+            None => (older.clone(), Vec::new(), None),
+        };
+    let mut groups = vec![
         (&stale, format!("no build used in {} days", ages.days)),
         (
             &replaced_older,
             "a later build from other sources replaced".to_string(),
         ),
-        (
-            &crowded_older,
-            cramped.map_or_else(String::new, |cramped| {
-                format!(
-                    "no build used in {} hours, beyond the {} newest copies of the same thing, while the volume is under its free-space floor",
-                    cramped.hours, cramped.keep
-                )
-            }),
-        ),
     ];
+    if let Some(why) = why_crowded {
+        groups.push((&crowded_older, why));
+    }
     for (group, why) in groups {
         if group.is_empty() {
             continue;
