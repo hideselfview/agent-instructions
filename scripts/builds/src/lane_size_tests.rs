@@ -109,6 +109,14 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
     }
 }
 
+/// `grow`, as the entry it added.
+fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Option<String>> {
+    Ok(match super::grow(at, floor_kib, now)? {
+        Grew::Added(entry) => Some(entry),
+        Grew::Unneeded | Grew::NoHost { .. } => None,
+    })
+}
+
 /// The time the sizing tests pass as now, in seconds since 1970.
 const NOW: i64 = 1_800_000_000;
 
@@ -625,7 +633,14 @@ fn grow_here_while_a_build_holds_the_lane(
             Ok(entry)
         },
     };
-    let did = grow_here(world.at(Lane::ANDROID), 30 << 20, NOW, &here).unwrap();
+    let did = grow_here(
+        world.at(Lane::ANDROID),
+        30 << 20,
+        NOW,
+        "1 build waited for the android lane's 1 checkout",
+        &here,
+    )
+    .unwrap();
     free.send(()).unwrap();
     (did, added.into_inner())
 }
@@ -652,18 +667,10 @@ fn this_mac_takes_a_checkout_when_every_host_is_full_and_it_has_room() {
 }
 
 #[test]
-fn this_mac_takes_none_while_a_host_has_room_or_it_has_none() {
+fn this_mac_takes_none_when_it_has_no_core_free() {
     let world = World::new("size-here-none", "m1:app-1\n");
-    let rooms = std::cell::Cell::new(0);
-    // m1 has room: `grow` places the checkout there.
-    let (did, added) = grow_here_while_a_build_holds_the_lane(
-        &world,
-        vec![this_mac(14, 6.0, 900_000_000)],
-        &rooms,
-    );
-    assert_eq!((did, added.len()), (None, 0));
-    // Neither has room.
     world.host_has(10, 38.0, 900_000_000);
+    let rooms = std::cell::Cell::new(0);
     let (did, added) = grow_here_while_a_build_holds_the_lane(
         &world,
         vec![this_mac(14, 14.0, 900_000_000)],
@@ -671,6 +678,31 @@ fn this_mac_takes_none_while_a_host_has_room_or_it_has_none() {
     );
     assert!(did.is_some(), "{did:?}");
     assert!(added.is_empty());
+}
+
+#[test]
+fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
+    let world = World::new("size-grow-no-host", "m1:app-1\n");
+    let (said, heard) = channel();
+    let free = world.build_on_thread(said);
+    heard.recv_timeout(Duration::from_secs(30)).unwrap();
+    let (_ticket, _) = Queue::of(&world.places, "demo", Lane::ANDROID)
+        .join(Where::Anywhere)
+        .unwrap();
+    // m1 runs at load 38 on 10 cores.
+    world.host_has(10, 38.0, 900_000_000);
+    let Grew::NoHost { reason } = super::grow(world.at(Lane::ANDROID), 0, NOW).unwrap() else {
+        panic!("no host has room");
+    };
+    assert_eq!(reason, "1 build waited for the android lane's 1 checkout");
+    assert_eq!(world.entries(), ["m1:app-1"]);
+    // m1 has room: grow adds the checkout there.
+    world.host_has(10, 2.0, 900_000_000);
+    assert!(matches!(
+        super::grow(world.at(Lane::ANDROID), 0, NOW).unwrap(),
+        Grew::Added(_)
+    ));
+    free.send(()).unwrap();
 }
 
 #[test]

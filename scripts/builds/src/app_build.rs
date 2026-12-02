@@ -2582,7 +2582,7 @@ fn build_lane(
         .iter()
         .any(|step| step.window.is_some() && takes_pictures(step));
     let owner = request.owner;
-    let here = || place_on_this_mac(tool, &ssh, repo, lane, floor_kib);
+    let here = |reason: &str| place_on_this_mac(tool, &ssh, repo, lane, floor_kib, reason);
     let growth = lock::Growth {
         floor_kib,
         here: Some(&here),
@@ -2651,6 +2651,7 @@ fn place_on_this_mac(
     repo: &str,
     lane: Lane,
     floor_kib: u64,
+    reason: &str,
 ) -> Result<()> {
     let places = &tool.places;
     let at = crate::lane_size::RepoLane {
@@ -2676,7 +2677,7 @@ fn place_on_this_mac(
         },
     };
     if let Some(lacks) =
-        crate::lane_size::grow_here(at, floor_kib, crate::app_timing::now(), &here)?
+        crate::lane_size::grow_here(at, floor_kib, crate::app_timing::now(), reason, &here)?
     {
         note(format!(
             "this Mac takes no {} lane checkout of {repo}: {}",

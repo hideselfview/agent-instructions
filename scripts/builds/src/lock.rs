@@ -1043,9 +1043,10 @@ fn acquire(
                 lane.word()
             ));
             if let Some(growth) = grows {
-                let added = crate::lane_size::grow(at, growth.floor_kib, crate::app_timing::now())?;
-                if let (None, Some(here)) = (added, growth.here) {
-                    here()?;
+                let grew = crate::lane_size::grow(at, growth.floor_kib, crate::app_timing::now())?;
+                if let (crate::lane_size::Grew::NoHost { reason }, Some(here)) = (grew, growth.here)
+                {
+                    here(&reason)?;
                 }
             }
         }
@@ -1128,6 +1129,10 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
     )
 }
 
+/// What a caller does when builds wait and no host can take a checkout: it
+/// is given why the build waits.
+pub type PlaceHere<'a> = &'a dyn Fn(&str) -> Result<()>;
+
 /// How a build that has to wait asks for another app checkout: the free-disk
 /// floor a host keeps above (lane_size.rs `grow`), and, for a caller that can
 /// make a checkout on this Mac, how it tries that when no host takes one
@@ -1135,7 +1140,7 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
 #[derive(Clone, Copy)]
 pub struct Growth<'a> {
     pub floor_kib: u64,
-    pub here: Option<&'a dyn Fn() -> Result<()>>,
+    pub here: Option<PlaceHere<'a>>,
 }
 
 impl From<u64> for Growth<'_> {

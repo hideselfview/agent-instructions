@@ -205,32 +205,40 @@ fn fitting(
     ))
 }
 
+/// What `grow` did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Grew {
+    /// Builds added the checkout.
+    Added(String),
+    /// The lane's builds have a checkout each, or the lane has the most.
+    Unneeded,
+    /// Builds wait and no host can take a checkout: <reason> says how many
+    /// wait for how many checkouts.
+    NoHost { reason: String },
+}
+
 /// Adds a checkout of <at>'s lane on a host for a build that joined the queue
 /// and waits behind the builds that hold the lane's locks, when a host and the
 /// caps allow it, and returns its entry. A host whose
 /// free disk would go under <floor_kib> takes none. <now> is the time the
 /// checkout's record gives, in seconds since 1970. When builds adds none, it
 /// says why.
-pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Option<String>> {
+pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Grew> {
     let RepoLane {
         places,
         ssh,
         repo,
         lane,
     } = at;
-    let hosts = host::read_remote(places)?;
-    if hosts.is_empty() {
-        return Ok(None);
-    }
-    let probes = host::probe_all(places, ssh, hosts);
+    let probes = host::probe_all(places, ssh, host::read_remote(places)?);
     let queue = Queue::of(places, repo, lane);
     let lane_guard = queue.guard()?;
     let mut set = places.app_checkouts_recorded(repo, lane)?;
     let reason = match demand(&queue, lane)? {
-        Demand::None => return Ok(None),
+        Demand::None => return Ok(Grew::Unneeded),
         Demand::AtCap(said) => {
             note(format!("{repo}'s {said}, so builds adds none"));
-            return Ok(None);
+            return Ok(Grew::Unneeded);
         }
         Demand::Waits(reason) => reason,
     };
@@ -270,14 +278,14 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Option<String>> {
             lane.word(),
             host.name
         ));
-        return Ok(Some(entry));
+        return Ok(Grew::Added(entry));
     }
     note(format!(
         "no host can take another {} lane checkout of {repo}: {}",
         lane.word(),
         lacks.join("; ")
     ));
-    Ok(None)
+    Ok(Grew::NoHost { reason })
 }
 
 /// What `grow_here` asks of its caller, which holds the tool that changes
@@ -310,28 +318,15 @@ pub fn grow_here(
     at: RepoLane,
     floor_kib: u64,
     now: i64,
+    reason: &str,
     here: &Here,
 ) -> Result<Option<Vec<String>>> {
     let RepoLane {
         places,
-        ssh,
+        ssh: _,
         repo,
         lane,
     } = at;
-    let queue = Queue::of(places, repo, lane);
-    let demanded = {
-        let _guard = queue.guard()?;
-        demand(&queue, lane)?
-    };
-    let reason = match demanded {
-        Demand::None => return Ok(None),
-        Demand::AtCap(said) => return Ok(Some(vec![format!("{repo}'s {said}")])),
-        Demand::Waits(reason) => reason,
-    };
-    let remote = host::probe_all(places, ssh, host::read_remote(places)?);
-    if !fitting(at, floor_kib, &remote)?.0.is_empty() {
-        return Ok(None);
-    }
     let local = host::local_host(places)?;
     let mut probe = (here.probe)();
     let mut made_room = false;
