@@ -3,7 +3,7 @@ use crate::testing::{Scratch, git, repo};
 use std::os::fd::AsFd;
 
 fn checkout_lock(scratch: &Scratch) -> std::fs::File {
-    lock::take_checkout(&scratch.places(), "demo", Lane::MAC, "side-1").unwrap()
+    lock::take_unrecorded_checkout(&scratch.places(), "demo", Lane::MAC, "side-1").unwrap()
 }
 
 const CONFIG_TEXT: &str =

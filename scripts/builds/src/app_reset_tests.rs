@@ -150,7 +150,7 @@ fn a_clean_checkout_is_put_on_origins_main_too() {
 fn the_reset_waits_for_the_checkouts_lock() {
     let scratch = Scratch::new("app-reset-lock");
     let (places, top, _, new) = halfway(&scratch);
-    let held = lock::take_checkout(&places, "demo", Lane::MAC, "app-1").unwrap();
+    let held = lock::take_unrecorded_checkout(&places, "demo", Lane::MAC, "app-1").unwrap();
     let resetting = std::thread::spawn({
         let places = places.clone();
         let ssh = no_ssh(&scratch);
@@ -303,7 +303,7 @@ fn on_host(scratch: &Scratch) -> OnHost {
             &[crate::lane::AppCheckout::by_person("m1:mac-1").unwrap()],
         )
         .unwrap();
-    let lock = lock::take_checkout(&places, "demo", Lane::MAC, "m1:mac-1").unwrap();
+    let lock = lock::take_unrecorded_checkout(&places, "demo", Lane::MAC, "m1:mac-1").unwrap();
     crate::app_remote::RemoteApp::find(
         &places,
         &ssh,
@@ -432,7 +432,8 @@ fn a_refresh_passes_over_differing_files_and_fails_on_any_other_error() {
     let scratch = Scratch::new("app-reset-refresh");
     let (_, top, _, _) = halfway(&scratch);
     let volume = scratch.places().root;
-    let lock = lock::take_checkout(&scratch.places(), "demo", Lane::MAC, "app-1").unwrap();
+    let lock =
+        lock::take_unrecorded_checkout(&scratch.places(), "demo", Lane::MAC, "app-1").unwrap();
     let mut site = Site::Local(
         top.clone(),
         top.join("no.xcconfig"),

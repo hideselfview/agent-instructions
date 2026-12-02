@@ -1068,11 +1068,31 @@ fn acquire(
 /// during it. The file returned holds the lock until dropped and closes on
 /// exec.
 pub fn take_checkout(places: &Places, repo: &str, lane: Lane, checkout: &str) -> Result<File> {
+    let lock = lock_checkout_file(places, repo, lane, checkout)?;
+    in_set_or_fail(places, repo, lane, checkout, lock)
+}
+
+/// `take_checkout` without the check that the lane's set has the checkout:
+/// the lock of the file alone, for a test that locks a checkout no set
+/// records.
+#[cfg(test)]
+pub fn take_unrecorded_checkout(
+    places: &Places,
+    repo: &str,
+    lane: Lane,
+    checkout: &str,
+) -> Result<File> {
+    lock_checkout_file(places, repo, lane, checkout)
+}
+
+/// The lock of <checkout>'s file, as `take_checkout` takes it before it
+/// reads the lane's set.
+fn lock_checkout_file(places: &Places, repo: &str, lane: Lane, checkout: &str) -> Result<File> {
     let dir = places.app_locks_dir(repo, lane);
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
     let file = places.app_lock_file(repo, lane, checkout);
     if let Some(lock) = crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
-        return in_set_or_fail(places, repo, lane, checkout, lock);
+        return Ok(lock);
     }
     note(format!(
         "waiting for the build holding {checkout}'s lock to end"
@@ -1086,10 +1106,10 @@ pub fn take_checkout(places: &Places, repo: &str, lane: Lane, checkout: &str) ->
         // A holder that removed the checkout deleted its lock file, and a
         // lock on that file keeps no other build out.
         if crate::flock::names(&lock, &file)? {
-            return in_set_or_fail(places, repo, lane, checkout, lock);
+            return Ok(lock);
         }
         if let Some(lock) = crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
-            return in_set_or_fail(places, repo, lane, checkout, lock);
+            return Ok(lock);
         }
     }
 }

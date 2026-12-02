@@ -95,7 +95,7 @@ fn setup(name: &str, lane: Lane) -> Setup {
     let ssh = fake_ssh(&scratch, &home);
     let places = scratch.places();
     host::add(&places, &ssh, "m1", "user@m1").unwrap();
-    let lock = crate::lock::take_checkout(&places, "demo", lane, "m1:app-1").unwrap();
+    let lock = crate::lock::take_unrecorded_checkout(&places, "demo", lane, "m1:app-1").unwrap();
     Setup {
         _scratch: scratch,
         source,
