@@ -498,6 +498,9 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             ));
         }
     }
+    for line in crate::test_times::report(&watch.tests()) {
+        crate::output::note(format!("test times: {line}"));
+    }
     match exited.code {
         0 => Ok(()),
         code => Err(Fail::Exit(code)),

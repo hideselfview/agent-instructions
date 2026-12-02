@@ -1096,6 +1096,13 @@ this Mac:
     sccache, is the host's own)
   - every command in a main checkout
 
+When a `builds cargo nextest run` ends, builds prints each test's time as
+`test times:` lines: the count of tests and their total time, and the five
+slowest tests. Read them after every test run and fix a test that runs badly.
+nextest's own `slow-timeout` setting (`.config/nextest.toml`) is the limit on a
+test's time. `cargo test` prints no time for a test, so its run gives no such
+lines.
+
 To test builds itself, run `builds cargo nextest run --bin builds -E
 'test(/^trees::/)'` with a filter for the modules you changed. nextest runs
 each test in a process of its own. `cargo test` runs the tests of a binary as

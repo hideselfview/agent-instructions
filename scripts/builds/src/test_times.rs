@@ -283,6 +283,27 @@ fn is_stalling_kind(activity: &str) -> bool {
     lower.starts_with("wait") && (lower.contains("idle") || lower.contains("event"))
 }
 
+/// The test a line of nextest's output reports finished, with its time:
+/// `PASS [   1.810s] (137/137) crate::bin/crate a::b` or `FAIL [ ...`, whose
+/// test name is the line's last word. A line that reports no time (`SLOW [>
+/// 60.000s]`, `START`) is no test's end. nextest prints no steps.
+pub fn nextest_line(line: &str) -> Option<TestTime> {
+    let line = line.trim();
+    let (passed, rest) = match line.split_once(" [") {
+        Some(("PASS", rest)) => (true, rest),
+        Some(("FAIL" | "TIMEOUT" | "SIGSEGV" | "SIGABRT", rest)) => (false, rest),
+        _ => return None,
+    };
+    let (time, after) = rest.split_once(']')?;
+    let seconds = time.trim().strip_suffix('s')?.trim().parse().ok()?;
+    Some(TestTime {
+        name: after.split_whitespace().last()?.to_string(),
+        seconds,
+        passed,
+        steps: None,
+    })
+}
+
 /// What <tests> say of how the run went, one line each: the totals, the
 /// slowest tests and steps ranked, and each stall.
 pub fn report(tests: &[TestTime]) -> Vec<String> {

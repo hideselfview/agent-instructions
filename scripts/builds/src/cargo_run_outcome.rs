@@ -39,6 +39,8 @@ impl Outcome {
 struct Read {
     failed: Vec<String>,
     excerpt: Excerpt,
+    /// The tests nextest reported finished, with their times.
+    tests: Vec<crate::test_times::TestTime>,
 }
 
 /// Reads cargo's output line by line, from every stream builds passes
@@ -76,7 +78,16 @@ impl Watch {
         {
             read.failed.push(test.to_string());
         }
+        if let Some(test) = crate::test_times::nextest_line(text) {
+            read.tests.push(test);
+        }
         read.excerpt.line(text);
+    }
+
+    /// The tests the run reported finished, with their times, in the order
+    /// they finished.
+    pub fn tests(&self) -> Vec<crate::test_times::TestTime> {
+        self.0.lock().expect("no panic holding it").tests.clone()
     }
 
     /// How the run ended, given cargo's exit <code>.
