@@ -90,7 +90,10 @@ fn runs_wait_in_the_order_they_joined_and_one_runs_at_a_time_on_a_loaded_machine
     assert_eq!(
         std::fs::read_dir(dir_of(&places))
             .unwrap()
-            .filter(|entry| parse(&entry.as_ref().unwrap().path()).is_some())
+            .filter(
+                |entry| parse(&crate::checkout::file_name(&entry.as_ref().unwrap().path()))
+                    .is_some()
+            )
             .count(),
         0
     );

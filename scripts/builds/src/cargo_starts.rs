@@ -54,6 +54,29 @@ fn dir_of(places: &Places) -> PathBuf {
     crate::host::hosts_file(places).with_file_name("cargo-starts")
 }
 
+/// The files in the record folder <dir> that name a run (<pid_of> reads the pid
+/// from a file's name, None for a file that names none) whose process runs,
+/// each with its pid. The file of a run whose process ended is deleted. Both
+/// records of runs (this one and `compile_slots`) read theirs through it.
+pub fn live_runs(dir: &Path, pid_of: impl Fn(&str) -> Option<i32>) -> Result<Vec<(PathBuf, i32)>> {
+    let mut live = Vec::new();
+    let entries = std::fs::read_dir(dir).context(|| format!("listing {}", dir.display()))?;
+    for entry in entries {
+        let path = entry
+            .context(|| format!("listing {}", dir.display()))?
+            .path();
+        let Some(pid) = pid_of(&crate::checkout::file_name(&path)) else {
+            continue;
+        };
+        if !crate::procs::runs(pid) {
+            std::fs::remove_file(&path).context(|| format!("removing {}", path.display()))?;
+            continue;
+        }
+        live.push((path, pid));
+    }
+    Ok(live)
+}
+
 /// Takes the record's lock, waiting while another pick holds it, and reads
 /// the runs that count at <now> (seconds since 1970).
 pub fn read(places: &Places, now: i64) -> Result<Starts> {
@@ -61,22 +84,9 @@ pub fn read(places: &Places, now: i64) -> Result<Starts> {
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
     let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
     let mut counts = Counts::default();
-    let entries = std::fs::read_dir(&dir).context(|| format!("listing {}", dir.display()))?;
-    for entry in entries {
-        let path = entry
-            .context(|| format!("listing {}", dir.display()))?
-            .path();
-        let name = crate::checkout::file_name(&path);
-        let Ok(pid) = name.parse::<i32>() else {
-            // Skips the lock and any file that `record` is still writing
-            // (`.<pid>`).
-            continue;
-        };
+    // Skips the lock and any file that `record` is still writing (`.<pid>`).
+    for (path, _) in live_runs(&dir, |name| name.parse().ok())? {
         let (host, at) = parse(&path)?;
-        if !crate::procs::runs(pid) {
-            std::fs::remove_file(&path).context(|| format!("removing {}", path.display()))?;
-            continue;
-        }
         if now - at < WINDOW_SECONDS {
             *counts.recent.entry(host.clone()).or_insert(0) += 1;
         }

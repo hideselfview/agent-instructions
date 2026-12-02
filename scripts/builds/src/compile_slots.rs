@@ -93,8 +93,7 @@ fn file_name(running: bool, joined: i64, pid: u32) -> String {
     format!("{state}.{joined:020}.{pid}")
 }
 
-fn parse(path: &Path) -> Option<Entry> {
-    let name = crate::checkout::file_name(path);
+fn parse(name: &str) -> Option<Entry> {
     let mut parts = name.splitn(3, '.');
     let running = match parts.next()? {
         "running" => true,
@@ -109,21 +108,14 @@ fn parse(path: &Path) -> Option<Entry> {
 }
 
 /// The runs that count, read under the record's lock: those whose process
-/// runs. The file of one that ended is deleted.
+/// runs (`cargo_starts::live_runs`).
 fn read(dir: &Path) -> Result<Vec<Entry>> {
-    let mut entries = Vec::new();
-    for entry in std::fs::read_dir(dir).context(|| format!("listing {}", dir.display()))? {
-        let path = entry
-            .context(|| format!("listing {}", dir.display()))?
-            .path();
-        let Some(entry) = parse(&path) else { continue };
-        if !crate::procs::runs(entry.pid) {
-            std::fs::remove_file(&path).context(|| format!("removing {}", path.display()))?;
-            continue;
-        }
-        entries.push(entry);
-    }
-    Ok(entries)
+    Ok(
+        crate::cargo_starts::live_runs(dir, |name| parse(name).map(|entry| entry.pid))?
+            .into_iter()
+            .filter_map(|(path, _)| parse(&crate::checkout::file_name(&path)))
+            .collect(),
+    )
 }
 
 /// Joins the line, waits for this run's turn and for room, and returns its
