@@ -154,6 +154,7 @@ mod links;
 mod lists;
 mod lock;
 mod lock_diff;
+mod lock_line;
 mod lock_wait;
 mod lock_wake;
 mod main_broken;

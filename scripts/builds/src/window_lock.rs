@@ -5,7 +5,9 @@
 //! whether its command opens windows.
 //!
 //! The lock is the host lock (host_lock.rs) in the file
-//! `<root>/.app-windows/<host>`.
+//! `<root>/.app-windows/<host>`. Runs that wait for it take it in the order
+//! they began to wait (lock_line.rs), so no run waits behind runs that came
+//! after it.
 
 use crate::fail::Result;
 pub use crate::host_lock::Access;
@@ -21,6 +23,7 @@ fn lock_of<'a>(places: &Places, host: &'a str) -> HostLock<'a> {
         host,
         resource: "display",
         descriptor: Descriptor::Inherited,
+        in_order: true,
     }
 }
 

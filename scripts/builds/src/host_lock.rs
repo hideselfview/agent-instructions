@@ -49,6 +49,9 @@ pub struct HostLock<'a> {
     /// What the lock guards, after the host's name: "display".
     pub resource: &'a str,
     pub descriptor: Descriptor,
+    /// Whether runs that wait for the lock take it in the order they began to
+    /// wait (lock_line.rs).
+    pub in_order: bool,
 }
 
 /// What the run that holds a lock runs.
@@ -107,18 +110,60 @@ impl HostLock<'_> {
             Access::Exclusive => libc::LOCK_EX,
         };
         let held_by = format!("{}'s {}", self.host, self.resource);
-        let lock = match crate::flock::try_lock_creating(file, mode)? {
-            Some(lock) => lock,
-            None => {
-                let other = self.holder()?.unwrap_or_else(|| "another run".to_string());
-                announce(&format!("waiting for {other} to release {held_by}"));
-                match crate::lock_wake::wait_for_lock_mode(file, &held_by, stopped, mode)? {
-                    Some(lock) => lock,
-                    None => return Ok(None),
+        let lock = if self.in_order {
+            match self.take_in_order(mode, &held_by, announce, stopped)? {
+                Some(lock) => lock,
+                None => return Ok(None),
+            }
+        } else {
+            match crate::flock::try_lock_creating(file, mode)? {
+                Some(lock) => lock,
+                None => {
+                    self.announce_holder(&held_by, announce)?;
+                    match crate::lock_wake::wait_for_lock_mode(file, &held_by, stopped, mode)? {
+                        Some(lock) => lock,
+                        None => return Ok(None),
+                    }
                 }
             }
         };
         hold(file, lock, what, access, self.descriptor).map(Some)
+    }
+
+    /// Tells <announce> which run holds the lock.
+    fn announce_holder(&self, held_by: &str, announce: &dyn Fn(&str)) -> Result<()> {
+        let other = self.holder()?.unwrap_or_else(|| "another run".to_string());
+        announce(&format!("waiting for {other} to release {held_by}"));
+        Ok(())
+    }
+
+    /// Takes the lock in <mode> once every run that began to wait before this
+    /// one has taken it or gone (lock_line.rs).
+    fn take_in_order(
+        &self,
+        mode: libc::c_int,
+        held_by: &str,
+        announce: &dyn Fn(&str),
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Option<File>> {
+        let file = &self.file;
+        let ticket = crate::lock_line::join(file)?;
+        let mut announced = false;
+        if ticket.is_waiting()? {
+            self.announce_holder(held_by, announce)?;
+            announced = true;
+            if !ticket.wait_for_turn(held_by, stopped)? {
+                return Ok(None);
+            }
+        }
+        // The ticket stays until the lock is taken, so runs behind it wait.
+        if let Some(lock) = crate::flock::try_lock_creating(file, mode)? {
+            return Ok(Some(lock));
+        }
+        if !announced {
+            self.announce_holder(held_by, announce)?;
+        }
+        crate::lock_wake::wait_for_lock_mode(file, held_by, stopped, mode)
     }
 }
 

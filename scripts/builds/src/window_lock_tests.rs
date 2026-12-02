@@ -138,6 +138,57 @@ fn two_shot_captures_share_a_host_and_a_focus_run_waits_for_both() {
     });
 }
 
+/// A shared capture holds the display, an exclusive run begins to wait, and
+/// then a second shared capture begins to wait: the second takes the display
+/// only after the exclusive run has had it, on a remote host and on this Mac.
+#[test]
+fn runs_take_a_hosts_display_in_the_order_they_began_to_wait() {
+    for host in ["m1", crate::host::LOCAL] {
+        let scratch = Scratch::new("window-order");
+        let places = scratch.places();
+        let first = take_access(&places, host, "shots", Access::Shared, &|_| (), &|| false)
+            .unwrap()
+            .unwrap();
+        let (taken, order) = channel();
+        std::thread::scope(|scope| {
+            let mut waiters = Vec::new();
+            for (name, access) in [("ui tests", Access::Exclusive), ("shots", Access::Shared)] {
+                let (announced, waiting) = channel();
+                let taken = taken.clone();
+                let places = &places;
+                waiters.push(scope.spawn(move || {
+                    let window = take_access(
+                        places,
+                        host,
+                        name,
+                        access,
+                        &|_| announced.send(()).unwrap(),
+                        &|| false,
+                    )
+                    .unwrap()
+                    .unwrap();
+                    taken.send(name).unwrap();
+                    // The next run takes the display once this one lets go.
+                    std::thread::sleep(SETTLE);
+                    drop(window);
+                }));
+                // The run joined the line and found the display held before
+                // the next one begins to wait.
+                waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            assert!(
+                order.recv_timeout(SETTLE).is_err(),
+                "a run took the display while the first capture held it"
+            );
+            drop(first);
+            let names: Vec<&str> = (0..2)
+                .map(|_| order.recv_timeout(Duration::from_secs(10)).unwrap())
+                .collect();
+            assert_eq!(names, ["ui tests", "shots"], "on {host}");
+        });
+    }
+}
+
 #[test]
 fn window_runs_on_two_hosts_run_at_once() {
     let scratch = Scratch::new("window-two-hosts");
