@@ -1206,6 +1206,9 @@ fn run_steps_with(
     // runs after it only read them from the picture folder.
     let mut capture_ran = false;
     for step in steps {
+        if !held.take_memory(&step.name)? {
+            return Ok(Ended::Stopped);
+        }
         let _window = if let Some(access) = step.window {
             match held.take_window(&step.name, access)? {
                 Some(window) => Some(window),

@@ -375,7 +375,7 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
                     }
                 }
             };
-            cargo_place::choose(
+            let choice = cargo_place::choose(
                 &places,
                 &ssh,
                 Rules::from_env()?.floor_kib,
@@ -384,7 +384,20 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
                 tool.runs(&key.subcommand),
                 crate::cargo_needs::macos_package(args, checkout, &dir)?.as_deref(),
                 crate::app_timing::now(),
-            )?
+            )?;
+            // No host took the run, so it starts on this Mac, which starts
+            // no new cargo run while its memory is short.
+            if let Choice::Here(_) = &choice
+                && !crate::host_display::hold_for_host_memory(
+                    &places,
+                    &ssh,
+                    &crate::host::Host::local(),
+                    &|_| Ok(()),
+                )?
+            {
+                fail!("stopped while waiting for this Mac's memory");
+            }
+            choice
         }
     };
     // A mutants run's jobs stay within the room under the load band of the

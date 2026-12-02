@@ -131,7 +131,7 @@ pub fn cmd(places: &Places, system: &System, args: &Args) -> Result<()> {
     let host = Host::local();
     // This Mac's lid holds no step: builds counts this Mac as one that can
     // always draw (lock.rs `Takes`).
-    let ready = crate::host_display::hold(&system.ssh(), &host, false, &|_| Ok(()))?;
+    let ready = crate::host_display::hold(&system.ssh(), &host, false, &|_| Ok(()), &|_| Ok(()))?;
     if !ready {
         fail!("a signal stopped the wait for this Mac's display");
     }

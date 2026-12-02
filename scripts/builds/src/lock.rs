@@ -384,16 +384,59 @@ impl Held {
         if !crate::app_platform::of(self.lane).opens_windows() {
             return Ok(Some(window));
         }
-        let host = if host_name == host::LOCAL {
-            host::Host::local()
-        } else {
-            host::remote_named(&self.places, &self.checkout, host_name)?
-        };
+        let host = self.host()?;
         // This Mac always draws window scenes (`Takes`).
         let draws = self.takes.screen && host.target.is_some();
-        let ready =
-            crate::host_display::hold(&self.ssh, &host, draws, &|holds| self.holds(step, holds))?;
+        let held = crate::host_dialog::HeldBuild {
+            host: host.name.clone(),
+            repo: self.repo.clone(),
+            lane: self.lane.word().to_string(),
+            checkout: self.checkout.clone(),
+            step: step.to_string(),
+            worktree: std::env::current_dir()
+                .ok()
+                .and_then(|dir| crate::checkout::Checkout::at(&dir).ok().flatten())
+                .map(|checkout| checkout.top.display().to_string()),
+        };
+        let ready = crate::host_display::hold(
+            &self.ssh,
+            &host,
+            draws,
+            &|reasons| {
+                crate::host_dialog::reconcile(
+                    &self.places,
+                    &[crate::host_dialog::Observation::of(&host.name, reasons)],
+                    std::slice::from_ref(&held),
+                    crate::app_timing::now(),
+                    &|notice| crate::host_dialog::post(self.ssh.system(), notice),
+                )
+            },
+            &|holds| self.holds(step, holds),
+        )?;
         Ok(ready.then_some(window))
+    }
+
+    /// The host this checkout is on.
+    fn host(&self) -> Result<host::Host> {
+        let host_name = host_of(&self.checkout);
+        if host_name == host::LOCAL {
+            Ok(host::Host::local())
+        } else {
+            host::remote_named(&self.places, &self.checkout, host_name)
+        }
+    }
+
+    /// Holds <step> while this checkout's host is short of memory
+    /// (`Memory::short`), recording that hold beside the lock (`holds`), and
+    /// returns true once it is not. False when a takeover or an install
+    /// stopped this build while it waited. A host under memory pressure, or
+    /// whose swap is growing, runs more than its memory takes, so a new
+    /// step would end in macOS's low-memory panel over the apps.
+    pub fn take_memory(&self, step: &str) -> Result<bool> {
+        let host = self.host()?;
+        crate::host_display::hold_for_host_memory(&self.places, &self.ssh, &host, &|holds| {
+            self.holds(step, holds)
+        })
     }
 
     /// This Mac's builds root, which keeps the data of its simulator devices

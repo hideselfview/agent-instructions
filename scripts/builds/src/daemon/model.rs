@@ -1089,12 +1089,44 @@ impl Model {
         Ok(health)
     }
 
+    /// Tells the person of each dialog that covers a host's apps while
+    /// <health> shows a step held there, and closes the question of each
+    /// dialog the last reading of the hosts shows gone (host_dialog.rs).
+    fn watch_dialogs(&self, health: &Health) {
+        let scan = self
+            .state
+            .lock()
+            .expect("no panic holding it")
+            .page
+            .host_scan
+            .clone();
+        let observed = scan
+            .map(|scanned| crate::host_dialog::observations_of(&scanned.scans))
+            .unwrap_or_default();
+        let held = crate::host_dialog::held_in(health);
+        let told = crate::system::System::from_env().and_then(|system| {
+            crate::host_dialog::reconcile(
+                &self.places,
+                &observed,
+                &held,
+                now_seconds(),
+                &|notice| crate::host_dialog::post(&system, notice),
+            )
+        });
+        if let Err(error) = told {
+            crate::output::note(format!("telling of a host's dialog: {}", error.text()));
+        }
+    }
+
     /// Reads the processes and judges health now.
     pub fn sample_now(&self) -> std::result::Result<(), Arc<crate::fail::Fail>> {
         let health = self.read_processes().and_then(|(now, sample)| {
             let inputs = HealthInputs::of(&self.state.lock().expect("no panic holding it"));
             self.judge(inputs, now, sample).map_err(Arc::new)
         });
+        if let Ok(health) = &health {
+            self.watch_dialogs(health);
+        }
         let mut state = self.state.lock().expect("no panic holding it");
         let (reading, result) = match health {
             Ok(health) => (HealthReading::Read(Arc::new(health)), Ok(())),

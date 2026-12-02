@@ -248,6 +248,7 @@ fn a_host_under_memory_pressure_is_over_its_band_whatever_its_load() {
             free_percent: 4,
             swap_used_mib: 2048.0,
             pressure: Pressure::Warning,
+            swap_grew_mib: 0.0,
         };
         Ok(probe)
     };

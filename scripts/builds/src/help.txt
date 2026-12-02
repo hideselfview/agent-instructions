@@ -1766,7 +1766,7 @@ CGSSessionScreenIsLocked), `system_profiler` for the displays, and
 cannot show the step's windows, the lane holds the step, prints "waiting for
 host <name> to show windows, since <reason>" ("this Mac" on this Mac) once for
 each new reason, and reads the display again each time it changes, checking
-every 15 seconds; it starts the step once the reading gives none and prints
+every 15 seconds, and at least every 60 seconds; it starts the step once the reading gives none and prints
 "host <name> shows windows again". A takeover ends the wait. The reasons are:
 
   - its screen is locked, which keeps every window from rendering;
@@ -1788,6 +1788,32 @@ every 15 seconds; it starts the step once the reading gives none and prints
     steps wait until the lid opens or a display is attached. A host that does
     not answer is skipped and named. This Mac is never asked about its lid,
     and runs of UI tests and every other step ignore the lid.
+
+While a system alert or a loginwindow dialog holds a step, builds tells the
+person at once and on every reading of the display, which the wait makes at
+least every 60 seconds, and the dashboard's daemon does the same with its
+readings of the hosts, whichever sees the dialog first:
+
+  - builds posts a macOS notification with a sound on this Mac, whichever host
+    the dialog is on, naming the host, the dialog and each held build, and
+    posts it again every 5 minutes while the dialog stands.
+  - builds puts one your-step question first on the stack, titled "A system
+    dialog covers the apps on <host>", with the host, the dialog and each
+    held build, and makes each held build's running item wait on it.
+  - When a reading of the host shows no dialog, builds closes the question as
+    done, with the time the dialog ended.
+
+Before each step of any lane, the lane reads the host's memory (`builds host
+list` shows the same figures) and holds the step while the host runs more
+than its memory takes: the kernel reports memory pressure at warning or
+critical, or the swap in use grew by 256 MiB or more over the last 5 minutes
+(each probe of a host adds a reading of its swap to
+`~/Library/Caches/builds/host-swap-readings.json`). The lane prints "waiting
+for host <name> to start the step, since <reason>" once for each new reason,
+reads the memory every 15 seconds, and starts the step when the reading
+gives none. `builds cargo` sends no run to such a host and starts a run on
+this Mac only while this Mac's memory is not short (it prints the same
+waiting line), and `builds health` lists each held step and each such host.
 
 builds holds a step in the same way while Chrome cannot start on the host
 (below): the person fixes each of these at the Mac. When the host's Xcode

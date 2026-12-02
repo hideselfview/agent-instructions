@@ -50,6 +50,47 @@ pub struct Memory {
     /// The swap in use, in MiB.
     pub swap_used_mib: f64,
     pub pressure: Pressure,
+    /// How many MiB the swap in use grew over the last
+    /// `swap_readings::WINDOW_SECONDS` seconds, as the earlier probes of the
+    /// host said (host.rs `probe`); 0 for a reading `parse` just made.
+    pub swap_grew_mib: f64,
+}
+
+/// How many MiB the swap must grow over the window for the host to count as
+/// running more than its memory takes. The kernel's pressure level reports
+/// the shortage only once it hurts; a swap that grows says the host is
+/// already past what its memory takes.
+pub const SWAP_GROWTH_MIB: f64 = 256.0;
+
+/// Why a host's memory is too short for new work.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Short {
+    /// The kernel reports pressure at warning or critical.
+    Pressure(Pressure),
+    /// The swap in use grew by this many MiB over the window.
+    SwapGrowing(f64),
+}
+
+impl Short {
+    /// What holds a step, without the figures that change with each reading,
+    /// so a hold that goes on reads as one: `its swap in use is growing`.
+    pub fn hold_words(&self) -> String {
+        match self {
+            Short::Pressure(_) => self.words(),
+            Short::SwapGrowing(_) => "its swap in use is growing".to_string(),
+        }
+    }
+
+    /// `its memory pressure is warning`, after the host's name.
+    pub fn words(&self) -> String {
+        match self {
+            Short::Pressure(level) => format!("its memory pressure is {}", level.word()),
+            Short::SwapGrowing(mib) => format!(
+                "its swap in use grew {mib:.0}M in the last {} minutes",
+                crate::swap_readings::WINDOW_SECONDS / 60
+            ),
+        }
+    }
 }
 
 /// Runs on the host (as part of the probe script, after the lines that set
@@ -96,6 +137,7 @@ impl Memory {
             free_percent,
             swap_used_mib,
             pressure,
+            swap_grew_mib: 0.0,
         })
     }
 
@@ -104,6 +146,18 @@ impl Memory {
     /// load.
     pub fn under_pressure(&self) -> bool {
         self.pressure != Pressure::Normal
+    }
+
+    /// Why the host takes no new app build step and no new cargo run: the
+    /// kernel reports pressure at warning or critical, or the swap in use
+    /// grew over the last minutes. Both say the host runs more than its
+    /// memory takes, which ends in macOS's low-memory panel over the apps
+    /// (host_display.rs `LoginWindowDialog`).
+    pub fn short(&self) -> Option<Short> {
+        if self.under_pressure() {
+            return Some(Short::Pressure(self.pressure));
+        }
+        (self.swap_grew_mib >= SWAP_GROWTH_MIB).then_some(Short::SwapGrowing(self.swap_grew_mib))
     }
 
     /// `memory pressure normal, 85% free, swap 0M used`.
@@ -123,6 +177,7 @@ impl Memory {
             free_percent: 80,
             swap_used_mib: 0.0,
             pressure: Pressure::Normal,
+            swap_grew_mib: 0.0,
         }
     }
 }

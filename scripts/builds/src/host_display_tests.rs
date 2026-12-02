@@ -741,3 +741,82 @@ fn the_login_dialogs_line_reads_windows_and_a_failed_osascript_fails_it() {
         "a dialog of loginwindow (392 x 458 points at 261, 433) covers the apps"
     );
 }
+
+/// A host under memory pressure takes no new step: the lane holds the step,
+/// names the memory once, records the hold for health, and goes on once the
+/// memory is free.
+#[test]
+fn a_host_under_memory_pressure_takes_no_new_step() {
+    use crate::host_memory::{Memory, Pressure};
+    let pressed = Memory {
+        pressure: Pressure::Warning,
+        ..Memory::at_rest()
+    };
+    let swapping = Memory {
+        swap_grew_mib: 900.0,
+        ..Memory::at_rest()
+    };
+    let readings = RefCell::new(vec![pressed, pressed, swapping, Memory::at_rest()].into_iter());
+    let said = RefCell::new(Vec::new());
+    let recorded = RefCell::new(Vec::new());
+    let waits = Cell::new(0);
+    let ready = hold_for_memory(
+        &host("m1"),
+        &|| Ok(readings.borrow_mut().next().unwrap()),
+        &|words| said.borrow_mut().push(words.to_string()),
+        &|holds| {
+            recorded.borrow_mut().push(holds);
+            Ok(())
+        },
+        &|| {
+            waits.set(waits.get() + 1);
+            Ok(Ran::Finished)
+        },
+    )
+    .unwrap();
+    assert!(ready);
+    assert_eq!(
+        waits.get(),
+        3,
+        "the step starts only once a reading is clear"
+    );
+    let recorded = recorded.into_inner();
+    assert_eq!(
+        recorded.len(),
+        3,
+        "a reading of the same reason records nothing"
+    );
+    let since = recorded[0].as_ref().unwrap().since;
+    assert_eq!(
+        recorded,
+        [
+            Some(Hold {
+                what: Wait::on(
+                    &host("m1"),
+                    vec![WaitReason::MemoryShort {
+                        why: "its memory pressure is warning".to_string()
+                    }]
+                ),
+                since
+            }),
+            Some(Hold {
+                what: Wait::on(
+                    &host("m1"),
+                    vec![WaitReason::MemoryShort {
+                        why: "its swap in use is growing".to_string()
+                    }]
+                ),
+                since
+            }),
+            None,
+        ]
+    );
+    assert_eq!(
+        said.into_inner(),
+        [
+            "waiting for host m1 to start the step, since its memory pressure is warning, so builds starts no new step there until its memory frees",
+            "waiting for host m1 to start the step, since its swap in use is growing, so builds starts no new step there until its memory frees",
+            "host m1 has memory free again",
+        ]
+    );
+}

@@ -157,6 +157,11 @@ pub fn findings(hosts: &[Measured], queue: Queue, floor_kib: u64) -> Vec<Advice>
             } else {
                 "is over its band".to_string()
             })
+        } else if let Some(short) = answer.memory.short() {
+            Some(format!(
+                "takes no new app build step or cargo run, since {}",
+                short.words()
+            ))
         } else if open && five < band.low && measured.saturated() {
             Some(format!(
                 "is under its band by load, but its CPU sits under {SATURATED_IDLE_PERCENT:.0}% idle, so it has no room while {}",
@@ -289,7 +294,9 @@ fn passed_over(place: &str, items: &str, why: &PassedOver) -> Advice {
             "builds prune".to_string(),
         ),
         PassedOver::GitFails { host, .. } => Advice::said(format!("{said}. Fix git on {host}")),
-        PassedOver::NoSpeed { .. } | PassedOver::Unreachable { .. } => Advice::said(said),
+        PassedOver::NoSpeed { .. }
+        | PassedOver::Unreachable { .. }
+        | PassedOver::MemoryShort { .. } => Advice::said(said),
     }
 }
 

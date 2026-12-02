@@ -34,6 +34,7 @@ fn only_the_hosts_that_answered_have_a_sample() {
             free_percent: 40,
             swap_used_mib: 0.0,
             pressure: Pressure::Warning,
+            swap_grew_mib: 0.0,
         },
         git_fails: None,
         nextest: crate::cargo_program::Has::Nothing,

@@ -13,6 +13,7 @@ fn reads_the_lines_the_script_prints_and_fails_on_anything_else() {
             free_percent: 61,
             swap_used_mib: 12.5,
             pressure: Pressure::Warning,
+            swap_grew_mib: 0.0,
         }
     );
     assert!(memory.under_pressure());
@@ -105,4 +106,39 @@ fn an_unknown_pressure_level_fails_naming_the_value() {
         .unwrap_err()
         .text();
     assert!(fault.contains("\"3\""), "{fault}");
+}
+
+/// A host takes no new work while the kernel reports pressure at warning or
+/// critical, or while its swap grew over the window; swap in use that does
+/// not grow, and a growth under the threshold, hold nothing back.
+#[test]
+fn memory_is_short_under_pressure_or_while_the_swap_grows() {
+    assert_eq!(Memory::at_rest().short(), None);
+    let swapping = Memory {
+        swap_used_mib: 11_000.0,
+        ..Memory::at_rest()
+    };
+    assert_eq!(swapping.short(), None, "swap that stays holds nothing back");
+    let growing = |grew| Memory {
+        swap_grew_mib: grew,
+        ..swapping
+    };
+    assert_eq!(growing(SWAP_GROWTH_MIB - 1.0).short(), None);
+    let short = growing(SWAP_GROWTH_MIB).short().unwrap();
+    assert_eq!(short, Short::SwapGrowing(SWAP_GROWTH_MIB));
+    assert_eq!(
+        short.words(),
+        "its swap in use grew 256M in the last 5 minutes"
+    );
+    // The hold's words carry no figure, so a growing swap is one hold.
+    assert_eq!(short.hold_words(), "its swap in use is growing");
+    let warning = Memory {
+        pressure: Pressure::Warning,
+        ..Memory::at_rest()
+    };
+    assert_eq!(warning.short(), Some(Short::Pressure(Pressure::Warning)));
+    assert_eq!(
+        warning.short().unwrap().words(),
+        "its memory pressure is warning"
+    );
 }

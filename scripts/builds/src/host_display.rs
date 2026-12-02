@@ -234,6 +234,9 @@ pub enum WaitReason {
     /// there: on a Mac, its window server does not answer (host_chrome.rs).
     /// <why> is what `builds shots chrome` said.
     ChromeCannotStart { why: String },
+    /// Its memory is short (`Memory::short`): builds starts no new step there
+    /// until the memory frees. <why> is `Short::hold_words`.
+    MemoryShort { why: String },
 }
 
 /// A reason builds runs the lanes that build with Xcode (mac, ios) on
@@ -275,6 +278,9 @@ impl WaitReason {
             WaitReason::LidClosed => "its lid is closed and it lists no other display".to_string(),
             WaitReason::ChromeCannotStart { why } => {
                 format!("Chrome cannot start there, since the window server does not answer: {why}")
+            }
+            WaitReason::MemoryShort { why } => {
+                format!("{why}, so builds starts no new step there until its memory frees")
             }
         }
     }
@@ -534,6 +540,11 @@ const WAITER_KILLED: i32 = 143;
 /// How often the wait script reads the display.
 const POLL_SECONDS: u32 = 15;
 
+/// How long the wait script goes on while the display is as it was, in
+/// seconds: past it, the script returns and the lane reads the display
+/// again, so whatever watches a hold (`hold`) runs at least this often.
+const WAIT_SECONDS: u32 = 60;
+
 /// The script the lane runs on a Mac whose display gives a reason: it reads
 /// the display (`SCRIPT`) every <poll_seconds> and returns once the reading
 /// differs from <seen>, the lane's last reading, and the lane reads the
@@ -554,11 +565,13 @@ trap 'exit 143' HUP INT TERM
 reading() {{
 {SCRIPT}
 }}
-while [ "$(reading)" = {seen} ]; do
+waited=0
+while [ "$(reading)" = {seen} ] && [ $waited -lt {WAIT_SECONDS} ]; do
   kill -0 $parent 2>/dev/null || exit 0
   sleep {poll_seconds} &
   sleeper=$!
   wait $sleeper
+  waited=$((waited + {poll_seconds}))
 done"#
     )
 }
@@ -630,14 +643,93 @@ pub fn wait_until_ready(
     Ok(ready.is_some())
 }
 
+/// How often a step held for memory reads the host's memory again.
+const MEMORY_POLL_SECONDS: u64 = 15;
+
+/// Holds a step while <host>'s memory is short (`Memory::short`) and
+/// returns true once it is not, as `wait_until_ready` holds a step for the
+/// display: <read> says the memory, <announce> and <record> get each change,
+/// and <wait> blocks between readings and says a takeover stopped the build.
+/// Returns false as soon as <wait> says so.
+pub fn hold_for_memory(
+    host: &Host,
+    read: &dyn Fn() -> std::result::Result<crate::host_memory::Memory, String>,
+    announce: &dyn Fn(&str),
+    record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
+    wait: &dyn Fn() -> Result<Ran>,
+) -> Result<bool> {
+    let name = &host.name;
+    let ready = crate::host_hold::hold_until_ready(
+        &format!("{}'s memory", place(name)),
+        &|| match read() {
+            Ok(memory) => Ok(match memory.short() {
+                None => ControlFlow::Break(()),
+                Some(short) => ControlFlow::Continue(vec![WaitReason::MemoryShort {
+                    why: short.hold_words(),
+                }]),
+            }),
+            Err(error) => fail!("{error}"),
+        },
+        &|reasons| {
+            format!(
+                "waiting for {} to start the step, since {}",
+                place(name),
+                reasons
+                    .iter()
+                    .map(WaitReason::words)
+                    .collect::<Vec<_>>()
+                    .join(", and ")
+            )
+        },
+        announce,
+        &|holds| {
+            record(holds.map(|hold| Hold {
+                what: Wait::on(host, hold.what.clone()),
+                since: hold.since,
+            }))
+        },
+        &format!("{} has memory free again", place(name)),
+        wait,
+    )?;
+    Ok(ready.is_some())
+}
+
+/// `hold_for_memory` with <host>'s own memory (host.rs `read_memory`), reading again every `MEMORY_POLL_SECONDS` seconds.
+pub fn hold_for_host_memory(
+    places: &crate::places::Places,
+    ssh: &Ssh,
+    host: &Host,
+    record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
+) -> Result<bool> {
+    // A test's stand-in system has no memory of its own, and this Mac's
+    // would decide whether the test's steps start.
+    if host.target.is_none() && ssh.system().is_stand_in() {
+        return Ok(true);
+    }
+    hold_for_memory(
+        host,
+        &|| crate::host::read_memory(places, ssh, host),
+        &|words| crate::output::note(words),
+        record,
+        &|| {
+            std::thread::sleep(std::time::Duration::from_secs(MEMORY_POLL_SECONDS));
+            Ok(Ran::Finished)
+        },
+    )
+}
+
 /// `wait_until_ready` with <host>'s own display: holds a step while the
 /// reading (`read`) gives a reason, waiting between readings for the display
-/// to change (`wait`). A closed lid is a reason only when <draws>
-/// (`Display::reasons`).
+/// to change, or `WAIT_SECONDS` seconds to pass (`wait`). A closed lid is a
+/// reason only when <draws> (`Display::reasons`). <watch> gets the reasons of
+/// each reading, the one that ends the hold included, so it runs at least
+/// every `WAIT_SECONDS` seconds while the hold lasts; its failure fails the
+/// hold.
 pub fn hold(
     ssh: &Ssh,
     host: &Host,
     draws: bool,
+    watch: &dyn Fn(&[WaitReason]) -> Result<()>,
     record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
 ) -> Result<bool> {
     let seen = std::cell::RefCell::new(None);
@@ -647,6 +739,7 @@ pub fn hold(
             let reading = read(ssh, host)?;
             let reasons = reading.display.reasons(draws);
             *seen.borrow_mut() = Some(reading);
+            watch(&reasons).map_err(|fail| fail.text())?;
             Ok(reasons)
         },
         &|words| crate::output::note(words),
@@ -709,6 +802,12 @@ fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
             format!("The build goes on once the window server on {at} answers."),
             None,
         ),
+        WaitReason::MemoryShort { .. } => (
+            format!(
+                "The build goes on once {at} has memory free; quit what runs there that is not builds' work."
+            ),
+            None,
+        ),
     }
 }
 
@@ -730,6 +829,19 @@ pub fn held_findings(locks: &[LockHealth]) -> Vec<Advice> {
     for (lock, step, wait) in held_steps(locks) {
         for reason in &wait.reasons {
             let (fix, run) = fix(&wait.host, reason);
+            if let WaitReason::MemoryShort { .. } = reason {
+                found.push(Advice::said(format!(
+                    "{} starts no new app build step: {}; the {} app build of {} has waited {} minutes on checkout {} to run step {}. {fix}",
+                    place(&wait.host),
+                    reason.words(),
+                    lock.lane.word(),
+                    lock.repo,
+                    step.minutes,
+                    lock.checkout,
+                    step.name
+                )));
+                continue;
+            }
             found.push(finding(
                 &wait.host,
                 &Reason::Waits(reason.clone()),

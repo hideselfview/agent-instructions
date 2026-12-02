@@ -788,7 +788,10 @@ fn a_hosts_room_is_its_idle_cpu_and_its_memory_never_its_load_average() {
     swapping.memory.pressure = crate::host_memory::Pressure::Warning;
     let (fits, lacks) = fitting_hosts(Lane::MAC, 0, &[(host, Ok(swapping))], &[], &[]);
     assert!(fits.is_empty());
-    assert!(lacks[0].contains("memory is under pressure"), "{lacks:?}");
+    assert!(
+        lacks[0].contains("its memory pressure is warning"),
+        "{lacks:?}"
+    );
 }
 
 /// <world>'s mac lane, which has one checkout on m1 and two builds waiting

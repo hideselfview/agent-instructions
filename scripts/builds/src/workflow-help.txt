@@ -865,7 +865,12 @@ leaves to the coordinator.
     shows a dialog over the apps, its lid is closed with no display while no other host can draw a build's
     window scenes, or Chrome cannot start there because its window server
     does not answer. builds holds each such step there until the reason
-    ends. The line names the host and the reason, and for a held step its
+    ends. For a system alert or a loginwindow dialog, builds also posts a
+    notification with a sound on this Mac every 5 minutes and puts a your-step
+    question first on the stack that closes itself when the dialog ends; the
+    person answers or closes the dialog at that Mac. A host under memory
+    pressure at warning, or whose swap grew over the last minutes, takes no
+    new app build step and no cargo run. The line names the host and the reason, and for a held step its
     build, its checkout, the step and how long it has waited; for an alert,
     it names the alert in front and each other alert that runs, with their
     pids, and the command that ends them all and looks again until none
