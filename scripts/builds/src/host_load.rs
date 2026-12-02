@@ -194,6 +194,81 @@ pub fn findings(hosts: &[Measured], queue: Queue, floor_kib: u64) -> Vec<Advice>
     found
 }
 
+/// One repo's lane whose app builds wait in line: the builds that wait and
+/// the app checkouts the lane has on this Mac.
+pub struct LaneWait {
+    pub repo: String,
+    pub lane: crate::lane::Lane,
+    pub waiting: usize,
+    pub on_this_mac: usize,
+}
+
+/// The lines for the lanes of <lanes> whose app builds wait while this Mac
+/// has CPU room and every other measured host has none (over its band or
+/// saturated): the builds queue on a full host while this Mac idles. Each
+/// line names why builds places no checkout here, which is the disk when this
+/// Mac's free space is under the floor plus what a checkout of the lane
+/// adds (lane_size.rs `grow_here`): the build folders of the worktrees take the
+/// rest, and `builds prune` deletes those of worktrees no agent works in.
+pub fn app_imbalance(hosts: &[Measured], lanes: &[LaneWait], floor_kib: u64) -> Vec<Advice> {
+    let Some(here) = hosts.iter().find(|m| m.host.name == crate::host::LOCAL) else {
+        return Vec::new();
+    };
+    let Ok(answer) = &here.probe else {
+        return Vec::new();
+    };
+    if answer.room() < crate::lane_size::FREE_CORES || here.saturated() || over(&here.host, answer)
+    {
+        return Vec::new();
+    }
+    let others_full = hosts
+        .iter()
+        .filter(|m| m.host.name != crate::host::LOCAL)
+        .all(|m| match &m.probe {
+            Ok(probe) => over(&m.host, probe) || m.saturated(),
+            Err(_) => true,
+        });
+    if !others_full {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for lane in lanes.iter().filter(|lane| lane.waiting > 0) {
+        let needs = floor_kib + crate::lane_size::checkout_kib(lane.lane);
+        let cause = if answer.free_kib < needs {
+            format!(
+                "this Mac's build volume has {} free, under the floor of {} plus the {} that a checkout of the {} lane adds, so builds places none here; the build folders of the worktrees take the rest",
+                crate::text::human(answer.free_kib),
+                crate::text::human(floor_kib),
+                crate::text::human(crate::lane_size::checkout_kib(lane.lane)),
+                lane.lane.word()
+            )
+        } else {
+            format!(
+                "this Mac has {} of disk free and {:.1} cores free, so the next app build that would wait adds a checkout here",
+                crate::text::human(answer.free_kib),
+                answer.room()
+            )
+        };
+        let said = format!(
+            "app builds: {} of {}'s {} lane wait in line while this Mac has {:.1} cores free and the other hosts have none, and the lane has {} here; {cause}",
+            crate::text::counted(lane.waiting, "build", "builds"),
+            lane.repo,
+            lane.lane.word(),
+            answer.room(),
+            crate::text::counted(lane.on_this_mac, "checkout", "checkouts")
+        );
+        found.push(if answer.free_kib < needs {
+            Advice::run(
+                format!("{said}. Delete the idle build folders with"),
+                "builds prune".to_string(),
+            )
+        } else {
+            Advice::said(said)
+        });
+    }
+    found
+}
+
 /// Whether <host> is over its band: its 5-minute load is above the band's
 /// high end, or the kernel reports memory pressure at warning or critical.
 fn over(host: &Host, answer: &Probe) -> bool {

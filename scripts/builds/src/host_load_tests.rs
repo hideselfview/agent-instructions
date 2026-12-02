@@ -443,3 +443,49 @@ fn the_queue_counts_the_coordinators_open_items_by_state() {
     );
     assert_eq!(queue(&Err("no lists".into())), Queue::default());
 }
+
+#[test]
+fn app_builds_that_queue_on_a_full_host_while_this_mac_has_room_name_the_disk_as_the_cause() {
+    let free = |load: f64, five: f64, free_kib: u64| {
+        let mut probe = loaded(five).unwrap();
+        probe.load[0] = load;
+        probe.free_kib = free_kib;
+        Ok(probe)
+    };
+    let waiting = |on_this_mac| {
+        vec![LaneWait {
+            repo: "bae".into(),
+            lane: crate::lane::Lane::IOS,
+            waiting: 2,
+            on_this_mac,
+        }]
+    };
+    let gib = 1024 * 1024;
+    let band = |h| banded(h, 20.0, 25.0);
+    let hosts = |this_mac_free| {
+        measured(&[
+            (band(host(LOCAL, Some(1.0))), free(2.0, 2.0, this_mac_free)),
+            (band(host("m1", Some(1.0))), free(38.0, 38.0, 90 * gib)),
+        ])
+    };
+    // 33 GiB free is under the 30 GiB floor plus an ios checkout's 26 GiB.
+    let found = app_imbalance(&hosts(33 * gib), &waiting(0), 30 * gib);
+    assert_eq!(found.len(), 1);
+    let line = found[0].line();
+    assert!(
+        line.contains("2 builds of bae's ios lane wait in line while this Mac has 8.0 cores free")
+            && line.contains("33.0G free, under the floor of 30.0G plus the 26.2G")
+            && line.ends_with("`builds prune`"),
+        "{line}"
+    );
+    // With the disk there, the next waiting build adds a checkout here.
+    let found = app_imbalance(&hosts(90 * gib), &waiting(0), 30 * gib);
+    assert!(found[0].line().contains("adds a checkout here"));
+    // No line while m1 has room, or no build waits.
+    let roomy = measured(&[
+        (band(host(LOCAL, Some(1.0))), free(2.0, 2.0, 90 * gib)),
+        (band(host("m1", Some(1.0))), free(2.0, 2.0, 90 * gib)),
+    ]);
+    assert!(app_imbalance(&roomy, &waiting(0), 30 * gib).is_empty());
+    assert!(app_imbalance(&hosts(33 * gib), &[], 30 * gib).is_empty());
+}

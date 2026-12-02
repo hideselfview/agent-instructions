@@ -2443,6 +2443,29 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
             .into_iter()
             .map(|advice| Finding::new(FindingKind::Load, advice)),
     );
+    let waiting: Vec<crate::host_load::LaneWait> = health
+        .queues
+        .iter()
+        .filter(|lane| !lane.queue.is_empty())
+        .map(|lane| {
+            Ok(crate::host_load::LaneWait {
+                repo: lane.repo.clone(),
+                lane: lane.lane,
+                waiting: lane.queue.len(),
+                on_this_mac: tool
+                    .places
+                    .app_checkouts_of(&lane.repo, lane.lane)?
+                    .iter()
+                    .filter(|entry| crate::app_remote::split(entry).is_none())
+                    .count(),
+            })
+        })
+        .collect::<Result<_>>()?;
+    health.findings.extend(
+        crate::host_load::app_imbalance(&measured, &waiting, tool.rules.floor_kib)
+            .into_iter()
+            .map(|advice| Finding::new(FindingKind::Load, advice)),
+    );
     health.findings.extend(process_limits);
     // Read now: a probe in another command, or this one, may have just
     // written or removed one.
