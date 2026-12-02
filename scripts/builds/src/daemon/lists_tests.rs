@@ -751,3 +751,32 @@ fn a_projects_lists_json_keeps_each_field_once_with_its_own_shape() {
     let read: Served = serde_json::from_str(&text).unwrap();
     assert_eq!(serde_json::to_string(&read).unwrap(), text);
 }
+
+#[test]
+fn the_reading_thread_rests_for_a_fifth_of_its_time_or_a_second() {
+    assert_eq!(rest_after(Duration::from_millis(10)), REST);
+    assert_eq!(rest_after(Duration::from_secs(2)), Duration::from_secs(8));
+}
+
+/// Other processes commit to the stores all the time, and the dashboard
+/// writes to them too (the hosts' samples). A feed whose stores change
+/// without a pause must not read without a pause.
+#[test]
+fn a_store_that_commits_without_a_pause_gets_a_read_for_each_rest_not_for_each_commit() {
+    let scratch = Scratch::new("daemon-busy-store");
+    let places = scratch.places();
+    let store = make_store(&places, &["bae"]);
+    let feed = Feed::start(places);
+    let busy = std::time::Instant::now();
+    let mut commits = 0;
+    while busy.elapsed() < Duration::from_millis(3500) {
+        store.write(&stamp(NOON), "touch", |_| Ok(())).unwrap();
+        commits += 1;
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let reads = feed.reads.load(Ordering::SeqCst);
+    assert!(commits > 50, "{commits} commits");
+    // The first read, then one after each rest that a change came in.
+    assert!(reads <= 5, "{reads} reads for {commits} commits");
+    assert!(reads >= 2, "{reads} reads");
+}

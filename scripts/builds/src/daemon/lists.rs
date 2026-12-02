@@ -39,6 +39,24 @@ struct Readings {
     progress: Arc<ProgressRead>,
 }
 
+/// The least time between the end of one read and the start of the next:
+/// stores that other processes commit to every few seconds (every build and
+/// agent writes to them) would otherwise keep the reading thread reading
+/// without a pause, and a read costs a second or more of one core.
+const REST: Duration = Duration::from_secs(1);
+/// How many times as long as its last read took the reading thread rests
+/// before the next one, when that is longer than `REST`: it spends at most
+/// a fifth of its time reading.
+const REST_PER_READ: u32 = 4;
+
+/// How long the reading thread rests after a read that took <took>. A change
+/// that comes during the rest is read when the rest ends, with every other
+/// change that came, so the feed lags a busy store by the rest and never
+/// serves a wrong state.
+fn rest_after(took: Duration) -> Duration {
+    (took * REST_PER_READ).max(REST)
+}
+
 pub struct Feed {
     places: Places,
     /// The version counts reads that changed what is served; the snapshot is
@@ -63,6 +81,9 @@ pub struct Feed {
     wake_lock: Mutex<()>,
     listener: Mutex<Option<Listener>>,
     stream: Mutex<Option<Stream>>,
+    /// How many reads the reading thread has made since the first.
+    #[cfg(test)]
+    reads: std::sync::atomic::AtomicU64,
 }
 
 impl Feed {
@@ -109,6 +130,8 @@ impl Feed {
             wake_lock: Mutex::new(()),
             listener: Mutex::new(None),
             stream: Mutex::new(None),
+            #[cfg(test)]
+            reads: std::sync::atomic::AtomicU64::new(0),
         });
         let weak = Arc::downgrade(&feed);
         let started = Stream::start_since(
@@ -202,8 +225,10 @@ impl Feed {
     }
 
     /// Reads after each burst of events, and at the start of each minute of
-    /// the clock, when the hook runs' window moves.
+    /// the clock, when the hook runs' window moves. After a read it waits
+    /// `rest_after` it before reading again for a change.
     fn read_loop(self: Arc<Self>) {
+        let mut rested = std::time::Instant::now();
         loop {
             {
                 let guard = self.wake_lock.lock().expect("no panic holding it");
@@ -218,11 +243,18 @@ impl Feed {
                     .expect("no panic holding it");
             }
             if self.dirty.load(Ordering::SeqCst) {
-                // Debouncing: let a burst of writes finish.
-                std::thread::sleep(SETTLE);
+                // Debouncing: let a burst of writes finish, and the last
+                // read's rest end.
+                std::thread::sleep(
+                    SETTLE.max(rested.saturating_duration_since(std::time::Instant::now())),
+                );
                 self.dirty.store(false, Ordering::SeqCst);
             }
+            let began = std::time::Instant::now();
             self.read();
+            #[cfg(test)]
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            rested = std::time::Instant::now() + rest_after(began.elapsed());
         }
     }
 
