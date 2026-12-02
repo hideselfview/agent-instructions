@@ -193,7 +193,7 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
     }
     if (misnumbered) throw misnumbered;
     await running;
-    if ('error' in outcome) throw outcome.error;
+    if (outcome && 'error' in outcome) throw outcome.error;
   } finally {
     scene.reset();
     slot.remove();
