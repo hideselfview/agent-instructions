@@ -149,9 +149,14 @@ plays or loops on its own. Under each card, a timeline lists the part's beats:
 the start, the length, the name and a bar for where the beat falls. The whole
 scene's timeline lists its parts the same way.
 
+While a card plays, a line moves across its timeline's bars at the scene's pace,
+and the row that plays lights up. A click on a row plays the card from that row:
+the rows before it pass at once, and the row plays at its own pace.
+
 `scripts/scene-cards.ts` builds these cards and timelines from a scene module of
 the shape above. Copy it next to the scratch page and call `sceneCards` once for
-each scene. The file's opening comment gives the styles it expects.
+each scene. The script adds the cards' and timelines' styles to the page, and
+takes their colors from the page's text and accent color variables.
 
 Each card plays its own copy of the scene, so the person can work on one part at
 a time without playing the parts before it.

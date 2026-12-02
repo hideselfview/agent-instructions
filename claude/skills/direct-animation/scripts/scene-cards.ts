@@ -3,6 +3,8 @@
 // its last frame for 0.7 s and goes back to its first. A tap while it plays
 // starts it again. Under each card, a timeline lists the beats: when each
 // starts, how long it lasts, what happens, and a bar for where it falls.
+// While a card plays, a line moves across its timeline's bars and its
+// playing row lights up. A click on a row plays the card from that row.
 //
 // Copy this file next to the scratch page and call `sceneCards` once per
 // scene. The scene module must follow the shape in SKILL.md (Build): `reset`,
@@ -20,33 +22,39 @@ export type CardScene = { reset: () => void; parts: Part[]; listen?: () => void 
 type Copy = { el: HTMLElement; scene: CardScene };
 
 // The class that turns transitions off while a card jumps to its first frame.
-// The page's style gives it: .kf-snap, .kf-snap * { transition: none !important; }
 const SNAP = 'kf-snap';
+
+// The cards' and timelines' styles. Their colors come from the page's
+// --text-primary, --text-secondary, --text-tertiary and --accent when it
+// sets them.
+const STYLE = `
+.kf{cursor:pointer;position:relative;}
+.kf-snap,.kf-snap *{transition:none !important;}
+.tl{position:relative;list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:3px;font-size:12px;line-height:1.3;color:var(--text-secondary,#aaa);}
+.tl li{display:grid;grid-template-columns:3.6em 3.6em 15em 1fr;gap:8px;align-items:center;border-radius:4px;transition:background .2s,color .2s;}
+.tl .t,.tl .d{font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums;text-align:right;}
+.tl .t,.tl .total{color:var(--text-tertiary,#777);}
+.tl .bar{position:relative;height:6px;border-radius:3px;background:rgba(127,127,127,.15);}
+.tl .bar::after{content:'';position:absolute;top:0;bottom:0;left:var(--at);width:var(--for);min-width:2px;border-radius:3px;background:var(--accent,#e0457b);}
+.tl li:not(.total){cursor:pointer;}
+.tl li:not(.total):hover{background:rgba(127,127,127,.08);}
+.tl li.on{background:rgba(127,127,127,.15);color:var(--text-primary,#fff);}
+.tl li.on .t{color:var(--text-secondary,#aaa);}
+.tl-head{position:absolute;top:0;width:2px;margin-left:-1px;border-radius:1px;background:var(--text-primary,#fff);pointer-events:none;display:none;}
+.tl.playing .tl-head{display:block;}
+`;
 
 // The rejection of a card's waits once a later tap starts the card again.
 class Stopped extends Error {}
 
 // Makes `el` a copy that waits on the frame `start` draws and, on each tap,
 // goes back there and runs `run` once. Each rest takes a length within 7% of
-// what the scene asks, different on each play.
-const playable = (el: HTMLElement, start: () => void, run: Run) => {
+// what the scene asks, different on each play. `head` follows the run on the
+// copy's timeline: `run` moves it on to each next row. A click on a row of the
+// timeline plays the copy from that row: the run goes through the rows before
+// it at once, with transitions off, and plays on from the row's start.
+const playable = (el: HTMLElement, start: () => void, run: Run, head: Playhead) => {
   let generation = 0;
-  const tween: Tween = (ms, frame) => {
-    const mine = generation;
-    return new Promise((resolve, reject) => {
-      const begin = performance.now();
-      const tick = (now: number) => {
-        if (mine !== generation) return reject(new Stopped());
-        const progress = Math.min(1, (now - begin) / ms);
-        frame(progress);
-        if (progress < 1) requestAnimationFrame(tick);
-        else resolve();
-      };
-      requestAnimationFrame(tick);
-    });
-  };
-  const step: Step = (ms) => tween(ms, () => {});
-  const rest: Rest = (ms) => step(ms * (0.93 + Math.random() * 0.14));
   const snap = () => {
     el.classList.add(SNAP);
     start();
@@ -54,17 +62,51 @@ const playable = (el: HTMLElement, start: () => void, run: Run) => {
     el.classList.remove(SNAP);
   };
   snap();
-  el.addEventListener('click', async () => {
-    generation++;
+  const play = async (from: number) => {
+    const mine = ++generation;
+    // Until the head reaches the row the run plays from, every wait ends at
+    // once and transitions stay off.
+    const skipping = () => head.index() < from;
+    const tween: Tween = (ms, frame) => {
+      if (mine !== generation) return Promise.reject(new Stopped());
+      if (skipping()) {
+        frame(1);
+        return Promise.resolve();
+      }
+      return new Promise((resolve, reject) => {
+        const begin = performance.now();
+        const tick = (now: number) => {
+          if (mine !== generation) return reject(new Stopped());
+          const progress = Math.min(1, (now - begin) / ms);
+          frame(progress);
+          if (progress < 1) requestAnimationFrame(tick);
+          else resolve();
+        };
+        requestAnimationFrame(tick);
+      });
+    };
+    const step: Step = (ms) => tween(ms, () => {});
+    const rest: Rest = (ms) => step(ms * (0.93 + Math.random() * 0.14));
     snap();
+    head.clear();
+    if (skipping()) el.classList.add(SNAP);
+    head.reached(() => {
+      if (mine !== generation || skipping() || !el.classList.contains(SNAP)) return;
+      void el.offsetHeight;
+      el.classList.remove(SNAP);
+    });
     try {
       await run(step, tween, rest);
+      head.end();
       await step(700);
       snap();
+      head.clear();
     } catch (error) {
       if (!(error instanceof Stopped)) throw error;
     }
-  });
+  };
+  el.addEventListener('click', () => play(0));
+  head.pick(play);
 };
 
 type Beat = { what: string; at: number; ms: number };
@@ -124,9 +166,23 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
   return { beats, end: now };
 };
 
-// Lists a timeline's beats after `after`. The page's style lays out .tl.
+// A timeline's playhead while its copy plays: a line that moves across the
+// bars, and a highlight on the row that plays. `next` starts the next row,
+// `end` puts the line at the end, `clear` hides both, and `index` is the row
+// that plays, -1 before the first. `reached` sets what runs each time a row
+// starts, and `pick` what runs when the person clicks a row, with its index.
+type Playhead = {
+  next: () => void;
+  end: () => void;
+  clear: () => void;
+  index: () => number;
+  reached: (then: () => void) => void;
+  pick: (then: (row: number) => void) => void;
+};
+
+// Lists a timeline's beats after `after`, and returns its playhead.
 const seconds = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
-const drawTimeline = (after: HTMLElement, { beats, end }: Timeline) => {
+const drawTimeline = (after: HTMLElement, { beats, end }: Timeline): Playhead => {
   const list = document.createElement('ol');
   list.className = 'tl';
   for (const b of beats) {
@@ -142,18 +198,72 @@ const drawTimeline = (after: HTMLElement, { beats, end }: Timeline) => {
   total.className = 'total';
   total.innerHTML = `<span class="t">${seconds(end)}</span><span class="d"></span><span>End</span>`;
   list.append(total);
+  const line = document.createElement('div');
+  line.className = 'tl-head';
+  list.append(line);
   after.after(list);
+
+  const rows = [...list.querySelectorAll<HTMLElement>('li:not(.total)')];
+  // The line moves along the row that plays at the timeline's pace, from the
+  // moment the row starts, and waits at the row's end if the play runs late,
+  // so it never runs ahead of the scene.
+  let k = -1;
+  let since = 0;
+  let frame = 0;
+  const place = (ms: number) => {
+    const bar = rows[0].querySelector<HTMLElement>('.bar')!;
+    const last = rows[rows.length - 1];
+    line.style.left = `${bar.offsetLeft + (bar.offsetWidth * ms) / end}px`;
+    line.style.height = `${last.offsetTop + last.offsetHeight}px`;
+  };
+  const tick = (now: number) => {
+    place(beats[k].at + Math.min(beats[k].ms, now - since));
+    frame = requestAnimationFrame(tick);
+  };
+  const light = (on: number) => rows.forEach((row, n) => row.classList.toggle('on', n === on));
+  let onReach = () => {};
+  return {
+    index: () => k,
+    reached(then) {
+      onReach = then;
+    },
+    pick(then) {
+      rows.forEach((row, n) => row.addEventListener('click', () => then(n)));
+    },
+    next() {
+      if (k + 1 >= beats.length) return;
+      k++;
+      since = performance.now();
+      onReach();
+      light(k);
+      list.classList.add('playing');
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(tick);
+    },
+    end() {
+      cancelAnimationFrame(frame);
+      light(-1);
+      place(end);
+    },
+    clear() {
+      cancelAnimationFrame(frame);
+      k = -1;
+      light(-1);
+      list.classList.remove('playing');
+    },
+  };
 };
 
 // Fills `whole` with the whole scene and `grid` with one card per part.
 // `make` puts a fresh copy of the scene in a slot and returns it.
 export async function sceneCards(whole: HTMLElement, grid: HTMLElement, make: (slot: HTMLElement) => Copy) {
+  if (!document.getElementById('scene-cards-style')) {
+    const style = document.createElement('style');
+    style.id = 'scene-cards-style';
+    style.textContent = STYLE;
+    document.head.append(style);
+  }
   const all = make(whole);
-  const runAll = async (scene: CardScene, step: Step, tween: Tween, rest: Rest) => {
-    scene.listen?.();
-    for (const part of scene.parts) await part.run(step, tween, rest);
-  };
-  playable(all.el, all.scene.reset, (step, tween, rest) => runAll(all.scene, step, tween, rest));
   const parts: Beat[] = [];
   for (const k of all.scene.parts.keys()) {
     const card = document.createElement('div');
@@ -166,12 +276,22 @@ export async function sceneCards(whole: HTMLElement, grid: HTMLElement, make: (s
       scene.listen?.();
       await scene.parts[k].run(step, tween, rest);
     };
-    playable(one.el, () => startPart(one.scene), (step, tween, rest) => runPart(one.scene, step, tween, rest));
     const timeline = await timelineOf(make, startPart, runPart);
-    drawTimeline(one.el.parentElement!, timeline);
+    const head = drawTimeline(one.el.parentElement!, timeline);
+    // The part's beats move its playhead on, as the scene names each one.
+    one.el.addEventListener('scene-beat', () => head.next());
+    playable(one.el, () => startPart(one.scene), (step, tween, rest) => runPart(one.scene, step, tween, rest), head);
     const last = parts[parts.length - 1];
     parts.push({ what: all.scene.parts[k].name, at: last ? last.at + last.ms : 0, ms: timeline.end });
   }
   const last = parts[parts.length - 1];
-  drawTimeline(whole, { beats: parts, end: last ? last.at + last.ms : 0 });
+  const head = drawTimeline(whole, { beats: parts, end: last ? last.at + last.ms : 0 });
+  // The whole scene's timeline lists its parts, so each part moves it on.
+  playable(all.el, all.scene.reset, async (step, tween, rest) => {
+    all.scene.listen?.();
+    for (const part of all.scene.parts) {
+      head.next();
+      await part.run(step, tween, rest);
+    }
+  }, head);
 }
