@@ -27,10 +27,6 @@ use crate::text::{human_bytes, local_minute};
 /// More waiting clients than this many per core is more compile work than
 /// the host can run.
 const WAITING_PER_CORE: usize = 2;
-/// A folder this share of the server's count of the cache or less has lost
-/// files that something deleted: sccache evicts a file only when it counts
-/// the cache over its cap, and counts each file it writes.
-const LOST_SHARE: f64 = 0.5;
 /// A cache this share of its most or more is full: each new entry pushes an
 /// old one out.
 const FULL_SHARE: f64 = 0.99;
@@ -79,8 +75,6 @@ pub struct Server {
     /// The clients: processes named sccache that name a compiler.
     pub clients: usize,
     pub stats: CacheStats,
-    /// The bytes in the cache's folder (host_scan.rs).
-    pub folder_bytes: u64,
     pub rate: Rate,
 }
 
@@ -91,27 +85,8 @@ impl Server {
         self.clients.saturating_sub(self.running)
     }
 
-    /// Why the cache misses, when its size says: the folder holds under
-    /// LOST_SHARE of what the server counts, so something deleted the files
-    /// behind the server and each is a miss; or the cache is full, so each
-    /// new entry pushes an old one out.
-    fn cause(&self) -> Option<String> {
-        let (size, max) = (self.stats.cache_size, self.stats.max_cache_size);
-        if (self.folder_bytes as f64) <= size as f64 * LOST_SHARE {
-            Some(format!(
-                "the cache's folder holds {} but the server counts {}, so something deleted its files behind the server, and each deleted entry is a miss",
-                human_bytes(self.folder_bytes),
-                human_bytes(size)
-            ))
-        } else if size as f64 >= max as f64 * FULL_SHARE {
-            Some(format!(
-                "its cache is full ({} of {}), so each new entry pushes an old one out",
-                human_bytes(size),
-                human_bytes(max)
-            ))
-        } else {
-            None
-        }
+    fn full(&self) -> bool {
+        self.stats.cache_size as f64 >= self.stats.max_cache_size as f64 * FULL_SHARE
     }
 }
 
@@ -193,7 +168,6 @@ fn judge_with(
                             })
                             .count(),
                         stats: server.stats,
-                        folder_bytes: server.folder_bytes,
                         rate,
                     }
                 })
@@ -240,18 +214,14 @@ pub fn lines(caches: &[Cache]) -> Vec<String> {
                 Err(error) => format!("compile cache on {place}: not read: {error}"),
                 Ok(None) => format!("compile cache on {place}: no sccache server listens"),
                 Ok(Some(server)) => format!(
-                    "compile cache on {place} (sccache pid {}): {} compiles run, {} clients wait; it answered {}; cache {} of {}, {} in its folder; {}{}",
+                    "compile cache on {place} (sccache pid {}): {} compiles run, {} clients wait; it answered {}; cache {} of {}; {}",
                     server.pid,
                     server.running,
                     server.waiting(),
                     server.rate.text(),
                     human_bytes(server.stats.cache_size),
                     human_bytes(server.stats.max_cache_size),
-                    human_bytes(server.folder_bytes),
                     cache.history,
-                    server
-                        .cause()
-                        .map_or(String::new(), |cause| format!("; {cause}")),
                 ),
             }
         })
@@ -270,11 +240,17 @@ pub fn findings(caches: &[Cache]) -> Vec<Advice> {
                 return None;
             }
             let place = place(&cache.host.name);
-            let cause = server
-                .cause()
-                .map_or(String::new(), |cause| format!("; {cause}"));
+            let full = if server.full() {
+                format!(
+                    "; its cache is full ({} of {}), so each new entry pushes an old one out",
+                    human_bytes(server.stats.cache_size),
+                    human_bytes(server.stats.max_cache_size)
+                )
+            } else {
+                String::new()
+            };
             Some(Advice::said(format!(
-                "sccache: {place}'s server has {} clients waiting while it runs {} compiles, more than {WAITING_PER_CORE} for each of the host's {cores} cores, so the host has more compile work than it can run; its cache answered {}{cause}; start nothing new for {place}",
+                "sccache: {place}'s server has {} clients waiting while it runs {} compiles, more than {WAITING_PER_CORE} for each of the host's {cores} cores, so the host has more compile work than it can run; its cache answered {}{full}; start nothing new for {place}",
                 server.waiting(),
                 server.running,
                 server.rate.text(),

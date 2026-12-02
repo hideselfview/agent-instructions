@@ -143,9 +143,8 @@ fn read_listener(status: Option<i32>, stdout: &str, stderr: &str) -> Result<Opti
 /// stdout after `listener=`, and its stderr on the line `listener_said=`.
 /// `parse_listener_lines` reads these lines. When lsof found a listener, the
 /// script then prints the server's JSON stats on the line `sccache_stats=`,
-/// which `parse_stats_line` reads, and the size of the cache's folder in KiB
-/// on the line `sccache_folder_kib=`, which `parse_folder_kib` reads. With no
-/// listener, sccache would return default stats.
+/// which `parse_stats_line` reads. With no listener, sccache would return
+/// default stats.
 pub fn listener_script() -> String {
     format!(
         r#"listener_err=$(mktemp "${{TMPDIR:-/tmp}}/builds-lsof.XXXXXX") || exit 1
@@ -155,36 +154,9 @@ echo "listener_status=$listener_status"
 printf '%s\n' "$listener" | sed 's/^/listener=/'
 echo "listener_said=$(tr '\n' ' ' <"$listener_err")"
 rm -f "$listener_err"
-if [ "$listener_status" = 0 ]; then
-  printf 'sccache_stats=%s\n' "$({STATS} 2>&1 | tr '\n' ' ')"
-  case "$(uname -s)" in Darwin) folder="$HOME/{MAC_FOLDER}";; *) folder="$HOME/{LINUX_FOLDER}";; esac
-  echo "sccache_folder_kib=$(du -skL "$folder" 2>/dev/null | cut -f1)"
-fi"#,
+if [ "$listener_status" = 0 ]; then printf 'sccache_stats=%s\n' "$({STATS} 2>&1 | tr '\n' ' ')"; fi"#,
         args = listener_args().join(" ")
     )
-}
-
-/// The cache's folder on each OS, relative to the home folder: sccache's
-/// default, which builds links to the build volume (manifest.rs).
-const MAC_FOLDER: &str = "Library/Caches/Mozilla.sccache";
-const LINUX_FOLDER: &str = ".cache/sccache";
-
-/// The size in bytes of the cache's folder, from the `sccache_folder_kib=`
-/// line among <text>'s. Fails when the host printed none or a size that is
-/// not a number.
-pub fn parse_folder_bytes(text: &str) -> Result<u64> {
-    let Some(kib) = text
-        .lines()
-        .find_map(|line| line.strip_prefix("sccache_folder_kib="))
-    else {
-        fail!("the host printed no size for the sccache folder");
-    };
-    match kib.trim().parse::<u64>() {
-        Ok(kib) => Ok(kib * 1024),
-        Err(_) => {
-            fail!("the host printed a size for the sccache folder that is not a number: {kib:?}")
-        }
-    }
 }
 
 /// The command that prints the listening server's stats as one line of JSON.
