@@ -181,25 +181,6 @@ fn commit_id(dir: &Path, sha: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Is <commit> reachable from <rev> in <dir>? A failure of git itself (an
-/// unknown rev) is an error, not a no.
-fn is_ancestor(dir: &Path, commit: &str, rev: &str) -> Result<bool> {
-    let output = git(dir)
-        .args(["merge-base", "--is-ancestor", commit, rev])
-        .stdin(Stdio::null())
-        .output()
-        .context(|| format!("running git in {}", dir.display()))?;
-    match output.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => fail!(
-            "git could not tell whether {commit} is on {rev} in {}: {}",
-            dir.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ),
-    }
-}
-
 /// The place item <id> runs in the repo being landed, the one whose branch
 /// the landing's commits are on. An item that runs only in other repos can't
 /// land from this one.
@@ -309,7 +290,7 @@ pub fn check_landing(tool: &Tool, args: &Args) -> Result<()> {
         let commit = commit_id(&landing.checkout.top, sha)?;
         let mut reached = false;
         for (_, worktree, branch) in &branches {
-            if is_ancestor(Path::new(worktree), &commit, branch)? {
+            if crate::git::is_ancestor(Path::new(worktree), &commit, branch)? {
                 reached = true;
                 break;
             }
@@ -427,7 +408,7 @@ pub fn landed(tool: &Tool, args: &Args) -> Result<()> {
     let mut commits = Vec::new();
     for sha in &landing.shas {
         let commit = commit_id(top, sha)?;
-        if !is_ancestor(top, &commit, "refs/remotes/origin/main")? {
+        if !crate::git::is_ancestor(top, &commit, "refs/remotes/origin/main")? {
             fail!(
                 "{sha} is not on origin/main in {}; `landed` records commits the push put there",
                 top.display()

@@ -47,7 +47,7 @@ fn landing_words(places: &Places, repo: &str, commit: &str) -> Result<Option<Str
             let branch = branch.map_or("a detached HEAD".to_string(), |branch| {
                 format!("branch {branch}")
             });
-            let items: Vec<String> = items.iter().map(i64::to_string).collect();
+            let items: Vec<String> = items.iter().map(ToString::to_string).collect();
             return Ok(Some(if items.is_empty() {
                 format!("the landing of {branch}")
             } else {
@@ -154,7 +154,7 @@ fn latest_broken<'a>(
             continue;
         };
         if !commit_known(top, &built.commit)?
-            || !crate::lists::design_paths::is_ancestor(top, &built.commit, "origin/main")?
+            || !crate::git::is_ancestor(top, &built.commit, "origin/main")?
         {
             continue;
         }
@@ -162,7 +162,7 @@ fn latest_broken<'a>(
         for later in &of_lane[at + 1..] {
             if later.failure.is_none()
                 && commit_known(top, &later.commit)?
-                && crate::lists::design_paths::is_ancestor(top, &built.commit, &later.commit)?
+                && crate::git::is_ancestor(top, &built.commit, &later.commit)?
             {
                 passed = true;
                 break;

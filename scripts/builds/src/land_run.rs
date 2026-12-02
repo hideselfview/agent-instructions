@@ -141,7 +141,7 @@ pub fn landing_of(
     db: &Connection,
     repo: &str,
     commit: &str,
-) -> Result<Option<(Option<String>, Vec<i64>)>> {
+) -> Result<Option<(Option<String>, Vec<Id>)>> {
     use crate::fail::Context;
     use rusqlite::OptionalExtension;
     let what = || format!("reading the landing of {commit} in {repo}");

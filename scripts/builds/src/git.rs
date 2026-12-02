@@ -17,6 +17,25 @@ pub fn text(repo: &Path, args: &[&str]) -> Result<String> {
     )?)
 }
 
+/// Whether <commit> is <rev> or reachable from it in the repo at <repo>. A
+/// failure of git itself, such as an unknown rev, is an error, not a no.
+pub fn is_ancestor(repo: &Path, commit: &str, rev: &str) -> Result<bool> {
+    let output = boards::git(repo)
+        .args(["merge-base", "--is-ancestor", commit, rev])
+        .stdin(Stdio::null())
+        .output()
+        .context(|| format!("running git in {}", repo.display()))?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => fail!(
+            "git could not tell whether {commit} is on {rev} in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+    }
+}
+
 /// The text of <path> in the commit or tree <rev> of <repo>, or None when
 /// <rev> has no file there (a submodule is no file).
 pub fn file_text(repo: &Path, rev: &str, path: &str) -> Result<Option<String>> {
