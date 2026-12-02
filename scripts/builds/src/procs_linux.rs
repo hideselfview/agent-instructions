@@ -255,13 +255,15 @@ fn unless_ended<T>(read: std::io::Result<T>, what: &str) -> Option<T> {
 /// The paths of <pid>'s open files, only those that hold a lock when
 /// <locked>.
 fn files(pid: i32, locked: bool) -> Vec<PathBuf> {
-    let Some(entries) = unless_ended(std::fs::read_dir(format!("/proc/{pid}/fd")), "/proc fd")
-    else {
+    let Some(entries) = unless_ended(
+        std::fs::read_dir(format!("/proc/{pid}/fd")),
+        &format!("/proc/{pid}/fd"),
+    ) else {
         return Vec::new();
     };
     let mut paths = Vec::new();
     for entry in entries {
-        let Some(entry) = unless_ended(entry, "an entry of /proc fd") else {
+        let Some(entry) = unless_ended(entry, &format!("an entry of /proc/{pid}/fd")) else {
             continue;
         };
         let fd = entry.file_name().to_string_lossy().to_string();
