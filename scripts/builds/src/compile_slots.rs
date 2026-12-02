@@ -84,11 +84,11 @@ struct Entry {
     pid: i32,
 }
 
-fn dir_of(places: &Places) -> PathBuf {
+pub(crate) fn dir_of(places: &Places) -> PathBuf {
     crate::host::hosts_file(places).with_file_name("compile-slots")
 }
 
-fn file_name(running: bool, joined: i64, pid: u32) -> String {
+pub(crate) fn file_name(running: bool, joined: i64, pid: u32) -> String {
     let state = if running { "running" } else { "waiting" };
     format!("{state}.{joined:020}.{pid}")
 }
@@ -175,6 +175,16 @@ pub fn take(
         }
         std::thread::sleep(READ_EVERY);
     }
+}
+
+/// How many runs wait in line for a slot on this machine now.
+pub fn waiting(places: &Places) -> Result<u32> {
+    let dir = dir_of(places);
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    let _lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
+    Ok(read(&dir)?.iter().filter(|entry| !entry.running).count() as u32)
 }
 
 /// The room this machine has now.

@@ -588,11 +588,20 @@ impl<T: Clone> Asked<'_, T> {
 }
 
 impl Loads<'_> {
-    /// <host>'s load average per core, or what went wrong asking it.
+    /// <host>'s load average per core, or what went wrong asking it. For
+    /// this Mac it adds one for each `builds cargo` run of an app build that
+    /// waits for a compile slot here (`compile_slots`): each is a machine's
+    /// worth of compiles that the load average does not show yet.
     fn of(&mut self, host: &str) -> std::result::Result<f64, String> {
         let places = self.places;
         self.ask(host, |ssh, known| {
-            host::probe(places, ssh, known).map(|probe| probe.load_per_core())
+            let load = host::probe(places, ssh, known).map(|probe| probe.load_per_core())?;
+            if known.name != host::LOCAL {
+                return Ok(load);
+            }
+            crate::compile_slots::waiting(places)
+                .map(|waiting| load + f64::from(waiting))
+                .map_err(|error| error.text())
         })
     }
 }

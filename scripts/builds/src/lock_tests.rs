@@ -405,6 +405,38 @@ fn the_checkout_on_the_less_loaded_host_goes_first() {
 }
 
 #[test]
+fn a_checkout_on_this_mac_goes_after_a_host_while_runs_wait_for_a_compile_slot_here() {
+    let scratch = Scratch::new("lock-compile-queue");
+    let places = places_with_host(&scratch, "app-2\nm1:app-1\n");
+    // The host's load per core is 3 (the fixture's host has 1 core).
+    let ssh = ssh_with_load(&scratch.dir.join("loaded"), "3.00");
+    let dir = crate::compile_slots::dir_of(&places);
+    std::fs::create_dir_all(&dir).unwrap();
+    // Ten runs wait here, as processes that run (this test's own).
+    for joined in 0..10 {
+        std::fs::write(
+            dir.join(crate::compile_slots::file_name(
+                false,
+                joined,
+                std::process::id(),
+            )),
+            "",
+        )
+        .unwrap();
+    }
+    let mut loads = Loads {
+        places: &places,
+        ssh: &ssh,
+        asked: HashMap::new(),
+    };
+    let (ordered, _) = by_load(
+        &mut loads,
+        vec!["app-2".to_string(), "m1:app-1".to_string()],
+    );
+    assert_eq!(ordered, vec!["m1:app-1", "app-2"]);
+}
+
+#[test]
 fn a_host_that_does_not_answer_is_skipped_and_named_when_it_was_the_only_one() {
     use std::os::unix::fs::PermissionsExt;
     let scratch = Scratch::new("lock-unreachable");
