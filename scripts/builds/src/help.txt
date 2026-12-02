@@ -1100,9 +1100,12 @@ this Mac:
 When a `builds cargo nextest run` ends, builds prints each test's time as
 `test times:` lines: the count of tests and their total time, and the five
 slowest tests, and a line for each test line whose time it could not read.
-Read them after every test run and fix a test that runs badly. builds sets no
-limit on a test's time in a cargo run. `cargo test` prints no time for a test,
-so its run gives no such lines.
+Read them after every test run and fix a test that runs badly. Each repo's
+nextest config (`.config/nextest.toml`, its default profile) sets the limit: a
+`slow-timeout` with `terminate-after` for every test, and a `[[profile.default.
+overrides]]` entry with a `filter` for a test that needs more time. nextest
+fails a test that runs past its limit and names it. `cargo test` prints no time
+for a test and has no such limit.
 
 To test builds itself, run `builds cargo nextest run --bin builds -E
 'test(/^trees::/)'` with a filter for the modules you changed. nextest runs

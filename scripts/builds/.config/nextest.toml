@@ -8,6 +8,14 @@
 # files the Mac's own programs write elsewhere).
 experimental = ["wrapper-scripts"]
 
+# A test that runs past 30 s fails and is named: nextest reports it slow after
+# 10 s and ends it at the third period. Every test of builds runs in under 3 s,
+# and the hosts run at high load. A test that needs longer gets an override
+# here, with a filter that names it. `builds cargo nextest run` prints the
+# slowest tests of each run, so a test that comes near the limit shows there.
+[profile.default]
+slow-timeout = { period = "10s", terminate-after = 3 }
+
 [scripts.wrapper.no-machine-temp]
 command = { command-line = "tests/no-machine-temp.sh", relative-to = "workspace-root" }
 
