@@ -561,10 +561,27 @@ struct Unit<'a> {
     group: &'a Group,
     members: &'a [&'a Rule],
     diff: usize,
-    file: Option<FileDiff>,
-    /// For a unit of the whole diff that passes the reviewer's input limit,
-    /// the files of it that this unit reads, as diff text.
-    part: Option<String>,
+    reads: Reads,
+}
+
+/// What a unit reads of its group's diff.
+enum Reads {
+    /// The whole diff, with the commit messages when its group reads them.
+    Whole,
+    /// One file, with its new text around the hunks.
+    File(FileDiff),
+    /// Some of the files of a diff that passes the reviewer's input limit, as
+    /// diff text.
+    Part(String),
+}
+
+impl Reads {
+    fn file(&self) -> Option<&FileDiff> {
+        match self {
+            Reads::File(file) => Some(file),
+            Reads::Whole | Reads::Part(_) => None,
+        }
+    }
 }
 
 /// The findings of <open> that <group>, with <members>, holds: those of its
@@ -598,12 +615,11 @@ fn units_of<'a>(
     view: &GroupView<'_>,
     files: &Globs,
 ) -> Vec<Unit<'a>> {
-    let unit = |file| Unit {
+    let unit = |file: Option<FileDiff>| Unit {
         group,
         members,
         diff: at,
-        file,
-        part: None,
+        reads: file.map_or(Reads::Whole, Reads::File),
     };
     if !group.enumerate {
         return vec![unit(None)];
@@ -634,23 +650,11 @@ fn split_to_fit<'a>(
     project_text: &str,
     brief: Option<&crate::lists::spec_check::Brief>,
 ) -> Vec<Unit<'a>> {
-    if unit.file.is_some() {
+    if !matches!(unit.reads, Reads::Whole) {
         return vec![unit];
     }
     let (diff, view) = (&diffs[unit.diff], &views[unit.diff]);
-    let prompt_of = |text: &str| {
-        prompt::build(&prompt::Input {
-            group: unit.group,
-            rules: unit.members,
-            project_text,
-            brief,
-            diff: text,
-            context: "",
-            open: &view.held,
-            commits: diff.commits.as_deref(),
-            capture_evidence: &view.capture_evidence,
-        })
-    };
+    let prompt_of = |text: &str| prompt_for(&unit, diff, view, project_text, brief, text, "");
     let whole = prompt_of(&diff.text_for(unit.group));
     if whole.system.len() + whole.message.len() <= split::INPUT_LIMIT {
         return vec![unit];
@@ -668,10 +672,33 @@ fn split_to_fit<'a>(
             group: unit.group,
             members: unit.members,
             diff: unit.diff,
-            file: None,
-            part: Some(part),
+            reads: Reads::Part(part),
         })
         .collect()
+}
+
+/// What the reviewer of <unit> is told, given the <text> of the diff and the
+/// <context> of its file.
+fn prompt_for(
+    unit: &Unit,
+    diff: &Diff,
+    view: &GroupView<'_>,
+    project_text: &str,
+    brief: Option<&crate::lists::spec_check::Brief>,
+    text: &str,
+    context: &str,
+) -> prompt::Parts {
+    prompt::build(&prompt::Input {
+        group: unit.group,
+        rules: unit.members,
+        project_text,
+        brief,
+        diff: text,
+        context,
+        open: &view.held,
+        commits: diff.commits.as_deref(),
+        capture_evidence: &view.capture_evidence,
+    })
 }
 
 struct GroupView<'a> {
@@ -779,7 +806,7 @@ fn judges_code(
     if group.enumerate {
         return units
             .iter()
-            .filter_map(|unit| unit.file.as_ref())
+            .filter_map(|unit| unit.reads.file())
             .any(|file| {
                 file.path != files::COMMIT_MESSAGE && {
                     let paths = file.paths();
@@ -839,7 +866,7 @@ pub fn ask_groups(
             let mut read = Vec::new();
             let mut reads_commit_messages = false;
             for unit in units {
-                match &unit.file {
+                match unit.reads.file() {
                     Some(file) => read.push(file),
                     None => {
                         read.extend(views[at].diff.patch.files());
@@ -868,7 +895,7 @@ pub fn ask_groups(
         .map(|units| {
             units
                 .into_iter()
-                .filter(|unit| match &unit.file {
+                .filter(|unit| match unit.reads.file() {
                     Some(file) => !not_read[unit.diff].contains(&file.path),
                     None => {
                         let view = &views[unit.diff];
@@ -930,31 +957,29 @@ pub fn ask_groups(
         let reviewer = &reviewers[unit.diff];
         let group = unit.group;
         let read = &diffs[unit.diff];
-        let (text_diff, context) = match &unit.file {
-            Some(file) => match files::context(read.source.as_ref(), &file.path, &file.text) {
-                Ok(context) => (file.text.clone(), context),
-                Err(why) => {
-                    return bare_call(reviewer, group, unit.members, Some(why.text()));
+        let (text_diff, context) = match &unit.reads {
+            Reads::File(file) => {
+                match files::context(read.source.as_ref(), &file.path, &file.text) {
+                    Ok(context) => (file.text.clone(), context),
+                    Err(why) => {
+                        return bare_call(reviewer, group, unit.members, Some(why.text()));
+                    }
                 }
-            },
-            None => (
-                unit.part.clone().unwrap_or_else(|| read.text_for(group)),
-                String::new(),
-            ),
+            }
+            Reads::Part(text) => (text.clone(), String::new()),
+            Reads::Whole => (read.text_for(group), String::new()),
         };
         let names = prompt::answer_names(group, unit.members);
         let view = &views[unit.diff];
-        let parts = prompt::build(&prompt::Input {
-            group,
-            rules: unit.members,
-            project_text: &material.project_text,
+        let parts = prompt_for(
+            unit,
+            read,
+            view,
+            &material.project_text,
             brief,
-            diff: &text_diff,
-            context: &context,
-            open: &view.held,
-            commits: read.commits.as_deref(),
-            capture_evidence: &view.capture_evidence,
-        });
+            &text_diff,
+            &context,
+        );
         let selected = reviewer.select(&group.model);
         let setup = prompt::setup(group, unit.members, &selected);
         let given_ids: Vec<i64> = view.held.iter().map(|f| f.id).collect();
@@ -969,7 +994,7 @@ pub fn ask_groups(
             checkout.as_ref().map(|c| c.path.as_path()),
         );
         if !output.diagnostics.is_empty() {
-            let label = match &unit.file {
+            let label = match unit.reads.file() {
                 Some(file) => format!("{} reviewing {}", group.name, file.path),
                 None => group.name.clone(),
             };
@@ -978,8 +1003,8 @@ pub fn ask_groups(
         let exchange = NewExchange {
             model: output.model.clone(),
             unit: unit
-                .file
-                .as_ref()
+                .reads
+                .file()
                 .map(|f| f.path.clone())
                 .unwrap_or_default(),
             pass: pass as i64,
