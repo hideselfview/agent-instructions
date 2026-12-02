@@ -49,10 +49,9 @@ pub struct TestTime {
     /// True for a Swift Testing suite, whose time is its tests' together: a
     /// suite has the limit of a test only when a `test-time` line names it.
     pub is_suite: bool,
-    /// The activities of the test: empty when the run's output gives none (a
-    /// Swift Testing run, a JUnit report, or a test whose start line was not
-    /// read).
-    pub steps: Vec<StepTime>,
+    /// The activities of the test, or None when the run's output does not
+    /// give them (a JUnit report, or a test whose start line was not read).
+    pub steps: Option<Vec<StepTime>>,
 }
 
 impl TestTime {
@@ -69,6 +68,7 @@ impl TestTime {
     fn slowest_step(&self) -> Option<&StepTime> {
         self.steps
             .iter()
+            .flatten()
             .max_by(|a, b| a.seconds.total_cmp(&b.seconds))
     }
 }
@@ -129,8 +129,7 @@ impl TestTimes {
                         seconds,
                         passed,
                         is_suite: false,
-                        steps: activities
-                            .map_or_else(Vec::new, |activities| durations(activities, seconds)),
+                        steps: activities.map(|activities| durations(activities, seconds)),
                     });
                 }
             }
@@ -233,7 +232,7 @@ fn junit_cases(text: &str) -> Result<Vec<TestTime>> {
             seconds,
             passed: !body.contains("<failure") && !body.contains("<error"),
             is_suite: false,
-            steps: Vec::new(),
+            steps: None,
         });
     }
     Ok(cases)
@@ -348,7 +347,7 @@ fn swift_testing_end(text: &str) -> std::result::Result<Option<TestTime>, String
         seconds,
         passed,
         is_suite,
-        steps: Vec::new(),
+        steps: None,
     }))
 }
 
@@ -436,7 +435,7 @@ pub fn nextest_line(line: &str) -> Result<Option<TestTime>> {
         seconds,
         passed: end.passed,
         is_suite: false,
-        steps: Vec::new(),
+        steps: None,
     }))
 }
 
@@ -476,7 +475,7 @@ pub fn report(tests: &[TestTime]) -> Vec<String> {
     lines.extend(slowest("suite", suites));
     let mut steps: Vec<(&TestTime, &StepTime)> = tests
         .iter()
-        .flat_map(|test| test.steps.iter().map(move |step| (*test, step)))
+        .flat_map(|test| test.steps.iter().flatten().map(move |step| (*test, step)))
         .collect();
     steps.sort_by(|a, b| b.1.seconds.total_cmp(&a.1.seconds));
     for (rank, (test, step)) in steps.iter().take(LISTED).enumerate() {
@@ -492,6 +491,7 @@ pub fn report(tests: &[TestTime]) -> Vec<String> {
         for step in test
             .steps
             .iter()
+            .flatten()
             .filter(|step| is_stalling_kind(&step.activity) && step.seconds >= STALL_SECONDS)
         {
             lines.push(format!(
@@ -537,11 +537,10 @@ pub fn breaches(tests: &[TestTime], limits: &TestLimits) -> Vec<String> {
         if let Some(per_step) = limits.per_step {
             // A test that reports no steps (Swift Testing's, a JUnit report's)
             // has none to check.
-            for step in test
-                .steps
-                .iter()
-                .filter(|step| step.seconds > seconds(per_step))
-            {
+            let Some(steps) = &test.steps else {
+                continue;
+            };
+            for step in steps.iter().filter(|step| step.seconds > seconds(per_step)) {
                 lines.push(format!(
                     "{} step {:?} took {:.1} s, past the limit of {} a step",
                     test.name,
