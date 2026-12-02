@@ -213,11 +213,10 @@ fn delete_made_branch(main: &Path, start: &Start) -> Result<()> {
 /// Undoes `builds new` on the worktree <dir> it added: removes the worktree,
 /// the branch it made for it, and its build root.
 fn undo_add(tool: &Tool, main: &Path, dir: &Path, start: &Start) -> Result<()> {
-    let root = tool
-        .places
-        .root
-        .join(crate::checkout::file_name(main))
-        .join(crate::checkout::file_name(dir));
+    let root = tool.places.checkout_root(
+        crate::checkout::file_name(main),
+        crate::checkout::file_name(dir),
+    );
     crate::worktree_removal::remove(&Checkout::find(&dir.display().to_string())?)?;
     delete_made_branch(main, start)?;
     if root.is_dir() && delete(tool, &root, Recreate::No, Removal::Background)? == Evicted::InUse {
@@ -299,7 +298,7 @@ fn add_new(
         .map(name_of)
         .find(|name| {
             !parent.join(name).exists()
-                && !tool.places.root.join(&repo).join(name).exists()
+                && !tool.places.checkout_root(&repo, name).exists()
                 && !taken.contains(name)
         })
         .expect("some number names no worktree");

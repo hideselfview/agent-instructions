@@ -2,7 +2,7 @@
 //! read once from the environment. Tests build their own, in temp folders.
 
 use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -124,7 +124,7 @@ pub struct Places {
 impl Places {
     /// The build root of the checkout <name> of <repo>: where its build files
     /// and its build guard are (`units::GUARD`).
-    pub fn checkout_root(&self, repo: &str, name: &str) -> PathBuf {
+    pub fn checkout_root(&self, repo: impl AsRef<Path>, name: impl AsRef<Path>) -> PathBuf {
         self.root.join(repo).join(name)
     }
 

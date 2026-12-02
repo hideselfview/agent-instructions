@@ -36,7 +36,7 @@ pub fn root_of(places: &Places, path: &Path) -> Option<PathBuf> {
     let mut parts = rest.components();
     let repo = parts.next()?;
     let checkout = parts.next()?;
-    Some(places.root.join(repo).join(checkout))
+    Some(places.checkout_root(repo, checkout))
 }
 
 /// The file that holds <root>'s record.
@@ -169,7 +169,7 @@ pub fn forget_unrooted(places: &Places) -> Result<()> {
             let Some(checkout) = name.strip_suffix(".json") else {
                 continue;
             };
-            if !Root::is_at(&places.root.join(&repo).join(checkout)) {
+            if !Root::is_at(&places.checkout_root(&repo, checkout)) {
                 std::fs::remove_file(&record)
                     .context(|| format!("removing {}", record.display()))?;
             }

@@ -310,9 +310,7 @@ impl<'a> RemoteApp<'a> {
     /// built and the results copied back live.
     pub fn local_folder(&self) -> PathBuf {
         self.places
-            .root
-            .join(&self.repo)
-            .join(entry_of(&self.host.name, &self.name))
+            .checkout_root(&self.repo, entry_of(&self.host.name, &self.name))
     }
 
     /// Installs <toolchain> on the checkout's host when it lacks it, before
