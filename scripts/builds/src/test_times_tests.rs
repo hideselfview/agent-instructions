@@ -30,13 +30,12 @@ fn a_test_is_read_with_its_time_and_the_time_of_each_step_in_it() {
     assert_eq!(test.seconds, 37.5);
     let idle = test
         .steps
-        .as_ref()
-        .unwrap()
+        .read()
         .iter()
         .find(|step| step.activity.starts_with("Wait for"))
         .unwrap();
     assert!((idle.seconds - 34.1).abs() < 1e-9, "{idle:?}");
-    let last = test.steps.as_ref().unwrap().last().unwrap();
+    let last = test.steps.read().last().unwrap();
     assert!(
         (last.seconds - 1.5).abs() < 1e-9,
         "the last step lasts to the test's end"
@@ -257,7 +256,7 @@ fn swift_testing_tests_and_suites_are_read_with_their_times() {
             ("CoverLightboxTests", 2.671, true, true),
         ]
     );
-    assert!(tests.iter().all(|test| test.steps.is_none()));
+    assert!(tests.iter().all(|test| test.steps == Steps::NotReported));
 }
 
 #[test]
@@ -299,4 +298,19 @@ fn a_swift_testing_line_with_no_readable_time_is_named() {
     assert!(times.tests().is_empty());
     assert_eq!(times.unread().len(), 1);
     assert!(times.unread()[0].contains("no number of seconds"));
+}
+
+#[test]
+fn an_xctest_test_with_no_start_line_is_named_when_a_step_limit_applies() {
+    let limits = TestLimits {
+        per_test: Duration::from_secs(60),
+        per_step: Some(Duration::from_secs(4)),
+        own: Vec::new(),
+    };
+    let lines = breaches(
+        &read("Test Case '-[A b]' passed (1.000 seconds).\n"),
+        &limits,
+    );
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("has no step times"), "{lines:?}");
 }

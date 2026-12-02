@@ -39,6 +39,27 @@ pub struct StepTime {
     pub seconds: f64,
 }
 
+/// What a run's output says of the activities inside a test.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Steps {
+    /// The kind of run prints none (Swift Testing, nextest, a JUnit report),
+    /// so a limit on a step has nothing to check.
+    NotReported,
+    /// The run prints them, and the test's start line was not read.
+    Missing,
+    Read(Vec<StepTime>),
+}
+
+impl Steps {
+    /// The activities read, none for a test that has none to read.
+    pub fn read(&self) -> &[StepTime] {
+        match self {
+            Steps::Read(steps) => steps,
+            Steps::NotReported | Steps::Missing => &[],
+        }
+    }
+}
+
 /// One test of a run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TestTime {
@@ -49,9 +70,7 @@ pub struct TestTime {
     /// True for a Swift Testing suite, whose time is its tests' together: a
     /// suite has the limit of a test only when a `test-time` line names it.
     pub is_suite: bool,
-    /// The activities of the test, or None when the run's output does not
-    /// give them (a JUnit report, or a test whose start line was not read).
-    pub steps: Option<Vec<StepTime>>,
+    pub steps: Steps,
 }
 
 impl TestTime {
@@ -67,8 +86,8 @@ impl TestTime {
     /// The activity that lasted longest.
     fn slowest_step(&self) -> Option<&StepTime> {
         self.steps
+            .read()
             .iter()
-            .flatten()
             .max_by(|a, b| a.seconds.total_cmp(&b.seconds))
     }
 }
@@ -129,7 +148,9 @@ impl TestTimes {
                         seconds,
                         passed,
                         is_suite: false,
-                        steps: activities.map(|activities| durations(activities, seconds)),
+                        steps: activities.map_or(Steps::Missing, |activities| {
+                            Steps::Read(durations(activities, seconds))
+                        }),
                     });
                 }
             }
@@ -232,7 +253,7 @@ fn junit_cases(text: &str) -> Result<Vec<TestTime>> {
             seconds,
             passed: !body.contains("<failure") && !body.contains("<error"),
             is_suite: false,
-            steps: None,
+            steps: Steps::NotReported,
         });
     }
     Ok(cases)
@@ -347,7 +368,7 @@ fn swift_testing_end(text: &str) -> std::result::Result<Option<TestTime>, String
         seconds,
         passed,
         is_suite,
-        steps: None,
+        steps: Steps::NotReported,
     }))
 }
 
@@ -435,7 +456,7 @@ pub fn nextest_line(line: &str) -> Result<Option<TestTime>> {
         seconds,
         passed: end.passed,
         is_suite: false,
-        steps: None,
+        steps: Steps::NotReported,
     }))
 }
 
@@ -475,7 +496,7 @@ pub fn report(tests: &[TestTime]) -> Vec<String> {
     lines.extend(slowest("suite", suites));
     let mut steps: Vec<(&TestTime, &StepTime)> = tests
         .iter()
-        .flat_map(|test| test.steps.iter().flatten().map(move |step| (*test, step)))
+        .flat_map(|test| test.steps.read().iter().map(move |step| (*test, step)))
         .collect();
     steps.sort_by(|a, b| b.1.seconds.total_cmp(&a.1.seconds));
     for (rank, (test, step)) in steps.iter().take(LISTED).enumerate() {
@@ -490,8 +511,8 @@ pub fn report(tests: &[TestTime]) -> Vec<String> {
     for test in tests {
         for step in test
             .steps
+            .read()
             .iter()
-            .flatten()
             .filter(|step| is_stalling_kind(&step.activity) && step.seconds >= STALL_SECONDS)
         {
             lines.push(format!(
@@ -535,10 +556,17 @@ pub fn breaches(tests: &[TestTime], limits: &TestLimits) -> Vec<String> {
             ));
         }
         if let Some(per_step) = limits.per_step {
-            // A test that reports no steps (Swift Testing's, a JUnit report's)
-            // has none to check.
-            let Some(steps) = &test.steps else {
-                continue;
+            let steps = match &test.steps {
+                Steps::NotReported => continue,
+                Steps::Missing => {
+                    lines.push(format!(
+                        "{} has no step times in the run's output, so the limit of {} a step could not be checked",
+                        test.name,
+                        show_duration(per_step)
+                    ));
+                    continue;
+                }
+                Steps::Read(steps) => steps,
             };
             for step in steps.iter().filter(|step| step.seconds > seconds(per_step)) {
                 lines.push(format!(
