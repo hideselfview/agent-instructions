@@ -1040,7 +1040,7 @@ pub fn take_checkout(places: &Places, repo: &str, lane: Lane, checkout: &str) ->
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
     let file = places.app_lock_file(repo, lane, checkout);
     if let Some(lock) = crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
-        return Ok(lock);
+        return in_set_or_fail(places, repo, lane, checkout, lock);
     }
     note(format!(
         "waiting for the build holding {checkout}'s lock to end"
@@ -1054,12 +1054,37 @@ pub fn take_checkout(places: &Places, repo: &str, lane: Lane, checkout: &str) ->
         // A holder that removed the checkout deleted its lock file, and a
         // lock on that file keeps no other build out.
         if crate::flock::names(&lock, &file)? {
-            return Ok(lock);
+            return in_set_or_fail(places, repo, lane, checkout, lock);
         }
         if let Some(lock) = crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
-            return Ok(lock);
+            return in_set_or_fail(places, repo, lane, checkout, lock);
         }
     }
+}
+
+/// <lock>, the lock of <checkout>'s file, when the lane's set has the
+/// checkout, read under the lane's queue guard as every take of a lock is
+/// (lane_size.rs); otherwise fails, so that no build holds the lock of a
+/// checkout the lane lacks.
+fn in_set_or_fail(
+    places: &Places,
+    repo: &str,
+    lane: Lane,
+    checkout: &str,
+    lock: File,
+) -> Result<File> {
+    let _guard = Queue::of(places, repo, lane).guard()?;
+    if !places
+        .app_checkouts_of(repo, lane)?
+        .iter()
+        .any(|entry| entry == checkout)
+    {
+        fail!(
+            "{checkout} is not one of {repo}'s {} app checkouts",
+            lane.word()
+        );
+    }
+    Ok(lock)
 }
 
 /// Joins <repo>'s queue for <lane> and waits its turn for one of the lane's app

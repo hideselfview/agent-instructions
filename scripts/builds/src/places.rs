@@ -73,7 +73,21 @@ pub const EMPTYING_PREFIX: &str = ".trash-emptying.";
 /// The record of the build that holds <checkout>'s lock, in the lane's locks
 /// folder <locks_dir>.
 pub fn run_file_in(locks_dir: &std::path::Path, checkout: &str) -> PathBuf {
-    locks_dir.join(format!("{checkout}.run"))
+    locks_dir.join(format!("{checkout}{RUN_SUFFIX}"))
+}
+
+/// What follows a checkout's name in the name of the record of its holder's
+/// run, in a lane's locks folder.
+const RUN_SUFFIX: &str = ".run";
+
+/// What follows a checkout's name in the name of the record of when its last
+/// holder let it go, in a lane's locks folder.
+const ENDED_SUFFIX: &str = ".ended";
+
+/// Whether <name>, an entry of a lane's locks folder, is a checkout's lock
+/// file, and not a record beside one.
+pub fn is_app_lock_file_name(name: &str) -> bool {
+    !name.ends_with(RUN_SUFFIX) && !name.ends_with(ENDED_SUFFIX)
 }
 
 #[derive(Clone, Debug)]
@@ -302,7 +316,7 @@ impl Places {
     /// since 1970 (lock.rs `Held`).
     pub fn app_lock_ended_file(&self, repo: &str, lane: Lane, checkout: &str) -> PathBuf {
         self.app_locks_dir(repo, lane)
-            .join(format!("{checkout}.ended"))
+            .join(format!("{checkout}{ENDED_SUFFIX}"))
     }
 
     /// What <repo>'s app checkout <checkout> last built (app_build.rs `Built`).

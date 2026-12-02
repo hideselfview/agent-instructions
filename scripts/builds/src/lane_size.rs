@@ -514,14 +514,18 @@ pub fn wait_checkout(places: &Places, repo: &str, lane: Lane, entry: &str) -> Re
         file: locked,
         entry: entry.to_string(),
     };
-    // A holder that removed the checkout deleted its lock file: the lock is
-    // on a file no one else can take, whether or not the lane's set has a
-    // checkout of that name again (a build that waited added one).
+    taken_or_gone(places, repo, lane, lock)
+}
+
+/// <lock>, which the caller just took after a wait, as `Waited::Taken` when
+/// the lane's set has its checkout and its lock file is the file locked.
+/// A holder that removed the checkout deleted its lock file: the lock is on a
+/// file no one else can take, whether or not the lane's set has a checkout of
+/// that name again (a build that waited added one).
+fn taken_or_gone(places: &Places, repo: &str, lane: Lane, lock: CheckoutLock) -> Result<Waited> {
     let _guard = Queue::of(places, repo, lane).guard()?;
-    let in_set = places
-        .app_checkouts_of(repo, lane)?
-        .iter()
-        .any(|e| e == entry);
+    let in_set = places.app_checkouts_of(repo, lane)?.contains(&lock.entry);
+    let file = places.app_lock_file(repo, lane, &lock.entry);
     Ok(if in_set && crate::flock::names(&lock.file, &file)? {
         Waited::Taken(lock)
     } else {

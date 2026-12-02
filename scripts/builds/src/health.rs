@@ -1351,10 +1351,14 @@ fn lock_files_outside(
     let mut names = Vec::new();
     for entry in read {
         let entry = entry.context(|| format!("reading {}", dir.display()))?;
-        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-            continue;
+        let Ok(name) = entry.file_name().into_string() else {
+            fail!(
+                "{} has a file whose name is not text: {}",
+                dir.display(),
+                entry.path().display()
+            );
         };
-        if name.ends_with(".run") || name.ends_with(".ended") || set.contains(&name) {
+        if !crate::places::is_app_lock_file_name(&name) || set.contains(&name) {
             continue;
         }
         names.push(name);
