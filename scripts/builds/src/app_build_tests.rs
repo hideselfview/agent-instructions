@@ -2841,11 +2841,14 @@ fn a_probe_lists_every_finding_without_a_before_run_and_a_final_check_reports_th
 }
 
 #[test]
-fn a_step_on_a_host_carries_the_builds_project_for_its_compile_slot() {
+fn a_command_runs_with_the_variables_it_is_given() {
     let command = vec!["builds".to_string(), "programs".to_string()];
     assert_eq!(
-        carrying_project(command.clone(), Some("bae".to_string())),
+        with_variables(
+            command.clone(),
+            &[("BUILDS_APP_BUILD_PROJECT", "bae".to_string())]
+        ),
         ["env", "BUILDS_APP_BUILD_PROJECT=bae", "builds", "programs"]
     );
-    assert_eq!(carrying_project(command.clone(), None), command);
+    assert_eq!(with_variables(command.clone(), &[]), command);
 }

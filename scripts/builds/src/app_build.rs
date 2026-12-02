@@ -856,19 +856,17 @@ fn keep_for<'a>(
     }
 }
 
-/// The words that run a step on a host (<command>) carrying <project>, the
-/// project of the app build, as the variable that makes a `builds cargo` run
-/// take a compile slot; unchanged for a build of no project.
-fn carrying_project(command: Vec<String>, project: Option<String>) -> Vec<String> {
-    let Some(project) = project else {
+/// <command> run with the variables <set> (`NAME`, value) in its
+/// environment; <command> itself when there are none.
+fn with_variables(command: Vec<String>, set: &[(&str, String)]) -> Vec<String> {
+    if set.is_empty() {
         return command;
-    };
-    let mut words = vec![
-        "env".to_string(),
-        format!("{APP_BUILD_PROJECT_VARIABLE}={project}"),
-    ];
-    words.extend(command);
-    words
+    }
+    ["env".to_string()]
+        .into_iter()
+        .chain(set.iter().map(|(name, value)| format!("{name}={value}")))
+        .chain(command)
+        .collect()
 }
 
 /// Runs <steps> in the checkout <top>, as `run_steps_with` does with <watch>,
@@ -943,14 +941,13 @@ trait StepRunner {
 /// each. No variable when the run has no device.
 fn in_simulator(command: Vec<String>, simulators: &[String]) -> Vec<String> {
     match simulators.first() {
-        Some(first) => [
-            "env".to_string(),
-            format!("{}={first}", crate::simulator::VARIABLE),
-            format!("{}={}", crate::simulator::VARIABLES, simulators.join(",")),
-        ]
-        .into_iter()
-        .chain(command)
-        .collect(),
+        Some(first) => with_variables(
+            command,
+            &[
+                (crate::simulator::VARIABLE, first.clone()),
+                (crate::simulator::VARIABLES, simulators.join(",")),
+            ],
+        ),
         None => command,
     }
 }
@@ -1395,6 +1392,9 @@ struct StepsWith<'a> {
     programs: &'a Pinned,
     /// Whether each step's run watches for a line of `HOST_FAULTS`.
     watch: bool,
+    /// The project of the app build, which a step on a host carries so that
+    /// its `builds cargo` runs take a compile slot there.
+    project: Option<&'a str>,
 }
 
 /// Runs <step> (of <kind>) in the checkout on a host under the build's
@@ -1448,7 +1448,12 @@ fn run_remote_step(
     }
     // The step's `builds cargo` runs take a compile slot on the host, as a
     // step on this Mac's do (compile_slots.rs).
-    let held = carrying_project(held, std::env::var(APP_BUILD_PROJECT_VARIABLE).ok());
+    let held = with_variables(
+        held,
+        with.project
+            .map(|project| (APP_BUILD_PROJECT_VARIABLE, project.to_string()))
+            .as_slice(),
+    );
     let kept = lock::Captured::default();
     let keep = keep_for(kind, &kept, fault, read);
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
@@ -2650,7 +2655,7 @@ fn build_lane(
                     &ssh,
                     &remote.host,
                     &format!("the {} build of {repo} in {}", lane.word(), held.checkout),
-                    Some(&worktree),
+                    &worktree,
                 )?)
             }
             _ => None,
@@ -3064,6 +3069,7 @@ impl<'a> LaneBuild<'a> {
             shots,
             programs: self.programs,
             watch: crate::app_platform::of(self.lane).builds_with_xcode(),
+            project: self.request.of.project,
         };
         let results = config.results_of(self.lane);
         let ran = (|| {
