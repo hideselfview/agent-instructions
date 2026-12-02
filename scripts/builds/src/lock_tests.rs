@@ -875,6 +875,35 @@ mod owners {
     }
 
     #[test]
+    fn an_owner_whose_checkout_is_lent_takes_a_free_one_of_the_pool_and_counts_as_waiting_until_then()
+     {
+        let scratch = Scratch::new("lock-owner-lent");
+        let places = pool(&scratch, "app-1\napp-2\n");
+        let owner = owner_in(&scratch, "owner");
+        let busy = owner_in(&scratch, "busy");
+        let stranger = owner_in(&scratch, "stranger");
+        // The owner has app-1 and is not building. Another agent builds in
+        // app-2, so a build of a third agent runs in app-1, lent.
+        take_as(&places, Some(&owner)).release();
+        let held = take_as(&places, Some(&busy));
+        assert_eq!(held.checkout, "app-2");
+        let (lent, free_lent) = take_on_thread_as(&places, Some(stranger));
+        assert_eq!(lent.recv_timeout(Duration::from_secs(30)).unwrap(), "app-1");
+        // The owner builds now: it takes a place in the line, which records
+        // what it waits for among the checkouts, and no checkout.
+        let (got, free_owner) = take_on_thread_as(&places, Some(owner));
+        let queue = Queue::of(&places, "demo", Lane::MAC);
+        until_waits_recorded(&queue, 1);
+        assert!(got.try_recv().is_err());
+        // The checkout the other agent owns frees, and is not building: the
+        // owner takes it, not waiting for app-1.
+        held.release();
+        assert_eq!(got.recv_timeout(Duration::from_secs(30)).unwrap(), "app-2");
+        free_owner.send(()).unwrap();
+        free_lent.send(()).unwrap();
+    }
+
+    #[test]
     fn a_build_with_no_checkout_takes_an_unowned_free_one_before_one_an_agent_owns() {
         let scratch = Scratch::new("lock-owner-prefer");
         let places = pool(&scratch, "app-1\napp-2\n");

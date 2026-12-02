@@ -484,7 +484,9 @@ impl Held {
                     &mut hosts,
                 )? {
                     Taken::Locked(lock, checkout) => (None, lock, checkout),
-                    Taken::OwnerChanged => acquire(at, takes, None, owner.as_ref(), &mut hosts)?,
+                    Taken::OwnerChanged | Taken::Lent => {
+                        acquire(at, takes, None, owner.as_ref(), &mut hosts)?
+                    }
                 }
             }
             (None, None) => unreachable!("a build with no place is in its agent's checkout"),
@@ -789,6 +791,10 @@ enum Taken {
     /// the checkout it planned to take, or that the checkout cannot take the
     /// build: it plans again.
     OwnerChanged,
+    /// A build that waits for its agent's checkout found it lent to a build
+    /// of another agent, which keeps it for as long as that build runs: it
+    /// takes a place in the line and a checkout of the pool instead.
+    Lent,
 }
 
 /// Takes the first free lock among the lane's app checkouts <allowed> lets in,
@@ -854,23 +860,29 @@ fn take_free_lock(
                 .filter(|entry| owners.reserves(entry))
                 .cloned()
                 .collect();
+            // A checkout lent to a build of another agent stays that build's
+            // until it ends, however long: its owner's build takes a place in
+            // the line, and the pool's checkout that frees first.
+            let own_lent = usable_own.filter(|own| owners.lent_to(own).is_some());
             let eligible: Vec<String> = match (wait, usable_own) {
                 (Wait::Owned(planned), Some(own)) if own == planned => vec![own.to_string()],
                 (Wait::Owned(_), _) => return Ok(Taken::OwnerChanged),
-                (Wait::Line(_), Some(own)) => vec![own.to_string()],
-                (Wait::Line(_), None) => ordered
+                (Wait::Line(_), Some(own)) if own_lent.is_none() => vec![own.to_string()],
+                (Wait::Line(_), _) => ordered
                     .into_iter()
                     .filter(|entry| set.contains(entry) && !owners.reserves(entry))
                     .collect(),
             };
-            let waits_for_own = usable_own.is_some();
+            let waits_for_own = usable_own.is_some() && own_lent.is_none();
             // A build in the line with no checkout it can use takes a free one
             // that another agent owns, when none of the pool is free.
             let lendable: Vec<&String> = match (wait, usable_own) {
-                (Wait::Line(_), None) => ordered_reserved
-                    .iter()
-                    .filter(|entry| set.contains(entry) && owners.owner_of(entry) != owner)
-                    .collect(),
+                (Wait::Line(_), usable) if usable.is_none() || own_lent.is_some() => {
+                    ordered_reserved
+                        .iter()
+                        .filter(|entry| set.contains(entry) && owners.owner_of(entry) != owner)
+                        .collect()
+                }
                 _ => Vec::new(),
             };
             let candidates = eligible
@@ -908,6 +920,13 @@ fn take_free_lock(
                     return Ok(Taken::Locked(lock, checkout.clone()));
                 }
             }
+            if let (Wait::Owned(_), Some(own)) = (wait, own_lent) {
+                note(format!(
+                    "{own} is this agent's app checkout of {repo}'s {} lane, lent to another agent's build: this build takes a place in the line and a checkout of the pool",
+                    lane.word()
+                ));
+                return Ok(Taken::Lent);
+            }
             if !said {
                 said = true;
                 match (usable_own, own) {
@@ -915,7 +934,7 @@ fn take_free_lock(
                         skip.as_deref()
                             .expect("a build in the line that skips its agent's checkout says why"),
                     ),
-                    (Some(own), _) => {
+                    (Some(own), _) if own_lent.is_none() => {
                         let record = places.app_lock_run_file(repo, lane, own);
                         let by = crate::holder_run::HolderRun::read(&record)?.map_or_else(
                             || "another build".to_string(),
@@ -931,7 +950,7 @@ fn take_free_lock(
                         lane.word(),
                         skipped.join("; ")
                     )),
-                    (None, None) => {}
+                    (None, None) | (Some(_), _) => {}
                 }
             }
             if let (Wait::Line(ticket), false) = (wait, waits_for_own)
@@ -1008,6 +1027,8 @@ fn acquire(
             match take_free_lock(at, takes, &queue, Wait::Owned(&own), owner, hosts)? {
                 Taken::Locked(lock, checkout) => return Ok((None, lock, checkout)),
                 Taken::OwnerChanged => continue,
+                // The build joins the line below, where it counts as waiting.
+                Taken::Lent => {}
             }
         }
         let (ticket, ahead) = queue.join(takes.allowed)?;

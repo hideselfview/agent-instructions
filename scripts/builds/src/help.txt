@@ -1372,8 +1372,11 @@ checkout of the pool free takes a free checkout that another agent owns, so no
 build waits beside a free checkout. A build that has to wait for the pool asks
 for a checkout to be added first, as above, and takes the added one; the owner keeps
 it, its next build says that another build used it, and `builds queue` says the
-checkout is lent and to which process. The owner's next build then waits for
-the lending build to end, as for its own other build. A build of the agent that finds
+checkout is lent and to which process. The owner's next build does not wait for
+the lending build: it takes a place in the line like a build with no checkout it
+can use, and the first free checkout, of the pool or another agent's, so `builds
+queue` and `builds health` count it as waiting and a lane with no checkout free
+adds one. It builds in its own checkout again once the lending build ends. A build of the agent that finds
 its checkout busy with another build of the same agent waits for that build to
 end, says which process it waits for (`builds queue` lists the wait), and does
 not take another checkout, since that one would build cold; two builds of one

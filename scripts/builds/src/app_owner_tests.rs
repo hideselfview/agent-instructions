@@ -177,3 +177,41 @@ fn an_owner_whose_checkout_builds_took_is_one_that_lost_it_until_it_gets_another
     give(&places, "demo", Lane::MAC, &owner, "app-3").unwrap();
     assert!(!took_checkout_from(&places, "demo", Lane::MAC, &owner).unwrap());
 }
+
+#[test]
+fn an_owner_builds_in_its_own_checkout_unless_a_build_of_another_agent_has_it_lent() {
+    let scratch = Scratch::new("owner-in-its-own");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.root.join("demo")).unwrap();
+    let owner = owner_in(&scratch, "one");
+    let stranger = owner_in(&scratch, "two");
+    assert!(
+        !read(&places, "demo", Lane::MAC)
+            .unwrap()
+            .builds_in_its_own(&owner)
+    );
+    give(&places, "demo", Lane::MAC, &owner, "app-1").unwrap();
+    assert!(
+        read(&places, "demo", Lane::MAC)
+            .unwrap()
+            .builds_in_its_own(&owner)
+    );
+    assert!(
+        !read(&places, "demo", Lane::MAC)
+            .unwrap()
+            .builds_in_its_own(&stranger)
+    );
+    lend(
+        &places,
+        "demo",
+        Lane::MAC,
+        "app-1",
+        std::process::id() as i32,
+    )
+    .unwrap();
+    assert!(
+        !read(&places, "demo", Lane::MAC)
+            .unwrap()
+            .builds_in_its_own(&owner)
+    );
+}

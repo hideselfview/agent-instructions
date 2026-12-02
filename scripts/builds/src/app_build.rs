@@ -2582,7 +2582,13 @@ fn build_lane(
         .iter()
         .any(|step| step.window.is_some() && takes_pictures(step));
     let owner = request.owner;
-    if allowed != lock::Where::Here {
+    // A build in its agent's own checkout takes no place in the line, so it
+    // waits for no checkout that this Mac could add.
+    let in_its_own = match owner {
+        Some(owner) => crate::app_owner::read(places, repo, lane)?.builds_in_its_own(owner),
+        None => false,
+    };
+    if allowed != lock::Where::Here && !in_its_own {
         place_on_this_mac(tool, &ssh, repo, lane, floor_kib)?;
     }
     let mut held = if draws {
