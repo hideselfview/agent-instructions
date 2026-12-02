@@ -3139,10 +3139,12 @@ mac and ios app builds only, and a host with no iOS simulator runtime the ios
 lane can use refuses ios app builds only (APP BUILDS).
 
 No Mac that builds uses goes to idle sleep while builds works on it or for
-it. Each builds process that runs work holds macOS's power assertion
+it. Each builds process that runs work holds macOS's power assertions
 PreventUserIdleSystemSleep from its start to its end, which keeps the Mac
-from sleeping when nobody uses it, on battery or on power, and `pmset -g
-assertions` lists it under builds' name with the command. Those processes are
+from sleeping when nobody uses it, on battery or on power, and
+PreventSystemSleep, which on power also keeps it awake with its lid closed
+and through maintenance wakes, and `pmset -g assertions` lists them under
+builds' name with the command. Those processes are
 `builds agent run` and `resume`, which keep running while their agent does,
 `cargo`, `lake`, `lock`, `app-build`, `build-app`, `remote run` and `remote
 step`, a `shots` command that runs the checker, `review` in each form that

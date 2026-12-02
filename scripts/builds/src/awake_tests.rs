@@ -49,14 +49,23 @@ fn took_and_released(kind: &str, name: &str) -> [String; 2] {
 }
 
 #[test]
-fn work_keeps_this_mac_from_idle_sleep_until_it_ends() {
+fn work_keeps_this_mac_from_idle_sleep_and_from_a_closed_lids_sleep_until_it_ends() {
     let record = Record::new("work");
     let awake = KeepAwake::while_working(&record.power(), "land side-1\nnow").unwrap();
-    let [take, release] =
+    let [take_idle, release_idle] =
         took_and_released("PreventUserIdleSystemSleep", "builds: land side-1 now");
-    assert_eq!(record.lines(), std::slice::from_ref(&take));
+    let [take_system, release_system] =
+        took_and_released("PreventSystemSleep", "builds: land side-1 now");
+    assert_eq!(
+        record.lines(),
+        [take_idle.clone(), take_system.clone()],
+        "a Mac on power with its lid closed or in a maintenance wake sleeps unless PreventSystemSleep is held"
+    );
     drop(awake);
-    assert_eq!(record.lines(), [take, release]);
+    assert_eq!(
+        record.lines(),
+        [take_idle, take_system, release_idle, release_system]
+    );
 }
 
 #[test]

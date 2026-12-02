@@ -6,7 +6,11 @@
 //! someone wakes it. So each builds process that runs work
 //! (`Command::keeps_awake`)
 //! holds PreventUserIdleSystemSleep from its start to its end, which keeps
-//! the Mac from sleeping because nobody uses it, on battery as on power. A
+//! the Mac from sleeping because nobody uses it, on battery as on power, and
+//! PreventSystemSleep, which on power also keeps it awake with its lid closed
+//! and through maintenance wakes, where the first has no effect: on
+//! 2026-12-01 a MacBook host on power slept for two to three seconds every
+//! ten while it held only the first, and ssh ended its builds' connections. A
 //! command that runs on a host for another Mac has no builds process of its
 //! own there, so the script that runs it starts one that holds the host's
 //! assertion until the script ends (`hold_while`, remote.rs `run_script`).
@@ -52,7 +56,7 @@ pub enum Power {
 /// Holds this Mac awake until dropped.
 #[derive(Debug)]
 pub struct KeepAwake {
-    _held: Option<Assertion>,
+    _held: Vec<Assertion>,
 }
 
 impl KeepAwake {
@@ -60,9 +64,14 @@ impl KeepAwake {
     /// assertion carries <what> as its name, which `pmset -g assertions`
     /// shows.
     pub fn while_working(power: &Power, what: &str) -> Result<KeepAwake> {
-        Ok(KeepAwake {
-            _held: Assertion::on_a_mac(power, "PreventUserIdleSystemSleep", what)?,
-        })
+        let mut held = Vec::new();
+        // The first stops idle sleep. A Mac on power with its lid closed, or
+        // in a maintenance wake, sleeps whatever it holds, and its connections
+        // end within seconds; only the second stops that.
+        for kind in ["PreventUserIdleSystemSleep", "PreventSystemSleep"] {
+            held.extend(Assertion::on_a_mac(power, kind, what)?);
+        }
+        Ok(KeepAwake { _held: held })
     }
 
     /// Keeps this Mac answering its connection while builds does <what> on
@@ -76,7 +85,9 @@ impl KeepAwake {
             )?,
             None => None,
         };
-        Ok(KeepAwake { _held: held })
+        Ok(KeepAwake {
+            _held: held.into_iter().collect(),
+        })
     }
 }
 
