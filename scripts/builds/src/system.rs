@@ -214,7 +214,11 @@ impl System {
     pub fn power(&self) -> crate::awake::Power {
         match self {
             System::Real => crate::awake::Power::Powerd,
+            #[cfg(target_os = "macos")]
             System::StandIn(folder) => crate::awake::Power::Record(folder.join("power")),
+            // Linux takes no assertions (awake.rs), so a stand-in has none to record.
+            #[cfg(not(target_os = "macos"))]
+            System::StandIn(_) => crate::awake::Power::Powerd,
         }
     }
 

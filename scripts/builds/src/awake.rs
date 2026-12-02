@@ -31,6 +31,7 @@
 //! macOS releases a process's assertions when the process ends, however it
 //! ends. A Linux machine is only ever a host, and builds holds nothing there.
 
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 
 use crate::fail::Result;
@@ -49,8 +50,7 @@ pub enum Power {
     /// A file of a stand-in system (system.rs), with a line `take <kind>
     /// <pid> <name>` for each assertion taken and `release <kind> <pid>
     /// <name>` for each released.
-    // Linux takes no assertions (`Assertion::on_a_mac`), so it never reads it.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg(target_os = "macos")]
     Record(PathBuf),
 }
 
