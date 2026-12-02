@@ -236,6 +236,19 @@ pub enum Grew {
 /// checkout's record gives, in seconds since 1970. When builds adds none, it
 /// says why.
 pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Grew> {
+    grow_by(at, floor_kib, now, false)
+}
+
+/// `grow` for a build that finds its lane with no checkout at all: the lane
+/// needs one whatever the queue says, and gets one only while it has none, so
+/// two builds that find it empty at once add one between them.
+pub fn grow_empty(at: RepoLane, floor_kib: u64, now: i64) -> Result<Grew> {
+    grow_by(at, floor_kib, now, true)
+}
+
+/// `grow`, or `grow_empty` when <empty> is set: the lane's demand is its lack
+/// of a checkout, not the builds that wait.
+fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> {
     let RepoLane {
         places,
         ssh,
@@ -244,7 +257,17 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Grew> {
     } = at;
     let mut probes = host::probe_all(places, ssh, host::read_remote(places)?);
     let queue = Queue::of(places, repo, lane);
-    if let Demand::Waits(reason) = demand(&queue, lane)?
+    let needed = |queue: &Queue| -> Result<Demand> {
+        if empty {
+            Ok(Demand::Waits(format!(
+                "no app checkout of the {} lane is recorded",
+                lane.word()
+            )))
+        } else {
+            demand(queue, lane)
+        }
+    };
+    if let Demand::Waits(reason) = needed(&queue)?
         && fitting(at, floor_kib, &probes)?.0.is_empty()
     {
         let lines = yield_for_waiting(at, (floor_kib, now), &reason, &probes)?;
@@ -257,7 +280,10 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Grew> {
     }
     let lane_guard = queue.guard()?;
     let mut set = places.app_checkouts_recorded(repo, lane)?;
-    let reason = match demand(&queue, lane)? {
+    if empty && !set.is_empty() {
+        return Ok(Grew::Unneeded);
+    }
+    let reason = match needed(&queue)? {
         Demand::None => return Ok(Grew::Unneeded),
         Demand::AtCap(said) => {
             note(format!("{repo}'s {said}, so builds adds none"));

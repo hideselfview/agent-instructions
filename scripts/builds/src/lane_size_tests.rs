@@ -956,3 +956,35 @@ fn a_build_that_chose_a_host_asks_for_no_checkout_on_another_host_while_it_waits
         "the lane has a checkout on m1"
     );
 }
+
+#[test]
+fn a_build_that_finds_its_lane_with_no_checkout_adds_one_and_a_second_build_adds_none() {
+    let world = World::new("size-empty-lane", "");
+    assert_eq!(
+        super::grow_empty(world.at(Lane::ANDROID), 0, NOW).unwrap(),
+        Grew::Added
+    );
+    assert_eq!(world.entries(), ["m1:builds-android-1"]);
+    assert_eq!(
+        super::grow_empty(world.at(Lane::ANDROID), 0, NOW).unwrap(),
+        Grew::Unneeded,
+        "the lane has a checkout now"
+    );
+    assert_eq!(world.entries().len(), 1);
+}
+
+#[test]
+fn a_build_of_an_emptied_lane_takes_the_checkout_builds_adds_for_it() {
+    let world = World::new("size-empty-take", "");
+    let held = take_where(
+        &world.places,
+        &world.ssh,
+        "demo",
+        Lane::ANDROID,
+        Where::Anywhere,
+        0,
+    )
+    .unwrap();
+    assert_eq!(held.checkout, "m1:builds-android-1");
+    held.release();
+}

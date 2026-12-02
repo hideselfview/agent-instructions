@@ -1345,7 +1345,10 @@ it is. A build that may run only on this Mac (the android build-app, a mac
 build-app or app-build that runs a `here` step) and finds the lane with no
 checkout on this Mac adds a new worktree of ~/dev/<repo> named
 `builds-<lane>-<n>`, set up as `builds new` sets one up and recorded in the
-lane as the person's, so builds never removes it. `builds app-build --host
+lane as the person's, so builds never removes it. A build that finds its lane with
+no checkout recorded, as when builds removed the idle ones, adds one by the same
+rules as a waiting build (a host with room first, else this Mac) before it takes
+a lock, so no build fails for a lane builds emptied. `builds app-build --host
 <name>` runs the build's steps on the host `builds host list` names, or on this
 Mac with `--host local`, so that an agent can tell a fault of a host from a
 fault of a test: the build takes only that host's checkouts of the lane. When

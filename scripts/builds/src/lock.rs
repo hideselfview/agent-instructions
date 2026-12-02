@@ -1362,6 +1362,17 @@ fn take_in(
     let (owner, now) = started;
     let allowed = takes.allowed.clone();
     let grows = growth_while_waiting(at, &allowed, grows, now)?;
+    if allowed == Where::Anywhere
+        && let Some(growth) = &grows
+        && places.app_checkouts_of(repo, lane)?.is_empty()
+    {
+        // The lane lost its checkouts (builds removes an idle one), so the
+        // build adds one as a waiting build does.
+        let grew = crate::lane_size::grow_empty(at, growth.floor_kib, now)?;
+        if let (crate::lane_size::Grew::NoHost { reason }, Some(here)) = (grew, growth.here) {
+            here(&reason)?;
+        }
+    }
     let has_one = places
         .app_checkouts_of(repo, lane)?
         .iter()
