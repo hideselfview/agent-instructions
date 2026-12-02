@@ -1538,6 +1538,53 @@ fn review_show_prints_why_a_run_kept_a_finding_open() {
 }
 
 #[test]
+fn review_show_prints_each_dispute_under_its_finding() {
+    let demo = demo("review-show-dispute");
+    let fake = fake(&demo.scratch.dir);
+    let side = demo.add_side(1, "agent", "work");
+    demo.commit(&side, "a.rs");
+    fake.answer("alpha", &[("rule-a", Some(BAD))]);
+    let landing = run_review(&demo, &fake, &side, "k").landing.unwrap();
+    let finding = findings_of(&demo, landing)[0].id;
+    settle_as(&demo, finding, "confirmed", "real");
+    let conn = demo.store.open_existing().unwrap();
+    assert!(
+        !show_text(&conn, landing).unwrap().contains("disputed by"),
+        "a finding nobody disputed shows a dispute"
+    );
+
+    let stamp = stamp();
+    demo.store
+        .write(&stamp, "dispute", |db| {
+            judge::dispute(db, finding, "the line is needed", &stamp).map(|_| ())
+        })
+        .unwrap();
+    let shown = show_text(&conn, landing).unwrap();
+    assert!(
+        shown.contains("disputed by tester: the line is needed"),
+        "{shown}"
+    );
+    assert!(!shown.contains("kept confirmed"), "{shown}");
+
+    demo.store
+        .write(&stamp, "keep", |db| {
+            judge::keep(db, finding, "it is not needed", &stamp)
+        })
+        .unwrap();
+    let shown = show_text(&conn, landing).unwrap();
+    let at = |text: &str| {
+        shown
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {shown}"))
+    };
+    assert!(at("finding ") < at("disputed by tester: the line is needed"));
+    assert!(
+        at("disputed by tester") < at("kept confirmed by tester: it is not needed"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn a_dropped_report_at_the_same_line_keeps_its_validation_error() {
     let demo = demo("review-dropped-repeat");
     let fake = fake(&demo.scratch.dir);

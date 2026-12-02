@@ -1653,9 +1653,17 @@ fn show_text(conn: &Connection, id: i64) -> Result<String> {
                 short(&head)
             )),
         }
-        text.push_str(&render::run_report(
+        let findings = record::findings_of_run(conn, run)?;
+        let mut disputes = std::collections::HashMap::new();
+        for finding in &findings {
+            if let Some(dispute) = judge::dispute_of(conn, finding.id)? {
+                disputes.insert(finding.id, dispute);
+            }
+        }
+        text.push_str(&render::run_report_with_disputes(
             &record::calls_of_run(conn, run)?,
-            &record::findings_of_run(conn, run)?,
+            &findings,
+            &disputes,
         ));
         for closing in closings.iter().filter(|closing| closing.run == run) {
             text.push_str(&render::closed_text(run, closing.finding));

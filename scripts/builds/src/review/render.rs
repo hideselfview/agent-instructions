@@ -1,10 +1,23 @@
 //! What `builds review` prints: the findings by group, then one line of totals.
 
+use std::collections::HashMap;
+
+use crate::review::judge::Dispute;
 use crate::review::record::{Call, Finding, Settle, Settled};
 use crate::text::{one_line, plural};
 
 /// A run's calls with their findings, by group.
 pub fn run_report(calls: &[Call], findings: &[Finding]) -> String {
+    run_report_with_disputes(calls, findings, &HashMap::new())
+}
+
+/// `run_report`, with each dispute of <disputes>, keyed by finding id, printed
+/// under its finding.
+pub fn run_report_with_disputes(
+    calls: &[Call],
+    findings: &[Finding],
+    disputes: &HashMap<i64, Dispute>,
+) -> String {
     let mut out = String::new();
     for call in calls {
         let own: Vec<&Finding> = findings
@@ -20,6 +33,9 @@ pub fn run_report(calls: &[Call], findings: &[Finding]) -> String {
         ));
         for finding in accepted {
             out.push_str(&finding_text(finding));
+            if let Some(dispute) = disputes.get(&finding.id) {
+                out.push_str(&dispute_text(dispute));
+            }
         }
         for finding in own.iter().filter(|f| !f.counts()) {
             out.push_str(&format!(
@@ -32,6 +48,21 @@ pub fn run_report(calls: &[Call], findings: &[Finding]) -> String {
     }
     out.push_str(&totals(calls, findings));
     out.push('\n');
+    out
+}
+
+/// The dispute of a finding, indented under the finding's settles: who
+/// disputed it and why, and the judge's keep when the judge kept the finding.
+/// A second settle of the finding is in the finding's own lines.
+fn dispute_text(dispute: &Dispute) -> String {
+    let mut out = format!(
+        "    disputed by {}: {}\n",
+        dispute.by,
+        one_line(&dispute.why)
+    );
+    if let Some((why, by)) = &dispute.kept {
+        out.push_str(&format!("    kept confirmed by {by}: {}\n", one_line(why)));
+    }
     out
 }
 
