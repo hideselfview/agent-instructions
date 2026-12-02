@@ -100,10 +100,14 @@ pub const UNTIL_INPUT_ENDS: &str = "stdin";
 /// `HELD` and a newline to <out> once it holds them. A builds process on this
 /// Mac that drives a host over ssh runs this there with the ssh connection as
 /// its input, so the host stays awake for as long as the connection lasts,
-/// between the commands that run on it (`HostHold`).
+/// between the commands that run on it (`HostHold`). <guard>, the shared hold
+/// on a checkout's build guard (`units::hold_guard`) that the caller took
+/// before this call, lasts as long, so no prune on the host empties the
+/// checkout between the build's steps.
 pub fn hold_until_input_ends(
     power: &Power,
     what: &str,
+    _guard: Option<std::fs::File>,
     input: &mut dyn std::io::Read,
     out: &mut dyn std::io::Write,
 ) -> Result<()> {
@@ -132,15 +136,27 @@ impl HostHold {
     /// Connects to <host>, which has a target, and returns once the host
     /// says it holds its assertions; fails, naming the host and what it
     /// printed, when it cannot.
-    pub fn start(ssh: &crate::host::Ssh, host: &Host, what: &str) -> Result<HostHold> {
+    ///
+    /// With <worktree>, the checkout's folder on the host, the connection
+    /// also holds the checkout's build guard shared (`hold_until_input_ends`).
+    /// A host that is no Mac keeps no guard.
+    pub fn start(
+        ssh: &crate::host::Ssh,
+        host: &Host,
+        what: &str,
+        worktree: Option<&str>,
+    ) -> Result<HostHold> {
         use std::io::{BufRead, Read};
         use std::process::Stdio;
 
         use crate::fail::Context;
 
         let script = format!(
-            "if [ \"$(uname -s)\" = Darwin ]; then exec \"$HOME/.local/bin/builds\" {HOLD_COMMAND} {UNTIL_INPUT_ENDS} {what}; fi; echo {HELD}; cat >/dev/null",
+            "if [ \"$(uname -s)\" = Darwin ]; then exec \"$HOME/.local/bin/builds\" {HOLD_COMMAND} {UNTIL_INPUT_ENDS} {what}{checkout}; fi; echo {HELD}; cat >/dev/null",
             what = crate::host::sh_quote(what),
+            checkout = worktree
+                .map(|worktree| format!(" {}", crate::host::sh_quote(worktree)))
+                .unwrap_or_default(),
         );
         let mut command = crate::host::command_at(ssh, host, &script, crate::host::Terminal::None)?;
         let child = command

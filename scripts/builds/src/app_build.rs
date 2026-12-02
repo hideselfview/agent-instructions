@@ -856,6 +856,21 @@ fn keep_for<'a>(
     }
 }
 
+/// The words that run a step on a host (<command>) carrying <project>, the
+/// project of the app build, as the variable that makes a `builds cargo` run
+/// take a compile slot; unchanged for a build of no project.
+fn carrying_project(command: Vec<String>, project: Option<String>) -> Vec<String> {
+    let Some(project) = project else {
+        return command;
+    };
+    let mut words = vec![
+        "env".to_string(),
+        format!("{APP_BUILD_PROJECT_VARIABLE}={project}"),
+    ];
+    words.extend(command);
+    words
+}
+
 /// Runs <steps> in the checkout <top>, as `run_steps_with` does with <watch>,
 /// with <system>'s programs.
 #[allow(clippy::too_many_arguments)]
@@ -1431,6 +1446,9 @@ fn run_remote_step(
     if step.window.is_some() {
         held = remote.keeping_display_on(&held)?;
     }
+    // The step's `builds cargo` runs take a compile slot on the host, as a
+    // step on this Mac's do (compile_slots.rs).
+    let held = carrying_project(held, std::env::var(APP_BUILD_PROJECT_VARIABLE).ok());
     let kept = lock::Captured::default();
     let keep = keep_for(kind, &kept, fault, read);
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
@@ -2623,12 +2641,18 @@ fn build_lane(
         }
         // The host stays awake for the whole build in its checkout, between
         // steps as well as during them.
-        let _host_awake = match &site {
-            Site::Remote(remote) => Some(crate::awake::HostHold::start(
-                &ssh,
-                &remote.host,
-                &format!("the {} build of {repo} in {}", lane.word(), held.checkout),
-            )?),
+        // The same connection holds the checkout's build guard there, so no
+        // prune on the host empties the checkout between the steps.
+        let _host_awake = match &mut site {
+            Site::Remote(remote) => {
+                let worktree = remote.locate()?;
+                Some(crate::awake::HostHold::start(
+                    &ssh,
+                    &remote.host,
+                    &format!("the {} build of {repo} in {}", lane.word(), held.checkout),
+                    Some(&worktree),
+                )?)
+            }
             _ => None,
         };
         let built_file = places.app_built_file(repo, &held.checkout);

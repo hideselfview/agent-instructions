@@ -272,10 +272,11 @@ fn run_program() -> ExitCode {
             Err(error) => exit_code_after(app_lock_guard::COMMAND, error),
         };
     }
-    if let [word, pid, what] = args.as_slice()
+    if let [word, pid, what, checkout @ ..] = args.as_slice()
         && word == awake::HOLD_COMMAND
+        && checkout.len() <= 1
     {
-        return match system.and_then(|system| hold_awake(&system, pid, what)) {
+        return match system.and_then(|system| hold_awake(&system, pid, what, checkout.first())) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => exit_code_after(awake::HOLD_COMMAND, error),
         };
@@ -400,16 +401,26 @@ fn awake_for(
 /// `builds __hold-awake <pid> <what>` (`awake::hold_while`), which a job's
 /// script runs on a host, and `builds __hold-awake stdin <what>`
 /// (`awake::hold_until_input_ends`), which a build's connection to a host
-/// runs.
+/// runs, which names the checkout whose build guard it holds as a last word
+/// when the build has one on this host.
 fn hold_awake(
     system: &system::System,
     pid: &std::ffi::OsStr,
     what: &std::ffi::OsStr,
+    worktree: Option<&std::ffi::OsString>,
 ) -> Result<()> {
     if pid == awake::UNTIL_INPUT_ENDS {
+        let guard = match worktree {
+            Some(worktree) => {
+                let checkout = checkout::Checkout::find(&worktree.to_string_lossy())?;
+                units::hold_guard(&places::Places::from_env()?, Some(&checkout))?
+            }
+            None => None,
+        };
         return awake::hold_until_input_ends(
             &system.power(),
             &what.to_string_lossy(),
+            guard,
             &mut std::io::stdin().lock(),
             &mut output::answer_handle(),
         );
