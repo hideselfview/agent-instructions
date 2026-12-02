@@ -302,12 +302,15 @@ export async function sceneCards(whole: HTMLElement, grid: HTMLElement, make: (s
     // timeline keeps its space, so nothing on the page moves.
     const toggle = document.createElement('button');
     toggle.className = 'tl-toggle';
-    const label = () => (toggle.textContent = document.body.classList.contains('tl-hidden') ? 'Show timelines' : 'Hide timelines');
-    label();
-    toggle.addEventListener('click', () => {
-      document.body.classList.toggle('tl-hidden');
-      label();
-    });
+    let hidden = false;
+    const show = (hide: boolean) => {
+      hidden = hide;
+      document.body.classList.toggle('tl-hidden', hide);
+      toggle.textContent = hide ? 'Show timelines' : 'Hide timelines';
+    };
+    show(false);
+    // Each click sets the state the button's label offers.
+    toggle.addEventListener('click', () => show(!hidden));
     document.body.append(toggle);
   }
   const all = make(whole);
