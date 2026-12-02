@@ -100,6 +100,7 @@ mod rerun;
 pub mod rules;
 pub mod run;
 mod score;
+mod split;
 pub mod texts;
 pub mod verdicts;
 
@@ -1684,6 +1685,9 @@ fn show_text(conn: &Connection, id: i64) -> Result<String> {
             });
         }
     }
+    text.push_str(&render::open_confirmed(&record::findings_of_landing(
+        conn, id,
+    )?));
     Ok(text)
 }
 

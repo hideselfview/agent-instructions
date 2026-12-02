@@ -117,6 +117,26 @@ pub fn finding_text(finding: &Finding) -> String {
     out
 }
 
+/// The findings of a landing that are open and confirmed, one line each, or
+/// the line that says there are none.
+pub fn open_confirmed(findings: &[Finding]) -> String {
+    let open: Vec<&Finding> = findings.iter().filter(|f| f.is_open()).collect();
+    if open.is_empty() {
+        return "No confirmed finding is open.\n".to_string();
+    }
+    let mut out = format!("{}:\n", plural(open.len(), "open confirmed finding"));
+    for finding in open {
+        let (file, line) = finding.location();
+        out.push_str(&format!(
+            "  finding {} ({}, {file}:{line}): {}\n",
+            finding.id,
+            finding.rule,
+            one_line(&finding.problem)
+        ));
+    }
+    out
+}
+
 pub(super) fn closed_text(run: i64, finding: i64) -> String {
     format!("Run {run} closed finding {finding}.\n")
 }

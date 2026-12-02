@@ -4751,7 +4751,11 @@ A command that accepts --reviewer overrides that choice. Builds fails
 the check if the chosen reviewer cannot answer.
 The reviewer's instructions include the group's rules, the project's
 projects/<project>.md and the brief of the first --item that has one. Builds
-sends the diff as the message. The reviewer answers with a verdict for every
+sends the diff as the message. When a group's system prompt and message
+together would pass 9 million bytes, which `claude -p` refuses to read as piped
+input at 10MB, builds splits the diff by file into parts that each fit, asks one
+reviewer per part and merges the answers. A single file that passes the limit
+cannot be split: its reviewer fails, and the review says so. The reviewer answers with a verdict for every
 rule and, for each finding, the rule's clause, the
 code with its file and line, and what goes wrong. builds drops a finding whose
 clause is not in the rule, that is on COMMIT_MESSAGE when its group reads no
@@ -5335,7 +5339,9 @@ agent-instructions and run `review replay --rules-root` on it.
                               findings, how each was settled (both settles of
                               one settled again) and the run that closed it,
                               the reason each group gave for keeping a finding
-                              open in each run, and the run it landed with
+                              open in each run, the run it landed with, and
+                              last, each open confirmed finding of the landing
+                              with its rule, file, line and problem
   {review key}
                               prints the key that names the worktree's change
                               in the review records: its branch, or, in a

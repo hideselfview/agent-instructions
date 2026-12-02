@@ -21,6 +21,7 @@ use crate::review::groups::{Changed, Comments, Group, Groups};
 use crate::review::prompt::{self, PROJECT_FACTS};
 use crate::review::record::{Finding, FindingLine, NewCall, NewExchange, NewFinding, RunRow};
 use crate::review::rules::{self, Rule};
+use crate::review::split;
 use boards::git;
 
 /// What a review reads besides the diff.
@@ -561,6 +562,9 @@ struct Unit<'a> {
     members: &'a [&'a Rule],
     diff: usize,
     file: Option<FileDiff>,
+    /// For a unit of the whole diff that passes the reviewer's input limit,
+    /// the files of it that this unit reads, as diff text.
+    part: Option<String>,
 }
 
 /// The findings of <open> that <group>, with <members>, holds: those of its
@@ -599,6 +603,7 @@ fn units_of<'a>(
         members,
         diff: at,
         file,
+        part: None,
     };
     if !group.enumerate {
         return vec![unit(None)];
@@ -618,6 +623,55 @@ fn units_of<'a>(
         units.push(unit(None));
     }
     units
+}
+
+/// <unit>, or, when it reads the whole diff and its prompt passes the
+/// reviewer's input limit, one unit for each part of its files that fits.
+fn split_to_fit<'a>(
+    unit: Unit<'a>,
+    diffs: &[Diff],
+    views: &[GroupView<'_>],
+    project_text: &str,
+    brief: Option<&crate::lists::spec_check::Brief>,
+) -> Vec<Unit<'a>> {
+    if unit.file.is_some() {
+        return vec![unit];
+    }
+    let (diff, view) = (&diffs[unit.diff], &views[unit.diff]);
+    let prompt_of = |text: &str| {
+        prompt::build(&prompt::Input {
+            group: unit.group,
+            rules: unit.members,
+            project_text,
+            brief,
+            diff: text,
+            context: "",
+            open: &view.held,
+            commits: diff.commits.as_deref(),
+            capture_evidence: &view.capture_evidence,
+        })
+    };
+    let whole = prompt_of(&diff.text_for(unit.group));
+    if whole.system.len() + whole.message.len() <= split::INPUT_LIMIT {
+        return vec![unit];
+    }
+    let bare = prompt_of("");
+    let room = split::INPUT_LIMIT.saturating_sub(bare.system.len() + bare.message.len());
+    let messages = diff.commit_messages_for(unit.group).map(|m| m.file());
+    let mut texts: Vec<&str> = diff.patch.files().map(|file| file.text.as_str()).collect();
+    if let Some(messages) = &messages {
+        texts.push(&messages.text);
+    }
+    split::by_file(&texts, room)
+        .into_iter()
+        .map(|part| Unit {
+            group: unit.group,
+            members: unit.members,
+            diff: unit.diff,
+            file: None,
+            part: Some(part),
+        })
+        .collect()
 }
 
 struct GroupView<'a> {
@@ -867,7 +921,11 @@ pub fn ask_groups(
         }
         None => None,
     };
-    let units: Vec<Unit> = units.into_iter().flatten().collect();
+    let units: Vec<Unit> = units
+        .into_iter()
+        .flatten()
+        .flat_map(|unit| split_to_fit(unit, &diffs, &views, &material.project_text, brief))
+        .collect();
     let one = |unit: &Unit, pass: usize| {
         let reviewer = &reviewers[unit.diff];
         let group = unit.group;
@@ -879,7 +937,10 @@ pub fn ask_groups(
                     return bare_call(reviewer, group, unit.members, Some(why.text()));
                 }
             },
-            None => (read.text_for(group), String::new()),
+            None => (
+                unit.part.clone().unwrap_or_else(|| read.text_for(group)),
+                String::new(),
+            ),
         };
         let names = prompt::answer_names(group, unit.members);
         let view = &views[unit.diff];

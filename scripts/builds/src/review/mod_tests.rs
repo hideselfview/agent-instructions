@@ -1535,6 +1535,27 @@ fn review_show_prints_why_a_run_kept_a_finding_open() {
     let conn = demo.store.open_existing().unwrap();
     let shown = show_text(&conn, landing).unwrap();
     assert!(shown.contains(&kept), "{shown}");
+    assert!(
+        shown.contains("1 open confirmed finding:")
+            && shown.contains(&format!("  finding {finding} (rule-a, ")),
+        "{shown}"
+    );
+}
+
+#[test]
+fn review_show_says_when_no_confirmed_finding_is_open() {
+    let demo = demo("review-show-none-open");
+    let fake = fake(&demo.scratch.dir);
+    let side = demo.add_side(1, "agent", "work");
+    demo.commit(&side, "a.rs");
+    fake.answer("alpha", &[("rule-a", Some(BAD))]);
+    let landing = run_review(&demo, &fake, &side, "k").landing.unwrap();
+    let conn = demo.store.open_existing().unwrap();
+    let shown = show_text(&conn, landing).unwrap();
+    assert!(
+        shown.ends_with("No confirmed finding is open.\n"),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -2080,6 +2101,31 @@ fn a_branch_of_any_size_is_reviewed_and_asks_no_one() {
     assert!(reviewed.landing.is_some(), "{}", reviewed.text);
     assert!(!fake.prompts().is_empty());
     assert!(demo.store.load().unwrap().questions.is_empty());
+}
+
+#[test]
+fn a_group_whose_input_passes_the_limit_reads_the_files_in_parts() {
+    let demo = demo("review-over-limit");
+    let fake = fake(&demo.scratch.dir);
+    let side = demo.add_side(1, "agent", "work");
+    for name in ["a.rs", "b.rs"] {
+        std::fs::write(side.join(name), "let x = 1;\n".repeat(400_000)).unwrap();
+        crate::testing::git(&side, &["add", name]);
+    }
+    crate::testing::git(&side, &["commit", "-q", "-m", "two big files"]);
+    let reviewed = run_review(&demo, &fake, &side, "k");
+    assert!(reviewed.landing.is_some(), "{}", reviewed.text);
+    let alpha: Vec<String> = fake
+        .prompts()
+        .into_iter()
+        .filter(|(group, _)| group == "alpha")
+        .map(|(_, text)| text)
+        .collect();
+    assert_eq!(alpha.len(), 2);
+    for text in &alpha {
+        assert!(text.len() < split::INPUT_LIMIT, "{}", text.len());
+        assert_eq!(text.matches("diff --git").count(), 1);
+    }
 }
 
 #[test]
