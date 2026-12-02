@@ -1104,11 +1104,11 @@ fn acquire(
                 lane.word()
             ));
             if let Some(growth) = grows {
-                let grew = crate::lane_size::grow(at, growth.floor_kib, crate::app_timing::now())?;
-                if let (crate::lane_size::Grew::NoHost { reason }, Some(here)) = (grew, growth.here)
-                {
-                    here(&reason)?;
-                }
+                growth.fall_back(crate::lane_size::grow(
+                    at,
+                    growth.floor_kib,
+                    crate::app_timing::now(),
+                )?)?;
             }
         }
         queue.wait_for_turn(&ticket.name)?;
@@ -1223,6 +1223,18 @@ pub type PlaceHere<'a> = &'a dyn Fn(&str) -> Result<()>;
 pub struct Growth<'a> {
     pub floor_kib: u64,
     pub here: Option<PlaceHere<'a>>,
+}
+
+impl Growth<'_> {
+    /// What a build does with the result of growing the lane on a host: when
+    /// no host could take a checkout, it asks this Mac to, if its caller can
+    /// make one here.
+    fn fall_back(&self, grew: crate::lane_size::Grew) -> Result<()> {
+        if let (crate::lane_size::Grew::NoHost { reason }, Some(here)) = (grew, self.here) {
+            here(&reason)?;
+        }
+        Ok(())
+    }
 }
 
 impl From<u64> for Growth<'_> {
@@ -1368,10 +1380,7 @@ fn take_in(
     {
         // The lane lost its checkouts (builds removes an idle one), so the
         // build adds one as a waiting build does.
-        let grew = crate::lane_size::grow_empty(at, growth.floor_kib, now)?;
-        if let (crate::lane_size::Grew::NoHost { reason }, Some(here)) = (grew, growth.here) {
-            here(&reason)?;
-        }
+        growth.fall_back(crate::lane_size::grow_empty(at, growth.floor_kib, now)?)?;
     }
     let has_one = places
         .app_checkouts_of(repo, lane)?
