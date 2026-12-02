@@ -111,7 +111,7 @@ impl Drop for RunTmp {
     fn drop(&mut self) {
         // A folder this cannot delete is a run's leftover: the process is
         // gone by then, so the next health pass deletes it (`sweep_here`).
-        if let Err(error) = std::fs::remove_dir_all(&self.folder) {
+        if let Err(error) = crate::owned_tree::remove(&self.folder) {
             crate::output::note(format!(
                 "deleting the run's temporary folder {}: {error}",
                 self.folder.display()
@@ -194,6 +194,9 @@ pub struct Swept {
     pub deleted: Vec<String>,
     /// The entries of the host's run folders that no run of builds names.
     pub unexpected: Vec<String>,
+    /// What went wrong for each folder of an ended run that it could not
+    /// delete. The sweep goes on to the other folders.
+    pub undeleted: Vec<String>,
 }
 
 impl Swept {
@@ -213,7 +216,7 @@ impl Swept {
 
 /// Deletes each run folder on <host> whose run has ended (`Holders::holder`),
 /// and lists the entries that are no run's folder. Fails when the host cannot
-/// be listed or a folder cannot be deleted.
+/// be listed; a folder that a local sweep cannot delete goes in `undeleted`.
 pub fn sweep(places: &Places, ssh: &Ssh, host: &Host, holders: &Holders) -> Result<Swept> {
     let parent = places.root.join(FOLDER);
     if host.target.is_none() {
@@ -232,8 +235,12 @@ pub fn sweep(places: &Places, ssh: &Ssh, host: &Host, holders: &Holders) -> Resu
         let (gone, mut swept) = Swept::judge(names, holders);
         for name in gone {
             let path = parent.join(&name);
-            std::fs::remove_dir_all(&path).context(|| format!("deleting {}", path.display()))?;
-            swept.deleted.push(path.display().to_string());
+            match crate::owned_tree::remove(&path) {
+                Ok(()) => swept.deleted.push(path.display().to_string()),
+                Err(error) => swept
+                    .undeleted
+                    .push(format!("deleting {}: {error}", path.display())),
+            }
         }
         return Ok(swept);
     }
@@ -248,7 +255,10 @@ pub fn sweep(places: &Places, ssh: &Ssh, host: &Host, holders: &Holders) -> Resu
         // A name `holder` judged is digits and one dash: safe in a script.
         let removals: String = gone
             .iter()
-            .map(|name| format!("rm -rf \"$BUILDS_ROOT/{FOLDER}/{name}\" || exit 1\n"))
+            .map(|name| {
+                let path = format!("\"$BUILDS_ROOT/{FOLDER}/{name}\"");
+                format!("chmod -R u+rwX {path} 2>/dev/null; rm -rf {path} || exit 1\n")
+            })
             .collect();
         transport.capture(
             &format!("{root}{removals}"),

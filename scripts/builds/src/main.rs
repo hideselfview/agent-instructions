@@ -158,6 +158,7 @@ mod model_tier;
 mod orphans;
 mod output;
 mod output_excerpt;
+mod owned_tree;
 mod places;
 mod proc_limit;
 mod process;

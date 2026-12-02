@@ -2363,6 +2363,9 @@ fn report(tool: &Tool, json: bool, stop_junk: bool, release_failures: Vec<Advice
                             "deleted the temporary folder {folder} on {place}: the run that made it ended"
                         ));
                     }
+                    for error in swept.undeleted {
+                        crate::output::note(error);
+                    }
                     for entry in swept.unexpected {
                         crate::output::note(format!(
                             "{place} has an entry in its run folders that no run of builds made: {entry}"

@@ -226,7 +226,7 @@ exit 0"#
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.dir) {
+        if let Err(error) = crate::owned_tree::remove(&self.dir) {
             eprintln!("leaving {}: {error}", self.dir.display());
         }
     }

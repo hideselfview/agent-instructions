@@ -1044,6 +1044,20 @@ fn stop_keeps_the_worktree_of_unfinished_work_and_take_runs_the_item_there_again
     assert_eq!(taken.running[0].worktree, side_arg);
 }
 
+/// Gives a folder its mode back when dropped, so a failed assertion leaves no
+/// unwritable folder behind.
+struct RestoreMode<'a> {
+    folder: &'a std::path::Path,
+    mode: u32,
+}
+
+impl Drop for RestoreMode<'_> {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(self.folder, std::fs::Permissions::from_mode(self.mode)).unwrap();
+    }
+}
+
 /// When stop cannot remove a kept worktree's claim, the item already keeps
 /// the worktree, the failure names the worktree and the command to run
 /// again, and health says the worktree still has a claim. The same stop
@@ -1064,9 +1078,13 @@ fn a_stop_whose_claim_stayed_finishes_when_run_again_and_then_does_nothing() {
     let folder = checkout.claim_file().parent().unwrap().to_path_buf();
     let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let restore = RestoreMode {
+        folder: &folder,
+        mode,
+    };
     let failed = item(&demo, &["stop", "1", "--why", "out of room"]);
     let health = crate::health::health(&demo.tool).unwrap();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    drop(restore);
     let said = refusal(failed);
     assert!(
         said.contains(&side_arg) && said.contains("builds item stop 1 --why WHY"),

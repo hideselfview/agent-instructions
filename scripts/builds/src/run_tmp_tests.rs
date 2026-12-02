@@ -177,6 +177,29 @@ fn the_sweep_deletes_the_folders_of_runs_that_ended_and_reports_what_no_run_made
 }
 
 #[test]
+fn the_sweep_deletes_a_folder_whose_inner_folder_has_no_write_permission() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("run-tmp-sweep-readonly");
+    let places = scratch.places();
+    let (finished, _, _) = folders(&places);
+    std::fs::set_permissions(
+        finished.join("inside"),
+        std::fs::Permissions::from_mode(0o555),
+    )
+    .unwrap();
+    let swept = sweep(
+        &places,
+        &crate::testing::no_ssh(),
+        &local_host(),
+        &Holders::read().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(swept.deleted, [finished.display().to_string()]);
+    assert!(swept.undeleted.is_empty(), "{:?}", swept.undeleted);
+    assert!(!finished.exists());
+}
+
+#[test]
 fn a_host_over_ssh_makes_its_folder_in_the_script_and_the_script_deletes_it() {
     let scratch = Scratch::new("run-tmp-script");
     let volume = scratch.dir.join("volume");
