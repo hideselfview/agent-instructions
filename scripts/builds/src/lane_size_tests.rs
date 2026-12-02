@@ -942,17 +942,13 @@ fn a_build_that_chose_a_host_that_cannot_take_a_checkout_fails_and_says_why() {
 fn a_build_that_chose_a_host_asks_for_no_checkout_on_another_host_while_it_waits() {
     let world = World::new("size-chosen-waits", "m1:app-1\n");
     crate::host::add(&world.places, &world.ssh, "m2", "user@m2").unwrap();
-    let growth = || crate::lock::Growth {
-        floor_kib: 0,
-        here: None,
-    };
     let at = world.at(Lane::ANDROID);
     let chosen =
-        crate::lock::growth_while_waiting(at, &Where::On("m1".to_string()), Some(growth()), NOW)
+        crate::lock::growth_while_waiting(at, &Where::On("m1".to_string()), Some(0.into()), NOW)
             .unwrap();
     assert!(chosen.is_none(), "it waits for m1's checkout");
     let anywhere =
-        crate::lock::growth_while_waiting(at, &Where::Anywhere, Some(growth()), NOW).unwrap();
+        crate::lock::growth_while_waiting(at, &Where::Anywhere, Some(0.into()), NOW).unwrap();
     assert!(anywhere.is_some(), "a build that may run anywhere asks");
     assert_eq!(
         world.entries(),
