@@ -37,6 +37,23 @@ pub struct Ages {
     pub cutoff: f64,
     /// An incremental folder nothing wrote to since this goes.
     pub idle_cutoff: f64,
+    /// The moment these cutoffs count from, in seconds since 1970.
+    now: f64,
+    /// When the volume is under its free-space floor: the copies beyond the
+    /// newest few of each thing that nothing used for hours go too.
+    pub cramped: Option<Cramped>,
+}
+
+/// The rule the free-space floor adds to a prune (`Ages::cramped`): of the
+/// copies of one thing (`Copies`), those beyond the <keep> most recently used
+/// that no build used since <cutoff> go, and so does a unit with no
+/// fingerprint record (nothing says it is current) that no build used since
+/// <cutoff>.
+#[derive(Clone, Copy, Debug)]
+pub struct Cramped {
+    pub keep: usize,
+    pub hours: u64,
+    pub cutoff: f64,
 }
 
 impl Ages {
@@ -54,7 +71,20 @@ impl Ages {
             } else {
                 now - (idle_hours * 3600) as f64
             },
+            now,
+            cramped: None,
         }
+    }
+
+    /// These ages with the floor's rule: keep the <keep> newest copies of each
+    /// thing, and delete older ones that nothing used for <hours> hours.
+    pub fn cramped(mut self, keep: usize, hours: u64) -> Ages {
+        self.cramped = Some(Cramped {
+            keep,
+            hours,
+            cutoff: self.now - (hours * 3600) as f64,
+        });
+        self
     }
 
     /// Why an incremental folder the idle rule picks goes.
@@ -424,14 +454,23 @@ fn truthy(value: &Value) -> bool {
 /// Which units of the profile folders a prune reads go and which stay
 /// whatever their age.
 struct Judged {
-    /// Out of date: a newer copy replaced them (`superseded`).
+    /// Out of date: a newer copy replaced them (`superseded`), or, under the
+    /// floor's rule, they are beyond the newest copies of their thing and
+    /// nothing used them for hours (`crowded`, a subset).
     replaced: HashSet<Key>,
+    /// The part of `replaced` that only the floor's rule picked.
+    crowded: HashSet<Key>,
     /// A fingerprint record of theirs holds no JSON, so nothing can tell
     /// what they are; they stay.
     unreadable: HashSet<Key>,
 }
 
-fn superseded(every: &[(PathBuf, Units)], free: &HashSet<usize>, cutoff: f64) -> Result<Judged> {
+fn superseded(
+    every: &[(PathBuf, Units)],
+    free: &HashSet<usize>,
+    cutoff: f64,
+    cramped: Option<&Cramped>,
+) -> Result<Judged> {
     let mut copies = Copies::new(every)?;
     // Each copy's last use, and when the last build that used it began.
     let mut times: HashMap<Key, (f64, f64)> = HashMap::new();
@@ -497,6 +536,26 @@ fn superseded(every: &[(PathBuf, Units)], free: &HashSet<usize>, cutoff: f64) ->
             }
         }
     }
+    // Under the floor: of each thing's copies, the ones beyond the newest few
+    // that nothing used for hours.
+    let mut crowded = HashSet::new();
+    if let Some(cramped) = cramped {
+        for members in groups.values() {
+            if members.len() <= cramped.keep {
+                continue;
+            }
+            let mut newest: Vec<&Key> = members.iter().collect();
+            newest.sort_by(|a, b| times[*b].0.total_cmp(&times[*a].0).then_with(|| a.cmp(b)));
+            for key in newest.into_iter().skip(cramped.keep) {
+                if free.contains(&key.0)
+                    && times[key].0 < cramped.cutoff
+                    && replaced.insert(key.clone())
+                {
+                    crowded.insert(key.clone());
+                }
+            }
+        }
+    }
     // A unit that stays keeps what it was built against.
     let mut pending = Vec::new();
     for (at, (_, units)) in every.iter().enumerate() {
@@ -518,6 +577,7 @@ fn superseded(every: &[(PathBuf, Units)], free: &HashSet<usize>, cutoff: f64) ->
     }
     Ok(Judged {
         replaced,
+        crowded,
         unreadable: copies.unreadable,
     })
 }
@@ -534,7 +594,7 @@ fn single_link(path: &Path) -> Result<bool> {
 fn prune_profile(
     profile: &Path,
     units: &Units,
-    replaced: &HashSet<String>,
+    (replaced, crowded): (&HashSet<String>, &HashSet<String>),
     kept: &HashSet<String>,
     ages: &Ages,
     run: Run,
@@ -542,7 +602,15 @@ fn prune_profile(
 ) -> Result<u64> {
     let mut stale: Vec<&Unit> = Vec::new();
     for found in &units.list {
-        if !kept.contains(&found.hash) && found.last_use()? < ages.cutoff {
+        if kept.contains(&found.hash) {
+            continue;
+        }
+        let used = found.last_use()?;
+        // Under the floor, a unit without a fingerprint record is no
+        // current copy of anything: cargo builds it again before using it.
+        let orphan = found.fingerprint.is_none()
+            && ages.cramped.is_some_and(|cramped| used < cramped.cutoff);
+        if used < ages.cutoff || orphan {
             stale.push(found);
         }
     }
@@ -621,11 +689,31 @@ fn prune_profile(
     let objects = unheld;
     let seen = Seen::default();
     let mut freed = 0;
+    let (crowded_older, replaced_older): (Vec<&Unit>, Vec<&Unit>) = older
+        .iter()
+        .copied()
+        .partition(|u| crowded.contains(&u.hash));
     let groups = [
         (&stale, format!("no build used in {} days", ages.days)),
         (
-            &older,
+            &replaced_older,
             "a later build from other sources replaced".to_string(),
+        ),
+        (
+            &crowded_older,
+            match ages.cramped {
+                Some(cramped) => format!(
+                    "no build used in {} hours, beyond the {} newest copies of the same thing, while the volume is under its free-space floor",
+                    cramped.hours, cramped.keep
+                ),
+                None => {
+                    assert!(
+                        crowded_older.is_empty(),
+                        "units judged copies crowded with no floor rule"
+                    );
+                    String::new()
+                }
+            },
         ),
     ];
     for (group, why) in groups {
@@ -812,7 +900,7 @@ pub fn prune(
         for profile in &profiles {
             every.push((profile.clone(), units_in(profile)?));
         }
-        let judged = superseded(&every, &free, ages.cutoff)?;
+        let judged = superseded(&every, &free, ages.cutoff, ages.cramped.as_ref())?;
         for (at, (profile, units)) in every.iter().enumerate() {
             if free.contains(&at) {
                 continue;
@@ -866,7 +954,7 @@ pub fn prune(
             freed += prune_profile(
                 profile,
                 units,
-                &here(&judged.replaced),
+                (&here(&judged.replaced), &here(&judged.crowded)),
                 &here(&judged.unreadable),
                 ages,
                 run,
@@ -930,6 +1018,147 @@ mod tests {
             !unused.exists(),
             "pruning kept a unit no build used in days"
         );
+    }
+
+    /// Sets the modification time of the fingerprint folder of <folder>'s
+    /// unit `lib-<name>`, and of the files in it, to <hours> hours ago.
+    fn used_hours_ago(folder: &Path, name: &str, hours: u64) {
+        let used = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+        for path in [
+            folder.join(format!("fingerprint/lib-{name}")),
+            folder.join(format!("fingerprint/lib-{name}.json")),
+            folder.join("fingerprint"),
+        ] {
+            std::fs::File::options()
+                .read(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(used)
+                .unwrap();
+        }
+    }
+
+    /// Makes copy <hash> of the build script crate `dep` in <target>'s debug
+    /// profile, whose fingerprint says it has <features>, last used <hours>
+    /// hours ago; returns its folder.
+    fn copy_used(target: &Path, hash: &str, features: &str, hours: u64) -> PathBuf {
+        let folder = target.join("debug/build/dep").join(hash);
+        std::fs::create_dir_all(folder.join("fingerprint")).unwrap();
+        std::fs::write(folder.join("fingerprint/lib-dep"), "0000000000000000").unwrap();
+        std::fs::write(
+            folder.join("fingerprint/lib-dep.json"),
+            format!("{{\"rustc\": 1, \"features\": \"{features}\"}}"),
+        )
+        .unwrap();
+        crate::testing::fill(&folder.join(format!("out/libdep-{hash}.rlib")), 1);
+        used_hours_ago(&folder, "dep", hours);
+        folder
+    }
+
+    fn prune_with(scratch: &crate::testing::Scratch, target: &Path, ages: &Ages) {
+        prune(
+            &scratch.with_lsof(),
+            ages,
+            Run::Real,
+            std::slice::from_ref(&target.to_path_buf()),
+            &Changed::default(),
+        )
+        .unwrap();
+    }
+
+    /// Under the floor's rule, the copies of one thing beyond the two most
+    /// recently used go once no build used them for the rule's hours; the two
+    /// newest stay however old, and copies of another thing (other features)
+    /// are counted apart. Without the rule none of them goes, since none is
+    /// days old.
+    #[test]
+    fn the_floors_rule_deletes_the_older_copies_beyond_the_newest_two() {
+        let scratch = crate::testing::Scratch::new("prune-cramped");
+        let target = scratch.dir.join("target");
+        let a = copy_used(&target, "aaaaaaaaaaaaaaaa", "x", 10);
+        let b = copy_used(&target, "bbbbbbbbbbbbbbbb", "x", 9);
+        let c = copy_used(&target, "cccccccccccccccc", "x", 5);
+        let d = copy_used(&target, "dddddddddddddddd", "x", 1);
+        let other = copy_used(&target, "eeeeeeeeeeeeeeee", "y", 20);
+        prune_with(&scratch, &target, &Ages::new(3, 100_000));
+        for folder in [&a, &b, &c, &d, &other] {
+            assert!(folder.exists(), "{} went with no rule", folder.display());
+        }
+        prune_with(&scratch, &target, &Ages::new(3, 100_000).cramped(2, 3));
+        assert!(!a.exists() && !b.exists(), "the older copies stay");
+        assert!(c.exists(), "the second newest copy goes");
+        assert!(d.exists(), "the newest copy goes");
+        assert!(other.exists(), "the only copy of its thing goes");
+    }
+
+    /// A copy used inside the rule's hours stays whatever its rank, and a
+    /// file in deps that no fingerprint names goes once nothing wrote it for
+    /// the rule's hours.
+    #[test]
+    fn the_floors_rule_keeps_recent_copies_and_deletes_orphans() {
+        let scratch = crate::testing::Scratch::new("prune-cramped-recent");
+        let target = scratch.dir.join("target");
+        let kept: Vec<PathBuf> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|h| copy_used(&target, &h.repeat(16), "x", 1))
+            .collect();
+        // A profile folder with a .fingerprint folder is in the shared layout,
+        // whose deps folder holds each unit's files.
+        std::fs::create_dir_all(target.join("debug/.fingerprint")).unwrap();
+        let deps = target.join("debug/deps");
+        let old = deps.join("libgone-ffffffffffffffff.rlib");
+        let new = deps.join("libfresh-0123456789abcdef.rlib");
+        for file in [&old, &new] {
+            crate::testing::fill(file, 1);
+        }
+        std::fs::File::options()
+            .read(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(5 * 3600))
+            .unwrap();
+        prune_with(&scratch, &target, &Ages::new(3, 100_000).cramped(2, 3));
+        for folder in &kept {
+            assert!(folder.exists(), "{} went", folder.display());
+        }
+        assert!(!old.exists(), "a file no fingerprint names stays");
+        assert!(new.exists(), "a file written lately goes");
+    }
+
+    /// A copy the floor's rule would delete for its age and rank stays when a
+    /// unit that stays, built against it, names its fingerprint: the old
+    /// output is the current one.
+    #[test]
+    fn the_floors_rule_keeps_an_old_copy_that_a_unit_that_stays_was_built_against() {
+        let scratch = crate::testing::Scratch::new("prune-cramped-dependency");
+        let target = scratch.dir.join("target");
+        let old = copy_used(&target, "aaaaaaaaaaaaaaaa", "x", 10);
+        let beyond = copy_used(&target, "bbbbbbbbbbbbbbbb", "x", 9);
+        copy_used(&target, "cccccccccccccccc", "x", 2);
+        copy_used(&target, "dddddddddddddddd", "x", 1);
+        // The oldest copy's fingerprint is the number 2, and a library used an
+        // hour ago was built against it.
+        std::fs::write(old.join("fingerprint/lib-dep"), "0200000000000000").unwrap();
+        let library = target.join("debug/build/app/eeeeeeeeeeeeeeee");
+        std::fs::create_dir_all(library.join("fingerprint")).unwrap();
+        std::fs::write(library.join("fingerprint/lib-app"), "0300000000000000").unwrap();
+        std::fs::write(
+            library.join("fingerprint/lib-app.json"),
+            "{\"rustc\": 1, \"features\": \"z\", \"deps\": [[1, \"dep\", false, 2]]}",
+        )
+        .unwrap();
+        crate::testing::fill(&library.join("out/libapp-eeeeeeeeeeeeeeee.rlib"), 1);
+        used_hours_ago(&library, "app", 1);
+        // Ten hours ago is the oldest of the thing's four copies, so the rule
+        // alone would delete it: rewriting its fingerprint above changed its
+        // time.
+        used_hours_ago(&old, "dep", 10);
+        prune_with(&scratch, &target, &Ages::new(3, 100_000).cramped(2, 3));
+        assert!(
+            old.exists(),
+            "a copy a unit that stays was built against went"
+        );
+        assert!(!beyond.exists(), "a copy nothing was built against stays");
     }
 
     #[test]

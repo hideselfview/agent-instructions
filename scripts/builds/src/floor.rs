@@ -27,7 +27,10 @@ use crate::evict::{Evicted, Recreate, Removal};
 use crate::fail::{Fail, Result};
 use crate::manifest::{SHARED_CACHES, SharedCache, build_dirs};
 use crate::output::note;
-use crate::places::{FLOOR_IDLE_MINUTES, FLOOR_INCREMENTAL_IDLE_MINUTES};
+use crate::places::{
+    FLOOR_CRAMPED_IDLE_HOURS, FLOOR_CRAMPED_KEEP, FLOOR_IDLE_MINUTES,
+    FLOOR_INCREMENTAL_IDLE_MINUTES,
+};
 use crate::prune::{Pruner, Run, delete_folder, derived_data, replace_cache};
 use crate::text::{counted, human, human_bytes, local_minute};
 use crate::tool::Tool;
@@ -202,6 +205,36 @@ fn delete_idle_increments(tool: &Tool, roots: &[Root], free: &mut Free, target: 
                 profile.display()
             ));
         }
+    }
+    Ok(())
+}
+
+/// Deletes the build copies in every checkout's cargo folders, claimed ones
+/// too, that nothing used for FLOOR_CRAMPED_IDLE_HOURS hours and that are
+/// beyond the FLOOR_CRAMPED_KEEP newest copies of the same thing, and the
+/// build files no fingerprint names that nothing used for that long
+/// (`units::prune`), one checkout at a time until the volume has <target>
+/// free. It takes each folder's guard and each profile folder's lock as any
+/// units prune does, so a folder a build uses stays whole. Says, for each
+/// profile folder, what it deleted.
+fn delete_cramped_copies(tool: &Tool, roots: &[Root], free: &mut Free, target: u64) -> Result<()> {
+    let ages = crate::units::prune::Ages::new(tool.rules.unused_days, tool.rules.incremental_hours)
+        .cramped(FLOOR_CRAMPED_KEEP, FLOOR_CRAMPED_IDLE_HOURS);
+    for root in roots {
+        if free.kib >= target {
+            break;
+        }
+        let Some(checkout) = &root.live else { continue };
+        let mut folders = Vec::new();
+        for entry in build_dirs(&checkout.top)? {
+            let folder = root.path.join(&entry.path);
+            if folder.is_dir() {
+                folders.push(folder);
+            }
+        }
+        let freed =
+            crate::units::prune::prune(&tool.system, &ages, free.run, &folders, &tool.changed)?;
+        free.freed(freed.iter().map(|(_, kib)| kib).sum())?;
     }
     Ok(())
 }
@@ -450,7 +483,8 @@ pub fn remove_worktree(
 /// margin, once <pruner> finds it under where that pruner starts (`Pruner`),
 /// waiting for each deletion so the next free-space reading counts it: the
 /// trash, the roots of checkouts that are gone, DerivedData's entries, every
-/// checkout's idle incremental folders, then whole folders of the other
+/// checkout's idle incremental folders, every checkout's older build copies
+/// (`delete_cramped_copies`), then whole folders of the other
 /// checkouts, then the shared caches' idle contents (`shrink_caches`), each
 /// least recently written first and only when nothing is using it or wrote
 /// to it lately, and last, in prune only, the app checkouts no build holds
@@ -491,7 +525,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
         Pruner::Setup => "",
     };
     note(format!(
-        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then incremental folders nothing wrote to in {FLOOR_INCREMENTAL_IDLE_MINUTES}m, then idle build folders of unclaimed side and job worktrees, least recently written first, then what the shared caches hold that nothing wrote to in {FLOOR_IDLE_MINUTES}m{last}, until it has {} free",
+        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then incremental folders nothing wrote to in {FLOOR_INCREMENTAL_IDLE_MINUTES}m, then the build copies beyond the {FLOOR_CRAMPED_KEEP} newest of each thing that nothing used for {FLOOR_CRAMPED_IDLE_HOURS}h in every checkout, claimed ones too, then idle build folders of unclaimed side and job worktrees, least recently written first, then what the shared caches hold that nothing wrote to in {FLOOR_IDLE_MINUTES}m{last}, until it has {} free",
         human(start),
         human(target)
     ));
@@ -546,6 +580,9 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
     }
     if free.kib < target {
         delete_idle_increments(tool, roots, &mut free, target)?;
+    }
+    if free.kib < target {
+        delete_cramped_copies(tool, roots, &mut free, target)?;
     }
     for candidate in floor_candidates(tool, roots)? {
         if free.kib >= target {

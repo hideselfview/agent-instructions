@@ -3583,7 +3583,12 @@ the volume has less free than the target. Each finishes emptying the trash,
 then deletes the build roots of checkouts that are gone, DerivedData's idle
 entries, then the incremental folders nothing wrote inside for 60 minutes in
 every checkout (claimed ones, main and the app checkouts included), then
-the whole folders that nothing wrote to for 30 minutes in the side worktrees no
+the build copies beyond the 2 newest of each thing (one crate target for one
+profile, target and feature set) that no build used for 3 hours, and the build
+files that no fingerprint names and nothing wrote for 3 hours, in every checkout
+the same way, each profile folder and checkout as for the unused build copies
+above (a running build keeps its folder); a deleted copy is rebuilt from
+sccache. Then the whole folders that nothing wrote to for 30 minutes in the side worktrees no
 agent claims, in a host's job worktrees no job claims and, but for the
 folders its own lane builds into, in every app checkout, never in main. Then
 it deletes what the shared caches hold that nothing wrote to for 30 minutes,

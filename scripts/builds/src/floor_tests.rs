@@ -425,3 +425,47 @@ fn the_warning_names_the_checkouts_of_running_agents_beside_the_one_kept_for_ano
         )
     );
 }
+
+/// Makes the copy <hash> of a crate `dep` in <profile>, whose fingerprint
+/// record says it has features x, last used <hours> hours ago.
+fn copy_used(profile: &std::path::Path, hash: &str, hours: u64) -> std::path::PathBuf {
+    let folder = profile.join("build/dep").join(hash);
+    std::fs::create_dir_all(folder.join("fingerprint")).unwrap();
+    std::fs::write(folder.join("fingerprint/lib-dep"), "0000000000000000").unwrap();
+    std::fs::write(
+        folder.join("fingerprint/lib-dep.json"),
+        "{\"rustc\": 1, \"features\": \"x\"}",
+    )
+    .unwrap();
+    fill(&folder.join(format!("out/libdep-{hash}.rlib")), 64);
+    age_all(&folder, hours);
+    folder
+}
+
+#[test]
+fn under_the_floor_older_build_copies_go_in_a_claimed_worktree_but_the_newest_two_stay() {
+    let scratch = Scratch::new("floor-cramped");
+    scratch.with_lsof();
+    let tool = scratch.tool(0);
+    three_checkouts(&scratch, &tool);
+    let claimed = tool.places.root.join("demo/side-1/target/debug");
+    let copies: Vec<_> = [("a", 10), ("b", 9), ("c", 5), ("d", 1)]
+        .iter()
+        .map(|(hash, hours)| copy_used(&claimed, &hash.repeat(16), *hours))
+        .collect();
+    let tool = scratch.tool(1 << 30);
+    let roots = all_roots(&tool.places).unwrap();
+    keep_floor(&tool, &roots, Pruner::Setup, Run::Real).unwrap();
+    assert!(
+        !copies[0].exists() && !copies[1].exists(),
+        "a claimed worktree kept the older build copies"
+    );
+    assert!(
+        copies[2].exists() && copies[3].exists(),
+        "the floor deleted one of the two newest copies"
+    );
+    assert!(
+        tool.places.root.join("demo/side-1/target/blob").exists(),
+        "a claimed worktree's folder was deleted"
+    );
+}

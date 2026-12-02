@@ -584,6 +584,20 @@ fn darwin_user_temp_dir() -> Option<PathBuf> {
 /// deleting those freed 37–48 GB at a time.
 pub const FLOOR_INCREMENTAL_IDLE_MINUTES: u64 = 60;
 
+/// Under the free-space floor, a build copy that nothing used for this many
+/// hours, beyond the `FLOOR_CRAMPED_KEEP` newest copies of the same thing, is
+/// deleted in every checkout, claimed ones too, whatever `Rules::unused_days`
+/// says. Each dependency bump or feature change builds a new copy of every
+/// unit above it, and the older copies stay for days, so a checkout's build
+/// folder grows by whole crates' build script folders while nothing is old
+/// enough for the days rule. A build rebuilds a deleted copy from sccache, and
+/// the newest copies stay, so an agent's current edit loop is not cold.
+pub const FLOOR_CRAMPED_IDLE_HOURS: u64 = 3;
+
+/// How many of the newest copies of one thing the floor keeps whatever their
+/// age (`FLOOR_CRAMPED_IDLE_HOURS`).
+pub const FLOOR_CRAMPED_KEEP: usize = 2;
+
 /// The volume's free space against the two floors under it.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct DiskSpace {
