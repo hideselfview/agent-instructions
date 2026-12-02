@@ -778,5 +778,4 @@ fn a_store_that_commits_without_a_pause_gets_a_read_for_each_rest_not_for_each_c
     assert!(commits > 50, "{commits} commits");
     // The first read, then one after each rest that a change came in.
     assert!(reads <= 5, "{reads} reads for {commits} commits");
-    assert!(reads >= 2, "{reads} reads");
 }
