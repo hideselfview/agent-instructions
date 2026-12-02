@@ -39,17 +39,11 @@ fn a_note_command_with_no_text_shows_the_note_and_only_clear_clears_it() {
     assert_eq!(request(&["/w", "--clear"]).unwrap(), NoteRequest::Clear);
     assert_eq!(
         request(&["/w", "waiting", "on", "CI"]).unwrap(),
-        NoteRequest::Set {
-            state: None,
-            text: "waiting on CI".to_string()
-        }
+        NoteRequest::Set(Note::Plain("waiting on CI".to_string()))
     );
     assert_eq!(
         request(&["/w", "--state", "held", "until", "main"]).unwrap(),
-        NoteRequest::Set {
-            state: Some("held".to_string()),
-            text: "until main".to_string()
-        }
+        NoteRequest::Set(Note::Held("until main".to_string()))
     );
     assert!(request(&["/w", "--clear", "text"]).is_err());
     assert!(request(&["/w", "--clear", "--state", "held"]).is_err());

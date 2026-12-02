@@ -194,12 +194,15 @@ fn a_step_limit_on_a_test_without_step_times_is_named() {
 
 #[test]
 fn a_nextest_line_that_ends_a_test_gives_its_time() {
-    let passed =
-        nextest_line("        PASS [   1.810s] (137/137) builds::bin/builds a::tests::b").unwrap();
+    let passed = nextest_line("        PASS [   1.810s] (137/137) builds::bin/builds a::tests::b")
+        .unwrap()
+        .unwrap();
     assert_eq!(passed.name, "a::tests::b");
     assert_eq!(passed.seconds, 1.81);
     assert!(passed.passed);
-    let failed = nextest_line("        FAIL [  12.000s] ( 3/9) c d::e").unwrap();
+    let failed = nextest_line("        FAIL [  12.000s] ( 3/9) c d::e")
+        .unwrap()
+        .unwrap();
     assert!(!failed.passed);
     assert_eq!(failed.name, "d::e");
     for other in [
@@ -208,6 +211,10 @@ fn a_nextest_line_that_ends_a_test_gives_its_time() {
         "     Summary [   3.4s] 137 tests run: 137 passed",
         "test a::b ... ok",
     ] {
-        assert_eq!(nextest_line(other), None, "{other}");
+        assert_eq!(nextest_line(other).unwrap(), None, "{other}");
     }
+    let error = nextest_line("        PASS [ soon] c d::e")
+        .unwrap_err()
+        .text();
+    assert!(error.contains("no number of seconds"), "{error}");
 }

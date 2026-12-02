@@ -864,8 +864,9 @@ times` reads these records.
                               claim, and `new` counts the branches the
                               worktree left from that claim's start
   {note}
-                              set the claim's note, or clear note and state
-                              with no text; --state needs the text. --state
+                              set the claim's note; with no text, print it;
+                              with --clear, clear note and state. --state
+                              needs the text. --state
                               held is refused unless every item running in the
                               worktree waits on an open question, item, design
                               change or condition (`builds item wait N --on
@@ -1098,10 +1099,10 @@ this Mac:
 
 When a `builds cargo nextest run` ends, builds prints each test's time as
 `test times:` lines: the count of tests and their total time, and the five
-slowest tests. Read them after every test run and fix a test that runs badly.
-nextest's own `slow-timeout` setting (`.config/nextest.toml`) is the limit on a
-test's time. `cargo test` prints no time for a test, so its run gives no such
-lines.
+slowest tests, and a line for each test line whose time it could not read.
+Read them after every test run and fix a test that runs badly. builds sets no
+limit on a test's time in a cargo run. `cargo test` prints no time for a test,
+so its run gives no such lines.
 
 To test builds itself, run `builds cargo nextest run --bin builds -E
 'test(/^trees::/)'` with a filter for the modules you changed. nextest runs

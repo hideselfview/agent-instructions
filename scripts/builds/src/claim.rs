@@ -369,8 +369,8 @@ pub enum NoteRequest {
     Show,
     /// Remove the claim's note and its state.
     Clear,
-    /// Set the note to <text> with the state <state> names, or none.
-    Set { state: Option<String>, text: String },
+    /// Set the note.
+    Set(Note),
 }
 
 impl NoteRequest {
@@ -397,7 +397,7 @@ impl NoteRequest {
                 fail!("note: --state {state} needs the note's text, what it is about")
             }
             (false, true, None) => Ok(NoteRequest::Show),
-            (false, false, state) => Ok(NoteRequest::Set { state, text }),
+            (false, false, state) => Note::with_state(state.as_deref(), text).map(NoteRequest::Set),
         }
     }
 }
@@ -423,7 +423,7 @@ pub fn cmd_note(places: &Places, args: &crate::args::Args, now: i64) -> Result<(
             checkout.top.display()
         );
     };
-    let (state, text) = match request {
+    let noted_note = match request {
         NoteRequest::Show => {
             match &claim.note {
                 Some(kept) => match kept.state() {
@@ -436,33 +436,32 @@ pub fn cmd_note(places: &Places, args: &crate::args::Args, now: i64) -> Result<(
             }
             return Ok(());
         }
-        NoteRequest::Clear => (None, String::new()),
-        NoteRequest::Set { state, text } => (state, text),
+        NoteRequest::Clear => None,
+        NoteRequest::Set(set) => Some(set),
     };
-    if state.as_deref() == Some("held") {
+    let held = matches!(noted_note, Some(Note::Held(_)));
+    if held {
         crate::lists::held::require_hold_allowed(places, &checkout)?;
     }
     let top = checkout.top.display();
-    let message = match (&state, text.is_empty()) {
-        (Some(state), _) => format!(
-            "noted on {top}'s claim ({}): {text}",
-            state.replace('-', " ")
-        ),
-        (None, false) => format!("noted on {top}'s claim: {text}"),
-        (None, true) => format!("cleared the note on {top}'s claim"),
+    let message = match &noted_note {
+        Some(set) => match set.state() {
+            Some(state) => format!(
+                "noted on {top}'s claim ({}): {}",
+                state.replace('-', " "),
+                set.text()
+            ),
+            None => format!("noted on {top}'s claim: {}", set.text()),
+        },
+        None => format!("cleared the note on {top}'s claim"),
     };
     let was_held = claim.is_held();
-    let held = state.as_deref() == Some("held");
     let stamp = crate::lists::Stamp {
         at: now,
         by: claim.who.clone(),
     };
     let noted = Claim {
-        note: if text.is_empty() {
-            None
-        } else {
-            Some(Note::with_state(state.as_deref(), text)?)
-        },
+        note: noted_note,
         ..claim
     };
     if was_held == held {

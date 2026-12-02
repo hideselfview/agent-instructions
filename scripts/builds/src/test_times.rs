@@ -283,25 +283,59 @@ fn is_stalling_kind(activity: &str) -> bool {
     lower.starts_with("wait") && (lower.contains("idle") || lower.contains("event"))
 }
 
-/// The test a line of nextest's output reports finished, with its time:
-/// `PASS [   1.810s] (137/137) crate::bin/crate a::b` or `FAIL [ ...`, whose
-/// test name is the line's last word. A line that reports no time (`SLOW [>
-/// 60.000s]`, `START`) is no test's end. nextest prints no steps.
-pub fn nextest_line(line: &str) -> Option<TestTime> {
+/// A line of nextest's output that ends a test: `PASS [   1.810s] (137/137)
+/// crate::bin/crate a::b`, or the same with `FAIL`, `TIMEOUT`, `SIGSEGV` or
+/// `SIGABRT` for a test that did not pass.
+pub struct NextestEnd<'a> {
+    pub passed: bool,
+    /// The text between the brackets: the test's time, `1.810s`.
+    pub time: &'a str,
+    /// The line's last word.
+    pub name: &'a str,
+}
+
+/// The test <line> ends, when it is a nextest line that ends one. A line
+/// that reports no end (`SLOW [> 60.000s]`, `START`) is none.
+pub fn nextest_end(line: &str) -> Option<NextestEnd<'_>> {
     let line = line.trim();
-    let (passed, rest) = match line.split_once(" [") {
-        Some(("PASS", rest)) => (true, rest),
-        Some(("FAIL" | "TIMEOUT" | "SIGSEGV" | "SIGABRT", rest)) => (false, rest),
+    let (word, rest) = line.split_once(" [")?;
+    let passed = match word {
+        "PASS" => true,
+        "FAIL" | "TIMEOUT" | "SIGSEGV" | "SIGABRT" => false,
         _ => return None,
     };
     let (time, after) = rest.split_once(']')?;
-    let seconds = time.trim().strip_suffix('s')?.trim().parse().ok()?;
-    Some(TestTime {
-        name: after.split_whitespace().last()?.to_string(),
-        seconds,
+    Some(NextestEnd {
         passed,
-        steps: None,
+        time: time.trim(),
+        name: after.split_whitespace().last()?,
     })
+}
+
+/// The test a line of nextest's output ends, with its time; None for a line
+/// that ends no test. nextest prints no steps. A line that ends a test with
+/// a time that is no number is an error.
+pub fn nextest_line(line: &str) -> Result<Option<TestTime>> {
+    let Some(end) = nextest_end(line) else {
+        return Ok(None);
+    };
+    let seconds = end
+        .time
+        .strip_suffix('s')
+        .and_then(|time| time.trim().parse().ok());
+    let Some(seconds) = seconds else {
+        crate::fail!(
+            "nextest's line {:?} ends a test with the time {:?}, which is no number of seconds",
+            line.trim(),
+            end.time
+        );
+    };
+    Ok(Some(TestTime {
+        name: end.name.to_string(),
+        seconds,
+        passed: end.passed,
+        steps: None,
+    }))
 }
 
 /// What <tests> say of how the run went, one line each: the totals, the

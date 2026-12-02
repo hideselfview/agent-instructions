@@ -41,6 +41,8 @@ struct Read {
     excerpt: Excerpt,
     /// The tests nextest reported finished, with their times.
     tests: Vec<crate::test_times::TestTime>,
+    /// Why a line that ends a test gave no time.
+    unread: Vec<String>,
 }
 
 /// Reads cargo's output line by line, from every stream builds passes
@@ -58,13 +60,9 @@ pub fn failed_test(line: &str) -> Option<&str> {
     {
         return Some(name.trim());
     }
-    let rest = line
-        .strip_prefix("FAIL [")
-        .or_else(|| line.strip_prefix("TIMEOUT ["))
-        .or_else(|| line.strip_prefix("SIGSEGV ["))
-        .or_else(|| line.strip_prefix("SIGABRT ["))?;
-    let (_, after) = rest.split_once(']')?;
-    after.split_whitespace().last()
+    crate::test_times::nextest_end(line)
+        .filter(|end| !end.passed)
+        .map(|end| end.name)
 }
 
 impl Watch {
@@ -78,16 +76,19 @@ impl Watch {
         {
             read.failed.push(test.to_string());
         }
-        if let Some(test) = crate::test_times::nextest_line(text) {
-            read.tests.push(test);
+        match crate::test_times::nextest_line(text) {
+            Ok(Some(test)) => read.tests.push(test),
+            Ok(None) => {}
+            Err(error) => read.unread.push(error.text()),
         }
         read.excerpt.line(text);
     }
 
     /// The tests the run reported finished, with their times, in the order
-    /// they finished.
-    pub fn tests(&self) -> Vec<crate::test_times::TestTime> {
-        self.0.lock().expect("no panic holding it").tests.clone()
+    /// they finished, and why each line that ends a test gave no time.
+    pub fn tests(&self) -> (Vec<crate::test_times::TestTime>, Vec<String>) {
+        let read = self.0.lock().expect("no panic holding it");
+        (read.tests.clone(), read.unread.clone())
     }
 
     /// How the run ended, given cargo's exit <code>.

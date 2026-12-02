@@ -498,8 +498,12 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             ));
         }
     }
-    for line in crate::test_times::report(&watch.tests()) {
+    let (tests, unread) = watch.tests();
+    for line in crate::test_times::report(&tests) {
         crate::output::note(format!("test times: {line}"));
+    }
+    for why in unread {
+        crate::output::note(format!("test times: {why}"));
     }
     match exited.code {
         0 => Ok(()),
