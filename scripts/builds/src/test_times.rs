@@ -55,6 +55,15 @@ pub struct TestTime {
 }
 
 impl TestTime {
+    /// The name as a report says it: a suite's with `suite` before it.
+    fn label(&self) -> String {
+        if self.is_suite {
+            format!("suite {}", self.name)
+        } else {
+            self.name.clone()
+        }
+    }
+
     /// The activity that lasted longest.
     fn slowest_step(&self) -> Option<&StepTime> {
         self.steps
@@ -75,6 +84,8 @@ struct Running {
 struct Read {
     running: Option<Running>,
     tests: Vec<TestTime>,
+    /// The lines that end a Swift Testing test with a time that is no number.
+    unread: Vec<String>,
 }
 
 /// Reads the lines of a test step, from both streams. Clones share what they
@@ -87,9 +98,18 @@ impl TestTimes {
     pub fn line(&self, text: &str) {
         let mut read = self.0.lock().expect("no panic holding it");
         let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{200b}');
-        if let Some(ended) = swift_testing_end(text) {
-            read.tests.push(ended);
-        } else if let Some(rest) = test_case(text) {
+        match swift_testing_end(text) {
+            Ok(Some(ended)) => {
+                read.tests.push(ended);
+                return;
+            }
+            Ok(None) => {}
+            Err(why) => {
+                read.unread.push(why);
+                return;
+            }
+        }
+        if let Some(rest) = test_case(text) {
             match rest {
                 CaseLine::Started(name) => {
                     read.running = Some(Running {
@@ -124,6 +144,12 @@ impl TestTimes {
     pub fn each_line(&self) -> EachLine {
         let read = self.clone();
         Arc::new(move |text: &str| read.line(text))
+    }
+
+    /// Why each line that ends a test could not be read, in the order they
+    /// came.
+    pub fn unread(&self) -> Vec<String> {
+        self.0.lock().expect("no panic holding it").unread.clone()
     }
 
     /// The tests the step ran, in the order they ended.
@@ -268,23 +294,30 @@ fn test_case(text: &str) -> Option<CaseLine> {
 /// cases passed after ...`), which is the line read; the lines of its cases
 /// (`Test case passing ...`) and of the whole run (`Test run with ...`) are
 /// not. Swift Testing prints no steps.
-fn swift_testing_end(text: &str) -> Option<TestTime> {
+fn swift_testing_end(text: &str) -> std::result::Result<Option<TestTime>, String> {
     let (passed, rest) = if let Some(rest) = text.strip_prefix('✔') {
         (true, rest)
+    } else if let Some(rest) = text.strip_prefix('✘') {
+        (false, rest)
     } else {
-        (false, text.strip_prefix('✘')?)
+        return Ok(None);
     };
     let rest = rest.trim_start();
     let (is_suite, rest) = match rest.strip_prefix("Suite ") {
         Some(rest) => (true, rest),
-        None => (false, rest.strip_prefix("Test ")?),
+        None => match rest.strip_prefix("Test ") {
+            Some(rest) => (false, rest),
+            None => return Ok(None),
+        },
     };
     let word = if passed {
         " passed after "
     } else {
         " failed after "
     };
-    let (name, timed) = rest.rsplit_once(word)?;
+    let Some((name, timed)) = rest.rsplit_once(word) else {
+        return Ok(None);
+    };
     let name = match name.rfind(" with ") {
         Some(at) if name[at..].ends_with(" test cases") => &name[..at],
         _ => name,
@@ -293,25 +326,29 @@ fn swift_testing_end(text: &str) -> Option<TestTime> {
     // either too, or a bare type name.
     let quoted = name.len() >= 2 && name.starts_with('"') && name.ends_with('"');
     if !(quoted || is_suite || name.ends_with(')')) {
-        return None;
+        return Ok(None);
     }
     let name = if quoted {
         &name[1..name.len() - 1]
     } else {
         name
     };
-    let seconds = timed.split_once(" seconds")?.0.trim().parse().ok()?;
-    Some(TestTime {
-        name: if is_suite {
-            format!("suite {name}")
-        } else {
-            name.to_string()
-        },
+    let time = timed
+        .split_once(" seconds")
+        .map_or(timed, |(time, _)| time)
+        .trim();
+    let Ok(seconds) = time.parse() else {
+        return Err(format!(
+            "the line {text:?} ends a test with the time {time:?}, which is no number of seconds"
+        ));
+    };
+    Ok(Some(TestTime {
+        name: name.to_string(),
         seconds,
         passed,
         is_suite,
         steps: None,
-    })
+    }))
 }
 
 /// <text> as an activity line, `t =    34.10s <activity>`: when it started
@@ -402,6 +439,25 @@ pub fn nextest_line(line: &str) -> Result<Option<TestTime>> {
     }))
 }
 
+/// The lines that rank the slowest of <tests>, each named a <word>.
+fn slowest(word: &str, mut tests: Vec<&TestTime>) -> Vec<String> {
+    tests.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
+    tests
+        .iter()
+        .take(LISTED)
+        .enumerate()
+        .map(|(rank, test)| {
+            format!(
+                "slowest {word} {}: {:.1} s {}{}",
+                rank + 1,
+                test.seconds,
+                test.name,
+                if test.passed { "" } else { " (failed)" }
+            )
+        })
+        .collect()
+}
+
 /// What <tests> say of how the run went, one line each: the totals, the
 /// slowest tests and steps ranked, and each stall.
 pub fn report(tests: &[TestTime]) -> Vec<String> {
@@ -415,28 +471,8 @@ pub fn report(tests: &[TestTime]) -> Vec<String> {
     }
     let total: f64 = tests.iter().map(|test| test.seconds).sum();
     let mut lines = vec![format!("{} tests ran in {total:.1} s in all", tests.len())];
-    let mut by_time = tests.clone();
-    by_time.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
-    for (rank, test) in by_time.iter().take(LISTED).enumerate() {
-        lines.push(format!(
-            "slowest test {}: {:.1} s {}{}",
-            rank + 1,
-            test.seconds,
-            test.name,
-            if test.passed { "" } else { " (failed)" }
-        ));
-    }
-    let mut by_suite = suites;
-    by_suite.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
-    for (rank, suite) in by_suite.iter().take(LISTED).enumerate() {
-        lines.push(format!(
-            "slowest suite {}: {:.1} s {}{}",
-            rank + 1,
-            suite.seconds,
-            suite.name.strip_prefix("suite ").unwrap_or(&suite.name),
-            if suite.passed { "" } else { " (failed)" }
-        ));
-    }
+    lines.extend(slowest("test", tests.clone()));
+    lines.extend(slowest("suite", suites));
     let mut steps: Vec<(&TestTime, &StepTime)> = tests
         .iter()
         .flat_map(|test| test.steps.iter().flatten().map(move |step| (*test, step)))
@@ -493,7 +529,7 @@ pub fn breaches(tests: &[TestTime], limits: &TestLimits) -> Vec<String> {
             });
             lines.push(format!(
                 "{} took {:.1} s, past the limit of {} a test{slowest}",
-                test.name,
+                test.label(),
                 test.seconds,
                 show_duration(per_test)
             ));

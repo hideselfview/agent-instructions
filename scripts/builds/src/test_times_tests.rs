@@ -257,8 +257,8 @@ fn swift_testing_tests_and_suites_are_read_with_their_times() {
             ("English words one as singular", 0.054, true, false),
             ("Polish tells 1, 2-4 and 5+ apart", 0.066, false, false),
             ("lightboxOpens()", 0.5, true, false),
-            ("suite Catalog plural forms", 2.409, false, true),
-            ("suite CoverLightboxTests", 2.671, true, true),
+            ("Catalog plural forms", 2.409, false, true),
+            ("CoverLightboxTests", 2.671, true, true),
         ]
     );
     assert!(tests.iter().all(|test| test.steps.is_none()));
@@ -294,4 +294,13 @@ fn a_swift_testing_test_has_the_limit_of_a_test_and_a_suite_only_one_that_names_
         lines[1].starts_with("suite CoverLightboxTests took 2.7 s"),
         "{lines:?}"
     );
+}
+
+#[test]
+fn a_swift_testing_line_with_no_readable_time_is_named() {
+    let times = TestTimes::default();
+    times.line("✔ Test \"a\" passed after soon seconds.");
+    assert!(times.tests().is_empty());
+    assert_eq!(times.unread().len(), 1);
+    assert!(times.unread()[0].contains("no number of seconds"));
 }

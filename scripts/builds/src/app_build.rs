@@ -1298,7 +1298,9 @@ fn run_steps_with(
                 "the run reported no test times, so the test-time limits in {CONFIG} could not be checked"
             )],
             (Ok(Within::Ran(Ran::Finished)), Some(limits)) => {
-                crate::test_times::breaches(&tests, limits)
+                let mut lines = crate::test_times::breaches(&tests, limits);
+                lines.extend(times.unread());
+                lines
             }
             _ => Vec::new(),
         };
