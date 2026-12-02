@@ -3413,14 +3413,13 @@ builds use its checkouts again.
                               is this Mac): it first says what each alert is
                               (its start time, command line, parent
                               process and last lines in the unified log,
-                              which name who asked for it), sends each a TERM, waits 3
-                              seconds for the window server to settle, lists
-                              the alerts again, and repeats until none runs,
+                              which name who asked for it), kills each, lists the
+                              alerts again, and repeats until none runs,
                               because ending one often shows the next. An
-                              alert that a TERM and then a KILL leave
-                              running fails the command, which names it
-                              and what kill said; 20 readings that each
-                              find an alert fail it too. It ends an alert
+                              alert that two kills leave running fails the
+                              command, which names it and what kill said;
+                              20 listings that each find an alert fail it
+                              too. It ends an alert
                               that asks the person for an answer, a
                               password prompt among them, without that
                               answer

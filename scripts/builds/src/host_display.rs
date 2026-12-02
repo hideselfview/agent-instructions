@@ -48,11 +48,29 @@ const SYSTEM_ALERTS: [&str; 3] = [
     "CoreServicesUIAgent",
 ];
 
+/// The lines of `ALERTS_SCRIPT`, which `SCRIPT` ends with. A pgrep that fails
+/// (exit 2 or more; exit 1 means no match) makes the line `alerts=failed:
+/// <what it said>`, as the other lines do.
+macro_rules! alerts_script {
+    () => {
+        r#"alerts=
+for app in UserNotificationCenter SecurityAgent CoreServicesUIAgent; do
+  pids=$(pgrep -x "$app" 2>&1); status=$?
+  case $status in
+  0) for pid in $pids; do alerts="$alerts$app:$pid "; done;;
+  1) ;;
+  *) alerts="failed: $(printf '%s\n' "$pids" | head -n 1)"; break;;
+  esac
+done
+echo "alerts=$alerts""#
+    };
+}
+
 /// The lines a Mac runs to print `alerts=`, each running process of an app of
 /// `SYSTEM_ALERTS` as `<name>:<pid>`, separated by spaces (`parse_alerts`),
 /// whether it is in front or not: alerts come in waves, and the ones behind
 /// the first appear as it closes.
-pub const ALERTS_SCRIPT: &str = r#"echo "alerts=$(for app in UserNotificationCenter SecurityAgent CoreServicesUIAgent; do for pid in $(pgrep -x "$app" 2>/dev/null); do printf '%s:%s ' "$app" "$pid"; done; done)""#;
+pub const ALERTS_SCRIPT: &str = alerts_script!();
 
 /// The lines a Mac runs to print what `parse` reads, each `<key>=<value>`,
 /// with the programs of the system table (system.rs):
@@ -72,7 +90,8 @@ pub const ALERTS_SCRIPT: &str = r#"echo "alerts=$(for app in UserNotificationCen
 /// A program that fails makes its line say so, `<key>=failed: <what it
 /// said>`, and `parse` fails on it; the script goes on to its next line, so
 /// that the scan that runs it (host_scan.rs) reads its other lines.
-pub const SCRIPT: &str = r#"if said=$(ioreg -r -k AppleClamshellState -d 1 2>&1); then
+pub const SCRIPT: &str = concat!(
+    r#"if said=$(ioreg -r -k AppleClamshellState -d 1 2>&1); then
   case "$said" in
   *'"AppleClamshellState" = Yes'*)
     if displays=$(system_profiler SPDisplaysDataType 2>&1); then
@@ -89,7 +108,9 @@ else
 fi
 if said=$(ioreg -n Root -d1 2>&1); then echo "screen_locked=$(printf '%s\n' "$said" | tr ',' '\n' | grep -E 'IOConsoleLocked|CGSSessionScreenIsLocked' | tr '\n' ' ')"; else echo "screen_locked=failed: $(printf '%s\n' "$said" | head -n 1)"; fi
 echo "front_app=$(lsappinfo info -only name,pid "$(lsappinfo front)" 2>&1 | tr '\n' ' ')"
-echo "alerts=$(for app in UserNotificationCenter SecurityAgent CoreServicesUIAgent; do for pid in $(pgrep -x "$app" 2>/dev/null); do printf '%s:%s ' "$app" "$pid"; done; done)""#;
+"#,
+    alerts_script!()
+);
 
 /// A Mac's lid, as `SCRIPT` reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,7 +141,7 @@ pub struct Alert {
 
 impl Alert {
     /// `UserNotificationCenter (pid 812)`.
-    fn words(&self) -> String {
+    pub fn words(&self) -> String {
         format!("{} (pid {})", self.name, self.pid)
     }
 }
@@ -154,9 +175,9 @@ pub enum WaitReason {
     /// Its screen is locked, which keeps every window from rendering.
     ScreenLocked,
     /// A system alert in front of every app keeps the focus from every window
-    /// a step brings forward. <alerts> lists the one in front first, then each
-    /// other running system alert, which takes the front once the first ends.
-    SystemAlert { alerts: Vec<Alert> },
+    /// a step brings forward. <behind> lists each other running system alert,
+    /// which takes the front once <front> ends.
+    SystemAlert { front: Alert, behind: Vec<Alert> },
     /// Its lid is closed and it lists no other display, so macOS makes no
     /// display for the shot renderer to draw window scenes on.
     LidClosed,
@@ -183,19 +204,21 @@ impl WaitReason {
     pub fn words(&self) -> String {
         match self {
             WaitReason::ScreenLocked => "its screen is locked".to_string(),
-            WaitReason::SystemAlert { alerts } => match alerts.as_slice() {
-                [only] => format!("the system alert {} is in front of every app", only.words()),
-                [front, behind @ ..] => format!(
-                    "the system alert {} is in front of every app, and these run behind it: {}",
-                    front.words(),
-                    behind
-                        .iter()
-                        .map(Alert::words)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                [] => "a system alert is in front of every app".to_string(),
-            },
+            WaitReason::SystemAlert { front, behind } if behind.is_empty() => {
+                format!(
+                    "the system alert {} is in front of every app",
+                    front.words()
+                )
+            }
+            WaitReason::SystemAlert { front, behind } => format!(
+                "the system alert {} is in front of every app, and these run behind it: {}",
+                front.words(),
+                behind
+                    .iter()
+                    .map(Alert::words)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             WaitReason::LidClosed => "its lid is closed and it lists no other display".to_string(),
             WaitReason::ChromeCannotStart { why } => {
                 format!("Chrome cannot start there, since the window server does not answer: {why}")
@@ -240,12 +263,11 @@ impl Reason {
     }
 }
 
-/// A step that a host holds before it starts: the host, the target that
-/// reaches it (None for this Mac), and the reasons it gives.
+/// A step that a host holds before it starts: the host and the reasons it
+/// gives.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wait {
     pub host: String,
-    pub target: Option<String>,
     pub reasons: Vec<WaitReason>,
 }
 
@@ -253,7 +275,6 @@ impl Wait {
     pub fn on(host: &Host, reasons: Vec<WaitReason>) -> Wait {
         Wait {
             host: host.name.clone(),
-            target: host.target.clone(),
             reasons,
         }
     }
@@ -278,12 +299,13 @@ impl Display {
                 name: name.to_string(),
                 pid: self.front.pid,
             };
-            let behind = self.alerts.iter().filter(|alert| alert.pid != front.pid);
-            reasons.push(WaitReason::SystemAlert {
-                alerts: std::iter::once(front.clone())
-                    .chain(behind.cloned())
-                    .collect(),
-            });
+            let behind = self
+                .alerts
+                .iter()
+                .filter(|alert| alert.pid != front.pid)
+                .cloned()
+                .collect();
+            reasons.push(WaitReason::SystemAlert { front, behind });
         }
         if draws && self.lid == (Lid::Closed { screens: 0 }) {
             reasons.push(WaitReason::LidClosed);
@@ -318,6 +340,9 @@ pub fn parse(text: &str) -> std::result::Result<Option<Display>, String> {
 /// The alerts that the `alerts` line <line> names, each `<name>:<pid>`; an
 /// error that quotes the entry it cannot read.
 pub fn parse_alerts(line: &str) -> std::result::Result<Vec<Alert>, String> {
+    if line.starts_with("failed:") {
+        return Err(format!("pgrep said: {line:?}"));
+    }
     line.split_whitespace()
         .map(|entry| {
             let (name, pid) = entry

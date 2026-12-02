@@ -1385,12 +1385,7 @@ pub fn cmd_step(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> 
             crate::command::Command::Remote(crate::command::remote::Step).usage_text()
         );
     };
-    let Some(host) = host::all(&tool.places)?
-        .into_iter()
-        .find(|host| host.name == *name)
-    else {
-        fail!("no host named {name} (`builds host list`)");
-    };
+    let host = host::named(&tool.places, name)?;
     let transport = Transport {
         places: &tool.places,
         ssh,

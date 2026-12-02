@@ -147,6 +147,10 @@ front*) echo 'ASN:0x0-0x1a01a:' ;;
 esac"#,
     );
     scratch.stand_in(
+        "pgrep",
+        r#"case "$2" in UserNotificationCenter) echo 812;; *) exit 1;; esac"#,
+    );
+    scratch.stand_in(
         "ioreg",
         r#"case "$*" in *AppleClamshellState*) echo '"AppleClamshellState" = No';; *) echo '"IOConsoleLocked" = No';; esac"#,
     );
@@ -222,7 +226,10 @@ esac"#,
                 name: Some("UserNotificationCenter".to_string()),
                 pid: 812,
             },
-            alerts: Vec::new(),
+            alerts: vec![crate::host_display::Alert {
+                name: "UserNotificationCenter".to_string(),
+                pid: 812,
+            }],
         }))
     );
     assert_eq!(

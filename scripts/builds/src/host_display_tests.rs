@@ -91,7 +91,8 @@ fn each_reason_says_what_builds_does_about_it() {
     for reason in [
         WaitReason::ScreenLocked,
         WaitReason::SystemAlert {
-            alerts: vec![alert("SecurityAgent", 90)],
+            front: alert("SecurityAgent", 90),
+            behind: vec![],
         },
         WaitReason::LidClosed,
         WaitReason::ChromeCannotStart {
@@ -129,7 +130,8 @@ fn a_reading_gives_each_reason_it_finds() {
     assert_eq!(
         display(&[("front_app", ALERT)]).reasons(false),
         [WaitReason::SystemAlert {
-            alerts: vec![alert("UserNotificationCenter", 812)]
+            front: alert("UserNotificationCenter", 812),
+            behind: vec![]
         }]
     );
     assert_eq!(
@@ -142,11 +144,8 @@ fn a_reading_gives_each_reason_it_finds() {
         ])
         .reasons(false),
         [WaitReason::SystemAlert {
-            alerts: vec![
-                alert("UserNotificationCenter", 812),
-                alert("SecurityAgent", 90),
-                alert("CoreServicesUIAgent", 7),
-            ]
+            front: alert("UserNotificationCenter", 812),
+            behind: vec![alert("SecurityAgent", 90), alert("CoreServicesUIAgent", 7)],
         }],
         "the one in front first, then each other that runs"
     );
@@ -212,7 +211,8 @@ fn reads_the_lid_the_lock_and_the_front_app() {
 }
 
 /// The script reads the lid from the system's ioreg, the displays from its
-/// system_profiler and the front app from its lsappinfo.
+/// system_profiler, the front app from its lsappinfo and each running alert
+/// from its pgrep.
 #[test]
 fn the_script_reads_the_display_with_the_systems_programs() {
     let scratch = Scratch::new("display-script");
@@ -228,6 +228,10 @@ fn the_script_reads_the_display_with_the_systems_programs() {
         "lsappinfo",
         r#"case "$1" in front) echo ASN:0x0-0x1a01a;; *) echo '"LSDisplayName"="bae"'; echo '"pid"=93913';; esac"#,
     );
+    scratch.stand_in(
+        "pgrep",
+        r#"case "$2" in SecurityAgent) echo 90;; UserNotificationCenter) printf '%s\n' 812 813;; *) exit 1;; esac"#,
+    );
     let read = read(&scratch.system().ssh(), &Host::local()).unwrap();
     assert_eq!(
         read.display,
@@ -238,9 +242,25 @@ fn the_script_reads_the_display_with_the_systems_programs() {
                 name: Some("bae".to_string()),
                 pid: 93913
             },
-            alerts: Vec::new(),
+            alerts: vec![
+                alert("UserNotificationCenter", 812),
+                alert("UserNotificationCenter", 813),
+                alert("SecurityAgent", 90),
+            ],
         }
     );
+}
+
+/// A pgrep that fails, as opposed to one that finds no process, fails the
+/// reading instead of reporting no alert.
+#[test]
+fn a_pgrep_that_fails_fails_the_reading() {
+    let scratch = Scratch::new("display-pgrep-fails");
+    scratch.stand_in("ioreg", r#"echo '"IOConsoleLocked" = No'"#);
+    scratch.stand_in("lsappinfo", r#"echo '"LSDisplayName"="bae" "pid"=1'"#);
+    scratch.stand_in("pgrep", "echo 'pgrep: sysctl error' >&2; exit 3");
+    let error = read(&scratch.system().ssh(), &Host::local()).unwrap_err();
+    assert!(error.contains("pgrep said"), "{error}");
 }
 
 /// Each reason a host's reading gives gets a line in the one shape, with
@@ -328,10 +348,8 @@ fn held_lock(lane: Lane, checkout: &str, step: &str, wait: Option<Wait>) -> Lock
 #[test]
 fn each_reason_that_holds_a_step_needs_action_with_how_long_it_waited() {
     let alert = WaitReason::SystemAlert {
-        alerts: vec![
-            alert("UserNotificationCenter", 812),
-            alert("UserNotificationCenter", 900),
-        ],
+        front: alert("UserNotificationCenter", 812),
+        behind: vec![alert("UserNotificationCenter", 900)],
     };
     let locks = [
         held_lock(
@@ -385,7 +403,8 @@ fn each_reason_that_holds_a_step_needs_action_with_how_long_it_waited() {
 #[test]
 fn the_lane_holds_a_step_while_the_host_gives_a_reason_the_person_fixes() {
     let alert = WaitReason::SystemAlert {
-        alerts: vec![alert("SecurityAgent", 90)],
+        front: alert("SecurityAgent", 90),
+        behind: vec![],
     };
     let readings = RefCell::new(
         vec![
@@ -544,6 +563,7 @@ fn host_programs(scratch: &Scratch, locked_readings: u32) {
         ),
     );
     scratch.stand_in("lsappinfo", r#"echo '"LSDisplayName"="Terminal" "pid"=1'"#);
+    scratch.stand_in("pgrep", "exit 1");
 }
 
 /// The lane's reading of the scratch's stand-in host (`host_programs`),

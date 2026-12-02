@@ -843,6 +843,15 @@ pub fn read_remote(places: &Places) -> Result<Vec<Host>> {
     Ok(read_file(places)?.remote)
 }
 
+/// The host <name> that `builds host list` shows, this Mac included; fails
+/// when it has none.
+pub fn named(places: &Places, name: &str) -> Result<Host> {
+    match all(places)?.into_iter().find(|host| host.name == name) {
+        Some(host) => Ok(host),
+        None => fail!("no host named {name} (`builds host list`)"),
+    }
+}
+
 /// The recorded host <name>, which <entry> (an app checkout, `m1:mac-1`) is
 /// on; fails when `builds host list` has no such host.
 pub fn remote_named(places: &Places, entry: &str, name: &str) -> Result<Host> {
