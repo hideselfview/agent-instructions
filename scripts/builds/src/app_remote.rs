@@ -613,8 +613,8 @@ impl<'a> RemoteApp<'a> {
 
     /// The database of the project <project>'s store on this Mac, which
     /// records the cargo runs of the checkout's steps (`take_results`).
-    pub fn database_of_project(&self, project: &str) -> PathBuf {
-        self.places.lists.join(project).join(crate::db::DATABASE)
+    pub fn database_of_project(&self, project: &str) -> Result<PathBuf> {
+        Ok(crate::lists::store::Store::named(&self.places, project)?.database())
     }
 
     /// What the step that wrote <files> left on the host: its measures, None

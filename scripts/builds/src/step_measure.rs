@@ -5,7 +5,7 @@
 //! FILE with the step's `Measures` as one line of JSON and exits with the
 //! command's status. app_build.rs wraps every step's command in it, so the
 //! measure runs where the step runs: on this Mac for a step here, on the host
-//! for a step there (`RemoteApp::measured`), and the step's caller reads FILE
+//! for a step there (`RemoteApp::with_programs_measured`), and the step's caller reads FILE
 //! afterwards.
 //!
 //! The CPU time is what the command's own process tree used (the kernel's

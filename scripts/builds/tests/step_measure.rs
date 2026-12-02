@@ -1,8 +1,8 @@
 //! `builds __measure` end to end: the real program runs a command, passes its
 //! exit status on, and writes what the command cost.
 
+use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 mod test_dir;
 use test_dir::test_dir;
@@ -42,23 +42,20 @@ fn a_measured_command_passes_its_status_on_and_the_file_says_its_cpu_and_memory(
 fn a_stop_signal_to_the_measure_stops_the_command_and_the_file_is_still_written() {
     let dir = test_dir("sm-term");
     std::fs::create_dir_all(&dir).unwrap();
-    let (file, started) = (dir.join("measures"), dir.join("started"));
+    let file = dir.join("measures");
     let mut measure = Command::new(BUILDS)
         .args(["__measure"])
         .arg(&file)
-        .args(["--", "sh", "-c"])
-        .arg(format!("touch {}; exec sleep 300", started.display()))
+        .args(["--", "sh", "-c", "echo started; exec sleep 300"])
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let began = std::time::Instant::now();
-    while !started.exists() {
-        assert!(
-            began.elapsed() < Duration::from_secs(20),
-            "the command never started"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let mut line = String::new();
+    BufReader::new(measure.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line.trim(), "started");
     assert_eq!(unsafe { libc::kill(measure.id() as i32, libc::SIGTERM) }, 0);
     let status = measure.wait().unwrap();
     assert_eq!(status.code(), Some(128 + libc::SIGTERM));

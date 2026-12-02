@@ -1670,10 +1670,12 @@ fn run_remote_step(
     let kept = lock::Captured::default();
     let keep = keep_for(kind, &kept, fault, read);
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
-    let database = with
+    let taken = with
         .project
-        .map(|project| remote.database_of_project(project));
-    *measures = read_measures(remote.take_results(&files, database.as_deref()), &step.name);
+        .map(|project| remote.database_of_project(project))
+        .transpose()
+        .and_then(|database| remote.take_results(&files, database.as_deref()));
+    *measures = read_measures(taken, &step.name);
     for there in &placed {
         if let Err(error) = remote.remove_temporary(there) {
             note(error.text());
