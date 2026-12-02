@@ -2655,7 +2655,7 @@ fn build_lane(
 /// while this Mac has cores to spare and no host can take a checkout
 /// (lane_size.rs `grow_here`), deleting what the free-space floor may delete
 /// first when the disk is short.
-fn place_on_this_mac(
+pub(crate) fn place_on_this_mac(
     tool: &Tool,
     ssh: &crate::host::Ssh,
     repo: &str,

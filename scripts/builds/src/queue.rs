@@ -562,15 +562,29 @@ impl Queue {
 
     /// Makes this process's next ticket, locked, and puts it last in line;
     /// returns it with how many were in line before it.
+    #[cfg(test)]
     pub fn join(&self, allowed: Where) -> Result<(Ticket, usize)> {
+        self.join_at(allowed, false)
+    }
+
+    /// `join`, with the ticket put first among those whose builds hold no
+    /// lock when <first> is true: it goes in front of every waiter, so it is
+    /// the first that may take a lock. Returns it with how many tickets are
+    /// in front of it.
+    pub fn join_at(&self, allowed: Where, first: bool) -> Result<(Ticket, usize)> {
         let _guard = self.guard()?;
         self.drop_gone()?;
         let mut order = self.order()?;
         let ticket = self.new_ticket(allowed)?;
-        let ahead = order.len();
-        order.push(ticket.name.clone());
+        let at = if first {
+            let holders = self.locks()?.holders();
+            Queue::first_waiter(&order, &holders)
+        } else {
+            order.len()
+        };
+        order.insert(at, ticket.name.clone());
         self.write_order(&order)?;
-        Ok((ticket, ahead))
+        Ok((ticket, at))
     }
 
     /// A fresh ticket, locked, not yet in the order. Needs the guard.

@@ -295,14 +295,16 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     if allowed == Where::Here {
         crate::worktree::ensure_local_app_checkout(tool, &ssh, repo, platform.lane())?;
     }
-    let mut held = lock::take_where(
-        places,
-        &ssh,
-        repo,
-        platform.lane(),
-        allowed,
-        tool.rules.floor_kib,
-    )?;
+    let floor_kib = tool.rules.floor_kib;
+    let here = |reason: &str| {
+        crate::app_build::place_on_this_mac(tool, &ssh, repo, platform.lane(), floor_kib, reason)
+    };
+    let growth = lock::Growth {
+        floor_kib,
+        here: Some(&here),
+    };
+    // The person waits on this build, so it goes before every agent's build.
+    let mut held = lock::take_first(places, &ssh, repo, platform.lane(), allowed, growth)?;
     // A takeover stops the build; it runs again from a checkout, behind the
     // build that took over.
     let (bundle, app, copied) = loop {

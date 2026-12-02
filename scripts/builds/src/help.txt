@@ -1362,7 +1362,9 @@ queue, so a Mac build and an Android build never wait on each other, and each
 app checkout keeps only its own lane's folders built. A checkout is one lane's,
 never both. A lane with several app checkouts builds in as many at once, and
 its queue gives each free checkout to the first build in line that may use it:
-waiters go in the order they came, a waiter takes a free checkout it may use
+waiters go in the order they came, except that the person's own `builds
+build-app` goes in front of every waiter and takes the next checkout any
+build lets go of, or one it adds, whichever comes first; a waiter takes a free checkout it may use
 even when a waiter ahead of it may not (a build that may run anywhere passes
 one that waits for a checkout on this Mac), and one that dies in line leaves
 the line at once, when the next build joins or looks for a lock, and never lets

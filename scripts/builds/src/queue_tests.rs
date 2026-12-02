@@ -134,6 +134,30 @@ fn a_reissued_ticket_takes_the_old_ones_place() {
 }
 
 #[test]
+fn a_ticket_that_joins_first_goes_behind_the_holders_and_before_every_waiter() {
+    let scratch = Scratch::new("queue-join-first");
+    let queue = queue(&scratch);
+    let holder = plant_live(&queue, 10, Where::Anywhere);
+    let _held = hold(&queue, "app-1", 10);
+    let first = plant_live(&queue, 20, Where::Anywhere);
+    let second = plant_live(&queue, 30, Where::Anywhere);
+    let (mine, ahead) = queue.join_at(Where::Anywhere, true).unwrap();
+    assert_eq!(ahead, 1, "only the holder is in front");
+    assert_eq!(
+        queue.order().unwrap(),
+        vec![
+            holder.name.clone(),
+            mine.name.clone(),
+            first.name.clone(),
+            second.name.clone()
+        ]
+    );
+    let (last, ahead) = queue.join_at(Where::Anywhere, false).unwrap();
+    assert_eq!(ahead, 4);
+    drop((holder, first, second, mine, last));
+}
+
+#[test]
 fn a_waiter_moves_to_right_behind_the_holder() {
     let scratch = Scratch::new("queue-top");
     let queue = queue(&scratch);

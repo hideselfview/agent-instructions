@@ -283,6 +283,9 @@ impl Where {
 struct Takes {
     allowed: Where,
     screen: bool,
+    /// Whether the build goes in front of the lane's waiting builds: the
+    /// person's own build does (`take_first`).
+    first: bool,
 }
 
 /// A build's reservation of an app checkout and its place in the lane's queue.
@@ -687,7 +690,9 @@ fn usable(at: RepoLane, takes: Takes, hosts: &mut Hosts) -> Result<Usable> {
     let RepoLane {
         places, repo, lane, ..
     } = at;
-    let Takes { allowed, screen } = takes;
+    let Takes {
+        allowed, screen, ..
+    } = takes;
     let checkouts: Vec<String> = places
         .app_checkouts_of(repo, lane)?
         .into_iter()
@@ -1031,12 +1036,9 @@ fn acquire(
                 Taken::Lent => {}
             }
         }
-        let (ticket, ahead) = queue.join(takes.allowed)?;
-        if lost_its_own && ahead > 0 {
-            // A running agent whose checkout builds took waits for no build
-            // of an agent that has its own.
-            queue.move_to_top(std::process::id() as i32)?;
-        }
+        // The person's build, and a running agent whose checkout builds
+        // took, wait for no build of an agent that has its own.
+        let (ticket, ahead) = queue.join_at(takes.allowed, takes.first || lost_its_own)?;
         if ahead >= queue.pool_size()? {
             note(format!(
                 "{ahead} ahead in {repo}'s {} app queue",
@@ -1143,6 +1145,7 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
         Takes {
             allowed: Where::Here,
             screen: false,
+            first: false,
         },
         None,
         (None, crate::app_timing::now()),
@@ -1172,7 +1175,38 @@ impl From<u64> for Growth<'_> {
     }
 }
 
+/// `take_where` for the person's own build, which goes in front of every
+/// build that waits in the lane's line and takes the next checkout any build
+/// lets go of. When every checkout is held it adds one, on a host or, through
+/// <growth>'s `here`, on this Mac, whichever comes first.
+pub fn take_first<'a>(
+    places: &Places,
+    ssh: &Ssh,
+    repo: &str,
+    lane: Lane,
+    allowed: Where,
+    growth: impl Into<Growth<'a>>,
+) -> Result<Held> {
+    let grows = (allowed != Where::Here).then(|| growth.into());
+    take_in(
+        RepoLane {
+            places,
+            ssh,
+            repo,
+            lane,
+        },
+        Takes {
+            allowed,
+            screen: false,
+            first: true,
+        },
+        grows,
+        (None, crate::app_timing::now()),
+    )
+}
+
 /// `take_where_owning` for a build of no agent.
+#[cfg(test)]
 pub fn take_where<'a>(
     places: &Places,
     ssh: &Ssh,
@@ -1210,6 +1244,7 @@ pub fn take_where_owning<'a>(
         Takes {
             allowed,
             screen: false,
+            first: false,
         },
         grows,
         (owner, crate::app_timing::now()),
@@ -1240,6 +1275,7 @@ pub fn take_drawing_owning<'a>(
         Takes {
             allowed,
             screen: true,
+            first: false,
         },
         Some(growth.into()),
         (owner, crate::app_timing::now()),

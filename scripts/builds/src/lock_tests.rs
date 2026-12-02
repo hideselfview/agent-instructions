@@ -341,6 +341,7 @@ fn a_build_that_runs_here_never_takes_a_checkout_on_a_host() {
         Takes {
             allowed: Where::Here,
             screen: false,
+            first: false,
         },
         None,
         (None, 0),
