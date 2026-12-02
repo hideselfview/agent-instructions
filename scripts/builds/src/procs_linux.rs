@@ -28,18 +28,18 @@ struct Stat {
     rss_pages: u64,
 }
 
+/// Whether <error> says the process of a /proc file exited: its file is gone,
+/// or (ESRCH) it exited while the kernel wrote the file.
+fn ended(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+}
+
 /// The bytes of the /proc file <path>; None when the process exited (the file
 /// is gone). Fails when the file cannot be read for another reason.
 fn read_proc_file(path: &str) -> Result<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
-        // ESRCH: the process exited while the kernel wrote the file.
-        Err(error)
-            if error.kind() == std::io::ErrorKind::NotFound
-                || error.raw_os_error() == Some(libc::ESRCH) =>
-        {
-            Ok(None)
-        }
+        Err(error) if ended(&error) => Ok(None),
         Err(error) => fail!("reading {path}: {error}"),
     }
 }
@@ -240,11 +240,11 @@ pub fn locked_files(pid: i32) -> Vec<PathBuf> {
 }
 
 /// <read>'s value, or None when the process or descriptor it reads has
-/// ended; a failure for another reason says why on stderr.
+/// ended (`ended`); a failure for another reason says why on stderr.
 fn unless_ended<T>(read: std::io::Result<T>, what: &str) -> Option<T> {
     match read {
         Ok(value) => Some(value),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) if ended(&error) => None,
         Err(error) => {
             crate::output::note(format!("reading {what}: {error}"));
             None
@@ -260,7 +260,10 @@ fn files(pid: i32, locked: bool) -> Vec<PathBuf> {
         return Vec::new();
     };
     let mut paths = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Some(entry) = unless_ended(entry, "an entry of /proc fd") else {
+            continue;
+        };
         let fd = entry.file_name().to_string_lossy().to_string();
         let Some(path) = unless_ended(
             std::fs::read_link(entry.path()),
