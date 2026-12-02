@@ -11,9 +11,10 @@
 //! build makes it on the host, as for a checkout `builds app-checkout --host`
 //! records, and starts its cargo build folders from clones of the lane's
 //! warmest checkout on that host (app_clone.rs), which is why a host with such
-//! a checkout needs less free disk (`new_checkout_kib`). A waiting build adds checkouts only on hosts: this Mac is the
-//! person's, and its disk holds every side worktree's builds. A build that
-//! may run only on this Mac, in a lane with no checkout here, makes one local
+//! a checkout needs less free disk (`new_checkout_kib`). When no host can take one,
+//! a waiting build adds a checkout on this Mac on the same terms
+//! (`grow_here`), after the free-space floor deleted what it may when only
+//! the disk is short. A build that may run only on this Mac, in a lane with no checkout here, makes one local
 //! checkout (worktree.rs `ensure_local_app_checkout`) that stays.
 //!
 //! A build that joins a lane's queue, and `builds prune`, remove each
@@ -70,7 +71,7 @@ pub const IDLE_MINUTES: i64 = 60;
 /// The cores a host must have free (its cores less its one-minute load
 /// average) to take a new checkout: a host with no core free would only slow
 /// the builds already there.
-const FREE_CORES: f64 = 1.0;
+pub const FREE_CORES: f64 = 1.0;
 
 /// How long the removal record keeps a removal.
 const REMOVED_KEPT_SECONDS: i64 = 12 * 3600;
@@ -241,6 +242,136 @@ pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Option<String>> {
     Ok(None)
 }
 
+/// What `grow_here` asks of its caller, which holds the tool that changes
+/// this Mac's checkouts and build folders.
+pub struct Here<'a> {
+    /// Asks this Mac for its cores, load and free disk (host.rs `probe`).
+    pub probe: &'a dyn Fn() -> std::result::Result<Probe, String>,
+    /// Frees disk on this Mac by deleting what the free-space floor may
+    /// (floor.rs `keep_floor`): the build folders of worktrees no agent
+    /// works in, and shared caches' idle contents.
+    pub make_room: &'a dyn Fn() -> Result<()>,
+    /// Makes a new local checkout of the lane, recorded with the adder it is
+    /// given, and returns its entry (worktree.rs
+    /// `add_builds_local_app_checkout`).
+    pub add: &'a dyn Fn(AddedBy) -> Result<String>,
+}
+
+/// What `grow_here` did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum GrewHere {
+    /// A build that joins the lane's queue now gets a checkout without a
+    /// wait, or a host may take one (`grow`): this Mac has nothing to add.
+    NotNeeded,
+    /// Builds added the checkout.
+    Added(String),
+    /// Builds added none, for the reasons.
+    Lacks(Vec<String>),
+}
+
+/// Adds a checkout of <at>'s lane on this Mac for a build that is about to
+/// join the lane's queue and would wait behind the builds that hold the
+/// lane's locks, when no host can take one (`grow` places a checkout on a
+/// host with room first) and this Mac has a core free (`FREE_CORES`): so one
+/// Mac never idles while every build of the lane waits on another. This Mac
+/// takes one only with disk above <floor_kib> by one checkout of the lane;
+/// when it lacks that, `Here::make_room` deletes what the floor may delete
+/// first, once. The checkout is recorded as builds' own, so `shrink` removes
+/// it once no build has used it. <now> is the time the record gives, in
+/// seconds since 1970.
+pub fn grow_here(at: RepoLane, floor_kib: u64, now: i64, here: &Here) -> Result<GrewHere> {
+    let RepoLane {
+        places,
+        ssh,
+        repo,
+        lane,
+    } = at;
+    let queue = Queue::of(places, repo, lane);
+    let (slots, waiting) = {
+        let _guard = queue.guard()?;
+        (queue.pool_size()?, queue.pool_tickets()?)
+    };
+    // This build is the one more that waits.
+    if waiting < slots {
+        return Ok(GrewHere::NotNeeded);
+    }
+    let reason = format!(
+        "{} for the {} lane's {}",
+        crate::text::counted(waiting + 1 - slots, "build would wait", "builds would wait"),
+        lane.word(),
+        crate::text::counted(slots, "checkout", "checkouts")
+    );
+    if slots >= LANE_CAP {
+        return Ok(GrewHere::Lacks(vec![format!(
+            "{repo}'s {} lane has {LANE_CAP} app checkouts that no agent owns, the most the pool has",
+            lane.word()
+        )]));
+    }
+    let refusing: Vec<String> = host::refusing_builds_of(places, lane)?
+        .into_iter()
+        .map(|refusal| refusal.host)
+        .collect();
+    let remote = host::probe_all(places, ssh, host::read_remote(places)?);
+    let mut cloning = Vec::new();
+    for (host, _) in &remote {
+        if crate::app_clone::has_source(at, &host.name)? {
+            cloning.push(host.name.clone());
+        }
+    }
+    let (fits, _) = fitting_hosts(lane, floor_kib, &remote, &refusing, &cloning);
+    if !fits.is_empty() {
+        return Ok(GrewHere::NotNeeded);
+    }
+    let local = host::local_host(places)?;
+    let cloning_here: Vec<String> = if crate::app_clone::has_source(at, &local.name)? {
+        vec![local.name.clone()]
+    } else {
+        Vec::new()
+    };
+    let mut probe = (here.probe)();
+    let mut made_room = false;
+    let (fits, lacks) = loop {
+        let probes = [(local.clone(), probe.clone())];
+        let (fits, lacks) = fitting_hosts(lane, floor_kib, &probes, &refusing, &cloning_here);
+        let short_of_disk = matches!(
+            &probe,
+            Ok(read) if read.room() >= FREE_CORES
+                && read.free_kib < floor_kib + new_checkout_kib(lane, !cloning_here.is_empty())
+        );
+        if short_of_disk && !made_room {
+            made_room = true;
+            (here.make_room)()?;
+            probe = (here.probe)();
+            continue;
+        }
+        break (fits, lacks);
+    };
+    let Some((_, probe)) = fits.into_iter().next() else {
+        return Ok(GrewHere::Lacks(lacks));
+    };
+    let held = checkouts_on(places, &local.name)?;
+    if held >= HOST_CAP {
+        return Ok(GrewHere::Lacks(vec![format!(
+            "this Mac holds {held} app checkouts, the most a host holds"
+        )]));
+    }
+    let why = format!(
+        "{reason}, and this Mac had {:.1} cores and {} of disk free while no host could take one",
+        probe.room(),
+        human(probe.free_kib)
+    );
+    let entry = (here.add)(AddedBy::Builds {
+        at: now,
+        why: why.clone(),
+    })?;
+    queue::repoint(places, repo, lane)?;
+    note(format!(
+        "builds added {entry} to {repo}'s {} app checkouts on this Mac: {why}",
+        lane.word()
+    ));
+    Ok(GrewHere::Added(entry))
+}
+
 /// The hosts that may take a checkout of <lane>, the one with the most cores
 /// free first: of the hosts in <probes>, those that answer, take jobs, are
 /// Macs, are not in <refusing>, have `FREE_CORES` free and would keep their free disk
@@ -320,7 +451,7 @@ fn checkouts_on(places: &Places, host_name: &str) -> Result<usize> {
             .app_checkout_entries(&repo)?
             .iter()
             .filter(|entry| !owned.contains(entry))
-            .filter(|entry| split(entry).is_some_and(|(host, _)| host == host_name))
+            .filter(|entry| crate::app_remote::host_of(entry) == host_name)
             .count();
     }
     Ok(count)
@@ -765,7 +896,9 @@ fn remove_on_host(
 ) -> std::result::Result<(), String> {
     match RemoteApp::find(places, ssh, repo, lane, entry, lock.reservation()) {
         Ok(Some(remote)) => remote.remove(),
-        Ok(None) => Err(format!("{entry} is not on a host")),
+        // A checkout on this Mac: its worktree goes, and `write_out` removes
+        // its build root's copied results.
+        Ok(None) => crate::floor::remove_worktree(places, repo, entry),
         Err(error) => Err(error.text()),
     }
 }

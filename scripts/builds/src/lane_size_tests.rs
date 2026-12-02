@@ -575,3 +575,120 @@ fn a_lock_on_the_file_of_a_checkout_removed_and_added_again_is_gone() {
         Waited::Gone
     ));
 }
+
+/// This Mac's answer to a probe: <cores>, a one-minute load of <load> and
+/// <free_kib> of disk free.
+fn this_mac(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe, String> {
+    crate::host::parse_probe(&format!(
+        "os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\nmemory_free_percent=80\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"
+    ))
+    .map_err(|error| error.text())
+}
+
+/// Runs `grow_here` for the android lane of <world>, whose only checkout a
+/// build holds (so a build that joins the line would wait), with this Mac
+/// answering <probes> one after another and the floor's deletions made as
+/// <rooms> counts; returns what it did and the entries its `add` made.
+fn grow_here_while_a_build_holds_the_lane(
+    world: &World,
+    probes: Vec<std::result::Result<Probe, String>>,
+    rooms: &std::cell::Cell<usize>,
+) -> (GrewHere, Vec<String>) {
+    let (said, heard) = channel();
+    let free = world.build_on_thread(said);
+    heard.recv_timeout(Duration::from_secs(30)).unwrap();
+    let asked = std::cell::Cell::new(0);
+    let added = std::cell::RefCell::new(Vec::new());
+    let here = Here {
+        probe: &|| {
+            let at = asked.get();
+            asked.set(at + 1);
+            probes[at.min(probes.len() - 1)].clone()
+        },
+        make_room: &|| {
+            rooms.set(rooms.get() + 1);
+            Ok(())
+        },
+        add: &|added_by| {
+            let entry = "builds-android-1".to_string();
+            let mut set = world.set();
+            set.push(AppCheckout::new(&entry, added_by).unwrap());
+            world
+                .places
+                .write_app_checkouts("demo", Lane::ANDROID, &set)
+                .unwrap();
+            added.borrow_mut().push(entry.clone());
+            Ok(entry)
+        },
+    };
+    let did = grow_here(world.at(Lane::ANDROID), 30 << 20, NOW, &here).unwrap();
+    free.send(()).unwrap();
+    (did, added.into_inner())
+}
+
+#[test]
+fn this_mac_takes_a_checkout_when_every_host_is_full_and_it_has_room() {
+    let world = World::new("size-here", "m1:app-1\n");
+    // m1 runs at load 38 on 10 cores.
+    world.host_has(10, 38.0, 900_000_000);
+    let rooms = std::cell::Cell::new(0);
+    let (did, added) = grow_here_while_a_build_holds_the_lane(
+        &world,
+        vec![this_mac(14, 6.0, 900_000_000)],
+        &rooms,
+    );
+    assert_eq!(did, GrewHere::Added("builds-android-1".into()));
+    assert_eq!(added, ["builds-android-1"]);
+    assert_eq!(rooms.get(), 0, "the disk was enough");
+    let set = world.set();
+    let AddedBy::Builds { why, .. } = &set[1].added_by else {
+        panic!("builds added it");
+    };
+    assert!(why.contains("this Mac had 8.0 cores"), "{why}");
+}
+
+#[test]
+fn this_mac_takes_none_while_a_host_has_room_or_it_has_none() {
+    let world = World::new("size-here-none", "m1:app-1\n");
+    let rooms = std::cell::Cell::new(0);
+    // m1 has room: `grow` places the checkout there.
+    let (did, added) = grow_here_while_a_build_holds_the_lane(
+        &world,
+        vec![this_mac(14, 6.0, 900_000_000)],
+        &rooms,
+    );
+    assert_eq!((did, added.len()), (GrewHere::NotNeeded, 0));
+    // Neither has room.
+    world.host_has(10, 38.0, 900_000_000);
+    let (did, added) = grow_here_while_a_build_holds_the_lane(
+        &world,
+        vec![this_mac(14, 14.0, 900_000_000)],
+        &rooms,
+    );
+    assert!(matches!(did, GrewHere::Lacks(_)), "{did:?}");
+    assert!(added.is_empty());
+}
+
+#[test]
+fn this_mac_deletes_what_the_floor_may_once_when_its_disk_is_short_for_a_checkout() {
+    let world = World::new("size-here-room", "m1:app-1\n");
+    world.host_has(10, 38.0, 900_000_000);
+    let rooms = std::cell::Cell::new(0);
+    // 33 GiB free, with a 30 GiB floor, is short of a checkout; the floor's
+    // deletions bring it to 60 GiB.
+    let (did, _) = grow_here_while_a_build_holds_the_lane(
+        &world,
+        vec![this_mac(14, 6.0, 33 << 20), this_mac(14, 6.0, 60 << 20)],
+        &rooms,
+    );
+    assert_eq!(did, GrewHere::Added("builds-android-1".into()));
+    assert_eq!(rooms.get(), 1);
+    // The deletions free too little.
+    let world = World::new("size-here-room-short", "m1:app-1\n");
+    world.host_has(10, 38.0, 900_000_000);
+    let rooms = std::cell::Cell::new(0);
+    let (did, added) =
+        grow_here_while_a_build_holds_the_lane(&world, vec![this_mac(14, 6.0, 33 << 20)], &rooms);
+    assert!(matches!(did, GrewHere::Lacks(_)), "{did:?}");
+    assert_eq!((rooms.get(), added.len()), (1, 0));
+}

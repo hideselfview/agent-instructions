@@ -423,7 +423,7 @@ fn with_owned_kept(kept: Option<String>, owned: &[String]) -> Option<String> {
 
 /// Removes the worktree of <repo>'s app checkout <entry> on this Mac, its
 /// build root's marker naming it (`app_config::app_checkout_top`).
-fn remove_worktree(
+pub fn remove_worktree(
     places: &crate::places::Places,
     repo: &str,
     entry: &str,

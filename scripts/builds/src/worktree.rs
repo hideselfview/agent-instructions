@@ -21,7 +21,7 @@ use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::free_worktrees::find_free;
 use crate::host::Ssh;
-use crate::lane::{AppCheckout, Lane, require_app_checkout_name};
+use crate::lane::{AddedBy, AppCheckout, Lane, require_app_checkout_name};
 use crate::output::note;
 use crate::roots::delete;
 use crate::setup::setup;
@@ -647,12 +647,49 @@ fn start_from_warmest(
 
 /// Gives <repo>'s <lane> an app checkout on this Mac when it has none, for a
 /// build that runs only here (an `.app-build` `here` step, or the Android
-/// install): a new worktree of the repo's clone at ~/dev/<repo> that builds
-/// names (`lane_size::builds_name`), detached at origin/main, set up as
-/// `builds new` sets one up and recorded in the lane as a checkout of the
-/// person's, which builds never removes. A lane that has one already is left
-/// as it is.
+/// install): a local app checkout recorded as the person's, which builds
+/// never removes (`make_local_app_checkout`). A lane that has one already is
+/// left as it is.
 pub fn ensure_local_app_checkout(tool: &Tool, ssh: &Ssh, repo: &str, lane: Lane) -> Result<()> {
+    make_local_app_checkout(tool, ssh, repo, lane, Added::OnlyWithNone(AddedBy::Person)).map(|_| ())
+}
+
+/// Adds a local app checkout to <repo>'s <lane> for a waiting build, which
+/// builds removes once no build has used it for a while (lane_size.rs
+/// `grow_here`), recorded with <added_by>; returns its entry.
+pub fn add_builds_local_app_checkout(
+    tool: &Tool,
+    ssh: &Ssh,
+    repo: &str,
+    lane: Lane,
+    added_by: AddedBy,
+) -> Result<String> {
+    match make_local_app_checkout(tool, ssh, repo, lane, Added::Always(added_by))? {
+        Some(entry) => Ok(entry),
+        None => unreachable!("a checkout added with no condition is made"),
+    }
+}
+
+/// When `make_local_app_checkout` makes a checkout, and who it records as
+/// its adder.
+enum Added {
+    /// Only when the lane has no checkout on this Mac.
+    OnlyWithNone(AddedBy),
+    Always(AddedBy),
+}
+
+/// Makes a new worktree of the repo's clone at ~/dev/<repo> that builds names
+/// (`lane_size::builds_name`), detached at origin/main, set up as `builds
+/// new` sets one up and recorded in <repo>'s <lane> as <added> says; returns
+/// its entry, or None when <added> makes one only for a lane with none here
+/// and the lane has one.
+fn make_local_app_checkout(
+    tool: &Tool,
+    ssh: &Ssh,
+    repo: &str,
+    lane: Lane,
+    added: Added,
+) -> Result<Option<String>> {
     let has_local = || -> Result<bool> {
         Ok(tool
             .places
@@ -660,8 +697,12 @@ pub fn ensure_local_app_checkout(tool: &Tool, ssh: &Ssh, repo: &str, lane: Lane)
             .iter()
             .any(|entry| crate::app_remote::split(entry).is_none()))
     };
-    if has_local()? {
-        return Ok(());
+    let (only_with_none, added_by) = match added {
+        Added::OnlyWithNone(by) => (true, by),
+        Added::Always(by) => (false, by),
+    };
+    if only_with_none && has_local()? {
+        return Ok(None);
     }
     tool.places.require_volume()?;
     let main = tool.places.home.join(crate::host::clone_path(repo));
@@ -674,8 +715,8 @@ pub fn ensure_local_app_checkout(tool: &Tool, ssh: &Ssh, repo: &str, lane: Lane)
     // Held from picking a name to recording it, so no other build adds one
     // meanwhile.
     let _picking = lock_picking(&main)?;
-    if has_local()? {
-        return Ok(());
+    if only_with_none && has_local()? {
+        return Ok(None);
     }
     run_checked(git(&main).args(["fetch", "-q", "origin"]), "git fetch")?;
     let start = Start::Fresh(None);
@@ -688,7 +729,7 @@ pub fn ensure_local_app_checkout(tool: &Tool, ssh: &Ssh, repo: &str, lane: Lane)
         Ok(checkout)
     });
     let recorded = made.and_then(|checkout| {
-        let recorded = AppCheckout::by_person(&checkout.name())?;
+        let recorded = AppCheckout::new(&checkout.name(), added_by)?;
         record_with_message(tool, repo, lane, recorded, || {
             crate::queue::repoint(&tool.places, repo, lane)
         })?;
@@ -697,11 +738,11 @@ pub fn ensure_local_app_checkout(tool: &Tool, ssh: &Ssh, repo: &str, lane: Lane)
     match recorded {
         Ok(checkout) => {
             note(format!(
-                "{repo}'s {} lane had no app checkout on this Mac, so builds made {} for it",
+                "{repo}'s {} lane has a new app checkout on this Mac: {}",
                 lane.word(),
                 checkout.top.display()
             ));
-            Ok(())
+            Ok(Some(checkout.name()))
         }
         Err(error) => Err(undo(error, undo_add(tool, &main, &dir, &start))),
     }
