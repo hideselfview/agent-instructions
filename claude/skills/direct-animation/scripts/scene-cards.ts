@@ -174,11 +174,13 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
     beats.push({ what, at: now, ms: 0 });
   });
   start(scene);
-  // The run's outcome once it settles: done, or the error it threw.
-  let outcome: { error?: unknown } | undefined;
-  const running = run(scene, step, tween, step).then(
-    () => { outcome = {}; },
-    (error) => { outcome = { error }; },
+  // The run's outcome once it settles: done, or the error it threw. The loop
+  // below reads it to stop, and `running` resolves to it.
+  type Outcome = { error?: unknown };
+  let outcome: Outcome | undefined;
+  const running: Promise<Outcome> = run(scene, step, tween, step).then(
+    () => (outcome = {}),
+    (error) => (outcome = { error }),
   );
   const drained = () => new Promise((resolve) => setTimeout(resolve, 0));
   try {
@@ -192,8 +194,8 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
       await drained();
     }
     if (misnumbered) throw misnumbered;
-    await running;
-    if (outcome && 'error' in outcome) throw outcome.error;
+    const settled = await running;
+    if ('error' in settled) throw settled.error;
   } finally {
     scene.reset();
     slot.remove();
