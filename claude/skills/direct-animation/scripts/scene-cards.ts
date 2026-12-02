@@ -6,13 +6,16 @@
 //
 // Copy this file next to the scratch page and call `sceneCards` once per
 // scene. The scene module must follow the shape in SKILL.md (Build): `reset`,
-// `parts` of `{ name, start, run(step, tween) }`, an optional `listen`, and a
+// `parts` of `{ name, start, run(step, tween, rest) }`, an optional `listen`, and a
 // `scene-beat` event with the beat's name, sent on the scene's root element
 // before each beat.
 
 export type Step = (ms: number) => Promise<void>;
 export type Tween = (ms: number, frame: (progress: number) => void) => Promise<void>;
-export type Part = { name: string; start: () => void; run: (step: Step, tween: Tween) => Promise<void> };
+// A rest before an action: the player decides its length from `ms`.
+export type Rest = (ms: number) => Promise<void>;
+export type Part = { name: string; start: () => void; run: (step: Step, tween: Tween, rest: Rest) => Promise<void> };
+type Run = (step: Step, tween: Tween, rest: Rest) => Promise<void>;
 export type CardScene = { reset: () => void; parts: Part[]; listen?: () => void };
 type Copy = { el: HTMLElement; scene: CardScene };
 
@@ -20,16 +23,20 @@ type Copy = { el: HTMLElement; scene: CardScene };
 // The page's style gives it: .kf-snap, .kf-snap * { transition: none !important; }
 const SNAP = 'kf-snap';
 
+// The rejection of a card's waits once a later tap starts the card again.
+class Stopped extends Error {}
+
 // Makes `el` a copy that waits on the frame `start` draws and, on each tap,
-// goes back there and runs `run` once.
-const playable = (el: HTMLElement, start: () => void, run: (step: Step, tween: Tween) => Promise<void>) => {
+// goes back there and runs `run` once. Each rest takes a length within 7% of
+// what the scene asks, different on each play.
+const playable = (el: HTMLElement, start: () => void, run: Run) => {
   let generation = 0;
   const tween: Tween = (ms, frame) => {
     const mine = generation;
     return new Promise((resolve, reject) => {
       const begin = performance.now();
       const tick = (now: number) => {
-        if (mine !== generation) return reject(new Error('stopped'));
+        if (mine !== generation) return reject(new Stopped());
         const progress = Math.min(1, (now - begin) / ms);
         frame(progress);
         if (progress < 1) requestAnimationFrame(tick);
@@ -39,6 +46,7 @@ const playable = (el: HTMLElement, start: () => void, run: (step: Step, tween: T
     });
   };
   const step: Step = (ms) => tween(ms, () => {});
+  const rest: Rest = (ms) => step(ms * (0.93 + Math.random() * 0.14));
   const snap = () => {
     el.classList.add(SNAP);
     start();
@@ -50,11 +58,11 @@ const playable = (el: HTMLElement, start: () => void, run: (step: Step, tween: T
     generation++;
     snap();
     try {
-      await run(step, tween);
+      await run(step, tween, rest);
       await step(700);
       snap();
-    } catch {
-      // A later tap started it again.
+    } catch (error) {
+      if (!(error instanceof Stopped)) throw error;
     }
   });
 };
@@ -64,9 +72,15 @@ type Timeline = { beats: Beat[]; end: number };
 
 // Runs a scene in a hidden copy on a clock that jumps from one wait's end to
 // the next, so the run takes no real time, and records its beats. Waits that
-// run side by side overlap as they do when the scene plays. Each varied wait
-// takes its middle length, since Math.random returns 0.5 meanwhile.
-const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: CardScene) => void, run: (scene: CardScene, step: Step, tween: Tween) => Promise<void>): Promise<Timeline> => {
+// run side by side overlap as they do when the scene plays. Each rest takes
+// the length the scene asks, the middle of what a play gives it.
+//
+// After each jump, the loop lets every promise continuation run before it
+// looks at the waits again: a task, such as a zero timeout, starts only once
+// no microtask is queued. The scene then has either asked for its next wait,
+// finished, or awaited something other than a wait, which the scene shape
+// forbids and the loop reports.
+const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: CardScene) => void, run: (scene: CardScene, step: Step, tween: Tween, rest: Rest) => Promise<void>): Promise<Timeline> => {
   const slot = document.createElement('div');
   slot.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;';
   document.body.append(slot);
@@ -82,24 +96,22 @@ const timelineOf = async (make: (slot: HTMLElement) => Copy, start: (scene: Card
   };
   const beats: Beat[] = [];
   el.addEventListener('scene-beat', (e) => beats.push({ what: (e as CustomEvent<string>).detail, at: now, ms: 0 }));
-  const random = Math.random;
-  Math.random = () => 0.5;
   start(scene);
   let finished = false;
-  const running = run(scene, step, tween).then(() => { finished = true; });
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const running = run(scene, step, tween, step).then(() => { finished = true; });
+  const drained = () => new Promise((resolve) => setTimeout(resolve, 0));
   try {
-    await settle();
-    while (!finished && timers.length) {
+    await drained();
+    while (!finished) {
+      if (!timers.length) throw new Error('A scene awaited something other than step, tween or rest, so its timeline cannot be measured.');
       timers.sort((a, b) => a.at - b.at);
       const next = timers.shift()!;
       now = next.at;
       next.done();
-      await settle();
+      await drained();
     }
     await running;
   } finally {
-    Math.random = random;
     scene.reset();
     slot.remove();
   }
@@ -132,11 +144,11 @@ const drawTimeline = (after: HTMLElement, { beats, end }: Timeline) => {
 // `make` puts a fresh copy of the scene in a slot and returns it.
 export async function sceneCards(whole: HTMLElement, grid: HTMLElement, make: (slot: HTMLElement) => Copy) {
   const all = make(whole);
-  const runAll = async (scene: CardScene, step: Step, tween: Tween) => {
+  const runAll = async (scene: CardScene, step: Step, tween: Tween, rest: Rest) => {
     scene.listen?.();
-    for (const part of scene.parts) await part.run(step, tween);
+    for (const part of scene.parts) await part.run(step, tween, rest);
   };
-  playable(all.el, all.scene.reset, (step, tween) => runAll(all.scene, step, tween));
+  playable(all.el, all.scene.reset, (step, tween, rest) => runAll(all.scene, step, tween, rest));
   const parts: Beat[] = [];
   for (const k of all.scene.parts.keys()) {
     const card = document.createElement('div');
@@ -145,11 +157,11 @@ export async function sceneCards(whole: HTMLElement, grid: HTMLElement, make: (s
     grid.append(card);
     const one = make(card.querySelector<HTMLElement>('.kf')!);
     const startPart = (scene: CardScene) => { scene.reset(); scene.parts[k].start(); };
-    const runPart = async (scene: CardScene, step: Step, tween: Tween) => {
+    const runPart = async (scene: CardScene, step: Step, tween: Tween, rest: Rest) => {
       scene.listen?.();
-      await scene.parts[k].run(step, tween);
+      await scene.parts[k].run(step, tween, rest);
     };
-    playable(one.el, () => startPart(one.scene), (step, tween) => runPart(one.scene, step, tween));
+    playable(one.el, () => startPart(one.scene), (step, tween, rest) => runPart(one.scene, step, tween, rest));
     const timeline = await timelineOf(make, startPart, runPart);
     drawTimeline(one.el.parentElement!, timeline);
     const last = parts[parts.length - 1];

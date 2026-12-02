@@ -113,9 +113,12 @@ The scene is a module that takes the scene's root element and returns:
   - `name`: the part's name, as the storyboard's caption heading gives it.
   - `start()`: draws the part's first frame at once, which is the storyboard
     frame before the move.
-  - `run(step, tween)`: plays the move. Every wait goes through `step(ms)` and
-    every timed change through `tween(ms, frame)`, so a player can stop the run,
-    and a timeline can measure it without real time passing.
+  - `run(step, tween, rest)`: plays the move. Every rest before an action goes
+    through `rest(ms)`, every other wait through `step(ms)` and every timed
+    change through `tween(ms, frame)`, so a player can stop the run and a
+    timeline can measure it without real time passing. The player decides each
+    rest's length: within 7% of `ms` when the scene plays, and `ms` itself on a
+    timeline.
 
 Before each beat, `run` names it: it sends a `scene-beat` event on the root
 element, with the beat's name as the event's detail. The scratch page's
@@ -128,7 +131,7 @@ every position the script computes, such as where a strip starts.
 The bae website's two album scenes follow this shape:
 `website/src/lib/details-scene.ts` (the parts and beats),
 `website/src/components/DetailsScene.astro` (the markup and its states) and
-`website/src/lib/scene-player.ts` (`step`, `tween`, `vary` and the home page's
+`website/src/lib/scene-player.ts` (`step`, `tween`, `rest` and the home page's
 player).
 
 ### The scratch page
