@@ -217,9 +217,9 @@ fn delete_idle_increments(tool: &Tool, roots: &[Root], free: &mut Free, target: 
 /// free. It takes each folder's guard and each profile folder's lock as any
 /// units prune does, so a folder a build uses stays whole. Says, for each
 /// profile folder, what it deleted.
-fn delete_cramped_copies(tool: &Tool, roots: &[Root], free: &mut Free, target: u64) -> Result<()> {
+fn delete_surplus_copies(tool: &Tool, roots: &[Root], free: &mut Free, target: u64) -> Result<()> {
     let ages = crate::units::prune::Ages::new(tool.rules.unused_days, tool.rules.incremental_hours)
-        .cramped(FLOOR_CRAMPED_KEEP, FLOOR_CRAMPED_IDLE_HOURS);
+        .surplus(FLOOR_CRAMPED_KEEP, FLOOR_CRAMPED_IDLE_HOURS);
     for root in roots {
         if free.kib >= target {
             break;
@@ -467,7 +467,7 @@ pub fn remove_worktree(
 /// waiting for each deletion so the next free-space reading counts it: the
 /// trash, the roots of checkouts that are gone, DerivedData's entries, every
 /// checkout's idle incremental folders, every checkout's older build copies
-/// (`delete_cramped_copies`), then whole folders of the other
+/// (`delete_surplus_copies`), then whole folders of the other
 /// checkouts, then the shared caches' idle contents (`shrink_caches`), each
 /// least recently written first and only when nothing is using it or wrote
 /// to it lately, and last, in prune only, the app checkouts no build holds
@@ -565,7 +565,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
         delete_idle_increments(tool, roots, &mut free, target)?;
     }
     if free.kib < target {
-        delete_cramped_copies(tool, roots, &mut free, target)?;
+        delete_surplus_copies(tool, roots, &mut free, target)?;
     }
     for candidate in floor_candidates(tool, roots)? {
         if free.kib >= target {

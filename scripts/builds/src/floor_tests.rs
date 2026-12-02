@@ -424,7 +424,7 @@ fn copy_used(profile: &std::path::Path, hash: &str, hours: u64) -> std::path::Pa
 
 #[test]
 fn under_the_floor_older_build_copies_go_in_a_claimed_worktree_but_the_newest_two_stay() {
-    let scratch = Scratch::new("floor-cramped");
+    let scratch = Scratch::new("floor-surplus");
     scratch.with_lsof();
     let tool = scratch.tool(0);
     three_checkouts(&scratch, &tool);
@@ -447,5 +447,54 @@ fn under_the_floor_older_build_copies_go_in_a_claimed_worktree_but_the_newest_tw
     assert!(
         tool.places.root.join("demo/side-1/target/blob").exists(),
         "a claimed worktree's folder was deleted"
+    );
+}
+
+#[test]
+fn an_app_checkout_keeps_one_copy_of_each_product_in_its_lanes_folders_but_another_checkout_keeps_both()
+ {
+    let scratch = Scratch::new("app-one-copy");
+    scratch.with_lsof();
+    let tool = scratch.tool(0);
+    two_app_checkouts(&scratch, &tool);
+    let app = Checkout::find(
+        &scratch
+            .dir
+            .join("demo-worktrees/app-1")
+            .display()
+            .to_string(),
+    )
+    .unwrap();
+    let main = Checkout::find(&scratch.dir.join("demo").display().to_string()).unwrap();
+    let mut folders = Vec::new();
+    for checkout in [&app, &main] {
+        let profile = checkout.build_root(&tool.places).join("target/debug");
+        folders.push((
+            copy_used(&profile, &"a".repeat(16), 4),
+            copy_used(&profile, &"b".repeat(16), 1),
+        ));
+    }
+    for checkout in [&app, &main] {
+        crate::prune::prune_root(
+            &tool,
+            &checkout.build_root(&tool.places),
+            checkout,
+            Run::Real,
+            0,
+            0,
+            Pruner::Prune,
+        )
+        .unwrap();
+    }
+    let (older, newer) = &folders[0];
+    assert!(
+        !older.exists(),
+        "an app checkout kept an older copy of a product"
+    );
+    assert!(newer.exists(), "an app checkout lost its newest copy");
+    let (older, newer) = &folders[1];
+    assert!(
+        older.exists() && newer.exists(),
+        "main's older copy went, though no build used it for under 3 days"
     );
 }

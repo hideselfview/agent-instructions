@@ -39,18 +39,19 @@ pub struct Ages {
     pub idle_cutoff: f64,
     /// The moment these cutoffs count from, in seconds since 1970.
     now: f64,
-    /// When the volume is under its free-space floor: the copies beyond the
-    /// newest few of each thing that nothing used for hours go too.
-    pub cramped: Option<Cramped>,
+    /// The copies beyond the newest few of each thing that nothing used for
+    /// hours go too: the floor's rule under the free-space floor, and an app
+    /// checkout's rule for its own lane's folders.
+    pub surplus: Option<Surplus>,
 }
 
-/// The rule the free-space floor adds to a prune (`Ages::cramped`): of the
+/// The rule that thins the copies of a thing (`Ages::surplus`): of the
 /// copies of one thing (`Copies`), those beyond the <keep> most recently used
 /// that no build used since <cutoff> go, and so does a unit with no
 /// fingerprint record (nothing says it is current) that no build used since
 /// <cutoff>.
 #[derive(Clone, Copy, Debug)]
-pub struct Cramped {
+pub struct Surplus {
     pub keep: usize,
     pub hours: u64,
     pub cutoff: f64,
@@ -72,14 +73,14 @@ impl Ages {
                 now - (idle_hours * 3600) as f64
             },
             now,
-            cramped: None,
+            surplus: None,
         }
     }
 
     /// These ages with the floor's rule: keep the <keep> newest copies of each
     /// thing, and delete older ones that nothing used for <hours> hours.
-    pub fn cramped(mut self, keep: usize, hours: u64) -> Ages {
-        self.cramped = Some(Cramped {
+    pub fn surplus(mut self, keep: usize, hours: u64) -> Ages {
+        self.surplus = Some(Surplus {
             keep,
             hours,
             cutoff: self.now - (hours * 3600) as f64,
@@ -469,7 +470,7 @@ fn superseded(
     every: &[(PathBuf, Units)],
     free: &HashSet<usize>,
     cutoff: f64,
-    cramped: Option<&Cramped>,
+    surplus: Option<&Surplus>,
 ) -> Result<Judged> {
     let mut copies = Copies::new(every)?;
     // Each copy's last use, and when the last build that used it began.
@@ -539,16 +540,16 @@ fn superseded(
     // Under the floor: of each thing's copies, the ones beyond the newest few
     // that nothing used for hours.
     let mut crowded = HashSet::new();
-    if let Some(cramped) = cramped {
+    if let Some(surplus) = surplus {
         for members in groups.values() {
-            if members.len() <= cramped.keep {
+            if members.len() <= surplus.keep {
                 continue;
             }
             let mut newest: Vec<&Key> = members.iter().collect();
             newest.sort_by(|a, b| times[*b].0.total_cmp(&times[*a].0).then_with(|| a.cmp(b)));
-            for key in newest.into_iter().skip(cramped.keep) {
+            for key in newest.into_iter().skip(surplus.keep) {
                 if free.contains(&key.0)
-                    && times[key].0 < cramped.cutoff
+                    && times[key].0 < surplus.cutoff
                     && replaced.insert(key.clone())
                 {
                     crowded.insert(key.clone());
@@ -594,7 +595,7 @@ fn single_link(path: &Path) -> Result<bool> {
 fn prune_profile(
     profile: &Path,
     units: &Units,
-    (replaced, crowded): (&HashSet<String>, Option<(Cramped, &HashSet<String>)>),
+    (replaced, crowded): (&HashSet<String>, Option<(Surplus, &HashSet<String>)>),
     kept: &HashSet<String>,
     ages: &Ages,
     run: Run,
@@ -609,7 +610,7 @@ fn prune_profile(
         // Under the floor, a unit without a fingerprint record is no
         // current copy of anything: cargo builds it again before using it.
         let orphan = found.fingerprint.is_none()
-            && crowded.is_some_and(|(cramped, _)| used < cramped.cutoff);
+            && crowded.is_some_and(|(surplus, _)| used < surplus.cutoff);
         if used < ages.cutoff || orphan {
             stale.push(found);
         }
@@ -691,14 +692,14 @@ fn prune_profile(
     let mut freed = 0;
     let (replaced_older, crowded_group): (Vec<&Unit>, Option<(Vec<&Unit>, String)>) = match crowded
     {
-        Some((cramped, crowded)) => {
+        Some((surplus, crowded)) => {
             let (crowded_older, replaced_older) = older
                 .iter()
                 .copied()
                 .partition(|u| crowded.contains(&u.hash));
             let why = format!(
-                "no build used in {} hours, beyond the {} newest copies of the same thing, while the volume is under its free-space floor",
-                cramped.hours, cramped.keep
+                "no build used in {} hours, beyond the {} newest copies of the same thing",
+                surplus.hours, surplus.keep
             );
             (replaced_older, Some((crowded_older, why)))
         }
@@ -898,7 +899,7 @@ pub fn prune(
         for profile in &profiles {
             every.push((profile.clone(), units_in(profile)?));
         }
-        let judged = superseded(&every, &free, ages.cutoff, ages.cramped.as_ref())?;
+        let judged = superseded(&every, &free, ages.cutoff, ages.surplus.as_ref())?;
         for (at, (profile, units)) in every.iter().enumerate() {
             if free.contains(&at) {
                 continue;
@@ -955,7 +956,7 @@ pub fn prune(
                 units,
                 (
                     &here(&judged.replaced),
-                    ages.cramped.map(|cramped| (cramped, &crowded_here)),
+                    ages.surplus.map(|surplus| (surplus, &crowded_here)),
                 ),
                 &here(&judged.unreadable),
                 ages,
@@ -1075,7 +1076,7 @@ mod tests {
     /// days old.
     #[test]
     fn the_floors_rule_deletes_the_older_copies_beyond_the_newest_two() {
-        let scratch = crate::testing::Scratch::new("prune-cramped");
+        let scratch = crate::testing::Scratch::new("prune-surplus");
         let target = scratch.dir.join("target");
         let a = copy_used(&target, "aaaaaaaaaaaaaaaa", "x", 10);
         let b = copy_used(&target, "bbbbbbbbbbbbbbbb", "x", 9);
@@ -1086,7 +1087,7 @@ mod tests {
         for folder in [&a, &b, &c, &d, &other] {
             assert!(folder.exists(), "{} went with no rule", folder.display());
         }
-        prune_with(&scratch, &target, &Ages::new(3, 100_000).cramped(2, 3));
+        prune_with(&scratch, &target, &Ages::new(3, 100_000).surplus(2, 3));
         assert!(!a.exists() && !b.exists(), "the older copies stay");
         assert!(c.exists(), "the second newest copy goes");
         assert!(d.exists(), "the newest copy goes");
@@ -1098,7 +1099,7 @@ mod tests {
     /// the rule's hours.
     #[test]
     fn the_floors_rule_keeps_recent_copies_and_deletes_orphans() {
-        let scratch = crate::testing::Scratch::new("prune-cramped-recent");
+        let scratch = crate::testing::Scratch::new("prune-surplus-recent");
         let target = scratch.dir.join("target");
         let kept: Vec<PathBuf> = ["a", "b", "c", "d"]
             .iter()
@@ -1119,7 +1120,7 @@ mod tests {
             .unwrap()
             .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(5 * 3600))
             .unwrap();
-        prune_with(&scratch, &target, &Ages::new(3, 100_000).cramped(2, 3));
+        prune_with(&scratch, &target, &Ages::new(3, 100_000).surplus(2, 3));
         for folder in &kept {
             assert!(folder.exists(), "{} went", folder.display());
         }
@@ -1132,7 +1133,7 @@ mod tests {
     /// output is the current one.
     #[test]
     fn the_floors_rule_keeps_an_old_copy_that_a_unit_that_stays_was_built_against() {
-        let scratch = crate::testing::Scratch::new("prune-cramped-dependency");
+        let scratch = crate::testing::Scratch::new("prune-surplus-dependency");
         let target = scratch.dir.join("target");
         let old = copy_used(&target, "aaaaaaaaaaaaaaaa", "x", 10);
         let beyond = copy_used(&target, "bbbbbbbbbbbbbbbb", "x", 9);
@@ -1155,7 +1156,7 @@ mod tests {
         // alone would delete it: rewriting its fingerprint above changed its
         // time.
         used_hours_ago(&old, "dep", 10);
-        prune_with(&scratch, &target, &Ages::new(3, 100_000).cramped(2, 3));
+        prune_with(&scratch, &target, &Ages::new(3, 100_000).surplus(2, 3));
         assert!(
             old.exists(),
             "a copy a unit that stays was built against went"

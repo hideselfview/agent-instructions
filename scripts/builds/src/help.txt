@@ -3542,6 +3542,19 @@ stays was built against. A unit's last use is the last build that reported it,
 rebuilt or up to date; a unit that no recorded build used counts as used when
 cargo last built it.
 
+One copy in an app checkout. In the folders an app checkout's own lane builds
+into, every prune and each build's after-build step also keep one copy of each
+thing: a copy beyond the newest one of the same thing that no build used for 3
+hours goes, even when the copies came from the same sources, since a lane
+builds one set of packages there and a build that began after the copy's last
+use made a newer one. Cargo (1.100 on) gives each unit a folder
+build/<package>/<hash>/out, holding the library, its rlib, its dylib and its
+object files, and copies the products it builds for the user into the profile
+folder as APFS clones that share the unit's blocks, so one copy of a bridge
+library takes its out folder's disk once. bae's iOS script merges FFmpeg into
+the library with libtool, and that file is a second real copy that nothing in
+builds touches.
+
 Incremental folders. builds deletes the incremental folders that only deleted
 units used, and every incremental folder that nothing wrote anywhere inside
 for BUILDS_INCREMENTAL_HOURS hours (default 6), in every checkout: main's

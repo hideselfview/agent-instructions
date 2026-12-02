@@ -604,6 +604,25 @@ pub const FLOOR_CRAMPED_IDLE_HOURS: u64 = 3;
 /// age (`FLOOR_CRAMPED_IDLE_HOURS`).
 pub const FLOOR_CRAMPED_KEEP: usize = 2;
 
+/// An app checkout keeps one copy of each build product its lane builds: of
+/// the copies of one thing in the folders its own lane builds into, those
+/// beyond the `APP_COPIES_KEEP` newest that no build used for this many hours
+/// are deleted by every prune, with the free-space floor or without. Cargo
+/// names a unit by a hash of everything it was built against, so a change of
+/// feature unification (one more feature on a dependency, or another set of
+/// packages built together) gives every unit above it a new copy beside the
+/// old one, and the old copy is a full set of products again: a mac or iOS
+/// bridge library takes 1.6 GB as a staticlib, 0.5 GB as an rlib, 0.3 GB as a
+/// dylib and 0.5 GB in its object files for each copy. A lane builds one set
+/// of packages in its checkout, so the older copy, which no build used since
+/// the newer began, is not used again; three hours is longer than the gap
+/// between builds of an agent that alternates two sets.
+pub const APP_COPIES_IDLE_HOURS: u64 = 3;
+
+/// How many of the newest copies of one thing an app checkout keeps in its own
+/// lane's folders (`APP_COPIES_IDLE_HOURS`).
+pub const APP_COPIES_KEEP: usize = 1;
+
 /// The volume's free space against the two floors under it.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct DiskSpace {
