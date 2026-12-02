@@ -125,6 +125,63 @@ fn run_once(places: &Places, exe: &Path) {
     }
 }
 
+/// Starts `<exe> prune` for `builds health`, detached, with what it says
+/// appended to the health prune log, and returns at once: a prune takes
+/// minutes, and health reports within one. Fails with BUSY, and starts
+/// nothing, while a prune holds the prune lock. A later health run prints what
+/// this prune said (`health_started_lines`). Returns the process, which health
+/// does not wait for.
+pub fn start_for_health(places: &Places, exe: &Path) -> Result<std::process::Child> {
+    if crate::flock::try_lock_creating(&places.prune_lock(), libc::LOCK_EX)?.is_none() {
+        fail!("prune: {BUSY} and holds {}", places.prune_lock().display());
+    }
+    let log_path = places.health_prune_log();
+    let what = || format!("opening {}", log_path.display());
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .context(what)?;
+    let errors = log.try_clone().context(what)?;
+    let mut command = Command::new(exe);
+    command
+        .arg("prune")
+        .env_remove(crate::ack::SESSION)
+        .env_remove(crate::install_gate::VARIABLE)
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(errors);
+    Detached::start(
+        &places.root,
+        &mut command,
+        "prune that builds health started",
+    )
+}
+
+/// The lines of the prune that `builds health` started in an earlier run,
+/// once it ended: what it said, which this removes from the log so the next
+/// run prints each line once. Nothing while a prune still holds the prune
+/// lock, or when health started none.
+pub fn health_started_lines(places: &Places) -> Result<Vec<String>> {
+    let log_path = places.health_prune_log();
+    if !log_path.exists() {
+        return Ok(Vec::new());
+    }
+    let Some(_free) = crate::flock::try_lock_creating(&places.prune_lock(), libc::LOCK_EX)? else {
+        return Ok(Vec::new());
+    };
+    // Renamed first, so that a line written after the read is not lost.
+    let read = log_path.with_extension("log.read");
+    std::fs::rename(&log_path, &read)
+        .context(|| format!("renaming {} to read it", log_path.display()))?;
+    let text = std::fs::read_to_string(&read).context(|| format!("reading {}", read.display()))?;
+    std::fs::remove_file(&read).context(|| format!("deleting {}", read.display()))?;
+    Ok(text
+        .lines()
+        .map(|line| format!("the prune health started: {line}"))
+        .collect())
+}
+
 /// Starts the daemon's thread that runs `<exe> prune` every PRUNE_HOURS
 /// hours, the first one at once when no prune has finished in that time.
 pub fn start(places: Places, exe: PathBuf) -> Result<()> {

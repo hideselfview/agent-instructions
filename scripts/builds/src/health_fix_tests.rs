@@ -33,10 +33,11 @@ fn probe(free_gib: f64, git_fails: Option<&str>) -> Probed {
     })
 }
 
-/// A host under the free-disk floor gets pruned and probed again, and the
-/// line says what the prune freed.
+/// A host under the free-disk floor gets a prune started, which health does
+/// not wait for: it does not probe the host again, and the line says a later
+/// run tells what the prune did.
 #[test]
-fn a_host_under_the_floor_is_pruned_and_probed_again() {
+fn a_host_under_the_floor_gets_a_prune_started_and_is_not_probed_again() {
     let mut hosts = [host("m1", Some(0.8))];
     let mut probes = [probe(29.7, None)];
     let pruned = RefCell::new(Vec::new());
@@ -49,7 +50,7 @@ fn a_host_under_the_floor_is_pruned_and_probed_again() {
                 pruned.borrow_mut().push(host.name.clone());
                 Ok(())
             },
-            probe: &|_| probe(50.0, None),
+            probe: &|_| panic!("a started prune is not waited for"),
             measure: &|_| panic!("a host with a speed is not measured"),
             stop_idle: &|_, _| panic!("no host is under memory pressure"),
         },
@@ -57,9 +58,14 @@ fn a_host_under_the_floor_is_pruned_and_probed_again() {
     assert_eq!(*pruned.borrow(), ["m1"]);
     assert_eq!(
         lines,
-        ["pruned host m1, which had 29.7G free, under the floor of 30.0G: it has 50.0G free now"]
+        [
+            "started a prune for host m1, which has 29.7G free, under the floor of 30.0G: a later health run says what it did"
+        ]
     );
-    assert_eq!(probes[0].as_ref().unwrap().free_kib, 50 * GIB);
+    assert_eq!(
+        probes[0].as_ref().unwrap().free_kib,
+        (29.7 * GIB as f64) as u64
+    );
 }
 
 /// A prune that finds another prune running says so and is no failure, and a
@@ -144,10 +150,10 @@ fn a_host_with_no_speed_is_measured_and_a_host_needing_judgment_is_left() {
     assert_eq!(hosts[3].speed, None);
 }
 
-/// A host that was under the floor and is pruned above it, with no speed, is
-/// measured in the same pass.
+/// A host under the floor with no speed gets its prune started and no
+/// measuring: measuring waits for a run that finds it above the floor.
 #[test]
-fn a_pruned_host_with_no_speed_is_measured_after_its_prune() {
+fn a_host_under_the_floor_with_no_speed_is_not_measured_until_a_run_finds_it_above_it() {
     let mut hosts = [host("m1", None)];
     let mut probes = [probe(10.0, None)];
     let lines = fix_hosts(
@@ -156,13 +162,13 @@ fn a_pruned_host_with_no_speed_is_measured_after_its_prune() {
         30 * GIB,
         &Fixes {
             prune: &|_| Ok(()),
-            probe: &|_| probe(60.0, None),
-            measure: &|_| Ok(1.25),
+            probe: &|_| panic!("a started prune is not waited for"),
+            measure: &|_| panic!("a host under the floor is not measured"),
             stop_idle: &|_, _| panic!("no host is under memory pressure"),
         },
     );
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert_eq!(hosts[0].speed, Some(1.25));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(hosts[0].speed, None);
 }
 
 fn pressed(free_gib: f64) -> Probed {

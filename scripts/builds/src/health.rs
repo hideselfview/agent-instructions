@@ -2156,6 +2156,10 @@ pub fn cmd_health(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             )),
         }
     }
+    match crate::prune_schedule::health_started_lines(&tool.places) {
+        Ok(lines) => lines.iter().for_each(crate::output::note),
+        Err(error) => crate::output::note(error.text()),
+    }
     timing.done("release idle claims");
     if !stop_junk {
         // After the releases, so a worktree whose claim health just released
@@ -2329,33 +2333,22 @@ fn report(
     .into_iter()
     .unzip();
     timing.done("scan and probe hosts");
+    let started_prune = std::cell::Cell::new(false);
     let fixed = crate::health_fix::fix_hosts(
         &mut hosts,
         &mut probes,
         tool.rules.floor_kib,
         &crate::health_fix::Fixes {
-            prune: &|host| {
-                if host.target.is_none() {
-                    let none = crate::args::Args::of(crate::command::Command::Prune, &[])
-                        .map_err(|fault| fault.text())?;
-                    return crate::prune::cmd_prune(tool, &none).map_err(|fault| fault.text());
+            // One prune frees every host under the floor (`cmd_prune` prunes
+            // each host and relieves each one's app checkouts), so a second
+            // host under the floor starts none.
+            prune: &|_| {
+                if started_prune.replace(true) {
+                    return Ok(());
                 }
-                crate::host_setup::ask_builds_there(&tool.places, &ssh, host, "prune", "pruning")
-                    .map_err(|fault| fault.text())??;
-                // The host's own prune cannot remove its app checkouts: the
-                // lanes' sets are on this Mac.
-                let relieved = crate::lane_size::relieve_host(
-                    &tool.places,
-                    &ssh,
-                    host,
-                    (tool.rules.floor_kib, tool.now),
-                    crate::prune::Run::Real,
-                )
-                .map_err(|fault| fault.text())?;
-                for line in relieved {
-                    crate::output::note(line);
-                }
-                Ok(())
+                crate::prune_schedule::start_for_health(&tool.places, &tool.program)
+                    .map(drop)
+                    .map_err(|fault| fault.text())
             },
             probe: &|host| crate::host::probe(&tool.places, &ssh, host),
             measure: &|host| {

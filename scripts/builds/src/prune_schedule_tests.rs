@@ -1,5 +1,6 @@
 use super::*;
 use crate::testing::Scratch;
+use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn the_daemon_prunes_at_once_and_then_every_interval_after_the_later_of_a_finish_and_its_start() {
@@ -107,4 +108,60 @@ fn the_daemon_runs_prune_and_writes_what_it_says_to_the_prune_log() {
     run_once(&places, &exe);
     let said = std::fs::read_to_string(places.prune_log()).unwrap();
     assert_eq!(said, "ran prune\nsaid on stderr\n");
+}
+
+/// A stand-in for the builds program that says what it was asked to run.
+fn stand_in(scratch: &Scratch) -> std::path::PathBuf {
+    let exe = scratch.dir.join("builds-stand-in");
+    std::fs::write(&exe, "#!/bin/sh\necho \"ran $1\"\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    exe
+}
+
+/// Health starts a prune and goes on; a later run prints what the prune said,
+/// once.
+#[test]
+fn a_prune_health_started_says_its_lines_in_a_later_run_once() {
+    let scratch = Scratch::new("prune-for-health");
+    let tool = scratch.tool(0);
+    std::fs::create_dir_all(tool.places.daemon_dir()).unwrap();
+    assert_eq!(
+        health_started_lines(&tool.places).unwrap(),
+        Vec::<String>::new()
+    );
+    start_for_health(&tool.places, &stand_in(&scratch))
+        .unwrap()
+        .wait()
+        .unwrap();
+    assert_eq!(
+        health_started_lines(&tool.places).unwrap(),
+        ["the prune health started: ran prune"]
+    );
+    assert_eq!(
+        health_started_lines(&tool.places).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+/// While a prune runs, health starts none and prints none of the log.
+#[test]
+fn health_starts_no_prune_and_reads_no_log_while_one_runs() {
+    let scratch = Scratch::new("prune-for-health-busy");
+    let tool = scratch.tool(0);
+    std::fs::create_dir_all(tool.places.daemon_dir()).unwrap();
+    std::fs::write(tool.places.health_prune_log(), "half a line\n").unwrap();
+    let running = hold(&tool.places).unwrap();
+    let refused = start_for_health(&tool.places, &stand_in(&scratch))
+        .expect_err("refused")
+        .text();
+    assert!(refused.contains(BUSY), "{refused}");
+    assert_eq!(
+        health_started_lines(&tool.places).unwrap(),
+        Vec::<String>::new()
+    );
+    drop(running);
+    assert_eq!(
+        health_started_lines(&tool.places).unwrap(),
+        ["the prune health started: half a line"]
+    );
 }

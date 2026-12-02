@@ -3937,8 +3937,11 @@ STATUS, HEALTH AND THE DASHBOARD
                               command fixes with no judgment call, and says
                               in one line what each fix did: a host under
                               the free-disk floor gets the prune `builds
-                              prune` runs there and is probed again ("already
-                              pruning" when another prune holds the lock); a
+                              prune` runs, started in the background so that
+                              health does not wait for it (one prune frees
+                              every host; "already pruning" when another
+                              prune holds the lock), and the next health run
+                              prints what that prune said; a
                               host with no measured core speed gets it
                               measured, as `builds host setup` does without
                               its sudo steps; a host whose kernel reports

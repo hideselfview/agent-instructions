@@ -502,6 +502,12 @@ impl Places {
         self.daemon_dir().join("prune.log")
     }
 
+    /// What the `builds prune` that `builds health` started said, until a
+    /// later health run prints it (prune_schedule.rs).
+    pub fn health_prune_log(&self) -> PathBuf {
+        self.daemon_dir().join("health-prune.log")
+    }
+
     /// The socket the daemon answers on; one daemon per root.
     pub fn daemon_socket(&self) -> PathBuf {
         self.daemon_dir().join("socket")

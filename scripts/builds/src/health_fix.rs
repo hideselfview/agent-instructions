@@ -1,6 +1,7 @@
 //! What `builds health` fixes before it lists what needs acting on: each
 //! dispatch blocker that a command fixes with no judgment call. A build host
-//! under the free-disk floor gets the prune `builds prune` runs, a host with
+//! under the free-disk floor gets the prune `builds prune` runs, started in the
+//! background so that health does not wait for it, a host with
 //! no measured core speed gets its speed measured (`builds host setup`, without
 //! its sudo steps), a host under memory pressure gets the build daemons that
 //! no build uses stopped, and a claim on a worktree that nothing holds is
@@ -30,7 +31,8 @@ pub type Stopped = std::result::Result<Vec<String>, String>;
 /// How health fixes a host: `cmd_health` gives the real commands, and a test
 /// gives its own.
 pub struct Fixes<'a> {
-    /// Runs the prune on a host, or says why it failed.
+    /// Starts the prune that frees a host under the floor, in the background,
+    /// and returns at once, or says why it did not start.
     pub prune: &'a dyn Fn(&Host) -> std::result::Result<(), String>,
     /// Probes a host again.
     pub probe: &'a dyn Fn(&Host) -> Probed,
@@ -44,7 +46,8 @@ pub struct Fixes<'a> {
 
 /// Fixes each host of <hosts> that `host::takes_cargo` passes over for a
 /// reason builds can fix, with <fixes>. <probes> holds each host's probe, in
-/// the order of <hosts>. A host it prunes gets its probe read again, and a
+/// the order of <hosts>. A host under the floor gets a prune started, which
+/// runs on after health ends (`prune_schedule::start_for_health`), and a
 /// host it measures gets its speed. A host under memory pressure gets its
 /// idle build daemons stopped, and its probe read again when it stopped any,
 /// before anything judges whether the host takes work. Returns one line for each fix and each
@@ -64,20 +67,10 @@ pub fn fix_hosts(
         {
             let had = human(free_kib);
             match (fixes.prune)(host) {
-                Ok(()) => {
-                    *probe = (fixes.probe)(host);
-                    lines.push(match probe {
-                        Ok(after) => format!(
-                            "pruned {place}, which had {had} free, under the floor of {}: it has {} free now",
-                            human(floor_kib),
-                            human(after.free_kib)
-                        ),
-                        Err(error) => format!(
-                            "pruned {place}, which had {had} free, under the floor of {}, but it did not answer the next probe: {error}",
-                            human(floor_kib)
-                        ),
-                    });
-                }
+                Ok(()) => lines.push(format!(
+                    "started a prune for {place}, which has {had} free, under the floor of {}: a later health run says what it did",
+                    human(floor_kib)
+                )),
                 Err(said) if said.contains(crate::prune_schedule::BUSY) => lines.push(format!(
                     "{place} has {had} free, under the floor of {}: already pruning",
                     human(floor_kib)
