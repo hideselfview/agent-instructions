@@ -522,18 +522,20 @@ fn removing_a_checkout_an_agent_owns_tells_the_agent_why() {
 }
 
 #[test]
-fn the_floor_never_removes_a_checkout_an_agent_owns() {
-    let world = World::new("size-floor-owned", "m1:app-1\nm1:app-2\n");
+fn the_floor_removes_a_checkout_an_agent_owns_after_the_others_and_only_while_no_build_holds_it() {
+    let world = World::new("size-floor-owned", "m1:app-1\nm1:app-2\nm1:app-3\n");
     let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
+    let other = crate::app_owner::tests::owner_in(&world.scratch, "other");
     {
         let _guard = Queue::of(&world.places, "demo", Lane::ANDROID)
             .guard()
             .unwrap();
         crate::app_owner::give(&world.places, "demo", Lane::ANDROID, &agent, "m1:app-1").unwrap();
+        crate::app_owner::give(&world.places, "demo", Lane::ANDROID, &other, "m1:app-3").unwrap();
     }
-    // The agent's checkout went unused for longest.
+    // The first agent's checkout went unused for longest.
     std::fs::create_dir_all(world.places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
-    for (entry, ago) in [("m1:app-1", 9), ("m1:app-2", 1)] {
+    for (entry, ago) in [("m1:app-1", 9), ("m1:app-2", 1), ("m1:app-3", 2)] {
         std::fs::write(
             world
                 .places
@@ -542,13 +544,34 @@ fn the_floor_never_removes_a_checkout_an_agent_owns() {
         )
         .unwrap();
     }
-    let (found, owned) = removable(&world.places, &world.ssh, &|_| true).unwrap();
-    let order: Vec<&str> = found
+    let found = removable(&world.places, &world.ssh, &|_| true).unwrap();
+    let order: Vec<(&str, bool)> = found
         .iter()
-        .map(|removable| removable.entry.as_str())
+        .map(|removable| (removable.entry.as_str(), removable.owned))
         .collect();
-    assert_eq!(order, ["m1:app-2"]);
-    assert_eq!(owned, ["m1:app-1 of demo's android app checkouts"]);
+    assert_eq!(
+        order,
+        [("m1:app-2", false), ("m1:app-1", true), ("m1:app-3", true)]
+    );
+    // Under the floor on host m1, with every checkout free, the owned one
+    // goes after the others; a build that holds one keeps it.
+    const GIB: u64 = 1024 * 1024;
+    world.host_has(10, 2.0, 10 * GIB);
+    let host = crate::host::read_remote(&world.places).unwrap().remove(0);
+    let lines = relieve_host(&world.places, &world.ssh, &host, (30 * GIB, NOW), Run::Real).unwrap();
+    assert_eq!(world.entries(), ["m1:app-3"], "{lines:?}");
+    assert!(
+        lines.iter().any(|line| line.starts_with("removed m1:app-1")
+            && line.contains("an agent owned it, and takes another checkout")),
+        "{lines:?}"
+    );
+    let said = crate::app_owner::take_notice(&world.places, "demo", Lane::ANDROID, &agent).unwrap();
+    assert!(said.is_some_and(|said| said.contains("m1:app-1")));
+    // The lane's last checkout stays, owned or not.
+    assert_eq!(
+        crate::app_owner::take_notice(&world.places, "demo", Lane::ANDROID, &other).unwrap(),
+        None
+    );
 }
 
 #[test]
