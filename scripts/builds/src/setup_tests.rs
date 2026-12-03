@@ -1,5 +1,4 @@
 use super::*;
-use crate::claim::write_claim;
 use crate::lane::Lane;
 use crate::testing::{Scratch, fill, git, repo};
 
@@ -27,7 +26,7 @@ fn links_each_path_and_deletes_a_folder_over_its_cap() {
 
     fill(&root.join("target/blob"), 2048);
     fill(&root.join("nested/out/small"), 100);
-    setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    crate::prune::prune_root(&tool, &root, &checkout, crate::prune::Run::Real, 0, 0).unwrap();
     assert!(
         root.join("target").is_dir(),
         "the folder over its cap was not recreated"
@@ -39,35 +38,6 @@ fn links_each_path_and_deletes_a_folder_over_its_cap() {
     assert!(
         root.join("nested/out/small").exists(),
         "a folder under its cap was deleted"
-    );
-}
-
-#[test]
-fn a_claimed_worktree_keeps_its_folder_over_its_cap() {
-    let scratch = Scratch::new("setup-claimed");
-    let tool = scratch.tool(0);
-    let main = scratch.dir.join("demo");
-    repo(&main, "target 1M\n");
-    let side = scratch.dir.join("demo-worktrees/side-1");
-    git(
-        &main,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            &side.display().to_string(),
-        ],
-    );
-    let checkout = Checkout::find(&side.display().to_string()).unwrap();
-    write_claim(&checkout, "agent A", tool.now, None).unwrap();
-    setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
-    let root = tool.places.root.join("demo/side-1");
-    fill(&root.join("target/blob"), 2048);
-    setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
-    assert!(
-        root.join("target/blob").exists(),
-        "a claimed worktree's folder was deleted"
     );
 }
 
@@ -97,7 +67,7 @@ fn the_app_checkout_takes_its_own_cap() {
     std::fs::write(tool.places.app_checkouts_file("demo", Lane::MAC), "app-1\n").unwrap();
     for (checkout, root) in &roots {
         fill(&root.join("target/blob"), 2048);
-        setup(&tool, &crate::testing::no_ssh(), checkout).unwrap();
+        crate::prune::prune_root(&tool, root, checkout, crate::prune::Run::Real, 0, 0).unwrap();
     }
     assert!(
         !roots[0].1.join("target/blob").exists(),
@@ -171,7 +141,7 @@ fn a_lane_checkout_takes_the_app_cap_only_on_the_folders_its_lane_builds_into() 
     for (checkout, root) in &roots {
         fill(&root.join("xcode/blob"), 2048);
         fill(&root.join("gradle/blob"), 2048);
-        setup(&tool, &crate::testing::no_ssh(), checkout).unwrap();
+        crate::prune::prune_root(&tool, root, checkout, crate::prune::Run::Real, 0, 0).unwrap();
     }
     assert!(
         !roots[0].1.join("xcode/blob").exists(),

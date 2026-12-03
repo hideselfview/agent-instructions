@@ -76,7 +76,7 @@ pub fn sccache_config_holds(home: &Path, cap_kib: u64) -> Result<bool> {
 
 /// Writes <content> to <file> unless <file> already holds the same settings;
 /// returns whether it wrote.
-fn write_if_changed(file: &Path, content: &str) -> Result<bool> {
+pub(crate) fn write_if_changed(file: &Path, content: &str) -> Result<bool> {
     if let Ok(existing) = std::fs::read_to_string(file)
         && settings(&existing) == settings(content)
     {
@@ -467,6 +467,7 @@ pub fn cmd_install(tool: &Tool) -> Result<()> {
     }
     crate::cargo_program::install_all(home)?;
     run_sccache_server(&tool.places, &tool.system)?;
+    crate::cleanup_service::install(&tool.places, &tool.system)?;
     crate::programs::remove_others(home, &[])?;
     // xcodebuild runs without -derivedDataPath, and the Xcode app, write
     // here.

@@ -80,7 +80,7 @@ pub enum FindingKind {
     Load,
     /// A host near its limit of processes per user (proc_limit.rs).
     ProcessLimit,
-    /// No `builds prune` finished lately (prune_schedule.rs).
+    /// No cleanup finished lately (cleanup.rs).
     Prune,
     /// A process whose caller is gone (orphans.rs).
     Orphan,
@@ -2238,28 +2238,7 @@ pub fn cmd_health(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             )),
         }
     }
-    match crate::prune_schedule::health_started_lines(&tool.places) {
-        Ok(lines) => lines.iter().for_each(crate::output::note),
-        Err(error) => crate::output::note(error.text()),
-    }
     timing.done("release idle claims");
-    if !stop_junk {
-        // After the releases, so a worktree whose claim health just released
-        // goes in the same check.
-        let retired = tool.roots().and_then(|roots| {
-            crate::free_worktrees::retire_free(tool, &roots, crate::prune::Run::Real)
-        });
-        if let Err(error) = retired {
-            release_failures.push(Advice::run(
-                format!(
-                    "Builds could not retire the free worktrees. {} Check again with",
-                    error.text()
-                ),
-                "builds prune".to_string(),
-            ));
-        }
-    }
-    timing.done("retire free worktrees");
     let result = report(tool, json, stop_junk, release_failures.clone(), &mut timing);
     if let Some(line) = timing.slow_line() {
         crate::output::note(line);
@@ -2422,10 +2401,10 @@ fn report(
         &mut probes,
         tool.rules.floor_kib,
         &crate::health_fix::Fixes {
-            prune: &|| {
-                crate::prune_schedule::start_for_health(&tool.places, &tool.program)
-                    .map(drop)
-                    .map_err(|fault| fault.text())
+            prune: &|| match crate::cleanup::ask(tool, crate::cleanup::Request::default()) {
+                Ok(crate::cleanup::Asked::Started) => Ok(()),
+                Ok(crate::cleanup::Asked::AlreadyRunning) => Err(crate::cleanup::BUSY.to_string()),
+                Err(fault) => Err(fault.text()),
             },
             probe: &|host| crate::host::probe(&tool.places, &ssh, host),
             measure: &|host| {
@@ -2517,7 +2496,7 @@ fn report(
     timing.done("finish health");
     health.findings.extend(claim_findings(release_failures));
     health.findings.extend(dashboard_finding(dashboard));
-    let (prune_line, prune_late) = crate::prune_schedule::health(&tool.places, tool.now);
+    let (prune_line, prune_late) = crate::cleanup::health(&tool.places, tool.now);
     health.findings.extend(
         prune_late
             .into_iter()

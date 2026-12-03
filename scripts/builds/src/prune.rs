@@ -10,9 +10,9 @@ use std::process::Command;
 use crate::checkout::{Checkout, Root};
 use crate::evict::{Evicted, Recreate, Removal};
 use crate::fail;
-use crate::fail::{Context, Fail, Result};
+use crate::fail::{Context, Result};
 use crate::free_worktrees::retire_free;
-use crate::manifest::{SHARED_CACHES, SharedCache, build_dirs, has_manifest};
+use crate::manifest::{SHARED_CACHES, SharedCache, build_dirs};
 use crate::output::note;
 use crate::places::{DERIVED_DATA_CAP_KIB, DERIVED_DATA_IDLE_MINUTES, FLOOR_IDLE_MINUTES, Places};
 use crate::roots::delete;
@@ -23,26 +23,6 @@ use crate::trees::prune_trees;
 use crate::units;
 use crate::usage::Measure;
 use boards::{git, git_text};
-
-/// The command that requests cleanup. Setup warns about refused moves and
-/// still checks the hard free-space floor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pruner {
-    Setup,
-    Prune,
-}
-
-impl Pruner {
-    pub(crate) fn after_move<T>(self, result: Result<T>) -> Result<Option<T>> {
-        match (self, result) {
-            (Self::Setup, Err(error @ Fail::Move { .. })) => {
-                note(format!("warning: {}; builds kept the entry", error.text()));
-                Ok(None)
-            }
-            (_, result) => result.map(Some),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Run {
@@ -77,7 +57,6 @@ pub fn prune_root(
     run: Run,
     idle: u64,
     warm_idle: u64,
-    pruner: Pruner,
 ) -> Result<()> {
     let manifest = build_dirs(&checkout.top)?;
     let folders: Vec<PathBuf> = manifest
@@ -89,9 +68,7 @@ pub fn prune_root(
         return Ok(());
     }
     let lane = checkout.app_lane(&tool.places)?;
-    let mut freed = prune_copies(tool, root, &manifest, lane, run)?;
-    freed.extend(prune_trees(tool, root, checkout, &folders, run, pruner)?);
-    let claimed = checkout.claim_file().is_file();
+    let freed = prune_trees(tool, root, checkout, &folders, run)?;
     // Measured together, after the pruning: deleting one folder changes no
     // other's size.
     let measures = tool.measure_all(&folders)?;
@@ -113,7 +90,7 @@ pub fn prune_root(
             kib = kib.saturating_sub(pruned);
         }
         let app = entry.is_app_in(lane);
-        let cap_kib = entry.cap_kib(app);
+        let cap_kib = entry.cap_kib(app).min(crate::places::BUILD_FOLDER_CAP_KIB);
         let idle = if checkout.is_main() || app {
             warm_idle
         } else {
@@ -126,12 +103,8 @@ pub fn prune_root(
         } else {
             continue;
         };
-        // A claimed worktree's agent is mid-task; emptying its folder costs it
-        // a cold rebuild of every dependency, as the floor's exemption says.
-        if claimed {
-            note(format!("claimed, kept: {} ({reason})", folder.display()));
-            continue;
-        }
+        // A folder a build uses stays (`delete_folder` says so); an idle one
+        // goes, claimed or not, and builds again from sccache.
         let deleted = delete_folder(
             tool,
             &folder,
@@ -141,81 +114,9 @@ pub fn prune_root(
             Removal::Background,
             "; the next build refills it",
         );
-        pruner.after_move(deleted)?;
+        deleted?;
     }
     Ok(())
-}
-
-/// The rules for a checkout's build copies. In every checkout, `units::prune`
-/// deletes an incremental folder once nothing has written to it for the idle
-/// hours: main's builds compile incrementally, and in the other checkouts a
-/// repo's lint wrapper may keep an incremental folder for the crates it lints
-/// (bae's scripts/clippy-rustc-wrapper.sh) while every other crate builds
-/// without incremental compilation. The build folder's cap bounds what is
-/// left.
-fn cargo_ages(tool: &Tool) -> units::prune::Ages {
-    units::prune::Ages::new(tool.rules.unused_days, tool.rules.incremental_hours)
-}
-
-/// `builds units after-build <checkout>`, which `builds cargo` starts as it
-/// exits: deletes the build copies in <checkout>'s folders that the build
-/// replaced, and the rest `units::prune` deletes, once nothing holds the
-/// checkout's guard or a profile folder's lock.
-pub fn prune_after_build(tool: &Tool, checkout: &Checkout) -> Result<()> {
-    if !has_manifest(&checkout.top) {
-        return Ok(());
-    }
-    let root = checkout.build_root(&tool.places);
-    let lane = checkout.app_lane(&tool.places)?;
-    prune_copies(tool, &root, &build_dirs(&checkout.top)?, lane, Run::Real)?;
-    Ok(())
-}
-
-/// `units::prune` for the cargo folders of a checkout's <manifest> in <root>: the folders its
-/// own lane builds into when it is an app checkout, which keep one copy of
-/// each build product (`APP_COPIES_KEEP`), and the others, which keep two
-/// (`CHECKOUT_COPIES_KEEP`), as well as `cargo_ages` says.
-/// Returns the KiB freed per folder.
-fn prune_copies(
-    tool: &Tool,
-    root: &Path,
-    manifest: &[crate::manifest::BuildDir],
-    lane: Option<crate::lane::Lane>,
-    run: Run,
-) -> Result<Vec<(PathBuf, u64)>> {
-    let (own, rest): (Vec<_>, Vec<_>) = manifest
-        .iter()
-        .map(|entry| (root.join(&entry.path), entry.is_app_in(lane)))
-        .filter(|(folder, _)| folder.is_dir())
-        .partition(|(_, own)| *own);
-    let ages = cargo_ages(tool);
-    let mut freed = Vec::new();
-    for (folders, ages) in [
-        (
-            rest,
-            ages.clone().surplus(
-                crate::places::CHECKOUT_COPIES_KEEP,
-                crate::places::CHECKOUT_COPIES_IDLE_HOURS,
-            ),
-        ),
-        (
-            own,
-            ages.surplus(
-                crate::places::APP_COPIES_KEEP,
-                crate::places::APP_COPIES_IDLE_HOURS,
-            ),
-        ),
-    ] {
-        let folders: Vec<PathBuf> = folders.into_iter().map(|(folder, _)| folder).collect();
-        freed.extend(units::prune::prune(
-            &tool.system,
-            &ages,
-            run,
-            &folders,
-            &tool.changed,
-        )?);
-    }
-    Ok(freed)
 }
 
 /// Deletes <folder> for <reason>, removing it as <removal> says, or says it
@@ -285,7 +186,7 @@ pub fn derived_data(tool: &Tool) -> Result<(Measure, Vec<Entry>)> {
 /// is over its cap, each one nothing wrote to in the last FLOOR_IDLE_MINUTES
 /// (a one-off run between two steps holds no file open). An entry in use is
 /// kept.
-pub fn prune_derived_data(tool: &Tool, run: Run, idle: u64, pruner: Pruner) -> Result<()> {
+pub fn prune_derived_data(tool: &Tool, run: Run, idle: u64) -> Result<()> {
     let dir = tool.places.derived_data();
     if !dir.is_dir() {
         return Ok(());
@@ -322,7 +223,7 @@ pub fn prune_derived_data(tool: &Tool, run: Run, idle: u64, pruner: Pruner) -> R
             Removal::Background,
             "",
         );
-        if pruner.after_move(deleted)? == Some(true) {
+        if deleted? {
             total = total.saturating_sub(entry.kib);
         }
     }
@@ -382,7 +283,6 @@ fn copy_preserving(from: &Path, to: &Path) -> Result<()> {
 fn prune_caches(
     tool: &Tool,
     run: Run,
-    pruner: Pruner,
     capped: &[SharedCache],
     copy: impl Fn(&Path, &Path) -> Result<()>,
 ) -> Result<()> {
@@ -425,13 +325,13 @@ fn prune_caches(
                 crate::evict::replace(&tool.places, &tool.system, &dir, &|live, replacement| {
                     copy_settings(live, replacement, cache.settings, &copy)
                 });
-            match pruner.after_move(moved)? {
-                Some(Evicted::Deleted) => note(format!(
+            match moved? {
+                Evicted::Deleted => note(format!(
                     "deleted {} ({reason}); every checkout downloads into it again",
                     dir.display()
                 )),
-                Some(Evicted::InUse) => note(format!("in use, kept: {} ({reason})", dir.display())),
-                Some(Evicted::Gone) | None => {}
+                Evicted::InUse => note(format!("in use, kept: {} ({reason})", dir.display())),
+                Evicted::Gone => {}
             }
         }
     }
@@ -439,23 +339,23 @@ fn prune_caches(
 }
 
 /// Prunes caches and temporary output both setup and explicit prune own.
-pub fn prune_shared(tool: &Tool, run: Run, pruner: Pruner) -> Result<()> {
-    prune_caches(tool, run, pruner, SHARED_CACHES, copy_preserving)?;
-    pruner.after_move(crate::shots_cache::prune(tool, run))?;
-    pruner.after_move(crate::review::texts::prune(tool, run))?;
-    pruner.after_move(crate::web_picture::prune(tool, run))?;
-    pruner.after_move(crate::agent_prune::prune(tool, run))?;
+pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
+    prune_caches(tool, run, SHARED_CACHES, copy_preserving)?;
+    crate::shots_cache::prune(tool, run)?;
+    crate::review::texts::prune(tool, run)?;
+    crate::web_picture::prune(tool, run)?;
+    crate::agent_prune::prune(tool, run)?;
     prune_test_temps(tool, run)?;
-    prune_temp_builds(tool, run, pruner)?;
+    prune_temp_builds(tool, run)?;
     prune_scratchpads(tool, run)
 }
 
 /// Prune build tools and check free space after the other cleanup steps.
-pub fn prune_tools_and_floor(tool: &Tool, roots: &[Root], run: Run, pruner: Pruner) -> Result<()> {
+pub fn prune_tools_and_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     prune_cargo_git(tool, roots, run)?;
     prune_installed(tool, roots, run)?;
     crate::built_tools::prune_tools(&tool.places, roots, run)?;
-    crate::floor::keep_floor(tool, roots, pruner, run)
+    crate::floor::keep_floor(tool, roots, run)
 }
 
 /// The entries one listing rule picks, deleted together, or counted on a
@@ -664,18 +564,13 @@ pub fn prune_test_temps(tool: &Tool, run: Run) -> Result<()> {
 /// Build output in the temporary folders: each one nothing wrote to in the
 /// last FLOOR_IDLE_MINUTES (a build between two of its steps holds no file
 /// open) and no process holds a file in is deleted.
-fn prune_temp_builds(tool: &Tool, run: Run, pruner: Pruner) -> Result<()> {
+fn prune_temp_builds(tool: &Tool, run: Run) -> Result<()> {
     let folders = temp_build_folders(&tool.places)?;
-    prune_listed_temp_builds(tool, run, folders, pruner)
+    prune_listed_temp_builds(tool, run, folders)
 }
 
 /// `prune_temp_builds` of the <folders> it listed.
-fn prune_listed_temp_builds(
-    tool: &Tool,
-    run: Run,
-    folders: Vec<PathBuf>,
-    pruner: Pruner,
-) -> Result<()> {
+fn prune_listed_temp_builds(tool: &Tool, run: Run, folders: Vec<PathBuf>) -> Result<()> {
     let measures = tool.measure_all(&folders)?;
     for (folder, measured) in folders.into_iter().zip(measures) {
         // No newest write: the folder was deleted after the listing.
@@ -695,7 +590,7 @@ fn prune_listed_temp_builds(
             Removal::Background,
             "",
         );
-        pruner.after_move(deleted)?;
+        deleted?;
     }
     Ok(())
 }
@@ -863,40 +758,12 @@ fn naming_texts(tops: &[&Path], files: &[String]) -> std::result::Result<Vec<Str
     Ok(texts)
 }
 
-/// `builds prune [--dry-run] [--idle <minutes> [--include-warm]]`. Also
+/// What a cleanup does (cleanup.rs runs it under the cleanup lock). Also
 /// retires the free side worktrees, removes the
-/// worktrees on the hosts that no checkout's jobs use, runs each host's
-/// own prune with the same options (`prune_hosts`), and then removes app
-/// checkouts on a host still under the floor (`lane_size::relieve_hosts`). A prune that
-/// deletes holds the prune lock while it runs and records when it finished
-/// (prune_schedule.rs).
-pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
-    let run = if args.switch("dry-run") {
-        Run::Dry
-    } else {
-        Run::Real
-    };
-    let warm = args.switch("include-warm");
-    let idle: u64 = match args.value("idle")? {
-        None => 0,
-        Some(minutes) => {
-            if minutes.is_empty() || !minutes.bytes().all(|b| b.is_ascii_digit()) {
-                fail!("prune: --idle takes minutes");
-            }
-            minutes
-                .parse()
-                .context(|| "prune: --idle takes minutes".to_string())?
-        }
-    };
-    if warm && idle == 0 {
-        fail!("prune: --include-warm needs --idle");
-    }
-    tool.places.require_volume()?;
-    let _running = if run.dry() {
-        None
-    } else {
-        Some(crate::prune_schedule::hold(&tool.places)?)
-    };
+/// worktrees on the hosts that no checkout's jobs use, asks each host's
+/// own prune with <options> (`prune_hosts`), and then removes app
+/// checkouts on a host still under the floor (`lane_size::relieve_hosts`).
+pub fn clean(tool: &Tool, run: Run, idle: u64, warm: bool, options: &[String]) -> Result<()> {
     // Before the roots are pruned: a worktree about to go has nothing to prune.
     retire_free(tool, &tool.roots()?, run)?;
     // Remove the host worktrees after retire_free runs, because the jobs of
@@ -909,7 +776,7 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     };
     crate::remote_worktrees::prune(&tool.places, &ssh, run, job_idle)?;
     crate::lane_size::shrink_all(&tool.places, &ssh, run, crate::app_timing::now())?;
-    prune_hosts(&tool.places, &ssh, args.words())?;
+    prune_hosts(&tool.places, &ssh, options)?;
     crate::lane_size::relieve_hosts(&tool.places, &ssh, tool.rules.floor_kib, run, tool.now)?;
     let roots = tool.roots()?;
     for root in &roots {
@@ -935,7 +802,6 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             run,
             idle,
             if warm { idle } else { 0 },
-            Pruner::Prune,
         )?;
     }
     let derived_idle = if idle > 0 && idle < DERIVED_DATA_IDLE_MINUTES {
@@ -943,14 +809,13 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     } else {
         DERIVED_DATA_IDLE_MINUTES
     };
-    prune_derived_data(tool, run, derived_idle, Pruner::Prune)?;
-    prune_shared(tool, run, Pruner::Prune)?;
+    prune_derived_data(tool, run, derived_idle)?;
+    prune_shared(tool, run)?;
     prune_agents(tool, run)?;
     // Read again: the roots of the checkouts that are gone were deleted above.
-    prune_tools_and_floor(tool, &tool.roots()?, run, Pruner::Prune)?;
+    prune_tools_and_floor(tool, &tool.roots()?, run)?;
     if !run.dry() {
         empty_trash(tool)?;
-        crate::prune_schedule::record_finished(&tool.places, crate::app_timing::now())?;
     }
     crate::sizes::forget_unrooted(&tool.places)
 }

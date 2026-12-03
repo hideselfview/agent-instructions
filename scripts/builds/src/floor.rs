@@ -19,23 +19,17 @@
 //! and the build goes on. Only under the hard floor does setup fail, rather
 //! than let the build run out of space halfway.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::checkout::{Checkout, Root};
 use crate::evict::{Evicted, Recreate, Removal};
-use crate::fail::{Fail, Result};
+use crate::fail::Result;
 use crate::manifest::{SHARED_CACHES, SharedCache, build_dirs};
 use crate::output::note;
-use crate::places::{
-    FLOOR_CRAMPED_IDLE_HOURS, FLOOR_CRAMPED_KEEP, FLOOR_IDLE_MINUTES,
-    FLOOR_INCREMENTAL_IDLE_MINUTES,
-};
-use crate::prune::{Pruner, Run, delete_folder, derived_data, replace_cache};
-use crate::text::{counted, human, human_bytes, local_minute};
+use crate::places::FLOOR_IDLE_MINUTES;
+use crate::prune::{Run, delete_folder, derived_data, replace_cache};
+use crate::text::{human, local_minute};
 use crate::tool::Tool;
-use crate::units::OpenFiles;
-use crate::units::idle::{Outcome, delete_idle, idle_increments};
 use crate::usage::Measure;
 
 /// A build folder the floor may delete, with what it takes.
@@ -44,25 +38,23 @@ struct Candidate {
     measured: Measure,
 }
 
-/// Is <checkout> one that no agent or job works in: a side worktree no agent
-/// claims, or a job worktree on a host that no job claims? A claimed
-/// worktree has an agent or a job at work in it; an agent may go quiet for an
-/// hour between builds, and deleting its folders costs it a cold rebuild of
-/// every dependency.
-fn unclaimed(checkout: &Checkout) -> bool {
-    (checkout.is_side() && !checkout.claim_file().is_file())
-        || (checkout.is_job() && !checkout.job_claim_folder().exists())
+/// Is <checkout> one whose build folders the floor may delete: a side
+/// worktree, or a job worktree on a host that no job claims? A folder that a
+/// build uses or wrote to in the last FLOOR_IDLE_MINUTES stays (`Evicted::InUse`
+/// and `written_within`), and a deleted folder builds again from sccache.
+fn deletable(checkout: &Checkout) -> bool {
+    checkout.is_side() || (checkout.is_job() && !checkout.job_claim_folder().exists())
 }
 
 /// The build folders the floor may delete, least recently written first:
-/// every unclaimed side or job worktree's (`unclaimed`), and every app
+/// every side worktree's and unclaimed job worktree's (`deletable`), and every app
 /// checkout's but those its lane builds into.
 fn floor_candidates(tool: &Tool, roots: &[Root]) -> Result<Vec<Candidate>> {
     let mut paths = Vec::new();
     for root in roots {
         let Some(checkout) = &root.live else { continue };
         let lane = root.app_lane(&tool.places)?;
-        if lane.is_none() && !unclaimed(checkout) {
+        if lane.is_none() && !deletable(checkout) {
             continue;
         }
         for entry in build_dirs(&checkout.top)? {
@@ -99,7 +91,6 @@ fn floor_candidates(tool: &Tool, roots: &[Root]) -> Result<Vec<Candidate>> {
 struct Free<'a> {
     tool: &'a Tool,
     run: Run,
-    pruner: Pruner,
     kib: u64,
 }
 
@@ -119,124 +110,11 @@ impl Free<'_> {
     /// folder in use stays.
     fn delete(&mut self, path: &Path, kib: u64, recreate: Recreate, why: &str) -> Result<()> {
         let deleted = delete_folder(self.tool, path, self.run, why, recreate, Removal::Now, "");
-        if self.pruner.after_move(deleted)? == Some(true) {
+        if deleted? {
             self.freed(kib)?;
         }
         Ok(())
     }
-}
-
-/// What became of one profile folder's idle incremental folders.
-#[derive(Default)]
-struct Tally {
-    deleted: usize,
-    bytes: u64,
-    locked: usize,
-    held: usize,
-}
-
-/// Deletes the incremental folders nothing wrote anywhere inside for
-/// FLOOR_INCREMENTAL_IDLE_MINUTES, in every live checkout's build folders,
-/// claimed ones, main's and the app checkout's too, least recently written
-/// first, until the volume has <target> free; says what went from each
-/// profile folder and what stayed.
-fn delete_idle_increments(tool: &Tool, roots: &[Root], free: &mut Free, target: u64) -> Result<()> {
-    let mut folders = Vec::new();
-    for root in roots {
-        let Some(checkout) = &root.live else { continue };
-        for entry in build_dirs(&checkout.top)? {
-            let folder = root.path.join(&entry.path);
-            if folder.is_dir() {
-                // lsof names files by their real path.
-                folders.push(std::fs::canonicalize(&folder).unwrap_or(folder));
-            }
-        }
-    }
-    let before = (tool.now - (FLOOR_INCREMENTAL_IDLE_MINUTES * 60) as i64) as f64;
-    let increments = idle_increments(&folders, before)?;
-    let mut open_files = OpenFiles::new(&tool.system, &folders);
-    let mut tallies: BTreeMap<PathBuf, Tally> = BTreeMap::new();
-    for increment in &increments {
-        if free.kib >= target {
-            break;
-        }
-        let outcome = delete_idle(increment, before, open_files.get()?, free.run)?;
-        let tally = tallies.entry(increment.profile.clone()).or_default();
-        match outcome {
-            Outcome::Deleted(bytes) => {
-                tally.deleted += 1;
-                tally.bytes += bytes;
-                free.freed(bytes / 1024)?;
-            }
-            Outcome::Locked => tally.locked += 1,
-            Outcome::Held => tally.held += 1,
-            Outcome::Written => {}
-        }
-    }
-    let verb = free.run.deleted();
-    for (profile, tally) in &tallies {
-        if tally.deleted > 0 {
-            note(format!(
-                "{verb} {} nothing wrote to in {FLOOR_INCREMENTAL_IDLE_MINUTES}m from {} ({})",
-                counted(tally.deleted, "incremental folder", "incremental folders"),
-                profile.display(),
-                human_bytes(tally.bytes)
-            ));
-        }
-        if tally.locked > 0 {
-            note(format!(
-                "kept {} in {}: a build holds its lock",
-                counted(
-                    tally.locked,
-                    "idle incremental folder",
-                    "idle incremental folders"
-                ),
-                profile.display()
-            ));
-        }
-        if tally.held > 0 {
-            note(format!(
-                "kept {} in {}: a process holds their files",
-                counted(
-                    tally.held,
-                    "idle incremental folder",
-                    "idle incremental folders"
-                ),
-                profile.display()
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Deletes the build copies in every checkout's cargo folders, claimed ones
-/// too, that nothing used for FLOOR_CRAMPED_IDLE_HOURS hours and that are
-/// beyond the FLOOR_CRAMPED_KEEP newest copies of the same thing, and the
-/// build files no fingerprint names that nothing used for that long
-/// (`units::prune`), one checkout at a time until the volume has <target>
-/// free. It takes each folder's guard and each profile folder's lock as any
-/// units prune does, so a folder a build uses stays whole. Says, for each
-/// profile folder, what it deleted.
-fn delete_surplus_copies(tool: &Tool, roots: &[Root], free: &mut Free, target: u64) -> Result<()> {
-    let ages = crate::units::prune::Ages::new(tool.rules.unused_days, tool.rules.incremental_hours)
-        .surplus(FLOOR_CRAMPED_KEEP, FLOOR_CRAMPED_IDLE_HOURS);
-    for root in roots {
-        if free.kib >= target {
-            break;
-        }
-        let Some(checkout) = &root.live else { continue };
-        let mut folders = Vec::new();
-        for entry in build_dirs(&checkout.top)? {
-            let folder = root.path.join(&entry.path);
-            if folder.is_dir() {
-                folders.push(folder);
-            }
-        }
-        let freed =
-            crate::units::prune::prune(&tool.system, &ages, free.run, &folders, &tool.changed)?;
-        free.freed(freed.iter().map(|(_, kib)| kib).sum())?;
-    }
-    Ok(())
 }
 
 /// Deletes what the shared caches hold that nothing wrote to in
@@ -282,18 +160,18 @@ fn shrink_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
             free.freed(measured.kib)?;
             continue;
         }
-        match free.pruner.after_move(replace_cache(tool, cache, &dir))? {
-            Some(Evicted::Deleted) => {
+        match replace_cache(tool, cache, &dir)? {
+            Evicted::Deleted => {
                 note(format!("deleted {} ({why})", dir.display()));
                 // The old contents hold their space until the trash is empty.
                 crate::trash::empty_now(&tool.places)?;
                 free.freed(measured.kib)?;
             }
-            Some(Evicted::InUse) => note(format!(
+            Evicted::InUse => note(format!(
                 "kept the shared cache {}: a process holds its files",
                 dir.display()
             )),
-            Some(Evicted::Gone) | None => {}
+            Evicted::Gone => {}
         }
     }
     Ok(())
@@ -375,28 +253,22 @@ pub fn remove_worktree(
 }
 
 /// Brings the volume's free space up to the target, the floor plus its
-/// margin, once <pruner> finds it under where that pruner starts (`Pruner`),
-/// waiting for each deletion so the next free-space reading counts it: the
-/// trash, the roots of checkouts that are gone, DerivedData's entries, every
-/// checkout's idle incremental folders, every checkout's older build copies
-/// (`delete_surplus_copies`), then whole folders of the other
+/// margin, once it is under the target, waiting for each deletion so the
+/// next free-space reading counts it: the trash, the roots of checkouts that
+/// are gone, DerivedData's entries, then whole build folders of the
 /// checkouts, then the shared caches' idle contents (`shrink_caches`), each
 /// least recently written first and only when nothing is using it or wrote
-/// to it lately, and last, in prune only, the app checkouts no build holds
+/// to it lately, and last the app checkouts no build holds
 /// (`remove_app_checkouts`). Says what it deleted and the free space
 /// after. When everything left is in use, freshly written or kept and the
-/// volume is still under the floor, it warns, naming the biggest folders, and
-/// setup fails under the hard floor. A dry <run> deletes nothing and says
-/// what it would delete.
-pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Result<()> {
+/// volume is still under the floor, it warns, naming the biggest folders.
+/// Only the cleanup service calls this (cleanup.rs). A dry <run> deletes
+/// nothing and says what it would delete.
+pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     let floor = tool.rules.floor_kib;
     let target = tool.rules.floor_target_kib();
     let start = tool.free_kib()?;
-    let starts_under = match pruner {
-        Pruner::Setup => floor,
-        Pruner::Prune => target,
-    };
-    if start >= starts_under {
+    if start >= target {
         return Ok(());
     }
     let under = if start < floor {
@@ -413,21 +285,15 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
     } else {
         "deleting"
     };
-    let last = match pruner {
-        Pruner::Prune => {
-            ", then the app checkouts no build holds, those no agent owns first and then the ones an agent that runs owns, the one no build used for longest first, keeping each lane's last"
-        }
-        Pruner::Setup => "",
-    };
+    let last = ", then the app checkouts no build holds, those no agent owns first and then the ones an agent that runs owns, the one no build used for longest first, keeping each lane's last";
     note(format!(
-        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then incremental folders nothing wrote to in {FLOOR_INCREMENTAL_IDLE_MINUTES}m, then the build copies beyond the {FLOOR_CRAMPED_KEEP} newest of each thing that nothing used for {FLOOR_CRAMPED_IDLE_HOURS}h in every checkout, claimed ones too, then idle build folders of unclaimed side and job worktrees, least recently written first, then what the shared caches hold that nothing wrote to in {FLOOR_IDLE_MINUTES}m{last}, until it has {} free",
+        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then whole idle build folders of the side worktrees and unclaimed job worktrees, least recently written first, then what the shared caches hold that nothing wrote to in {FLOOR_IDLE_MINUTES}m{last}, until it has {} free",
         human(start),
         human(target)
     ));
     let mut free = Free {
         tool,
         run,
-        pruner,
         kib: start,
     };
     if !run.dry() {
@@ -473,12 +339,6 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
         );
         free.delete(&entry.path, entry.kib, Recreate::No, &why)?;
     }
-    if free.kib < target {
-        delete_idle_increments(tool, roots, &mut free, target)?;
-    }
-    if free.kib < target {
-        delete_surplus_copies(tool, roots, &mut free, target)?;
-    }
     for candidate in floor_candidates(tool, roots)? {
         if free.kib >= target {
             break;
@@ -498,7 +358,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
     if free.kib < target {
         shrink_caches(tool, &mut free, target)?;
     }
-    let kept_app = if pruner == Pruner::Prune && free.kib < target {
+    let kept_app = if free.kib < target {
         remove_app_checkouts(tool, &mut free, target)?
     } else {
         None
@@ -519,32 +379,15 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
     if free >= floor {
         return Ok(());
     }
-    let hard = pruner == Pruner::Setup && free < tool.rules.hard_floor_kib;
-    let mut lines = Vec::new();
-    if hard {
-        lines.push(format!(
-            "builds: the build volume has {} free, under the {} hard floor, so this build stops before it starts.",
-            human(free),
-            human(tool.rules.hard_floor_kib)
-        ));
-    } else if pruner == Pruner::Setup {
-        lines.push(format!(
-            "builds: warning: the build volume has {} free, under the {} floor; the build goes on, and under {} builds stop.",
-            human(free),
-            human(floor),
-            human(tool.rules.hard_floor_kib)
-        ));
-    } else {
-        lines.push(format!(
-            "builds: warning: the build volume {} {} free after this prune, under the {} floor; under {} builds stop.",
-            if run.dry() { "would have" } else { "has" },
-            human(free),
-            human(floor),
-            human(tool.rules.hard_floor_kib)
-        ));
-    }
+    let mut lines = vec![format!(
+        "builds: warning: the build volume {} {} free after this cleanup, under the {} floor; under {} builds stop.",
+        if run.dry() { "would have" } else { "has" },
+        human(free),
+        human(floor),
+        human(tool.rules.hard_floor_kib)
+    )];
     lines.push(format!(
-        "Every incremental folder left was written in the last {FLOOR_INCREMENTAL_IDLE_MINUTES}m or is in use, and every build folder and DerivedData entry left is in use, was written in the last {FLOOR_IDLE_MINUTES}m, belongs to a claimed worktree, or is main's or an app checkout's own lane's, which stay warm. The biggest the floor may delete:"
+        "Every build folder and DerivedData entry left is in use, was written in the last {FLOOR_IDLE_MINUTES}m, is main's or an app checkout's own lane's, which stay warm. The biggest the floor may delete:"
     ));
     let mut biggest = floor_candidates(tool, roots)?;
     biggest.sort_by(|a, b| {
@@ -615,7 +458,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], pruner: Pruner, run: Run) -> Resu
             .to_string(),
     );
     crate::output::warn(lines.join("\n"));
-    if hard { Err(Fail::Exit(1)) } else { Ok(()) }
+    Ok(())
 }
 
 #[cfg(test)]

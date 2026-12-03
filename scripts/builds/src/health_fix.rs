@@ -47,7 +47,7 @@ pub struct Fixes<'a> {
 /// Fixes each host of <hosts> that `host::takes_cargo` passes over for a
 /// reason builds can fix, with <fixes>. <probes> holds each host's probe, in
 /// the order of <hosts>. A host under the floor gets a prune started, which
-/// runs on after health ends (`prune_schedule::start_for_health`), and a
+/// runs on after health ends (`cleanup::ask`), and a
 /// host it measures gets its speed. A host under memory pressure gets its
 /// idle build daemons stopped, and its probe read again when it stopped any,
 /// before anything judges whether the host takes work. Returns one line for each fix and each
@@ -70,11 +70,11 @@ pub fn fix_hosts(
             let had = human(free_kib);
             match prune.get_or_insert_with(|| (fixes.prune)()) {
                 Ok(()) => lines.push(format!(
-                    "started a prune for {place}, which has {had} free, under the floor of {}: a later health run says what it did",
+                    "asked for a cleanup for {place}, which has {had} free, under the floor of {}: a later health run says what it did",
                     human(floor_kib)
                 )),
-                Err(said) if said.contains(crate::prune_schedule::BUSY) => lines.push(format!(
-                    "{place} has {had} free, under the floor of {}: already pruning",
+                Err(said) if said.contains(crate::cleanup::BUSY) => lines.push(format!(
+                    "{place} has {had} free, under the floor of {}: a cleanup is already running",
                     human(floor_kib)
                 )),
                 Err(said) => lines.push(format!("pruning {place} failed: {said}")),

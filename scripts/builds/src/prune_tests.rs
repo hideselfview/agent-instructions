@@ -85,97 +85,6 @@ fn a_scratch_entry_goes_only_when_its_session_ended_and_nothing_inside_changed_f
     );
 }
 
-/// A side worktree, whose builds run without incremental compilation, keeps
-/// the incremental folders a lint wrapper writes until nothing wrote them for
-/// the rules' idle hours, as main does.
-#[test]
-fn a_side_worktree_keeps_its_incremental_folders_for_the_idle_hours() {
-    let scratch = Scratch::new("prune-incremental");
-    let tool = scratch.tool(0);
-    let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target 1G\n");
-    let side = scratch.dir.join("demo-worktrees/side-1");
-    crate::testing::git(
-        &main,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            &side.display().to_string(),
-        ],
-    );
-    let checkout = Checkout::find(&side.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
-    let profile = checkout.build_root(&tool.places).join("target/debug");
-    std::fs::create_dir_all(profile.join(".fingerprint")).unwrap();
-    let increment = |name: &str, hours: u64| {
-        let dir = profile.join("incremental").join(name);
-        fill(&dir.join("s-1/query-cache.bin"), 64);
-        age_all(&dir, hours);
-        dir
-    };
-    let recent = increment("linted-1a2b", 1);
-    let idle = increment("linted-3c4d", tool.rules.incremental_hours + 1);
-    prune_after_build(&tool, &checkout).unwrap();
-    assert!(
-        recent.exists(),
-        "pruning deleted an incremental folder written an hour ago"
-    );
-    assert!(!idle.exists(), "pruning kept an idle incremental folder");
-}
-
-/// A side worktree's build copies of one crate, as many as feature and
-/// dependency changes made in three days, shrink to the two newest once the
-/// older ones sit idle for the copies' idle hours, whatever the days rule says.
-#[test]
-fn a_side_worktree_keeps_its_two_newest_build_copies_of_a_crate() {
-    let scratch = Scratch::new("prune-side-copies");
-    let tool = scratch.tool(0);
-    let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target 1G\n");
-    let side = scratch.dir.join("demo-worktrees/side-1");
-    crate::testing::git(
-        &main,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            &side.display().to_string(),
-        ],
-    );
-    let checkout = Checkout::find(&side.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
-    let profile = checkout.build_root(&tool.places).join("target/debug");
-    let copies: Vec<_> = [("a", 10), ("b", 9), ("c", 5), ("d", 1)]
-        .iter()
-        .map(|(hash, hours)| {
-            let hash = hash.repeat(16);
-            let folder = profile.join("build/dep").join(&hash);
-            std::fs::create_dir_all(folder.join("fingerprint")).unwrap();
-            std::fs::write(folder.join("fingerprint/lib-dep"), "0000000000000000").unwrap();
-            std::fs::write(
-                folder.join("fingerprint/lib-dep.json"),
-                "{\"rustc\": 1, \"features\": \"x\"}",
-            )
-            .unwrap();
-            fill(&folder.join(format!("out/libdep-{hash}.rlib")), 64);
-            age_all(&folder, *hours);
-            folder
-        })
-        .collect();
-    prune_after_build(&tool, &checkout).unwrap();
-    assert!(
-        !copies[0].exists() && !copies[1].exists(),
-        "a side worktree kept the older idle copies"
-    );
-    assert!(
-        copies[2].exists() && copies[3].exists(),
-        "a side worktree lost one of its two newest copies"
-    );
-}
-
 /// Pruning deletes an installed tool's version once no live checkout's file
 /// names it. It keeps the version that the file of a checkout without the
 /// `installed` line names, and an install that a script is still writing.
@@ -324,7 +233,7 @@ fn a_hosts_prune_keeps_its_app_checkouts_lane_folders_warm() {
         }
     }
     for (checkout, root) in &roots {
-        prune_root(&tool, root, checkout, Run::Real, 60, 0, Pruner::Prune).unwrap();
+        prune_root(&tool, root, checkout, Run::Real, 60, 0).unwrap();
     }
     assert!(
         roots[0].1.join("xcode/blob").exists(),
@@ -543,104 +452,7 @@ fn a_record_of_sessions_builds_cannot_read_deletes_no_registration() {
     assert!(crate::ack::agent::is_registered(&tool.places, "ended", "a1").unwrap());
 }
 
-#[test]
-fn setup_tries_the_next_folder_and_checks_the_hard_floor_after_a_refused_move() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let scratch = Scratch::new("prune-refused-alternative");
-    let mut tool = scratch.tool(1 << 30);
-    tool.rules.hard_floor_kib = u64::MAX;
-    let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "guarded/build 1M\nother 1M\n");
-    let checkout = Checkout::find(main.to_str().unwrap()).unwrap();
-    let root = checkout.build_root(&tool.places);
-    let guarded = root.join("guarded");
-    let first = guarded.join("build");
-    let next = root.join("other");
-    fill(&first.join("blob"), 2048);
-    fill(&next.join("blob"), 2048);
-    let old_scratch = tool
-        .places
-        .scratch_base()
-        .join("project/session/scratchpad/old");
-    fill(&old_scratch.join("file"), 1);
-    age_all(&old_scratch, 80);
-    std::fs::set_permissions(&guarded, std::fs::Permissions::from_mode(0o500)).unwrap();
-
-    let explicit = prune_root(&tool, &root, &checkout, Run::Real, 0, 0, Pruner::Prune);
-    let setup = crate::setup::setup_with(
-        &tool,
-        &crate::testing::no_ssh(),
-        &checkout,
-        crate::setup::Prepare::No,
-    );
-    std::fs::set_permissions(&guarded, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-    assert!(matches!(explicit, Err(Fail::Move { .. })));
-    assert!(matches!(setup, Err(Fail::Exit(1))), "{setup:?}");
-    assert!(first.join("blob").is_file());
-    assert!(
-        !old_scratch.exists(),
-        "setup reached the later scratchpad cleanup"
-    );
-    assert!(next.is_dir());
-    assert!(!next.join("blob").exists());
-}
-
 #[cfg(target_os = "macos")]
-#[test]
-fn a_refused_shared_cache_move_removes_the_staged_settings_and_tries_later_caches() {
-    let scratch = Scratch::new("cache-settings-refused");
-    let tool = scratch.tool(0);
-    let caches = tool.places.caches();
-    let first = caches.join("first");
-    let next = caches.join("next");
-    for cache in [&first, &next] {
-        fill(&cache.join("data"), 16);
-        std::fs::write(cache.join("settings"), "kept").unwrap();
-        age_all(cache, 2);
-    }
-    let shared = ["first", "next"].map(|name| SharedCache {
-        name,
-        cap_kib: 1,
-        link: None,
-        settings: &["settings"],
-    });
-    let flags = |value: &str| {
-        assert!(
-            Command::new("/usr/bin/chflags")
-                .arg(value)
-                .arg(&first)
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    // A per-folder flag refuses the rename even though its parent can still
-    // hold a staging copy or let the next cache move.
-    flags("uchg");
-    let pruned = prune_caches(&tool, Run::Real, Pruner::Setup, &shared, copy_preserving);
-    flags("nouchg");
-    pruned.unwrap();
-
-    assert!(first.join("data").is_file());
-    assert!(!next.join("data").exists());
-    assert_eq!(
-        std::fs::read_to_string(first.join("settings")).unwrap(),
-        "kept"
-    );
-    assert_eq!(
-        std::fs::read_to_string(next.join("settings")).unwrap(),
-        "kept"
-    );
-    let mut entries = std::fs::read_dir(caches)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect::<Vec<_>>();
-    entries.sort();
-    assert_eq!(entries, ["first", "next"]);
-}
-
 #[test]
 fn a_shared_cache_replacement_needs_no_copy_back_into_its_live_path() {
     let scratch = Scratch::new("cache-settings-live-path");
@@ -657,7 +469,7 @@ fn a_shared_cache_replacement_needs_no_copy_back_into_its_live_path() {
         settings: &["settings/config"],
     }];
 
-    let pruned = prune_caches(&tool, Run::Real, Pruner::Prune, &shared, |from, to| {
+    let pruned = prune_caches(&tool, Run::Real, &shared, |from, to| {
         if to.starts_with(&live) {
             crate::fail!("the test refuses restoring settings into {}", to.display());
         }
@@ -688,7 +500,7 @@ fn a_failed_replacement_preparation_keeps_all_live_cache_contents() {
         link: None,
         settings: &["first", "second"],
     }];
-    let error = prune_caches(&tool, Run::Real, Pruner::Prune, &shared, |from, to| {
+    let error = prune_caches(&tool, Run::Real, &shared, |from, to| {
         if from.ends_with("second") {
             crate::fail!("the test cannot copy the second setting");
         }
@@ -721,8 +533,8 @@ fn a_second_shared_cache_prune_leaves_an_in_progress_replacement_alone() {
         link: None,
         settings: &["settings"],
     }];
-    prune_caches(&tool, Run::Real, Pruner::Prune, &shared, |from, to| {
-        prune_caches(&tool, Run::Real, Pruner::Setup, &shared, |_, _| {
+    prune_caches(&tool, Run::Real, &shared, |from, to| {
+        prune_caches(&tool, Run::Real, &shared, |_, _| {
             panic!("another prune started preparing the same cache");
         })?;
         assert!(live.join("data").is_file());
@@ -750,7 +562,7 @@ fn a_setting_written_after_its_copy_keeps_the_live_cache_and_fails_the_prune() {
         link: None,
         settings: &["settings"],
     }];
-    let error = prune_caches(&tool, Run::Real, Pruner::Prune, &shared, |from, to| {
+    let error = prune_caches(&tool, Run::Real, &shared, |from, to| {
         copy_preserving(from, to)?;
         std::fs::write(from, "new").unwrap();
         Ok(())
@@ -782,7 +594,7 @@ fn a_listed_temp_build_folder_gone_before_the_prune_acts_is_nothing_to_prune() {
     assert_eq!(listed.len(), 2, "{listed:?}");
     std::fs::remove_dir_all(gone.parent().unwrap()).unwrap();
     for run in [Run::Dry, Run::Real] {
-        prune_listed_temp_builds(&tool, run, listed.clone(), Pruner::Prune).unwrap();
+        prune_listed_temp_builds(&tool, run, listed.clone()).unwrap();
     }
     assert!(
         !left.exists(),

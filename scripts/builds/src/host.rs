@@ -1467,7 +1467,8 @@ pub fn cmd_setup_here(tool: &Tool, kept: &[String]) -> Result<()> {
     tool.places.mark_host()?;
     crate::programs::remove_others(&tool.places.home, kept)?;
     crate::cargo_program::install_all(&tool.places.home)?;
-    crate::install::run_sccache_server(&tool.places, &tool.system)
+    crate::install::run_sccache_server(&tool.places, &tool.system)?;
+    crate::cleanup_service::install(&tool.places, &tool.system)
 }
 
 /// `builds host speed-here`.

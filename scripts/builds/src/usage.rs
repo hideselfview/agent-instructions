@@ -270,31 +270,6 @@ pub fn bytes_with(seen: &Seen, path: &Path) -> Result<u64> {
     Ok(total.into_inner())
 }
 
-/// Bytes deleting <path> frees: the blocks of its files nothing else hard
-/// links (rustc hard-links a unit's output files into its incremental folder,
-/// and those stay with the unit).
-pub fn freeable(path: &Path) -> Result<u64> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(error) if gone(&error) => return Ok(0),
-        Err(error) => fail!("reading {}: {error}", path.display()),
-    };
-    if !meta.is_dir() {
-        return Ok(if meta.nlink() == 1 {
-            meta.blocks() * 512
-        } else {
-            0
-        });
-    }
-    let total = AtomicU64::new(0);
-    walk(path, meta.dev(), 1, &|_, entry| {
-        if !entry.is_dir() && entry.nlink() == 1 {
-            total.fetch_add(entry.blocks() * 512, Ordering::Relaxed);
-        }
-    })?;
-    Ok(total.into_inner())
-}
-
 /// A hard-linked file under a measured folder: its inode, what its blocks
 /// take, how many links the inode has on disk, and how many of them are in
 /// the folder.

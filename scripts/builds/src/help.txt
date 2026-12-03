@@ -346,7 +346,7 @@ on it:
                         started: log.jsonl, the stream and Claude Code's
                         standard error as JSON lines, and scratch/, the
                         agent's folder for scratch files, a handoff file
-                        among them (AGENTS). Setup and prune delete the
+                        among them (AGENTS). The cleanup deletes the
                         folder of a recorded agent only when all of these
                         hold:
                         - the agent is past the handoff size, so `agent
@@ -361,7 +361,7 @@ on it:
   .detached/            one record for each process builds detached, which
                         runs on after the builds command that started it
                         ends: the dashboard and the builds and prunes it
-                        runs, the prune after `builds cargo`, a review's
+                        runs, a review's
                         audit, each background removal, the app checkout lock
                         guard and the git that switches an app checkout.
                         builds starts each one in a session of its own and,
@@ -375,7 +375,7 @@ on it:
                         processes. `builds status` leaves the folder out
   .trash/               folders being deleted in the background
   .trash.lock           taken shared by each deletion into .trash, and
-                        exclusive only by the floor and prune, to rename
+                        exclusive only by the cleanup, to rename
                         .trash to .trash-emptying.<random>/ and empty it
 
 `builds status` lists each of these and flags anything else on the volume as
@@ -522,11 +522,10 @@ started into target.
   {setup}
                               link the checkout's build folders, recreate any
                               that is missing, delete folders an older layout
-                              left behind, apply the disk rules (DISK, below)
-                              to the checkout, DerivedData and the shared
-                              caches, delete idle build output in the
-                              temporary folders, keep the free-space floor,
-                              and then install the Rust toolchain the checkout
+                              left behind, and ask the cleanup service
+                              for room when the volume is under the floor,
+                              failing under the hard floor (DISK), and then
+                              install the Rust toolchain the checkout
                               pins when the machine lacks it (RUST
                               TOOLCHAINS), run the checkout's `prepare` programs,
                               install elan and the toolchain each of its Lean
@@ -1171,8 +1170,8 @@ restart the server.
                               used, and pass the rest of its output, a
                               program's or the tests', through. It holds the
                               checkout's guard while cargo runs, and as it
-                              exits starts `builds units after-build`, which
-                              deletes the copies the build replaced.
+                              exits deletes nothing: the cleanup service
+                              does (DISK).
                               On the Mac that runs cargo it first installs
                               the toolchain the checkout pins when the Mac
                               lacks it (RUST TOOLCHAINS), then runs the
@@ -3583,80 +3582,36 @@ builds use its checkouts again.
 
 DISK
 
-builds keeps disk use bounded: it deletes the build copies and builds that no
-build uses, deletes a folder that is still over its cap, and keeps a free-space
-floor on the volume. `setup`, which runs before every hook and build, and
-`prune` do all of this, and `builds cargo` deletes the copies a build replaced
-as it exits. The dashboard runs `builds prune` every 6 hours, and `builds
-health` says when a prune last finished. Builds keeps folders its open-file
-scan finds in use and folders whose checkout guard a build holds. A process
-outside builds can open a file after that scan. Builds warns during a build
-if cleanup cannot move a folder to the trash. An explicit prune reports a
-failed move and exits with an error. If removal fails after a move to the
-build volume's trash, the next prune can remove that folder from the trash.
+builds keeps disk use bounded with one cleanup service on each host, which runs
+apart from every other command and deletes whole folders: it renames a folder
+into the build volume's trash and removes the trash, and never deletes a file
+or a cargo unit inside a folder it keeps. The service manager (launchd on a Mac,
+the user's systemd on Linux) runs `builds cleanup` every 6 hours, and a builds
+command that finds the volume under the floor asks the manager to start it.
+`builds install` and `builds host setup` install the service on this Mac and on
+each host. At most one cleanup runs on a host at a time: it holds
+<daemon dir>/cleanup.lock, and the manager starts no second run of a job that
+runs. When a cleanup finishes it records when, how long it took, how many
+folders it deleted and the free space before and after, and `builds health`
+reports that line and lists it as needing action when no cleanup has finished
+in 12 hours.
 
-Unused build copies. Cargo names each unit it builds (one crate target, for one
-profile, target and feature set) by a hash of everything that build depends on,
-so every dependency bump builds a new copy of each unit above it, and the old
-copy stays. In each cargo folder (target, target-macos, ...) builds deletes
-every file of a unit that no build used for BUILDS_UNUSED_DAYS days (default
-3), and of a unit a newer copy replaced: a copy of the same package and target,
-mode, features and profile, built from other sources, that a build used after
-the unit's last use. Two copies come from other sources when another compiler
-built them, or when each was built against a source folder or version of a
-package that the other was not built against (another version or git revision
-of a dependency, or a workspace crate's new version). A copy that was built
-against a further version of a package beside all the other's, as a feature
-that pulls one in does, comes from the same sources. builds reads each unit's
-package version from cargo's report of a `builds cargo` build and keeps it in
-the unit's fingerprint folder. For a unit that no such build used, builds
-compares only the compiler and the source folders. Two different units can come
-from the same sources: cargo builds some, such as a build script's runs that
-differ only in debug info, whose records it writes alike. A unit is also
-replaced when a newer build of its package (such as the library beside a test
-binary) was built against another copy, from other sources, of something the
-unit was built against. Copies built from the same sources for another package
-selection or feature set (`-p x` against the workspace, or one package with and
-without its test features) stay side by side, and so does whatever a unit that
-stays was built against. A unit's last use is the last build that reported it,
-rebuilt or up to date; a unit that no recorded build used counts as used when
-cargo last built it.
+`builds setup`, `builds new`, `item take`, `app-build`, `cargo`, `land` and
+`health` never walk or delete. Under the floor they ask the service to run and
+go on. Under the hard floor, where a build would fail, they fail and say the
+service's state and what its last cleanup did. `builds prune` asks the service
+to run, with its --idle options, or says that a cleanup runs; `builds prune
+--dry-run` runs here, deletes nothing and says what a cleanup would delete.
 
-One copy in an app checkout. In the folders an app checkout's own lane builds
-into, every prune and each build's after-build step also keep one copy of each
-thing: a copy beyond the newest one of the same thing that no build used for 3
-hours goes, even when the copies came from the same sources, since a lane
-builds one set of packages there and a build that began after the copy's last
-use made a newer one. Cargo (1.100 on) gives each unit a folder
-build/<package>/<hash>/out, holding the library, its rlib, its dylib and its
-object files, and copies the products it builds for the user into the profile
-folder as APFS clones that share the unit's blocks, so one copy of a bridge
-library takes its out folder's disk once. bae's iOS script merges FFmpeg into
-the library with libtool, and that file is a second real copy that nothing in
-builds touches.
+Builds keeps folders its open-file scan finds in use and folders whose checkout
+guard a build holds. A process outside builds can open a file after that scan.
+If removal fails after a move to the build volume's trash, the next cleanup
+removes that folder from the trash.
 
-Two copies in every other cargo folder. In every other cargo folder of every
-checkout, side worktrees included, every prune and each build's after-build
-step keep the 2 newest copies of each thing, and delete a copy beyond them that
-no build used for 3 hours, so a worktree that changed features or dependencies
-all day keeps two sets of packages, not one set for each change of its three
-days. A new checkout's clone of another checkout's build folder keeps each
-folder's modification time, so a cloned copy is as idle as it was in the
-source.
-
-Incremental folders. builds deletes the incremental folders that only deleted
-units used, and every incremental folder that nothing wrote anywhere inside
-for BUILDS_INCREMENTAL_HOURS hours (default 6), in every checkout: main's
-builds compile incrementally, and in the others a repo's lint wrapper may keep
-an incremental folder for the crates it lints (bae's
-scripts/clippy-rustc-wrapper.sh). The build folder's cap bounds the rest.
-
-Object files. In every checkout, builds deletes the object files that no build
-or debugger reads: an rlib's loose objects, and the objects a binary's debug
-map doesn't name, which each incremental rebuild leaves behind under new names.
-This needs split-debuginfo "unpacked", macOS's default; keep it, since packed
-builds slower and larger, and off drops file and line from the top crate's
-frames.
+Cargo's old units. A cargo folder collects a copy of each unit for every
+dependency bump or feature change, and nothing deletes them one by one. They
+leave when the cleanup deletes the whole folder, at the folder cap or under the
+floor (below), and the next build fills the folder again, mostly from sccache.
 
 Separate builds inside one folder. A folder is aged by its newest write, so a
 stale build beside a live one (last week's Xcode tree beside today's) would
@@ -3672,63 +3627,47 @@ and Gradle's folders are not split: an up-to-date `dotnet build` writes
 nothing, and Gradle keeps no build per variant. `status` lists each build under
 its folder with its last use (`status --json`: the folder's `trees`).
 
-Builds and deletions never overlap. builds deletes a unit's files only while it
-holds the checkout's guard (<build root>/.builds-cargo.lock) and cargo's lock
-on that profile folder, both taken without waiting, and keeps any unit a
-process holds a file of. `builds cargo` holds the guard, shared, from before
-cargo starts until cargo has exited and its report is read, because cargo
-decides which units are up to date before it runs anything and lets go of its
-own lock before `cargo test` runs the tests. A build waits on the guard only
-while a deletion holds it, a few seconds, and a build that starts after a
-deletion rebuilds the unit, mostly from sccache.
-
-Caps. A folder still over its cap is deleted whole (renamed into .trash,
-removed in the background) and recreated empty, and the next build refills it,
-mostly from sccache. A cap is about twice a fresh build of its folder. A
-claimed worktree's folder is never deleted whole, since its agent is at work in
-it: status shows it over its cap as "claimed, kept". Sizes, against caps and in
-status, count each block once (`builds du`): cargo copies each library and
-binary it builds for you out of its build copy's files as an APFS clone, which
-du counts once per file, and rustc hard-links a build copy's files into
-incremental/.
+Caps. A build folder over its cap is deleted whole (renamed into .trash,
+removed in the background) and recreated empty while no build runs in it, and
+the next build refills it, mostly from sccache. The cap is the smaller of the
+folder's cap in `.build-dirs` and BUILD_FOLDER_CAP_KIB, 20 GiB, which is set
+beside the floor in code (places.rs). A claimed worktree's folder goes too once
+no build runs in it. Sizes, against caps and in status, count each block once
+(`builds du`): cargo copies each library and binary it builds for you out of its
+build copy's files as an APFS clone, which du counts once per file, and rustc
+hard-links a build copy's files into incremental/.
 
 Free-space floor. Caps bound each folder, not the volume: a checkout with every
 platform built takes 45-52 GB, and the build volume shares its APFS pool with
 the main disk. So builds keeps a free-space floor of 30 GiB
-(BUILDS_FREE_FLOOR_GIB), and frees space up to a target of the floor plus a
-margin of 20 GiB (BUILDS_FLOOR_MARGIN_GIB), so that the next build's writes
-don't take the volume under the floor again at once. `setup` starts deleting
-when the volume has less free than the floor, and `prune` starts as soon as
-the volume has less free than the target. Each finishes emptying the trash,
+(BUILDS_FREE_FLOOR_GIB), and the cleanup frees space up to a target of the floor
+plus a margin of 20 GiB (BUILDS_FLOOR_MARGIN_GIB), so that the next build's
+writes don't take the volume under the floor again at once. A cleanup starts
+deleting once the volume has less free than the target. It empties the trash,
 then deletes the build roots of checkouts that are gone, DerivedData's idle
-entries, then the incremental folders nothing wrote inside for 60 minutes in
-every checkout (claimed ones, main and the app checkouts included), then
-the build copies beyond the 2 newest of each thing (one crate target for one
-profile, target and feature set) that no build used for 3 hours, and the build
-files that no fingerprint names and nothing wrote for 3 hours, in every checkout
-the same way, each profile folder and checkout as for the unused build copies
-above (a running build keeps its folder); a deleted copy is rebuilt from
-sccache. Then the whole folders that nothing wrote to for 30 minutes in the side worktrees no
-agent claims, in a host's job worktrees no job claims and, but for the
-folders its own lane builds into, in every app checkout, never in main. Then
-it deletes what the shared caches hold that nothing wrote to for 30 minutes,
-the biggest cache first, each whole but for the settings it holds, except
-sccache's, which the floor never deletes from. Last, and only in prune, it removes
-the app checkouts no build holds, those no agent owns first and then an agent's
-own, the one no build used for longest first, each lane's last checkout excepted: it takes the checkout out of its lane and
-deletes its worktree and build folders, which costs the lane a checkout until
-a waiting build adds one on a host or on this Mac with room (APP BUILDS). An app checkout goes
-last because a lane with fewer checkouts runs fewer builds at once. For a host,
-the host's own prune does all but the last step, and this Mac's prune, or
-`builds health`, removes the host's app checkouts while its volume stays under
-the floor, asking the host for its free space after each. Each kind goes least
-recently written first, until the volume has the target free. builds says what
-it deletes and why, and a last line gives the space it freed and the free space
-after. If builds can't reach the floor, it warns, naming the free space, the
-biggest folders and the next app checkout prune would remove and why it did
-not, and the build goes on: whoever runs the agents stops starting more. Only under the
-hard floor of 10 GiB (BUILDS_HARD_FLOOR_GIB) does setup fail, before the build
-starts, rather than let the build run out of space halfway.
+entries, then the whole build folders that nothing wrote to for 30 minutes in
+the side worktrees (claimed ones too), in a host's job worktrees no job claims
+and, but for the folders its own lane builds into, in every app checkout, never
+in main, the one written least recently first. Then it deletes what the shared
+caches hold that nothing wrote to for 30 minutes, the biggest cache first, each
+whole but for the settings it holds, except sccache's, which the cleanup never
+deletes from. Last it removes the app checkouts no build holds, those no agent
+owns first and then an agent's own, the one no build used for longest first,
+each lane's last checkout excepted: it takes the checkout out of its lane and
+deletes its worktree and build folders, which costs the lane a checkout until a
+waiting build adds one on a host or on this Mac with room (APP BUILDS). An app
+checkout goes last because a lane with fewer checkouts runs fewer builds at
+once. For a host, the host's own cleanup does all but the last step, and this
+Mac's cleanup, or `builds health`, removes the host's app checkouts while its
+volume stays under the floor, asking the host for its free space after each.
+Each kind goes least recently written first, until the volume has the target
+free. The cleanup says what it deletes and why, and a last line gives the space
+it freed and the free space after. If it can't reach the floor, it warns,
+naming the free space, the biggest folders and the next app checkout it would
+remove and why it did not, and builds go on: whoever runs the agents stops
+starting more. Only under the hard floor of 10 GiB (BUILDS_HARD_FLOOR_GIB) do
+setup and the other commands fail, before the build starts, rather than let the
+build run out of space halfway.
 
 DerivedData. bae passes -derivedDataPath into a .build folder in the checkout
 (scripts/xcode-trees.sh is its one definition, and a pre-commit check refuses
@@ -3905,62 +3844,39 @@ times, so sweep deletes the builds needed next. `cargo sweep --installed` after
 a toolchain upgrade is fine.
 
   {prune}
-                              delete every checkout's unused build copies,
-                              apply every cap, and delete build roots whose
-                              checkout is gone, DerivedData entries nothing
-                              wrote to for a day, build output in the
-                              temporary folders nothing wrote to for 30
-                              minutes, cargo's git checkouts no Cargo.lock
-                              pins, and installed tool versions no checkout
-                              names. First it retires each free side worktree
-                              (no claim, a clean tree, every commit on its
-                              HEAD on origin/main by patch, no build running
-                              there);
-                              never main, side-1, an app checkout, a claimed
-                              worktree or one with commits waiting to land,
-                              which `health` lists.
-                              Then it removes each worktree on a host that no
-                              checkout's jobs use (`builds remote run`), with
-                              its build root there: one whose name matches no
-                              checkout of this Mac's clone of its repo, or
-                              whose last job ended more than
-                              BUILDS_UNUSED_DAYS days ago, unless a job whose
-                              builds process still runs here claims it. Then it removes each app checkout
-                              builds added that no build has used for 60
-                              minutes, with its worktree and build folders on
-                              its host (APP BUILDS). Then it runs each host's
-                              own prune with the same options, which keeps
-                              the host's app checkouts warm, and prints what
-                              each host's prune says behind the host's name.
-                              Then, for a host whose volume is still under
-                              the floor, it removes the host's app checkouts
-                              no build holds, the one no build used for
-                              longest first, each lane's last excepted, until
-                              the host has the floor free (Free-space floor).
-                              A host that does not answer, or whose prune
-                              fails, does not stop the other hosts' prunes.
-                              Last, when the volume has less free than the
-                              floor's target, it deletes idle folders until
-                              the volume has the target free (Free-space
-                              floor, above). --idle also deletes every
-                              folder and DerivedData entry nothing wrote to
-                              for that long, outside main's and the app
-                              checkouts' own folders unless --include-warm. --dry-run prints what it would
-                              delete and deletes nothing. A prune that
-                              deletes fails at once while another runs, and
-                              when it finishes, it records the time, which
-                              `builds health` shows; the dashboard runs one
-                              6 hours after the later of that time and its
-                              own last start
-  {units prune}
+                              ask the cleanup service to run a cleanup (DISK),
+                              or say that one runs, and say the service's state
+                              and what its last cleanup did. --idle <minutes>
+                              makes the cleanup also delete every folder and
+                              DerivedData entry nothing wrote to for that long,
+                              outside main's and the app checkouts' own folders
+                              unless --include-warm. --dry-run runs here,
+                              deletes nothing and prints what a cleanup would
+                              delete
+  {cleanup}
+                              the cleanup service's run, which the service
+                              manager starts every 6 hours and when a command
+                              asks: it deletes build roots whose checkout is
+                              gone, whole build folders over their cap or, under
+                              the floor, the ones written least recently,
+                              DerivedData entries nothing wrote to for a day,
+                              build output in the temporary folders nothing
+                              wrote to for 30 minutes, cargo's git checkouts no
+                              Cargo.lock pins, and installed tool versions no
+                              checkout names. First it retires each free side
+                              worktree (`builds retire`), removes each worktree
+                              on a host that no checkout's jobs use and each
+                              app checkout builds added that no build has used
+                              for 60 minutes, then asks each host's own prune,
+                              which asks the host's service. It exits at once
+                              while another cleanup runs on this host, and when
+                              it finishes it records the time, how long it
+                              took, how many folders it deleted and the free
+                              space before and after, which `builds health`
+                              shows. Run by hand only to test the service
   {units git-checkouts}
-                              the steps setup and prune run on cargo's
-                              folders, on the folders named; 0 incremental
-                              hours deletes every incremental folder
-  {units after-build}
-                              the deletion `builds cargo` starts as it exits:
-                              the replaced copies in the checkout's folders,
-                              logged to <build root>/.after-build.log
+                              the step the cleanup runs on cargo's git
+                              checkouts, on the Cargo.lock files named
   {du}                        the KiB each path takes, counting blocks that
                               APFS clones and hard links share once
 

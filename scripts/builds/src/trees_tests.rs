@@ -1,7 +1,6 @@
 use super::*;
 use crate::checkout::Checkout;
 use crate::lane::Lane;
-use crate::prune::Pruner;
 use crate::prune::prune_root;
 use crate::setup::setup;
 use crate::testing::{Scratch, age_all, fill, repo};
@@ -83,7 +82,7 @@ fn finds_xcode_trees_and_swiftpm_configurations_but_not_what_they_share() {
 }
 
 #[test]
-fn setup_deletes_an_unused_tree_beside_a_live_one() {
+fn a_cleanup_deletes_an_unused_tree_beside_a_live_one() {
     let scratch = Scratch::new("trees-setup");
     let tool = scratch.tool(0);
     let top = scratch.dir.join("demo");
@@ -97,7 +96,15 @@ fn setup_deletes_an_unused_tree_beside_a_live_one() {
     age_all(&build.join("old"), 24 * 3 + 1);
     age_all(&build.join("SourcePackages"), 24 * 10);
 
-    setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    prune_root(
+        &tool,
+        &tool.places.root.join("demo/main"),
+        &checkout,
+        Run::Real,
+        0,
+        0,
+    )
+    .unwrap();
     assert!(
         !build.join("old").exists(),
         "a tree no build used for three days was kept"
@@ -127,9 +134,9 @@ fn a_tree_used_within_three_days_stays_and_a_dry_run_deletes_nothing() {
     age_all(&build.join("recent"), 24 * 3 - 1);
     age_all(&build.join("old"), 24 * 4);
 
-    prune_root(&tool, &root, &checkout, Run::Dry, 0, 0, Pruner::Prune).unwrap();
+    prune_root(&tool, &root, &checkout, Run::Dry, 0, 0).unwrap();
     assert!(build.join("old").exists(), "a dry run deleted a tree");
-    prune_root(&tool, &root, &checkout, Run::Real, 0, 0, Pruner::Prune).unwrap();
+    prune_root(&tool, &root, &checkout, Run::Real, 0, 0).unwrap();
     assert!(build.join("recent").exists());
     assert!(!build.join("old").exists());
 }
@@ -145,7 +152,15 @@ fn an_old_swiftpm_configuration_goes_and_its_link_target_alone() {
     let build = tool.places.root.join("demo/main/kit/.build");
     swiftpm_folder(&build);
     age_all(&build.join("arm64-apple-macosx/release"), 24 * 5);
-    setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    prune_root(
+        &tool,
+        &tool.places.root.join("demo/main"),
+        &checkout,
+        Run::Real,
+        0,
+        0,
+    )
+    .unwrap();
     assert!(!build.join("arm64-apple-macosx/release").exists());
     assert!(
         build
@@ -201,7 +216,15 @@ fn a_kept_tree_stays_in_main_and_the_app_checkout_but_not_in_another_worktree() 
         xcode_tree(&build.join("unsigned"), 8);
         age_all(&build.join("run"), 24 * 10);
         age_all(&build.join("unsigned"), 24 * 10);
-        setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+        prune_root(
+            &tool,
+            &tool.places.root.join("demo").join(name),
+            &checkout,
+            Run::Real,
+            0,
+            0,
+        )
+        .unwrap();
         assert_eq!(build.join("run").exists(), kept, "{name}: the kept tree");
         assert!(
             !build.join("unsigned").exists(),

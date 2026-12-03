@@ -36,7 +36,7 @@ use crate::evict::{Recreate, Removal};
 use crate::fail;
 use crate::fail::Result;
 use crate::manifest::kept_builds;
-use crate::prune::{Pruner, Run};
+use crate::prune::Run;
 use crate::text::human;
 use crate::tool::Tool;
 use crate::usage::Measure;
@@ -174,7 +174,6 @@ pub fn prune_trees(
     checkout: &Checkout,
     folders: &[PathBuf],
     run: Run,
-    pruner: Pruner,
 ) -> Result<Vec<(PathBuf, u64)>> {
     // The builds the manifest keeps stay in the checkouts the person builds
     // and runs in; in any other checkout they age like the rest.
@@ -215,7 +214,7 @@ pub fn prune_trees(
             Removal::Background,
             "; the next build makes it again",
         );
-        pruner.after_move(deleted)?;
+        deleted?;
         if run.dry() {
             freed.push((folder, measured.kib));
         }

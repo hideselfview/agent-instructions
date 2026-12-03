@@ -60,19 +60,12 @@
 //! when cargo last built it.
 
 pub mod git_checkouts;
-pub mod idle;
-pub mod objects;
 pub mod other_checkouts;
-pub mod prune;
 pub mod record;
 pub mod unit;
 
-use std::collections::HashSet;
 use std::fs::File;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use crate::fail;
 use crate::fail::{Context, Result, gone};
@@ -84,10 +77,6 @@ pub const OUTPUT_DIRS: [&str; 2] = ["deps", "examples"];
 /// How deep below a build folder a profile folder can sit:
 /// owner-construction-check/<rev>/release.
 const PROFILE_DEPTH: usize = 3;
-/// How deep inside an incremental folder a write counts toward its last one:
-/// <crate>-<id>/s-<session>-<hash>/ and the files in it are three levels.
-pub const INCREMENTAL_DEPTH: usize = 8;
-
 /// The crate and hash a unit's output file names:
 /// deps/libbae_core-8fffeaeaf85dc425.rlib, deps/bae_core-8fffeaeaf85dc425 (a
 /// test), deps/bae_core-8fffeaeaf85dc425.bae_core.1c1aebe005fd4a7f-cgu.00.rcgu.o.
@@ -242,38 +231,6 @@ fn names_of(dir: &Path, entries: std::fs::ReadDir) -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// Seconds since 1970, with the fraction.
-pub fn mtime_of(meta: &std::fs::Metadata) -> f64 {
-    meta.mtime() as f64 + meta.mtime_nsec() as f64 / 1e9
-}
-
-/// The newest modification time of <path> and what it holds, <depth> levels
-/// down; 0 when it is missing.
-pub fn newest_mtime(path: &Path, depth: usize) -> Result<f64> {
-    let Some(meta) = lstat(path)? else {
-        return Ok(0.0);
-    };
-    let mut newest = mtime_of(&meta);
-    if depth > 0 && meta.is_dir() {
-        let entries = match std::fs::read_dir(path) {
-            Ok(entries) => entries,
-            Err(error) if gone(&error) => return Ok(newest),
-            Err(error) => fail!("listing {}: {error}", path.display()),
-        };
-        for entry in entries {
-            let entry = entry.context(|| format!("listing {}", path.display()))?;
-            newest = newest.max(newest_mtime(&entry.path(), depth - 1)?);
-        }
-    }
-    Ok(newest)
-}
-
-/// Takes cargo's lock on <profile> without waiting, as cargo holds it while
-/// it builds: the open lock, or None while a build holds it.
-pub fn lock_profile(profile: &Path) -> Result<Option<File>> {
-    crate::flock::try_lock_creating(&profile.join(".cargo-lock"), libc::LOCK_EX)
-}
-
 /// The file in a checkout's build root that `builds cargo` holds a shared
 /// lock on from before it starts cargo until cargo has exited and every unit
 /// cargo reported is recorded, and `builds lake` while lake runs
@@ -365,115 +322,6 @@ pub fn lock_guard_creating(path: &Path) -> Result<Guard> {
     }
 }
 
-/// The files and folders under <roots> that a process other than this one
-/// holds open (a file, a working directory, a running executable, a mapped
-/// file), by inode: lsof names a hard-linked file by whichever of its names
-/// it finds, and rustc hard-links a unit's deps files into its incremental
-/// folder. Listed once, when first asked, which is after the folder's locks
-/// are held.
-pub struct OpenFiles {
-    /// The system whose lsof lists them.
-    system: crate::system::System,
-    roots: Vec<Vec<u8>>,
-    inodes: Option<HashSet<u64>>,
-}
-
-impl OpenFiles {
-    pub fn new(system: &crate::system::System, roots: &[PathBuf]) -> OpenFiles {
-        OpenFiles {
-            system: system.clone(),
-            roots: roots
-                .iter()
-                .map(|root| {
-                    let mut bytes = root.as_os_str().as_bytes().to_vec();
-                    bytes.push(b'/');
-                    bytes
-                })
-                .collect(),
-            inodes: None,
-        }
-    }
-
-    pub fn get(&mut self) -> Result<&HashSet<u64>> {
-        if self.inodes.is_none() {
-            let me = std::process::id().to_string();
-            let output = self
-                .system
-                .command(crate::system::Program::Lsof)?
-                .args(["-n", "-Fpin"])
-                .stdin(Stdio::null())
-                .output()
-                .context(|| "running lsof".to_string())?;
-            // lsof exits 1 when it could not read some process, a process
-            // that ended while it ran among them, and lists the rest. One
-            // that a signal ended, or that listed nothing, read nothing.
-            if output.status.code().is_none()
-                || (!output.status.success() && output.stdout.is_empty())
-            {
-                fail!(
-                    "lsof failed ({}), so builds cannot tell which files processes hold: {}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stderr).trim()
-                );
-            }
-            let mut inodes = HashSet::new();
-            let mut pid: &[u8] = b"";
-            let mut inode: Option<u64> = None;
-            for line in output.stdout.split(|byte| *byte == b'\n') {
-                match line.first() {
-                    Some(b'p') => pid = &line[1..],
-                    Some(b'f') => inode = None,
-                    Some(b'i') => {
-                        inode = std::str::from_utf8(&line[1..])
-                            .ok()
-                            .and_then(|text| text.parse().ok())
-                    }
-                    Some(b'n') if pid != me.as_bytes() => {
-                        let name = &line[1..];
-                        if let Some(inode) = inode
-                            && self.roots.iter().any(|root| name.starts_with(root))
-                        {
-                            inodes.insert(inode);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            self.inodes = Some(inodes);
-        }
-        Ok(self.inodes.as_ref().expect("listed above"))
-    }
-}
-
-/// Does a process hold any of <paths>, or a file inside one, open?
-pub fn holds_any(paths: &[PathBuf], inodes: &HashSet<u64>) -> Result<bool> {
-    if inodes.is_empty() {
-        return Ok(false);
-    }
-    for path in paths {
-        let meta = match std::fs::symlink_metadata(path) {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => fail!("reading {}: {error}", path.display()),
-        };
-        if inodes.contains(&meta.ino()) {
-            return Ok(true);
-        }
-        if meta.is_dir() {
-            let found = std::sync::atomic::AtomicBool::new(false);
-            crate::usage::walk(path, meta.dev(), 1, &|_, entry| {
-                if inodes.contains(&entry.ino()) {
-                    found.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-            })?;
-            if found.into_inner() {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
-}
-
 pub fn remove(path: &Path) -> Result<()> {
     let result = match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
@@ -489,16 +337,6 @@ pub fn remove(path: &Path) -> Result<()> {
     }
 }
 
-/// <text> as a number of a `builds units` command: the steps setup and prune
-/// run, on the folders named, which the shell tests drive this way.
-/// `after-build` is what `builds cargo` starts as it exits.
-fn number(text: &str) -> Result<u64> {
-    match text.parse() {
-        Ok(n) => Ok(n),
-        Err(_) => fail!("{}", crate::command::Command::group_usage_text("units")),
-    }
-}
-
 /// Whether a dry argument asks for a dry run. Anything but 0 or 1 is a
 /// mistake, never a real deletion.
 fn run(text: &str) -> Result<crate::prune::Run> {
@@ -507,24 +345,6 @@ fn run(text: &str) -> Result<crate::prune::Run> {
         "1" => Ok(crate::prune::Run::Dry),
         _ => fail!("{}", crate::command::Command::group_usage_text("units")),
     }
-}
-
-/// `builds units prune`.
-pub fn cmd_prune(tool: &crate::tool::Tool, args: &crate::args::Args) -> Result<()> {
-    let [days, hours, dry, folders @ ..] = args.positional() else {
-        fail!(
-            "{}",
-            crate::command::Command::Units(crate::command::units::Prune).usage_text()
-        );
-    };
-    let folders: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
-    let rules = prune::Ages::new(number(days)?, number(hours)?);
-    for (folder, freed_kib) in
-        prune::prune(&tool.system, &rules, run(dry)?, &folders, &tool.changed)?
-    {
-        crate::output::answer_line(format!("{freed_kib}\t{}", folder.display()));
-    }
-    Ok(())
 }
 
 /// `builds units git-checkouts`.
@@ -543,52 +363,29 @@ pub fn cmd_git_checkouts(args: &crate::args::Args) -> Result<()> {
     Ok(())
 }
 
-/// `builds units after-build`.
-pub fn cmd_after_build(tool: &crate::tool::Tool, args: &crate::args::Args) -> Result<()> {
-    let [checkout] = args.positional() else {
-        fail!(
-            "{}",
-            crate::command::Command::Units(crate::command::units::AfterBuild).usage_text()
-        );
-    };
-    crate::prune::prune_after_build(tool, &crate::checkout::Checkout::find(checkout)?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// A dry argument other than 0 or 1 fails with the usage and deletes
-    /// nothing, in both commands that take one.
+    /// nothing.
     #[test]
     fn a_dry_argument_other_than_0_or_1_fails() {
         let scratch = crate::testing::Scratch::new("units-dry-arg");
-        let tool = scratch.tool(0);
         let folder = scratch.dir.join("target");
         let file = folder.join("debug/deps/libgone-0123456789abcdef.rlib");
         crate::testing::fill(&file, 4);
         let words = |list: &[&str]| -> Vec<String> { list.iter().map(|w| w.to_string()).collect() };
         for dry in ["yes", "true", "2", ""] {
-            let folder = folder.display().to_string();
             let cargo_home = scratch.dir.join("cargo").display().to_string();
-            for (args, result) in [
-                (
-                    words(&["0", "0", dry, &folder]),
-                    crate::args::Args::of(
-                        crate::command::Command::Units(crate::command::units::Prune),
-                        &words(&["0", "0", dry, &folder]),
-                    )
-                    .and_then(|args| cmd_prune(&tool, &args)),
-                ),
-                (
-                    words(&[&cargo_home, dry]),
-                    crate::args::Args::of(
-                        crate::command::Command::Units(crate::command::units::GitCheckouts),
-                        &words(&[&cargo_home, dry]),
-                    )
-                    .and_then(|args| cmd_git_checkouts(&args)),
-                ),
-            ] {
+            for (args, result) in [(
+                words(&[&cargo_home, dry]),
+                crate::args::Args::of(
+                    crate::command::Command::Units(crate::command::units::GitCheckouts),
+                    &words(&[&cargo_home, dry]),
+                )
+                .and_then(|args| cmd_git_checkouts(&args)),
+            )] {
                 match result {
                     Err(crate::fail::Fail::Message(message)) => assert!(
                         message.starts_with("usage: builds units"),

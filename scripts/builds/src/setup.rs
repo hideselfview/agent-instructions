@@ -23,9 +23,6 @@ use crate::host::Ssh;
 use crate::manifest::{MANIFEST, build_dirs, has_manifest};
 use crate::output::note;
 use crate::places::Places;
-use crate::prune::{
-    Pruner, Run, prune_derived_data, prune_root, prune_shared, prune_tools_and_floor,
-};
 use crate::roots::delete;
 use crate::tool::Tool;
 
@@ -200,11 +197,8 @@ pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare)
     checkout.require_repo_name(&tool.places)?;
     let root = crate::roots::make(tool, checkout)?;
     link_build_dirs(tool, &root, checkout)?;
-    prune_root(tool, &root, checkout, Run::Real, 0, 0, Pruner::Setup)?;
-    prune_derived_data(tool, Run::Real, 0, Pruner::Setup)?;
-    prune_shared(tool, Run::Real, Pruner::Setup)?;
-    let roots = tool.roots()?;
-    prune_tools_and_floor(tool, &roots, Run::Real, Pruner::Setup)?;
+    // Setup deletes nothing: the cleanup service does (cleanup.rs).
+    crate::cleanup::require_room(tool)?;
     if prepare == Prepare::No {
         return Ok(());
     }

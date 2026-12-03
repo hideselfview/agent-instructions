@@ -235,7 +235,6 @@ pub fn cmd_dashboard(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         tool.places.clone(),
         vec![exe.to_string_lossy().into_owned()],
     )?;
-    crate::prune_schedule::start(tool.places.clone(), exe)?;
     crate::rust_stable::start(tool.places.clone())?;
     crate::host_sample::start(tool.places.clone(), tool.ssh())?;
     let model = Model::start(

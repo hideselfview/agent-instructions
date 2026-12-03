@@ -900,6 +900,7 @@ impl crate::command::Command {
             | Takeover
             | AppClone
             | Prune
+            | Cleanup
             | Du
             | Status
             | Health
@@ -923,7 +924,7 @@ impl crate::command::Command {
                 | host::AlertsEnd,
             )
             | Remote(remote::Run | remote::Step)
-            | Units(units::Prune | units::GitCheckouts | units::AfterBuild)
+            | Units(units::GitCheckouts)
             | Checks(checks::Whole | checks::Stats | checks::List | checks::Tests)
             | Review(
                 review::Settle

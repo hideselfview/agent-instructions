@@ -118,11 +118,7 @@ fn new_fills_the_empty_target_with_a_clone_of_a_warm_one() {
         target.join(rlib).metadata().unwrap().ino(),
         source.join(rlib).metadata().unwrap().ino()
     );
-    assert!(
-        !target.join("debug/incremental/crate-1").exists(),
-        "a side worktree's builds read no incremental folder"
-    );
-    // The source is as it was, incremental folder included.
+    // The source is as it was.
     assert!(source.join("debug/incremental/crate-1/state").is_file());
     let left_staged = std::fs::read_dir(tool.places.root.join("demo/side-1"))
         .unwrap()
@@ -469,10 +465,6 @@ fn a_new_app_checkout_clones_the_cargo_folders_of_its_lane_and_no_others() {
             to.join(cloned).join(rlib).metadata().unwrap().ino(),
             from.join(cloned).join(rlib).metadata().unwrap().ino(),
             "{cloned} is a clone, not a link"
-        );
-        assert!(
-            !to.join(cloned).join("debug/incremental/crate-1").exists(),
-            "an app checkout builds without incremental compilation"
         );
     }
     for left_empty in ["xcode", "target-android", "gradle"] {

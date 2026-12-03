@@ -1,0 +1,29 @@
+use super::*;
+
+#[test]
+fn the_launchd_job_runs_cleanup_on_a_timer_and_never_keeps_alive() {
+    let files = Manager(Os::Mac).job_files(Path::new("/h/.local/bin/builds"), Path::new("/h"));
+    assert_eq!(files.len(), 1);
+    let text = &files[0].text;
+    assert_eq!(
+        files[0].path,
+        "Library/LaunchAgents/local.builds-cleanup.plist"
+    );
+    assert!(text.contains("<string>/h/.local/bin/builds</string>"));
+    assert!(text.contains("<string>cleanup</string>\n  </array>"));
+    assert!(text.contains("<integer>21600</integer>"));
+    assert!(!text.contains("KeepAlive"));
+}
+
+#[test]
+fn the_systemd_job_is_a_oneshot_service_with_a_timer() {
+    let files = Manager(Os::Linux).job_files(Path::new("/h/.local/bin/builds"), Path::new("/h"));
+    assert_eq!(files.len(), 2);
+    assert!(
+        files[0]
+            .text
+            .contains("Type=oneshot\nExecStart=/h/.local/bin/builds cleanup\n")
+    );
+    assert!(files[1].text.contains("OnUnitActiveSec=6h"));
+    assert!(files[1].text.contains("Unit=local.builds-cleanup.service"));
+}

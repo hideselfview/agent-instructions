@@ -46,38 +46,36 @@ fn three_checkouts(scratch: &Scratch, tool: &Tool) {
 }
 
 #[test]
-fn under_the_floor_only_an_unclaimed_side_worktree_goes() {
+fn under_the_floor_whole_idle_folders_of_side_worktrees_go_but_main_stays() {
     let scratch = Scratch::new("floor");
     // Set up while the floor is out of the way, then raise it past any disk.
     let tool = scratch.tool(0);
     three_checkouts(&scratch, &tool);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Pruner::Setup, Run::Real).unwrap();
+    keep_floor(&tool, &roots, Run::Real).unwrap();
     let root = tool.places.root.join("demo");
     assert!(
         root.join("main/target/blob").exists(),
         "main's folder was deleted"
     );
-    assert!(
-        root.join("side-1/target/blob").exists(),
-        "a claimed worktree's folder was deleted"
-    );
-    assert!(
-        !root.join("side-2/target/blob").exists(),
-        "the idle unclaimed folder was kept"
-    );
-    assert!(
-        root.join("side-2/target").is_dir(),
-        "the deleted folder was not recreated"
-    );
+    for side in ["side-1", "side-2"] {
+        assert!(
+            !root.join(side).join("target/blob").exists(),
+            "the idle folder of {side} was kept"
+        );
+        assert!(
+            root.join(side).join("target").is_dir(),
+            "the deleted folder of {side} was not recreated"
+        );
+    }
 }
 
-/// Above the floor but under the target (the floor plus its margin), setup
-/// deletes nothing, and prune deletes the idle folders of unclaimed
-/// worktrees, as it does under the floor.
+/// A dry run deletes nothing, and a real run deletes the idle folders of the
+/// side worktrees once the volume is under the target (the floor plus its
+/// margin), though above the floor.
 #[test]
-fn prune_brings_the_volume_up_to_the_target_above_the_floor() {
+fn a_cleanup_brings_the_volume_up_to_the_target_above_the_floor() {
     let scratch = Scratch::new("floor-target");
     let tool = scratch.tool(0);
     three_checkouts(&scratch, &tool);
@@ -86,139 +84,19 @@ fn prune_brings_the_volume_up_to_the_target_above_the_floor() {
     tool.rules.floor_margin_kib = 1 << 50;
     let roots = all_roots(&tool.places).unwrap();
     let root = tool.places.root.join("demo");
-    keep_floor(&tool, &roots, Pruner::Setup, Run::Real).unwrap();
-    assert!(
-        root.join("side-2/target/blob").exists(),
-        "setup deleted a folder above the floor"
-    );
-    // Prune reads each side worktree's work against origin/main first.
-    git(
-        &scratch.dir.join("demo"),
-        &["update-ref", "refs/remotes/origin/main", "HEAD"],
-    );
-    crate::prune::cmd_prune(
-        &tool,
-        &crate::args::Args::of(crate::command::Command::Prune, &["--dry-run".to_string()]).unwrap(),
-    )
-    .unwrap();
+    keep_floor(&tool, &roots, Run::Dry).unwrap();
     assert!(
         root.join("side-2/target/blob").exists(),
         "a dry run deleted a folder"
     );
-    crate::prune::cmd_prune(
-        &tool,
-        &crate::args::Args::of(crate::command::Command::Prune, &[]).unwrap(),
-    )
-    .unwrap();
+    keep_floor(&tool, &roots, Run::Real).unwrap();
     assert!(
         !root.join("side-2/target/blob").exists(),
-        "prune kept the idle unclaimed folder under the target"
+        "the cleanup kept the idle folder under the target"
     );
     assert!(
         root.join("main/target/blob").exists(),
         "main's folder was deleted"
-    );
-    assert!(
-        root.join("side-1/target/blob").exists(),
-        "a claimed worktree's folder was deleted"
-    );
-}
-
-#[test]
-fn under_the_hard_floor_the_build_stops() {
-    let scratch = Scratch::new("hard-floor");
-    let tool = scratch.tool(0);
-    three_checkouts(&scratch, &tool);
-    let mut tool = scratch.tool(1 << 30);
-    tool.rules.hard_floor_kib = u64::MAX;
-    let roots = all_roots(&tool.places).unwrap();
-    assert!(matches!(
-        keep_floor(&tool, &roots, Pruner::Setup, Run::Real),
-        Err(Fail::Exit(1))
-    ));
-}
-
-/// An incremental folder in <profile>, with a file in a session folder as
-/// rustc lays it out, nothing written in it for <hours> (0: just written).
-fn increment(profile: &std::path::Path, name: &str, hours: u64) -> std::path::PathBuf {
-    std::fs::create_dir_all(profile.join(".fingerprint")).unwrap();
-    let dir = profile.join("incremental").join(name);
-    fill(&dir.join("s-1/query-cache.bin"), 64);
-    if hours > 0 {
-        age_all(&dir, hours);
-    }
-    dir
-}
-
-#[test]
-fn under_the_floor_idle_incremental_folders_go_in_every_checkout() {
-    let scratch = Scratch::new("floor-incremental");
-    scratch.with_lsof();
-    let tool = scratch.tool(0);
-    three_checkouts(&scratch, &tool);
-    let root = tool.places.root.join("demo");
-    let claimed = root.join("side-1/target/debug");
-    let idle = increment(&claimed, "idle-1a2b", 2);
-    let fresh = increment(&claimed, "fresh-3c4d", 0);
-    let held = increment(&claimed, "held-5e6f", 2);
-    let main_idle = increment(&root.join("main/target/debug"), "idle-7a8b", 2);
-    // A build holds the release profile's cargo lock, as cargo does for a
-    // whole build.
-    let locked_profile = root.join("side-1/target/release");
-    let locked = increment(&locked_profile, "locked-9c0d", 2);
-    let lock = locked_profile.join(".cargo-lock");
-    std::fs::write(&lock, "").unwrap();
-    let mut build = std::process::Command::new("lockf")
-        .arg("-k")
-        .arg(&lock)
-        .args(["sh", "-c", "echo held; exec sleep 60"])
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut said = String::new();
-    std::io::BufRead::read_line(
-        &mut std::io::BufReader::new(build.stdout.take().unwrap()),
-        &mut said,
-    )
-    .unwrap();
-    assert_eq!(said, "held\n");
-    let mut sleeper = std::process::Command::new("sleep")
-        .arg("60")
-        .current_dir(held.join("s-1"))
-        .spawn()
-        .unwrap();
-
-    let tool = scratch.tool(1 << 30);
-    let roots = all_roots(&tool.places).unwrap();
-    let kept = keep_floor(&tool, &roots, Pruner::Setup, Run::Real);
-    sleeper.kill().unwrap();
-    sleeper.wait().unwrap();
-    build.kill().unwrap();
-    build.wait().unwrap();
-    kept.unwrap();
-    assert!(
-        !idle.exists(),
-        "a claimed worktree's idle incremental folder was kept"
-    );
-    assert!(
-        !main_idle.exists(),
-        "main's idle incremental folder was kept"
-    );
-    assert!(
-        fresh.exists(),
-        "an incremental folder written just now was deleted"
-    );
-    assert!(
-        held.exists(),
-        "an incremental folder a process works in was deleted"
-    );
-    assert!(
-        locked.exists(),
-        "an incremental folder whose profile a build holds was deleted"
-    );
-    assert!(
-        root.join("side-1/target/blob").exists(),
-        "a claimed worktree's folder was deleted"
     );
 }
 
@@ -259,7 +137,7 @@ fn an_app_checkout_keeps_warm_only_the_folders_its_lane_builds_into() {
     }
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Pruner::Setup, Run::Real).unwrap();
+    keep_floor(&tool, &roots, Run::Real).unwrap();
     let root = tool.places.root.join("demo");
     for (side, own, other) in [("app-1", "xcode", "gradle"), ("app-2", "gradle", "xcode")] {
         assert!(
@@ -305,7 +183,7 @@ fn under_the_floor_a_job_worktree_goes_unless_a_job_claims_it() {
     std::fs::create_dir(scratch.dir.join("demo-worktrees/remote-side-2.job")).unwrap();
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Pruner::Setup, Run::Real).unwrap();
+    keep_floor(&tool, &roots, Run::Real).unwrap();
     let root = tool.places.root.join("demo");
     assert!(
         !root.join("remote-side-1/target/blob").exists(),
@@ -368,7 +246,7 @@ fn under_the_floor_prune_shrinks_the_caches_then_removes_an_app_checkout() {
     fill(&caches.join("sccache/a/c/new"), 64);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Pruner::Prune, Run::Real).unwrap();
+    keep_floor(&tool, &roots, Run::Real).unwrap();
     assert!(
         !caches.join("gradle/files/blob").exists(),
         "an idle shared cache was kept"
@@ -386,112 +264,4 @@ fn under_the_floor_prune_shrinks_the_caches_then_removes_an_app_checkout() {
     assert!(!scratch.dir.join("demo-worktrees/app-1").exists());
     assert!(!tool.places.root.join("demo/app-1").exists());
     assert!(tool.places.root.join("demo/app-2/xcode/blob").exists());
-}
-
-/// Setup never removes an app checkout: only prune takes lane capacity away.
-#[test]
-fn setup_under_the_floor_keeps_every_app_checkout() {
-    let scratch = Scratch::new("floor-capacity-setup");
-    let tool = scratch.tool(0);
-    two_app_checkouts(&scratch, &tool);
-    let tool = scratch.tool(1 << 30);
-    let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Pruner::Setup, Run::Real).unwrap();
-    assert_eq!(
-        tool.places.app_checkouts_of("demo", Lane::MAC).unwrap(),
-        ["app-1", "app-2"]
-    );
-}
-
-/// Makes the copy <hash> of a crate `dep` in <profile>, whose fingerprint
-/// record says it has features x, last used <hours> hours ago.
-fn copy_used(profile: &std::path::Path, hash: &str, hours: u64) -> std::path::PathBuf {
-    let folder = profile.join("build/dep").join(hash);
-    std::fs::create_dir_all(folder.join("fingerprint")).unwrap();
-    std::fs::write(folder.join("fingerprint/lib-dep"), "0000000000000000").unwrap();
-    std::fs::write(
-        folder.join("fingerprint/lib-dep.json"),
-        "{\"rustc\": 1, \"features\": \"x\"}",
-    )
-    .unwrap();
-    fill(&folder.join(format!("out/libdep-{hash}.rlib")), 64);
-    age_all(&folder, hours);
-    folder
-}
-
-#[test]
-fn under_the_floor_older_build_copies_go_in_a_claimed_worktree_but_the_newest_two_stay() {
-    let scratch = Scratch::new("floor-surplus");
-    scratch.with_lsof();
-    let tool = scratch.tool(0);
-    three_checkouts(&scratch, &tool);
-    let claimed = tool.places.root.join("demo/side-1/target/debug");
-    let copies: Vec<_> = [("a", 10), ("b", 9), ("c", 5), ("d", 1)]
-        .iter()
-        .map(|(hash, hours)| copy_used(&claimed, &hash.repeat(16), *hours))
-        .collect();
-    let tool = scratch.tool(1 << 30);
-    let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Pruner::Setup, Run::Real).unwrap();
-    assert!(
-        !copies[0].exists() && !copies[1].exists(),
-        "a claimed worktree kept the older build copies"
-    );
-    assert!(
-        copies[2].exists() && copies[3].exists(),
-        "the floor deleted one of the two newest copies"
-    );
-    assert!(
-        tool.places.root.join("demo/side-1/target/blob").exists(),
-        "a claimed worktree's folder was deleted"
-    );
-}
-
-#[test]
-fn an_app_checkout_keeps_one_copy_of_each_product_in_its_lanes_folders_but_another_checkout_keeps_both()
- {
-    let scratch = Scratch::new("app-one-copy");
-    scratch.with_lsof();
-    let tool = scratch.tool(0);
-    two_app_checkouts(&scratch, &tool);
-    let app = Checkout::find(
-        &scratch
-            .dir
-            .join("demo-worktrees/app-1")
-            .display()
-            .to_string(),
-    )
-    .unwrap();
-    let main = Checkout::find(&scratch.dir.join("demo").display().to_string()).unwrap();
-    let mut folders = Vec::new();
-    for checkout in [&app, &main] {
-        let profile = checkout.build_root(&tool.places).join("target/debug");
-        folders.push((
-            copy_used(&profile, &"a".repeat(16), 4),
-            copy_used(&profile, &"b".repeat(16), 1),
-        ));
-    }
-    for checkout in [&app, &main] {
-        crate::prune::prune_root(
-            &tool,
-            &checkout.build_root(&tool.places),
-            checkout,
-            Run::Real,
-            0,
-            0,
-            Pruner::Prune,
-        )
-        .unwrap();
-    }
-    let (older, newer) = &folders[0];
-    assert!(
-        !older.exists(),
-        "an app checkout kept an older copy of a product"
-    );
-    assert!(newer.exists(), "an app checkout lost its newest copy");
-    let (older, newer) = &folders[1];
-    assert!(
-        older.exists() && newer.exists(),
-        "main's older copy went, though no build used it for under 3 days"
-    );
 }

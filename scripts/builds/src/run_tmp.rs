@@ -311,6 +311,7 @@ impl crate::command::Command {
             | SccacheTmpdir
             | Toolchain
             | Prune
+            | Cleanup
             | Du
             | Status
             | Health
@@ -343,7 +344,7 @@ impl crate::command::Command {
                 | host::ClearXcode
                 | host::AlertsEnd,
             )
-            | Units(units::Prune | units::GitCheckouts | units::AfterBuild)
+            | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | Checks(checks::Run | checks::Whole | checks::Stats | checks::List | checks::Tests)
             | Review(

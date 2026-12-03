@@ -1344,15 +1344,7 @@ pub fn place_on_this_mac(
     let local = crate::host::local_host(places)?;
     let here = crate::lane_size::Here {
         probe: &|| crate::host::probe(places, ssh, &local),
-        make_room: &|| {
-            let roots = crate::checkout::all_roots(places)?;
-            crate::floor::keep_floor(
-                tool,
-                &roots,
-                crate::prune::Pruner::Prune,
-                crate::prune::Run::Real,
-            )
-        },
+        make_room: &|| crate::cleanup::ask_and_wait(tool),
         add: &|added_by| {
             crate::worktree::add_builds_local_app_checkout(tool, ssh, repo, lane, added_by)
         },

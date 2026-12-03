@@ -143,6 +143,7 @@ declare! {
         AppClone => [["app-clone"]], ["builds app-clone <app> <source> <new>"];
         SccacheTmpdir => [["sccache-tmpdir"]], ["builds sccache-tmpdir <pid>"];
         Prune => [["prune"]], ["builds prune [--dry-run] [--idle <minutes> [--include-warm]]"];
+        Cleanup => [["cleanup"]], ["builds cleanup"];
         Du => [["du"]], ["builds du <path>..."];
         Status => [["status"]], [
             "builds status",
@@ -273,13 +274,9 @@ declare! {
             ];
         }
         Units(units::Units) {
-            Prune => [["units", "prune"]], [
-                "builds units prune <days> <incremental hours> <dry 0|1> <folder>...",
-            ];
             GitCheckouts => [["units", "git-checkouts"]], [
                 "builds units git-checkouts <cargo home> <dry 0|1> <Cargo.lock>...",
             ];
-            AfterBuild => [["units", "after-build"]], ["builds units after-build <checkout>"];
         }
         Dashboard(dashboard::Dashboard) {
             Stage => [["dashboard", "stage"]], [

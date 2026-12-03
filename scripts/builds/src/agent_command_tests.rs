@@ -750,12 +750,7 @@ fn resume_finds_the_folder_of_a_finished_agent_after_the_shared_prune() {
     }
     let folder = demo.tool.places.agents().join(&session);
     std::fs::write(folder.join("scratch/note.txt"), "kept\n").unwrap();
-    crate::prune::prune_shared(
-        &demo.tool,
-        crate::prune::Run::Real,
-        crate::prune::Pruner::Prune,
-    )
-    .unwrap();
+    crate::prune::prune_shared(&demo.tool, crate::prune::Run::Real).unwrap();
     let init = init_line(TOOLS_JSON, "[]", "[]", "claude-sonnet-5-5");
     fake_claude(&demo, &[&init, RESULT], 0);
     let message = message_file(&demo, "Go on.\n");

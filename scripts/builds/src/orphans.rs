@@ -288,6 +288,7 @@ impl crate::command::Command {
             | SccacheTmpdir
             | Toolchain
             | Prune
+            | Cleanup
             | Du
             | Status
             | Health
@@ -297,7 +298,7 @@ impl crate::command::Command {
             | Brief
             | BuildApp
             | Dashboard(dashboard::Serve | dashboard::Stage)
-            | Units(units::Prune | units::GitCheckouts | units::AfterBuild)
+            | Units(units::GitCheckouts)
             | Install
             | Version
             | Next

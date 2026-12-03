@@ -203,7 +203,7 @@ pub fn parse_systemd_job(text: &str) -> Result<Option<Job>> {
 
 /// Runs <system>'s <program> <args>, and fails with what it said when it
 /// fails.
-fn run(system: &System, program: Program, args: &[&str]) -> Result<()> {
+pub(crate) fn run(system: &System, program: Program, args: &[&str]) -> Result<()> {
     let name = program.name();
     let output = system
         .command(program)?

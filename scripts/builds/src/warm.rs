@@ -65,12 +65,10 @@ use crate::git::resolve_revision;
 use crate::lane::Lane;
 use crate::manifest::{BuildDir, build_dirs};
 use crate::output::note;
-use crate::prune::{Run, prune_root};
 use crate::tool::Tool;
 use crate::units::other_checkouts::OtherCheckouts;
-use crate::units::prune::Ages;
 use crate::units::unit::built_count;
-use crate::units::{self, GUARD, Guard, is_profile_dir, lock_guard_creating};
+use crate::units::{GUARD, Guard, is_profile_dir, lock_guard_creating};
 
 /// A checkout whose host `target` could be cloned.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -416,24 +414,7 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
         source.display(),
         dest.display()
     ));
-    // The source's incremental folders and the like: a side worktree's
-    // builds read none of them. 0 incremental hours deletes every one.
-    units::prune::prune(
-        &tool.system,
-        &Ages::new(tool.rules.unused_days, 0),
-        Run::Real,
-        std::slice::from_ref(&dest),
-        &tool.changed,
-    )?;
-    prune_root(
-        tool,
-        &root,
-        checkout,
-        Run::Real,
-        0,
-        0,
-        crate::prune::Pruner::Setup,
-    )
+    Ok(())
 }
 
 /// `builds app-clone <app> <source> <dest>`: `clone_lane` for two
@@ -556,14 +537,6 @@ pub fn clone_lane(tool: &Tool, lane: Lane, source: &Checkout, dest: &Checkout) -
     // writes them, so their mtimes are what its fingerprints were made from.
     match_times(&source.top, &dest.top)?;
     drop(held);
-    // An app checkout's builds run without incremental compilation.
-    units::prune::prune(
-        &tool.system,
-        &Ages::new(tool.rules.unused_days, 0),
-        Run::Real,
-        &cloned,
-        &tool.changed,
-    )?;
     Ok(())
 }
 

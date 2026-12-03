@@ -648,6 +648,7 @@ impl Args {
             | SccacheTmpdir
             | Toolchain
             | Prune
+            | Cleanup
             | Du
             | Health
             | InstallHook
@@ -681,7 +682,7 @@ impl Args {
                 | host::AlertsEnd,
             )
             | Remote(remote::Run | remote::Step)
-            | Units(units::Prune | units::GitCheckouts | units::AfterBuild)
+            | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | Checks(checks::Whole | checks::Stats | checks::List | checks::Tests)
             | Review(

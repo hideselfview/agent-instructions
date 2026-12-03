@@ -224,6 +224,7 @@ impl crate::command::Command {
             | SccacheTmpdir
             | Toolchain
             | Prune
+            | Cleanup
             | Du
             | Status
             | Health
@@ -257,7 +258,7 @@ impl crate::command::Command {
                 | host::AlertsEnd,
             )
             | Remote(remote::Run | remote::Step)
-            | Units(units::Prune | units::GitCheckouts | units::AfterBuild)
+            | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | Review(
                 review::Run

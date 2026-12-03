@@ -311,6 +311,7 @@ impl crate::command::Command {
             | New
             | AppClone
             | Prune
+            | Cleanup
             | Install
             | Tool
             | Toolchain
@@ -373,7 +374,7 @@ impl crate::command::Command {
             | Agent(agent::Start | agent::List | agent::Show | agent::RecordEnd)
             | Shots(shots::Findings | shots::Picture | shots::CheckProgram | shots::Checker)
             | Remote(remote::Run | remote::Step)
-            | Units(units::Prune | units::GitCheckouts | units::AfterBuild)
+            | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | Checks(checks::Whole | checks::Stats | checks::List | checks::Tests)
             | Review(

@@ -147,7 +147,6 @@ impl Scratch {
                 floor_margin_kib: 0,
                 hard_floor_kib: 0,
                 unused_days: 3,
-                incremental_hours: 6,
                 idle_claim_hours: 2,
                 still_minutes: 30,
             },

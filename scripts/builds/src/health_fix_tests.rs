@@ -59,7 +59,7 @@ fn a_host_under_the_floor_gets_a_prune_started_and_is_not_probed_again() {
     assert_eq!(
         lines,
         [
-            "started a prune for host m1, which has 29.7G free, under the floor of 30.0G: a later health run says what it did"
+            "asked for a cleanup for host m1, which has 29.7G free, under the floor of 30.0G: a later health run says what it did"
         ]
     );
     assert_eq!(
@@ -73,7 +73,7 @@ fn a_host_under_the_floor_gets_a_prune_started_and_is_not_probed_again() {
 #[test]
 fn two_hosts_under_the_floor_start_one_prune_and_each_line_says_how_it_went() {
     for (result, wanted) in [
-        (Ok(()), "started a prune for"),
+        (Ok(()), "asked for a cleanup for"),
         (Err("ssh failed".to_string()), "failed: ssh failed"),
     ] {
         let mut hosts = [host("m1", Some(0.8)), host("m2", Some(0.8))];
@@ -126,11 +126,8 @@ fn a_prune_that_is_running_or_fails_is_said() {
     let mut hosts = [host("m1", Some(0.8))];
     let mut probes = [probe(29.0, None)];
     assert_eq!(
-        fixes("builds: prune: another builds prune is running and holds /x")(
-            &mut hosts,
-            &mut probes
-        ),
-        ["host m1 has 29.0G free, under the floor of 30.0G: already pruning"]
+        fixes("a cleanup of the build volume is already running")(&mut hosts, &mut probes),
+        ["host m1 has 29.0G free, under the floor of 30.0G: a cleanup is already running"]
     );
     assert_eq!(
         fixes("ssh to u@m1 failed")(&mut hosts, &mut probes),

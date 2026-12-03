@@ -15,6 +15,13 @@ use crate::lane::{AppCheckout, Lane, Removed};
 /// DerivedData cap, the shared caches' caps and the temporary folders leave
 /// it alone.
 pub const FLOOR_IDLE_MINUTES: u64 = 30;
+/// The cleanup deletes a build folder whole once it is over this size while
+/// no build runs in it, whatever cap the repo's `.build-dirs` gives it: with
+/// no pruning inside cargo folders, old units pile up until the folder goes.
+/// 20G keeps the folders of about 20 checkouts in use within the 410G that the
+/// 460G build volume has above the floor and its margin, and a deleted
+/// folder builds again from sccache.
+pub const BUILD_FOLDER_CAP_KIB: u64 = 20 * 1024 * 1024;
 /// Xcode's default DerivedData location (`install` sets it). 15G holds five
 /// one-off entries of about 3 GB, more than the checkouts that run one-offs at
 /// once (main, the app checkout, a side worktree or two); before it had a
@@ -486,26 +493,21 @@ impl Places {
         self.daemon_dir().join("log")
     }
 
-    /// The time the last `builds prune` that finished ended
-    /// (prune_schedule.rs).
-    pub fn prune_record(&self) -> PathBuf {
-        self.daemon_dir().join("pruned")
+    /// What the last cleanup that finished recorded (cleanup.rs).
+    pub fn cleanup_record(&self) -> PathBuf {
+        self.daemon_dir().join("cleanup-last")
     }
 
-    /// The file a running `builds prune` holds a lock on until it ends.
-    pub fn prune_lock(&self) -> PathBuf {
-        self.daemon_dir().join("prune.lock")
+    /// The file a running cleanup holds a lock on until it ends, so that one
+    /// runs at a time on this host (cleanup.rs).
+    pub fn cleanup_lock(&self) -> PathBuf {
+        self.daemon_dir().join("cleanup.lock")
     }
 
-    /// What the daemon's last scheduled `builds prune` said.
-    pub fn prune_log(&self) -> PathBuf {
-        self.daemon_dir().join("prune.log")
-    }
-
-    /// What the `builds prune` that `builds health` started said, until a
-    /// later health run prints it (prune_schedule.rs).
-    pub fn health_prune_log(&self) -> PathBuf {
-        self.daemon_dir().join("health-prune.log")
+    /// The options `builds prune` asked for, which the next cleanup reads
+    /// and removes (cleanup.rs).
+    pub fn cleanup_request(&self) -> PathBuf {
+        self.daemon_dir().join("cleanup-request")
     }
 
     /// The socket the daemon answers on; one daemon per root.
@@ -581,68 +583,6 @@ fn darwin_user_temp_dir() -> Option<PathBuf> {
     Some(PathBuf::from(text.trim_end_matches('/')))
 }
 
-/// Under the free-space floor, an incremental folder nothing wrote anywhere
-/// inside for this long is deleted, in every checkout, claimed ones, main's
-/// and the app checkout's too, before any whole folder. It is far shorter
-/// than `Rules::incremental_hours`, which bounds a folder's growth while space
-/// is plentiful and so keeps a day's working state; under the floor the
-/// alternative is a whole folder's cold rebuild of every dependency, a
-/// warning, or a stopped build, and an incremental folder costs only an
-/// incremental rebuild of its crate. An hour is the gap the floor already
-/// grants an agent between builds while it reads and edits, so the crates of
-/// its current edit loop stay warm. On 2026-11-10, with eight agents
-/// building, the volume sat under the floor for hours while claimed worktrees
-/// held 18–25 GB each of incremental folders nothing had written for an hour;
-/// deleting those freed 37–48 GB at a time.
-pub const FLOOR_INCREMENTAL_IDLE_MINUTES: u64 = 60;
-
-/// Under the free-space floor, a build copy that nothing used for this many
-/// hours, beyond the `FLOOR_CRAMPED_KEEP` newest copies of the same thing, is
-/// deleted in every checkout, claimed ones too, whatever `Rules::unused_days`
-/// says. Each dependency bump or feature change builds a new copy of every
-/// unit above it, and the older copies stay for days, so a checkout's build
-/// folder grows by whole crates' build script folders while nothing is old
-/// enough for the days rule. A build rebuilds a deleted copy from sccache, and
-/// the newest copies stay, so an agent's current edit loop is not cold.
-pub const FLOOR_CRAMPED_IDLE_HOURS: u64 = 3;
-
-/// How many of the newest copies of one thing the floor keeps whatever their
-/// age (`FLOOR_CRAMPED_IDLE_HOURS`).
-pub const FLOOR_CRAMPED_KEEP: usize = 2;
-
-/// Every checkout, not only under the free-space floor, keeps the
-/// `CHECKOUT_COPIES_KEEP` newest copies of each build product in its cargo
-/// folders that are not an app checkout's own lane's (those keep
-/// `APP_COPIES_KEEP`): a copy beyond them that no build used for this many
-/// hours goes. A side worktree's folder otherwise collects a copy for each
-/// feature or dependency change of its three days and fills the volume, and
-/// a build rebuilds a deleted copy from sccache. The two newest stay so that
-/// an agent that alternates two sets of packages stays warm.
-pub const CHECKOUT_COPIES_IDLE_HOURS: u64 = 3;
-
-/// How many of the newest copies of one thing `CHECKOUT_COPIES_IDLE_HOURS`
-/// keeps.
-pub const CHECKOUT_COPIES_KEEP: usize = 2;
-
-/// An app checkout keeps one copy of each build product its lane builds: of
-/// the copies of one thing in the folders its own lane builds into, those
-/// beyond the `APP_COPIES_KEEP` newest that no build used for this many hours
-/// are deleted by every prune, with the free-space floor or without. Cargo
-/// names a unit by a hash of everything it was built against, so a change of
-/// feature unification (one more feature on a dependency, or another set of
-/// packages built together) gives every unit above it a new copy beside the
-/// old one, and the old copy is a full set of products again: a mac or iOS
-/// bridge library takes 1.6 GB as a staticlib, 0.5 GB as an rlib, 0.3 GB as a
-/// dylib and 0.5 GB in its object files for each copy. A lane builds one set
-/// of packages in its checkout, so the older copy, which no build used since
-/// the newer began, is not used again; three hours is longer than the gap
-/// between builds of an agent that alternates two sets.
-pub const APP_COPIES_IDLE_HOURS: u64 = 3;
-
-/// How many of the newest copies of one thing an app checkout keeps in its own
-/// lane's folders (`APP_COPIES_IDLE_HOURS`).
-pub const APP_COPIES_KEEP: usize = 1;
-
 /// The volume's free space against the two floors under it.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct DiskSpace {
@@ -677,14 +617,6 @@ pub struct Rules {
     /// Before it, main's target held 93 copies of bae-core, 13 GB, going back
     /// a week.
     pub unused_days: u64,
-    /// `units::prune` deletes an incremental folder nothing wrote anywhere
-    /// inside for this many hours, in every checkout: main's builds compile
-    /// incrementally, and in the other checkouts a lint wrapper may keep
-    /// incremental folders for the crates it lints. Cargo never deletes a
-    /// folder of an old hash, so they fill the cap: one coven checkout had 112 of 162 folders, most of 28 GB,
-    /// unwritten for two hours. Losing one costs an incremental rebuild of its
-    /// crate.
-    pub incremental_hours: u64,
     /// `builds health` releases the claim of a worktree that holds nothing
     /// origin/main lacks, runs no item and had no change and no build for
     /// this many hours, and stops an item marked running there.
@@ -715,7 +647,6 @@ impl Rules {
             floor_margin_kib: gib_from_env("BUILDS_FLOOR_MARGIN_GIB", 20)? * 1024 * 1024,
             hard_floor_kib: gib_from_env("BUILDS_HARD_FLOOR_GIB", 10)? * 1024 * 1024,
             unused_days: whole_from_env("BUILDS_UNUSED_DAYS", 3, "days")?,
-            incremental_hours: whole_from_env("BUILDS_INCREMENTAL_HOURS", 6, "hours")?,
             idle_claim_hours: whole_from_env("BUILDS_IDLE_CLAIM_HOURS", 2, "hours")?,
             still_minutes: whole_from_env("BUILDS_STILL_MINUTES", 30, "minutes")?,
         })

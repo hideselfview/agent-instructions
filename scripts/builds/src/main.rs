@@ -73,6 +73,8 @@ mod child_input;
 mod claim;
 mod claimed_branch;
 mod claude_sessions;
+mod cleanup;
+mod cleanup_service;
 mod clock;
 mod command;
 mod comment_change;
@@ -176,7 +178,6 @@ mod procs;
 mod programs;
 mod project_flag;
 mod prune;
-mod prune_schedule;
 mod python;
 mod queue;
 mod readings_file;
@@ -681,11 +682,10 @@ fn run(
         AppClone => warm::cmd_app_clone(&tool(session)?, args),
         BuildApp => build_app::cmd_build_app(&tool(session)?, args),
         Status => status::cmd_status(&mut tool(session)?, &ssh(), args),
-        Prune => prune::cmd_prune(&tool(session)?, args),
+        Prune => cleanup::cmd_prune(&tool(session)?, args),
+        Cleanup => cleanup::cmd_cleanup(&tool(session)?, args),
         Install => install::cmd_install(&tool(session)?),
-        Units(units::Prune) => crate::units::cmd_prune(&tool(session)?, args),
         Units(units::GitCheckouts) => crate::units::cmd_git_checkouts(args),
-        Units(units::AfterBuild) => crate::units::cmd_after_build(&tool(session)?, args),
         Du => usage::cmd_du(args),
         Health => health::cmd_health(&tool(session)?, args),
         Lists(command) => crate::lists::cmd_lists(&tool(session)?, command, args),
