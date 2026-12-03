@@ -157,6 +157,9 @@ impl World {
             "lsappinfo",
             r#"echo '"LSDisplayName"="Terminal" "pid"=1'"#,
         );
+        // No loginwindow dialog or system alert is on screen.
+        stand_in::stand_in(&system, "osascript", "exit 0");
+        stand_in::stand_in(&system, "pgrep", "exit 1");
         // A step that opens windows runs under caffeinate, which here only
         // runs the step.
         stand_in::stand_in(
