@@ -143,8 +143,19 @@ impl Stopper for Over {
             action.word()
         );
         let words = format!("{COMMAND} {} {id}", action.word());
-        crate::host_setup::run_builds_there(&self.places, &self.ssh, &self.host, &words, &doing)
-            .map(|_| ())
+        // What the host's builds says besides success, such as the processes it
+        // could not read, goes on to this builds' output.
+        let said = crate::host_setup::run_builds_there(
+            &self.places,
+            &self.ssh,
+            &self.host,
+            &words,
+            &doing,
+        )?;
+        if !said.trim().is_empty() {
+            crate::output::note(said.trim());
+        }
+        Ok(())
     }
 }
 

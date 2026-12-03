@@ -365,13 +365,9 @@ impl Person {
             }
             return Ok(None);
         }
-        let cores = args
-            .value("cores")?
-            .map(|text| match text.parse::<std::num::NonZeroU32>() {
-                Ok(cores) => Ok(cores),
-                Err(_) => fail!("--cores is {text:?}, not a number of cores above 0"),
-            })
-            .transpose()?;
+        let cores = Booking::of_flag(args, true)?.map(|booking| {
+            std::num::NonZeroU32::new(booking.cores).expect("a person's --cores books a core")
+        });
         Ok(Some(Person { cores }))
     }
 }
