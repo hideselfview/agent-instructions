@@ -328,7 +328,7 @@ pub fn cmd_cargo(
     )?;
     // A run that books cores of its own needs a number for them, and is
     // refused before it books anything when it has none.
-    let cores = match inherited {
+    let own = match inherited {
         Some(cores) => Cores::Inherited(cores),
         None => Cores::Books(crate::app_config::booking_in(
             checkout.as_ref().map(|checkout| checkout.top.as_path()),
@@ -338,20 +338,18 @@ pub fn cmd_cargo(
         )?),
     };
     let (choice, mut reservation) = match (
-        cores,
+        &own,
         cargo_place::stays_here(args, tool, checkout.as_ref(), &env),
     ) {
         (Cores::Inherited(cores), _) => (
             Choice::Here("the cores are reserved already".to_string()),
-            Reserved::Inherited(cores),
+            Reserved::Inherited(*cores),
         ),
         (Cores::Books(booking), Some(why)) => {
             cargo_place::note_runs_here(named.as_deref(), &why);
             (
                 Choice::Here(why),
-                Reserved::Held(reserve_here(
-                    &places, &ssh, priority, &what, &booking, &say,
-                )?),
+                Reserved::Held(reserve_here(&places, &ssh, priority, &what, booking, &say)?),
             )
         }
         (Cores::Books(booking), None) => {
@@ -383,7 +381,7 @@ pub fn cmd_cargo(
                     macos: macos.as_deref(),
                     priority,
                     what: &what,
-                    booking: &booking,
+                    booking,
                 },
                 &say,
             )?;
@@ -419,18 +417,12 @@ pub fn cmd_cargo(
     };
     // A host that refused the job leaves it to this Mac, which reserves the
     // cores the host's reservation held.
-    if job.is_none() && picked.is_some() {
-        let Reserved::Held(refused) = &reservation else {
-            unreachable!("a run that picked a host booked its own cores");
-        };
-        let booking = refused.booking.clone();
+    if let (Cores::Books(booking), None, Some(_)) = (&own, &job, &picked) {
         drop(std::mem::replace(
             &mut reservation,
             Reserved::Inherited(cores),
         ));
-        reservation = Reserved::Held(reserve_here(
-            &places, &ssh, priority, &what, &booking, &say,
-        )?);
+        reservation = Reserved::Held(reserve_here(&places, &ssh, priority, &what, booking, &say)?);
     }
     let cores = reservation.cores();
     let (host, load) = match (&job, picked) {

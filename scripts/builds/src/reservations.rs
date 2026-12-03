@@ -371,9 +371,6 @@ pub struct Reservation {
     pub memory_kib: u64,
     /// The simulator devices whose cores and memory the job holds.
     pub devices: usize,
-    /// The booking the cores came from, which a job that must book again
-    /// books once more.
-    pub booking: Booking,
 }
 
 impl Reservation {
@@ -396,10 +393,6 @@ impl Reservation {
             cores,
             memory_kib: 0,
             devices: 0,
-            booking: Booking {
-                cores,
-                from: "a test".to_string(),
-            },
         }
     }
 }
@@ -902,7 +895,6 @@ fn reserve_polling(
                     cores,
                     memory_kib,
                     devices,
-                    booking: ask.booking.clone(),
                 }));
             }
             let now = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
