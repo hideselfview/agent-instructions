@@ -1,6 +1,5 @@
 use super::*;
 use crate::testing::{Scratch, repo};
-use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn each_listed_lake_folder_beside_a_lean_toolchain_file_pins_its_toolchain_once() {
@@ -43,7 +42,7 @@ fn each_listed_lake_folder_beside_a_lean_toolchain_file_pins_its_toolchain_once(
 /// adding it there, unless it is in `$ELAN_HOME/refused`.
 fn fake_installer(dir: &Path) -> Result<()> {
     let installer = dir.join("elan-init");
-    std::fs::write(
+    crate::testing::executable(
         &installer,
         r#"#!/bin/sh
 [ "$*" = "-y --no-modify-path --default-toolchain none" ] || exit 3
@@ -58,9 +57,7 @@ esac
 ELAN
 chmod 755 "$ELAN_HOME/bin/elan"
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&installer, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     Ok(())
 }
 
@@ -117,8 +114,7 @@ fn an_installer_that_installs_no_elan_fails_and_leaves_no_folder() {
         &["leanprover/lean4:v4.34.1".to_string()],
         |dir| {
             let installer = dir.join("elan-init");
-            std::fs::write(&installer, "#!/bin/sh\nexit 0\n").unwrap();
-            std::fs::set_permissions(&installer, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::testing::executable(&installer, "#!/bin/sh\nexit 0\n");
             Ok(())
         },
     )

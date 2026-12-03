@@ -55,10 +55,6 @@ fn at<'a>(places: &'a Places, ssh: &'a Ssh) -> RepoLane<'a> {
     }
 }
 
-fn unused_ssh() -> Ssh {
-    crate::testing::no_ssh()
-}
-
 #[test]
 fn a_source_is_on_the_new_checkouts_host_and_is_not_the_new_checkout() {
     let scratch = Scratch::new("clone-source-host");
@@ -72,7 +68,7 @@ fn a_source_is_on_the_new_checkouts_host_and_is_not_the_new_checkout() {
             ("m2:app-1", 800),
         ],
     );
-    let ssh = unused_ssh();
+    let ssh = crate::testing::no_ssh();
     let at = at(&places, &ssh);
     assert_eq!(
         ranked(at, "m1", Some("m1:builds-mac-1")).unwrap(),
@@ -98,7 +94,7 @@ fn a_source_every_build_holds_gives_no_source() {
         "m1:app-1\nm1:app-2\n",
         &[("m1:app-1", 100), ("m1:app-2", 200)],
     );
-    let ssh = unused_ssh();
+    let ssh = crate::testing::no_ssh();
     let at = at(&places, &ssh);
     let _app_2 = lock_checkout(&places, "demo", Lane::MAC, "m1:app-2")
         .unwrap()
@@ -120,7 +116,7 @@ fn a_source_every_build_holds_gives_no_source() {
 fn a_host_with_no_checkout_of_the_lane_gives_no_source() {
     let scratch = Scratch::new("clone-source-none");
     let places = lane(&scratch, "m1:app-1\n", &[]);
-    let ssh = unused_ssh();
+    let ssh = crate::testing::no_ssh();
     assert!(
         take_source(at(&places, &ssh), "m1", "m1:builds-mac-1")
             .unwrap()

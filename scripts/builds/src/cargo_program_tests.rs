@@ -1,6 +1,5 @@
 use super::*;
 use crate::testing::Scratch;
-use std::os::unix::fs::PermissionsExt;
 
 /// Writes <program> into <dir> as a program that reports <version>.
 pub fn fake_program(of: &Program, dir: &Path, version: &str) {
@@ -11,12 +10,10 @@ pub fn fake_program(of: &Program, dir: &Path, version: &str) {
         1 => format!("{}{version}", of.version_prefix),
         _ => format!("{} {version}", of.name),
     };
-    std::fs::write(
+    crate::testing::executable(
         &program,
         format!("#!/bin/sh\necho '{first}'\necho 'release: {version}'\n"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
 }
 
 #[test]
@@ -52,8 +49,7 @@ fn a_program_that_fails_is_broken_and_install_stops() {
     let bin = home.join(".cargo/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let program = bin.join("cargo-nextest");
-    std::fs::write(&program, "#!/bin/sh\necho dyld missing >&2\nexit 1\n").unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::testing::executable(&program, "#!/bin/sh\necho dyld missing >&2\nexit 1\n");
     let Has::Broken(said) = NEXTEST.has(&home) else {
         panic!("expected a broken program");
     };

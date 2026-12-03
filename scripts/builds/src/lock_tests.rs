@@ -328,17 +328,9 @@ fn a_watch_joins_a_line_split_across_two_reads() {
 /// A program in place of ssh that answers a host probe with <load> on one
 /// core and runs nothing else.
 fn ssh_with_load(dir: &std::path::Path, load: &str) -> Ssh {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(dir).unwrap();
-    let program = dir.join("ssh");
-    std::fs::write(
-        &program,
-        format!("#!/bin/sh\nprintf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n'\n"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ssh = crate::testing::ssh_program(dir, &crate::testing::probe_answer(load));
     crate::testing::stand_in_top(dir);
-    crate::testing::ssh_at(&program)
+    ssh
 }
 
 fn places_with_host(scratch: &Scratch, entries: &str) -> Places {
@@ -403,7 +395,7 @@ fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
     std::fs::write(
         dir.join(format!("reserved.{}.0", std::process::id())),
         format!(
-            "local\t{}\ta full Mac\ta test\tnormal\t0\t\n",
+            "local\t{}\t0\ta full Mac\ta test\tnormal\t0\t\n",
             crate::host::Host::local().cores
         ),
     )
@@ -414,18 +406,15 @@ fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
 
 #[test]
 fn a_host_that_does_not_answer_is_skipped_and_named_when_it_was_the_only_one() {
-    use std::os::unix::fs::PermissionsExt;
     let scratch = Scratch::new("lock-unreachable");
     let places = places_with_host(&scratch, "m1:app-1\n");
     let dir = scratch.dir.join("down");
     std::fs::create_dir_all(&dir).unwrap();
     let program = dir.join("ssh");
-    std::fs::write(
+    crate::testing::executable(
         &program,
         "#!/bin/sh\necho 'ssh: connect to host m1 port 22: Connection refused' >&2\nexit 255\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let down = crate::testing::ssh_at(&program);
     let Err(error) = take_where(&places, &down, "demo", Lane::ANDROID, Where::Anywhere, 0) else {
         panic!("the only checkout is on a host that is down");
@@ -487,21 +476,13 @@ fn ssh_with_lids(dir: &std::path::Path, lids: &[(&str, &str)]) -> Ssh {
         .iter()
         .map(|(target, lid)| format!("  *' {target} '*) lid='{lid}';;\n"))
         .collect();
-    std::fs::create_dir_all(dir).unwrap();
-    let program = dir.join("ssh");
-    std::fs::write(
-        &program,
-        format!(
-            "#!/bin/sh\nlid='lid=open\\n'\ncase \" $* \" in\n{arms}esac\nprintf \"os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n$lid\"\nprintf '%s\\n' 'screen_locked=\"IOConsoleLocked\" = No' 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\nprintf 'login_dialogs=\\n'\nprintf 'alerts=\\n'\n"
+    let probe = crate::testing::probe_answer("0.00");
+    crate::testing::ssh_program(
+        dir,
+        &format!(
+            "lid='lid=open\\n'\ncase \" $* \" in\n{arms}esac\n{probe}\nprintf \"$lid\"\nprintf '%s\\n' 'screen_locked=\"IOConsoleLocked\" = No' 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\nprintf 'login_dialogs=\\n'\nprintf 'alerts=\\n'\n"
         ),
     )
-    .unwrap();
-    std::fs::set_permissions(
-        &program,
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
-    crate::testing::ssh_at(&program)
 }
 
 /// A build that draws window scenes takes a host that can draw them over one

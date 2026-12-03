@@ -1,6 +1,5 @@
 use super::*;
 use crate::testing::Scratch;
-use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn reads_the_lines_the_script_prints() {
@@ -58,8 +57,7 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
     std::fs::create_dir_all(&bin).unwrap();
     let program = |name: &str, body: &str| {
         let path = bin.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::executable(&path, format!("#!/bin/sh\n{body}\n"));
     };
     program(
         "memory_pressure",

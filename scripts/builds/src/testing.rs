@@ -516,6 +516,34 @@ pub fn ssh_at(program: &Path) -> crate::host::Ssh {
     .ssh()
 }
 
+/// Writes <text> to the file <path> and makes it runnable.
+pub fn executable(path: &Path, text: impl AsRef<[u8]>) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, text).expect("the scratch folder is writable");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .expect("the scratch folder is writable");
+}
+
+/// The ssh of a stand-in system whose folder <dir> holds an `ssh` that runs
+/// the shell script <body>.
+pub fn ssh_program(dir: &Path, body: &str) -> crate::host::Ssh {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).expect("the scratch folder is writable");
+    let program = dir.join("ssh");
+    std::fs::write(&program, format!("#!/bin/sh\n{body}")).expect("the scratch folder is writable");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+        .expect("the scratch folder is writable");
+    ssh_at(&program)
+}
+
+/// What a host that is a Mac of one core, with the load <load>, prints for
+/// a probe, as a `printf` command.
+pub fn probe_answer(load: &str) -> String {
+    format!(
+        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n'"
+    )
+}
+
 /// A program at <path> that prints <said> when it is run with `version`.
 pub fn version_program(path: &Path, said: &str) {
     use std::os::unix::fs::PermissionsExt;

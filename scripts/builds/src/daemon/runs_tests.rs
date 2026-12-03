@@ -1,6 +1,5 @@
 use super::*;
 use crate::testing::Scratch;
-use std::os::unix::fs::PermissionsExt;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -33,8 +32,7 @@ fn setup(name: &str) -> Setup {
         std::fs::write(file, "app-1\n").unwrap();
     }
     let stub = scratch.dir.join("stub.sh");
-    std::fs::write(&stub, STUB).unwrap();
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::testing::executable(&stub, STUB);
     let runs = Runs::start(places, vec![stub.to_string_lossy().into_owned()]).unwrap();
     let (sent, changes) = mpsc::channel();
     runs.listen(Box::new(move || {

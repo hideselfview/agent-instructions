@@ -1,6 +1,5 @@
 use super::*;
 use crate::testing::Scratch;
-use std::os::unix::fs::PermissionsExt;
 
 /// A script <name> in <folder> that says it is Python <major>.<minor>.
 fn fake(folder: &Path, name: &str, major: u32, minor: u32) -> PathBuf {
@@ -10,8 +9,7 @@ fn fake(folder: &Path, name: &str, major: u32, minor: u32) -> PathBuf {
 fn script(folder: &Path, name: &str, body: &str) -> PathBuf {
     std::fs::create_dir_all(folder).unwrap();
     let file = folder.join(name);
-    std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::testing::executable(&file, format!("#!/bin/sh\n{body}\n"));
     file
 }
 

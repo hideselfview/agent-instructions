@@ -10,16 +10,7 @@ const SETTLE: Duration = Duration::from_millis(300);
 
 /// A program in place of ssh that answers a host probe with no load.
 fn idle_ssh(dir: &std::path::Path) -> Ssh {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(dir).unwrap();
-    let program = dir.join("ssh");
-    std::fs::write(
-        &program,
-        "#!/bin/sh\nprintf 'os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    crate::testing::ssh_at(&program)
+    crate::testing::ssh_program(dir, &crate::testing::probe_answer("0.00"))
 }
 
 /// Places whose android lane has <entries> as app checkouts, with the hosts
@@ -272,20 +263,14 @@ fn host_of_checkout(held: &crate::lock::Held) -> &str {
 /// <locked> readings and unlocked after them, counting the readings in a
 /// file beside it, with the lid open and Terminal in front.
 fn locked_ssh(dir: &std::path::Path, locked: u32) -> Ssh {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(dir).unwrap();
-    let program = dir.join("ssh");
     let count = dir.join("readings");
-    std::fs::write(
-        &program,
-        format!(
-            "#!/bin/sh\ncase \"$*\" in\n*PPID*) echo x >> '{count}.waits' ;;\n*IOConsoleLocked*)\n  n=$(cat '{count}' 2>/dev/null || echo 0)\n  echo $((n + 1)) > '{count}'\n  echo lid=open\n  echo login_dialogs=\n  echo alerts=\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  if [ \"$n\" -lt {locked} ]; then echo 'screen_locked=\"IOConsoleLocked\" = Yes'; else echo 'screen_locked=\"IOConsoleLocked\" = No'; fi ;;\n*) printf 'os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n' ;;\nesac\n",
+    crate::testing::ssh_program(
+        dir,
+        &format!(
+            "case \"$*\" in\n*PPID*) echo x >> '{count}.waits' ;;\n*IOConsoleLocked*)\n  n=$(cat '{count}' 2>/dev/null || echo 0)\n  echo $((n + 1)) > '{count}'\n  echo lid=open\n  echo login_dialogs=\n  echo alerts=\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  if [ \"$n\" -lt {locked} ]; then echo 'screen_locked=\"IOConsoleLocked\" = Yes'; else echo 'screen_locked=\"IOConsoleLocked\" = No'; fi ;;\n*) printf 'os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n' ;;\nesac\n",
             count = count.display()
         ),
     )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    crate::testing::ssh_at(&program)
 }
 
 #[test]
@@ -325,20 +310,14 @@ fn the_mac_lane_holds_a_window_step_while_the_hosts_screen_is_locked() {
 /// which the lane starts only once it has recorded its hold, and returns
 /// once <open> exists, reading it as the real wait reads the display.
 fn closed_lid_ssh(dir: &std::path::Path, open: &std::path::Path, waiting: &std::path::Path) -> Ssh {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(dir).unwrap();
-    let program = dir.join("ssh");
-    std::fs::write(
-        &program,
-        format!(
-            "#!/bin/sh\ncase \"$*\" in\n*PPID*) echo held > '{waiting}'; while [ ! -e '{open}' ]; do sleep 0.05; done ;;\n*AppleClamshellState*)\n  if [ -e '{open}' ]; then echo lid=open; else echo lid=closed; echo screens=0; fi\n  echo 'screen_locked=\"IOConsoleLocked\" = No'\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  echo login_dialogs=\n  echo alerts= ;;\n*) printf 'os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n' ;;\nesac\n",
+    crate::testing::ssh_program(
+        dir,
+        &format!(
+            "case \"$*\" in\n*PPID*) echo held > '{waiting}'; while [ ! -e '{open}' ]; do sleep 0.05; done ;;\n*AppleClamshellState*)\n  if [ -e '{open}' ]; then echo lid=open; else echo lid=closed; echo screens=0; fi\n  echo 'screen_locked=\"IOConsoleLocked\" = No'\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  echo login_dialogs=\n  echo alerts= ;;\n*) printf 'os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n' ;;\nesac\n",
             open = open.display(),
             waiting = waiting.display()
         ),
     )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    crate::testing::ssh_at(&program)
 }
 
 /// A build that draws window scenes on a host whose lid is closed, when no

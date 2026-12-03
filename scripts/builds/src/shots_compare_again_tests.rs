@@ -1,7 +1,7 @@
 use super::*;
 use crate::shots_program::Versions;
 use crate::testing::Scratch;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -65,15 +65,13 @@ fn cache_run_at(places: &Places, key: &Key, recorded_at: i64, exit_code: i64) ->
 /// <capture>'s pictures: no finding, where the cached run had one.
 fn recheck_program(scratch: &Scratch, capture: &str, comparison: &str, passed: bool) -> PathBuf {
     let program = scratch.dir.join("program.sh");
-    std::fs::write(
+    crate::testing::executable(
         &program,
         format!(
             "#!/bin/sh\necho \"$@\" >> \"{}\"\necho '{{\"version\": \"{comparison}\", \"capture_version\": \"{capture}\", \"commit\": \"c\", \"passed\": {passed}, \"failing\": [], \"scenes\": [\"mac.a\"], \"boards\": {{\"mac.a\": \"h\"}}, \"seen\": {{\"mac.a\": {{\"board\": [{{\"role\": \"text\", \"words\": \"Beta\"}}], \"shot\": []}}}}, \"findings\": [{{\"scene\": \"mac.a\", \"level\": \"warning\", \"kind\": \"moved\", \"element\": {{\"role\": \"text\", \"words\": \"Beta\"}}, \"dx\": 1.0, \"dy\": 0.0, \"sentence\": \"new sentence\"}}]}}'\n",
             scratch.dir.join("calls").display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     program
 }
 
@@ -239,15 +237,13 @@ fn a_comparison_that_prints_no_elements_read_makes_no_run() {
     let capture = mac_versions().capture.as_str();
     cache_run(&places, &key(capture, "old-comparison"));
     let program = scratch.dir.join("program.sh");
-    std::fs::write(
+    crate::testing::executable(
         &program,
         format!(
             "#!/bin/sh\necho '{{\"version\": \"{}\", \"capture_version\": \"{capture}\", \"commit\": \"c\", \"passed\": true, \"scenes\": [\"mac.a\"], \"boards\": {{\"mac.a\": \"h\"}}, \"findings\": []}}'\n",
             mac_versions().comparison
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let new = key(capture, &mac_versions().comparison);
     let error = lookup(&places, &new, &program).unwrap_err().text();
     assert!(error.contains("`seen`"), "{error}");

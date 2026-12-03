@@ -787,11 +787,9 @@ fn demo_with_failing_hook(scratch: &Scratch) -> std::path::PathBuf {
 /// Commits a post-checkout hook that fails, which runs after `new` has made
 /// and claimed a worktree, and pushes it to origin.
 fn push_failing_hook(main: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     let hook = main.join("scripts/hooks/post-checkout");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, "#!/bin/sh\necho hook failed >&2\nexit 3\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::testing::executable(&hook, "#!/bin/sh\necho hook failed >&2\nexit 3\n");
     git(main, &["add", "scripts/hooks/post-checkout"]);
     git(main, &["commit", "-q", "-m", "Add a failing hook"]);
     git(main, &["push", "-q", "origin", "main"]);

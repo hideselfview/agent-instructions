@@ -81,7 +81,7 @@ fn one_proc_macro_built_in_two_folders_is_the_same_bytes() {
     // Saves the arguments and the exported symbols rustc hands the linker,
     // then fails the link: the test links each folder itself below.
     let saver = scratch.dir.join("save-link.sh");
-    std::fs::write(
+    crate::testing::executable(
         &saver,
         r#"#!/bin/sh
 out="$(dirname "$0")/saved"
@@ -96,10 +96,7 @@ done
 for a in "$@"; do case "$a" in *.o) cp "$a" "$out/";; esac; done
 exit 1
 "#,
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&saver, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let built = |folder: &str, install_name: bool| -> Vec<u8> {
         let out = scratch.dir.join(folder).join("target/debug/deps");
         std::fs::create_dir_all(&out).unwrap();

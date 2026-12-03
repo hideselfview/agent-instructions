@@ -1,7 +1,6 @@
 use super::*;
 use crate::lock::{Where, take_where};
 use crate::testing::Scratch;
-use std::os::unix::fs::PermissionsExt;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
@@ -23,7 +22,7 @@ impl World {
         std::fs::create_dir_all(scratch.dir.join("host-home/dev")).unwrap();
         std::fs::write(places.app_checkouts_file("demo", Lane::ANDROID), android).unwrap();
         let program = scratch.dir.join("ssh");
-        std::fs::write(
+        crate::testing::executable(
             &program,
             format!(
                 r#"#!/bin/sh
@@ -43,9 +42,7 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
                 probe = scratch.dir.join("probe").display(),
                 home = scratch.dir.join("host-home").display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let ssh = crate::testing::ssh_at(&program);
         let world = World {
             scratch,

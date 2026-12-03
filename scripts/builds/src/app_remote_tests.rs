@@ -684,17 +684,14 @@ fn a_step_on_a_host_runs_under_its_measure_and_brings_back_its_measures_and_carg
 /// directory.
 #[test]
 fn chrome_starts_on_a_host_without_a_checkout_or_programs_hold() {
-    use std::os::unix::fs::PermissionsExt;
     let s = setup("remote-app-chrome", Lane::MAC);
     let bin = s.places.home.join("bin");
     let pinned = crate::testing::pinned_programs(&bin, &s.places.home);
     let builds = pinned.dir().join("builds");
-    std::fs::write(
+    crate::testing::executable(
         &builds,
         "#!/bin/sh\ncase \"$1 $2\" in\n\"programs hold\") echo \"builds: $PWD is in no git checkout\" >&2; exit 1;;\n\"shots chrome\") echo \"chrome=started Chrome/1\";;\nesac\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&builds, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let mut app = remote_app(&s);
     let said = app.start_chrome(&pinned).unwrap();
     assert_eq!(said.trim(), "chrome=started Chrome/1");

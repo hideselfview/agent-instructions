@@ -3,7 +3,6 @@ use crate::fail::Fail;
 use crate::host::REMOTE_ROOT;
 use crate::host::tests::fake_ssh;
 use crate::testing::Scratch;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 fn host(name: &str) -> Host {
@@ -112,12 +111,10 @@ fn a_builds_command_on_a_host_returns_its_output_or_fails_with_it() {
     let ssh = fake_ssh(&scratch, &home);
     let builds = crate::links::path(&home, "builds");
     std::fs::create_dir_all(builds.parent().unwrap()).unwrap();
-    std::fs::write(
+    crate::testing::executable(
         &builds,
         "#!/bin/sh\necho \"said $*\" >&2\necho ms=5\n[ \"$1\" = fail ] && exit 3\nexit 0\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&builds, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let m1 = host("m1");
     let printed = run_builds_there(&places, &ssh, &m1, "host setup-here", "setting up").unwrap();
     assert_eq!(printed, "said host setup-here\nms=5\n");

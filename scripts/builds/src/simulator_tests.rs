@@ -444,7 +444,7 @@ fn fake_host(
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&places.home).unwrap();
     let xcrun = bin.join("xcrun");
-    std::fs::write(
+    crate::testing::executable(
         &xcrun,
         r#"#!/bin/sh
 devices="$HOME/Library/Developer/CoreSimulator/Devices"
@@ -456,10 +456,7 @@ bootstatus) touch "$HOME/booted-$3" ;;
 *) exit 1 ;;
 esac
 "#,
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&xcrun, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let home = places.home.clone();
     let path = format!(
         "{}:{}",

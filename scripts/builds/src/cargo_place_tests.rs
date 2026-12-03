@@ -3,7 +3,6 @@ use crate::cargo_program::Has;
 use crate::host::tests::fake_ssh;
 use crate::host::{Probe, Runs};
 use crate::testing::{Scratch, git, repo};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// The variables of a reservation of <cores> cores that marks no process.
@@ -687,12 +686,10 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
     );
     let script = side.top.join("scripts/before.sh");
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
-    std::fs::write(
+    crate::testing::executable(
         &script,
         "#!/bin/sh\necho \"$* $(basename \"$PWD\")\" > ../before.txt\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let code = run_on(
         &places,
         &r.ssh,
@@ -745,8 +742,7 @@ fn a_before_program_outside_the_checkout_keeps_the_command_here_and_runs_here() 
     // Here, the program runs in the checkout's top.
     let script = side.top.join("scripts/before.sh");
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
-    std::fs::write(&script, "#!/bin/sh\necho \"$1\" > ran-here.txt\n").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::testing::executable(&script, "#!/bin/sh\necho \"$1\" > ran-here.txt\n");
     Before::from_env(&|_| Some(OsString::from("scripts/before.sh hello")))
         .unwrap()
         .run_here(&side)
@@ -781,20 +777,18 @@ fn refusing_ssh(r: &Remote) -> Ssh {
         } else {
             format!("{} receive-pack", git.trim())
         };
-        std::fs::write(
+        crate::testing::executable(
             &program,
             format!(
                 "#!/bin/sh\nif [ -e '{home}/refuses' ]; then\n  echo \"You have not agreed to the Xcode license agreements. Please run 'sudo xcodebuild -license'.\" >&2\n  exit 69\nfi\nexec {real_program} \"$@\"\n",
                 home = r.home.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
     }
     let wrapper = r.scratch.dir.join("refusing-ssh").join("ssh");
     std::fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
     crate::testing::stand_in_top(wrapper.parent().unwrap());
-    std::fs::write(
+    crate::testing::executable(
         &wrapper,
         format!(
             "#!/bin/sh\nPATH='{bin}':\"$PATH\" exec '{ssh}' \"$@\"\n",
@@ -806,9 +800,7 @@ fn refusing_ssh(r: &Remote) -> Ssh {
                 .unwrap()
                 .display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     crate::testing::ssh_at(&wrapper)
 }
 

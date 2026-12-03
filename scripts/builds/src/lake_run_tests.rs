@@ -1,6 +1,5 @@
 use super::*;
 use crate::testing::{Scratch, git, repo};
-use std::os::unix::fs::PermissionsExt;
 
 /// The variables of a reservation of <cores> cores that marks no process.
 fn cores(cores: u32) -> Vec<(&'static str, String)> {
@@ -89,15 +88,13 @@ fn a_host_runs_builds_lake_as_local_in_the_callers_folder() {
 fn fake_lake(home: &Path, record: &Path) {
     let lake = crate::lean::lake(home);
     std::fs::create_dir_all(lake.parent().unwrap()).unwrap();
-    std::fs::write(
+    crate::testing::executable(
         &lake,
         format!(
             "#!/bin/sh\necho \"$* $(pwd) $ELAN_HOME\" > '{}'\ncase \" $* \" in *\" broken \"*) exit 3;; esac\n",
             record.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&lake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
 }
 
 #[test]
@@ -206,12 +203,10 @@ fn a_runner_is_built_with_lake_query_in_its_package_and_its_path_comes_back() {
     std::fs::create_dir_all(lake.parent().unwrap()).unwrap();
     // lake query builds the executable and prints its path; an executable
     // named `broken` fails to build.
-    std::fs::write(
+    crate::testing::executable(
         &lake,
         "#!/bin/sh\n[ \"$1\" = query ] || exit 2\n[ \"$2\" = broken ] && exit 1\nmkdir -p .lake/build/bin && touch .lake/build/bin/\"$2\"\necho building >&2\necho \"$PWD/.lake/build/bin/$2\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&lake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let runner = |executable: &str| Runner {
         variable: "RUNNER".into(),
         package: "proofs".into(),

@@ -52,17 +52,14 @@ fn changed_program(scratch: &crate::testing::Scratch, cached: &Cached, findings:
     let answer = scratch.dir.join("answer.json");
     std::fs::write(&answer, findings).unwrap();
     let program = scratch.dir.join("changed-builds");
-    std::fs::write(
+    crate::testing::executable(
         &program,
         format!(
             "#!/bin/sh\n[ \"$1 $2 $3 $4\" = \"shots recheck --report {}\" ] || {{ echo \"wrong arguments: $*\" >&2; exit 2; }}\ncat {}\n",
             cached.report().display(),
             answer.display()
         ),
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     program
 }
 
@@ -106,13 +103,10 @@ fn a_program_that_fails_is_reported_with_what_it_printed() {
     let scratch = crate::testing::Scratch::new("shots-check-program-fails");
     let cached = cached_run(&scratch);
     let program = scratch.dir.join("failing-builds");
-    std::fs::write(
+    crate::testing::executable(
         &program,
         "#!/bin/sh\necho 'the report holds no list' >&2\nexit 1\n",
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let error = compare(&cached, &program).unwrap_err().text();
     assert!(error.contains("the report holds no list"), "{error}");
 }

@@ -48,10 +48,8 @@ fn repo(scratch: &Scratch, checks: &str) -> std::path::PathBuf {
 }
 
 fn stub(top: &Path, name: &str, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let path = top.join("tools").join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::testing::executable(&path, format!("#!/bin/sh\n{body}"));
 }
 
 fn stage(top: &Path, name: &str, content: &str) {
