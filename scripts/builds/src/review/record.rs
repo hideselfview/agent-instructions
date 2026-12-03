@@ -1093,13 +1093,14 @@ pub fn open_progress(db: &Connection) -> Result<Vec<ReviewProgress>> {
         .map(|landing| {
             let at = activity.query_row([landing.id], |row| row.get(0)).sql()?;
             let (mut unsettled, mut disputed) = (Vec::new(), Vec::new());
-            for waiting in super::judge::waiting_matters(db, landing.id)? {
+            let findings = findings_of_landing(db, landing.id)?;
+            for waiting in super::judge::waiting_matters(db, findings.clone())? {
                 match waiting.wait {
                     super::judge::Wait::Settle => unsettled.push(waiting.finding.id),
                     super::judge::Wait::Answer { .. } => disputed.push(waiting.finding.id),
                 }
             }
-            let confirmed = findings_of_landing(db, landing.id)?
+            let confirmed = findings
                 .into_iter()
                 .filter(Finding::is_open)
                 .map(|finding| finding.id)

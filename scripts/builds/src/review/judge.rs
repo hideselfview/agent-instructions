@@ -774,12 +774,12 @@ pub fn tell_waits(store_dir: &Path) -> Result<()> {
     }
 }
 
-/// The matters of review landing <landing> that wait on the judge: each
-/// finding nobody has settled, and each finding whose dispute waits for an
-/// answer, with when the matter began to wait.
-pub(super) fn waiting_matters(db: &Connection, landing: i64) -> Result<Vec<Waiting>> {
+/// The matters of <findings>, those of one review landing, that wait on the
+/// judge: each finding nobody has settled, and each finding whose dispute
+/// waits for an answer, with when the matter began to wait.
+pub(super) fn waiting_matters(db: &Connection, findings: Vec<Finding>) -> Result<Vec<Waiting>> {
     let mut found = Vec::new();
-    for finding in record::findings_of_landing(db, landing)? {
+    for finding in findings {
         found.extend(waiting_on(db, finding)?);
     }
     Ok(found)
@@ -832,10 +832,12 @@ impl Wait {
 
 /// The findings of review landing <landing> that wait on the judge.
 fn waiting(db: &Connection, landing: i64) -> Result<Vec<Finding>> {
-    Ok(waiting_matters(db, landing)?
-        .into_iter()
-        .map(|waiting| waiting.finding)
-        .collect())
+    Ok(
+        waiting_matters(db, record::findings_of_landing(db, landing)?)?
+            .into_iter()
+            .map(|waiting| waiting.finding)
+            .collect(),
+    )
 }
 
 /// Waits, for at most <limit>, until every finding of review landing
