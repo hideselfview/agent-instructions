@@ -709,12 +709,15 @@ fn record_context(
     crate::install_gate::write_after_start(
         &store.database(),
         install_ran,
-        || {
-            let conn = db::open(&store.database(), db::Make::Never)?;
-            agent_record::set_tokens(&conn, session, tokens)
-        },
+        || write_context(store, session, tokens),
         hand_off,
     )
+}
+
+/// Records <tokens> as the context of <session>'s agent in <store>.
+fn write_context(store: &Store, session: &str, tokens: u64) -> Result<()> {
+    let conn = db::open(&store.database(), db::Make::Never)?;
+    agent_record::set_tokens(&conn, session, tokens)
 }
 
 /// A write of a running `agent run` or `agent resume` that it hands to the
