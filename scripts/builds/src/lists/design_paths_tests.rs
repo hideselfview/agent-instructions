@@ -129,18 +129,6 @@ fn the_design_files_sit_in_the_folders_their_place_and_source_globs_start_in() {
     assert!(Globs::default().folders().is_empty());
 }
 
-#[test]
-fn star_and_question_mark_stay_within_a_segment() {
-    let g = Globs {
-        places: vec!["design/a?c/*.dc.html".into()],
-        ..Globs::default()
-    };
-    assert!(g.names_place("design/abc/A.dc.html"));
-    assert!(!g.names_place("design/ac/A.dc.html"));
-    assert!(!g.names_place("design/abc/A.dc.htmlx"));
-    assert!(!g.names_place("design/abc/x/A.dc.html"));
-}
-
 fn commit(dir: &Path, files: &[(&str, &str)], message: &str) -> String {
     for (path, text) in files {
         let file = dir.join(path);
@@ -177,8 +165,6 @@ fn changes_come_from_each_commit_and_a_range_names_its_commits() {
         set(&["design/mocks/A.dc.html", "design/system/components/MacRow/"])
     );
     assert_eq!(all.shared, set(&["design/theme.toml"]));
-    assert_eq!(commits_of_range(&dir, "base..HEAD").unwrap(), [a, b]);
-    assert!(message(commits_of_range(&dir, "HEAD..HEAD")).contains("holds no commits"));
     // The first commit of a repo has no parent and still lists its files.
     let root = full_sha(&dir, "base").unwrap();
     assert_eq!(
@@ -208,7 +194,6 @@ fn a_board_the_commits_delete_is_listed_as_deleted_and_is_no_place() {
     let changes = changes_of(&dir, &globs(), std::slice::from_ref(&deleted)).unwrap();
     assert!(changes.places.is_empty());
     assert_eq!(changes.deleted, set(&["design/mocks/A.dc.html"]));
-    assert!(changes.resolvable().is_empty());
     assert!(changes.is_design_change());
     assert!(changes.only_design());
     // A board a later commit of the range draws again is no deleted board.
@@ -382,7 +367,6 @@ fn a_spec_file_alone_is_no_design_change_though_its_sections_are_places() {
     let sha = commit(&dir, &[("spec/bae.md", "# bae\n\ntext\n")], "spec");
     let changes = changes_of(&dir, &full_globs(), &[sha]).unwrap();
     assert!(!changes.is_design_change() && !changes.only_design());
-    assert!(changes.has_places());
     assert_eq!(changes.spec, set(&["spec/bae.md#bae"]));
     assert!(changes.outside.is_empty());
 }
@@ -448,30 +432,6 @@ fn a_spec_file_deleted_or_edited_above_its_first_heading_is_one_place() {
 }
 
 #[test]
-fn a_folder_whose_files_a_source_glob_takes_names_no_place() {
-    let g = full_globs();
-    assert!(!g.names_place("design/system/components/src/"));
-    assert!(g.names_place("design/system/components/MacRow/"));
-}
-
-#[test]
-fn a_key_names_a_place_only_in_the_form_the_glob_gives_it() {
-    let g = full_globs();
-    assert!(g.names_place("design/system/components/MacRow/"));
-    assert!(!g.names_place("design/system/components/MacRow"));
-    assert!(!g.names_place("design/system/components/MacRow/a.html"));
-    assert!(g.names_place("design/mocks/A.dc.html"));
-    assert!(!g.names_place("design/mocks/A.dc.html/"));
-    assert!(!g.names_place("design/other/"));
-    assert_eq!(PlaceKind::of("design/mocks/A.dc.html"), PlaceKind::Board);
-    assert_eq!(
-        PlaceKind::of("design/system/components/MacRow/"),
-        PlaceKind::Component
-    );
-    assert_eq!(PlaceKind::of("spec/bae.md#2. Two"), PlaceKind::Spec);
-}
-
-#[test]
 fn a_board_deep_in_a_repo_makes_only_its_design_folder_shared() {
     let globs = Globs {
         places: vec!["web/design/*.html".into()],
@@ -489,44 +449,6 @@ fn a_board_deep_in_a_repo_makes_only_its_design_folder_shared() {
     assert_eq!(changes.places, set(&["web/design/dashboard.html"]));
     assert_eq!(changes.shared, set(&["web/design/canvas.json"]));
     assert_eq!(changes.outside, set(&["web/src/main.rs", "web/README.md"]));
-}
-
-#[test]
-fn a_double_star_segment_matches_any_number_of_folders() {
-    let g = Globs {
-        sources: vec!["design/system/**".into()],
-        places: vec!["design/**/*.dc.html".into()],
-        ..Globs::default()
-    };
-    let changes = classify(
-        &g,
-        &paths(&[
-            "design/system/components/src/MacRow.js",
-            "design/system/tokens.json",
-            "design/mocks/A.dc.html",
-            "design/B.dc.html",
-            "design/mocks/old/C.dc.html",
-            "design/mocks/notes.md",
-        ]),
-    );
-    assert_eq!(
-        changes.sources,
-        set(&[
-            "design/system/components/src/MacRow.js",
-            "design/system/tokens.json"
-        ])
-    );
-    assert_eq!(
-        changes.places,
-        set(&[
-            "design/mocks/A.dc.html",
-            "design/B.dc.html",
-            "design/mocks/old/C.dc.html"
-        ])
-    );
-    assert_eq!(changes.shared, set(&["design/mocks/notes.md"]));
-    assert!(g.names_place("design/mocks/old/C.dc.html"));
-    assert!(!g.names_place("design/mocks/old/C.html"));
 }
 
 #[test]

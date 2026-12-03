@@ -24,7 +24,6 @@ use crate::fail::{Context, Fail, Result};
 use crate::holder_run::{HolderRun, RunTimes};
 use crate::host::Host;
 use crate::lane::Lane;
-use crate::lists::held::{DesignApproval, DesignWait};
 use crate::lists::store::{Loaded, Store, load_stores, stores};
 use crate::places::DiskSpace;
 use crate::procs::{
@@ -242,7 +241,6 @@ pub struct WorktreeHealth {
     pub moved_at: i64,
     /// Whether automatic release may consider this claim after its idle limit.
     pub idle_for_release: bool,
-    pub design_approval: Option<DesignApproval>,
     pub landing: Option<Advice>,
     pub building: Vec<BuildProcess>,
     /// Its `builds cargo` runs whose cargo runs on another host.
@@ -253,7 +251,7 @@ pub struct WorktreeHealth {
     /// The `builds land` processes that land in it, running or waiting for
     /// another landing.
     pub landings: Vec<LandingRun>,
-    /// The design records and board comparisons that run in it.
+    /// The board comparisons that run in it.
     pub design_runs: Vec<DesignRun>,
     /// The holder of an app lock building for this worktree in the app
     /// checkout (`Holder::builds_for`).
@@ -411,7 +409,7 @@ impl WorktreeHealth {
         branch_at_work(&self.landings, self.branch.as_deref())
     }
 
-    /// Its landings, app build requests, design records and board
+    /// Its landings, app build requests and board
     /// comparisons, each with its process id.
     pub fn branch_runs(&self) -> impl Iterator<Item = (BranchRun, i32)> + '_ {
         self.landings
@@ -951,9 +949,6 @@ pub struct Claimed {
     pub claim: Claim,
     pub branch: Option<String>,
     pub git: GitRead,
-    /// Design coverage is unknown, or the worktree awaits approval after
-    /// its rules review clears (decision #362).
-    pub design_wait: Option<DesignWait>,
     pub noted_at: i64,
     /// What blocks its branch from landing, from the review records; None
     /// when health did not read them (nothing waits to land there).
@@ -1133,7 +1128,6 @@ pub fn assess(
         claim,
         branch,
         git,
-        design_wait,
         noted_at,
         landing,
     } in claimed
@@ -1202,13 +1196,11 @@ pub fn assess(
                     })
             })
             .collect();
-        // A held claim is quiet on purpose: its note says why. A worktree
-        // whose design coverage is unknown or awaits approval is also out of scope.
+        // A held claim is quiet on purpose: its note says why.
         let held = claim.is_held();
         schedule_needed |= !held || git.is_err();
         let idle_for_release = !held
             && git.is_ok()
-            && design_wait.is_none()
             && building.is_empty()
             && remote_runs.is_empty()
             && app_builds.is_empty()
@@ -1224,10 +1216,6 @@ pub fn assess(
             git,
             moved_at,
             idle_for_release,
-            design_approval: match design_wait {
-                Some(DesignWait::Approval(approval)) => Some(approval),
-                _ => None,
-            },
             landing,
             building,
             remote_runs,
@@ -1390,11 +1378,8 @@ fn lock_files_outside(
 /// and held-work findings about the claimed worktrees (lists/running.rs,
 /// lists/held.rs),
 /// each kept item whose worktree is gone (lists/kept_work.rs), and each repo with a design folder and no design globs
-/// (lists/project.rs). Also
-/// marks the worktrees whose design change waits on the person's review,
-/// which a change that waits on their approval does once the rules review
-/// takes the worktree's commits, so <claimed> is judged with that known. Both read the worktrees' design
-/// commits through <reads>.
+/// (lists/project.rs). It also reads what blocks each claimed worktree's
+/// branch from landing, through <reviews>.
 pub fn lists_findings(
     places_in: &crate::places::Places,
     integrity: Vec<String>,
@@ -1402,24 +1387,14 @@ pub fn lists_findings(
     places: &[Place],
     claimed: &mut [Claimed],
     worktrees: &[crate::lists::held::Worktree],
-    reads: WorktreeReads,
+    reviews: crate::review::verdicts::Judging<'_>,
 ) -> Result<Vec<Advice>> {
-    let WorktreeReads { designs, reviews } = reads;
-    let held = crate::lists::held::inspect(loaded, worktrees, designs);
+    let held = crate::lists::held::inspect(loaded, worktrees);
     for one in claimed.iter_mut() {
         let landing = worktrees
             .iter()
             .find(|worktree| worktree.label == places[one.place].label)
             .and_then(|worktree| worktree.landing(places_in, loaded, reviews));
-        let review_clear = matches!(
-            landing,
-            Some(Ok(crate::review::idle::Landing::ReviewClear(_)))
-        );
-        one.design_wait = match held.design_waits.get(&places[one.place].label) {
-            approval @ Some(DesignWait::Approval(_)) if review_clear => approval.cloned(),
-            unavailable @ Some(DesignWait::Checking | DesignWait::Unread) => unavailable.cloned(),
-            _ => None,
-        };
         one.landing = landing.map(|landing| match landing {
             Ok(landing) => landing.advice(),
             Err(fault) => Advice::said(format!(
@@ -1438,14 +1413,6 @@ pub fn lists_findings(
         loaded,
     ));
     Ok(lists)
-}
-
-/// What the reading of the worktrees' commits keeps between readings: their
-/// design commits and the verdict on each one's landing.
-#[derive(Clone, Copy)]
-pub struct WorktreeReads<'a> {
-    pub designs: crate::lists::design_reads::Coverage<'a>,
-    pub reviews: crate::review::verdicts::Judging<'a>,
 }
 
 /// Gathers the machine's health now, reading everything itself.
@@ -1576,7 +1543,6 @@ fn read_health(
             claim,
             branch,
             git,
-            design_wait: None,
             noted_at,
             landing: None,
         });
@@ -1593,15 +1559,7 @@ fn read_health(
         &places,
         &mut judged,
         &held_worktrees,
-        WorktreeReads {
-            designs: crate::lists::design_reads::Coverage::Read(
-                &crate::lists::design_reads::DesignReads::with_program(
-                    &tool.places,
-                    tool.program.clone(),
-                ),
-            ),
-            reviews,
-        },
+        reviews,
     )?;
     timing.done("read: lists findings");
     let mut loose = Vec::new();
@@ -2815,7 +2773,6 @@ mod tests {
                     },
                     branch: Some("work".to_string()),
                     git: git(ahead, claimed_unread),
-                    design_wait: None,
                     noted_at: 0,
                     landing: None,
                 })
@@ -2927,7 +2884,6 @@ mod tests {
                 uncommitted: 3,
                 last_write: Some(now - 2 * 3600),
             }),
-            design_wait: None,
             noted_at: 0,
             landing: None,
         };
@@ -3007,7 +2963,6 @@ mod tests {
                     uncommitted: 0,
                     last_write: Some(now - 2 * 3600),
                 }),
-                design_wait: None,
                 noted_at: 0,
                 landing: None,
             };
@@ -3084,7 +3039,6 @@ mod tests {
                     uncommitted: 0,
                     last_write: Some(now - 2 * 3600),
                 }),
-                design_wait: None,
                 noted_at: 0,
                 landing: Some(
                     crate::review::idle::Landing::ReviewClear(
@@ -3203,7 +3157,6 @@ mod tests {
                     uncommitted: 0,
                     last_write: None,
                 }),
-                design_wait: None,
                 noted_at: 0,
                 landing: None,
             };

@@ -27,7 +27,7 @@
 //! shared sources (`Globs::folders`). A tab asks for its board's `drawing`
 //! when its worktree changes: each side's frame size, or why the side has
 //! no drawing. The frames load the board's own pages, drawn on each
-//! request the way the review page's frames draw them
+//! request the way the Designs page's frames draw them
 //! (`design_render::render_board`): the worktree's from its files, with the
 //! bundles that its build-bundle.py builds from its design system's sources
 //! on each draw, and origin/main's from that commit.
@@ -35,8 +35,7 @@
 //! The scratch view shows files that no commit holds, so the dashboard serves
 //! it only on this Mac: to a loopback peer, at 127.0.0.1 or localhost
 //! (`http::on_this_mac`). The Designs page lists every scratch board of the
-//! project's worktrees (`scratch_list`), and a design change's review page
-//! the ones in its worktree, also only on this Mac.
+//! project's worktrees (`scratch_list`), also only on this Mac.
 //!
 //!     /design/<project>/scratch/<worktree>/<board>          the page
 //!     /design/<project>/scratch/<worktree>/<board>/drawing  its drawing, as JSON
@@ -66,11 +65,10 @@ use super::http::{drawn_page, respond};
 use super::model::Model;
 use crate::checkout::{Checkout, worktree_list, worktrees_folder};
 use crate::design_render::{
-    FRAMES_CSS, FRAMES_SCRIPT, NOW, board_size, fill, render_board, script_json,
+    FRAMES_CSS, FRAMES_SCRIPT, NOW, Theme, board_size, fill, render_board, script_json,
 };
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::lists::Theme;
 use crate::lists::design_paths::Globs;
 
 const SCRATCH_PAGE: &str = include_str!("scratch_view.html");
@@ -442,7 +440,7 @@ pub enum ScratchBoard {
 }
 
 /// The scratch boards of <worktrees> (`named_worktrees`), as the Designs page
-/// and a review page list them, by worktree then file: each with the
+/// lists them, by worktree then file: each with the
 /// worktree's name, and the board's name and the address of its scratch view
 /// in project <project> (`link`), or its file's name and why that names no
 /// board (`error`).
@@ -471,26 +469,6 @@ fn list_of(project: &str, worktrees: &[(String, PathBuf)]) -> Result<Vec<Scratch
 /// <main>, as the Designs page lists them (`list_of`).
 pub fn scratch_list(project: &str, main: &Path) -> Result<Vec<ScratchBoard>> {
     list_of(project, &named_worktrees(main)?)
-}
-
-/// The scratch boards of the worktree whose folder is <top>, as the review
-/// page of a design change drawn there lists them (`list_of`). Fails when
-/// <top> is no worktree of the repo whose main checkout is <main> that a
-/// scratch view address names.
-pub fn scratch_list_of(project: &str, main: &Path, top: &Path) -> Result<Vec<ScratchBoard>> {
-    let at = canonical(top)?;
-    let worktrees: Vec<(String, PathBuf)> = named_worktrees(main)?
-        .into_iter()
-        .filter(|(_, folder)| *folder == at)
-        .collect();
-    if worktrees.is_empty() {
-        fail!(
-            "{} is no worktree of {} that a scratch view draws from",
-            top.display(),
-            main.display()
-        );
-    }
-    list_of(project, &worktrees)
 }
 
 /// Does a batch of <events> change a file? A copy that reads a file, such as

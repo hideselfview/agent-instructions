@@ -11,17 +11,16 @@ use serde::Serialize;
 use crate::fail;
 use crate::fail::Result;
 use crate::lists::{
-    Audience, Closed, Decision, DesignChange, Ended, How, Id, Item, Level, Lists, Located,
-    Position, Question, Record, Span, SpanKind, Standing, Wait, side_worktree_parts,
+    Audience, Closed, Decision, Ended, How, Id, Item, Level, Lists, Located, Position, Question,
+    Record, Span, SpanKind, Standing, Wait, side_worktree_parts,
 };
 
-/// How many days back a recently landed item or design change stays shown.
+/// How many days back a recently landed item stays shown.
 pub const FLOW_DAYS: usize = 14;
 
 /// Does a record that closed this way free the items that wait on it? A
 /// question frees them when someone answers, settles or completes it. An item
-/// or design change frees them when it lands, and an item also frees them
-/// when it finishes. A record that someone dropped or moved to the stack
+/// frees them when it lands or finishes. A record that someone dropped or moved to the stack
 /// never frees them.
 pub fn closed_meets_wait(closed: &Closed) -> bool {
     use crate::lists::How;
@@ -30,7 +29,7 @@ pub fn closed_meets_wait(closed: &Closed) -> bool {
         (
             Record::Question(_),
             How::Answered(_) | How::Settled(_) | How::Done(_) | How::DoneUnrecorded
-        ) | (Record::Item(_) | Record::Design(_), How::Landed(_))
+        ) | (Record::Item(_), How::Landed(_))
             | (Record::Item(_), How::Finished(_))
     )
 }
@@ -57,7 +56,7 @@ pub fn replaced_by(lists: &Lists, decision: Id) -> Option<Id> {
 /// condition still there is not.
 pub fn wait_met(lists: &Lists, wait: &Wait) -> bool {
     let id = match wait {
-        Wait::Item(id) | Wait::Question(id) | Wait::Design(id) => *id,
+        Wait::Item(id) | Wait::Question(id) => *id,
         Wait::Foreign { project, item } => {
             return lists.foreign_item_read(project, *item).met();
         }
@@ -73,13 +72,10 @@ pub fn wait_met(lists: &Lists, wait: &Wait) -> bool {
 }
 
 /// Does <wait> wait on the person? A wait on an open question waits on their
-/// answer, and a wait on an open design change waits on their review until
-/// they approve it; after that, it waits only on the change's landing. A wait
-/// on an item or a condition is never theirs.
+/// answer. A wait on an item or a condition is never theirs.
 pub fn wait_on_person(lists: &Lists, wait: &Wait) -> bool {
     match wait {
         Wait::Question(_) => !wait_met(lists, wait),
-        Wait::Design(id) => lists.design(*id).is_some_and(DesignChange::awaits_approval),
         Wait::Item(_) | Wait::Foreign { .. } | Wait::Condition { .. } => false,
     }
 }
@@ -364,8 +360,7 @@ pub struct Times {
     pub ran: Total,
     /// The time the worktree's claim note carried the state held.
     pub held: Total,
-    /// The time an item waited on a question or on a design change the
-    /// person had not approved.
+    /// The time an item waited on a question.
     pub waiting: Total,
     /// When the work landed: the end of the last run, when that run ended
     /// with its item's landing and no run goes on.
@@ -489,7 +484,7 @@ pub fn branch_times(lists: &Lists) -> Result<BTreeMap<(String, String), Times>> 
         .closed
         .iter()
         .filter_map(|closed| match &closed.record {
-            Record::Item(item) => Some((item, Some(&closed.how))),
+            Record::Item(item) => Some((&**item, Some(&closed.how))),
             _ => None,
         });
     let mut runs: Vec<Ran> = Vec::new();

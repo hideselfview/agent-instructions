@@ -7,7 +7,7 @@
 //! the page and its frames show the same commit when origin/main moves. A
 //! page's boards stand on a canvas the person pans and zooms, each at the x,
 //! y, width and height that the index gives it, and the column at the page's
-//! right lists the page's row headings (`designs_headings.rs`). A board is drawn the way the review page's frames draw it
+//! right lists the page's row headings (`designs_headings.rs`). A board is drawn
 //! (`design_render::render_board`, in the dark), and a component's preview the
 //! way the Design System page draws its card
 //! (`design_render::render_preview`).
@@ -43,12 +43,13 @@ use serde_json::Value;
 use super::designs_headings::{Entry, headings};
 use super::scratch_view::Scratch;
 use crate::design_canvas::{CANVASES, page_of, pages_of, parse_canvases, placed};
+use crate::design_render::Theme;
 use crate::design_render::{FRAMES_SCRIPT, NOW, fill, preview_frame, render_board};
 use crate::fail;
 use crate::fail::{Fail, Result};
+use crate::lists::Stamp;
 use crate::lists::publish::{Request, Standing, ask_and_tell};
 use crate::lists::store::Store;
-use crate::lists::{Stamp, Theme};
 use crate::places::Places;
 use boards::Folders;
 
@@ -528,7 +529,7 @@ pub fn color_comparison(repo: &Path, commit: &str, dirs: &Folders) -> Result<Str
 /// as the Designs page's frame loads it: with `PREVIEW_FIT`, which draws it
 /// at its own size and tells the page that size.
 pub fn preview(repo: &Path, commit: &str, name: &str, dirs: &Folders) -> Result<String> {
-    preview_frame(Source::Commit { repo, rev: commit }, name, dirs, false)
+    preview_frame(Source::Commit { repo, rev: commit }, name, dirs)
 }
 
 #[cfg(test)]

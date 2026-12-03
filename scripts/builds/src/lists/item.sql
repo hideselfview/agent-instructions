@@ -56,13 +56,6 @@ CREATE TABLE item_wait_question (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX item_wait_question_target ON item_wait_question (on_question);
 
-CREATE TABLE item_wait_design (
-    item_id INTEGER NOT NULL REFERENCES item (id),
-    on_design INTEGER NOT NULL REFERENCES design (id),
-    PRIMARY KEY (item_id, on_design)
-) STRICT, WITHOUT ROWID;
-CREATE INDEX item_wait_design_target ON item_wait_design (on_design);
-
 -- A condition is met only when its ender removes it. The person is never an
 -- ender: work that waits on the person waits on a your-step question.
 CREATE TABLE item_wait_condition (

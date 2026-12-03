@@ -15,8 +15,6 @@ use crate::lists::Ender;
 pub enum ItemWait {
     /// An open question for the person.
     Answer { id: u32, title: String },
-    /// A design change that waits on the person's review.
-    Review { id: u32, title: String },
     /// An app build of the branch runs or waits in <lane>: `running` says
     /// whether it builds now and `how` says how far it is.
     AppBuild {
@@ -35,14 +33,10 @@ pub enum ItemWait {
     },
     /// An item of another project.
     ForeignItem(crate::lists::item_wait_foreign::ForeignItem),
-    /// A design change the person approved, which has not landed.
-    Landing { id: u32, title: String },
-    /// Commits of a design branch that no recorded design change covers.
-    Unrecorded,
-    /// A landing, app build request, design record or board comparison that
-    /// runs for the worktree's branch.
+    /// A landing, app build request or board comparison that runs for the
+    /// worktree's branch.
     Run(BranchRun),
-    /// Commits that wait on rules review or design coverage.
+    /// Commits that wait on rules review.
     RulesReview(ReviewWait),
     /// A condition in words, which holds until its ender removes it from the
     /// item.
@@ -59,8 +53,6 @@ pub enum ReviewWait {
     Running,
     /// Builds is reading the branch's rules review.
     Checking,
-    /// Builds is checking which design changes cover the branch's commits.
-    DesignCoverage,
     /// This many findings wait for the settler to settle them.
     ToSettle(usize, Settler),
     /// This many confirmed findings are open: they wait for a review that
@@ -84,7 +76,7 @@ impl ReviewWait {
     fn chip(self) -> &'static str {
         match self {
             ReviewWait::NotRun => "Needs review",
-            ReviewWait::Running | ReviewWait::Checking | ReviewWait::DesignCoverage => "Reviewing",
+            ReviewWait::Running | ReviewWait::Checking => "Reviewing",
             ReviewWait::ToSettle(..) => "Findings to settle",
             ReviewWait::Open(_) => "Open findings",
             ReviewWait::Unreviewed(_) => "Unreviewed changes",
@@ -96,7 +88,6 @@ impl ReviewWait {
         let text = match self {
             ReviewWait::NotRun | ReviewWait::Running => return None,
             ReviewWait::Checking => "Review status".to_string(),
-            ReviewWait::DesignCoverage => "Design coverage".to_string(),
             ReviewWait::ToSettle(n, _) | ReviewWait::Open(n) => {
                 crate::text::counted(n, "finding", "findings")
             }
@@ -119,7 +110,6 @@ impl ReviewWait {
             ReviewWait::NotRun => String::new(),
             ReviewWait::Checking => "Builds checks where the rules review stands.".to_string(),
             ReviewWait::Running => "The rules review of its commits runs.".to_string(),
-            ReviewWait::DesignCoverage => "Builds checks which design changes cover the commits.".to_string(),
             ReviewWait::ToSettle(n, settler) => format!(
                 "{} for {} to settle {}.",
                 findings(n, "review"),
@@ -147,7 +137,6 @@ fn run_title(run: BranchRun) -> &'static str {
     match run {
         BranchRun::Landing => "Landing",
         BranchRun::AppBuild => "App build",
-        BranchRun::Design(DesignCommand::Record) => "Design record",
         BranchRun::Design(DesignCommand::Comparison) => "Board comparison",
     }
 }
@@ -183,18 +172,16 @@ impl ItemWait {
     pub fn rank(&self) -> u8 {
         match self {
             ItemWait::Answer { .. } => 0,
-            ItemWait::Review { .. } => 1,
             ItemWait::AppBuild { .. } | ItemWait::Run(_) => 2,
-            ItemWait::Item { .. } | ItemWait::ForeignItem(_) | ItemWait::Landing { .. } => 3,
-            ItemWait::Unrecorded => 4,
-            ItemWait::RulesReview(_) => 5,
-            ItemWait::Condition { .. } => 6,
+            ItemWait::Item { .. } | ItemWait::ForeignItem(_) => 3,
+            ItemWait::RulesReview(_) => 4,
+            ItemWait::Condition { .. } => 5,
         }
     }
 
     /// Does only the person's answer or review end this wait?
     pub fn needs_person(&self) -> bool {
-        matches!(self, ItemWait::Answer { .. } | ItemWait::Review { .. })
+        matches!(self, ItemWait::Answer { .. })
     }
 
     /// The pill in the card's bar; None for an app build that has not
@@ -203,16 +190,14 @@ impl ItemWait {
     fn pill(&self) -> Option<Pill> {
         let text = match self {
             ItemWait::Answer { id, .. } => format!("Answer #{id}"),
-            ItemWait::Review { id, .. } => format!("Review #{id}"),
             ItemWait::AppBuild {
                 lane,
                 running: true,
                 ..
             } => format!("{} build", lane_title(*lane)),
             ItemWait::AppBuild { running: false, .. } => return None,
-            ItemWait::Item { id, .. } | ItemWait::Landing { id, .. } => format!("After #{id}"),
+            ItemWait::Item { id, .. } => format!("After #{id}"),
             ItemWait::ForeignItem(found) => format!("After {} #{}", found.project, found.id),
-            ItemWait::Unrecorded => "No design change".to_string(),
             ItemWait::RulesReview(review) => return review.pill(),
             ItemWait::Run(run) => run_title(*run).to_string(),
             ItemWait::Condition { .. } => return None,
@@ -227,9 +212,6 @@ impl ItemWait {
     fn sentence(&self) -> String {
         match self {
             ItemWait::Answer { id, title } => format!("Waits on your answer to #{id}: {title}"),
-            ItemWait::Review { id, title } => {
-                format!("Waits on your review of design change {id}: {title}")
-            }
             ItemWait::AppBuild {
                 lane,
                 running: true,
@@ -256,13 +238,6 @@ impl ItemWait {
                     found.words()
                 ),
             },
-            ItemWait::Landing { id, title } => {
-                format!("Waits on design change {id} to land: {title}")
-            }
-            ItemWait::Unrecorded => {
-                "Waits until a recorded design change covers the design files its commits change."
-                    .to_string()
-            }
             ItemWait::RulesReview(review) => review.sentence(),
             ItemWait::Run(BranchRun::Landing) => "builds land lands its branch.".to_string(),
             ItemWait::Run(BranchRun::AppBuild) => "Waits on its app build.".to_string(),
@@ -349,9 +324,9 @@ impl CardState {
             CardState::Queued(lane) => format!("waiting-on-{}", lane.word()),
             CardState::Paused => "paused".to_string(),
             CardState::InReview(ReviewWait::NotRun) => "needs-review".to_string(),
-            CardState::InReview(
-                ReviewWait::Running | ReviewWait::Checking | ReviewWait::DesignCoverage,
-            ) => "reviewing".to_string(),
+            CardState::InReview(ReviewWait::Running | ReviewWait::Checking) => {
+                "reviewing".to_string()
+            }
             CardState::InReview(ReviewWait::ToSettle(..)) => "findings-to-settle".to_string(),
             CardState::InReview(ReviewWait::Open(_)) => "open-findings".to_string(),
             CardState::InReview(ReviewWait::Unreviewed(_)) => "unreviewed-changes".to_string(),
@@ -379,7 +354,7 @@ impl CardState {
 
 /// The state of a live side worktree's card. <worktree> is what its claim
 /// and commits say (model.rs worktree_state, or WaitsUnread when the
-/// daemon could not read its design coverage or rules review), <shell> says
+/// daemon could not read its rules review), <shell> says
 /// whether an agent shell is active in it, <waits> is what it waits on as
 /// `ranked` orders it, or None when the daemon could not read what its
 /// running items wait on, and <kept> is what the waits of the item that keeps
@@ -423,9 +398,9 @@ pub fn card_state(
 
 /// Does a card in <state> stay Working instead of Ready to land? Ready to
 /// land means commits past origin/main and nothing else going on: no agent
-/// shell active in the worktree (<shell>), no landing, app build, design
-/// record or board comparison of its branch and no running item that waits on
-/// another item or on a design change to land (<wait>).
+/// shell active in the worktree (<shell>), no landing, app build or board
+/// comparison of its branch and no running item that waits on another item
+/// (<wait>).
 fn keeps_working(state: CardState, shell: bool, wait: Option<&ItemWait>) -> bool {
     state == CardState::ReadyToLand
         && (shell
@@ -436,7 +411,6 @@ fn keeps_working(state: CardState, shell: bool, wait: Option<&ItemWait>) -> bool
                         | ItemWait::Run(_)
                         | ItemWait::Item { .. }
                         | ItemWait::ForeignItem(_)
-                        | ItemWait::Landing { .. }
                 )
             ))
 }
@@ -618,9 +592,6 @@ pub fn words(
                 .unwrap_or_default(),
         ),
         CardState::WaitingOnYou if wait.is_some_and(ItemWait::needs_person) => {
-            (wait.and_then(ItemWait::pill), String::new())
-        }
-        CardState::ReadyToLand if wait == Some(&ItemWait::Unrecorded) => {
             (wait.and_then(ItemWait::pill), String::new())
         }
         CardState::Working if wait.is_some() => (

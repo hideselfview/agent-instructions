@@ -210,7 +210,7 @@ exit 0"#
             );
         }
         // A rules checkout with no group: a review reads nothing in it, so
-        // `builds design record` finds a change's branch needs no review.
+        // a landing finds the branch needs no review.
         let rules_root = self.dir.join("instructions");
         for folder in ["rules", "projects"] {
             std::fs::create_dir_all(rules_root.join(folder))

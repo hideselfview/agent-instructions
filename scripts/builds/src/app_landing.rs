@@ -50,7 +50,6 @@ use std::path::Path;
 use crate::app_config::{CONFIG, Config, config_in, run_git};
 use crate::app_shots_drop::Drop;
 use crate::app_timing::{BuildRecords, PassedRun};
-use crate::app_waiting_shots::Waiting;
 use crate::derive::paths_between;
 use crate::fail;
 use crate::fail::Result;
@@ -177,19 +176,8 @@ pub fn covers_prefix(
     prefix: &str,
     (lane, target): (Lane, &str),
     declared: &mut DeclaredNames<'_>,
-    waiting: &HashSet<String>,
 ) -> bool {
     if run.ran_shots(prefix) {
-        return true;
-    }
-    // A scene that waits on app work needs no run: the design record covers
-    // it. A prefix that selects only such scenes needs no run at all.
-    if !waiting.is_empty()
-        && declared(lane, target).is_some_and(|names| {
-            let mut selects = names.iter().filter(|name| shots::selects(prefix, name));
-            selects.clone().next().is_some() && selects.all(|name| waiting.contains(name))
-        })
-    {
         return true;
     }
     if !run.shots_prefixes().any(|ran| ran.starts_with(prefix)) {
@@ -200,7 +188,7 @@ pub fn covers_prefix(
     };
     let mut selected = names
         .iter()
-        .filter(|name| shots::selects(prefix, name) && !waiting.contains(*name))
+        .filter(|name| shots::selects(prefix, name))
         .peekable();
     selected.peek().is_some()
         && declared(lane, &run.commit.sha)
@@ -214,11 +202,10 @@ fn missing_shots(
     required: &[String],
     at: (Lane, &str),
     declared: &mut DeclaredNames<'_>,
-    waiting: &HashSet<String>,
 ) -> Vec<String> {
     required
         .iter()
-        .filter(|prefix| !covers_prefix(run, prefix, at, declared, waiting))
+        .filter(|prefix| !covers_prefix(run, prefix, at, declared))
         .cloned()
         .collect()
 }
@@ -237,7 +224,7 @@ fn search(
     runs: &[PassedRun],
     target: &str,
     (differ, same): (&mut Differ, &mut SamePatches),
-    (declared, waiting): (&mut DeclaredNames<'_>, &HashSet<String>),
+    declared: &mut DeclaredNames<'_>,
 ) -> Result<Search> {
     let mut newest = None;
     for run in runs {
@@ -250,7 +237,7 @@ fn search(
             .collect();
         if (paths.is_empty() || same(&run.commit.sha, target)?)
             && asked.steps.iter().all(|step| run.steps.contains(step))
-            && missing_shots(run, asked.shots, (lane, target), declared, waiting).is_empty()
+            && missing_shots(run, asked.shots, (lane, target), declared).is_empty()
             && missing_classes(run, asked.classes).is_empty()
         {
             return Ok(Search::Covers(run.clone()));
@@ -262,7 +249,7 @@ fn search(
     let newest = newest.map(|(run, paths)| Newest {
         commit: run.commit.sha.clone(),
         paths,
-        missing_shots: missing_shots(run, asked.shots, (lane, target), declared, waiting),
+        missing_shots: missing_shots(run, asked.shots, (lane, target), declared),
         missing_classes: missing_classes(run, asked.classes),
     });
     Ok(Search::Newest(newest))
@@ -279,8 +266,10 @@ pub struct Coverage {
 /// cover: those the branch's app builds ran, less the dropped ones.
 /// <classes_required> gives the test classes they must have run: those the
 /// `needs-tests` lines name for the changed paths, which can put a lane in
-/// the check that no changed path builds. <differ> and <same> compare a run's
-/// commit with <branch> (`search`).
+/// the check that no changed path builds. <boards> gives the shots prefixes of
+/// the boards and components the landing edits, each with its lane: the lane
+/// is in the check, and a run covers it only when it passed those shots too.
+/// <differ> and <same> compare a run's commit with <branch> (`search`).
 #[allow(clippy::too_many_arguments)]
 pub fn needs(
     config: &Config,
@@ -291,13 +280,21 @@ pub fn needs(
     classes_required: &mut dyn FnMut(Lane) -> Result<Vec<String>>,
     differ: &mut Differ,
     same: &mut SamePatches,
-    (declared, waiting): (&mut DeclaredNames<'_>, &HashSet<String>),
+    (declared, boards): (&mut DeclaredNames<'_>, &[(Lane, String)]),
 ) -> Result<Coverage> {
     let mut covering = Vec::new();
     let mut unbuilt = Vec::new();
     for lane in config.lanes.iter().copied() {
         let classes = classes_required(lane)?;
-        if lane_paths(config, lane, changed).is_empty() && classes.is_empty() {
+        let board_shots: Vec<&String> = boards
+            .iter()
+            .filter(|(own, _)| *own == lane)
+            .map(|(_, prefix)| prefix)
+            .collect();
+        if lane_paths(config, lane, changed).is_empty()
+            && classes.is_empty()
+            && board_shots.is_empty()
+        {
             continue;
         }
         // No picks, so no class whose program to find.
@@ -307,7 +304,12 @@ pub fn needs(
             .flat_map(|(_, steps)| steps)
             .collect();
         let runs = passed(lane)?;
-        let required = shots_required(lane)?;
+        let mut required = shots_required(lane)?;
+        for prefix in board_shots {
+            if !required.contains(prefix) {
+                required.push(prefix.clone());
+            }
+        }
         let asked = Asked {
             steps: &needed,
             shots: &required,
@@ -320,7 +322,7 @@ pub fn needs(
             &runs,
             branch,
             (&mut *differ, &mut *same),
-            (&mut *declared, waiting),
+            &mut *declared,
         )? {
             Search::Covers(run) => covering.push((lane, run)),
             Search::Newest(newest) => unbuilt.push(Unbuilt { lane, newest }),
@@ -514,14 +516,6 @@ pub struct BranchBuilds<'a> {
 
 type DroppedShots = Vec<(Lane, Vec<Drop>)>;
 
-/// What a coverage check found beside the covering builds: the prefixes the
-/// landing drops, and the scenes that wait on app work, which it counts
-/// covered.
-pub struct Excused {
-    pub dropped: DroppedShots,
-    pub waiting: Vec<Waiting>,
-}
-
 pub enum ShotsToCover<'a> {
     Landing,
     Build(&'a crate::app_build::BuildPicks),
@@ -552,7 +546,7 @@ impl<'a> BranchBuilds<'a> {
         records: &BuildRecords<'_>,
         shots: ShotsToCover<'_>,
         declarations: &mut ShotDeclarations<'_>,
-    ) -> Result<(Coverage, Excused)> {
+    ) -> Result<(Coverage, DroppedShots)> {
         let top = self.top;
         let drops: DroppedShots = match shots {
             ShotsToCover::Landing => config
@@ -563,16 +557,10 @@ impl<'a> BranchBuilds<'a> {
                 .collect::<Result<_>>()?,
             ShotsToCover::Build(_) => Vec::new(),
         };
-        // A landing counts the scenes that wait on app work covered; a build's
-        // requested comparisons name the shots it ran, which leave them out
-        // already.
-        let waiting = match shots {
-            ShotsToCover::Landing => crate::app_waiting_shots::waiting_in(
-                &records.lists()?,
-                records.repo,
-                self.named,
-                changed,
-            ),
+        // A landing needs the shots of each board and component it edits; a
+        // build's requested comparisons name the shots it ran.
+        let boards = match shots {
+            ShotsToCover::Landing => self.board_shots(config, changed, records, declarations)?,
             ShotsToCover::Build(_) => Vec::new(),
         };
         // A landing needs the classes the changed paths name; a build's
@@ -581,7 +569,6 @@ impl<'a> BranchBuilds<'a> {
             ShotsToCover::Landing => crate::derive::path_picks(top, config, self.target, changed)?,
             ShotsToCover::Build(_) => Vec::new(),
         };
-        let scenes = crate::app_waiting_shots::scenes(&waiting);
         // The branch's own patches, read once for every run it is compared with.
         let mut target_patches: Option<Vec<String>> = None;
         let coverage = needs(
@@ -633,16 +620,48 @@ impl<'a> BranchBuilds<'a> {
             },
             (
                 &mut |lane, commit| declarations.names(lane, commit),
-                &scenes,
+                &boards,
             ),
         )?;
-        Ok((
-            coverage,
-            Excused {
-                dropped: drops,
-                waiting,
-            },
-        ))
+        Ok((coverage, drops))
+    }
+
+    /// The shots prefixes of the boards and components among <changed> that
+    /// have declared shots, each with its lane (`app_design_shots::picked`).
+    /// An edit that picks no shot needs none: the branch is as a branch with
+    /// no app build to run.
+    fn board_shots(
+        &self,
+        config: &Config,
+        changed: &[String],
+        records: &BuildRecords<'_>,
+        declarations: &mut ShotDeclarations<'_>,
+    ) -> Result<Vec<(Lane, String)>> {
+        let lists = records.lists()?;
+        let globs = crate::lists::design_paths::Globs::of_each(&lists, records.repo);
+        let target = self.target;
+        let picked =
+            crate::app_design_shots::picked(&globs, changed, &config.lanes, &mut |lane| {
+                declarations.names(lane, target).ok_or_else(|| {
+                    crate::fail::Fail::Message(format!(
+                        "land could not read the {} shots declared at {target}",
+                        lane.word()
+                    ))
+                })
+            })?;
+        for line in &picked.left_out {
+            crate::output::note(format!("no app build needs to run a shot for this: {line}"));
+        }
+        picked
+            .prefixes
+            .into_iter()
+            .map(|prefix| {
+                Ok((
+                    crate::derive::lane_of_prefix(&prefix, &config.lanes)?,
+                    prefix,
+                ))
+            })
+            .collect()
     }
 }
 
@@ -685,7 +704,7 @@ pub fn cmd_landing_coverage(places: &Places, args: &crate::args::Args) -> Result
         return Ok(());
     };
     let changed = code_paths_of_commits(top, own)?;
-    let (Coverage { covering, unbuilt }, Excused { dropped, waiting }) = branch_builds.coverage(
+    let (Coverage { covering, unbuilt }, dropped) = branch_builds.coverage(
         &config,
         &changed,
         &records,
@@ -694,9 +713,6 @@ pub fn cmd_landing_coverage(places: &Places, args: &crate::args::Args) -> Result
     )?;
     for (lane, drops) in dropped {
         for line in dropped_lines(lane, &drops) {
-            crate::output::say(line);
-        }
-        for line in crate::app_waiting_shots::landing_lines(&waiting, lane) {
             crate::output::say(line);
         }
     }

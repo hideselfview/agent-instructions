@@ -29,7 +29,6 @@ fn how_a_record_may_leave_depends_on_its_kind() {
     assert!(How::Answered(Id(1)).fits(Kind::Question));
     assert!(!How::Answered(Id(1)).fits(Kind::Item));
     assert!(How::Landed(vec![crate::lists::fixtures::sha('a')]).fits(Kind::Item));
-    assert!(How::Landed(vec![crate::lists::fixtures::sha('a')]).fits(Kind::Design));
     assert!(!How::Done("shown".into()).fits(Kind::Item));
     assert!(How::MovedToStack(Id(1)).fits(Kind::Item));
     assert!(!How::MovedToStack(Id(1)).fits(Kind::Question));

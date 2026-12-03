@@ -1,12 +1,12 @@
 use super::*;
 use crate::lists::decision::{NewDecision, add_decision};
-use crate::lists::fixtures::{NOON, db, design, design_place, draft, item, question, read, stamp};
+use crate::lists::fixtures::{NOON, db, draft, item, question, read, stamp};
 use crate::lists::record::close;
-use crate::lists::{How, Resolution, Running, Wait};
+use crate::lists::{How, Running, Wait};
 use serde_json::{Value, json};
 
 fn view_json(lists: &Lists) -> Value {
-    serde_json::to_value(View::build(lists, NOON).unwrap()).unwrap()
+    serde_json::to_value(View::build(lists).unwrap()).unwrap()
 }
 
 #[test]
@@ -33,19 +33,6 @@ fn the_json_has_the_pages_shape() {
         }],
     )
     .unwrap();
-    let board = design(&db);
-    design_place(
-        &db,
-        board,
-        "design/mocks/A.dc.html",
-        Resolution::Item(waiting),
-    );
-    design_place(
-        &db,
-        board,
-        "design/system/components/B/",
-        Resolution::Matches("diffed".into()),
-    );
     let new = NewDecision {
         title: "Chose".into(),
         by: "person".into(),
@@ -128,23 +115,6 @@ fn the_json_has_the_pages_shape() {
         (&r["repo"], &r["checkout"], &r["branch"]),
         (&json!("bae"), &json!("side-2"), &json!("import-tags"))
     );
-    let design_json = &json["designs"][0];
-    assert_eq!(design_json["closed"], Value::Null);
-    let places = design_json["places"].as_array().unwrap();
-    let item_place = places
-        .iter()
-        .find(|p| p["path"] == json!("design/mocks/A.dc.html"))
-        .unwrap();
-    assert_eq!(item_place["resolution"]["item"]["state"], json!("waiting"));
-    let matches_place = places
-        .iter()
-        .find(|p| p["resolution"]["matches"] == json!("diffed"))
-        .unwrap();
-    assert_eq!(matches_place["resolution"]["item"], Value::Null);
-    assert_eq!(
-        (&design_json["approved"], &design_json["blocks"]),
-        (&Value::Null, &json!([]))
-    );
     // Decisions: newest first (same day: higher id first), linked both ways.
     assert_eq!(json["decisions"][0]["id"], json!(second.decision.0));
     assert_eq!(json["decisions"][0]["replaces"], json!(first.decision.0));
@@ -156,78 +126,11 @@ fn the_json_has_the_pages_shape() {
 }
 
 #[test]
-fn designs_that_landed_recently_show_closed_and_old_ones_drop_off() {
-    let db = db();
-    let recent = design(&db);
-    let old = design(&db);
-    close(
-        &db,
-        recent,
-        How::Landed(vec![crate::lists::fixtures::sha('a')]),
-        &stamp(NOON - 86400),
-    )
-    .unwrap();
-    close(
-        &db,
-        old,
-        How::Landed(vec![crate::lists::fixtures::sha('b')]),
-        &stamp(NOON - 20 * 86400),
-    )
-    .unwrap();
-    let json = view_json(&read(&db));
-    let designs = json["designs"].as_array().unwrap();
-    assert_eq!(designs.len(), 1);
-    assert_eq!(designs[0]["id"], json!(recent.0));
-    assert_eq!(designs[0]["closed"]["at"], json!(NOON - 86400));
-}
-
-#[test]
-fn a_closed_item_a_place_names_reads_closed() {
-    let db = db();
-    let board = design(&db);
-    let work = item(&db, vec![]);
-    design_place(&db, board, "p", Resolution::Item(work));
-    close(
-        &db,
-        work,
-        How::Landed(vec![crate::lists::fixtures::sha('a')]),
-        &stamp(NOON),
-    )
-    .unwrap();
-    assert_eq!(
-        view_json(&read(&db))["designs"][0]["places"][0]["resolution"]["item"]["state"],
-        json!("closed")
-    );
-}
-
-#[test]
 fn a_failed_store_shows_its_error_and_nothing_else() {
     let json = serde_json::to_value(View::failed("demo", 7, "it is broken".into())).unwrap();
     assert_eq!(
         (&json["error"], &json["version"], &json["stack"]),
         (&json!("it is broken"), &json!(7), &json!([]))
-    );
-}
-
-#[test]
-fn a_design_change_shows_the_items_waiting_on_it_and_its_approval() {
-    let db = db();
-    let id = design(&db);
-    let waiting = item(&db, vec![Wait::Design(id)]);
-    let free = item(&db, vec![]);
-    let _ = free;
-    crate::lists::design::approve(&db, id, &stamp(NOON)).unwrap();
-    let lists = read(&db);
-    let json = view_json(&lists);
-    assert_eq!(
-        json["designs"][0]["blocks"],
-        json!([{"id": waiting.0, "title": lists.item(waiting).unwrap().title}])
-    );
-    assert_eq!(json["designs"][0]["approved"]["at"], json!(NOON));
-    assert_eq!(
-        json["designs"][0].get("boards"),
-        None,
-        "no render, no image of a board, in the lists"
     );
 }
 

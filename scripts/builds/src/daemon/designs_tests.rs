@@ -237,37 +237,6 @@ fn a_frame_draws_its_board_or_its_preview_at_the_commit_the_page_names() {
     assert!(error.contains("is no component"), "{error}");
 }
 
-/// A review page's frame of a component's preview is the Designs page's
-/// frame, with the script that answers where a selector's elements are.
-#[test]
-fn a_review_frame_draws_the_preview_and_answers_the_pages_circles() {
-    let scratch = Scratch::new("designs-review-preview");
-    let (dir, commit) = designs_repo(&scratch);
-    let dirs = scratch.places().design_dirs();
-    let frame = preview_frame(
-        Source::Commit {
-            repo: &dir,
-            rev: &commit,
-        },
-        "Row",
-        &dirs,
-        true,
-    )
-    .unwrap();
-    for part in [
-        "previewWidth",
-        "previewLaidOut",
-        "designCircles",
-        "designBoxes",
-        "window.Demo",
-        "draw()",
-    ] {
-        assert!(frame.contains(part), "{part} in {frame}");
-    }
-    let plain = preview(&dir, &commit, "Row", &dirs).unwrap();
-    assert!(!plain.contains("designCircles"));
-}
-
 /// A preview's frame reads a row's name with the selector that the
 /// `shots-preview` line gives at the commit the frame draws, and with none
 /// where that commit has no `.app-build`.

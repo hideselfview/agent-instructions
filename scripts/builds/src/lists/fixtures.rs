@@ -2,7 +2,6 @@
 //! made through the owners' own writes.
 
 use crate::lists::area::add_area;
-use crate::lists::design::{NewDesign, Resolution, ReviewSection, open_change, save};
 use crate::lists::item::{ItemDraft, ItemEdit, add_item, add_wait};
 use crate::lists::project::{self, NewProject};
 use crate::lists::question::{NewQuestion, ask, clear_blocks_nothing, edit};
@@ -213,47 +212,6 @@ pub fn blocks_nothing_because(db: &Connection, id: Id, why: &str) {
     edit(db, id, None, None, None, Some(why.to_string())).unwrap();
 }
 
-pub fn design(db: &Connection) -> Id {
-    let id = next_id(db);
-    let new = NewDesign {
-        title: format!("Design change {}", id.0),
-        details: "details".into(),
-        repo: "bae".into(),
-        worktree: "/d/bae-worktrees/side-2".into(),
-        no_app_place: Some("shared files only".into()),
-    };
-    open_change(db, new, &stamp(NOON)).unwrap()
-}
-
-/// A design change drawn in <worktree>: each of <boards> (a board path) is a
-/// place of it, checked by hand, and <review> is its review page.
-pub fn design_drawn(
-    db: &Connection,
-    worktree: &str,
-    boards: &[&str],
-    review: Option<ReviewSection>,
-) -> Id {
-    let id = design(db);
-    let mut change = read(db).design(id).unwrap().clone();
-    change.worktree = worktree.to_string();
-    for path in boards {
-        change.places.insert(
-            path.to_string(),
-            Some(Resolution::Matches("checked".into())),
-        );
-    }
-    change.review = review;
-    save(db, &change).unwrap();
-    id
-}
-
-/// Sets the last commit of design change <id> to <tip>.
-pub fn design_tipped(db: &Connection, id: Id, tip: &str) {
-    let mut change = read(db).design(id).unwrap().clone();
-    change.tip = Some(tip.to_string());
-    save(db, &change).unwrap();
-}
-
 /// The store of project `demo` over <places>, made as `lists init` and
 /// `area add` make one: areas Alpha and Beta, over repos <repos>.
 pub fn make_store(places: &crate::places::Places, repos: &[&str]) -> Store {
@@ -290,13 +248,6 @@ pub fn make_store_named(places: &crate::places::Places, name: &str, repos: &[&st
 /// A commit id made of <c>, for tests that close records as landed.
 pub fn sha(c: char) -> String {
     c.to_string().repeat(40)
-}
-
-/// Resolves place <path> of open design change <design> as <resolution>.
-pub fn design_place(db: &Connection, design: Id, path: &str, resolution: Resolution) {
-    let mut change = read(db).design(design).unwrap().clone();
-    change.places.insert(path.to_string(), Some(resolution));
-    save(db, &change).unwrap();
 }
 
 /// Starts item <item> in a side worktree of <repo> on the branch <branch>.

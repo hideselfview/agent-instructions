@@ -328,9 +328,7 @@ fn blockers(lists: &Lists, item: &Item) -> Vec<Blocker> {
     let mut waits: Vec<_> = unmet_waits(lists, item)
         .into_iter()
         .map(|wait| match wait {
-            Wait::Item(id) | Wait::Question(id) | Wait::Design(id) => {
-                Blocker::Work(record(&lists.project, *id))
-            }
+            Wait::Item(id) | Wait::Question(id) => Blocker::Work(record(&lists.project, *id)),
             Wait::Foreign { project, item } => Blocker::Work(record(project, *item)),
             Wait::Condition { text, until } => Blocker::reason(format!(
                 "the {} to end the condition “{text}”",
@@ -418,24 +416,6 @@ fn records(graph: &mut WorkGraph, loaded: &[Loaded], progress: Option<&Progress>
             );
             work.report = false;
             graph.0.insert(record(name, question.id), work);
-        }
-        for design in &lists.designs {
-            let mut work = Work::new(
-                format!("design {} “{}” of {name}", design.id, design.title),
-                Some(
-                    design
-                        .approved
-                        .as_ref()
-                        .map_or(design.opened.at, |stamp| stamp.at),
-                ),
-                if design.awaits_approval() {
-                    "The design change waits for approval."
-                } else {
-                    "The design change waits to land."
-                },
-            );
-            work.report = false;
-            graph.0.insert(record(name, design.id), work);
         }
         for closed in &lists.closed {
             let mut work = Work::new(
@@ -574,14 +554,6 @@ fn worktrees(
                     }
                 }
             }
-        }
-        if let Some(approval) = &tree.design_approval {
-            work.waits.extend(
-                approval
-                    .designs
-                    .iter()
-                    .map(|id| Blocker::Work(record(&approval.project, *id))),
-            );
         }
         if let Some(progress) = progress {
             work.moved_at = work.moved_at.max(progress.for_branch(repo, tree));

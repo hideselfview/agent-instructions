@@ -1,4 +1,4 @@
-//! The lists: a project's decision stack, work queue, design changes and
+//! The lists: a project's decision stack, work queue and
 //! decision log, kept in one SQLite database that every command writes through
 //! and refuses a step missing what it needs (plans/lists-tool.md).
 //!
@@ -27,14 +27,9 @@ pub mod day;
 pub mod decision;
 mod decision_command;
 pub mod derive;
-pub mod design;
-pub mod design_circle_box;
 pub(crate) mod design_command;
-pub mod design_drawn;
-pub use design_command::change_is_design_only;
 pub mod design_paths;
-pub mod design_reads;
-pub mod design_session;
+pub use design_paths::change_is_design_only;
 pub mod draft;
 pub mod dropped;
 #[cfg(test)]
@@ -75,7 +70,6 @@ pub use command::cmd_lists;
 pub use command::lists_words;
 pub use decision::Decision;
 pub use decision_command::cmd_decision;
-pub use design::{DesignChange, DesignLanding, Resolution, ReviewEntry, Shown, Theme};
 pub use design_command::cmd_design;
 pub use item::{Audience, Ender, Item, Level, Note, Priority, Wait};
 #[cfg(test)]
@@ -104,11 +98,9 @@ pub struct Lists {
     pub design_places: BTreeMap<String, Vec<String>>,
     /// Per repo, the globs of the shared design-system sources (the
     /// component sources, the tokens): a change to one can change any
-    /// component's drawing, so a design change touching them lists the
-    /// components whose drawing changes.
+    /// component's drawing.
     pub design_sources: BTreeMap<String, Vec<String>>,
-    /// Per repo, the globs of the spec files; in a design change, each
-    /// section (by heading) its commits touch is a place.
+    /// Per repo, the globs of the spec files.
     pub spec_files: BTreeMap<String, Vec<String>>,
     /// The last write's version.
     pub version: u64,
@@ -119,7 +111,6 @@ pub struct Lists {
     pub areas: Vec<String>,
     pub questions: Vec<Question>,
     pub items: Vec<Item>,
-    pub designs: Vec<DesignChange>,
     pub decisions: Vec<Decision>,
     pub closed: Vec<Closed>,
     /// The items of other projects that open items wait on, as those

@@ -70,7 +70,6 @@ mod cases;
 pub mod check;
 pub mod commits;
 pub mod copy;
-pub mod design_review;
 pub mod ended;
 pub mod exchange_time;
 #[cfg(test)]
@@ -1102,58 +1101,6 @@ fn run_command(tool: &Tool, args: &Args) -> Result<()> {
         Some(_) => Err(Fail::Exit(1)),
         None => Ok(()),
     }
-}
-
-/// Reviews the branch that the worktree <worktree> of <repo> has checked out
-/// past origin/main, as `builds review <worktree>` does with the rules and
-/// reviewer of <tool>, as <runner>; tells the judge of the findings nobody has
-/// settled, and starts one when the project has none; and
-/// returns what the review and the telling said. `builds design record` and
-/// `amend` run it for a design change whose review has a change to read
-/// (`design_review::start`).
-pub fn review_branch(
-    tool: &Tool,
-    store: &Store,
-    repo: &str,
-    worktree: &Path,
-    stamp: &Stamp,
-    runner: Option<&Caller>,
-) -> Result<String> {
-    let db = store.open_existing()?;
-    let key = landing_key(&db, repo, worktree)?;
-    let reported = review(&Inputs {
-        store,
-        project: &store.project,
-        repo,
-        worktree,
-        base: "origin/main",
-        head: None,
-        key: &key,
-        root: &tool.reviewer.rules_root,
-        reviewer: &tool.reviewer.program,
-        stamp,
-        brief: None,
-        runner,
-    })?;
-    let mut text = reported.text;
-    if let Some(refusal) = &reported.refusal {
-        text.push_str(refusal);
-    }
-    let Some(landing) = reported.landing else {
-        return Ok(text);
-    };
-    text.push_str(&format!(
-        "builds review show {landing} lists every run of this landing, and builds review wait {landing} waits until no finding waits for a settle\n"
-    ));
-    let to_settle = judge::ToSettle {
-        project: store.project.clone(),
-        landing,
-        key,
-        worktree: Some(worktree.to_path_buf()),
-        findings: unsettled(store, landing)?,
-    };
-    text.push_str(&tell_settlers(tool, store, stamp, &to_settle)?);
-    Ok(text)
 }
 
 /// The findings of review landing <landing> in <store> that nobody has

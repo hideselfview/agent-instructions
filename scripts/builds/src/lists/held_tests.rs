@@ -1,7 +1,6 @@
 use super::*;
 use crate::claim::{Note, cmd_note};
-use crate::lists::design_reads::DesignReads;
-use crate::lists::fixtures::{NOON, db, design_drawn, design_tipped, item, question, read, stamp};
+use crate::lists::fixtures::{NOON, db, item, question, read, stamp};
 use crate::lists::item_fixtures::{Demo, demo, refusal};
 use crate::lists::{How, Running};
 
@@ -66,22 +65,8 @@ fn claim_of(top: &std::path::Path) -> Claim {
 fn findings(
     loaded: &std::result::Result<Vec<Loaded>, String>,
     worktrees: &[Worktree],
-    reads: Coverage<'_>,
 ) -> Vec<Advice> {
-    inspect(loaded, worktrees, reads).findings
-}
-
-fn awaiting_approval(
-    loaded: &std::result::Result<Vec<Loaded>, String>,
-    worktrees: &[Worktree],
-    reads: Coverage<'_>,
-) -> Vec<String> {
-    inspect(loaded, worktrees, reads)
-        .design_waits
-        .into_iter()
-        .filter(|(_, wait)| matches!(wait, DesignWait::Approval(_)))
-        .map(|(label, _)| label)
-        .collect()
+    inspect(loaded, worktrees).findings
 }
 
 #[test]
@@ -253,168 +238,6 @@ fn bae_worktree(state: Option<&str>) -> Worktree {
     tree
 }
 
-/// A board change committed in a worktree, and the design change that
-/// records it when <recorded>.
-fn design_branch(name: &str, recorded: bool) -> (Demo, Worktree, Lists) {
-    let demo = demo(name);
-    let top = demo.add_side(1, "agent", "work");
-    std::fs::create_dir_all(top.join("design/mocks")).unwrap();
-    let sha = demo.commit(&top, "design/mocks/a.dc.html");
-    let db = db();
-    if recorded {
-        design_drawn(
-            &db,
-            &top.display().to_string(),
-            &["design/mocks/a.dc.html"],
-            None,
-        );
-    }
-    let mut lists = read(&db);
-    lists.repos = vec!["demo".into()];
-    for design in &mut lists.designs {
-        design.repo = "demo".into();
-        design.tip = Some(sha.clone());
-    }
-    lists
-        .design_places
-        .insert("demo".into(), vec!["design/mocks/*.dc.html".into()]);
-    (demo, worktree(&top, "agent", None, vec![sha]), lists)
-}
-
-/// Each commit counts as covered by any open design change whose last commit
-/// is that commit or a later one and whose places hold the commit's places,
-/// approved or waiting; a commit made after a change's last commit is not.
-#[test]
-fn health_counts_a_commit_covered_by_any_change_whose_range_holds_it() {
-    let demo = demo("held-design-ranges");
-    let top = demo.add_side(1, "agent", "work");
-    std::fs::create_dir_all(top.join("design/mocks")).unwrap();
-    let a = demo.commit(&top, "design/mocks/a.dc.html");
-    let b = demo.commit(&top, "design/mocks/b.dc.html");
-    let c = demo.commit(&top, "design/mocks/c.dc.html");
-    let db = db();
-    let path = top.display().to_string();
-    let first = design_drawn(&db, &path, &["design/mocks/a.dc.html"], None);
-    design_tipped(&db, first, &a);
-    let second = design_drawn(
-        &db,
-        &path,
-        &["design/mocks/b.dc.html", "design/mocks/c.dc.html"],
-        None,
-    );
-    design_tipped(&db, second, &b);
-    let mut lists = read(&db);
-    lists.repos = vec!["demo".into()];
-    for design in &mut lists.designs {
-        design.repo = "demo".into();
-        if design.id == second {
-            design.approved = Some(stamp(NOON));
-        }
-    }
-    lists
-        .design_places
-        .insert("demo".into(), vec!["design/mocks/*.dc.html".into()]);
-    let covered = worktree(&top, "agent", None, vec![a.clone(), b.clone()]);
-    assert!(
-        findings(
-            &loaded(lists.clone()),
-            &[covered],
-            Coverage::Read(&DesignReads::default())
-        )
-        .is_empty()
-    );
-    let after = worktree(&top, "agent", None, vec![a.clone(), b, c.clone()]);
-    let found = findings(
-        &loaded(lists),
-        &[after],
-        Coverage::Read(&DesignReads::default()),
-    );
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0].text.contains(&c[..10])
-            && !found[0].text.contains(&a[..10])
-            && found[0].text.contains("(design/mocks/c.dc.html)"),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn health_names_design_commits_no_design_change_covers() {
-    let (_demo, tree, lists) = design_branch("held-design-no", false);
-    let found = findings(
-        &loaded(lists),
-        &[tree],
-        Coverage::Read(&DesignReads::default()),
-    );
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0].text.contains("design/mocks/a.dc.html")
-            && found[0].command.as_deref() == Some("builds design record --request FILE"),
-        "{found:?}"
-    );
-    crate::command::assert_runs_as_written(found[0].command.as_deref().unwrap());
-}
-
-#[test]
-fn health_names_a_worktree_whose_commits_git_cannot_read_and_never_calls_it_covered() {
-    let (_demo, mut tree, lists) = design_branch("held-design-unread", false);
-    tree.git = Err("git could not read it".into());
-    let found = findings(
-        &loaded(lists.clone()),
-        std::slice::from_ref(&tree),
-        Coverage::Read(&DesignReads::default()),
-    );
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0]
-            .text
-            .contains("could not read the commits of demo/side-1")
-            && found[0].text.contains("git could not read it"),
-        "{found:?}"
-    );
-    assert!(
-        tree.idle_claim(true, &[]).unwrap().is_none(),
-        "commits git could not read may wait to land"
-    );
-    assert!(
-        awaiting_approval(
-            &loaded(lists),
-            &[tree],
-            Coverage::Read(&DesignReads::default())
-        )
-        .is_empty()
-    );
-}
-
-#[test]
-fn health_accepts_design_commits_an_open_design_change_covers() {
-    let (_demo, tree, lists) = design_branch("held-design-yes", true);
-    assert!(
-        findings(
-            &loaded(lists),
-            &[tree],
-            Coverage::Read(&DesignReads::default())
-        )
-        .is_empty()
-    );
-}
-
-#[test]
-fn health_skips_branches_with_no_design_files() {
-    let (demo, _tree, lists) = design_branch("held-design-skip", false);
-    let top = demo.add_side(2, "agent", "other");
-    let sha = demo.commit(&top, "src.rs");
-    let plain = worktree(&top, "agent", None, vec![sha]);
-    assert!(
-        findings(
-            &loaded(lists),
-            &[plain],
-            Coverage::Read(&DesignReads::default())
-        )
-        .is_empty()
-    );
-}
-
 fn take_held(demo: &Demo, id: &str, top: &std::path::Path, extra: &[&str]) -> Result<()> {
     let brief = demo.brief("brief.md");
     let top = top.display().to_string();
@@ -478,14 +301,7 @@ fn an_item_waiting_on_the_persons_question_is_taken_held_and_health_leaves_it() 
     );
     let mut tree = worktree(&top, "agent", Some("held"), Vec::new());
     tree.checkout.main = top.parent().unwrap().join("demo");
-    assert!(
-        findings(
-            &loaded(lists),
-            &[tree],
-            Coverage::Read(&DesignReads::default())
-        )
-        .is_empty()
-    );
+    assert!(findings(&loaded(lists), &[tree]).is_empty());
 }
 
 #[test]
@@ -504,44 +320,6 @@ fn held_takes_only_an_item_that_waits_on_something_open() {
 }
 
 #[test]
-fn a_worktree_whose_design_change_waits_on_approval_awaits_it_until_approved() {
-    let (_demo, tree, mut lists) = design_branch("held-review", true);
-    let trees = [tree];
-    assert_eq!(
-        awaiting_approval(
-            &loaded(lists.clone()),
-            &trees,
-            Coverage::Read(&DesignReads::default())
-        ),
-        vec!["demo/side-1".to_string()]
-    );
-    for design in &mut lists.designs {
-        design.approved = Some(stamp(NOON));
-    }
-    assert!(
-        awaiting_approval(
-            &loaded(lists),
-            &trees,
-            Coverage::Read(&DesignReads::default())
-        )
-        .is_empty()
-    );
-}
-
-#[test]
-fn a_worktree_with_no_design_change_does_not_await_approval() {
-    let (_demo, tree, lists) = design_branch("held-review-none", false);
-    assert!(
-        awaiting_approval(
-            &loaded(lists),
-            &[tree],
-            Coverage::Read(&DesignReads::default())
-        )
-        .is_empty()
-    );
-}
-
-#[test]
 fn health_names_a_claimed_worktree_whose_items_closed_and_has_nothing_to_land() {
     let demo = demo("claim-release-advice");
     let top = demo.add_side(1, "agent", "work");
@@ -552,8 +330,7 @@ fn health_names_a_claimed_worktree_whose_items_closed_and_has_nothing_to_land() 
     assert!(
         findings(
             &loaded(demo.store.load().unwrap()),
-            std::slice::from_ref(&tree),
-            Coverage::Read(&DesignReads::default())
+            std::slice::from_ref(&tree)
         )
         .is_empty()
     );
@@ -567,7 +344,6 @@ fn health_names_a_claimed_worktree_whose_items_closed_and_has_nothing_to_land() 
     let found = findings(
         &loaded(demo.store.load().unwrap()),
         std::slice::from_ref(&tree),
-        Coverage::Read(&DesignReads::default()),
     );
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
@@ -590,8 +366,7 @@ fn health_names_a_claimed_worktree_whose_items_closed_and_has_nothing_to_land() 
         assert!(
             findings(
                 &loaded(demo.store.load().unwrap()),
-                std::slice::from_ref(&busy),
-                Coverage::Read(&DesignReads::default())
+                std::slice::from_ref(&busy)
             )
             .iter()
             .all(|line| !line.text.contains("no item runs there")),
@@ -617,25 +392,11 @@ fn health_sees_an_item_of_either_project_in_a_repo_two_projects_hold() {
     let loaded = Ok(vec![named("first", &first), named("second", &second)]);
     let mut tree = bae_worktree(None);
     tree.project = Some("second".into());
-    assert!(
-        findings(
-            &loaded,
-            std::slice::from_ref(&tree),
-            Coverage::Read(&DesignReads::default())
-        )
-        .is_empty()
-    );
+    assert!(findings(&loaded, std::slice::from_ref(&tree)).is_empty());
     // The item of the second project holds the worktree whatever project
     // the claim names.
     tree.project = Some("first".into());
-    assert!(
-        findings(
-            &loaded,
-            std::slice::from_ref(&tree),
-            Coverage::Read(&DesignReads::default())
-        )
-        .is_empty()
-    );
+    assert!(findings(&loaded, std::slice::from_ref(&tree)).is_empty());
     // A claim that names no project, or one that does not hold the repo, is a
     // finding of its own.
     for (named, fault) in [
@@ -643,11 +404,7 @@ fn health_sees_an_item_of_either_project_in_a_repo_two_projects_hold() {
         (Some("third"), "does not hold repo bae"),
     ] {
         tree.project = named.map(str::to_string);
-        let found = findings(
-            &loaded,
-            std::slice::from_ref(&tree),
-            Coverage::Read(&DesignReads::default()),
-        );
+        let found = findings(&loaded, std::slice::from_ref(&tree));
         assert!(
             found.len() == 1
                 && found[0]
@@ -768,11 +525,7 @@ fn health_advises_no_release_of_a_claim_waiting_for_its_item() {
     let demo = demo("claim-release-starting");
     let top = demo.add_side(1, "agent", "work");
     let loaded = loaded(read(&db));
-    let idle = findings(
-        &loaded,
-        &[worktree(&top, "a", None, Vec::new())],
-        Coverage::Read(&DesignReads::default()),
-    );
+    let idle = findings(&loaded, &[worktree(&top, "a", None, Vec::new())]);
     assert!(
         idle.iter().any(|f| f.line().contains("release it with")),
         "{idle:?}"
@@ -780,7 +533,6 @@ fn health_advises_no_release_of_a_claim_waiting_for_its_item() {
     let starting = findings(
         &loaded,
         &[worktree(&top, "a", Some("starting"), Vec::new())],
-        Coverage::Read(&DesignReads::default()),
     );
     assert!(
         starting
@@ -790,25 +542,18 @@ fn health_advises_no_release_of_a_claim_waiting_for_its_item() {
     );
 }
 
-#[test]
-fn a_pending_design_comparison_blocks_quiet_advice_without_creating_a_finding() {
-    let (_demo, tree, lists) = design_branch("held-design-pending", true);
-    let reads = DesignReads::default();
-    let reading = inspect(&loaded(lists), &[tree], Coverage::Completed(&reads));
-    assert_eq!(
-        reading.design_waits.get("demo/side-1"),
-        Some(&DesignWait::Checking)
-    );
-    assert!(reading.findings.is_empty());
-}
-
 /// A reading that does not judge the review records says why its branch's
 /// landing has no answer, whether it skips them or waits for the dashboard's
 /// worker, and does no git work meanwhile.
 #[test]
 fn a_reading_that_does_not_judge_says_the_review_records_are_not_read() {
     use crate::review::verdicts::{Judging, Queries, Reads};
-    let (demo, tree, lists) = design_branch("held-landing-unjudged", false);
+    let demo = demo("held-landing-unjudged");
+    let top = demo.add_side(1, "agent", "work");
+    let sha = demo.commit(&top, "a.txt");
+    let tree = worktree(&top, "agent", None, vec![sha]);
+    let mut lists = read(&db());
+    lists.repos = vec!["demo".into()];
     let loaded = loaded(lists);
     let places = &demo.tool.places;
     let skipped = tree

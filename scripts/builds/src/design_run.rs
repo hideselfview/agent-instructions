@@ -1,17 +1,14 @@
-//! The design commands that run for a worktree: a `builds design record` or
-//! `amend`, which draws the boards it records, and a `builds shots draws`,
-//! which compares boards at two commits. Health shows an agent that waits on
-//! one as waiting on it.
+//! The design command that runs for a worktree: `builds shots draws`, which
+//! compares boards at two commits. Health shows an agent that waits on it as
+//! waiting on it.
 
 use serde::{Deserialize, Serialize};
 
-use crate::command::{Command, Parsed, design, shots};
+use crate::command::{Command, Parsed, shots};
 
 /// Which design command runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DesignCommand {
-    /// `builds design record` or `builds design amend`.
-    Record,
     /// `builds shots draws`.
     Comparison,
 }
@@ -27,10 +24,6 @@ impl DesignCommand {
     pub fn of_words(words: &[&str]) -> Option<Self> {
         match Command::of(words)? {
             Parsed {
-                command: Command::Design(design::Record | design::Amend),
-                ..
-            } => Some(Self::Record),
-            Parsed {
                 command: Command::Shots(shots::Checker),
                 rest: ["draws", ..],
                 ..
@@ -42,7 +35,6 @@ impl DesignCommand {
     /// What health calls it.
     pub fn word(self) -> &'static str {
         match self {
-            Self::Record => "design record",
             Self::Comparison => "board comparison",
         }
     }

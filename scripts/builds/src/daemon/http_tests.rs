@@ -45,14 +45,7 @@ fn server_with(name: &str, prepare: impl FnOnce(&Scratch, &mut crate::places::Pl
         gate.to_string_lossy().into_owned(),
     ];
     let runs = Runs::start(places.clone(), program).unwrap();
-    let model = Model::start(
-        places,
-        tool.system.clone(),
-        tool.rules.clone(),
-        runs,
-        tool.program.clone(),
-    )
-    .unwrap();
+    let model = Model::start(places, tool.system.clone(), tool.rules.clone(), runs).unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let serving = model.clone();
@@ -266,15 +259,13 @@ impl Server {
     }
 }
 
-/// A store of project `demo` holding open design change 1, whose worktree is
-/// `wt` in the scratch folder, a repo with a commit holding a board `A` and
-/// the design system's files, which is the change's last commit. Its review
-/// page has two boards, `A` and one that is no file.
-fn design_store(scratch: &Scratch, places: &crate::places::Places) {
-    use crate::lists::design::ReviewSection;
-    use crate::lists::fixtures::{NOON, design_drawn, make_store, stamp};
-    use crate::lists::{ReviewEntry, Shown, Theme};
-    let wt = scratch.dir.join("wt");
+/// A store of project `demo` whose repo `bae` has a commit holding the boards
+/// `A` and `B` and the design system's files, as origin/main; returns the
+/// commit.
+fn design_store(scratch: &Scratch, places: &crate::places::Places) -> String {
+    use crate::lists::fixtures::{NOON, make_store, stamp};
+    use crate::lists::project::{GlobKind, set_design_globs};
+    let wt = scratch.repo_path("bae");
     std::fs::create_dir_all(wt.join("design/mocks")).unwrap();
     crate::testing::design_system(&wt, "1", "", "window.Bae = {};");
     std::fs::write(
@@ -292,75 +283,28 @@ fn design_store(scratch: &Scratch, places: &crate::places::Places) {
         r#"{"boards": {"A.dc.html": {"w": 300, "h": 200}, "B.dc.html": {"w": 30, "h": 20}}}"#,
     )
     .unwrap();
-    std::fs::create_dir_all(wt.join("design/system/components/MacRow")).unwrap();
-    std::fs::write(
-        wt.join("design/system/components/MacRow/preview.html"),
-        "<!-- @dsCard height=100 -->\n<html><head></head><body>the row preview</body></html>",
-    )
-    .unwrap();
     crate::testing::repo(&wt, "");
     crate::testing::git(&wt, &["add", "design"]);
     crate::testing::git(&wt, &["commit", "-q", "-m", "boards"]);
     crate::testing::git(&wt, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    let tip = String::from_utf8(
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(&wt)
-            .args(["rev-parse", "HEAD"])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap()
-    .trim()
-    .to_string();
-    let store = make_store(places, &["bae", "coven"]);
-    store
-        .write(&stamp(NOON), "design record", |db| {
-            let id = design_drawn(
-                db,
-                &wt.display().to_string(),
-                &["design/mocks/B.dc.html"],
-                Some(ReviewSection {
-                    heading: "The change".into(),
-                    boards: vec![
-                        ReviewEntry {
-                            shown: Shown::Board {
-                                path: "design/mocks/A.dc.html".into(),
-                                theme: Theme::Light,
-                            },
-                            caption: "A".into(),
-                            show_now: true,
-                            circles: vec![],
-                        },
-                        ReviewEntry {
-                            shown: Shown::Board {
-                                path: "design/mocks/Gone.dc.html".into(),
-                                theme: Theme::Dark,
-                            },
-                            caption: "Gone".into(),
-                            show_now: false,
-                            circles: vec![],
-                        },
-                        ReviewEntry {
-                            shown: Shown::Component("MacRow".into()),
-                            caption: "The row".into(),
-                            show_now: true,
-                            circles: vec![],
-                        },
-                    ],
-                }),
-            );
-            crate::lists::fixtures::design_tipped(db, id, &tip);
-            Ok(())
+    let tip = crate::testing::git_out(&wt, &["rev-parse", "HEAD"]);
+    let globs = std::collections::BTreeMap::from([(
+        "bae".to_string(),
+        vec!["design/mocks/*.dc.html".to_string()],
+    )]);
+    make_store(places, &["bae"])
+        .write(&stamp(NOON), "lists design-globs demo", |db| {
+            set_design_globs(db, GlobKind::Place, &globs)
         })
         .unwrap();
+    tip
 }
 
 #[test]
 fn a_board_names_the_sf_mono_files_and_the_daemon_serves_them_and_only_them() {
+    let tip = std::cell::RefCell::new(String::new());
     let s = server_with("http-fonts", |scratch, places| {
-        design_store(scratch, places);
+        *tip.borrow_mut() = design_store(scratch, places);
         let fonts = scratch.dir.join("fonts");
         std::fs::create_dir_all(&fonts).unwrap();
         for (file, ..) in boards::fonts::FACES {
@@ -369,7 +313,7 @@ fn a_board_names_the_sf_mono_files_and_the_daemon_serves_them_and_only_them() {
         std::fs::write(fonts.join("secret.txt"), "secret").unwrap();
         places.fonts = Some(fonts);
     });
-    let (_, _, board) = s.get("/design/demo/1/board/0/proposed");
+    let (_, _, board) = s.get(&format!("/designs/demo/{}/board/A", tip.borrow()));
     let rules = boards::fonts::font_face_css(s.model.places.fonts.as_ref().unwrap()).unwrap();
     assert_eq!(rules.lines().count(), 12);
     assert!(board.contains(&rules), "{board}");
@@ -381,133 +325,6 @@ fn a_board_names_the_sf_mono_files_and_the_daemon_serves_them_and_only_them() {
     for refused in ["secret.txt", "..%2Fsecret.txt", "SF-Mono-Unknown.otf"] {
         let (status, _, body) = s.get(&format!("/fonts/sf-mono/{refused}"));
         assert_eq!(status, 404, "{body}");
-    }
-}
-
-#[test]
-fn the_daemon_draws_a_design_changes_review_page_and_its_boards_from_the_changes_last_commit_on_each_request()
- {
-    let s = server_with("http-design", |scratch, places| {
-        design_store(scratch, places)
-    });
-    let (status, kind, page) = s.get("/design/demo/1");
-    assert_eq!((status, kind.as_str()), (200, "text/html; charset=utf-8"));
-    assert!(page.contains("/design/demo/1/board/0"), "{page}");
-    assert!(
-        page.contains("/design/demo/1/board/0/now")
-            && page.contains("/design/demo/1/board/0/proposed")
-    );
-    let (status, kind, board) = s.get("/design/demo/1/board/0/proposed");
-    assert_eq!((status, kind.as_str()), (200, "text/html; charset=utf-8"));
-    assert!(
-        board.contains("board A as drawn") && board.contains("data-theme=\"light\""),
-        "{board}"
-    );
-
-    // What the worktree has checked out is not what the change draws: a file edited there, and
-    // another branch checked out there, leave the board as the change's last commit has it.
-    let wt = s.scratch.dir.join("wt");
-    let file = wt.join("design/mocks/A.dc.html");
-    std::fs::write(&file, "<x-dc><p>board A redrawn</p></x-dc>").unwrap();
-    crate::testing::git(&wt, &["checkout", "-q", "-b", "other"]);
-    crate::testing::git(&wt, &["commit", "-q", "-a", "-m", "another board"]);
-    let (_, _, board) = s.get("/design/demo/1/board/0/proposed");
-    assert!(
-        board.contains("board A as drawn") && !board.contains("redrawn"),
-        "{board}"
-    );
-    // The now is origin/main, which has moved on to that other board.
-    assert!(
-        s.get("/design/demo/1/board/0/now")
-            .2
-            .contains("board A as drawn")
-    );
-    crate::testing::git(&wt, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    let (_, _, now) = s.get("/design/demo/1/board/0/now");
-    assert!(now.contains("board A redrawn"), "{now}");
-
-    // A board that is no file is its own problem, said where the frame is.
-    let (status, _, problem) = s.get("/design/demo/1/board/1/proposed");
-    assert_eq!(status, 500);
-    assert!(problem.contains("Gone.dc.html is not there"), "{problem}");
-    // A component entry draws its preview, on each side, with the script that
-    // sizes the frame and the one that answers the page's circles.
-    for side in ["now", "proposed"] {
-        let (status, kind, preview) = s.get(&format!("/design/demo/1/board/2/{side}"));
-        assert_eq!((status, kind.as_str()), (200, "text/html; charset=utf-8"));
-        assert!(
-            preview.contains("the row preview")
-                && preview.contains("previewWidth")
-                && preview.contains("designCircles"),
-            "{preview}"
-        );
-    }
-    // A board the change changes that the page does not show opens from
-    // the page's list as its proposal.
-    let (status, _, other) = s.get("/design/demo/1/changed/0/proposed");
-    assert_eq!(status, 200);
-    assert!(other.contains("board B off the page"), "{other}");
-    // No such change, board or route; and the image route is gone.
-    for path in [
-        "/design/demo/1/changed/1/proposed",
-        "/design/demo/1/changed/0/now",
-        "/design/demo/9",
-        "/design/1",
-        "/design/other/1",
-        "/design/demo/1/board/3/now",
-        "/design/demo/1/board/0",
-        "/design/demo/1/deleted/0/now",
-        "/design/demo/x",
-        "/design/demo/1/other/0",
-        "/design/demo/1/board/0/1/2",
-        "/api/design-render/1/0",
-    ] {
-        assert_eq!(s.get(path).0, 404, "{path}");
-    }
-}
-
-#[test]
-fn a_design_path_is_a_page_or_a_board_of_a_page() {
-    assert_eq!(design_route("demo/7"), Some(DesignRoute::Page("demo", 7)));
-    // Each project counts its own ids, so a bare id names no page.
-    assert_eq!(design_route("7"), None);
-    assert_eq!(
-        design_route("demo/7/board/3/now"),
-        Some(DesignRoute::Board("demo", 7, 3, Side::Now))
-    );
-    assert_eq!(
-        design_route("demo/7/board/3/proposed"),
-        Some(DesignRoute::Board("demo", 7, 3, Side::Proposed))
-    );
-    assert_eq!(
-        design_route("demo/7/deleted/2/now"),
-        Some(DesignRoute::Deleted("demo", 7, 2))
-    );
-    assert_eq!(
-        design_route("demo/7/changed/4/proposed"),
-        Some(DesignRoute::Changed("demo", 7, 4))
-    );
-    for bad in [
-        "",
-        "demo/7/",
-        "a",
-        "7",
-        "7/board/3/now",
-        "demo",
-        "demo/a",
-        "demo/7/board",
-        "demo/7/board/-1/now",
-        "demo/7/board/3",
-        "demo/7/board/3/then",
-        "demo/7/deleted/2",
-        "demo/7/deleted/2/proposed",
-        "demo/7/changed/4/now",
-        "demo/7/changed/4",
-        "demo/7/boards/1",
-        "demo/7/board/1/2/3",
-        "demo/7/variant/1",
-    ] {
-        assert_eq!(design_route(bad), None, "{bad:?}");
     }
 }
 
@@ -566,107 +383,7 @@ fn the_daemon_serves_the_hook_runs_with_their_over_limit_runs() {
     assert_eq!(s.get("/api/hooks/impact?project=demo").0, 404);
 }
 
-impl Server {
-    /// The status code and body of a POST with no body to <path>.
-    fn post_empty(&self, path: &str, host: &str, origin: Option<&str>) -> (u16, String) {
-        let origin = origin
-            .map(|o| format!("Origin: {o}\r\n"))
-            .unwrap_or_default();
-        let request =
-            format!("POST {path} HTTP/1.1\r\nHost: {host}\r\n{origin}Content-Length: 0\r\n\r\n");
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        stream.write_all(request.as_bytes()).unwrap();
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).unwrap();
-        let status = reply.split_whitespace().nth(1).unwrap().parse().unwrap();
-        (status, reply.split_once("\r\n\r\n").unwrap().1.to_string())
-    }
-}
-
-#[test]
-fn the_approve_button_works_only_from_the_page_at_this_mac_and_tells_the_recording_session_once() {
-    use crate::inbox::Messaging;
-    use crate::lists::design_session::keep;
-    use crate::lists::fixtures::{NOON, stamp};
-    let mut inbox = None;
-    let s = server_with("http-approve", |scratch, places| {
-        design_store(scratch, places);
-        let socket = scratch.dir.join("s.sock");
-        inbox = Some(crate::testing::FakeInbox::listen(&socket));
-        let messaging = Messaging::new(socket.to_str().unwrap(), Some("tok-9c1d")).unwrap();
-        crate::lists::store::Store::named(places, "demo")
-            .unwrap()
-            .write(&stamp(NOON), "design record", |db| {
-                keep(db, crate::lists::Id(1), Some(&messaging))
-            })
-            .unwrap();
-    });
-    let approved = || {
-        let store = crate::lists::store::Store::named(&s.model.places, "demo").unwrap();
-        store
-            .load()
-            .unwrap()
-            .design(crate::lists::Id(1))
-            .unwrap()
-            .approved
-            .is_some()
-    };
-    let local = format!("127.0.0.1:{}", s.port);
-    let this_mac = format!("http://{local}");
-    let also = format!("{ALSO}:{}", s.port);
-    let other_page = format!("http://{also}");
-
-    // From the page served at another address, from another site, or with no
-    // Origin: refused, nothing approved.
-    for (host, origin) in [
-        (also.as_str(), Some(other_page.as_str())),
-        (local.as_str(), Some("http://evil.example")),
-        (local.as_str(), Some(other_page.as_str())),
-        (local.as_str(), None),
-        (also.as_str(), Some(this_mac.as_str())),
-    ] {
-        let (status, body) = s.post_empty("/design/demo/1/approve", host, origin);
-        assert_eq!(status, 403, "{host} {origin:?}");
-        assert!(body.contains("only on this Mac"), "{body}");
-    }
-    assert!(!approved());
-
-    // A change no project has.
-    let (status, body) = s.post_empty("/design/demo/9/approve", &local, Some(&this_mac));
-    assert_eq!(status, 500, "{body}");
-    assert!(body.contains("project demo has no design change"), "{body}");
-
-    let (status, body) = s.post_empty("/design/demo/1/approve", &local, Some(&this_mac));
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
-        serde_json::json!({"approved": true, "already": false, "session": "told"})
-    );
-    assert!(!body.contains("tok-9c1d"));
-    let lines = inbox.take().unwrap().received();
-    assert!(
-        lines[0].contains("tok-9c1d")
-            && lines[1].contains("Design change #1 of project demo approved: land it.")
-    );
-
-    // Again: already approved, nothing sent (the inbox took one connection and is gone).
-    let (status, body) = s.post_empty("/design/demo/1/approve", &local, Some(&this_mac));
-    assert_eq!(status, 200, "{body}");
-    assert!(body.contains("\"already\":true"), "{body}");
-    assert!(approved());
-    // The page served at localhost is this Mac too.
-    let localhost = format!("localhost:{}", s.port);
-    let (status, body) = s.post_empty(
-        "/design/demo/1/approve",
-        &localhost,
-        Some(&format!("http://{localhost}")),
-    );
-    assert_eq!(status, 200, "{body}");
-    assert!(body.contains("\"already\":true"), "{body}");
-    // The page's own data never carries the token.
-    let (_, _, page) = s.get("/design/demo/1");
-    assert!(!page.contains("tok-9c1d"));
-}
+impl Server {}
 
 /// The one gate: a request that changes state passes only from a loopback
 /// peer with a loopback Host and Origin among the daemon's own names, whatever
@@ -762,12 +479,6 @@ fn a_peer_that_is_not_loopback_changes_nothing_on_any_route_that_changes_state()
             "{method} reads"
         );
     }
-    // The routes that change state, by path: `handle` gates by method before it
-    // looks at the path, so these are refused before they run.
-    assert_eq!(
-        design_approve_target("/design/demo/3/approve"),
-        Some(("demo", 3))
-    );
 }
 
 #[test]
@@ -1243,41 +954,5 @@ fn the_designs_page_lists_the_scratch_boards_only_on_this_mac() {
     assert!(
         drawn.contains("rows two") && drawn.contains("designSize"),
         "{drawn}"
-    );
-}
-
-#[test]
-fn a_review_page_links_the_scratch_boards_of_its_changes_worktree_only_on_this_mac() {
-    let s = server_with("http-scratch-review", |scratch, places| {
-        use crate::lists::fixtures::{NOON, design_drawn, stamp};
-        scratch_store(scratch, places);
-        let main = scratch.repo_path("bae");
-        // A scratch board of another worktree, which the page leaves out.
-        std::fs::write(
-            main.join("design/mocks/scratch.other.dc.html"),
-            "<x-dc></x-dc>",
-        )
-        .unwrap();
-        let side = crate::checkout::worktrees_folder(&main)
-            .unwrap()
-            .join("side-1");
-        crate::lists::store::Store::named(places, "demo")
-            .unwrap()
-            .write(&stamp(NOON), "design record", |db| {
-                design_drawn(db, &side.display().to_string(), &[], None);
-                Ok(())
-            })
-            .unwrap();
-    });
-    let scratch = &page_data_at(&s, "/design/demo/1", "127.0.0.1")["scratch"];
-    let boards = scratch["boards"].as_array().unwrap();
-    assert_eq!(boards.len(), 1, "{scratch}");
-    assert_eq!(
-        boards[0]["link"],
-        serde_json::json!("/design/demo/scratch/side-1/scratch.rows")
-    );
-    assert_eq!(
-        page_data_at(&s, "/design/demo/1", ALSO)["scratch"],
-        serde_json::Value::Null
     );
 }

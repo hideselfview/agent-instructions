@@ -124,8 +124,7 @@ pub fn faults(db: &Connection, project: &str) -> Result<Vec<String>> {
             format!(
                 "SELECT 'item #' || w.item_id || ' waits on #' || w.target || ', which can no longer be met (closed as ' || c.how || ')' \
                  FROM (SELECT item_id, on_item AS target FROM item_wait_item \
-                       UNION ALL SELECT item_id, on_question FROM item_wait_question \
-                       UNION ALL SELECT item_id, on_design FROM item_wait_design) w \
+                       UNION ALL SELECT item_id, on_question FROM item_wait_question) w \
                  JOIN closing c ON c.record_id = w.target \
                  WHERE NOT EXISTS (SELECT 1 FROM closing ci WHERE ci.record_id = w.item_id) AND NOT {MEETS_WAIT} \
                  ORDER BY w.item_id, w.target"

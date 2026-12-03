@@ -202,7 +202,7 @@ the agent that finds it reports both sides to the coordinator instead of
 choosing. The coordinator sends each one on:
 
 - A board that should draw what the app already draws goes to the design session
-  as a fix (`builds help workflow`, DESIGN CHANGES).
+  as a fix (`builds help workflow`, BOARD EDITS).
 - A real choice between the two goes to the design session when the project's
   board rule lets the design session make it, as bae's does
   (`projects/bae-rules/screen-content/the-design-session-settles-board-and-app-differences.md`),

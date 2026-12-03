@@ -1,12 +1,12 @@
--- What every record shares: one id space for questions, items, design
--- changes and decisions, who opened each and when, and how a record left its
+-- What every record shares: one id space for questions, items and
+-- decisions, who opened each and when, and how a record left its
 -- list. record.rs owns these tables and is the only code that writes them.
 -- Every kind's table points at `record (id, kind)` with its own kind fixed,
 -- so a reference to "an item" can only name an item.
 
 CREATE TABLE record (
     id INTEGER PRIMARY KEY CONSTRAINT record_id_positive CHECK (id >= 1),
-    kind TEXT NOT NULL CONSTRAINT record_kind_known CHECK (kind IN ('question', 'item', 'design', 'decision')),
+    kind TEXT NOT NULL CONSTRAINT record_kind_known CHECK (kind IN ('question', 'item', 'decision')),
     opened_at INTEGER NOT NULL,
     opened_by TEXT NOT NULL CONSTRAINT record_opened_by_says_something CHECK (trim(opened_by) <> ''),
     CONSTRAINT record_id_with_kind UNIQUE (id, kind)
@@ -37,7 +37,6 @@ CREATE TABLE closing (
         CASE kind
             WHEN 'question' THEN how IN ('answered', 'settled', 'done', 'done-unrecorded', 'dropped')
             WHEN 'item' THEN how IN ('landed', 'finished', 'dropped', 'moved-to-stack')
-            WHEN 'design' THEN how IN ('landed', 'dropped')
             ELSE 0
         END
     ),

@@ -108,7 +108,7 @@ const GROUPS: [Group; 4] = [
     Group {
         name: "builds help workflow, design",
         page: Page::Workflow,
-        headings: &["DESIGN CHANGES", "PUBLISHING DESIGNS"],
+        headings: &["BOARD EDITS", "PUBLISHING DESIGNS"],
         roles: &[Role::Design],
     },
     Group {

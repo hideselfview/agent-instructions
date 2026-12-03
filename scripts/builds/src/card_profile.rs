@@ -34,8 +34,7 @@ pub const RECENT_DAYS: i64 = 14;
 /// A moment that two stretches cover belongs to the one that comes first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
-    /// The item waited on a question or a design change the person had not
-    /// answered.
+    /// The item waited on a question the person had not answered.
     WaitingOnYou,
     /// The item waited in the backlog until the person started it.
     Backlog,

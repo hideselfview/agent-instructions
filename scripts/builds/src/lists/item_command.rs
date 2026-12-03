@@ -98,12 +98,10 @@ impl WaitRef {
     }
 }
 
-/// `item:N`, `item:PROJECT/N`, `question:N`, `design:N` or `condition:TEXT`.
+/// `item:N`, `item:PROJECT/N`, `question:N` or `condition:TEXT`.
 fn parse_ref(text: &str) -> Result<WaitRef> {
     let Some((kind, rest)) = text.split_once(':') else {
-        fail!(
-            "'{text}' is not a wait: say item:N, item:PROJECT/N, question:N, design:N or condition:TEXT"
-        );
+        fail!("'{text}' is not a wait: say item:N, item:PROJECT/N, question:N or condition:TEXT");
     };
     Ok(match kind {
         "item" => match rest.split_once('/') {
@@ -114,9 +112,8 @@ fn parse_ref(text: &str) -> Result<WaitRef> {
             None => WaitRef::Record(Wait::Item(Id::parse(rest)?)),
         },
         "question" => WaitRef::Record(Wait::Question(Id::parse(rest)?)),
-        "design" => WaitRef::Record(Wait::Design(Id::parse(rest)?)),
         "condition" => WaitRef::Condition(rest.to_string()),
-        _ => fail!("'{text}' is not a wait: the kind is item, question, design or condition"),
+        _ => fail!("'{text}' is not a wait: the kind is item, question or condition"),
     })
 }
 
@@ -339,7 +336,7 @@ fn wait(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         (Some(reference), None) => ("wait on", reference, true),
         (None, Some(reference)) => ("stop waiting on", reference, false),
         _ => fail!(
-            "give exactly one of --on REF and --off REF (REF is item:N, item:PROJECT/N, question:N, design:N or condition:TEXT, and a condition takes --until agent|coordinator|ci)"
+            "give exactly one of --on REF and --off REF (REF is item:N, item:PROJECT/N, question:N or condition:TEXT, and a condition takes --until agent|coordinator|ci)"
         ),
     };
     let untils = args.values("until");

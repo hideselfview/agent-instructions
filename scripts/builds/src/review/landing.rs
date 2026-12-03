@@ -2,7 +2,7 @@
 //! it pushes:
 //!
 //! ```text
-//! builds review check-landing DIR --project P SHA... [--landing KEY] [--squashed] [--rules-root DIR]
+//! builds review check-landing DIR --project P SHA... [--landing KEY] [--rules-root DIR]
 //! builds review landed DIR --project P SHA... [--landing KEY] [--more-to-land] [--rules-root DIR]
 //! ```
 //!
@@ -18,11 +18,7 @@
 //! `builds review` uses too), and the coordinator settled every finding. It
 //! also takes a branch that an agent called mechanical work
 //! (`marked_mechanical.rs`) when no finding waits; `judge` decides that too,
-//! so land, the dashboard's cards and health agree on such a branch. `--squashed`, which only land passes
-//! after it squashed a design change's commits into one commit with the
-//! change's title as its message, leaves out the commit message check: land
-//! wrote that message, and every path whose content changed since the last
-//! review still counts as unreviewed.
+//! so land, the dashboard's cards and health agree on such a branch.
 //! A confirmed finding stays open until a later review closes it, because the
 //! changes that review read fix it, or the coordinator settles it again as
 //! dropped. A closed finding goes back to its group when the changes since the
@@ -37,7 +33,7 @@
 //! of the branch still wait to land (`--more-to-land`), which keeps it open.
 //! `landed` then decides whether to audit it (`audit.rs`) and, when the
 //! sample picks it, starts `builds review audit` in the background, never for
-//! a landing of design files only (`builds design only`). A key
+//! a landing of design files only. A key
 //! with no open landing has nothing to record, so `landed` can run again.
 
 use std::collections::BTreeMap;
@@ -116,12 +112,6 @@ pub enum CodeCheck<'a> {
     /// The net change of this commit past origin/main too: whether it changed
     /// since the last review.
     Branch(&'a str),
-    /// As `Branch`, for a branch that land squashed into one commit with a
-    /// message of its own: a commit message that changed since the last
-    /// review is no unread change, since land wrote it. Every path whose
-    /// content changed since the last review stays unreviewed, so a squash
-    /// that differs from what the review read still needs a review.
-    Squashed(&'a str),
 }
 
 /// The base builds reads a branch's change from.
@@ -431,7 +421,7 @@ fn assess(
             }
         }
     }
-    if let CodeCheck::Branch(head) | CodeCheck::Squashed(head) = check {
+    if let CodeCheck::Branch(head) = check {
         let since = run::diff_since(dir, &last.base, &last.head, BRANCH_BASE, head, scope.unread)?;
         let branch = commits::paths(
             dir,
@@ -512,7 +502,7 @@ pub fn judge(
         }
         _ => false,
     };
-    if let CodeCheck::Branch(head) | CodeCheck::Squashed(head) = check
+    if let CodeCheck::Branch(head) = check
         && !findings_wait
         && let Some(over) = called_mechanical(db, change, dir, head, scope.unread)?
     {
@@ -786,11 +776,7 @@ pub fn check_landing_command(tool: &Tool, args: &Args) -> Result<()> {
         asked.change(),
         &asked.dir,
         &asked.needs,
-        if args.switch("squashed") {
-            CodeCheck::Squashed("HEAD")
-        } else {
-            CodeCheck::Branch("HEAD")
-        },
+        CodeCheck::Branch("HEAD"),
         asked.scope(),
     )?;
     let Some(why) = refusal(&asked.needs, &verdict) else {

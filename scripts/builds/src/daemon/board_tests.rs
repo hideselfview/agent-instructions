@@ -1,6 +1,6 @@
 use super::*;
 use crate::lists::fixtures::{NOON, db, item, read, stamp};
-use crate::lists::view::{ClaimFacts, RulesReview};
+use crate::lists::view::ClaimFacts;
 use crate::lists::{Id, Running};
 
 fn start(db: &rusqlite::Connection, item: Id, checkout: &str) {
@@ -25,7 +25,7 @@ fn a_worktree_with_two_items_is_one_work() {
     let second = item(&db, vec![]);
     start(&db, first, "side-3");
     start(&db, second, "side-3");
-    let works = works(&View::build(&read(&db), NOON).unwrap());
+    let works = works(&View::build(&read(&db)).unwrap());
     assert_eq!(works.len(), 1);
     assert_eq!(
         works[0].items.iter().map(|i| i.id).collect::<Vec<_>>(),
@@ -55,7 +55,7 @@ fn a_work_says_what_it_is() {
     start(&db, working, "side-2");
     let held = item(&db, vec![]);
     start(&db, held, "side-3");
-    let mut view = View::build(&read(&db), NOON).unwrap();
+    let mut view = View::build(&read(&db)).unwrap();
     for item in &mut view.items {
         for running in &mut item.running {
             running.claim = Some(ClaimFacts {
@@ -87,7 +87,7 @@ fn two_items_claimed_by(agent: Option<&str>) -> (Vec<Work>, String) {
     let second = item(&db, vec![]);
     start(&db, first, "side-3");
     start(&db, second, "side-3");
-    let mut view = View::build(&read(&db), NOON).unwrap();
+    let mut view = View::build(&read(&db)).unwrap();
     for item in &mut view.items {
         for running in &mut item.running {
             running.claim = Some(ClaimFacts {
@@ -126,24 +126,10 @@ fn facts_of(note_state: Option<&str>) -> ClaimFacts {
     }
 }
 
-fn board_of(db: &rusqlite::Connection, claims: &[(&str, Option<&str>)]) -> Board {
-    board_reviewed(db, claims, RulesReview::Read)
-}
-
 /// The board of <db>'s lists, with each running worktree's claim note state
-/// in <claims> and the rules review of every design change that waits on
-/// the person's approval standing at <review>, as the daemon joins them.
-fn board_reviewed(
-    db: &rusqlite::Connection,
-    claims: &[(&str, Option<&str>)],
-    review: RulesReview,
-) -> Board {
-    let mut view = View::build(&read(db), NOON).unwrap();
-    for design in &mut view.designs {
-        if design.closed.is_none() && design.approved.is_none() {
-            design.rules_review = Some(review.clone());
-        }
-    }
+/// in <claims>, as the daemon joins them.
+fn board_of(db: &rusqlite::Connection, claims: &[(&str, Option<&str>)]) -> Board {
+    let mut view = View::build(&read(db)).unwrap();
     for item in &mut view.items {
         for running in &mut item.running {
             let state = claims
@@ -159,12 +145,11 @@ fn board_reviewed(
 #[test]
 fn each_tab_counts_what_it_holds() {
     use crate::lists::Wait;
-    use crate::lists::fixtures::{design, question};
+    use crate::lists::fixtures::question;
     let db = db();
-    // Waiting on you: a question, a design change to review, a worktree whose
-    // note says so, and one whose item waits on a question.
+    // Waiting on you: a question, a worktree whose note says so, and one whose
+    // item waits on a question.
     let asked = question(&db);
-    design(&db);
     let noted = item(&db, vec![]);
     start(&db, noted, "side-1");
     let held = item(&db, vec![Wait::Question(asked)]);
@@ -185,7 +170,7 @@ fn each_tab_counts_what_it_holds() {
     );
 
     let board = board_of(&db, &[("side-1", Some("waiting-on-you"))]);
-    assert_eq!(board.waiting, 1 + 1 + 2);
+    assert_eq!(board.waiting, 1 + 2);
     let tab_of = |checkout: &str| {
         board
             .works
@@ -200,29 +185,6 @@ fn each_tab_counts_what_it_holds() {
 }
 
 #[test]
-fn a_design_change_waits_on_review_until_approved_and_then_runs() {
-    use crate::lists::fixtures::design;
-    let db = db();
-    let id = design(&db);
-    let before = board_of(&db, &[]);
-    assert_eq!(before.waiting, 1);
-    crate::lists::design::approve(&db, id, &stamp(NOON)).unwrap();
-    let after = board_of(&db, &[]);
-    assert_eq!(after.waiting, 0);
-}
-
-/// A design change waits on the person's review only once its rules review
-/// takes its branch (decision #362).
-#[test]
-fn a_design_change_in_its_rules_review_is_not_under_waiting_on_you() {
-    use crate::lists::fixtures::design;
-    let db = db();
-    design(&db);
-    assert_eq!(board_reviewed(&db, &[], RulesReview::InReview).waiting, 0);
-    assert_eq!(board_reviewed(&db, &[], RulesReview::Read).waiting, 1);
-}
-
-#[test]
 fn a_wait_on_another_item_is_not_the_persons() {
     use crate::lists::Wait;
     let db = db();
@@ -230,35 +192,6 @@ fn a_wait_on_another_item_is_not_the_persons() {
     let waits = item(&db, vec![Wait::Item(other)]);
     start(&db, waits, "side-1");
     let board = board_of(&db, &[]);
-    assert_eq!(board.waiting, 0);
-}
-
-#[test]
-fn work_whose_item_waits_on_a_design_change_to_review_is_held_on_the_person() {
-    use crate::lists::Wait;
-    use crate::lists::fixtures::design;
-    let db = db();
-    let change = design(&db);
-    let waits = item(&db, vec![Wait::Design(change)]);
-    start(&db, waits, "side-1");
-    let board = board_of(&db, &[]);
-    assert_eq!(board.works[0].tab, Tab::Waiting);
-    // The change to review and the work it holds.
-    assert_eq!(board.waiting, 2);
-}
-
-#[test]
-fn work_whose_item_waits_on_an_approved_design_change_is_not_held_on_the_person() {
-    use crate::lists::Wait;
-    use crate::lists::fixtures::design;
-    let db = db();
-    let change = design(&db);
-    let waits = item(&db, vec![Wait::Design(change)]);
-    start(&db, waits, "side-1");
-    crate::lists::design::approve(&db, change, &stamp(NOON)).unwrap();
-    let board = board_of(&db, &[]);
-    assert_eq!(board.works[0].tab, Tab::Running);
-    // The work, and the approved change that waits to land.
     assert_eq!(board.waiting, 0);
 }
 
@@ -287,7 +220,7 @@ fn a_work_carries_the_times_of_its_branch() {
         }],
     )
     .unwrap();
-    let works = works(&View::build(&read(&db), NOON + 1000).unwrap());
+    let works = works(&View::build(&read(&db)).unwrap());
     assert_eq!(
         (
             works[0].times.first,

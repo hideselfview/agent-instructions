@@ -34,28 +34,13 @@
 //!                   start <id> --said "started on the dashboard"` in that
 //!                   project, and the daemon records the start as the
 //!                   person's; only from this Mac (start.rs)
-//!     POST /design/<project>/<design id>/approve  records the person's approval of that
-//!                   design change and tells the session that recorded it;
-//!                   only from this Mac (see `approve`)
 //!     /api/lists    the lists JSON (lists/view.rs, plus each running item's
 //!                   claim facts), as the `lists` event carries it
 //!     /api/hooks    the hook runs' figures and latest runs (hook_stats.rs),
 //!                   as the `hooks` event carries them
-//!     /design/<project>/<design id>
-//!                   the review page of an open design change, drawn now,
-//!                   which links the scratch boards in the change's worktree
-//!                   when it is asked for on this Mac
 //!     /fonts/sf-mono/<file>
 //!                   a file of the SF Mono family from Terminal.app, which the
 //!                   boards' pages load (`boards::fonts`)
-//!     /design/<project>/<design id>/board/<n>/now and /proposed
-//!     /design/<project>/<design id>/changed/<k>/proposed
-//!     /design/<project>/<design id>/deleted/<k>/now
-//!                   a board of that page as it stands on origin/main (now)
-//!                   or at the change's last commit (proposed), drawn now:
-//!                   a board the page shows, a board the change changes that
-//!                   the page lists by name, or a board the change deletes;
-//!                   the page's frames load these
 //!     /design/<project>/scratch/<worktree>/<board>, with /drawing and
 //!     /<theme>/now and /<theme>/worktree under it, and
 //!     /design/<project>/scratch-events/<worktree>/... and scratch-hub.js
@@ -110,7 +95,6 @@ use std::time::{Duration, Instant};
 use super::component_shots::Side as PictureSide;
 use super::model::Model;
 use super::pages::Pages;
-use crate::design_render::Side;
 
 /// The page, with the colors and fonts it shares with the Designs page.
 pub(super) static PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -359,11 +343,6 @@ fn handle(mut stream: TcpStream, names: &[String], model: &Model) -> std::io::Re
             queue_action(model, &body).map(|()| b"{}".to_vec()),
         );
     }
-    if method == "POST"
-        && let Some((project, id)) = design_approve_target(path)
-    {
-        return approve(&mut stream, model, project, id);
-    }
     if method == "GET"
         && let Some(project) = path.strip_suffix("/events").and_then(publish_target)
     {
@@ -413,7 +392,7 @@ fn handle(mut stream: TcpStream, names: &[String], model: &Model) -> std::io::Re
             &mut stream,
             "405 Method Not Allowed",
             "text/plain; charset=utf-8",
-            b"GET only, and POST /api/queue, /api/build-app, /api/question-effect, /api/item-start, /design/PROJECT/N/approve, /designs/PROJECT/publish and /designs/PROJECT/COMMIT/shots/COMPONENT/capture\n",
+            b"GET only, and POST /api/queue, /api/build-app, /api/question-effect, /api/item-start, /designs/PROJECT/publish and /designs/PROJECT/COMMIT/shots/COMPONENT/capture\n",
         );
     }
     if let Some(route) = super::scratch_view::route(path) {
@@ -460,15 +439,6 @@ fn handle(mut stream: TcpStream, names: &[String], model: &Model) -> std::io::Re
                 b"builds has no cached picture of that commit\n",
             ),
         };
-    }
-    if let Some(rest) = path.strip_prefix("/design/") {
-        let drawn = design_route(rest).and_then(|route| match route {
-            DesignRoute::Page(project, id) => model.design_page(project, id, here),
-            DesignRoute::Board(project, id, n, side) => model.design_board(project, id, n, side),
-            DesignRoute::Changed(project, id, k) => model.design_changed_board(project, id, k),
-            DesignRoute::Deleted(project, id, k) => model.design_deleted_board(project, id, k),
-        });
-        return drawn_page(&mut stream, drawn, b"no such open design change or board\n");
     }
     pages_route(stream, path, here, model)
 }
@@ -648,54 +618,6 @@ pub(super) fn designs_route(rest: &str) -> Option<DesignsRoute<'_>> {
     }
 }
 
-/// What a `/design/...` path asks for.
-#[derive(Debug, PartialEq, Eq)]
-enum DesignRoute<'a> {
-    /// The review page of design change <id> of the project.
-    Page(&'a str, u32),
-    /// The now or proposed drawing of the <n>th board of its review page.
-    Board(&'a str, u32, usize, Side),
-    /// The proposal of the <k>th board place of the change that its review
-    /// page does not show, which the page lists by name.
-    Changed(&'a str, u32, usize),
-    /// The now of the <k>th board it deletes.
-    Deleted(&'a str, u32, usize),
-}
-
-/// <rest> is the path after `/design/`: `<project>/<id>`,
-/// `<project>/<id>/board/<n>/now`, `.../board/<n>/proposed`,
-/// `<project>/<id>/changed/<k>/proposed` or `<project>/<id>/deleted/<k>/now`. Ids count per project, so the
-/// project is in every address.
-fn design_route(rest: &str) -> Option<DesignRoute<'_>> {
-    let parts: Vec<&str> = rest.split('/').collect();
-    match parts.as_slice() {
-        [project, id] => Some(DesignRoute::Page(project, id.parse().ok()?)),
-        [project, id, "board", n, "now"] => Some(DesignRoute::Board(
-            project,
-            id.parse().ok()?,
-            n.parse().ok()?,
-            Side::Now,
-        )),
-        [project, id, "board", n, "proposed"] => Some(DesignRoute::Board(
-            project,
-            id.parse().ok()?,
-            n.parse().ok()?,
-            Side::Proposed,
-        )),
-        [project, id, "changed", k, "proposed"] => Some(DesignRoute::Changed(
-            project,
-            id.parse().ok()?,
-            k.parse().ok()?,
-        )),
-        [project, id, "deleted", k, "now"] => Some(DesignRoute::Deleted(
-            project,
-            id.parse().ok()?,
-            k.parse().ok()?,
-        )),
-        _ => None,
-    }
-}
-
 /// Does the Origin header name this server's own page, at one of <names>?
 fn from_own_page(origin: Option<&str>, names: &[String]) -> bool {
     origin.is_some_and(|origin| {
@@ -724,7 +646,7 @@ fn is_this_mac(name: &str) -> bool {
 /// Is <asker> on this Mac: a loopback peer address that asks for a page at a
 /// loopback name? The scratch view (scratch_view.rs), which shows files that
 /// no commit holds, answers only such a request, and only such a request
-/// gets the scratch boards on the Designs page and a review page.
+/// gets the scratch boards on the Designs page.
 fn on_this_mac(asker: &Asker<'_>) -> bool {
     asker.here && asker.host.is_some_and(is_this_mac)
 }
@@ -896,15 +818,6 @@ fn ask_publish(
     }
 }
 
-/// The project and design change id of `/design/<project>/<id>/approve`.
-fn design_approve_target(path: &str) -> Option<(&str, u32)> {
-    let (project, id) = path
-        .strip_prefix("/design/")?
-        .strip_suffix("/approve")?
-        .split_once('/')?;
-    Some((project, id.parse().ok()?))
-}
-
 fn refuse_not_here(stream: &mut TcpStream) -> std::io::Result<()> {
     respond(
         stream,
@@ -914,31 +827,6 @@ fn refuse_not_here(stream: &mut TcpStream) -> std::io::Result<()> {
             .to_string()
             .as_bytes(),
     )
-}
-
-/// Records the person's approval of design change <id> and tells the session
-/// that recorded it (`POST /design/PROJECT/N/approve`). Only the person at this Mac
-/// approves (`handle` checks `from_this_mac`). Answers `{"approved": true, "already": bool,
-/// "session": null|"unrecorded"|"told"|"queued"|"ended"}`.
-fn approve(stream: &mut TcpStream, model: &Model, project: &str, id: u32) -> std::io::Result<()> {
-    use crate::lists::design_session::Approval;
-    let answer = super::approve::approve_design(
-        &model.places,
-        &model.sessions(),
-        super::model::now_seconds(),
-        project,
-        id,
-    )
-    .map(|approval| {
-        let (already, session) = match approval {
-            Approval::Already => (true, None),
-            Approval::Recorded(session) => (false, Some(session)),
-        };
-        serde_json::json!({ "approved": true, "already": already, "session": session })
-            .to_string()
-            .into_bytes()
-    });
-    json(stream, answer)
 }
 
 #[derive(serde::Deserialize)]

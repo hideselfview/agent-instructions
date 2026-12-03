@@ -1,7 +1,6 @@
 //! `builds.sqlite`, the one database in each project's store folder: the
 //! lists (every table of `lists/*.sql`), the hook-run stats (`hook_stats.sql`
 //! and `hook_check_starts.sql`), the app-build timings (`app_timing.sql`), the
-//! design changes' recording sessions (`lists/design_session.sql`), the
 //! review's tables, the `builds cargo` runs
 //! (`cargo_run.sql`), the spec checks (`lists/spec_check.sql`), the agents'
 //! acknowledgements (`ack/record.sql`), the judge (`review/judge.sql`). This module does all opening:
@@ -33,10 +32,6 @@ const HOOK_PART: &str = include_str!("hook_stats.sql");
 pub const TAG_PART: &str = include_str!("lists/tag.sql");
 /// The app-build timing tables (app_timing.sql), the last part of the schema.
 pub const APP_TIMING_PART: &str = include_str!("app_timing.sql");
-
-/// The design changes' recording sessions (lists/design_session.sql), the last
-/// part of the schema.
-pub const DESIGN_SESSION_PART: &str = include_str!("lists/design_session.sql");
 
 /// A busy store waits as `flock` did: until the other write ends. SQLite
 /// takes the wait as milliseconds in an `i32`.
@@ -134,11 +129,6 @@ pub const APP_BUILD_STEP_FAILURE_PART: &str = include_str!("app_build_step_failu
 /// build steps said.
 pub const JUDGE_TOLD_PART: &str = include_str!("review/judge_told.sql");
 
-/// The circles of a review board that surround a box
-/// (lists/design_circle_box.sql); the schema holds it after what builds told
-/// the judge.
-pub const DESIGN_CIRCLE_BOX_PART: &str = include_str!("lists/design_circle_box.sql");
-
 /// The branches the coordinator marked as mechanical work
 /// (review/marked_mechanical.sql); the schema holds it after the circles of a
 /// review board that surround a box.
@@ -195,8 +185,7 @@ pub const APP_BUILD_BASES_PART: &str = include_str!("app_build_bases.sql");
 pub const APP_BUILD_STEP_PEAKS_PART: &str = include_str!("app_build_step_peaks.sql");
 
 /// Each part of the schema, in the order the schema holds them: the lists'
-/// tables, then the hook stats', then the app-build timings', then the design
-/// changes' recording sessions', then the review's, then the hook checks'
+/// tables, then the hook stats', then the app-build timings', then the review's, then the hook checks'
 /// starting loads, then the cargo runs', then
 /// the kept work's, then the dropped items' work, then the spec checks', then
 /// the acknowledgements', then the publish requests', then the Rust release
@@ -205,12 +194,11 @@ pub const APP_BUILD_STEP_PEAKS_PART: &str = include_str!("app_build_step_peaks.s
 /// crates of the cargo runs, then the judge's, then the cards' states, then
 /// the cargo runs' outcomes, then the commits of the cargo runs and the app
 /// builds, then what the failed hook checks said, then what the failed app
-/// build steps said, then what builds told the judge, then the circles of a
-/// review board that surround a box, then the branches over the review's
-/// cap. A table points at ones earlier or
+/// build steps said, then what builds told the judge, then the branches over the
+/// review's cap. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 52] = [
+const SCHEMA_PARTS: [&str; 49] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -220,11 +208,9 @@ const SCHEMA_PARTS: [&str; 52] = [
     include_str!("lists/item.sql"),
     include_str!("lists/running.sql"),
     include_str!("lists/landing.sql"),
-    include_str!("lists/design.sql"),
     include_str!("lists/store.sql"),
     HOOK_PART,
     APP_TIMING_PART,
-    DESIGN_SESSION_PART,
     REVIEW_PART,
     HOOK_CHECK_STARTS_PART,
     CARGO_RUNS_PART,
@@ -248,7 +234,6 @@ const SCHEMA_PARTS: [&str; 52] = [
     HOOK_CHECK_FAILURE_PART,
     APP_BUILD_STEP_FAILURE_PART,
     JUDGE_TOLD_PART,
-    DESIGN_CIRCLE_BOX_PART,
     MARKED_MECHANICAL_PART,
     APP_SHOTS_DROP_PART,
     APP_BUILD_STEP_SHOTS_PART,
@@ -950,7 +935,7 @@ pub fn schema_before_app_build_bases() -> String {
 /// the schema, and with a CPU time for every step.
 #[cfg(test)]
 pub fn schema_before_app_build_step_peaks() -> String {
-    with_no_judge_agent(with_required_cpu(schema().replacen(
+    with_no_judge_agent(with_required_cpu(schema_with_design().replacen(
         &format!("\n{APP_BUILD_STEP_PEAKS_PART}"),
         "",
         1,
@@ -982,7 +967,7 @@ pub fn with_no_judge_agent(schema: String) -> String {
 /// The schema as it was before `builds agent run` could start a judge.
 #[cfg(test)]
 pub fn schema_before_judge_agent() -> String {
-    with_no_judge_agent(schema())
+    with_no_judge_agent(schema_with_design())
 }
 
 /// <schema> as it was before an app build step could lack a CPU time: with the
@@ -1216,13 +1201,62 @@ pub fn schema_before_kept_open_reason() -> String {
 }
 
 #[cfg(test)]
-fn parts_before(part: &str) -> &'static [&'static str] {
-    let at = SCHEMA_PARTS
+fn parts_before(part: &str) -> Vec<String> {
+    let mut parts = parts_with_design();
+    let at = parts
         .iter()
-        .position(|known| *known == part)
+        .position(|known| known == part)
         .expect("the part is one of the schema's parts");
-    &SCHEMA_PARTS[..at]
+    parts.truncate(at);
+    parts
 }
+
+/// The design changes' circles of a review board that surround a box, as the
+/// schema held it after what builds told the judge.
+#[cfg(test)]
+pub const DESIGN_CIRCLE_BOX_PART: &str = old_design::DESIGN_CIRCLE_BOX;
+
+/// `SCHEMA_PARTS` as they were before builds stopped keeping design changes:
+/// with the design changes' tables, recording sessions and circles of a
+/// review board that surround a box, and the kinds of record and waits of an
+/// item that took a design change.
+#[cfg(test)]
+fn parts_with_design() -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for part in SCHEMA_PARTS {
+        let text = if part == include_str!("lists/record.sql") {
+            old_design::record_with_design(part)
+        } else if part == include_str!("lists/item.sql") {
+            old_design::item_with_design(part)
+        } else {
+            part.to_string()
+        };
+        let landing = part == include_str!("lists/landing.sql");
+        let timings = part == APP_TIMING_PART;
+        let told = part == JUDGE_TOLD_PART;
+        parts.push(text);
+        if landing {
+            parts.push(old_design::DESIGN.to_string());
+        }
+        if timings {
+            parts.push(old_design::DESIGN_SESSION.to_string());
+        }
+        if told {
+            parts.push(old_design::DESIGN_CIRCLE_BOX.to_string());
+        }
+    }
+    parts
+}
+
+/// The whole schema as it was before builds stopped keeping design changes.
+#[cfg(test)]
+pub fn schema_with_design() -> String {
+    parts_with_design().join("\n")
+}
+
+#[cfg(test)]
+#[path = "db_old_design.rs"]
+mod old_design;
 
 /// The schema as it was before what the shots steps used joined it: every
 /// part but the last.

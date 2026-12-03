@@ -9,11 +9,11 @@ use serde::Serialize;
 use crate::fail::Result;
 use crate::lists::Ender;
 use crate::lists::citation::{CitedDecision, question_cites};
-use crate::lists::derive::{self, FLOW_DAYS, Times};
+use crate::lists::derive::{self, Times};
 use crate::lists::trail::{Trail, trail};
 use crate::lists::{
-    Audience, DesignChange, Effect, Id, Item, LandedPart, Lists, Located, Note, Placement, PlanRef,
-    Priority, QuestionKind, Resolution, Stamp, Standing, Wait, side_worktree_parts,
+    Audience, Effect, Id, Item, LandedPart, Lists, Note, Placement, PlanRef, Priority,
+    QuestionKind, Stamp, Wait, side_worktree_parts,
 };
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
@@ -26,7 +26,6 @@ pub struct View {
     pub stack: Vec<StackView>,
     pub areas: Vec<String>,
     pub items: Vec<ItemView>,
-    pub designs: Vec<DesignView>,
     pub decisions: Vec<DecisionView>,
 }
 
@@ -76,7 +75,6 @@ pub struct BlockedView {
 pub enum WaitView {
     Item(RecordWaitView),
     Question(RecordWaitView),
-    Design(RecordWaitView),
     /// An item of another project.
     Foreign(ForeignWaitView),
     /// A condition, which is never met until its ender removes it.
@@ -115,9 +113,7 @@ impl WaitView {
     /// Does it wait on the person? A condition never does.
     pub fn on_person(&self) -> bool {
         match self {
-            WaitView::Item(record) | WaitView::Question(record) | WaitView::Design(record) => {
-                record.on_person
-            }
+            WaitView::Item(record) | WaitView::Question(record) => record.on_person,
             WaitView::Foreign(_) | WaitView::Condition { .. } => false,
         }
     }
@@ -183,77 +179,6 @@ pub struct ItemView {
 }
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
-pub struct PlaceItem {
-    pub id: Id,
-    pub title: String,
-    /// The item's state, or `closed`.
-    pub state: String,
-}
-
-/// How a design place is resolved: by the item that does the app work, or by
-/// how it was checked that the app already matches.
-#[derive(Clone, Debug, Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PlaceResolution {
-    Item(PlaceItem),
-    Matches(String),
-}
-
-#[derive(Clone, Debug, Serialize, serde::Deserialize)]
-pub struct PlaceView {
-    pub path: String,
-    /// None until the design session names the place's app work.
-    pub resolution: Option<PlaceResolution>,
-}
-
-#[derive(Clone, Debug, Serialize, serde::Deserialize)]
-pub struct DesignView {
-    pub id: Id,
-    pub title: String,
-    pub details: String,
-    pub repo: String,
-    pub places: Vec<PlaceView>,
-    /// The board files it deletes.
-    pub deleted: Vec<String>,
-    /// The open items that wait on it.
-    pub blocks: Vec<Named>,
-    pub no_app_place: Option<String>,
-    /// The person's review: None while it waits on them.
-    pub approved: Option<Stamp>,
-    /// Where the rules review of an open change that waits on the person's
-    /// approval stands, which the daemon joins from the change's worktree;
-    /// None for any other change, and in `lists show --json`.
-    pub rules_review: Option<RulesReview>,
-    /// The person's decision that settled a board edit of an existing
-    /// screen, which approved the change when the implementing agent
-    /// recorded it.
-    pub decision: Option<Named>,
-    /// Whether the session that recorded it was told of the approval.
-    pub session: crate::lists::design_session::SessionState,
-    pub opened: Stamp,
-    pub landed: Vec<crate::lists::DesignLanding>,
-    /// When it landed, for one that did in the last `FLOW_DAYS` days.
-    pub closed: Option<Stamp>,
-}
-
-/// Where the rules review of a design change that waits on the person's
-/// approval stands (decision #362, `review::design_review`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum RulesReview {
-    /// The review of the change's branch takes its commits: the change waits
-    /// on the person's review, under Waiting on you.
-    Read,
-    /// The review does not take the commits yet, or no live worktree holds
-    /// the commits the change covers: the change waits on its rules review.
-    InReview,
-    /// The dashboard is checking which design changes cover the commits.
-    CheckingDesign,
-    /// The daemon could not read where the review stands, for this reason.
-    Unread(String),
-}
-
-#[derive(Clone, Debug, Serialize, serde::Deserialize)]
 pub struct WorkView {
     pub id: Id,
     pub title: String,
@@ -284,14 +209,13 @@ impl View {
             stack: Vec::new(),
             areas: Vec::new(),
             items: Vec::new(),
-            designs: Vec::new(),
             decisions: Vec::new(),
         }
     }
 
-    /// The view of <lists> at <now>. Fails when `trail::trail` fails on a
+    /// The view of <lists>. Fails when `trail::trail` fails on a
     /// record's trail.
-    pub fn build(lists: &Lists, now: i64) -> Result<View> {
+    pub fn build(lists: &Lists) -> Result<View> {
         Ok(View {
             project: lists.project.clone(),
             version: lists.version,
@@ -335,7 +259,6 @@ impl View {
                     .map(|item| item_view(lists, item, &branches))
                     .collect::<Result<_>>()?
             },
-            designs: designs(lists, now)?,
             decisions: decisions(lists),
         })
     }
@@ -354,7 +277,6 @@ fn wait_view(lists: &Lists, wait: &Wait) -> Result<WaitView> {
     Ok(match wait {
         Wait::Item(id) => WaitView::Item(record(*id)?),
         Wait::Question(id) => WaitView::Question(record(*id)?),
-        Wait::Design(id) => WaitView::Design(record(*id)?),
         Wait::Foreign { project, item } => {
             let found = lists.foreign_item_read(project, *item);
             WaitView::Foreign(ForeignWaitView {
@@ -421,105 +343,6 @@ fn item_view(
         opened: item.opened.clone(),
         trail: trail(lists, item.id)?,
     })
-}
-
-fn place_item(lists: &Lists, id: Id) -> PlaceItem {
-    match lists.locate(id) {
-        Some(Located {
-            standing: Standing::Open,
-            title,
-            ..
-        }) => PlaceItem {
-            id,
-            title: title.to_string(),
-            state: derive::item_state(lists, lists.item(id).expect("located as an open item"))
-                .label()
-                .to_string(),
-        },
-        Some(Located { title, .. }) => PlaceItem {
-            id,
-            title: title.to_string(),
-            state: "closed".to_string(),
-        },
-        None => PlaceItem {
-            id,
-            title: String::new(),
-            state: "closed".to_string(),
-        },
-    }
-}
-
-/// <design> as the lists JSON shows it. Fails on a decided change whose
-/// decision the lists lack, which means a broken store.
-pub fn design_view(
-    lists: &Lists,
-    design: &DesignChange,
-    closed: Option<Stamp>,
-) -> Result<DesignView> {
-    let decision = match &design.settlement {
-        crate::lists::design::Settlement::Decision(id) => Some(Named {
-            id: *id,
-            title: crate::lists::design::decided(lists, design.id, *id)?
-                .title
-                .clone(),
-        }),
-        _ => None,
-    };
-    Ok(DesignView {
-        id: design.id,
-        title: design.title.clone(),
-        details: design.details.clone(),
-        repo: design.repo.clone(),
-        places: design
-            .places
-            .iter()
-            .map(|(path, resolution)| PlaceView {
-                path: path.clone(),
-                resolution: resolution.as_ref().map(|resolution| match resolution {
-                    Resolution::Item(id) => PlaceResolution::Item(place_item(lists, *id)),
-                    Resolution::Matches(how) => PlaceResolution::Matches(how.clone()),
-                }),
-            })
-            .collect(),
-        deleted: design.deleted.iter().cloned().collect(),
-        blocks: lists
-            .items
-            .iter()
-            .filter(|item| item.waits.contains(&Wait::Design(design.id)))
-            .map(|item| Named {
-                id: item.id,
-                title: item.title.clone(),
-            })
-            .collect(),
-        no_app_place: design.no_app_place.clone(),
-        approved: design.approved.clone(),
-        rules_review: None,
-        decision,
-        session: design.session,
-        opened: design.opened.clone(),
-        landed: design.landed.clone(),
-        closed,
-    })
-}
-
-/// The open design changes, then those that landed in the last `FLOW_DAYS`
-/// days.
-fn designs(lists: &Lists, now: i64) -> Result<Vec<DesignView>> {
-    let recent = now - FLOW_DAYS as i64 * 86400;
-    let mut views: Vec<DesignView> = lists
-        .designs
-        .iter()
-        .map(|d| design_view(lists, d, None))
-        .collect::<Result<_>>()?;
-    for closed in lists.closed.iter().rev() {
-        if let crate::lists::Record::Design(design) = &closed.record
-            && matches!(closed.how, crate::lists::How::Landed(_))
-            && closed.closed.at >= recent
-        {
-            views.push(design_view(lists, design, Some(closed.closed.clone()))?);
-        }
-    }
-    Ok(views)
 }
 
 fn decisions(lists: &Lists) -> Vec<DecisionView> {

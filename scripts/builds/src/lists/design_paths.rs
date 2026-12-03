@@ -18,14 +18,12 @@
 //! A folder a component glob matches holds a component only when it holds a
 //! preview (`holds_component`): the changed files of one that holds none at
 //! either end, such as a folder of the components' sources, are shared
-//! sources. Three more kinds of path belong to a design change. A source glob names
-//! the shared design-system sources (the component sources, the tokens): any
-//! of them can change any component's drawing, so they are listed apart and
-//! the design change names the components that change. A spec glob names the
-//! spec files; each section of a spec file (by heading) the commits touch is a
-//! place, written `path#heading`. A spec file alone makes no design change
-//! (the spec moves with every commit), but a design change may resolve its
-//! sections. A path none of this covers is outside the design files.
+//! sources. A source glob names the shared design-system sources (the
+//! component sources, the tokens): any of them can change any component's
+//! drawing, so they are listed apart. A spec glob names the spec files; each
+//! section of a spec file (by heading) the commits touch is a place, written
+//! `path#heading`. A spec file alone makes no design change (the spec moves
+//! with every commit). A path none of this covers is outside the design files.
 //!
 //! A drawing (`drawing_at`) is the git object each changed board, component
 //! folder and source is at one commit. Comparing two drawings tells whether
@@ -35,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::fail;
-use crate::fail::{Context, Result};
+use crate::fail::Result;
 use crate::glob::{Question, segments_match};
 use crate::lists::Lists;
 use boards::{git, git_text};
@@ -66,13 +64,6 @@ pub enum FileKind {
 }
 
 impl Globs {
-    /// Whether the project's board or shared-source globs apply to the repo.
-    pub(crate) fn has_design_files(lists: &Lists, repo: &str) -> bool {
-        [&lists.design_places, &lists.design_sources]
-            .iter()
-            .any(|globs| globs.get(repo).is_some_and(|paths| !paths.is_empty()))
-    }
-
     /// The globs of <repo> in all of <projects> together.
     pub fn of_each(projects: &[Lists], repo: &str) -> Globs {
         let mut all = Globs {
@@ -167,23 +158,9 @@ impl Globs {
         !classify(self, paths).outside.is_empty()
     }
 
-    /// Does <key> name a design place of these globs: a board file, or a
-    /// component folder with its trailing `/`? A key is a place when its own
-    /// file, the board or the component's preview, is one, as `classify`
-    /// counts it: a source glob that matches the file makes it a source.
-    pub fn names_place(&self, key: &str) -> bool {
-        let file = match PlaceKind::of(key) {
-            PlaceKind::Component => preview_of(key),
-            _ => key.to_string(),
-        };
-        self.places.iter().any(|glob| Glob::parse(glob).names(key))
-            && classify(self, &[file]).places.contains(key)
-    }
-
     /// Is <path> a design file: a board or component file of a place, a
     /// shared design-system source, or another file under the folders the
-    /// design files sit in, as `classify` counts it and `builds design only`
-    /// accepts? A spec file is no design file.
+    /// design files sit in, as `classify` counts it? A spec file is no design file.
     pub fn holds_design_file(&self, path: &str) -> bool {
         let changes = classify(self, &[path.to_string()]);
         changes.outside.is_empty() && changes.spec_files.is_empty()
@@ -276,8 +253,7 @@ pub struct Changes {
     /// the above.
     pub shared: BTreeSet<String>,
     /// Board files and component folders the commits delete: a place that is
-    /// on origin/main and not at the last commit. It needs no answer, canvas
-    /// link or place on the review page, and is not among `places`.
+    /// on origin/main and not at the last commit. It is not among `places`.
     pub deleted: BTreeSet<String>,
     /// Changed paths that are no design file.
     pub outside: BTreeSet<String>,
@@ -290,42 +266,12 @@ pub struct Changes {
 
 impl Changes {
     /// Do the commits change design files at all? A spec file alone is no
-    /// design change: the spec moves with every commit, so a landing needs a
-    /// design change for the spec sections only when it needs one for
-    /// something else (`has_places`).
+    /// design change: the spec moves with every commit.
     pub fn is_design_change(&self) -> bool {
         !(self.places.is_empty()
             && self.deleted.is_empty()
             && self.sources.is_empty()
             && self.shared.is_empty())
-    }
-
-    /// Is there a place for a design change to resolve: the commits change
-    /// design files, or only spec sections?
-    pub fn has_places(&self) -> bool {
-        self.is_design_change() || !self.spec.is_empty()
-    }
-
-    /// The changed paths whose bytes a board's drawing shows: the places
-    /// (board files and component folders) and the shared design-system
-    /// sources. Shared files that are no source and spec sections change no
-    /// drawing.
-    pub fn drawn(&self) -> impl Iterator<Item = &String> {
-        self.places.iter().chain(&self.sources)
-    }
-
-    /// Every place the design change must resolve: the places and the spec
-    /// sections.
-    pub fn resolvable(&self) -> BTreeSet<&String> {
-        self.places.iter().chain(&self.spec).collect()
-    }
-
-    /// Do the commits change a file a board's drawing comes from? A
-    /// component's README, a spec section and a shared file that is no source
-    /// change no drawing, so the states check has nothing to look at in a
-    /// range of those. A board or component the commits delete counts.
-    pub fn changes_a_drawing(&self) -> bool {
-        self.draws || !self.deleted.is_empty()
     }
 
     /// Is every changed path a design file (so the landing has no app code
@@ -368,16 +314,6 @@ impl Glob {
     /// Is <path> in this glob's place?
     fn matches(&self, path: &str) -> bool {
         self.place(path).is_some()
-    }
-
-    /// Is <key> exactly a place of this glob: what `place` returns for a
-    /// path it matches?
-    fn names(&self, key: &str) -> bool {
-        if key.ends_with('/') != self.folder {
-            return false;
-        }
-        let parts: Vec<&str> = key.split('/').filter(|p| !p.is_empty()).collect();
-        segments_match(&self.segments, &parts, Question::Wildcard)
     }
 
     /// The folder the design files live in: the glob's plain directory
@@ -649,90 +585,6 @@ pub fn changes_of(top: &Path, globs: &Globs, shas: &[String]) -> Result<Changes>
     Ok(changes)
 }
 
-/// How a commit draws some design paths: the git object each path is at
-/// that commit (a board file's or a source's blob, a component folder's
-/// tree), or None for a path the commit has no file or folder at. Two
-/// drawings of a path are the same when their objects are, so the files are
-/// byte-identical.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Drawing {
-    objects: BTreeMap<String, Option<String>>,
-}
-
-impl Drawing {
-    /// Do this drawing and <other> both read <path>, and draw it the same?
-    pub fn same(&self, other: &Drawing, path: &str) -> bool {
-        match (self.objects.get(path), other.objects.get(path)) {
-            (Some(mine), Some(theirs)) => mine == theirs,
-            _ => false,
-        }
-    }
-}
-
-/// How commit <rev> in the checkout at <top> draws <paths> (`Changes::drawn`
-/// writes them). Fails when <rev> is no commit there. With no paths it reads
-/// nothing.
-pub fn drawing_at<'a>(
-    top: &Path,
-    rev: &str,
-    paths: impl IntoIterator<Item = &'a String>,
-) -> Result<Drawing> {
-    let paths: Vec<&String> = paths.into_iter().collect();
-    if paths.is_empty() {
-        return Ok(Drawing::default());
-    }
-    // A commit that exists makes "missing" mean the path, never the commit.
-    let commit = full_sha(top, rev)?;
-    let asked: String = paths
-        .iter()
-        .map(|path| format!("{commit}:{}\n", path.trim_end_matches('/')))
-        .collect();
-    let what = format!("read the design paths at {rev}");
-    let mut command = git(top);
-    command.args(["cat-file", "--batch-check=%(objectname)"]);
-    let (output, written) = crate::child_input::run(&mut command, asked.as_bytes())
-        .context(|| format!("running git to {what}"))?;
-    if !output.status.success() {
-        fail!(
-            "git failed to {what}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    written.context(|| format!("writing to git to {what}"))?;
-    let answers = String::from_utf8_lossy(&output.stdout);
-    let answers: Vec<&str> = answers.lines().collect();
-    if answers.len() != paths.len() {
-        fail!(
-            "git answered {} of the {} design paths builds asked it to read at {rev}",
-            answers.len(),
-            paths.len()
-        );
-    }
-    let objects = paths
-        .into_iter()
-        .zip(answers)
-        .map(|(path, answer)| {
-            let object = (!answer.ends_with(" missing")).then(|| answer.to_string());
-            (path.clone(), object)
-        })
-        .collect();
-    Ok(Drawing { objects })
-}
-
-/// The commits of <range> (`origin/main..HEAD`), oldest first; a range with
-/// none is refused.
-pub fn commits_of_range(top: &Path, range: &str) -> Result<Vec<String>> {
-    let out = git_text(
-        git(top).args(["rev-list", "--reverse", range, "--"]),
-        &format!("list the commits of {range}"),
-    )?;
-    let shas: Vec<String> = out.lines().map(str::to_string).collect();
-    if shas.is_empty() {
-        fail!("the range {range} holds no commits");
-    }
-    Ok(shas)
-}
-
 /// The full hash of commit <sha>.
 pub fn full_sha(top: &Path, sha: &str) -> Result<String> {
     let out = git_text(
@@ -747,9 +599,20 @@ pub fn full_sha(top: &Path, sha: &str) -> Result<String> {
     Ok(out.trim().to_string())
 }
 
-/// Is commit <sha> on origin/main, as the checkout at <top> knows it?
-pub fn on_origin_main(top: &Path, sha: &str) -> Result<bool> {
-    crate::git::is_ancestor(top, sha, "origin/main")
+/// Do <shas> in the repo <repo> at <top> change only design files, by the
+/// design globs <store> holds for it?
+pub fn change_is_design_only(
+    store: &crate::lists::store::Store,
+    top: &Path,
+    repo: &str,
+    shas: &[String],
+) -> Result<bool> {
+    let globs = Globs::of(&store.load()?, repo);
+    let full = shas
+        .iter()
+        .map(|sha| full_sha(top, sha))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(changes_of(top, &globs, &full)?.only_design())
 }
 
 #[cfg(test)]

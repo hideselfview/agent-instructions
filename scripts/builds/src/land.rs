@@ -1,4 +1,4 @@
-//! `builds land WORKTREE [--done N]... [--part N]... [--design N]... SHA...`: puts
+//! `builds land WORKTREE [--done N]... [--part N]... SHA...`: puts
 //! the commits on origin/main from the worktree whose branch holds them (a
 //! fast-forward when they sit on origin/main, else a cherry-pick). When origin
 //! refuses the push, land fetches again and repeats the whole step.
@@ -41,37 +41,17 @@
 //!
 //! A repo that belongs to a project of the lists (`builds lists project-of`)
 //! names the work items a landing finishes (`--done N`) or advances (`--part
-//! N`) and, when the commits change design places, the design changes
-//! (`--design N`, once per change), which the person must have approved and
-//! which together must resolve every design place the commits change (`builds
-//! design check` says so for all of them at once). Land checks each before it
-//! fetches or cherry-picks anything, and records each after the push. `builds
-//! item check-landing` refuses an item that runs in another worktree of the
-//! repo, since landing it here would check out other commits in the worktree
-//! that item's agent works in, and refuses `--done N` while N's branch in a
-//! worktree of another repo holds commits origin/main lacks. Land also refuses
-//! `--done N` while the branch holds a commit the landing does not put on
-//! origin/main; `--part N` lands the earlier commits. `builds design places`
-//! prints one line per changed design path (`place`, `source`, `spec` or
-//! `shared`, then the path), nothing when none;
-//! any line but a `spec` line, shared-only included, requires `--design`; a
-//! landing whose only lines are `spec` lines takes `--design` and needs none. When every commit's
-//! paths are design files (`builds design only`: boards, the design system,
-//! spec lines), `--design` alone satisfies the `--done`/`--part`
-//! requirement: the design changes hold the app work. A repo in no project
-//! takes none of these flags and lands as before.
-//!
-//! A landing that names one `--design N`, whether or not it names items, lands
-//! its commits that change design files only (`builds design only` for each
-//! commit) as one commit (land_squash.rs, decision #292) when they are two or
-//! more in a row: land builds a commit with the change's title as its message
-//! (`builds design title`) on the parent of the first of them. Every other
-//! commit, such as a spec edit for another item, stays a commit of its own;
-//! one after the squashed commits is built again on the squashed commit, with
-//! its tree, author and message. Land
-//! moves the branch to the last commit and goes on with them. It refuses before it moves anything when the squashed
-//! tree is not the last commit's tree, or when the branch has commits after the
-//! last one named.
+//! N`). Land checks them before it fetches or cherry-picks anything, and
+//! records them after the push. `builds item check-landing` refuses an item
+//! that runs in another worktree of the repo, since landing it here would
+//! check out other commits in the worktree that item's agent works in, and
+//! refuses `--done N` while N's branch in a worktree of another repo holds
+//! commits origin/main lacks. Land also refuses `--done N` while the branch
+//! holds a commit the landing does not put on origin/main; `--part N` lands
+//! the earlier commits. A board edit is a change of its branch like any other,
+//! and the landing's app build coverage needs the shots of each board the
+//! branch edits (app_landing.rs). A repo in no project takes none of these
+//! flags and lands as before.
 //!
 //! A cherry-picked result is a tree no hook has seen, so before it is pushed
 //! the repo's whole-tree checks run: every `whole` line of the repo's `.checks`
@@ -100,7 +80,7 @@
 //! group that builds asked to review a diff has not answered over it, or a
 //! finding is not settled. Commits whose paths no group covers need
 //! no review. After the push, `builds review landed` records the landing
-//! beside the items and the design change. When commits of the branch still
+//! beside the items. When commits of the branch still
 //! wait to land, land passes `--more-to-land` to it and the review's landing
 //! stays open for them; otherwise `builds review landed` records the landing
 //! as landed and starts the audit of a sampled one, which never fails the
@@ -160,7 +140,7 @@ use boards::git;
 /// What a refusal of `builds land` says of its use.
 fn usage() -> String {
     format!(
-        "{} (run it in the worktree whose branch holds the commits, with nothing uncommitted there, and in a repo of a project with a claim on it; with no sha, land takes every commit of the branch that origin/main lacks, oldest first, and says which; land requires --design exactly when the commits change a design place or shared design file, once for each design change that resolves some of them, and takes --design alone for commits that are all design files)",
+        "{} (run it in the worktree whose branch holds the commits, with nothing uncommitted there, and in a repo of a project with a claim on it; with no sha, land takes every commit of the branch that origin/main lacks, oldest first, and says which)",
         crate::command::Command::Land.usage_text()
     )
 }
@@ -378,8 +358,6 @@ pub const WORKTREE_TURN_FILE: &str = "land.lock";
 struct Request {
     /// `--done N` and `--part N`, as given.
     items: Vec<String>,
-    /// Each `--design N`, in the order given.
-    designs: Vec<Id>,
     /// `--project P`: the project the caller says the worktree is in. Land
     /// reads the project from the worktree's claim and refuses a P that
     /// differs.
@@ -391,17 +369,6 @@ impl Request {
     /// Does the landing advance an item without finishing it?
     fn has_part(&self) -> bool {
         self.items.iter().any(|word| word == "--part")
-    }
-
-    /// The `--design N` flags the landing names, joined with spaces, for the
-    /// refusal messages.
-    fn design_flags(&self) -> String {
-        let flags: Vec<String> = self
-            .designs
-            .iter()
-            .map(|id| format!("--design {}", id.0))
-            .collect();
-        flags.join(" ")
     }
 }
 
@@ -552,31 +519,14 @@ fn branch_commits(dir: &Path, start: &Start, out: &mut Report) -> Result<Vec<Str
 }
 
 /// The request of <args>, the landing's arguments.
-fn parse(args: &crate::args::Args, out: &mut Report) -> Result<Request> {
+fn parse(args: &crate::args::Args) -> Result<Request> {
     let items = args
         .given_flags()
         .filter(|(flag, _)| ["--done", "--part"].contains(flag))
         .flat_map(|(flag, values)| std::iter::once(flag.to_string()).chain(values.iter().cloned()))
         .collect();
-    let mut designs: Vec<Id> = Vec::new();
-    for word in args.values("design") {
-        let id = match Id::parse(word) {
-            Ok(id) => id,
-            Err(error) => {
-                return Err(refuse(out, format!("refusing: --design: {}", error.text())));
-            }
-        };
-        if designs.contains(&id) {
-            return Err(refuse(
-                out,
-                format!("refusing: the landing names --design {} twice", id.0),
-            ));
-        }
-        designs.push(id);
-    }
     Ok(Request {
         items,
-        designs,
         project: args.value("project")?.map(str::to_string),
         shas: args.positional()[1..].to_vec(),
     })
@@ -611,12 +561,6 @@ struct Landing<'a> {
     steps: RefCell<Vec<Step>>,
     /// Did the push succeed?
     pushed: Cell<bool>,
-    /// What `builds design only` said of the landing's commits, once
-    /// `squash_design` has asked it, so `check_lists` does not ask again.
-    design_only: RefCell<Option<(bool, String)>>,
-    /// Did `squash_design` squash the landing's commits into one commit with
-    /// a message of its own? The review check then ignores that message.
-    squashed: Cell<bool>,
 }
 
 /// A step that is running: it joins the landing's steps when it is dropped,
@@ -713,95 +657,35 @@ impl Landing<'_> {
         let request = &self.request;
         let workdir = self.workdir.display();
         let Some(Recording { project, key, .. }) = &self.recording else {
-            if !request.items.is_empty() || !request.designs.is_empty() {
+            if !request.items.is_empty() {
                 return Err(refuse(
                     out,
                     format!(
-                        "refusing: {workdir} is in no project of the lists, so --done, --part and --design don't apply"
+                        "refusing: {workdir} is in no project of the lists, so --done and --part don't apply"
                     ),
                 ));
             }
             return Ok(());
         };
-        let (ok, places) =
-            self.run_line(&self.with_items(&["design", "places"], false, &request.shas, project));
-        if !ok {
-            return Err(refuse(
-                out,
-                format!("refusing: builds design places failed: {places}"),
-            ));
-        }
-        let designs = request.design_flags();
         if request.items.is_empty() {
-            if request.designs.is_empty() {
-                return Err(refuse(
-                    out,
-                    format!(
-                        "refusing: {workdir} is in the project {project}; name the work item this lands with --done N or --part N (commits that are all design files take --design N alone)"
-                    ),
-                ));
-            }
-            if places.is_empty() {
-                return Err(refuse(
-                    out,
-                    format!(
-                        "refusing: the landing names {designs}, but the commits change no design place; name the work item with --done N or --part N"
-                    ),
-                ));
-            }
-            // The squash asked this of the same commits, unless it did not apply.
-            let asked = self.design_only.borrow_mut().take();
-            let (only, said) = asked.unwrap_or_else(|| {
-                self.run_line(&self.with_items(&["design", "only"], false, &request.shas, project))
-            });
-            if !only {
-                out.say("LANDING REFUSED, land fetched and pushed nothing: --design alone lands only commits that are all design files; name the work item with --done N or --part N");
-                return Err(refuse(out, said));
-            }
-        } else {
-            let (ok, said) = self.run_line(&self.with_items(
-                &["item", "check-landing"],
-                true,
-                &request.shas,
-                project,
-            ));
-            if !ok {
-                out.say("LANDING REFUSED, land fetched and pushed nothing:");
-                return Err(refuse(out, said));
-            }
-            self.check_done_leaves_nothing(out)?;
-        }
-        // A spec section is a place that a design change may resolve, but a
-        // landing needs a design change only for the other places.
-        let needs_design = places.lines().any(|line| !line.starts_with("spec "));
-        if needs_design && request.designs.is_empty() {
-            out.say("LANDING REFUSED, land fetched and pushed nothing: the commits change design places; name each design change that resolves them with --design N");
-            return Err(refuse(out, places));
-        }
-        if places.is_empty() && !request.designs.is_empty() {
             return Err(refuse(
                 out,
                 format!(
-                    "refusing: the landing names {designs}, but the commits change no design place"
+                    "refusing: {workdir} is in the project {project}; name the work item this lands with --done N or --part N"
                 ),
             ));
         }
-        if !request.designs.is_empty() {
-            // Land checks all the design changes in one `builds design
-            // check`, since together they must resolve every place the
-            // commits change.
-            let ids: Vec<String> = request.designs.iter().map(|id| id.0.to_string()).collect();
-            let mut line = vec!["design".to_string(), "check".to_string(), ids.join(",")];
-            line.push(workdir.to_string());
-            line.extend(request.shas.iter().cloned());
-            line.push("--project".to_string());
-            line.push(project.clone());
-            let (ok, said) = self.run_line(&line);
-            if !ok {
-                out.say("LANDING REFUSED, land fetched and pushed nothing:");
-                return Err(refuse(out, said));
-            }
+        let (ok, said) = self.run_line(&self.with_items(
+            &["item", "check-landing"],
+            true,
+            &request.shas,
+            project,
+        ));
+        if !ok {
+            out.say("LANDING REFUSED, land fetched and pushed nothing:");
+            return Err(refuse(out, said));
         }
+        self.check_done_leaves_nothing(out)?;
         let (ok, said) = self.run_line(&self.review_line("check-landing", project, key));
         if !ok {
             out.say("LANDING REFUSED, land fetched and pushed nothing:");
@@ -858,149 +742,6 @@ impl Landing<'_> {
         Err(refuse(out, uncovered(both.trim().to_string())))
     }
 
-    /// Squashes the commits of a landing that holds only one design change
-    /// into one commit with the change's title as its message (decision #292,
-    /// land_squash.rs), and moves the branch to it, whether or not the landing
-    /// names items. Two or more commits in a row that are all design files and
-    /// share one design change are its rounds; a landing of several changes
-    /// has no one title for its commits, and a commit that changes app files
-    /// or only spec lines is another concern, which keeps its own commit. The branch must end at the
-    /// last commit, since land moves it only there. Refuses, before it
-    /// changes anything, when the squash would change a file.
-    fn squash_design(&mut self, out: &mut Report) -> Result<()> {
-        let Some(Recording { project, .. }) = &self.recording else {
-            return Ok(());
-        };
-        let [design] = self.request.designs.as_slice() else {
-            return Ok(());
-        };
-        if self.request.shas.len() < 2 {
-            return Ok(());
-        }
-        // Commits that change app files are app work, which land one by one
-        // with their items; only a change drawn in design files alone is
-        // squashed.
-        let (only, said) = self.run_line(&self.with_items(
-            &["design", "only"],
-            false,
-            &self.request.shas,
-            project,
-        ));
-        *self.design_only.borrow_mut() = Some((only, said.clone()));
-        if !only {
-            // A broken check fails again in the lists check that follows.
-            out.say(format!(
-                "not squashing the commits of design change {}: {said}",
-                self.request.designs[0].0
-            ));
-            return Ok(());
-        }
-        // Only the commits of design files are the change's rounds. A commit of
-        // anything else, such as a spec edit for another item, keeps its own
-        // commit.
-        let mut is_design = Vec::new();
-        for sha in &self.request.shas {
-            let (ok, said) = self.run_line(&self.with_items(
-                &["design", "only"],
-                false,
-                std::slice::from_ref(sha),
-                project,
-            ));
-            // `design only` fails for a commit that is no design change in two
-            // ways it words itself; any other failure is the check's own.
-            let says_no = said.starts_with("the commits change no design files")
-                || said.starts_with("the commits also change files that are no design file");
-            if !ok && !says_no {
-                return Err(refuse(
-                    out,
-                    format!("refusing: builds design only failed for {sha}: {said}"),
-                ));
-            }
-            is_design.push(ok);
-        }
-        let Some(first) = is_design.iter().position(|&design| design) else {
-            return Err(refuse(
-                out,
-                format!(
-                    "refusing: the commits of design change {} pass `builds design only` together, but none does alone",
-                    design.0
-                ),
-            ));
-        };
-        let end = first
-            + is_design[first..]
-                .iter()
-                .take_while(|&&design| design)
-                .count();
-        if end - first < 2 || is_design[end..].contains(&true) {
-            out.say(format!("not squashing the commits of design change {}: its design commits are not two or more in a row",
-                design.0));
-            return Ok(());
-        }
-        let (ok, title) = self.builds(&[
-            "design",
-            "title",
-            &design.0.to_string(),
-            "--project",
-            project,
-        ]);
-        if !ok {
-            return Err(refuse(
-                out,
-                format!("refusing: builds design title failed: {title}"),
-            ));
-        }
-        let last = self.request.shas.last().expect("two commits").clone();
-        if git_text(&self.workdir, &["rev-parse", "HEAD"]).as_deref() != Some(last.as_str()) {
-            return Err(refuse(
-                out,
-                format!(
-                    "refusing: design change {} lands as one commit, but {} has commits after {last}; name the branch's last commit last",
-                    design.0,
-                    self.workdir.display()
-                ),
-            ));
-        }
-        let landed = match crate::land_squash::squash_run(
-            &self.workdir,
-            &self.request.shas,
-            first..end,
-            &title,
-        ) {
-            Ok(landed) => landed,
-            Err(error) => {
-                let said = error.text();
-                return Err(refuse(
-                    out,
-                    format!(
-                        "refusing: land cannot squash the commits of design change {}: {said}",
-                        design.0
-                    ),
-                ));
-            }
-        };
-        let squashed = landed.last().expect("the landing holds commits").clone();
-        if !git_ok(&self.workdir, &["reset", "-q", "--hard", &squashed]) {
-            return Err(refuse(
-                out,
-                format!(
-                    "refusing: git could not move {} to the squashed commit {squashed}",
-                    self.workdir.display()
-                ),
-            ));
-        }
-        if let Start::Detached(sha) = &mut self.start {
-            *sha = squashed.clone();
-        }
-        out.say(format!("squashed {} commits of design change {} into one, which with the commits after it ends at {squashed}, the tree of {last}; the branch is now at it, so a later landing names {}",
-            end - first,
-            design.0,
-            landed.join(" ")));
-        self.request.shas = landed;
-        self.squashed.set(true);
-        Ok(())
-    }
-
     /// `builds review <verb>` for the landing's worktree and commits, as
     /// given, and the change's key, which finds its review.
     fn review_line(&self, verb: &str, project: &str, key: &str) -> Vec<String> {
@@ -1014,14 +755,11 @@ impl Landing<'_> {
             key.to_string(),
         ];
         line.extend(self.request.shas.iter().cloned());
-        if verb == "check-landing" && self.squashed.get() {
-            line.push("--squashed".to_string());
-        }
         line
     }
 
-    /// Records what landed, as `builds item landed` and one `builds design
-    /// landed` for each design change, with the commits now on origin/main,
+    /// Records what landed, as `builds item landed` with the commits now on
+    /// origin/main,
     /// and `builds review landed` with the commits as given and, when commits
     /// of the branch still wait to land (<waiting>), `--more-to-land`. Each is idempotent, so a failure prints
     /// the rerun. Says whether every record was written.
@@ -1033,18 +771,6 @@ impl Landing<'_> {
         let mut lines: Vec<Vec<String>> = Vec::new();
         if !self.request.items.is_empty() {
             lines.push(self.with_items(&["item", "landed"], true, on_main, project));
-        }
-        for design in &self.request.designs {
-            let mut line = vec![
-                "design".to_string(),
-                "landed".to_string(),
-                design.0.to_string(),
-            ];
-            line.push(self.workdir.display().to_string());
-            line.extend(on_main.iter().cloned());
-            line.push("--project".to_string());
-            line.push(project.clone());
-            lines.push(line);
         }
         let mut review = self.review_line("landed", project, key);
         if waiting {
@@ -1357,7 +1083,7 @@ fn open_landing<'a>(
     args: &crate::args::Args,
     out: &mut Report,
 ) -> Result<Landing<'a>> {
-    let mut request = parse(args, out)?;
+    let mut request = parse(args)?;
     let start = Start::read(&workdir)?;
     let Some(checkout) = crate::checkout::Checkout::at(&workdir)? else {
         fail!("git finds no checkout at {}", workdir.display());
@@ -1379,8 +1105,6 @@ fn open_landing<'a>(
         recording: None,
         steps: RefCell::new(Vec::new()),
         pushed: Cell::new(false),
-        design_only: RefCell::new(None),
-        squashed: Cell::new(false),
     })
 }
 
@@ -1428,7 +1152,6 @@ impl Landing<'_> {
             }
             self.recording = Some(Recording { project, by, key });
         }
-        self.squash_design(out)?;
         {
             let _timing = self.timing(StepKind::ListsCheck);
             self.check_lists(out)?;

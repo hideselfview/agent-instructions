@@ -27,8 +27,8 @@ pub struct Tool {
     /// repo from when its arguments name none.
     pub dir: PathBuf,
     /// This builds program (`crate::this_program`), which `builds install`
-    /// copies, and which `builds design record` and `amend` run as `builds
-    /// shots states` to find the component states a design change adds
+    /// copies, and which `builds land` runs as `builds shots states` to
+    /// find the component states a change adds
     /// (`shots_program::require_states_shown`).
     pub program: PathBuf,
     /// The build roots the command changed, which main measures when the

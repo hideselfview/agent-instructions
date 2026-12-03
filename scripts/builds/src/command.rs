@@ -153,8 +153,7 @@ declare! {
         InstallHook => [["install-hook"]], ["builds install-hook <repo>"];
         Waits => [["waits"]], ["builds waits [--project <project>] [--since <YYYY-MM-DD>]"];
         Land => [["land"]], [
-            "builds land <worktree> [--project P] [--done N]... [--part N]... [--design N]... \
-             [<sha>...]",
+            "builds land <worktree> [--project P] [--done N]... [--part N]... [<sha>...]",
         ];
         Brief => [["brief"]], ["builds brief [--project P] PATH..."];
         Install => [["install"]], ["builds install"];
@@ -324,7 +323,7 @@ declare! {
             Key => [["review", "key"]], ["builds review key <worktree> --project P"];
             CheckLanding => [["review", "check-landing"]], [
                 "builds review check-landing <worktree> --project P <sha>... [--landing KEY] \
-                 [--squashed] [--rules-root DIR]",
+                 [--rules-root DIR]",
             ];
             Landed => [["review", "landed"]], [
                 "builds review landed <worktree> --project P <sha>... [--landing KEY] \
@@ -448,17 +447,6 @@ declare! {
             ];
         }
         Design(design::Design) {
-            Places => [["design", "places"]], ["builds design places DIR REV..."];
-            Only => [["design", "only"]], ["builds design only DIR REV..."];
-            Record => [["design", "record"]], ["builds design record --request FILE [--by WHO]"];
-            Amend => [["design", "amend"]], ["builds design amend N --request FILE [--by WHO]"];
-            Approve => [["design", "approve"]], ["builds design approve N [--by WHO]"];
-            Check => [["design", "check"]], ["builds design check N[,N...] DIR REV..."];
-            Landed => [["design", "landed"]], ["builds design landed N DIR SHA... [--by WHO]"];
-            Title => [["design", "title"]], ["builds design title N"];
-            Drop => [["design", "drop"]], ["builds design drop N --why WHY [--by WHO]"];
-            Show => [["design", "show"]], ["builds design show N"];
-            List => [["design", "list"]], ["builds design list"];
             Render => [["design", "render"]], [
                 "builds design render DIR BOARD [--theme light|dark] [--now | --at REV]",
             ];

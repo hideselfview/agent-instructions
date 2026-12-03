@@ -12,8 +12,7 @@ blocks, or the items an answer made ready. The records `builds land` writes
 after its push name the claim of the worktree it landed from as their writer.
 
 A question or an item may name its origin (`--origin N`): a question, an
-item, a decision or a design change. An item that a decision or a design
-change makes comes from it, and a question that `question ask --from-item N`
+item, or a decision. An item that a decision makes comes from it, and a question that `question ask --from-item N`
 creates comes from item N. A record can't come from itself, and a chain of
 origins can't loop. builds prints a trail as the tags of the records
 on it, then each record's number, with the title of the record it came from,
@@ -155,18 +154,17 @@ auto` takes it out of the ranked order.
 
 WORK QUEUE
 
-An item waits on records (REF: item:N, item:PROJECT/N, question:N, design:N or
+An item waits on records (REF: item:N, item:PROJECT/N, question:N or
 condition:TEXT). item:PROJECT/N is item N of another project, such as a bae
 step that waits on a builds item. A wait is met when its question was answered,
-settled or done, or its item or design change landed; a wait on an item of
+settled or done, or its item landed; a wait on an item of
 another project is met when builds reads that item as landed or finished in
 that project's store. A condition is met only when its ender removes it. A
 condition names its ender, one of agent, coordinator or ci (`--until`), and
 never the person: work that waits on the person waits on a your-step question
 (`builds question ask --kind your-step`), so that it shows under Waiting on you
 and not under Paused. A wait on a question waits on the person until the
-question closes as answered, settled or done. A wait on a design change waits until the change is
-approved, and then only on its landing. The dashboard lists a
+question closes as answered, settled or done. The dashboard lists a
 running item's work under Waiting on you while a wait of the item waits on the
 person. An open item is then, in order: running; in the backlog (it waits until
 the person starts it, and no agent takes it); the design session's (shown
@@ -270,7 +268,7 @@ main checkout holds or that more than one holds; an absolute path is itself.
       that do not run, a design-session item without --as design-session, a
       worktree already running another branch, and two worktrees of one
       repo. --held WHY takes
-      an item that waits on an open question, item, design change or
+      an item that waits on an open question, item or
       condition (and only such an item), and notes each worktree held with WHY
       in the same write: work kept for an answer, with no agent running.
       A change to an item's details or origin made before the take is no
@@ -389,8 +387,7 @@ main checkout holds or that more than one holds; an absolute path is itself.
       finished` or `item drop`), and the store keeps each run that ended, with
       its worktrees and branches. Within a run, the store keeps the time the
       worktree's claim note said held (`builds note --state held`, `item take
-      --held`) and the time the item waited on a question or on a design
-      change the person had not approved: every write starts or ends that
+      --held`) and the time the item waited on a question: every write starts or ends that
       waiting time as it changes what the item waits on. For each item N,
       times prints when its first run started, when it landed or that it runs
       now, how long it ran and in how many runs, the time between runs, the
@@ -520,40 +517,26 @@ replaces it.
       recorded against that plan, with their plan numbers.
 
 
-DESIGN CHANGES
+DESIGN FILES
 
-The design session records a design change when its boards are drawn, and the
-change waits on its rules review and then on approval. The design session
-approves each change it records with `builds design approve N`, and a change
-the person asked to see first waits for their approval (decision #1422 in
-project bae); `builds help workflow` says how the session and the person work
-through one. builds land
---design N refuses the change before approval, and landing closes it. When the
-commits hold several changes, builds land takes --design once for each and
-closes each one. An implementing agent that edits an existing board for a
-change the person decided records the edit as a design change that names the
-decision (`decision`), and builds approves it as it records it, because the
-decision is the person's approval.
+A board edit is part of an item's branch like any other change. The person
+approves it by OKing its scratch board with the design session, and the
+decision that records the OK is cited by the item (`builds help workflow`,
+BOARD EDITS). `builds land` takes a branch that edits a board only when an app
+build of the branch passed the shots of each board it edits, in each lane that
+has them.
 
 A repo's design files are the globs given to `lists init` or `lists
 design-globs`:
 
   --design-places   a board file (design/mocks/*.dc.html) is a place, and so
                     is a component folder (design/system/components/*/),
-                    counted once however many of its files change; a folder
-                    the glob matches that holds no preview.html, such as
-                    one of the components' sources, holds no component, and
-                    its changed files count as sources
+                    counted once however many of its files change
   --design-sources  the shared design-system sources (the component sources,
                     tokens.json); a path that matches both counts as a
-                    source, not a place, and a change to one can change any
-                    component's drawing, so the design change lists the
-                    components whose drawing changes
-  --spec-files      the spec files: each section (by heading) a design
-                    change's commits touch is a place, written
-                    spec/bae.md#Heading; a spec file alone is no design
-                    change, but a design change may resolve its sections.
-                    `item take` checks each brief against them too
+                    source, not a place
+  --spec-files      the spec files; `item take` checks each brief against
+                    them
 
 A glob is /-separated: `*` (any characters) and `?` (one character) stay inside
 one segment, and a segment that is `**` alone matches any number of folders,
@@ -563,274 +546,8 @@ glob that ends in / names folders. builds refuses a glob of folders that holds
 tell which one is the place, and refuses ** beside other characters in a
 segment.
 
-Other changed files under design/ are shared design files. Commands that read
-git take a worktree DIR and find the project from its repo (or --project).
-You may rebase the commits: builds compares a design change with commits by
-the paths they change and by what the change's boards and component previews
-draw at the change's last commit and at the commits' last one, never by commit
-hash or file bytes. Files that hold the same bytes draw the same; when a file
-differs, builds draws the change's boards and previews at both commits
-(`builds shots draws`) and compares their pictures and element boxes. A
-changed canvas.json or design-system source draws the same when every board
-and preview of the change does.
-
-The review page shows the change's details and the boards the recorder put on
-it (decision #369), in frames the person can zoom (never an image): proposed,
-the board at the last commit of the change's range, and, beside it where the
-recorder asked for it, now, the board as it stands on origin/main, each drawn
-with its own commit's design system. Under them the page lists the change's
-other boards by name, folded: a board the change changes opens to its
-proposal, and a board it deletes opens to its now. Asked for at 127.0.0.1 or localhost on this Mac,
-the page also links each scratch board in the change's worktree to its
-scratch view (`builds help workflow`, DESIGN CHANGES). The dashboard serves the page at /design/PROJECT/N, with the
-project's name before the change's id, since each project counts its own ids;
-the change's card in the Waiting on you tab opens it. The page draws each
-board from the change's commits, so a worktree with another branch checked
-out does not change what it shows.
-
-The page's Approve button records the approval as `builds design approve N`
-does, and the card then says "approved, waiting to land". The
-button works only from the page served on this Mac. The approval then sends
-"Design change #N of project P approved: land it." once to the session that
-recorded or last amended the change, resuming a Codex thread. When builds
-cannot deliver it, the approval stands and the card asks you to resume or
-tell the design session, or says that the session has ended. builds sends no
-second message.
-
-  {design places}
-      Each REV is a commit, or a range (A~1..A) that stands for its commits;
-      the command refuses a REV that names no commit. Here and in `only` and
-      `check`, the commits are those the REVs name.
-      Prints every design path the commits change, one per line: `place
-      PATH` (a component folder once, with a trailing /), `source PATH`,
-      `deleted PATH` (a board file the commits delete), `spec PATH#HEADING` or
-      `shared PATH`; nothing when there is none. builds land requires
-      --design N whenever this prints a line that is no `spec` line, once for
-      each design change that resolves some of it; a landing whose only lines
-      are `spec` lines takes --design N and needs none.
-
-  {design only}
-      Prints nothing and succeeds when the commits are a design change and
-      every path they change is a design file (boards, the design system,
-      spec sections); otherwise names the paths that are not. Only then does
-      builds land take --design N alone, once for each change, with no
-      --done or --part: the design changes hold the app work.
-
-  {design record}                           (`-` for standard input)
-      FILE: {"title", "details", "worktree", "range": "origin/main..HEAD",
-      "places": {PLACE: null | {"item": N} | {"new": ITEM_DRAFT} | {"matches": HOW}},
-      "review": {"heading": H,
-                 "boards": [{"board": BOARD_PATH, "caption": C,
-                             "theme": "light" | "dark",
-                             "circles": [{"selector": CSS_SELECTOR |
-                                          "box": {"x": X, "y": Y,
-                                                  "width": W, "height": H},
-                                          "label": WORDS}]}]},
-      "no_app_place": WHY, "fix": WHAT, "decision": N}.
-      `details` name what changed in a few short sentences: at most 40 words,
-      and no sentence over 15 words. The boards and circles show the rest, and
-      record and amend refuse longer details.
-      `title` names the part of the app the change draws in a few plain
-      words, such as "People rows" or "AirPlay wait", not a sentence that
-      starts with a verb (decision #297). The dashboard lists the change under
-      Design changes to review by this title, and builds land uses it as the
-      message of the commit that squashes the change. Record and amend refuse
-      only a title that is empty, has several lines or has spaces at its ends.
-      A change that waits on the person's review waits on its rules review
-      first (decision #362). Record and amend of such a change run `builds
-      review` on the branch that the change's worktree has checked out, as
-      `builds review <worktree>` does, when the review has not read the
-      branch, print the review's report, and say where the review stands.
-      The change shows under Waiting on you once the review takes the
-      branch's commits as builds land would and no finding waits. Until then,
-      and after a commit that changes the branch until a review reads it,
-      the dashboard lists the change under Design changes in review, and
-      `builds design show N` says what the review lacks.
-      Record and amend refuse a change, and write nothing, when its boards draw
-      a component state that no row of the component's preview shows, unless
-      the boards before its first commit already drew that state with no row
-      (decision #391), or when the shots checker cannot tell: they run `builds shots
-      states --at` the range's last commit `--against` the parent of its first
-      commit in the change's worktree, and print what it lists. Add each state
-      it lists as a row of the component's preview in the same change, so that
-      the component's own shot covers it.
-      Record stores every design place the range changes (a board, a
-      component folder, a spec section, alone or with the others) with no app work, and `places` is
-      optional: no app work item exists for a change before the person
-      approves it (decision #304). After the person approves, the design
-      session names each place's app work with `builds design amend N`, by
-      giving `places` an open item that does the app work, a new item (which
-      waits on this design change, so no one can take it before the board
-      lands), or how it was checked that the app already matches. That amend
-      keeps the person's approval (see amend). `builds land --design N` and
-      `design check` refuse until every place of the change names its app
-      work. A request may also give a place `null`, to name it without app
-      work. When the range changes shared design-system sources, `places`
-      also lists each component folder whose drawing changes, changed by the
-      range or not (it must exist), with `null` or its app work;
-      `no_app_place` says instead that no component's drawing changes (a
-      comment in the source, or a design system with no components). Record
-      rejects `no_app_place` when the request lists a component or the range
-      changes one. Shared files that are no source (a README, a build script)
-      change no drawing. For these files, the request gives only
-      `no_app_place`, unless `places` names a place.
-      A request holds no canvas or artifact link: no step that records,
-      reviews, approves or lands a design change needs claude.ai
-      (decision #702).
-      `fix` says what a change that changes no design fixes: boards made to
-      follow the design system's measures, a drawing mistake corrected, a
-      board deleted because the app can no longer reach the state it draws,
-      a board redrawn to draw what the app draws today, when the person
-      decided nothing about the difference, or a board redrawn where neither
-      it nor the app drew the screen as it should be and the person's
-      decisions, the spec or the platform's conventions settle what it
-      should be (bae's rule
-      projects/bae-rules/screen-content/the-design-session-settles-board-and-app-differences.md).
-      Such a change needs no `review` and is approved when recorded. An amend
-      without `fix` makes the change wait on the person's review again, unless
-      it changes no drawing (`builds design amend`).
-      `decision` is the id of the decision in the log in which the person
-      decided the change a board edit draws: a change to an existing screen
-      that the design system's existing components can draw, such as new words or
-      a button added to an alert. The implementing agent edits the board in
-      the commit that builds the change and records the edit with
-      `decision`. The decision is the person's approval, so the change needs
-      no `review` and is approved when recorded, so no later step names its
-      app work: record and amend refuse a request with `decision` that leaves
-      any place without app work, and one refusal names every such place. An
-      amend without `decision`
-      makes the change wait on the person's review again, unless it changes no
-      drawing (`builds design amend`). Record refuses an
-      id that is no decision of the log, and a request that gives both `fix`
-      and `decision`.
-      `review` is the review page: one heading, because the person reviews
-      one concern per change, and its boards (optional), each a board file
-      of the repo's design places that exists at the range's last commit,
-      with its caption, the theme it is drawn in and `show_now` (optional).
-      An entry gives a `component` (the name of a component of the design
-      system, whose folder holds a `preview.html` at the range's last
-      commit) in place of the `board` and its `theme`: the page then draws
-      the component's preview in place of a board, and a `component` entry
-      takes a caption, circles and `show_now` as a board does. A preview
-      has no theme, so an entry with a `component` and a `theme` is refused.
-      With `show_now` the page draws the preview as it stands on
-      origin/main beside the proposal, and a component with no preview
-      there has no now, so record and amend refuse `show_now` on it.
-      The recorder picks the fewest boards that show the proposed design,
-      each in a situation that fits it, and need not put every board the
-      change changes on the page (decision #369). A board may be on the page
-      twice, once per theme, and a board the change did not touch may be
-      there to compare. Each board shows its proposal alone, and with
-      `show_now` true the page also shows the board as it stands on
-      origin/main beside it. A board that is no file on origin/main has no
-      now, so record and amend refuse `show_now` on it. The page lists each
-      other board place of the change by name, folded, and the person opens
-      any of them to its proposal. A board file the range deletes needs no
-      answer or place on the page: the page lists it by name as
-      deleted, and it opens to its now.
-      `circles` on a board names what changed on it, and a board needs none
-      when its proposal shows the change without one (decision #369): one
-      circle per change, around the area that holds it, not one circle on
-      each element in it (decision #299). A circle gives the `selector` of a containing element or a `box`
-      on the board in pixels (x, y, width, height), and one of them. The page
-      circles each element that a circle's selector finds, on each side (now
-      and proposed) where the selector finds it, and draws a box on each side
-      it draws. To circle an element the board's markup has no selector for,
-      give the element an id or a class in the board, or give a box. `label` (optional) is
-      the words the circle shows when the person points at it, which the
-      page also lists under the board's caption. The page names each circle
-      whose selector is no CSS selector or finds nothing on either side. A
-      board that is no file on origin/main is new: it takes circles too,
-      which the page draws on the Proposed side.
-      `worktree` and the range's last commit are stored with the change, and
-      the page reads each board from that repo at that commit, so the commit
-      must stay in the repo while the change is open. A change recorded
-      before the last commit was kept draws nothing until it is amended. That
-      commit needs the design system's sources (design/system/tokens.json,
-      and the design/system/build-bundle.py that writes
-      design/system/components/bundle.css and bundle.js) and each board's
-      size in design/mocks/canvas.json.
-      Refused, naming each, when an answer names a place the range does not
-      change, `matches` has no how,
-      an item is closed or missing,
-      `review` is missing or has a heading with no text, a board of it is no
-      file, no board place or has no caption, a component of it has no
-      preview at the range's last commit, is no component name or has a
-      `theme`, an entry of it gives both or neither of `board` and
-      `component`, a board of it has no `theme`, a board or a component of
-      it that is no file on origin/main has `show_now`, a circle has no selector, an empty label
-      or a box with no width or height, or gives both or neither of a
-      selector and a box, or the range
-      changes no design files. A canvas.json the range changes is a place
-      to answer like any other, and is no board: it takes no place on the
-      review page.
-
-  {design amend}
-      The same over a new range, which N then holds to: a stored place the
-      range no longer changes (a board renamed before landing) drops out with
-      its place on the review page. `places` sets the app
-      work of each place it answers, replacing any it had; a place it gives
-      `null` or leaves out keeps the app work it has. `title` and
-      `details` are optional;
-      `worktree` replaces the one stored; `review`, when given, replaces the
-      whole page (left out, the page stays). The amend stores the new last commit and clears the
-      record that builds sent the recording session the approval message.
-      The amend keeps the person's approval when the change keeps its
-      places, deleted boards and review page, and the new last commit draws
-      every board and component of the change, and each changed source, the
-      same as the commit they approved did (as drawn by `builds shots draws`,
-      never by file bytes), as after a rebase onto a moved main that merged
-      lines into a board file, canvas.json or a component's source and
-      changed no drawing. Naming the app work of places changes none of these, so
-      the design session gives it after approval and the approval stays.
-      Otherwise the amend clears the approval, since the person
-      approved the boards the session drew before. An amend of a fix without
-      `fix`, or of a decided change without `decision`, keeps the fix or the
-      decision and the approval when the change keeps all of the above, and
-      otherwise clears the approval and the fix or decision.
-
-  {design approve}
-      Records the approval of open design change N, by the design session
-      that recorded it (decision #1422 in project bae), or by the session on
-      the person's word that they approve it. A change the person asked to
-      see first stays unapproved until they approve it, so the session never
-      approves it on its own judgment. The log names who approved. The same
-      approval again writes nothing, and the command sends nothing to any
-      session.
-
-  {design check}
-      Succeeds when one of the open changes N resolves each place the
-      commits change; one change that holds each changed board or component
-      (any of them, for a changed source) draws the same at its last commit
-      as the commits' last commit does (`builds shots draws`); one of them answers for
-      the shared files and sources; each change resolves or answers for
-      something the commits change; the person has approved each; and each
-      place names its app work. Otherwise it names what does not hold. builds land runs it once with
-      every change its --design flags name.
-
-  {design landed}
-      What builds land runs after the push, with SHAs on origin/main: records
-      them and closes N, which frees the items waiting on it. The same commits
-      again record once; other commits for a landed change are refused. Who
-      landed is --by, else DIR's claim.
-
-  {design title}
-      Prints the title of open design change N. builds land reads it as the
-      message of the commit that squashes the change's commits.
-
-  {design drop}
-      Closes open change N, which will not land, and records WHY as the
-      reason. The change leaves the Waiting on you tab and the open lists,
-      and `builds design show N` prints the reason. The command refuses a
-      change that is already closed, and a change that an open item waits
-      on: it names each such item and the `builds item wait ITEM --off
-      design:N` command that removes the item's wait.
-
-  {design show}
-  {design list}
-      `show` prints one design change, whether open, landed or dropped, and
-      for an open change that waits on the person's approval, where its
-      rules review stands; `list` prints the open ones, one line each.
+Commands that read git take a worktree DIR and find the project from its repo
+(or --project).
 
   {design render}
       Prints board BOARD of worktree DIR as one page of HTML, the way the
@@ -847,7 +564,7 @@ second message.
       design/system/tokens.json, as `design tokens-css` does. A board names a
       component with its bundle's namespace (Bae.MacButton is window.Bae's
       MacButton). Redirect it to a file and open that; it loads React and
-      Roboto from the net. The review page's frames load this page. Reads no
+      Roboto from the net. Reads no
       store.
 
   {design tokens-css}
@@ -1036,7 +753,7 @@ PROJECTS
       project publishes its boards as a claude.ai canvas, so the
       dashboard's Publish to claude.ai form takes its designs; without it
       the project publishes none. --design-places, --design-sources and --spec-files
-      give each repo's design files, one REPO:GLOB each (DESIGN CHANGES,
+      give each repo's design files, one REPO:GLOB each (DESIGN FILES,
       above). Refused when the store exists.
 
   {lists design-globs}
@@ -1046,8 +763,8 @@ PROJECTS
       glob flag given replaces that kind's globs for each repo it names; the
       other kinds and repos keep theirs. `builds
       health` names a repo whose main checkout has a design folder and that
-      no project gives --design-places globs, since the design session cannot
-      record a design change in that repo. A repo two projects hold needs
+      no project gives --design-places globs, since landing cannot tell which boards a
+      branch of that repo edits. A repo two projects hold needs
       the globs in one of them: the one whose design files it holds.
 
   {lists add-repo}

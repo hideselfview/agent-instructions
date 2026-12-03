@@ -1,5 +1,5 @@
-//! What every record shares: the id space (one for questions, items, design
-//! changes and decisions), the stamp of who and when, what a record is, where
+//! What every record shares: the id space (one for questions, items
+//! and decisions), the stamp of who and when, what a record is, where
 //! it is (open or closed), and how it leaves its list. Closing a record adds
 //! its `closing` row; the owners' own rows stay as they were (record.sql).
 
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::Result;
-use crate::lists::{DesignChange, Item, Lists, Question};
+use crate::lists::{Item, Lists, Question};
 
 /// A record's id, from one counter per project; printed `#N`. Commands take
 /// it as a bare number, since an unquoted `#12` is a comment in the shell.
@@ -95,9 +95,8 @@ pub enum How {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Record {
-    Question(Question),
-    Item(Item),
-    Design(DesignChange),
+    Question(Box<Question>),
+    Item(Box<Item>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -112,7 +111,6 @@ pub struct Closed {
 pub enum Kind {
     Question,
     Item,
-    Design,
     Decision,
 }
 
@@ -122,7 +120,6 @@ impl Kind {
         match self {
             Kind::Question => "question",
             Kind::Item => "item",
-            Kind::Design => "design",
             Kind::Decision => "decision",
         }
     }
@@ -131,7 +128,6 @@ impl Kind {
         match word {
             "question" => Kind::Question,
             "item" => Kind::Item,
-            "design" => Kind::Design,
             "decision" => Kind::Decision,
             other => unreachable!("record_kind_known holds, but the database has {other:?}"),
         }
@@ -141,7 +137,6 @@ impl Kind {
         match self {
             Kind::Question => "question",
             Kind::Item => "item",
-            Kind::Design => "design change",
             Kind::Decision => "decision",
         }
     }
@@ -209,7 +204,6 @@ impl How {
                 self,
                 How::Landed(_) | How::Finished(_) | How::Dropped(_) | How::MovedToStack(_)
             ),
-            Kind::Design => matches!(self, How::Landed(_) | How::Dropped(_)),
             Kind::Decision => false,
         }
     }
@@ -220,7 +214,6 @@ impl Record {
         match self {
             Record::Question(q) => q.id,
             Record::Item(i) => i.id,
-            Record::Design(d) => d.id,
         }
     }
 
@@ -228,7 +221,6 @@ impl Record {
         match self {
             Record::Question(q) => &q.title,
             Record::Item(i) => &i.title,
-            Record::Design(d) => &d.title,
         }
     }
 
@@ -236,7 +228,6 @@ impl Record {
         match self {
             Record::Question(_) => Kind::Question,
             Record::Item(_) => Kind::Item,
-            Record::Design(_) => Kind::Design,
         }
     }
 }
@@ -261,13 +252,6 @@ impl Lists {
                 kind: Kind::Item,
                 standing: Standing::Open,
                 title: &i.title,
-            });
-        }
-        if let Some(d) = self.design(id) {
-            return Some(Located {
-                kind: Kind::Design,
-                standing: Standing::Open,
-                title: &d.title,
             });
         }
         if let Some(d) = self.decision(id) {

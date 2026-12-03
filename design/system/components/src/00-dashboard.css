@@ -336,7 +336,7 @@ a.l-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
 .lane-now .waited { font-size: 12px; color: var(--muted); }
 .lane-why { font-size: 12px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
 /* A modal a lane's menu opens (Stats…, Build…, Scale logs…): a dialog over the
-   page, its title and Close in the head, as the design change review's. */
+   page, its title and Close in the head. */
 .lm-backdrop { background: rgba(0, 0, 0, 0.55); padding: 24px; border-radius: 8px; }
 .lane-modal { width: min(640px, 100%); margin: 0 auto; display: flex; flex-direction: column; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 12px; }
 .lm-head { display: flex; align-items: baseline; gap: 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }

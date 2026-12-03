@@ -237,7 +237,7 @@ fn lane_of_class(declaring: &[Lane], class: &str) -> Result<Lane> {
 }
 
 /// The lane a shots <prefix> starts with (`mac.welcome.` is the mac lane's).
-fn lane_of_prefix(prefix: &str, lanes: &[Lane]) -> Result<Lane> {
+pub(crate) fn lane_of_prefix(prefix: &str, lanes: &[Lane]) -> Result<Lane> {
     let first = prefix.split('.').next().unwrap_or("");
     match lanes.iter().find(|lane| lane.word() == first) {
         Some(lane) => Ok(*lane),
@@ -402,11 +402,6 @@ pub fn derive_and_run(
     }
     let asked_for_picks = !picks.is_empty();
     app_build::require_pickers(&config, &picks)?;
-    let waiting = match &lists {
-        Some(lists) => crate::app_waiting_shots::waiting_in(lists, repo, git_ref, &changed),
-        None => Vec::new(),
-    };
-    let picks = crate::app_waiting_shots::leave_out(picks, &waiting, &mut declarations, &commit)?;
     let use_cache = !fresh && Pick::prefixes(&picks).next().is_some();
     let records = if use_cache { store } else { None };
     let picks = if use_cache {

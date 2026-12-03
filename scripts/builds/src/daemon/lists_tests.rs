@@ -1,6 +1,6 @@
 use super::*;
 use crate::lists::Running;
-use crate::lists::fixtures::{NOON, db, design, item, make_store, read, stamp};
+use crate::lists::fixtures::{NOON, db, item, make_store, read, stamp};
 use crate::lists::store::load_all;
 use crate::testing::Scratch;
 use serde_json::json;
@@ -22,12 +22,8 @@ fn no_claims(_: &str) -> ClaimFacts {
     panic!("no item runs")
 }
 
-fn no_reviews(_: &str, _: crate::lists::Id) -> RulesReview {
-    panic!("no design change waits on approval")
-}
-
 fn error_of(snapshot: Snapshot) -> String {
-    let composed = compose(&snapshot, NOON, &no_claims, &no_reviews);
+    let composed = compose(&snapshot, &no_claims);
     assert_eq!(composed.len(), 1);
     let view = serde_json::to_value(&composed[0]).unwrap();
     assert_eq!(view["items"], json!([]));
@@ -63,9 +59,7 @@ fn no_project_is_an_error_and_a_failing_store_is_only_its_own_projects() {
             loaded("a", Ok(read(&db()))),
             loaded("b", Err("ids repeat".into())),
         ]),
-        NOON,
         &no_claims,
-        &no_reviews,
     );
     let views: Vec<serde_json::Value> = several
         .iter()
@@ -77,41 +71,6 @@ fn no_project_is_an_error_and_a_failing_store_is_only_its_own_projects() {
         (&json!("b"), &json!("ids repeat"))
     );
     assert_eq!(error_of(Err("listing failed".into())), "listing failed");
-}
-
-/// An open design change that waits on the person's approval carries where
-/// its rules review stands, and is under Waiting on you only once that
-/// review takes its branch (decision #362); an approved one carries nothing.
-#[test]
-fn a_design_change_to_approve_carries_its_rules_review() {
-    let db = db();
-    let waiting = design(&db);
-    let approved = design(&db);
-    crate::lists::design::approve(&db, approved, &stamp(NOON)).unwrap();
-    let snapshot: Snapshot = Ok(vec![loaded("demo", Ok(read(&db)))]);
-    let view_with = |review: RulesReview| {
-        let composed = compose(&snapshot, NOON, &no_claims, &|project, id| {
-            assert_eq!((project, id), ("demo", waiting));
-            review.clone()
-        });
-        serde_json::to_value(&composed[0]).unwrap()
-    };
-    let view = view_with(RulesReview::InReview);
-    let rules_review = |view: &serde_json::Value, id: crate::lists::Id| {
-        view["designs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|d| d["id"] == json!(id.0))
-            .unwrap()["rules_review"]
-            .clone()
-    };
-    assert_eq!(rules_review(&view, waiting), json!("in-review"));
-    assert_eq!(rules_review(&view, approved), json!(null));
-    assert_eq!(view["board"]["waiting"], json!(0));
-    let view = view_with(RulesReview::Read);
-    assert_eq!(rules_review(&view, waiting), json!("read"));
-    assert_eq!(view["board"]["waiting"], json!(1));
 }
 
 #[test]
@@ -140,15 +99,10 @@ fn a_running_item_carries_its_claim_facts_and_nothing_else_does() {
         note_state: Some("held".into()),
         waiting_to_land: 2,
     };
-    let composed = compose(
-        &snapshot,
-        NOON,
-        &|asked| {
-            assert_eq!(asked, worktree);
-            facts.clone()
-        },
-        &no_reviews,
-    );
+    let composed = compose(&snapshot, &|asked| {
+        assert_eq!(asked, worktree);
+        facts.clone()
+    });
     assert_eq!(composed.len(), 1);
     let view = serde_json::to_value(&composed[0]).unwrap();
     let find = |id: crate::lists::Id| {
@@ -313,24 +267,6 @@ fn the_feeds_own_reads_change_no_database_and_a_write_does() {
     assert_eq!(
         scan_databases(&places, &mut watches).unwrap().moved,
         vec![store.database()]
-    );
-}
-
-#[test]
-fn an_open_design_change_is_found_by_id_with_its_view_and_a_landed_or_missing_one_is_not() {
-    let db = db();
-    let id = design(&db);
-    let snapshot: Snapshot = Ok(vec![loaded("demo", Ok(read(&db)))]);
-    let (design, view) = open_design(&snapshot, "demo", id.0).expect("open");
-    let view = view.unwrap();
-    assert_eq!(
-        (design.id, design.worktree.as_str(), view.id),
-        (id, "/d/bae-worktrees/side-2", id)
-    );
-    assert!(open_design(&snapshot, "demo", id.0 + 1).is_none());
-    assert!(
-        open_design(&Ok(vec![]), "demo", id.0).is_none()
-            && open_design(&snapshot, "other", id.0).is_none()
     );
 }
 
@@ -589,85 +525,6 @@ fn a_running_items_condition_is_one_of_its_waits() {
     );
 }
 
-fn running_on_design(db: &rusqlite::Connection, change: crate::lists::Id) -> &'static str {
-    let waiting = item(db, vec![crate::lists::Wait::Design(change)]);
-    let here = "/d/bae-worktrees/side-2";
-    crate::lists::running::start(
-        db,
-        &[waiting],
-        &[Running {
-            worktree: here.into(),
-            branch: "b".into(),
-            brief: "plans/briefs/x.md".into(),
-            since: stamp(NOON),
-            tier: crate::model_tier::Tier::Implementation,
-        }],
-    )
-    .unwrap();
-    here
-}
-
-#[test]
-fn a_running_item_waits_on_the_persons_review_of_a_design_change_until_they_approve_it() {
-    let db = db();
-    let change = design(&db);
-    let here = running_on_design(&db, change);
-    let lists = read(&db);
-    let title = lists.design(change).unwrap().title.clone();
-    assert_eq!(
-        running_waits(&lists, here).unwrap(),
-        [crate::daemon::cards::ItemWait::Review {
-            id: change.0,
-            title
-        }]
-    );
-}
-
-#[test]
-fn a_running_item_waits_on_an_approved_design_change_to_land() {
-    let db = db();
-    let change = design(&db);
-    let here = running_on_design(&db, change);
-    crate::lists::design::approve(&db, change, &stamp(NOON)).unwrap();
-    let lists = read(&db);
-    let title = lists.design(change).unwrap().title.clone();
-    assert_eq!(
-        running_waits(&lists, here).unwrap(),
-        [crate::daemon::cards::ItemWait::Landing {
-            id: change.0,
-            title
-        }]
-    );
-}
-
-#[test]
-fn a_design_change_id_two_projects_both_hold_opens_by_its_project() {
-    let with_design = |name: &str| {
-        let db = db();
-        design(&db);
-        let mut lists = read(&db);
-        lists.project = name.to_string();
-        loaded(name, Ok(lists))
-    };
-    let both: Snapshot = Ok(vec![with_design("bae"), with_design("builds")]);
-    let id = lists_id_of_first_design(&both);
-    assert!(open_design(&both, "bae", id).is_some());
-    assert!(open_design(&both, "builds", id).is_some());
-    assert!(open_design(&both, "coven", id).is_none());
-    let one: Snapshot = Ok(vec![with_design("bae"), loaded("builds", Ok(read(&db())))]);
-    assert!(open_design(&one, "builds", id).is_none());
-}
-
-fn lists_id_of_first_design(snapshot: &Snapshot) -> u32 {
-    snapshot.as_deref().unwrap()[0]
-        .lists
-        .as_ref()
-        .unwrap()
-        .designs[0]
-        .id
-        .0
-}
-
 #[test]
 fn the_project_design_repo_reports_a_failed_snapshot() {
     let snapshot = Err("could not list the project stores".to_string());
@@ -687,12 +544,7 @@ fn the_design_repo_is_the_one_repo_with_design_places_and_any_design_places_give
         .design_places
         .insert("bae".into(), vec!["design/mocks/*.html".into()]);
     assert_eq!(design_repo(&lists).unwrap(), Some("bae"));
-    let one = compose(
-        &Ok(vec![loaded("a", Ok(lists.clone()))]),
-        NOON,
-        &no_claims,
-        &no_reviews,
-    );
+    let one = compose(&Ok(vec![loaded("a", Ok(lists.clone()))]), &no_claims);
     assert_eq!(
         serde_json::to_value(&one[0]).unwrap()["has_designs"],
         json!(true)
@@ -703,23 +555,13 @@ fn the_design_repo_is_the_one_repo_with_design_places_and_any_design_places_give
     let error = design_repo(&lists).unwrap_err().text();
     assert!(error.contains("in 2 repos (bae, coven)"), "{error}");
     // The page says why it draws no boards.
-    let several = compose(
-        &Ok(vec![loaded("a", Ok(lists.clone()))]),
-        NOON,
-        &no_claims,
-        &no_reviews,
-    );
+    let several = compose(&Ok(vec![loaded("a", Ok(lists.clone()))]), &no_claims);
     assert_eq!(
         serde_json::to_value(&several[0]).unwrap()["has_designs"],
         json!(true)
     );
     lists.design_places.clear();
-    let none = compose(
-        &Ok(vec![loaded("a", Ok(lists))]),
-        NOON,
-        &no_claims,
-        &no_reviews,
-    );
+    let none = compose(&Ok(vec![loaded("a", Ok(lists))]), &no_claims);
     assert_eq!(
         serde_json::to_value(&none[0]).unwrap()["has_designs"],
         json!(false)
@@ -730,25 +572,18 @@ fn the_design_repo_is_the_one_repo_with_design_places_and_any_design_places_give
 fn a_projects_lists_json_keeps_each_field_once_with_its_own_shape() {
     let db = db();
     let question = crate::lists::fixtures::question(&db);
-    let change = design(&db);
     let lists = read(&db);
-    let composed = compose(
-        &Ok(vec![loaded("demo", Ok(lists))]),
-        NOON,
-        &no_claims,
-        &|_, _| RulesReview::Read,
-    );
+    let composed = compose(&Ok(vec![loaded("demo", Ok(lists))]), &no_claims);
     // The page reads the text a client gets: a key that appears twice in it
     // keeps only its last value there.
     let text = serde_json::to_string(&Served { projects: composed }).unwrap();
-    for key in ["stack", "designs", "board"] {
+    for key in ["stack", "board"] {
         let count = text.matches(&format!("\"{key}\":")).count();
         assert_eq!(count, 1, "{key} appears {count} times in {text}");
     }
     let project = &serde_json::from_str::<serde_json::Value>(&text).unwrap()["projects"][0];
     assert_eq!(project["stack"][0]["id"], json!(question.0));
-    assert_eq!(project["designs"][0]["id"], json!(change.0));
-    assert_eq!(project["board"]["waiting"], json!(2));
+    assert_eq!(project["board"]["waiting"], json!(1));
     // A fixture gives the lists back as the daemon sends them.
     let read: Served = serde_json::from_str(&text).unwrap();
     assert_eq!(serde_json::to_string(&read).unwrap(), text);

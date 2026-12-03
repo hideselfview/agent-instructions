@@ -343,15 +343,6 @@ fn every_named_constraint_of_the_item_tables_refuses_its_row() {
             &[("item_id", v(good.0)), ("on_question", v(900))],
         ),
     );
-    refused.check_as(
-        "item_wait_design_target_exists",
-        "FOREIGN KEY",
-        plant(
-            &db,
-            "item_wait_design",
-            &[("item_id", v(good.0)), ("on_design", v(900))],
-        ),
-    );
     let _ = question;
     let note = [
         ("item_id", v(good.0)),
@@ -387,7 +378,6 @@ fn every_named_constraint_of_the_item_tables_refuses_its_row() {
         "item_area_exists",
         "item_wait_item_target_exists",
         "item_wait_question_target_exists",
-        "item_wait_design_target_exists",
     ]);
     refused.done();
 }

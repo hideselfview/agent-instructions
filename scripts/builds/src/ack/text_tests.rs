@@ -72,7 +72,7 @@ const COORDINATOR_HEADINGS: [&str; 4] = [
     "DISPATCH",
     "HEALTH CHECK",
 ];
-const DESIGN_HEADINGS: [&str; 2] = ["DESIGN CHANGES", "PUBLISHING DESIGNS"];
+const DESIGN_HEADINGS: [&str; 2] = ["BOARD EDITS", "PUBLISHING DESIGNS"];
 
 fn headings_of(text: &Text, section: &str) -> Vec<String> {
     let section = text.sections.iter().find(|s| s.name == section).unwrap();

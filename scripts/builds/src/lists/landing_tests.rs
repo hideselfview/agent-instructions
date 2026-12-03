@@ -409,10 +409,7 @@ fn an_item_in_two_repos_is_taken_in_both_and_shown_in_both() {
         "{line}"
     );
     // The view the dashboard reads lists both.
-    let view = serde_json::to_value(
-        crate::lists::view::View::build(&lists, crate::lists::fixtures::NOON).unwrap(),
-    )
-    .unwrap();
+    let view = serde_json::to_value(crate::lists::view::View::build(&lists).unwrap()).unwrap();
     let repos: Vec<&str> = view["items"][0]["running"]
         .as_array()
         .unwrap()

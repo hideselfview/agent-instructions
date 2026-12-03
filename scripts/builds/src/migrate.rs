@@ -231,13 +231,16 @@ const BEFORE_APP_BUILD_STEP_PEAKS_STAMP: i64 = 1_147_288_185;
 /// agent was an implementing agent or a planner, and had a brief.
 const BEFORE_JUDGE_AGENT_STAMP: i64 = 480_091_065;
 
+/// The stamp of the schema before builds stopped keeping design changes.
+const BEFORE_NO_DESIGN_CHANGES_STAMP: i64 = 954_533_374;
+
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
 /// move from this schema, since every store carries this stamp: the change
 /// adds the move, puts this stamp at the end of `STAMPS` under a name that
 /// says what the schema lacked, and sets this to the new schema's stamp, which
 /// the compiler's error names.
-const SCHEMA_STAMP: i64 = 954_533_374;
+const SCHEMA_STAMP: i64 = 1_711_031_542;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -247,7 +250,7 @@ const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves, oldest schema first.
 /// A new move adds the stamp of the schema before it at the end.
-const STAMPS: [i64; 60] = [
+const STAMPS: [i64; 61] = [
     BEFORE_CONDITION_ENDERS_STAMP,
     BEFORE_ITEM_EVENT_STAMP,
     BEFORE_LAND_RUN_STAMP,
@@ -308,6 +311,7 @@ const STAMPS: [i64; 60] = [
     BEFORE_APP_BUILD_BASES_STAMP,
     BEFORE_APP_BUILD_STEP_PEAKS_STAMP,
     BEFORE_JUDGE_AGENT_STAMP,
+    BEFORE_NO_DESIGN_CHANGES_STAMP,
 ];
 
 /// Whether a store stamped <found> comes before the move that follows the
@@ -477,42 +481,11 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
     if before(found, BEFORE_JUDGE_TOLD_STAMP) {
         tx.execute_batch(db::JUDGE_TOLD_PART).sql()?;
     }
-    // Every store from before the circles around a box gets their empty
-    // table: no review board has one yet.
-    if before(found, BEFORE_DESIGN_CIRCLE_BOX_STAMP) {
-        tx.execute_batch(db::DESIGN_CIRCLE_BOX_PART).sql()?;
-    }
-    // Every store from before a design place could name no app work yet gets
-    // the place table again with the check that allows it; each place keeps
-    // its app work.
-    if before(found, BEFORE_DESIGN_PLACE_NAMING_STAMP) {
-        crate::lists::design::allow_places_with_no_app_work(&tx)?;
-    }
-    // Every store from before the review section kept only its heading gets
-    // the table again without the words; each change keeps its heading.
-    if before(found, BEFORE_REVIEW_SECTION_HEADING_ONLY_STAMP) {
-        crate::lists::design::drop_review_section_words(&tx)?;
-    }
-    // Every store whose schema held the variants of a design change loses
-    // their tables, and with them the versions they kept: scratch boards in
-    // the worktrees replace them, and nothing reads the variants.
-    if !before(found, BEFORE_DESIGN_VARIANTS_STAMP)
-        && before(found, BEFORE_DESIGN_VARIANTS_LEFT_STAMP)
-    {
-        tx.execute_batch("DROP TABLE design_variant;\nDROP TABLE design_variants;")
-            .sql()?;
-    }
     // Every store from before a landing's steps took the app wait and the
     // app build gets the steps' table again with the check that allows them;
     // each step keeps its row.
     if before(found, BEFORE_LAND_APP_STEPS_STAMP) {
         crate::land_run::allow_app_steps(&tx)?;
-    }
-    // Every store from before a review board said whether the page shows its
-    // now gets the board table again with the column; each board keeps its
-    // circles and shows its now, as every board's page did then.
-    if before(found, BEFORE_REVIEW_BOARD_SHOW_NOW_STAMP) {
-        crate::lists::design::add_review_board_show_now(&tx)?;
     }
     // Every store from before an app build run could end stopped gets the
     // runs' table again with how each run ended, and the steps' table again
@@ -571,17 +544,6 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
     if before(found, BEFORE_ACK_UNREAD_STAMP) {
         crate::ack::record::drop_unread(&tx)?;
     }
-    // Every store from before a review page's entry could be a component's
-    // preview gets the entry table again with the component's column; each
-    // entry keeps its board and theme.
-    if before(found, BEFORE_REVIEW_COMPONENT_STAMP) {
-        crate::lists::design::add_review_component(&tx)?;
-    }
-    // Every store from before a design change could delete a component gets
-    // the deleted places' table again, which accepts a folder; each row stays.
-    if before(found, BEFORE_DELETED_COMPONENT_STAMP) {
-        crate::lists::design::allow_deleted_components(&tx)?;
-    }
     // A store from before an app build run could end stopped got the steps'
     // table with the column from `record_stopped_runs` above. Every later
     // store from before builds recorded whether each step ran at the merge
@@ -602,7 +564,6 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
         crate::review::record::allow_unreported_tokens(&tx, &texts)?;
     }
     if before(found, BEFORE_CODEX_INBOX_STAMP) {
-        crate::lists::design_session::move_legacy_destination(&tx)?;
         crate::lists::publish::move_legacy_destination(&tx)?;
         if !before(found, BEFORE_JUDGE_STAMP) {
             crate::review::judge::move_legacy_judge(&tx)?;
@@ -648,12 +609,6 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
     // finding gets the empty table of corrections.
     if before(found, BEFORE_KEPT_CORRECTION_STAMP) {
         tx.execute_batch(db::REVIEW_KEPT_CORRECTION_PART).sql()?;
-    }
-    // Every store from before a design change stopped keeping the canvas link
-    // of each board loses the links' table: claude.ai is only for publishing,
-    // and nothing reads the links.
-    if before(found, BEFORE_NO_BOARD_LINK_STAMP) {
-        tx.execute_batch("DROP TABLE design_board;").sql()?;
     }
     // Every store from before `builds agent run` recorded the agents it
     // starts gets the empty tables of agents.
@@ -734,6 +689,11 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
     if !before(found, BEFORE_AGENT_RECORD_STAMP) && before(found, BEFORE_JUDGE_AGENT_STAMP) {
         crate::agent_record::allow_judge(&tx)?;
     }
+    // Every store from before builds stopped keeping design changes loses the
+    // design changes, open or landed, and their tables.
+    if before(found, BEFORE_NO_DESIGN_CHANGES_STAMP) {
+        drop_design_changes(&tx)?;
+    }
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
         .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
@@ -764,6 +724,59 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
     }
     crate::output::note(format!("moved {} to today's schema", path.display()));
     Ok(())
+}
+
+/// Drops every design change a store holds and the tables that held them: the
+/// records, how each closed, the waits of items on them and the origin of any
+/// item or question that one made. A board edit is a change of its branch
+/// now, and the person's approval is a decision.
+fn drop_design_changes(tx: &Connection) -> Result<()> {
+    tx.execute_batch(
+        "UPDATE item SET origin = NULL WHERE origin IN (SELECT id FROM record WHERE kind = 'design');
+         UPDATE question SET origin = NULL WHERE origin IN (SELECT id FROM record WHERE kind = 'design');
+         DELETE FROM closing WHERE kind = 'design';
+         DROP TABLE IF EXISTS item_wait_design;
+         DROP TABLE IF EXISTS design_session;
+         DROP TABLE IF EXISTS review_circle_box;
+         DROP TABLE IF EXISTS review_circle;
+         DROP TABLE IF EXISTS review_board;
+         DROP TABLE IF EXISTS review_section;
+         DROP TABLE IF EXISTS design_deleted;
+         DROP TABLE IF EXISTS design_tip;
+         DROP TABLE IF EXISTS design_place;
+         DROP TABLE IF EXISTS design_board;
+         DROP TABLE IF EXISTS design_variant;
+         DROP TABLE IF EXISTS design_variants;
+         DROP TABLE IF EXISTS design_decision;
+         DROP TABLE IF EXISTS design_fix;
+         DROP TABLE IF EXISTS design_approval;
+         DROP TABLE IF EXISTS design;
+         DELETE FROM record WHERE kind = 'design';",
+    )
+    .sql()?;
+    // The two tables whose checks named the design kind, made again as
+    // record.sql writes them: each row stays.
+    let schema = include_str!("lists/record.sql");
+    db::remake_table(
+        tx,
+        "record",
+        db::statement(schema, "CREATE TABLE record (", ") STRICT;"),
+        |db| {
+            db.execute_batch("INSERT INTO record SELECT * FROM record_old")
+                .sql()
+        },
+        &[],
+    )?;
+    db::remake_table(
+        tx,
+        "closing",
+        db::statement(schema, "CREATE TABLE closing (", ") STRICT;"),
+        |db| {
+            db.execute_batch("INSERT INTO closing SELECT * FROM closing_old")
+                .sql()
+        },
+        &[],
+    )
 }
 
 /// Drops the table of the branches over the review's cap, after it settles

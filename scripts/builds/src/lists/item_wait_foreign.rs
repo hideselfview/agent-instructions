@@ -222,7 +222,7 @@ pub fn resolve(database: Option<&Path>, lists: &Lists) -> Vec<ForeignItem> {
         .closed
         .iter()
         .filter_map(|closed| match &closed.record {
-            Record::Item(item) => Some(item),
+            Record::Item(item) => Some(&**item),
             _ => None,
         });
     let mut named: Vec<(&str, Id)> = lists

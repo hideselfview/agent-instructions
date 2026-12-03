@@ -88,8 +88,7 @@ pub struct RunPlace {
 }
 
 /// What a span of a run is: the worktree's claim note said held, or the
-/// item waited on a question or on a design change the person had not
-/// approved.
+/// item waited on a question the person had not answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SpanKind {

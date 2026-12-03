@@ -20,15 +20,15 @@ fn a_side_worktree_path_names_its_repo_and_checkout() {
 
 #[test]
 fn wire_shapes_are_the_plans() {
-    let wait: Vec<Wait> =
-        serde_json::from_str(r#"[{"item":4},{"question":3},{"design":9},{"condition":{"text":"quiet","until":"coordinator"}}]"#)
-            .unwrap();
+    let wait: Vec<Wait> = serde_json::from_str(
+        r#"[{"item":4},{"question":3},{"condition":{"text":"quiet","until":"coordinator"}}]"#,
+    )
+    .unwrap();
     assert_eq!(
         wait,
         vec![
             Wait::Item(Id(4)),
             Wait::Question(Id(3)),
-            Wait::Design(Id(9)),
             Wait::condition("quiet", crate::lists::Ender::Coordinator)
         ]
     );

@@ -8,17 +8,14 @@
 //! arguments. builds gives the checker a cache folder in the build volume's
 //! caches, where it keeps the Chrome it pins and builds the design system.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use boards::app_build::Platform;
 pub use shots::{CheckerVersions, Versions};
 
-use crate::fail;
-use crate::fail::{Context, Result};
+use crate::fail::Result;
 use crate::places::Places;
-use crate::tool::Tool;
 
 /// The versions of the shots checker this program is built with (build.rs):
 /// the ones `builds shots version` prints. builds caches board pictures by the
@@ -59,27 +56,6 @@ pub fn folders(places: &Places) -> boards::Folders {
         fonts: places.fonts.clone(),
         volume: places.root.clone(),
     }
-}
-
-/// Fails, with what the checker printed, when the boards at <tip> of the
-/// repo at <top> draw a component state that no preview row shows and that
-/// the listing at <base> does not hold (`builds shots states --at <tip>
-/// --against <base>`), or when the checker cannot tell.
-pub fn require_states_shown(tool: &Tool, top: &Path, tip: &str, base: &str) -> Result<()> {
-    let ran = Command::new(&tool.program)
-        .args(["shots", "states", "--at", tip, "--against", base])
-        .current_dir(top)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .context(|| format!("running {} shots states", tool.program.display()))?;
-    if !ran.status.success() {
-        fail!(
-            "the shots checker refuses the change ({}):\n{}",
-            ran.status,
-            String::from_utf8_lossy(&ran.stderr).trim_end()
-        );
-    }
-    Ok(())
 }
 
 /// The picture folder of the repo that the working directory is in, where the

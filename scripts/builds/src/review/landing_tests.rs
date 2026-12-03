@@ -983,40 +983,6 @@ fn a_branch_called_mechanical_lands_with_land_saying_who_and_why() {
     );
 }
 
-/// The branch's two reviewed commits as one commit with a new message and
-/// the same tree, as land's squash of a design change builds it.
-fn squash_two(side: &Path, message: &str) -> String {
-    crate::testing::git(side, &["reset", "-q", "--soft", "HEAD~2"]);
-    crate::testing::git(side, &["commit", "-q", "-m", message]);
-    head(side)
-}
-
-/// Whether land's check of a branch it squashed takes <shas>.
-fn check_squashed(demo: &Demo, fake: &Fake, side: &Path, shas: &[String]) -> bool {
-    verdict_checked(demo, fake, side, shas, CodeCheck::Squashed("HEAD"))
-        .1
-        .is_none()
-}
-
-/// A squash that leaves the net change as the review read it needs no new
-/// review, though its message is new; a squash of changed files does.
-#[test]
-fn a_squash_with_the_reviewed_net_change_lands_without_a_new_review() {
-    let demo = demo("landing-squashed");
-    let fake = fake(&demo.scratch.dir);
-    commit_text_group(&fake);
-    let side = demo.add_side(1, "agent", "work");
-    commit_text(&side, "a.rs", "keep\n", "Add a");
-    commit_text(&side, "a.rs", "keep\nmore\n", "Add more");
-    review_of(&demo, &fake, &side);
-    let squashed = [squash_two(&side, "One change")];
-    assert!(verdict_of(&demo, &fake, &side, &squashed).1.is_some());
-    assert!(check_squashed(&demo, &fake, &side, &squashed));
-    commit_text(&side, "a.rs", "keep\nmore\nand more\n", "Add and more");
-    let changed = [head(&side)];
-    assert!(!check_squashed(&demo, &fake, &side, &changed));
-}
-
 /// A branch whose review closed a finding in a.rs on a change to b.rs, and
 /// whose head then puts b.rs back. Returns the finding and the head commit.
 fn closed_then_undone(demo: &Demo, fake: &Fake, side: &Path) -> (i64, String) {

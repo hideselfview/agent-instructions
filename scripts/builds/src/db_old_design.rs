@@ -1,4 +1,9 @@
--- Design changes: a change to the design files, recorded when its boards are
+//! The schema pieces of the design changes that builds stopped keeping, as the
+//! migration tests put them back into today's schema to build every older
+//! schema (`db::parts_with_design`). No code outside the tests reads them.
+
+/// `lists/design.sql` as it was.
+pub const DESIGN: &str = r"-- Design changes: a change to the design files, recorded when its boards are
 -- drawn. design.rs owns these tables and is the only code that writes them.
 -- What landed is the change's closing and its commits, not stored here.
 
@@ -111,3 +116,73 @@ CREATE TABLE design_tip (
     design_id INTEGER PRIMARY KEY REFERENCES design (id) ON DELETE CASCADE,
     tip TEXT NOT NULL CONSTRAINT design_tip_is_a_commit CHECK (length(tip) >= 7 AND tip NOT GLOB '*[^0-9a-f]*')
 ) STRICT;
+";
+
+/// `lists/design_session.sql` as it was.
+pub const DESIGN_SESSION: &str = r"-- The session that recorded a design change, as its own inbox: where the
+-- approval is sent so that session lands the change. design.rs owns this table
+-- and is the only code that writes it. The token is that session's secret for
+-- its inbox: it stays in this table, and nothing prints it, logs it, puts it on
+-- a page or returns it in JSON.
+CREATE TABLE IF NOT EXISTS design_session (
+    design_id INTEGER PRIMARY KEY REFERENCES design (id) ON DELETE CASCADE,
+    runtime TEXT NOT NULL CONSTRAINT design_session_runtime_known CHECK (runtime IN ('claude', 'codex')),
+    address TEXT NOT NULL CONSTRAINT design_session_address_matches_runtime CHECK (
+        (runtime = 'claude' AND substr(address, 1, 1) = '/' AND instr(address, char(0)) = 0) OR
+        (runtime = 'codex' AND length(CAST(address AS BLOB)) = 36
+            AND substr(address, 9, 1) = '-' AND substr(address, 14, 1) = '-'
+            AND substr(address, 19, 1) = '-' AND substr(address, 24, 1) = '-'
+            AND length(replace(address, '-', '')) = 32
+            AND replace(address, '-', '') NOT GLOB '*[^0-9a-f]*')
+    ),
+    token TEXT CONSTRAINT design_session_token_is_claude_inbox_secret CHECK (token IS NULL OR (runtime = 'claude' AND trim(token) <> '')),
+    -- NULL before approval, then whether builds could confirm delivery.
+    -- An amend clears the result.
+    told TEXT CONSTRAINT design_session_told_known CHECK (told IS NULL OR told IN ('unconfirmed', 'delivered', 'queued', 'ended'))
+) STRICT;
+";
+
+/// `lists/design_circle_box.sql` as it was.
+pub const DESIGN_CIRCLE_BOX: &str = r"-- A circle of a review board that surrounds a box on the board, not the
+-- elements of a selector (design_circle_box.rs owns this table and is the only
+-- code that writes it). `review_circle` holds the circles of a selector. A board's
+-- circles read in the order of their positions across both tables, and a
+-- position is in one of them.
+CREATE TABLE review_circle_box (
+    design_id INTEGER NOT NULL,
+    board INTEGER NOT NULL,
+    position INTEGER NOT NULL CONSTRAINT review_circle_box_position_not_negative CHECK (position >= 0),
+    -- The box in board pixels: its left and top edge, its width and height.
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    width INTEGER NOT NULL CONSTRAINT review_circle_box_width_is_positive CHECK (width > 0),
+    height INTEGER NOT NULL CONSTRAINT review_circle_box_height_is_positive CHECK (height > 0),
+    label TEXT CONSTRAINT review_circle_box_label_says_something CHECK (label IS NULL OR trim(label) <> ''),
+    PRIMARY KEY (design_id, board, position),
+    CONSTRAINT review_circle_box_is_on_a_board FOREIGN KEY (design_id, board) REFERENCES review_board (design_id, position) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+";
+
+/// `lists/record.sql` as it was: its kinds and closings took a design change.
+pub fn record_with_design(record: &str) -> String {
+    record
+        .replacen(
+            "('question', 'item', 'decision')",
+            "('question', 'item', 'design', 'decision')",
+            1,
+        )
+        .replacen(
+            "            WHEN 'item' THEN how IN ('landed', 'finished', 'dropped', 'moved-to-stack')\n",
+            "            WHEN 'item' THEN how IN ('landed', 'finished', 'dropped', 'moved-to-stack')\n            WHEN 'design' THEN how IN ('landed', 'dropped')\n",
+            1,
+        )
+}
+
+/// `lists/item.sql` as it was: an item could wait on a design change.
+pub fn item_with_design(item: &str) -> String {
+    item.replacen(
+        "CREATE INDEX item_wait_question_target ON item_wait_question (on_question);\n",
+        "CREATE INDEX item_wait_question_target ON item_wait_question (on_question);\n\nCREATE TABLE item_wait_design (\n    item_id INTEGER NOT NULL REFERENCES item (id),\n    on_design INTEGER NOT NULL REFERENCES design (id),\n    PRIMARY KEY (item_id, on_design)\n) STRICT, WITHOUT ROWID;\nCREATE INDEX item_wait_design_target ON item_wait_design (on_design);\n",
+        1,
+    )
+}

@@ -343,17 +343,6 @@ a.l-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
 .l-start:disabled { opacity: .5; cursor: default; }
 .l-start:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .l-note { background: var(--waiting-bg); border-radius: 8px; padding: 6px 10px; font-size: 13px; line-height: 1.4; color: var(--text-2); overflow-wrap: anywhere; }
-.l-details { align-self: flex-start; font: 13px var(--sans); color: var(--muted); background: transparent; border: 0; padding: 0; cursor: pointer; display: flex; align-items: baseline; gap: 8px; }
-.l-details::before { content: "▸"; color: var(--muted-2); font-size: 11px; width: 10px; flex: none; }
-.l-details:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.review { padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); width: min(1500px, 96vw); height: 94vh; max-width: none; max-height: none; }
-.review[open] { display: flex; flex-direction: column; }
-.review::backdrop { background: rgba(0, 0, 0, 0.55); }
-.rv-head { display: flex; align-items: baseline; gap: 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
-.rv-head .rv-title { font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.rv-head a { color: var(--accent); }
-.rv-head button { font: 13px var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 3px 12px; cursor: pointer; }
-.rv-frame { flex: 1; border: 0; width: 100%; min-height: 0; background: var(--surface); }
 .l-flash { animation: l-flash 1.6s ease-out; }
 </style>
 </head>
@@ -392,10 +381,6 @@ a.l-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
   <div class="l-body" id="l-body"><div class="l-empty">Reading the lists</div></div>
 </aside>
 </div>
-<dialog class="review" id="review" aria-label="Design change review">
-  <div class="rv-head"><span class="rv-title" id="rv-title"></span><a id="rv-open" target="_blank" rel="noopener">Open in its own tab</a><button type="button" id="rv-close">Close</button></div>
-  <iframe class="rv-frame" id="rv-frame" title="Design change review"></iframe>
-</dialog>
 <dialog class="lane-dlg" id="lane-modal" aria-labelledby="lm-title">
   <div class="lm-head" id="lm-head"></div>
   <div class="lm-body" id="lm-body"></div>
@@ -1677,21 +1662,16 @@ function questionRow(q) {
       md(q.details)),
     "l-work");
 }
-// Design changes that wait on your review: recorded, not approved, not landed,
-// and read by their rules review (board.rs, to_review).
-function toReview(g) { return !g.closed && !g.approved && g.rules_review === "read"; }
-function reviews() { return lists.designs.filter(toReview); }
 function heldWorks() { return lists.board.works.filter(w => w.tab === "waiting"); }
 // The questions and held work Waiting on you shows while the reader has chosen no tag.
 function stackEntries() { return {own: lists.stack, held: heldWorks()}; }
-// With a tag chosen, only the questions and held work that carry it; design
-// changes carry no tags. With a kind chosen, only the questions of that kind.
+// With a tag chosen, only the questions and held work that carry it. With a
+// kind chosen, only the questions of that kind.
 function stackShown() {
   const {own, held} = stackEntries();
   const kind = chosen("stack-kind", KINDS);
   return {
     own: own.filter(q => tagged(q.trail.tags) && (!kind || q.kind === kind)),
-    review: tagFilter || kind ? [] : reviews(),
     held: kind ? [] : held.filter(w => tagged(workTags(w))),
   };
 }
@@ -1707,14 +1687,12 @@ function questionSections(own) {
   return part("questions", "Questions", own);
 }
 function stackItems() {
-  const {own, review, held} = stackShown();
-  if (!own.length && !review.length && !held.length) {
+  const {own, held} = stackShown();
+  if (!own.length && !held.length) {
     return [empty(chosen("stack-kind", KINDS) ? "No entry of the chosen kind waits on you."
       : tagFilter ? "Nothing tagged " + tagFilter + " waits on you." : "Nothing waits on you.")];
   }
   const out = [];
-  if (review.length) out.push({key: "reviews", data: review, make: () => section("Design changes to review", review.length,
-    h("div", {class: "l-works"}, review.map(designRow)))});
   if (held.length) out.push({key: "held", data: held, make: () => section("Running work held on you", held.length,
     h("div", {class: "l-works"}, held.map(workRow)))});
   return [...out, ...questionSections(own)];
@@ -1826,12 +1804,10 @@ function runningWorks() { return lists.board.works.filter(w => w.tab === "runnin
 function runningShown() {
   return {
     works: runningWorks().filter(w => tagged(workTags(w))),
-    drawn: tagFilter ? [] : lists.designs.filter(g => !g.closed && g.approved),
-    inReview: tagFilter ? [] : lists.designs.filter(g => !g.closed && !g.approved && !toReview(g)),
   };
 }
 function runningItems() {
-  const {works, drawn, inReview} = runningShown();
+  const {works} = runningShown();
   const ready = works.filter(w => checkoutState(w) === "ready-to-land");
   const reviewing = works.filter(w => checkoutState(w) === "in-review");
   const working = works.filter(w => !ready.includes(w) && !reviewing.includes(w));
@@ -1842,10 +1818,6 @@ function runningItems() {
     h("div", {class: "l-works"}, reviewing.map(workRow)))});
   if (ready.length) out.push({key: "ready", data: ready, make: () => section("Ready to land", ready.length,
     h("div", {class: "l-works"}, ready.map(workRow)))});
-  if (inReview.length) out.push({key: "designs-review", data: inReview, make: () => section("Design changes in review", inReview.length,
-    h("div", {class: "l-works"}, inReview.map(designRow)))});
-  if (drawn.length) out.push({key: "drawn", data: drawn, make: () => section("Design changes being drawn", drawn.length,
-    h("div", {class: "l-works"}, drawn.map(designRow)))});
   return out.length ? out : [empty(tagFilter ? "Nothing tagged " + tagFilter + " is running." : "Nothing is running.")];
 }
 // The items Queue shows while the reader has chosen no tag.
@@ -1933,55 +1905,12 @@ function backlogItems() {
   return out;
 }
 
-// ---- Design
-// A design change is a light card, like a question's: what it blocks, who
-// recorded it and when. Details opens its review page over the dashboard; one
-// that landed has no page, only its words.
-const sessionNote = {
-  unrecorded: "No session is recorded for it, so the next design session lands it.",
-  told: "The session that recorded it was told to land it.",
-  queued: "Codex queued the approval. Resume the design thread to deliver it.",
-  unconfirmed: "Builds has yet to confirm delivery. Tell the design session it can land the change.",
-  ended: "The session that recorded it has ended, so the next design session lands it.",
-};
-function designRow(g) {
-  const direct = g.blocks.length;
-  const body = () => h("div", {class: "l-plain"},
-    direct ? h("div", {class: "l-facts"},
-      fact("Blocks", plural(direct, "item", "items") + ":"),
-      h("ul", {class: "l-list"}, g.blocks.map(b => h("li", {}, recLink(b.id, b.title))))) : fact("Blocks nothing."),
-    g.landed.length ? fact("Landed:", g.landed.map(l => l.commits.join(" ") + " " + stamp(l.at)).join("; ")) : null,
-    g.approved ? fact("Approved, waiting to land:", stamp(g.approved.at)) : null,
-    g.rules_review && g.rules_review.unread ? fact("The daemon can't read its rules review:", g.rules_review.unread)
-      : g.rules_review === "checking-design" ? fact("Builds is checking design coverage.")
-      : !g.closed && !g.approved && !toReview(g) ? fact("In review: you review it once its rules review has read its branch and no finding waits.") : null,
-    g.decision ? fact("The person decided the change in decision #" + g.decision.id + ": " + g.decision.title + ". The coordinator lands it with its item.") : null,
-    g.approved && !g.decision && sessionNote[g.session] ? fact(sessionNote[g.session]) : null,
-    h("span", {class: "l-sub"}, "#" + g.id + " · ", opened(g, "Recorded")),
-    g.closed ? md(g.details) : h("button", {type: "button", class: "l-details", onclick: () => openReview(g)}, "Details"));
-  return fold("g:" + g.id, g.id,
-    [h("span", {class: "l-title"}, idChip(g.id), g.title), h("span", {class: "l-wt"}, repoDisplayName(g.repo) + " design")], body, "l-work");
-}
-const reviewDialog = document.getElementById("review"), reviewFrame = document.getElementById("rv-frame");
-// The review page of an open design change, drawn by the daemon from the
-// change's worktree each time it loads.
-function openReview(g) {
-  const url = "/design/" + encodeURIComponent(lists.project) + "/" + g.id;
-  document.getElementById("rv-title").textContent = g.title + " (#" + g.id + ")";
-  document.getElementById("rv-open").href = url;
-  reviewFrame.src = url;
-  reviewDialog.showModal();
-}
-document.getElementById("rv-close").addEventListener("click", () => reviewDialog.close());
-reviewDialog.addEventListener("click", e => { if (e.target === reviewDialog) reviewDialog.close(); });
-reviewDialog.addEventListener("close", () => { reviewFrame.src = "about:blank"; });
 // ---- The sidebar
 function indexLists() {
   index = new Map();
   for (const q of lists.stack) index.set(q.id, {tab: "stack", key: "q:" + q.id, title: q.title});
   for (const it of lists.items) index.set(it.id, {tab: it.state === "backlog" ? "backlog" : "queue", key: "i:" + it.id, title: it.title});
   for (const w of lists.board.works) for (const i of w.items) index.set(i.id, {tab: w.tab === "waiting" ? "stack" : "running", key: "i:" + w.items[0].id, title: i.title});
-  for (const g of lists.designs) if (!g.closed) index.set(g.id, {tab: toReview(g) ? "stack" : "running", key: "g:" + g.id, title: g.title});
 }
 // `next` is {projects: [one lists JSON each]}; the sidebar shows the chosen one.
 function setLists(next) {
@@ -2041,8 +1970,8 @@ function filtered() {
 // the same entries.
 function tabCounts() {
   const stack = stackShown(), running = runningShown();
-  return {stack: String(stack.own.length + stack.review.length + stack.held.length),
-    running: String(running.works.length + running.drawn.length), queue: String(queueShown().length),
+  return {stack: String(stack.own.length + stack.held.length),
+    running: String(running.works.length), queue: String(queueShown().length),
     backlog: String(backlogShown().length)};
 }
 function renderLists() {

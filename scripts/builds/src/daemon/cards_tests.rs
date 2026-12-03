@@ -291,95 +291,6 @@ fn an_item_that_waits_on_another_item_names_it_in_the_pill_and_stays_working() {
 }
 
 #[test]
-fn an_item_that_waits_on_an_approved_design_change_names_it_in_the_pill_and_stays_working() {
-    let card = waiting(
-        "working",
-        ItemWait::Landing {
-            id: 428,
-            title: "Heading row".into(),
-        },
-    );
-    assert_eq!(card.chip, Some("Working".to_string()));
-    assert_eq!(
-        card.pill,
-        pill(
-            "After #428",
-            "Waits on design change 428 to land: Heading row"
-        )
-    );
-}
-
-#[test]
-fn an_item_that_waits_on_a_design_review_names_the_change_in_the_pill() {
-    let card = waiting(
-        "waiting-on-you",
-        ItemWait::Review {
-            id: 428,
-            title: "Heading row".into(),
-        },
-    );
-    assert_eq!(
-        card.pill,
-        pill(
-            "Review #428",
-            "Waits on your review of design change 428: Heading row"
-        )
-    );
-}
-
-#[test]
-fn a_design_branch_no_recorded_change_covers_says_it_waits_on_a_design_change() {
-    let card = words(
-        &card(Some("ready-to-land"), claim(Some("note")), Some(0)),
-        st("ready-to-land"),
-        &[],
-        &[ItemWait::Unrecorded],
-    );
-    assert_eq!(card.chip, Some("Ready to land".to_string()));
-    assert_eq!(
-        card.pill,
-        pill(
-            "No design change",
-            "Waits until a recorded design change covers the design files its commits change."
-        )
-    );
-}
-
-#[test]
-fn a_design_branch_with_no_running_item_shows_its_note_and_the_change_in_the_pill() {
-    let review = ItemWait::Review {
-        id: 1419,
-        title: "AirPlay PIN sheet".into(),
-    };
-    let noted = words(
-        &card(
-            Some("waiting-on-you"),
-            claim(Some("Drawing the sheet.")),
-            Some(0),
-        ),
-        st("waiting-on-you"),
-        &[],
-        std::slice::from_ref(&review),
-    );
-    assert!(noted.items.is_empty());
-    assert_eq!(noted.note.as_deref(), Some("Drawing the sheet."));
-    assert_eq!(
-        noted.pill,
-        pill(
-            "Review #1419",
-            "Waits on your review of design change 1419: AirPlay PIN sheet"
-        )
-    );
-    let unnoted = words(
-        &card(Some("waiting-on-you"), claim(None), Some(0)),
-        st("waiting-on-you"),
-        &[],
-        std::slice::from_ref(&review),
-    );
-    assert_eq!(unnoted.note, None, "the pill holds the sentence");
-}
-
-#[test]
 fn a_card_whose_pill_holds_the_sentence_shows_no_note_without_a_claim_note() {
     let answer = ItemWait::Answer {
         id: 438,
@@ -393,13 +304,6 @@ fn a_card_whose_pill_holds_the_sentence_shows_no_note_without_a_claim_note() {
     );
     assert!(asked.pill.is_some());
     assert_eq!(asked.note, None);
-    let unrecorded = words(
-        &card(Some("ready-to-land"), claim(None), Some(0)),
-        st("ready-to-land"),
-        &[],
-        &[ItemWait::Unrecorded],
-    );
-    assert_eq!(unrecorded.note, None);
 }
 
 #[test]
@@ -452,7 +356,6 @@ fn a_condition_ranks_after_every_other_wait_and_has_no_pill() {
             title: "Other".into(),
             state: "ready",
         },
-        ItemWait::Unrecorded,
         ItemWait::RulesReview(ReviewWait::NotRun),
     ] {
         assert!(other.rank() < condition.rank(), "{other:?}");
@@ -546,16 +449,6 @@ fn ready_to_land_needs_no_active_shell_no_app_build_and_no_waiting_item() {
     assert!(keeps_working(CardState::ReadyToLand, true, None));
     assert!(keeps_working(CardState::ReadyToLand, false, Some(&build)));
     assert!(keeps_working(CardState::ReadyToLand, false, Some(&item)));
-    let landing = ItemWait::Landing {
-        id: 2,
-        title: "Heading row".into(),
-    };
-    assert!(keeps_working(CardState::ReadyToLand, false, Some(&landing)));
-    assert!(!keeps_working(
-        CardState::ReadyToLand,
-        false,
-        Some(&ItemWait::Unrecorded)
-    ));
     assert!(!keeps_working(CardState::Working, true, None));
 }
 
@@ -712,13 +605,6 @@ fn commits_whose_rules_review_is_not_finished_are_in_review_and_the_card_says_wh
         state(CardState::Working, &[review(ReviewWait::NotRun)]),
         CardState::Working
     );
-    assert_eq!(
-        state(
-            CardState::ReadyToLand,
-            &[ItemWait::RulesReview(ReviewWait::DesignCoverage)]
-        ),
-        CardState::InReview(ReviewWait::DesignCoverage)
-    );
     let said = |wait| {
         let card = words(
             &card(Some("in-review"), claim(None), Some(0)),
@@ -820,8 +706,8 @@ fn a_worktree_an_item_keeps_says_what_its_item_waits_on() {
     );
 }
 
-/// A card with commits waiting to land whose landing, app build, design
-/// record or board comparison runs is working and says which, over a rules
+/// A card with commits waiting to land whose landing, app build or
+/// board comparison runs is working and says which, over a rules
 /// review that has yet to take the commits.
 #[test]
 fn a_card_whose_branch_a_command_takes_to_main_works_and_names_it() {
@@ -830,7 +716,6 @@ fn a_card_whose_branch_a_command_takes_to_main_works_and_names_it() {
     for (run, named) in [
         (BranchRun::Landing, "Landing"),
         (BranchRun::AppBuild, "App build"),
-        (BranchRun::Design(DesignCommand::Record), "Design record"),
         (
             BranchRun::Design(DesignCommand::Comparison),
             "Board comparison",

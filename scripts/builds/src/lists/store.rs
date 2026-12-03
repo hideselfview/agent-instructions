@@ -22,9 +22,7 @@ use crate::fail::{Context, Fail, Result};
 use crate::lists::check::{faults, project_name_fault};
 use crate::lists::project::NewProject;
 use crate::lists::record::{self, Closed, Record};
-use crate::lists::{
-    Lists, Stamp, area, decision, design, item, item_wait_foreign, project, question, tag,
-};
+use crate::lists::{Lists, Stamp, area, decision, item, item_wait_foreign, project, question, tag};
 use crate::places::Places;
 
 /// One project's folder.
@@ -342,7 +340,6 @@ pub fn read(db: &Connection) -> Result<Lists> {
     let tags = tag::read(db)?;
     let items = item::read(db, &opened, &tags)?;
     let questions = question::read(db, &opened, &tags)?;
-    let designs = design::read(db, &opened, &closings)?;
     let decisions = decision::read(db, &opened, &closings, &items, &questions)?;
     let areas = area::areas(db)?;
     let mut lists = Lists {
@@ -357,7 +354,6 @@ pub fn read(db: &Connection) -> Result<Lists> {
         areas,
         questions: Vec::new(),
         items: Vec::new(),
-        designs: Vec::new(),
         decisions,
         closed: Vec::new(),
         foreign: Vec::new(),
@@ -366,7 +362,7 @@ pub fn read(db: &Connection) -> Result<Lists> {
     for question in questions {
         match closings.get(&question.id) {
             Some((how, stamp)) => closed.push(Closed {
-                record: Record::Question(question),
+                record: Record::Question(Box::new(question)),
                 how: how.clone(),
                 closed: stamp.clone(),
             }),
@@ -376,21 +372,11 @@ pub fn read(db: &Connection) -> Result<Lists> {
     for item in items {
         match closings.get(&item.id) {
             Some((how, stamp)) => closed.push(Closed {
-                record: Record::Item(item),
+                record: Record::Item(Box::new(item)),
                 how: how.clone(),
                 closed: stamp.clone(),
             }),
             None => lists.items.push(item),
-        }
-    }
-    for design in designs {
-        match closings.get(&design.id) {
-            Some((how, stamp)) => closed.push(Closed {
-                record: Record::Design(design),
-                how: how.clone(),
-                closed: stamp.clone(),
-            }),
-            None => lists.designs.push(design),
         }
     }
     // Closed records by closing time, then id.

@@ -1,7 +1,7 @@
 use super::*;
 use crate::lists::fixtures::{
-    NOON, db, decision_answering, design, item, item_opened, question, question_effect, read,
-    set_area, set_audience, stamp,
+    NOON, db, decision_answering, item, item_opened, question, question_effect, read, set_area,
+    set_audience, stamp,
 };
 use crate::lists::question::Spot;
 use crate::lists::record::close;
@@ -68,17 +68,6 @@ fn a_wait_is_met_by_the_way_its_record_closed() {
     ] {
         assert_eq!(waits(&read(&db), Wait::Item(id)), met, "{id}");
     }
-    let board = design(&db);
-    let open_board = design(&db);
-    close(
-        &db,
-        board,
-        How::Landed(vec![crate::lists::fixtures::sha('a')]),
-        &stamp(NOON),
-    )
-    .unwrap();
-    assert!(waits(&read(&db), Wait::Design(board)));
-    assert!(!waits(&read(&db), Wait::Design(open_board)));
     assert!(!waits(
         &read(&db),
         Wait::condition("c", crate::lists::Ender::Coordinator)

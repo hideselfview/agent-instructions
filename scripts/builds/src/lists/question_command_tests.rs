@@ -987,7 +987,7 @@ fn place_ranks_the_stack_in_the_order_the_person_chooses() {
             n + 1
         );
     }
-    let view = crate::lists::view::View::build(&lists, NOON).unwrap();
+    let view = crate::lists::view::View::build(&lists).unwrap();
     assert_eq!(view.stack.iter().map(|q| q.id).collect::<Vec<_>>(), chosen);
     // A question placed again moves: first puts it on top, and --below puts
     // it back.

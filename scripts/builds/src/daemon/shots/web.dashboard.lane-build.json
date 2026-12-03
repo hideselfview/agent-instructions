@@ -1519,8 +1519,8 @@
        "words": {
         "chip": "Waiting on you",
         "pill": {
-         "text": "Review #1419",
-         "title": "Waits on your review of design change 1419: AirPlay PIN sheet"
+         "text": "Answer #1419",
+         "title": "Waits on your answer to #1419: AirPlay PIN sheet"
         },
         "items": [],
         "note": null,
@@ -6999,128 +6999,6 @@
        }
       }
      ],
-     "designs": [
-      {
-       "id": 1386,
-       "title": "Small design fixes from the queue",
-       "details": "",
-       "repo": "bae",
-       "places": [],
-       "deleted": [],
-       "blocks": [],
-       "no_app_place": null,
-       "approved": null,
-       "rules_review": "read",
-       "decision": null,
-       "session": "unrecorded",
-       "opened": {
-        "at": 1794437580,
-        "by": "coordinator"
-       },
-       "landed": [],
-       "closed": null
-      },
-      {
-       "id": 1390,
-       "title": "Damaged library on this device, and a removal that can't finish",
-       "details": "",
-       "repo": "bae",
-       "places": [],
-       "deleted": [],
-       "blocks": [],
-       "no_app_place": null,
-       "approved": null,
-       "rules_review": "read",
-       "decision": null,
-       "session": "unrecorded",
-       "opened": {
-        "at": 1794437580,
-        "by": "coordinator"
-       },
-       "landed": [],
-       "closed": null
-      },
-      {
-       "id": 1393,
-       "title": "Board fixes from the screenshot work",
-       "details": "",
-       "repo": "bae",
-       "places": [],
-       "deleted": [],
-       "blocks": [],
-       "no_app_place": null,
-       "approved": null,
-       "rules_review": "read",
-       "decision": null,
-       "session": "unrecorded",
-       "opened": {
-        "at": 1794437580,
-        "by": "coordinator"
-       },
-       "landed": [],
-       "closed": null
-      },
-      {
-       "id": 1396,
-       "title": "Empty and failed panes use the macOS empty view",
-       "details": "",
-       "repo": "bae",
-       "places": [],
-       "deleted": [],
-       "blocks": [],
-       "no_app_place": null,
-       "approved": null,
-       "rules_review": "read",
-       "decision": null,
-       "session": "unrecorded",
-       "opened": {
-        "at": 1794437580,
-        "by": "coordinator"
-       },
-       "landed": [],
-       "closed": null
-      },
-      {
-       "id": 1416,
-       "title": "S3 key on the Sync page",
-       "details": "",
-       "repo": "bae",
-       "places": [],
-       "deleted": [],
-       "blocks": [],
-       "no_app_place": null,
-       "approved": null,
-       "rules_review": "read",
-       "decision": null,
-       "session": "unrecorded",
-       "opened": {
-        "at": 1794437580,
-        "by": "coordinator"
-       },
-       "landed": [],
-       "closed": null
-      },
-      {
-       "id": 1419,
-       "title": "AirPlay PIN sheet",
-       "details": "",
-       "repo": "bae",
-       "places": [],
-       "deleted": [],
-       "blocks": [],
-       "no_app_place": null,
-       "approved": null,
-       "rules_review": "read",
-       "decision": null,
-       "session": "unrecorded",
-       "opened": {
-        "at": 1794437580,
-        "by": "coordinator"
-       },
-       "landed": [],
-       "closed": null
-      }
-     ],
      "decisions": [],
      "works": [
       {
@@ -7996,7 +7874,6 @@
      "stack": [],
      "areas": [],
      "items": [],
-     "designs": [],
      "decisions": [],
      "works": [],
      "board": {

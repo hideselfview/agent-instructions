@@ -37,7 +37,7 @@ fn each_card_goes_to_its_projects_store_by_its_states_name_and_an_unread_one_to_
         card(
             "/d/bae-worktrees/side-2",
             CardLists::Project("bae".into()),
-            CardState::InReview(ReviewWait::DesignCoverage),
+            CardState::InReview(ReviewWait::Checking),
             &[13],
         ),
     ]);

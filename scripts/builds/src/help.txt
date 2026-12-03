@@ -8,8 +8,8 @@ More help:
   {help #1}             how work moves through worktrees, builds and landing,
                         and how a coordinator runs agents
   {help #2}             a project's decision stack, work queue, decision log
-                        and design changes, and their commands (builds
-                        lists, question, item, next, area, decision, design)
+                        and their commands (builds lists, question, item,
+                        next, area, decision)
   {help #3}             the instructions a coordinator gives an agent that
                         writes implementation briefs
 
@@ -369,8 +369,8 @@ the worktree while it waits on an open record), Ready (no claim, and an open
 item with no waits keeps the worktree's unfinished work), Can't read what this
 worktree waits on, Waiting on you, Paused (held), Ready to land (commits
 waiting to land: unclaimed, an agent left the work behind; claimed, its agent
-lands it), Winding down, Working and Free. While a landing, an app build, a
-design record or amend, or a board comparison runs for a worktree's branch,
+lands it), Winding down, Working and Free. While a landing, an app build or a
+board comparison runs for a worktree's branch,
 the card says so. Until the rules review takes the commits, the card shows
 the review's progress in place of Ready to land: Needs review (the branch's
 agent runs `builds review`), Reviewing, Findings to settle (with who settles
@@ -393,8 +393,8 @@ origin/main has no commit with the same change.
   {note}
       Sets the claim's note; with no text, prints it; with --clear, clears
       note and state. --state needs the text. builds refuses --state held unless
-      every item running in the worktree waits on an open question, item,
-      design change or condition. A held note starts the held time of each
+      every item running in the worktree waits on an open question, item
+      or condition. A held note starts the held time of each
       item running there (`builds item times`).
   {release}
       Removes the claim. Refused while an item runs in the worktree, and
@@ -548,8 +548,6 @@ picks the shots of each board the branch changes and the rows of each
 component it changes (`mac.component.row.` for MacRow), and says which change
 picked no shot and why. A changed README picks nothing, and a changed shared
 design-system source picks no component: name those shots with --shots.
-builds leaves out a scene whose board the branch changes and whose app work
-is an open item that runs on another branch.
 
 To run every shot of one lane, pass `--all-shots mac`, `--all-shots ios` or
 `--all-shots android`. A full run has two uses: board matching's measurement
@@ -1430,13 +1428,13 @@ can be reviewed again at once.
       BUILDS DO NOT COVER", `app-build --landing-coverage`); --done N while
       the branch has a commit this landing leaves, or while item N has a
       change made after its take that no agent read (land prints the change;
-      read it with `builds item changes N` and land again); and design places
-      with no approved design change. Then it runs the repo's `whole` checks
+      read it with `builds item changes N` and land again); and a branch that edits a
+      board whose shots no passing app build of the branch ran. Then it runs the repo's `whole` checks
       and its compile check on the result, and on a failure names every
       failing check and pushes nothing. When origin/main moved, land fetches
       and tries again, up to five times; landings in different worktrees run
       together. After the push it records --done N (finishes item N), --part
-      N (a landed part of it) and --design N, releases the worktree when
+      N (a landed part of it), releases the worktree when
       nothing is left to land, and fast-forwards the repo's main checkout to
       origin/main, which in agent-instructions installs what landed. When the
       person's own work is in the main checkout's way, land puts a your-step
@@ -1444,12 +1442,6 @@ can be reviewed again at once.
       install failed, land prints an INSTALL FAILED line with the command to
       run again. When land prints `LANDED, NOT RECORDED:`, run the `rerun:`
       command it prints.
-      Commits that change design places need --design N for each approved
-      design change that resolves them, and commits that are all design files
-      take --design alone (`builds help lists`, DESIGN CHANGES). With one
-      --design, land squashes consecutive commits that are all design files
-      into one commit titled with the change's title (decision 292); every
-      other commit keeps its own commit.
       land checks out other commits in the worktree while it runs, and leaves
       it detached at the landed commit when nothing is left to land.
   {review}

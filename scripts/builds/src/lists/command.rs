@@ -149,7 +149,7 @@ fn show(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
                 "--tag chooses what the text shows; --json prints the whole state, with each record's tags"
             );
         }
-        let view = View::build(&lists, tool.now)?;
+        let view = View::build(&lists)?;
         let text =
             serde_json::to_string_pretty(&view).context(|| "writing the lists JSON".to_string())?;
         crate::output::answer_line(text);

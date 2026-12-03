@@ -74,8 +74,8 @@ The spec uses these words:
 
 - Each project has a decision stack (what waits on the person), a work queue
   (what agents can do), a backlog (work that waits until the person starts it),
-  a decision log, and the design changes. builds keeps them outside every repo,
-  and only builds commands change them.
+  and a decision log. builds keeps them outside every repo, and only builds
+  commands change them.
 - Every write records who made it, and refuses a write that names no writer.
 - Every write lands whole or changes nothing. builds refuses a write that would
   leave the lists inconsistent: an item that waits on a closed record that never
@@ -88,10 +88,10 @@ The spec uses these words:
   then the entries placed last.
 - Only the person starts backlog work: a session starts an item only on the
   person's word, and the dashboard's Start button is the person's own start.
-- A work item waits on a question, an item (of its own or another project), a
-  design change or a condition. A condition names the agent, the coordinator or
-  CI as the one who ends it, never the person: work that waits on the person
-  waits on a your-step question.
+- A work item waits on a question, an item (of its own or another project) or a
+  condition. A condition names the agent, the coordinator or CI as the one who
+  ends it, never the person: work that waits on the person waits on a your-step
+  question.
 - `builds next` lists the ready items in dispatch order: items placed first,
   then the items others wait on, most first, then by area and age.
 - `builds item take` refuses a brief that copies three lines in a row of a
@@ -217,25 +217,24 @@ The spec uses these words:
   claimed worktree whose branch has the commits.
 - Before it fetches anything, land refuses: uncommitted changes, an unclaimed
   worktree, a branch with unreviewed changes, unsettled or open findings, an app
-  change no app build covers, and design files with no approved design change.
+  change no app build covers, and a board edit whose shots no passing app build
+  of the branch ran.
 - Land runs the whole-tree checks and the compile check on the result, and
   pushes nothing when one fails. When origin/main moves meanwhile, land fetches
   and tries again.
 - After the push, land closes the items it names, releases the worktree when
   nothing is left to land, and fast-forwards the main checkout.
 
-## Design changes
+## Board edits
 
-- The design session records each design change it draws and approves it itself
-  (decision #1422 in project bae). A change the person asked to see first waits
-  for the person's approval on its review page.
-- A design change waits for its rules review before it reaches the person.
-- Recording refuses a change whose boards draw a component state that no row of
-  the component's preview shows (decision #391).
-- A board edit for a change the person decided names that decision, which is its
-  approval.
-- `builds land` squashes the consecutive commits of a design change that are all
-  design files into one commit with the change's title (decision 292).
+- A board edit is part of an item's branch like any other change. The person
+  approves it by OKing its scratch board with the design session, and that OK is
+  a decision, which the item cites.
+- `builds land` takes a branch that edits a board only when a passing app build
+  of the branch ran the shots of each board it edits, in each lane that has
+  them.
+- A board edit that draws a component state that no row of the component's
+  preview shows adds that row to the preview (decision #391).
 - Nothing publishes the designs to claude.ai until the person asks.
 
 ## Health and the dashboard

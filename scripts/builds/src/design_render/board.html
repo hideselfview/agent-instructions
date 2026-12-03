@@ -96,14 +96,8 @@ function conv(n, key, sc) {
   });
   return h.apply(null, [tag, props].concat(kids()));
 }
-// The review page frames this page in a sandbox it cannot read, so it posts
-// this page the CSS selectors of the elements it circles, and this page
-// answers, once it has drawn, with what each selector finds (`answerCircles`).
-// `src` names this frame to the page.
 var markDrawn;
 var drawn = new Promise(function (resolve) { markDrawn = resolve; });
-@@CIRCLE_ANSWERS@@
-answerCircles(function () { return document.getElementById('r'); }, drawn);
 // The scratch view frames a board that is on no canvas, such as a scratch
 // board, as wide as it has room for, and asks this page what size the board
 // draws ({designSize: true}). This page answers, once it has drawn, with

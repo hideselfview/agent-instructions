@@ -180,7 +180,7 @@ pub fn met_at(lists: &Lists, wait: &Wait) -> Result<i64> {
 /// The record that met <wait>, which is met, so it names a closed record. A
 /// condition is never met, so it never reaches here.
 pub fn met_by<'a>(lists: &'a Lists, wait: &Wait) -> Result<&'a Closed> {
-    let (Wait::Question(id) | Wait::Item(id) | Wait::Design(id)) = wait else {
+    let (Wait::Question(id) | Wait::Item(id)) = wait else {
         unreachable!("only a wait on a record of this project has a closed record here")
     };
     match lists.closed_record(*id) {

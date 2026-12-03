@@ -132,7 +132,7 @@ so its shot can draw it from a preview state with no app running.
   - a board with no shot
   - a shot whose board changed since it last matched
   - a shot whose board is gone
-- Every design commit runs the program, and what it lists goes into the design
-  change the commit records (`builds design record`).
+- Every design commit runs the program, and the commit's item lists what it
+  finds.
 - The hook refuses only a shot whose board is gone. A board ahead of its shot is
   normal between a design landing and its code.

@@ -54,6 +54,18 @@ fn check_all(
     (required, classes): (&[&str], &[&str]),
     from_branch: &[(&str, &[&str])],
 ) -> Vec<Unbuilt> {
+    check_boards(changed, runs, (required, classes), &[], from_branch)
+}
+
+/// `check_all`, for a landing that also edits the boards whose mac shots
+/// prefixes <boards> name.
+fn check_boards(
+    changed: &[&str],
+    runs: &[(Lane, PassedRun)],
+    (required, classes): (&[&str], &[&str]),
+    boards: &[(Lane, String)],
+    from_branch: &[(&str, &[&str])],
+) -> Vec<Unbuilt> {
     needs(
         &config(),
         &paths(changed),
@@ -89,7 +101,7 @@ fn check_all(
         &mut |_, _| Ok(false),
         (
             &mut |_, commit| panic!("these prefixes need no declarations at {commit}"),
-            &HashSet::new(),
+            boards,
         ),
     )
     .unwrap()
@@ -1126,4 +1138,43 @@ fn land_refuses_a_branch_whose_builds_skipped_the_classes_its_paths_need() {
     assert!(check().is_err(), "a build that ran no class covered it");
     record(since + 2, &["macos", "test MotionTests"]);
     check().unwrap();
+}
+
+/// A board edit puts its lane in the check even when no app file changes: a
+/// build of the branch that did not run the board's shots covers nothing, and
+/// one that ran them covers the landing.
+#[test]
+fn a_board_edit_needs_a_build_that_passed_the_shots_of_its_board() {
+    let board = [(Lane::MAC, "mac.seek.".to_string())];
+    let same = [("built", &[] as &[&str])];
+    let without = passed("built", &["macos", "macos-shots", "shots mac.nowplaying."]);
+    assert_eq!(
+        check_boards(
+            &["design/mocks/mac.seek.dc.html"],
+            &[(Lane::MAC, without)],
+            (&[], &[]),
+            &board,
+            &same,
+        ),
+        [Unbuilt {
+            lane: Lane::MAC,
+            newest: Some(Newest {
+                commit: "built".to_string(),
+                paths: Vec::new(),
+                missing_shots: paths(&["mac.seek."]),
+                missing_classes: Vec::new(),
+            }),
+        }]
+    );
+    let with = passed("built", &["macos", "macos-shots", "shots mac.seek."]);
+    assert_eq!(
+        check_boards(
+            &["design/mocks/mac.seek.dc.html"],
+            &[(Lane::MAC, with)],
+            (&[], &[]),
+            &board,
+            &same,
+        ),
+        []
+    );
 }

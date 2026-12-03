@@ -25,7 +25,7 @@ use crate::health::{
     Claimed, Health, Machine, Unclaimed, assess, locks_of, places_of, sample, sccache_reading,
 };
 use crate::lists::design_paths::Globs;
-use crate::lists::view::{ClaimFacts, RulesReview};
+use crate::lists::view::ClaimFacts;
 use crate::manifest::{BuildDir, build_dirs};
 use crate::places::{DiskSpace, Places, Rules};
 use crate::procs::Place;
@@ -251,10 +251,6 @@ pub struct Model {
     /// Follows the rules files the rules review reads, while it runs.
     rules_stream: Mutex<Option<Stream>>,
     lists: Arc<Feed>,
-    /// Each worktree's design commits, which its card and health's findings
-    /// both read.
-    design_reads: crate::lists::design_reads::DesignReads,
-    design_work: Arc<DesignWork>,
     review_queries: crate::review::verdicts::Queries,
     /// Git and verdict reads shared by the review worker and health.
     review_reads: crate::review::verdicts::Reads,
@@ -290,38 +286,9 @@ impl Revision {
     }
 }
 
-/// Wakes the design worker when checkout or lists inputs change.
-#[derive(Default)]
-struct DesignWork {
-    dirty: Mutex<bool>,
-    ready: Condvar,
-}
-
-impl DesignWork {
-    fn mark(&self) {
-        *self.dirty.lock().expect("no panic holding it") = true;
-        self.ready.notify_one();
-    }
-
-    fn wait(&self) {
-        let dirty = self.dirty.lock().expect("no panic holding it");
-        let mut pending = self
-            .ready
-            .wait_while(dirty, |dirty| !*dirty)
-            .expect("no panic holding it");
-        *pending = false;
-    }
-}
-
 /// What the lists JSON is built from besides the clock's second: the read
-/// of the stores, the day, each running item's claim facts and the rules
-/// review of each design change that waits on the person's approval.
-type ServedKey = (
-    u64,
-    String,
-    Vec<ClaimFacts>,
-    Vec<(String, crate::lists::Id, RulesReview)>,
-);
+/// of the stores, the day and each running item's claim facts.
+type ServedKey = (u64, String, Vec<ClaimFacts>);
 
 pub(super) fn now_seconds() -> i64 {
     std::time::SystemTime::now()
@@ -336,7 +303,6 @@ impl Model {
         system: crate::system::System,
         rules: Rules,
         runs: Arc<Runs>,
-        program: std::path::PathBuf,
     ) -> crate::fail::Result<Arc<Model>> {
         let review_reads = crate::review::verdicts::Reads::with_root(
             crate::review::rules::installed_root(&places.home),
@@ -359,8 +325,6 @@ impl Model {
             stopped: AtomicBool::new(false),
             git_stream: Mutex::new(None),
             rules_stream: Mutex::new(None),
-            design_reads: crate::lists::design_reads::DesignReads::with_program(&places, program),
-            design_work: Arc::default(),
             review_queries: Default::default(),
             lists: Feed::start(places),
             review_reads,
@@ -368,20 +332,11 @@ impl Model {
             served: Mutex::new(None),
         });
         let changes = model.changes.clone();
-        let design_work = model.design_work.clone();
-        model.lists.listen(Box::new(move |stores_changed| {
-            if stores_changed {
-                design_work.mark();
-            }
-            changes.advance();
-        }));
+        model
+            .lists
+            .listen(Box::new(move |_stores_changed| changes.advance()));
         let changes = model.changes.clone();
         model.runs.listen(Box::new(move || changes.advance()));
-        let designs = model.clone();
-        std::thread::Builder::new()
-            .name("builds-designs".into())
-            .spawn(move || designs.design_loop())
-            .context(|| "starting the design coverage worker".to_string())?;
         let reviews = model.clone();
         std::thread::Builder::new()
             .name("builds-reviews".into())
@@ -661,14 +616,13 @@ impl Model {
             } else {
                 Claim::read(&checkout.claim_file())
             };
-            let (branch, git, read_commits) = match before.get(&root.path) {
+            let (branch, git) = match before.get(&root.path) {
                 Some((branch, Some(SideGit::Side(Ok(read))))) => (
                     Ok(branch.clone()),
                     Some(SideGit::Side(crate::side_git::read_files(
                         &checkout.top,
                         read.clone(),
                     ))),
-                    false,
                 ),
                 _ => (
                     checkout.branch(),
@@ -677,23 +631,13 @@ impl Model {
                     } else {
                         SideGit::Side(crate::side_git::read(&checkout.top))
                     }),
-                    !checkout.is_main(),
                 ),
             };
-            (
-                root.path.clone(),
-                manifest,
-                claim,
-                branch,
-                git,
-                read_commits,
-            )
+            (root.path.clone(), manifest, claim, branch, git)
         });
-        let mut read_designs = dirty.layout;
         {
             let mut state = self.state.lock().expect("no panic holding it");
-            for (path, manifest, claim, branch, git, read_commits) in read {
-                read_designs |= read_commits;
+            for (path, manifest, claim, branch, git) in read {
                 let facts = state.page.facts.entry(path.clone()).or_default();
                 if facts.manifest != manifest {
                     dirty.sizes.insert(path.clone());
@@ -703,9 +647,6 @@ impl Model {
                 facts.branch = branch?;
                 facts.git = git;
             }
-        }
-        if read_designs {
-            self.design_work.mark();
         }
         // The daemon reads each repo's branches again when any checkout of
         // the repo changed, since branches live in the repo's shared git
@@ -797,60 +738,6 @@ impl Model {
         self.changes.advance();
     }
 
-    /// Looks up design coverage when commits or the lists change.
-    /// Publishes each finished read for the dashboard.
-    fn design_loop(self: Arc<Self>) {
-        loop {
-            self.design_work.wait();
-            if self.stopped.load(Ordering::SeqCst) {
-                return;
-            }
-            let (_, snapshot) = self.lists.current();
-            let Ok(stores) = snapshot.as_ref() else {
-                continue;
-            };
-            let worktrees = {
-                let state = self.state.lock().expect("no panic holding it");
-                state
-                    .page
-                    .roots
-                    .iter()
-                    .filter_map(|root| {
-                        let live = root.live.as_ref()?;
-                        let git = state.page.facts.get(&root.path)?.git.as_ref()?.side()?;
-                        Some((live.clone(), git.clone()))
-                    })
-                    .collect::<Vec<_>>()
-            };
-            for (live, git) in worktrees {
-                let repo = live.repo();
-                let selected = checkout_lists(&snapshot, &live, &repo);
-                let selected = match selected {
-                    Ok(lists) => lists,
-                    Err(error) => {
-                        crate::output::note(format!(
-                            "choosing design lists for {}: {error}",
-                            live.top.display()
-                        ));
-                        None
-                    }
-                };
-                for loaded in stores {
-                    let Ok(lists) = &loaded.lists else { continue };
-                    let wanted = selected.is_some_and(|selected| selected.project == lists.project)
-                        || lists.designs.iter().any(|design| {
-                            design.awaits_approval()
-                                && design.repo == repo
-                                && Path::new(&design.worktree) == live.top
-                        });
-                    if wanted && self.design_reads.fill(lists, &repo, &live.top, &git) {
-                        self.publish();
-                    }
-                }
-            }
-        }
-    }
-
     /// A page started or stopped watching.
     pub fn watch(&self, watching: bool) {
         if watching {
@@ -893,7 +780,6 @@ impl Model {
     #[cfg(test)]
     pub fn stop_sampling(&self) {
         self.stopped.store(true, Ordering::SeqCst);
-        self.design_work.mark();
         self.review_queries.stop();
         let _guard = self.viewing_lock.lock().expect("no panic holding it");
         self.viewing.notify_all();
@@ -1060,13 +946,7 @@ impl Model {
             &places,
             &mut claimed,
             &held,
-            crate::health::WorktreeReads {
-                designs: crate::lists::design_reads::Coverage::Completed(&self.design_reads),
-                reviews: crate::review::verdicts::Judging::Worker(
-                    &self.review_reads,
-                    &self.review_queries,
-                ),
-            },
+            crate::review::verdicts::Judging::Worker(&self.review_reads, &self.review_queries),
         )?;
         let models = crate::health::model_findings(&machine.agents, &places, &loaded);
         let mut health = assess(
@@ -1276,12 +1156,10 @@ impl Model {
             .into_iter()
             .map(|worktree| (worktree.clone(), self.claim_facts(&worktree)))
             .collect();
-        let reviews = self.design_reviews(&snapshot);
         let key: ServedKey = (
             version,
             crate::text::local_day(now),
             claims.iter().map(|(_, facts)| facts.clone()).collect(),
-            reviews,
         );
         let mut served = self.served.lock().expect("no panic holding it");
         if let Some((built, json)) = &*served
@@ -1289,25 +1167,13 @@ impl Model {
         {
             return Ok(json.clone());
         }
-        let reviews = &key.3;
-        let view = compose(
-            &snapshot,
-            now,
-            &|worktree| {
-                claims
-                    .iter()
-                    .find(|(w, _)| w == worktree)
-                    .map(|(_, facts)| facts.clone())
-                    .expect("every running worktree was asked")
-            },
-            &|project, id| {
-                reviews
-                    .iter()
-                    .find(|(p, i, _)| p == project && *i == id)
-                    .map(|(_, _, review)| review.clone())
-                    .expect("every design change that waits on approval was asked")
-            },
-        );
+        let view = compose(&snapshot, &|worktree| {
+            claims
+                .iter()
+                .find(|(w, _)| w == worktree)
+                .map(|(_, facts)| facts.clone())
+                .expect("every running worktree was asked")
+        });
         let json = Arc::new(
             serde_json::to_string(&super::lists::Served { projects: view })
                 .expect("the lists serialize"),
@@ -1326,104 +1192,6 @@ impl Model {
     /// the runs change.
     pub fn hooks_json(&self) -> Arc<String> {
         self.lists.hooks()
-    }
-
-    /// The review page of open design change <id>, drawn now, with the
-    /// scratch boards in the change's worktree when <here> (`scratch_json`);
-    /// None when no open design change has that id.
-    pub fn design_page(
-        &self,
-        project: &str,
-        id: u32,
-        here: bool,
-    ) -> Option<crate::fail::Result<String>> {
-        let (_, snapshot) = self.lists.current();
-        let (design, view) = super::lists::open_design(&snapshot, project, id)?;
-        let scratch = scratch_json(here, || {
-            let Some(main) = self.design_checkout(project) else {
-                crate::fail!(
-                    "project {project} has no design files, so no worktree of its holds a scratch board"
-                );
-            };
-            super::scratch_view::scratch_list_of(project, &main?, Path::new(&design.worktree))
-        });
-        Some(view.and_then(|view| {
-            crate::design_render::review_page(&design, &view, project, scratch.as_ref())
-        }))
-    }
-
-    /// <side> of the <n>th entry of open design change <id>'s review page,
-    /// drawn now: a board, or a component's preview; None when there is no
-    /// such change or entry.
-    pub fn design_board(
-        &self,
-        project: &str,
-        id: u32,
-        n: usize,
-        side: crate::design_render::Side,
-    ) -> Option<crate::fail::Result<String>> {
-        let (_, snapshot) = self.lists.current();
-        let (design, _) = super::lists::open_design(&snapshot, project, id)?;
-        let entry = crate::design_render::review_board(&design, n)?;
-        let dirs = self.places.design_dirs();
-        Some(
-            crate::design_render::source_of(&design, side).and_then(|from| match &entry.shown {
-                crate::lists::Shown::Board { path, theme } => {
-                    crate::design_render::render_board(from, path, *theme, &dirs)
-                }
-                crate::lists::Shown::Component(name) => {
-                    crate::design_render::preview_frame(from, name, &dirs, true)
-                }
-            }),
-        )
-    }
-
-    /// The proposal of the <k>th board place of open design change <id> that
-    /// its review page does not show, drawn now; None when there is no such
-    /// change or board.
-    pub fn design_changed_board(
-        &self,
-        project: &str,
-        id: u32,
-        k: usize,
-    ) -> Option<crate::fail::Result<String>> {
-        let (_, snapshot) = self.lists.current();
-        let (design, _) = super::lists::open_design(&snapshot, project, id)?;
-        let board = crate::design_render::other_board(&design, k)?;
-        Some(self.draw_listed_board(&design, board, crate::design_render::Side::Proposed))
-    }
-
-    /// The now of the <k>th board open design change <id> deletes, drawn now;
-    /// None when there is no such change or board.
-    pub fn design_deleted_board(
-        &self,
-        project: &str,
-        id: u32,
-        k: usize,
-    ) -> Option<crate::fail::Result<String>> {
-        let (_, snapshot) = self.lists.current();
-        let (design, _) = super::lists::open_design(&snapshot, project, id)?;
-        let board = crate::design_render::deleted_board(&design, k)?;
-        Some(self.draw_listed_board(&design, board, crate::design_render::Side::Now))
-    }
-
-    /// <side> of <board>, a board that <design>'s review page lists by name
-    /// rather than shows, drawn now in the dark, since the recorder gave it
-    /// no theme.
-    fn draw_listed_board(
-        &self,
-        design: &crate::lists::DesignChange,
-        board: &str,
-        side: crate::design_render::Side,
-    ) -> crate::fail::Result<String> {
-        crate::design_render::source_of(design, side).and_then(|from| {
-            crate::design_render::render_board(
-                from,
-                board,
-                crate::lists::Theme::Dark,
-                &self.places.design_dirs(),
-            )
-        })
     }
 
     /// The main checkout of the repo that holds project <project>'s design
@@ -1621,79 +1389,6 @@ impl Model {
             let lane = crate::repo_lanes::parse(&self.places, &repo, lane)?;
             super::component_shots::picture(&self.places, &repo, commit, lane, shot, side)
         }))
-    }
-
-    /// Where the rules review of each open design change that waits on the
-    /// person's approval stands, by project and id (`design_review`).
-    fn design_reviews(
-        &self,
-        snapshot: &std::result::Result<Vec<crate::lists::store::Loaded>, String>,
-    ) -> Vec<(String, crate::lists::Id, RulesReview)> {
-        let Ok(stores) = snapshot else {
-            return Vec::new();
-        };
-        let (roots, facts) = {
-            let state = self.state.lock().expect("no panic holding it");
-            (state.page.roots.clone(), state.page.facts.clone())
-        };
-        let mut found = Vec::new();
-        for loaded in stores {
-            let Ok(lists) = &loaded.lists else { continue };
-            for design in lists.designs.iter().filter(|d| d.awaits_approval()) {
-                let review = self.design_review(&roots, &facts, lists, design);
-                found.push((lists.project.clone(), design.id, review));
-            }
-        }
-        found
-    }
-
-    /// Where the rules review of open design change <design> of <lists>, which
-    /// waits on the person's approval, stands: read when the change covers a
-    /// commit that its worktree holds past origin/main, as <roots> and <facts>
-    /// last showed it, and the rules review of the worktree's commits takes them
-    /// as `builds land` would (decision #362); in review when no live
-    /// worktree holds the commits it covers or the review does not take them;
-    /// unread, with why, when git or the review's records can't be read.
-    fn design_review(
-        &self,
-        roots: &[Root],
-        facts: &HashMap<PathBuf, Facts>,
-        lists: &crate::lists::Lists,
-        design: &crate::lists::DesignChange,
-    ) -> RulesReview {
-        let top = Path::new(&design.worktree);
-        let seen = roots.iter().find_map(|root| {
-            let live = root.live.as_ref().filter(|live| live.top == top)?;
-            Some((live, facts.get(&root.path)?))
-        });
-        let Some((live, facts)) = seen else {
-            return RulesReview::InReview;
-        };
-        let git = match &facts.git {
-            Some(SideGit::Side(Ok(git))) => git,
-            Some(SideGit::Side(Err(error))) => return RulesReview::Unread(error.clone()),
-            _ => return RulesReview::InReview,
-        };
-        let repo = live.repo();
-        let commits = match self.design_reads.completed(lists, &repo, top, git) {
-            Some(Ok(commits)) => commits,
-            Some(Err(error)) => return RulesReview::Unread(error.to_string()),
-            None => return RulesReview::CheckingDesign,
-        };
-        if !crate::lists::design::covers_any_commit(&commits, design.id) {
-            return RulesReview::InReview;
-        }
-        let worktree = crate::review::verdicts::Worktree {
-            repo: &repo,
-            top,
-            branch: facts.branch.as_deref(),
-            git,
-        };
-        match self.rules_review(lists, &worktree) {
-            Ok(None) => RulesReview::Read,
-            Ok(Some(_)) => RulesReview::InReview,
-            Err(error) => RulesReview::Unread(error),
-        }
     }
 
     /// Where the rules review of the commits of <worktree>, a worktree of the
@@ -2062,44 +1757,14 @@ impl Model {
             .map(|lists| super::lists::running_items(lists, &path))
             .unwrap_or_default();
         // While a landing runs, git shows the commits that the landing
-        // checked out, so the card judges no design coverage and no rules
-        // review from them.
+        // checked out, so the card judges no rules review from them.
         let landing = worked.is_some_and(|worked| !worked.landings.is_empty());
         let judged_git = seen.git.filter(|_| !landing);
-        let mut coverage_wait = None;
-        let mut coverage_unread = false;
-        let design = match (project, judged_git) {
-            (Some(lists), Some(SideGit::Side(Ok(git)))) => {
-                match self.design_reads.completed(lists, seen.repo, top, git) {
-                    Some(Ok(commits)) => super::design_cards::of_commits(lists, &commits),
-                    Some(Err(error)) => {
-                        errors.push(format!(
-                            "The daemon can't read which design changes cover this worktree's commits: {error}"
-                        ));
-                        coverage_unread = true;
-                        None
-                    }
-                    None => {
-                        coverage_wait = Some(ReviewWait::DesignCoverage);
-                        None
-                    }
-                }
-            }
-            _ => None,
-        };
-        let awaits_approval = matches!(design, Some(super::design_cards::Standing::Approval(_)));
         let ready = worktree == CardState::ReadyToLand;
-        if ready && coverage_unread {
-            // Commits whose design coverage the daemon could not read may
-            // need a design change, so the card never says Ready to land.
-            worktree = CardState::WaitsUnread;
-        }
         // The card shows the rules review only between commits waiting to land
-        // and Ready to land. A design change that waits on the person's
-        // approval waits on their review only once the review takes the
-        // commits, so its worktree's review is read whatever the card's state.
+        // and Ready to land.
         let rules = match (project, judged_git) {
-            (Some(lists), Some(SideGit::Side(Ok(git)))) if ready || awaits_approval => {
+            (Some(lists), Some(SideGit::Side(Ok(git)))) if ready => {
                 let reviewed = crate::review::verdicts::Worktree {
                     repo: seen.repo,
                     top,
@@ -2110,21 +1775,17 @@ impl Model {
             }
             _ => None,
         };
-        let review_takes = matches!(rules, Some(Ok(None)));
-        let design = design.and_then(|design| super::design_cards::wait(&design, review_takes));
         let review = match rules {
-            Some(Ok(standing)) if ready => standing,
+            Some(Ok(standing)) => standing,
             Some(Err(error)) => {
                 errors.push(format!(
                     "The daemon can't read the rules review of this worktree's commits: {error}"
                 ));
-                if ready {
-                    // The card shows the read failure instead of a review verdict.
-                    worktree = CardState::WaitsUnread;
-                }
+                // The card shows the read failure instead of a review verdict.
+                worktree = CardState::WaitsUnread;
                 None
             }
-            _ => None,
+            None => None,
         };
         let build = worked
             .and_then(crate::health::WorktreeHealth::branch_at_work)
@@ -2152,11 +1813,9 @@ impl Model {
                 running
                     .unwrap_or_default()
                     .into_iter()
-                    .chain(design)
                     .chain(build)
                     .chain(runs)
-                    .chain(review)
-                    .chain(coverage_wait.map(ItemWait::RulesReview)),
+                    .chain(review),
             )),
             Err(error) => {
                 errors.push(format!(
@@ -2380,7 +2039,6 @@ fn claimed_of(
             claim: claim.clone(),
             branch: branch.clone(),
             git: git.clone(),
-            design_wait: None,
             noted_at: *noted_at,
             landing: None,
         });

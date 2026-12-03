@@ -24,7 +24,6 @@ pub fn wait_words(lists: &Lists, wait: &Wait) -> String {
     match wait {
         Wait::Item(id) => named("item", *id),
         Wait::Question(id) => named("question", *id),
-        Wait::Design(id) => named("design change", *id),
         Wait::Foreign { project, item } => {
             let found = lists.foreign_item_read(project, *item);
             match found.title() {
@@ -306,8 +305,7 @@ pub fn render(lists: &Lists, wanted: Option<&str>) -> Result<String> {
     }
     let _ = writeln!(
         out,
-        "\n{} designs open, {} decisions, {} closed",
-        lists.designs.len(),
+        "\n{} decisions, {} closed",
         lists.decisions.len(),
         lists.closed.len()
     );

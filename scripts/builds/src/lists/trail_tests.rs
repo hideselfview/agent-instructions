@@ -1,10 +1,9 @@
 use super::*;
 use crate::fail::Fail;
+use crate::lists::Kind;
 use crate::lists::check::faults;
-use crate::lists::fixtures::{NOON, db, design, item, question, read, stamp, v};
-use crate::lists::item::{ItemDraft, add_item};
+use crate::lists::fixtures::{NOON, db, item, question, read, stamp, v};
 use crate::lists::tag::add_tags;
-use crate::lists::{Audience, Kind};
 
 fn refusal<T: std::fmt::Debug>(result: Result<T>) -> String {
     match result.unwrap_err() {
@@ -66,30 +65,6 @@ fn a_trail_runs_from_the_first_record_and_shows_its_tags_on_every_later_one() {
     // A record with no origin and no tag has no trail to show.
     let alone = item(&db, vec![]);
     assert_eq!(trail_line(&read(&db), alone).unwrap(), None);
-}
-
-#[test]
-fn an_item_a_design_change_made_comes_from_it() {
-    let db = db();
-    let change = design(&db);
-    let draft = ItemDraft {
-        title: "Build the board as drawn".into(),
-        area: "Alpha".into(),
-        details: "details".into(),
-        r#for: Audience::Coordinator,
-        waits: Vec::new(),
-        brief: None,
-        priority: None,
-        tags: Vec::new(),
-        backlog: None,
-    };
-    let made = add_item(&db, &draft, Some(change), &stamp(NOON)).unwrap();
-    let lists = read(&db);
-    assert_eq!(lists.item(made).unwrap().origin, Some(change));
-    assert_eq!(
-        trail_line(&lists, made).unwrap().unwrap(),
-        format!("trail: {change} Design change {} → {made}", change.0)
-    );
 }
 
 #[test]

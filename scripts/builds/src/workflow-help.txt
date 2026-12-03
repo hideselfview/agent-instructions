@@ -11,7 +11,7 @@ rules for the paths you will edit.
 prints the sections every agent uses, with the lists overview. A coordinator, a
 design session and a judge also read the sections of their role, with `builds
 ack --role coordinator`, `--role design` or `--role judge`: PLAN, BRIEF,
-EXECUTE, DISPATCH and HEALTH CHECK for the coordinator, DESIGN CHANGES and
+EXECUTE, DISPATCH and HEALTH CHECK for the coordinator, BOARD EDITS and
 PUBLISHING DESIGNS for the design session, JUDGING for the judge. An agent that
 takes up another role reads that role's sections the same way. `builds help
 workflow` prints every section, and `builds help workflow DISPATCH` prints that
@@ -51,10 +51,14 @@ does (DISPATCH). The coordinator never takes or dispatches a design session's
 item, and app work that needs a board the design session draws waits until the
 board lands. When it starts, the design session runs `builds design listen
 --project P` for each project it draws for, so that the dashboard can pass the
-person's publish requests to it (PUBLISHING DESIGNS). When the person decides a
-change to an existing screen that the design system's existing components can
-draw, such as new words or a button added to an alert, the implementing agent
-edits the board in the same commit and names the decision. "Design" alone is
+person's publish requests to it (PUBLISHING DESIGNS). A board edit is a change
+of its item's branch, like any other change, and the person approves it one
+way: they work with the design session on a scratch board, and once they like
+it, their OK is a decision (`builds decision add`) that the item cites
+(BOARD EDITS). When the decision is a change to an existing screen that the
+design system's existing components can draw, such as new words or a button
+added to an alert, the implementing agent edits the board in the same commit.
+"Design" alone is
 ambiguous: write "board" or "product design" for screens and how they look, and
 "software plan" for the shape of code and data.
 
@@ -126,8 +130,7 @@ you find in a component or board you are already changing gets its own commit
 on the same branch (decision #604 in project builds), and so does each cleanup
 of a series you find one after another as you work, with no review, record or
 landing between them. The branch gets one review, run with `--item N` for each
-item, and one `builds land` that names each item with `--done N` and each
-design change with `--design N`. Each commit still holds one concern
+item, and one `builds land` that names each item with `--done N`. Each commit still holds one concern
 (~/.claude/CLAUDE.md, Commits). The agent compares the full set of boards, or
 runs the full test suite of the code it changed, once after the batch's last
 commit, and before then checks only what each change touches. The app build
@@ -281,12 +284,8 @@ WHAT AN IMPLEMENTING AGENT DOES
      moves as ~/.claude/CLAUDE.md says (Talking with the user, "Write plain,
      literal, active sentences"). No review that an agent runs or that a
      landing waits on checks wording (REVIEW).
-  7. Commit through the hook. When the commit edits a board for a change the
-     person decided (ROLES), record the edit with `builds design record` and
-     the decision's id as its `decision` (BOARD EDITS OF A DECIDED CHANGE),
-     and amend the
-     change with the same `decision` after any later commit that changes the
-     board again.
+  7. Commit through the hook. A commit that edits a board names the person's
+     decision in its item (BOARD EDITS).
   8. Once the work is committed, review the branch (REVIEW). A change that
      only moves or renames code, regenerates files or applies a codemod takes
      `--kind mechanical --checked-by TEXT` and then lands. Any other change
@@ -577,6 +576,11 @@ the worktree.
     command it prints.
   - When a landing fails its checks or its cherry-pick, the branch's agent
     fixes the branch in a new commit, reviews the fix and lands again.
+  - A branch that edits a board (a file under design/mocks or design/system)
+    lands only when an app build of the branch passed the shots of each board
+    it edits, in each lane that has them. A board edit with no shots of its
+    own is still a change of the branch, and land treats it as it treats a
+    branch with no app build to run.
   - When land prints APP BUILDS DO NOT COVER the branch, it fetched and pushed
     nothing. The branch needs a passing app build of its own in each lane it
     changes, which covers every shots prefix that any app build of the branch
@@ -604,7 +608,7 @@ the worktree.
 DESIGN TERMS
 
 Agents use one word for each design thing (decision #309), in chat, items,
-briefs, review pages and commit messages, and no other word for it:
+briefs and commit messages, and no other word for it:
 
   - board: a picture of one screen of an app, kept in the repo
     (design/mocks/<name>.dc.html). The app is built to match it.
@@ -622,64 +626,21 @@ briefs, review pages and commit messages, and no other word for it:
   - component: a reusable piece that boards are built from, such as a button.
   - preview: a picture of one component on its own, drawn in each of its
     configurations.
-  - design change: one concern that the design session approves and lands,
-    and that the person reviews when they choose, recorded with `builds design
-    record` (DESIGN CHANGES).
-  - review page: the page where the person reviews a design change. The page
-    shows the boards that the recorder picks to show the proposed design, and
-    lists the change's other boards by name (decision #369).
-  - round: one redraw of the boards on a review page, after the person asks
-    for a change.
-  - approve: the design session's approval of a design change it recorded,
-    which lets it land (decision #1422 in project bae). A change the person
-    asked to see first waits for their approval.
-  - land: put a design change's commits on main with `builds land`, as for
-    any branch.
   - shot: a test's screenshot of the real app view, which a program compares
     with its board.
-  - app work: the work that makes the app match a landed design change.
+  - OK: the person's approval of a scratch board, which is a decision
+    (`builds decision add`) that the item of the board edit cites.
+  - app work: the work that makes the app match an edited board.
 
 "Part", "mock", "mockup" and "card" never name a component. Say "component"
 for a reusable piece and "shared board" for the board that draws one.
 
 
-BOARD EDITS OF A DECIDED CHANGE
+BOARD EDITS
 
-An implementing agent that edits an existing board for a change the person
-decided (ROLES) records the edit as a design change with `decision`, the id of
-that decision. builds approves the change as it records it, because the
-decision is the person's approval, so the change needs no review page. The
-agent names each place's app work in the same request (its own item, or how it
-checked that the app already matches; `places`, `builds help lists`) and lands
-the change with the item that built it (`builds land <worktree> --done N
---design M <sha>...`).
-
-Nothing publishes the designs until the person asks (PUBLISHING DESIGNS).
-
-
-DESIGN CHANGES
-
-The design session lands its boards through a design change, which it approves
-itself (decision #1422 in project bae). The person reviews the boards when
-they choose, and a change they asked to see first waits for their approval. `builds help lists` (DESIGN CHANGES) gives the
-record's fields and commands. In a project that publishes a canvas (`builds
-lists design-globs PROJECT --canvas yes|no`), such as bae, builds keeps its
-boards in the repo only: recording, reviewing, approving and landing a design
-change need no canvas link, artifact or claude.ai account (decision #702).
-Landing a design change publishes nothing (PUBLISHING DESIGNS).
-
-The design session records a fix that changes no design with `fix`, and the fix
-needs no review page or approval. Such fixes are boards it redrew to follow the
-design system's measures, a drawing mistake it corrected, a board it deleted
-because the app can no longer reach the state the board draws, a board it
-redrew to draw what the app draws today, where the person decided nothing about
-the difference, and a board it redrew where neither the board nor the app drew
-the screen as it should be and the person's decisions, the spec or the
-platform's conventions settle what it should be (decision #1422 in project
-bae). Each fix is a design change of its own, in a commit of its own, and the
-ready fixes land as one batch (WORKTREES): `builds land <worktree> --design N
---design M <sha>...` takes every change with all its commits and squashes
-nothing, so each fix keeps its commit.
+A board edit is a commit of its item's branch, reviewed and landed with the
+item (`builds land <worktree> --done N <sha>...`). It records no other
+change, and the person's approval is a decision, not a step of the edit.
 
   1. While drawing, look at a board with `builds design render`, which draws
      it from the worktree as one page of HTML and publishes nothing. To
@@ -689,67 +650,28 @@ nothing, so each fix keeps its commit.
      view on the dashboard,
      http://127.0.0.1:7787/design/PROJECT/scratch/WORKTREE/BOARD, which draws
      the worktree's files again after each save (`builds help`, STATUS,
-     HEALTH AND THE DASHBOARD). Once the person picks a version, draw it on
-     the real board, delete the scratch board, then commit, record and amend
-     the change (decisions #341 and #349). Never commit a scratch board.
-  2. When the boards are drawn, record the change with `builds design
-     record`. Run record and amend as background tasks.
-     - The title names the part of the app the change draws in a few plain
-       words, such as "People rows" (decision #297).
-     - The details name what changed in at most 40 words, with no sentence
-       over 15 words, and the boards and circles show the rest.
-     - The review page has one heading, so record one change per concern. It
-       shows the fewest boards that show the proposed design, each in a
-       situation that fits it (decision #369). Each board shows its proposal
-       alone, and the board as it stands on origin/main beside it only with
-       `show_now`, when the before helps the person judge the proposal. An
-       entry can name a component in place of a board, to review a change to
-       the component through its preview.
-     - Circle one area per change (decision #299): one circle around the
-       area that holds the change, never one on each element in it. When one
-       heading goes and every row below it moves up, circle the area that
-       holds the heading and the rows. A board whose proposal shows the
-       change without a circle needs none.
-     - The record names no app work: no item exists for a change before it is
-       approved (decision #304).
-     - The rules review reads the change before the person does (decision
-       #362): record and amend run `builds review` on the worktree's branch
-       when the review has not read it. Wait with `builds review wait
-       <landing>` as a background task, fix each confirmed finding in a new
-       commit, and run `builds design amend`. The change reaches the Waiting
-       on you tab once the review takes the branch's commits and no finding
-       waits, and `builds design show N` says what the review lacks.
-     - Record and amend refuse a change whose boards draw a new component
-       state that no row of the component's preview shows, until the change
-       adds that row to the preview, so that the component's own shot covers
-       the state (decision #391).
-     - To change the boards again, commit and run `builds design amend`,
-       which keeps the approval only when every board and preview of the
-       change draws the same as in the commit that was approved. A rebase
-       onto a moved main needs no amend.
-  3. Everything the person reviews goes on the review page. Never make a page
-     of your own or open a browser tab; the person reloads the review page.
-     To compare versions during a round, use a scratch board in the change's
-     worktree as in step 1: the review page links to its scratch view.
-  4. The design session approves the change with `builds design approve N`,
-     unless the person asked to see it first. A change the person asked to see
-     waits for their approval: they approve it with the review page's Approve
-     button, which sends "Design change #N of project P approved: land it." to
-     the session that recorded the change, or they say to land it and the
-     session runs `builds design approve N`. The button records the approval,
-     so the session never runs `builds design approve` for it. Then name the
-     app work of each place with `builds design amend N`, which keeps the
-     approval: an open item, a new item, or how you checked that the app
-     already matches. Then run `builds land <worktree> --design N <sha>...` in
-     the worktree where the design session drew the boards, naming every
-     commit of the change, oldest first. Land squashes the commits of a change
-     of design files only into one commit with the change's title as its
-     message (decision #292), and keeps every other commit of the branch, such
-     as a spec edit for another item, as its own commit.
-     When the session that recorded the change has ended, the next design
-     session lands it. The rules review read the branch before the person
-     reviewed it (step 2), so land needs no new review unless the branch
-     changed since.
+     HEALTH AND THE DASHBOARD). Never make a page of your own or open a
+     browser tab; the person reloads the scratch view.
+  2. When the person likes a version, their OK is a decision: add it with
+     `builds decision add` and cite it in the item that does the work. Draw
+     the version on the real board, delete the scratch board and commit.
+     Never commit a scratch board.
+  3. The commit's title names the part of the app the edit draws in a few
+     plain words, such as "People rows" (decision #297).
+  4. A board edit that draws a new component state that no row of the
+     component's preview shows adds that row to the preview, so that the
+     component's own shot covers the state (decision #391).
+  5. The item's agent builds the app to match the board in the same branch.
+     `builds app-build <repo> <branch> --design-shots` runs the shots of each
+     board and component the branch edits, and `builds land` takes the branch
+     only when those shots passed (LANDING).
+
+Land the edits of a fix that changes no design, such as boards redrawn to
+follow the design system's measures, a drawing mistake corrected, or a board
+deleted because the app can no longer reach the state it draws, the same way,
+with the item that holds them.
+
+Nothing publishes the designs until the person asks (PUBLISHING DESIGNS).
 
 
 PUBLISHING DESIGNS

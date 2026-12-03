@@ -1,7 +1,7 @@
 //! The work queue's items: what an item is, and every write to one. An item
 //! waits on records or conditions, may carry a priority, a brief and notes,
 //! and is made by a draft, and may name the record it came from (trail.rs),
-//! such as the decision or design change that made it. Where it runs
+//! such as the decision that made it. Where it runs
 //! is `running`, the worktree it holds with no agent is `kept`, what
 //! already landed of it is `landing`; `item_command` is
 //! the commands around these operations.
@@ -78,7 +78,6 @@ impl Ender {
 pub enum Wait {
     Item(Id),
     Question(Id),
-    Design(Id),
     /// An item of another project: its project's name and its id there.
     Foreign {
         project: String,
@@ -99,25 +98,23 @@ impl Wait {
     }
 
     /// The wait as `builds item wait` takes it: `item:N`, `item:PROJECT/N`,
-    /// `question:N`, `design:N` or `condition:TEXT`.
+    /// `question:N` or `condition:TEXT`.
     pub fn arg(&self) -> String {
         match self {
             Wait::Item(id) => format!("item:{}", id.0),
             Wait::Question(id) => format!("question:{}", id.0),
-            Wait::Design(id) => format!("design:{}", id.0),
             Wait::Foreign { project, item } => format!("item:{project}/{}", item.0),
             Wait::Condition { text, .. } => format!("condition:{text}"),
         }
     }
 }
 
-/// A wait on a record: the waits that closing an item, a question or a
-/// design change would leave unmet.
+/// A wait on a record: the waits that closing an item or a question would
+/// leave unmet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordWait {
     Item(Id),
     Question(Id),
-    Design(Id),
 }
 
 impl RecordWait {
@@ -125,19 +122,17 @@ impl RecordWait {
         match self {
             RecordWait::Item(id) => Wait::Item(id),
             RecordWait::Question(id) => Wait::Question(id),
-            RecordWait::Design(id) => Wait::Design(id),
         }
     }
 
-    /// The wait as `builds item wait` takes it: `item:N`, `question:N` or
-    /// `design:N`.
+    /// The wait as `builds item wait` takes it: `item:N` or `question:N`.
     fn arg(self) -> String {
         self.wait().arg()
     }
 
     fn id(self) -> Id {
         match self {
-            RecordWait::Item(id) | RecordWait::Question(id) | RecordWait::Design(id) => id,
+            RecordWait::Item(id) | RecordWait::Question(id) => id,
         }
     }
 }
@@ -295,7 +290,6 @@ pub fn require_open_wait(db: &Connection, wait: &Wait) -> Result<()> {
     let (id, kind) = match wait {
         Wait::Item(id) => (*id, Kind::Item),
         Wait::Question(id) => (*id, Kind::Question),
-        Wait::Design(id) => (*id, Kind::Design),
         Wait::Condition { text, .. } if text.trim().is_empty() => {
             fail!("a wait on a condition needs the condition's text")
         }
@@ -434,7 +428,7 @@ pub(crate) fn in_backlog(db: &Connection, id: Id) -> Result<bool> {
 }
 
 /// Adds the item <draft> describes, which came from record <origin> when
-/// given (such as the decision or design change that made it); returns its
+/// given (such as the decision that made it); returns its
 /// id.
 pub fn add_item(
     db: &Connection,
@@ -636,10 +630,6 @@ pub(super) fn insert_wait(db: &Connection, id: Id, wait: &Wait) -> Result<()> {
                 params![id, on],
             )
         }
-        Wait::Design(on) => db.execute(
-            "INSERT OR IGNORE INTO item_wait_design (item_id, on_design) VALUES (?1, ?2)",
-            params![id, on],
-        ),
         Wait::Foreign { project, item } => {
             crate::lists::item_wait_foreign::insert(db, id, project, *item)
         }
@@ -754,10 +744,6 @@ pub fn remove_wait(db: &Connection, id: Id, wait: &Wait) -> Result<()> {
             "DELETE FROM item_wait_question WHERE item_id = ?1 AND on_question = ?2",
             params![id, on],
         ),
-        Wait::Design(on) => db.execute(
-            "DELETE FROM item_wait_design WHERE item_id = ?1 AND on_design = ?2",
-            params![id, on],
-        ),
         Wait::Foreign { project, item } => {
             crate::lists::item_wait_foreign::delete(db, id, project, *item)
         }
@@ -831,7 +817,6 @@ pub fn read(
     for (table, column, make) in [
         ("item_wait_item", "on_item", Wait::Item as fn(Id) -> Wait),
         ("item_wait_question", "on_question", Wait::Question),
-        ("item_wait_design", "on_design", Wait::Design),
     ] {
         let mut statement = db
             .prepare(&format!(
@@ -849,7 +834,7 @@ pub fn read(
     // Waits on records by the record's id, then conditions by text.
     for list in waits.values_mut() {
         list.sort_by_key(|wait| match wait {
-            Wait::Item(id) | Wait::Question(id) | Wait::Design(id) => id.0,
+            Wait::Item(id) | Wait::Question(id) => id.0,
             Wait::Foreign { .. } | Wait::Condition { .. } => u32::MAX,
         });
     }
@@ -1065,13 +1050,12 @@ pub fn move_to_condition_enders(db: &Connection) -> Result<()> {
 
 /// The tables item.rs owns.
 #[cfg(test)]
-const TABLES: [&str; 9] = [
+const TABLES: [&str; 8] = [
     "item",
     "item_priority",
     "item_backlog",
     "item_wait_item",
     "item_wait_question",
-    "item_wait_design",
     "item_wait_foreign",
     "item_wait_condition",
     "item_note",

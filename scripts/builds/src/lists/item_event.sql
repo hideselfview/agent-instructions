@@ -15,7 +15,7 @@ CREATE TABLE item_event (
     -- `backlog`: the item waits until the person starts it; detail is why.
     -- `wait-gained` and `wait-lost`: an unmet wait began or ended, by an edit
     -- of the item or because the record it waits on closed; detail names the
-    -- wait as `item:N`, `question:N`, `design:N` or `condition:TEXT`.
+    -- wait as `item:N`, `question:N` or `condition:TEXT`.
     -- `handed-off`: the item's run went to another agent's brief; detail is
     -- the brief.
     kind TEXT NOT NULL CONSTRAINT item_event_kind_known CHECK (

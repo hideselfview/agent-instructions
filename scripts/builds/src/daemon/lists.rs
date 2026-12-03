@@ -26,8 +26,7 @@ use super::model::SETTLE;
 use crate::health_stillness::Progress;
 use crate::lists::design_paths::Globs;
 use crate::lists::store::{Loaded, database_paths, load_paths, reload, stores};
-use crate::lists::view::{ClaimFacts, DesignView, RulesReview, View, design_view};
-use crate::lists::{DesignChange, Id};
+use crate::lists::view::{ClaimFacts, View};
 use crate::places::Places;
 
 type Snapshot = Result<Vec<Loaded>, String>;
@@ -494,17 +493,6 @@ pub fn item_waits(
                     None => closed_title(*id)?,
                 },
             },
-            Wait::Design(id) => {
-                let title = match lists.design(*id) {
-                    Some(design) => design.title.clone(),
-                    None => closed_title(*id)?,
-                };
-                if crate::lists::derive::wait_on_person(lists, wait) {
-                    ItemWait::Review { id: id.0, title }
-                } else {
-                    ItemWait::Landing { id: id.0, title }
-                }
-            }
             Wait::Item(id) => match (lists.item(*id), lists.closed_record(*id)) {
                 (Some(other), _) => ItemWait::Item {
                     id: id.0,
@@ -545,24 +533,6 @@ pub fn kept_card(
             KeptWaits::Met(met) => KeptCard::Met(met),
         },
     )
-}
-
-/// Open design change <id> of project <project>, and the change as the
-/// lists JSON shows it, which fails on a broken store; None when that
-/// project has no open design change with that id.
-pub fn open_design(
-    snapshot: &Snapshot,
-    project: &str,
-    id: u32,
-) -> Option<(DesignChange, crate::fail::Result<DesignView>)> {
-    let loaded = snapshot
-        .as_deref()
-        .ok()?
-        .iter()
-        .find(|loaded| loaded.project == project)?;
-    let lists = loaded.lists.as_ref().ok()?;
-    let design = lists.designs.iter().find(|d| d.id.0 == id)?;
-    Some((design.clone(), design_view(lists, design, None)))
 }
 
 /// The repo that holds <lists>'s design files: the one repo its design
@@ -608,15 +578,8 @@ pub fn project_design_repo(
 
 /// What the page reads: one lists JSON per project, in project order. No
 /// project, or a store that fails its check, is that project's `error`.
-/// <claims> answers for a running item's worktree, and <reviews> for an open
-/// design change of a project, by its id, that waits on the person's
-/// approval.
-pub fn compose(
-    snapshot: &Snapshot,
-    now: i64,
-    claims: &dyn Fn(&str) -> ClaimFacts,
-    reviews: &Reviews,
-) -> Vec<Composed> {
+/// <claims> answers for a running item's worktree.
+pub fn compose(snapshot: &Snapshot, claims: &dyn Fn(&str) -> ClaimFacts) -> Vec<Composed> {
     match snapshot.as_deref() {
         Ok([]) => vec![Composed::of(
             View::failed(
@@ -633,7 +596,7 @@ pub fn compose(
                     .lists
                     .as_ref()
                     .is_ok_and(|lists| !matches!(design_repo(lists), Ok(None)));
-                Composed::of(compose_view(loaded, now, claims, reviews), designs)
+                Composed::of(compose_view(loaded, claims), designs)
             })
             .collect(),
         Err(fault) => vec![Composed::of(View::failed("", 0, fault.clone()), false)],
@@ -656,7 +619,7 @@ pub struct Composed {
     pub works: Vec<super::board::Work>,
     pub board: super::board::Board,
     /// Whether the project has a Designs page: a repo holds its design files.
-    /// The view's `designs` is the list of its design changes. A project whose design files are in several repos has one too, which
+    /// A project whose design files are in several repos has one too, which
     /// says why it draws none (`design_repo`).
     pub has_designs: bool,
 }
@@ -674,31 +637,17 @@ impl Composed {
     }
 }
 
-/// Where the rules review of a project's open design change, by its id,
-/// stands, as the daemon reads it from the change's worktree.
-pub type Reviews<'a> = dyn Fn(&str, Id) -> RulesReview + 'a;
-
-fn compose_view(
-    loaded: &Loaded,
-    now: i64,
-    claims: &dyn Fn(&str) -> ClaimFacts,
-    reviews: &Reviews,
-) -> View {
+fn compose_view(loaded: &Loaded, claims: &dyn Fn(&str) -> ClaimFacts) -> View {
     match &loaded.lists {
         Err(fault) => View::failed(&loaded.project, 0, fault.clone()),
         Ok(lists) => {
-            let mut view = match View::build(lists, now) {
+            let mut view = match View::build(lists) {
                 Ok(view) => view,
                 Err(fault) => return View::failed(&loaded.project, lists.version, fault.text()),
             };
             for item in &mut view.items {
                 for running in &mut item.running {
                     running.claim = Some(claims(&running.worktree));
-                }
-            }
-            for design in &mut view.designs {
-                if design.closed.is_none() && design.approved.is_none() {
-                    design.rules_review = Some(reviews(&lists.project, design.id));
                 }
             }
             view

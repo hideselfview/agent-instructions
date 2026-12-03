@@ -385,18 +385,7 @@ impl crate::command::Command {
                 decision::Add | decision::Edit | decision::Find | decision::Show | decision::List,
             )
             | Design(
-                design::Places
-                | design::Only
-                | design::Record
-                | design::Amend
-                | design::Approve
-                | design::Check
-                | design::Landed
-                | design::Title
-                | design::Drop
-                | design::Show
-                | design::List
-                | design::Render
+                design::Render
                 | design::TokensCss
                 | design::PublishFind
                 | design::PublishFiles
