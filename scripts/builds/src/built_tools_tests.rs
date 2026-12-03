@@ -4,7 +4,7 @@ use super::*;
 use crate::checkout::Checkout;
 use crate::host::tests::fake_ssh;
 use crate::setup::Prepare;
-use crate::testing::{Scratch, git, repo};
+use crate::testing::{Scratch, git, no_ssh, repo};
 
 const MANIFEST: &str = "target 1G\ntool lints tool.sh built\n";
 
@@ -26,10 +26,6 @@ esac
 /// A check that passes where the folder holds `tool`, and counts its runs in
 /// the folder's checks.txt.
 const PASSING: &str = "#!/bin/sh\n[ -f tool ] && echo ran >> checks.txt\n";
-
-fn no_ssh() -> Ssh {
-    crate::testing::no_ssh()
-}
 
 /// A repo at <top> that declares tool `lints` with key <key> and <check>.
 fn tool_repo(top: &Path, key: &str, check: &str) -> BuiltTool {
