@@ -693,9 +693,8 @@ fn a_job_holds_a_use_of_the_install_gate_until_its_reservation_ends() {
     assert_eq!(count(), 0, "the use ends with the reservation");
 }
 
-/// This Mac at 09:25 on 2026-12-03 in figures: 82% of its 48G free, as
-/// macOS counts it, with 25G reserved by jobs that have yet to take it,
-/// leaves room for a cargo run's 5G.
+/// A host with 82% of its 48G free, as macOS counts it, and 25G reserved by
+/// jobs that have yet to take it, has room for a cargo run's 5G.
 #[test]
 fn a_host_with_its_free_share_past_the_reserved_memory_takes_a_cargo_run() {
     let scratch = Scratch::new("memory-free-share");

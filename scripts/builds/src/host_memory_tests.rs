@@ -72,6 +72,15 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
         "memory_pressure",
         "echo 'The system has 17179869184 (1048576 pages)'; echo 'System-wide memory free percentage: 37%'",
     );
+    let run = || {
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("os=Darwin\n{SCRIPT}"))
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
     for (swap, mib) in [
         (
             "total = 3072.00M  used = 1024.50M  free = 2047.50M  (encrypted)",
@@ -94,13 +103,7 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
             "sysctl",
             &format!("case \"$2\" in kern.*) echo 4;; *) echo '{swap}';; esac"),
         );
-        let output = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(format!("os=Darwin\n{SCRIPT}"))
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-            .output()
-            .unwrap();
-        let memory = Memory::parse(&String::from_utf8_lossy(&output.stdout)).unwrap();
+        let memory = Memory::parse(&run()).unwrap();
         assert_eq!(memory.free_percent, 37);
         assert_eq!(memory.pressure, Pressure::Critical);
         assert_eq!(memory.swap_used_mib, mib, "{swap}");
@@ -110,6 +113,8 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
             "37% of 16 GiB"
         );
     }
+    program("memory_pressure", "echo 'free percentage: 37%'");
+    assert!(Memory::parse(&run()).is_err());
 }
 
 /// A pressure level the kernel does not define fails the probe and names the

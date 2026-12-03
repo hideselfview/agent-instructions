@@ -72,7 +72,7 @@ pub struct Memory {
 /// SwapTotal less SwapFree as the swap in use.
 pub const SCRIPT: &str = r#"case "$os" in
 Darwin)
-  memory_pressure | awk '/^The system has/{t=$4} /free percentage/{gsub("%","",$NF); p=$NF} END{print "memory_free_percent=" p; printf "memory_available_kib=%d\n", t/1024*p/100}'
+  memory_pressure | awk '/^The system has/{t=$4} /free percentage/{gsub("%","",$NF); p=$NF} END{print "memory_free_percent=" p; printf "memory_available_kib=%s\n", (t==""||p=="")?"":sprintf("%d", t/1024*p/100)}'
   echo memory_pressure_level=$(sysctl -n kern.memorystatus_vm_pressure_level)
   echo swap_used_mib=$(sysctl -n vm.swapusage | awk '{for(i=1;i<=NF;i++) if($i=="used"){v=$(i+2); u=substr(v,length(v)); n=substr(v,1,length(v)-1)+0; if(u=="G")n*=1024; else if(u=="K")n/=1024; printf "%.2f", n}}')
   ;;
