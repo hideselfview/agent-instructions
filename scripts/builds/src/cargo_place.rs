@@ -559,6 +559,7 @@ pub fn reserve_among(
             hosts: &capacities,
             preferred,
             simulators: 0,
+            gate: crate::install_gate::this_process(),
             memory: &|name| {
                 let (host, _) = hosts
                     .iter()

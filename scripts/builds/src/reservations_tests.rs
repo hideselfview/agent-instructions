@@ -37,6 +37,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         preferred,
         simulators: 0,
         memory: &plenty,
+        gate: None,
     }
 }
 
@@ -687,4 +688,24 @@ fn moving_the_ledger_waits_for_the_processes_with_a_record_and_stamps_it() {
     moved.join().unwrap().unwrap();
     assert!(has_this_format(&places).unwrap());
     assert_eq!(read(&places).unwrap(), Ledger::default());
+}
+
+/// A job holds a use of the install gate from before it joins the line until
+/// its reservation ends, so an install that moves the ledger waits for it.
+#[test]
+fn a_job_holds_a_use_of_the_install_gate_until_its_reservation_ends() {
+    let scratch = Scratch::new("cores-gate");
+    let places = scratch.places();
+    let gate =
+        crate::install_gate::PerConnection::new(places.clone(), 21, "cargo test", "10:00:00")
+            .unwrap();
+    let hosts = [capacity("mac", 8)];
+    let mut asking = ask(Job::Cargo, &hosts, None);
+    asking.gate = Some(&gate);
+    let uses = places.install_dir().join("commands");
+    let count = || std::fs::read_dir(&uses).map_or(0, |entries| entries.count());
+    let held = take(&places, &asking);
+    assert_eq!(count(), 1, "the reservation holds a use");
+    drop(held);
+    assert_eq!(count(), 0, "the use ends with the reservation");
 }

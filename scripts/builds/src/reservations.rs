@@ -305,6 +305,10 @@ pub struct Ask<'a> {
     /// now (host_memory.rs `read`), which the job reads again each time it
     /// looks for room.
     pub memory: &'a (dyn Fn(&str) -> Result<Reading> + Sync),
+    /// This process's use of the install gate (`install_gate::this_process`),
+    /// which the job holds from before it joins the line until its
+    /// reservation ends. None for a process that takes no use.
+    pub gate: Option<&'a crate::install_gate::PerConnection>,
 }
 
 impl Ask<'_> {
@@ -355,7 +359,7 @@ pub struct Reservation {
     /// The simulator devices whose cores and memory the job holds.
     pub devices: usize,
     /// The process's use of the install gate, held until the reservation
-    /// ends (`hold_use`). None for a process that takes no use.
+    /// ends (`PerConnection::hold_for_ledger`). None for a process that takes no use.
     _use: Option<std::sync::Arc<crate::install_gate::Use>>,
 }
 
@@ -862,7 +866,11 @@ fn reserve_polling(
     if ask.hosts.is_empty() {
         fail!("no host can take {}", ask.what);
     }
-    let held_use = crate::install_gate::hold_use()?;
+    let held_use = ask
+        .gate
+        .map(|gate| gate.hold_for_ledger())
+        .transpose()?
+        .flatten();
     let (dir, lock) = open(places)?;
     drop(lock);
     let pid = std::process::id();

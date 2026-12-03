@@ -875,7 +875,8 @@ pub fn move_file(places: &Places) -> Result<()> {
     let moved: String = text
         .lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>())
-        .filter(|fields| !fields.is_empty() && fields[0] != "band")
+        // A band line has four words; a host named band has three.
+        .filter(|fields| !(fields.is_empty() || fields.len() == 4 && fields[0] == "band"))
         .map(|fields| format!("{}\n", fields[..fields.len().min(3)].join(" ")))
         .collect();
     if moved == text {

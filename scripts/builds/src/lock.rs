@@ -460,6 +460,7 @@ impl Held {
                 }],
                 preferred: None,
                 simulators,
+                gate: crate::install_gate::this_process(),
                 memory: &|_| crate::host_memory::read(&self.ssh, &host),
             },
             &|words| note(words),

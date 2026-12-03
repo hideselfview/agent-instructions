@@ -534,15 +534,15 @@ fn moving_the_hosts_file_drops_the_speed_column_and_the_band_lines() {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         &file,
-        "m1 u@m1 10 0.712\nnew u@new 8\nband local 25 30\nband m1 20 25\n",
+        "m1 u@m1 10 0.712\nnew u@new 8\nband local 25 30\nband m1 20 25\nband u@band 4\n",
     )
     .unwrap();
     move_file(&places).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "m1 u@m1 10\nnew u@new 8\n"
+        "m1 u@m1 10\nnew u@new 8\nband u@band 4\n"
     );
-    assert_eq!(read_remote(&places).unwrap().len(), 2);
+    assert_eq!(read_remote(&places).unwrap().len(), 3);
     move_file(&places).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
