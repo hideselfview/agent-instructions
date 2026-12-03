@@ -312,9 +312,24 @@ fn setup_deletes_the_devices_numbered_past_the_hosts_count_and_leaves_the_others
     );
 }
 
-#[test]
-fn a_host_keeps_a_device_for_each_share_of_its_cores_and_at_least_one() {
-    assert_eq!([14, 10, 4, 2].map(device_count), [3, 2, 1, 1]);
+/// One test for each host size: a device for each share of its cores, and at
+/// least one.
+macro_rules! keeps_devices {
+    ($($name:ident: $cores:expr => $devices:expr,)*) => {
+        $(
+            #[test]
+            fn $name() {
+                assert_eq!(device_count($cores), $devices);
+            }
+        )*
+    };
+}
+
+keeps_devices! {
+    a_host_of_14_cores_keeps_three_devices: 14 => 3,
+    a_host_of_10_cores_keeps_two_devices: 10 => 2,
+    a_host_of_4_cores_keeps_one_device: 4 => 1,
+    a_host_of_2_cores_keeps_one_device: 2 => 1,
 }
 
 /// A host whose Xcode has the iOS SDK 24B8118 and chose the runtime build
