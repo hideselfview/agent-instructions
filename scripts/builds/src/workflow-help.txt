@@ -144,10 +144,8 @@ BUILDS):
   - Run every cargo command through `builds cargo`, which bae's and coven's
     scripts/cargo.sh runs, except the subcommands it refuses, such as fmt.
   - Never set CARGO_TARGET_DIR or another CARGO_* variable, on a command or
-    in a script. Each checkout builds into its own folders on /Volumes/Builds,
-    and sccache's key holds the path and every CARGO_* variable, so such a
-    build gets no cache hits. A setting goes in a --config argument or in
-    Cargo.toml.
+    in a script: such a build gets no cache hits. A setting goes in a
+    --config argument or in Cargo.toml.
   - An app build of a branch (`builds app-build <repo> <branch>`) runs only
     the test classes and the shots of the screens the change touches (--test
     <Class>, --shots mac.welcome.), and CI runs the full suites.
@@ -253,9 +251,8 @@ WHAT AN IMPLEMENTING AGENT DOES
      A bug fix starts with its failing test. The first time you edit a file in
      Claude Code, builds adds to your context each coding rule that covers it,
      and after each rule the findings that recent first reviews confirmed of
-     it most often (`builds help`, ACKNOWLEDGING THE RULES). builds counts
-     them in the project's records and, for the rules every project shares, in
-     every project's. Write the draft so it has none of those findings. In
+     it most often (`builds help`, ACKNOWLEDGING THE RULES). Write the draft
+     so it has none of those findings. In
      Codex, and for paths you have not edited, `builds brief` prints the
      rules.
   4. Review its own diff once, against the brief and the matching rules.
@@ -311,9 +308,8 @@ WHAT AN IMPLEMENTING AGENT DOES
      - An agent never draws a board or takes a shot itself, and runs no
        `builds shots run`, `capture` or `check`. To see a board or a shot at
        a commit, such as the branch's base, it runs `builds shots picture
-       <repo> <ref> <scene> board|shot`, which prints the path of the picture
-       from builds' store and makes it through an app build only when the
-       store lacks it.
+       <repo> <ref> <scene> board|shot`, which prints the path of the
+       picture, running an app build first only when builds has none.
      - To fix a run's shot findings, start from `builds shots findings ...
        --by-cause`, which ranks the design-system components behind the
        findings by the scenes they break: fix the component at the top once,
@@ -362,8 +358,8 @@ HANDOFF, AUDITS AND FLAKY TESTS
     handoff`). It writes the file in its scratch folder. The coordinator
     reads each agent's context in `builds agent list`, which marks each agent
     past that size. `builds agent resume` refuses such an agent, and builds
-    deletes its folder, the handoff file with it, once each of its items is
-    closed or a fresh agent has taken it over (`builds help`, BUILD VOLUME).
+    deletes its scratch folder, the handoff file with it, once each of its
+    items is closed or a fresh agent has taken it over.
   - Read-only agents (planners, audits) read origin/main through `git show`
     and `git grep`, never a checkout.
   - Flaky tests and speed work never go in the work queue, because they need
@@ -811,10 +807,9 @@ schedule, and create it again when new work opens or a hold clears. A check that
 finds nothing the person must act on needs no message to them.
 
 Health puts `new:` before each needs-action line that the same caller's last
-`builds health` run did not print. It compares lines with their times, process
-ids, loads, CPU shares and sizes removed. A caller with no earlier run gets
-every line marked. The record of a caller's last run is a
-file in builds' caches folder (`health-seen`), written by text runs only.
+`builds health` run did not print, ignoring the times, process ids, loads,
+CPU shares and sizes in the lines. A caller with no earlier run gets every
+line marked.
 
 Before it lists anything, health makes each fix that needs no judgment call and
 prints a line for each (`builds help`, STATUS, HEALTH AND THE DASHBOARD). It

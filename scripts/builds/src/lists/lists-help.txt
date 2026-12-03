@@ -1,22 +1,15 @@
 STORE AND WRITES
 
-The store is ~/Library/Application Support/builds/lists/<project>/, or
-$BUILDS_LISTS/<project>/: builds.sqlite, one SQLite database, which also holds
-the hook's run records, the review records and the app build records. The store
-is outside every repo, so no commit can carry it.
-
-The records builds land writes after its push (`item landed`, `design landed`,
-`review landed`) take the claim of the worktree they name in place of the --by
-name or the claim of the worktree the command runs in (WHO WRITES WHAT),
-wherever they run; builds land reads that claim before it starts and passes it
-to each as --by. The project comes from `--project P`, else from the repo of
-the folder the command runs in; the command refuses a repo in no project or in
-two. Long text comes from a file (--details-file F; `-` is standard input), and
-a compound write takes one JSON request (--request F); the command refuses a
-request that does not parse or holds a field the command does not take, and
-names the field that is wrong. Each write prints what it did and what follows,
-such as the stack's new top and what it blocks, or the items an answer made
-ready.
+builds keeps each project's lists, with its hook runs, reviews and app build
+records, in a store outside every repo, so no commit can carry it. The project
+comes from `--project P`, else from the repo of the folder the command runs
+in; the command refuses a repo in no project or in two. Long text comes from a
+file (--details-file F; `-` is standard input), and a compound write takes one
+JSON request (--request F); the command refuses a request that does not parse
+or has a field the command does not take, and names the field. Each write
+prints what it did and what follows, such as the stack's new top and what it
+blocks, or the items an answer made ready. The records `builds land` writes
+after its push name the claim of the worktree it landed from as their writer.
 
 A question or an item may name its origin (`--origin N`): a question, an
 item, a decision or a design change. An item that a decision or a design
@@ -36,40 +29,25 @@ command sets an origin or tags an earlier record, it removes from each later
 record every tag that an earlier record of its trail now carries. `question
 show`, `item show`, `question list`, `item list` and `lists show` print each
 record's trail, and the list commands take `--tag T` to show only the records
-whose trail has T, each question keeping its place in the stack. The dashboard
-shows each row's trail, without the row's own record, and a bar of every tag,
-where choosing a tag shows that tag's entries together. A record keeps its origin and its tags when it closes,
-and `edit --origin N`, `edit --tag T` and `edit --untag T` change those of an
-open or a closed record; an edit of any other field needs an open one.
+whose trail has T, each question keeping its place in the stack. A record keeps
+its origin and its tags when it closes, and `edit --origin N`, `edit --tag T`
+and `edit --untag T` change those of an open or a closed record; an edit of
+any other field needs an open one.
 
-Every write is one SQLite transaction, taken as the write lock: the command's
-own changes, the line of the write log, and the check below, then commit. A
-write lands whole or not at all, and a refused command leaves every table and
-the version as they were. Two commands at once both land, one after the other,
-and a reader sees the last committed state while a write runs.
-
-The tables hold most of what must always be true: ids are unique across the
-four kinds of record; a reference (a wait, a closing's decision or question, a
-decision's replaced decision, a design change's places) names an existing
-record of the right kind, open or closed; an origin names an existing record of
-any kind other than the record itself; titles are one line; every item's area
-exists; a running item's worktrees are side worktrees
-(<parent>/<repo>-worktrees/side-N) of project repos, one per repo; a record
-leaves only the ways its kind can; and a decision has a YYYY-MM-DD date, a
-decider and a body, and replaces only an older decision. A check run on every
-read and before every commit holds the rest: the project has a repo; every open
-question has an open item waiting on it or says why it is asked anyway, never
-both; no open
-item waits on a record that closed in a way that never meets a wait (dropped,
-moved to the stack); no item in the backlog runs, keeps a worktree or waits on
-an open question, and no open item outside the backlog waits on one in it; no open items wait on each other in a circle; a
-closed item runs nowhere; a run that ended with its item's closing ended when
-the item closed; a worktree holds one branch of work; a landed closing or part
-has a commit; no chain of origins loops; no record carries a tag that
-an earlier record of its trail carries; and the project row names the folder's
-project. A store that fails the check makes every command fail, naming each
-fault, and nothing repairs it. The command that writes them checks the rest:
-item titles of five to seven words, and git, files and GitHub.
+Every write lands whole or not at all: a refused command changes nothing, and
+two commands at once both land, one after the other. builds refuses every
+write that would break the lists' rules: each reference names an existing
+record of the right kind; every item's area exists; a running item runs in
+side worktrees of project repos, one per repo; every open question has an
+open item waiting on it or says why it is asked anyway; no open item waits on
+a record that closed in a way that never meets a wait (dropped, moved to the
+stack); no item in the backlog runs, keeps a worktree or waits on an open
+question, and no open item outside the backlog waits on one in it; no open
+items wait on each other in a circle; a worktree has one branch of work; a
+landed item has a commit; item titles have five to seven words; and a
+decision has a date, a decider and a body, and replaces only an older
+decision. A store that fails these checks makes every command fail, naming
+each fault, and nothing repairs it.
 
 
 DECISION STACK
@@ -158,10 +136,9 @@ auto` takes it out of the ranked order.
   {question edit}
       --effect gives the entry another effect, one of the words above. The
       person changes an entry's effect on the dashboard too, in the entry's
-      opened row on the Waiting on you tab. The daemon records that change
-      as `question edit N --effect E` does, with "person (dashboard)" as its
-      author, and takes it only from the page served at 127.0.0.1 or
-      localhost.
+      opened row on the Waiting on you tab, which records the change as
+      `question edit N --effect E` does, with "person (dashboard)" as its
+      author, and only from the page on this Mac.
       --blocks-nothing replaces the why of an entry that no open item waits
       on, and edit refuses it while one does (`item wait ITEM --off
       question:N --blocks-nothing WHY` removes the last open item's wait on N
@@ -266,7 +243,7 @@ main checkout holds or that more than one holds; an absolute path is itself.
 
   {item take}
       Marks the items running. W is a claimed side worktree of a project repo
-      (the claim names the agent; the item stores none) and B a branch of it.
+      (the claim names the agent) and B a branch of it.
       --repo R in place of --worktree W hands out a side worktree of repo R as
       `builds new` does (a free one, else the next side-N), claims it for the
       agent --by names (or the claim of the worktree the command runs in),
@@ -429,8 +406,8 @@ main checkout holds or that more than one holds; an absolute path is itself.
       passed, each app build's wait in its lane's queue and each of its
       steps, each review run with the time of each rule group and its
       findings, each state the dashboard showed on the cards that listed the
-      item (the daemon records each change of a card's state: `builds help`,
-      WORKTREES AND CLAIMS), and each step of the landing (its wait for an
+      item (`builds help`, WORKTREES AND CLAIMS), and each step of the
+      landing (its wait for an
       earlier landing, the lists' checks, each fetch, pick, result check and
       push attempt, the records, and the finish). Each step that ran on a
       host shows the host's load and memory pressure over the step, from the
@@ -481,10 +458,8 @@ main checkout holds or that more than one holds; an absolute path is itself.
       whose last run ended with a landing in those days. For a branch, times
       adds up the runs of every item that ran on it and counts only once a
       moment that two runs share. The dashboard's Running rows show how long
-      the runs on each row's branch have run. When builds
-      install moved a store made before builds kept runs, it rebuilt the
-      runs that ended from the store's write log, which names no branch, so
-      those runs name none and have no held or waiting time.
+      the runs on each row's branch have run. A run from before builds kept
+      runs names no branch and has no held or waiting time.
 
   {next}
       The ready items in dispatch order. Without --project, it lists the
@@ -609,24 +584,18 @@ proposal, and a board it deletes opens to its now. Asked for at 127.0.0.1 or loc
 the page also links each scratch board in the change's worktree to its
 scratch view (`builds help workflow`, DESIGN CHANGES). The dashboard serves the page at /design/PROJECT/N, with the
 project's name before the change's id, since each project counts its own ids;
-the change's card in the Waiting on you tab opens it, and the page draws each board again on
-every request from the files at those commits, read with git, so a worktree
-with another branch checked out does not change what it shows.
+the change's card in the Waiting on you tab opens it. The page draws each
+board from the change's commits, so a worktree with another branch checked
+out does not change what it shows.
 
 The page's Approve button records the approval as `builds design approve N`
 does, and the card then says "approved, waiting to land". The
-button works only from the page served at 127.0.0.1 or localhost on this Mac:
-the daemon refuses an approval from another address. The approval then sends
-"Design change #N of project P approved: land it." once to the inbox of the
-session that recorded the change, which `design record` and `design amend` keep
-from the session's environment. builds queues the message to the Codex thread
-and asks Codex to resume it. If Codex accepts the message but cannot resume
-the thread, the card asks you to resume it. If builds cannot confirm delivery,
-the approval stands and the card asks you to tell the design session. For
-Claude Code, builds sends the message to the
-session's socket and keeps its token in the store. builds never prints or
-returns the token. When the destination no longer exists, the card says the
-session that recorded the change has ended. builds sends no second message.
+button works only from the page served on this Mac. The approval then sends
+"Design change #N of project P approved: land it." once to the session that
+recorded or last amended the change, resuming a Codex thread. When builds
+cannot deliver it, the approval stands and the card asks you to resume or
+tell the design session, or says that the session has ended. builds sends no
+second message.
 
   {design places}
       Each REV is a commit, or a range (A~1..A) that stands for its commits;
@@ -676,8 +645,7 @@ session that recorded the change has ended. builds sends no second message.
       branch's commits as builds land would and no finding waits. Until then,
       and after a commit that changes the branch until a review reads it,
       the dashboard lists the change under Design changes in review, and
-      `builds design show N` says what the review lacks. builds stores none
-      of this: it reads the review's records and the branch each time.
+      `builds design show N` says what the review lacks.
       Record and amend refuse a change, and write nothing, when its boards draw
       a component state that no row of the component's preview shows, unless
       the boards before its first commit already drew that state with no row
@@ -1027,13 +995,10 @@ session that recorded the change has ended. builds sends no second message.
 
   {design listen}
       Registers this Codex or Claude Code session for dashboard publish
-      requests, replacing the previous listener. For Codex, the dashboard
-      queues each request in the registered thread and asks Codex to resume
-      it. If Codex accepts a request but cannot resume the thread, the
-      dashboard asks you to resume it. Until builds confirms delivery, the
-      dashboard shows the open request number so you can tell the session.
-      For Claude Code, the dashboard sends each request to the session's
-      socket. A design session runs this command when it starts.
+      requests, replacing the previous listener; the dashboard sends each
+      request to it, resuming a Codex thread. Until builds confirms delivery,
+      the dashboard shows the open request's number so you can tell the
+      session. A design session runs this command when it starts.
 
   {design publish take}
   {design publish done}
@@ -1044,7 +1009,7 @@ session that recorded the change has ended. builds sends no second message.
       "Publish request #N of project P: publish the designs at commit C. ..."
       once. When no session listens, the form says "No design session is
       listening for P": with no listener, builds records no request; with a
-      listener whose inbox no session reads, the request ends failed with
+      listener that no session answers, the request ends failed with
       those words. At most one request is open at a time. `take` records
       that the session took open request N, which the form shows, and
       prints the commit to publish. The session then publishes with the
