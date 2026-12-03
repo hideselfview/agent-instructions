@@ -43,6 +43,7 @@ fn a_held_cargo_lock_keeps_the_folder() {
         &folder,
         Recreate::Yes,
         Removal::Now,
+        &crate::evict::Deleted::default(),
     );
     kill_group(&mut build);
     assert_eq!(
@@ -57,7 +58,8 @@ fn a_held_cargo_lock_keeps_the_folder() {
             &scratch.with_lsof(),
             &folder,
             Recreate::Yes,
-            Removal::Now
+            Removal::Now,
+            &crate::evict::Deleted::default(),
         )
         .unwrap(),
         Evicted::Deleted
@@ -85,6 +87,7 @@ fn a_process_working_inside_keeps_the_folder() {
         &folder,
         Recreate::No,
         Removal::Now,
+        &crate::evict::Deleted::default(),
     );
     sleeper.kill().unwrap();
     sleeper.wait().unwrap();
@@ -99,7 +102,8 @@ fn a_process_working_inside_keeps_the_folder() {
             &scratch.with_lsof(),
             &folder,
             Recreate::No,
-            Removal::Now
+            Removal::Now,
+            &crate::evict::Deleted::default(),
         )
         .unwrap(),
         Evicted::Deleted
@@ -144,6 +148,7 @@ fn a_build_holding_the_checkouts_guard_keeps_the_folder() {
         &folder,
         Recreate::Yes,
         Removal::Now,
+        &crate::evict::Deleted::default(),
     );
     kill_group(&mut build);
     assert_eq!(
@@ -158,7 +163,8 @@ fn a_build_holding_the_checkouts_guard_keeps_the_folder() {
             &scratch.with_lsof(),
             &folder,
             Recreate::Yes,
-            Removal::Now
+            Removal::Now,
+            &crate::evict::Deleted::default(),
         )
         .unwrap(),
         Evicted::Deleted
@@ -226,7 +232,8 @@ fn an_eviction_of_a_build_root_without_a_guard_makes_the_guard_and_moves_the_fol
             &scratch.with_lsof(),
             &folder,
             Recreate::Yes,
-            Removal::Now
+            Removal::Now,
+            &crate::evict::Deleted::default(),
         )
         .unwrap(),
         Evicted::Deleted
@@ -254,6 +261,7 @@ fn a_refused_move_returns_the_filesystem_error_and_cleans_the_empty_slot() {
         &folder,
         Recreate::No,
         Removal::Now,
+        &crate::evict::Deleted::default(),
     );
     std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
 
@@ -281,6 +289,7 @@ fn a_removal_that_never_completes_leaves_the_slot_to_the_next_emptier() {
         &folder,
         Recreate::No,
         Removal::Now,
+        &crate::evict::Deleted::default(),
     );
     let slots: Vec<PathBuf> = std::fs::read_dir(places.trash())
         .unwrap()
@@ -301,7 +310,7 @@ fn a_removal_that_never_completes_leaves_the_slot_to_the_next_emptier() {
     );
     assert!(!folder.exists());
     assert_eq!(slots.len(), 1, "the slot is the trash's to empty");
-    crate::trash::empty_now(&places).unwrap();
+    crate::trash::empty_now(&places, &crate::evict::Deleted::default()).unwrap();
     assert_eq!(
         std::fs::read_dir(places.trash()).map_or(0, |dir| dir.count()),
         0

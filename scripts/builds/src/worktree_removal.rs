@@ -45,7 +45,7 @@ fn rename(from: &Path, to: &Path) -> Result<()> {
 /// whose git dir holds submodules, whose commits may be nowhere else, as
 /// `git worktree remove` does. The caller holds the picking lock and has
 /// judged that the worktree's files can go.
-pub fn remove(places: &Places, checkout: &Checkout) -> Result<()> {
+pub fn remove(places: &Places, checkout: &Checkout, deleted: &crate::evict::Deleted) -> Result<()> {
     let top = &checkout.top;
     for (name, why) in [
         (
@@ -72,7 +72,7 @@ pub fn remove(places: &Places, checkout: &Checkout) -> Result<()> {
         return Err(also(error, undone));
     }
     delete_in_background(places, &entry);
-    places.count_deleted();
+    deleted.count();
     Ok(())
 }
 

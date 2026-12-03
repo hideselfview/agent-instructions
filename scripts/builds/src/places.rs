@@ -116,9 +116,6 @@ pub struct Places {
     /// This session's TMPDIR.
     pub tmpdir: Option<PathBuf>,
     pub uid: u32,
-    /// How many folders this process has deleted whole, counted where each
-    /// one goes (`count_deleted`), which a cleanup records.
-    pub deleted: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// The folder holding one store folder per project of the lists
     /// (BUILDS_LISTS, else `default_lists`).
     pub lists: PathBuf,
@@ -132,20 +129,6 @@ pub struct Places {
 }
 
 impl Places {
-    /// Counts one folder deleted whole: renamed into the trash
-    /// (`evict::displace`), a worktree removed (worktree_removal.rs), a
-    /// cached run deleted (capped_store.rs), or a slot the trash emptier
-    /// found that no deletion of this process made (trash.rs).
-    pub fn count_deleted(&self) {
-        self.deleted
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// How many folders this process has deleted whole.
-    pub fn deleted_folders(&self) -> usize {
-        self.deleted.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
     /// The build root of the checkout <name> of <repo>: where its build files
     /// and its build guard are (`units::GUARD`).
     pub fn checkout_root(&self, repo: impl AsRef<Path>, name: impl AsRef<Path>) -> PathBuf {
@@ -198,7 +181,6 @@ impl Places {
             user_temp,
             tmpdir,
             uid: unsafe { libc::getuid() },
-            deleted: Default::default(),
             lists,
             fonts: cfg!(target_os = "macos").then(|| PathBuf::from(boards::fonts::TERMINAL_FONTS)),
             preparing: crate::rust_toolchain::held_channel(

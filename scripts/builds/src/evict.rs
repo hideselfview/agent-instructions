@@ -47,6 +47,27 @@ pub enum Recreate {
     No,
 }
 
+/// How many folders a command has deleted whole, counted where each
+/// deletion starts: a folder renamed into the trash (`displace`), a worktree
+/// removed (worktree_removal.rs), a cached run deleted (capped_store.rs) and a
+/// slot the trash emptier removes that no deletion of this command made
+/// (trash.rs). A cleanup records the count. The command's `Tool` owns it and
+/// passes it down.
+#[derive(Debug, Default)]
+pub struct Deleted(std::sync::atomic::AtomicUsize);
+
+impl Deleted {
+    /// Counts one folder deleted whole.
+    pub fn count(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How many folders have been deleted whole.
+    pub fn folders(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// What became of a folder builds set out to delete.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Evicted {
@@ -71,8 +92,15 @@ pub fn evict(
     dir: &Path,
     recreate: Recreate,
     removal: Removal,
+    deleted: &Deleted,
 ) -> Result<Evicted> {
-    displace(places, system, dir, Change::Move(recreate, removal))
+    displace(
+        places,
+        system,
+        dir,
+        Change::Move(recreate, removal),
+        deleted,
+    )
 }
 
 /// Prepares a replacement and exchanges it with the live folder in one
@@ -82,8 +110,9 @@ pub fn replace(
     system: &crate::system::System,
     dir: &Path,
     prepare: &dyn Fn(&Path, &Path) -> Result<()>,
+    deleted: &Deleted,
 ) -> Result<Evicted> {
-    displace(places, system, dir, Change::Replace(prepare))
+    displace(places, system, dir, Change::Replace(prepare), deleted)
 }
 
 enum Change<'a> {
@@ -182,6 +211,7 @@ fn displace(
     system: &crate::system::System,
     dir: &Path,
     change: Change<'_>,
+    deleted: &Deleted,
 ) -> Result<Evicted> {
     let claimed = match claim(places, system, dir, &change) {
         Ok(Some(claimed)) => claimed,
@@ -206,7 +236,7 @@ fn displace(
             drop(locks);
             slot.remove(places, removal)?;
             Ok(if moved {
-                places.count_deleted();
+                deleted.count();
                 Evicted::Deleted
             } else {
                 Evicted::Gone
@@ -222,7 +252,7 @@ fn displace(
                 slot.discard()
             };
             Ok(if with_move_cleanup(moved, cleanup)? {
-                places.count_deleted();
+                deleted.count();
                 Evicted::Deleted
             } else {
                 Evicted::InUse

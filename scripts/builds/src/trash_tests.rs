@@ -10,7 +10,8 @@ fn emptier_in_thread(places: &Places) -> mpsc::Receiver<Result<()>> {
     let (done, finished) = mpsc::channel();
     let places = places.clone();
     std::thread::spawn(move || {
-        done.send(empty_now(&places)).unwrap();
+        done.send(empty_now(&places, &crate::evict::Deleted::default()))
+            .unwrap();
     });
     finished
 }
@@ -99,14 +100,15 @@ fn an_eviction_after_the_trash_was_taken_makes_a_fresh_one() {
     let folder = places.root.join("demo/side-1/target");
     fill(&folder.join("debug/blob"), 4);
     fill(&places.trash().join("evict.old/blob"), 4);
-    empty_now(&places).unwrap();
+    empty_now(&places, &crate::evict::Deleted::default()).unwrap();
     assert_eq!(
         crate::evict::evict(
             &places,
             &scratch.with_lsof(),
             &folder,
             crate::evict::Recreate::No,
-            crate::evict::Removal::Now
+            crate::evict::Removal::Now,
+            &crate::evict::Deleted::default(),
         )
         .unwrap(),
         crate::evict::Evicted::Deleted
@@ -121,7 +123,7 @@ fn a_folder_a_killed_emptier_left_is_emptied_by_the_next() {
     let left = places.root.join(format!("{EMPTYING_PREFIX}ABCDEFGH"));
     fill(&left.join("evict.dead/blob"), 4);
     fill(&places.trash().join("evict.new/blob"), 4);
-    empty_now(&places).unwrap();
+    empty_now(&places, &crate::evict::Deleted::default()).unwrap();
     assert!(!left.exists() && !places.trash().exists());
 }
 
@@ -132,7 +134,7 @@ fn a_background_emptier_leaves_a_slot_being_removed_to_its_remover() {
     let busy = places.trash().join("evict.busy");
     fill(&busy.join("blob"), 4);
     let _lock = lock_folder(&busy).unwrap();
-    empty_background(&places).unwrap();
+    empty_background(&places, &crate::evict::Deleted::default()).unwrap();
     assert!(!places.trash().exists());
     let moved: Vec<PathBuf> = emptying_folders(&places);
     assert_eq!(moved.len(), 1);
@@ -151,6 +153,27 @@ fn an_emptier_counts_each_slot_an_earlier_process_left() {
     let places = scratch.places();
     fill(&places.trash().join("evict.one/blob"), 4);
     fill(&places.trash().join("evict.two/blob"), 4);
-    empty_now(&places).unwrap();
-    assert_eq!(places.deleted_folders(), 2);
+    let deleted = crate::evict::Deleted::default();
+    empty_now(&places, &deleted).unwrap();
+    assert_eq!(deleted.folders(), 2);
+}
+
+#[test]
+fn a_slot_removed_by_an_eviction_of_this_command_is_counted_once() {
+    let scratch = Scratch::new("trash-once");
+    let places = scratch.places();
+    let folder = places.root.join("demo/side-1/target");
+    fill(&folder.join("debug/blob"), 4);
+    let deleted = crate::evict::Deleted::default();
+    crate::evict::evict(
+        &places,
+        &scratch.with_lsof(),
+        &folder,
+        crate::evict::Recreate::No,
+        crate::evict::Removal::Now,
+        &deleted,
+    )
+    .unwrap();
+    empty_now(&places, &deleted).unwrap();
+    assert_eq!(deleted.folders(), 1);
 }

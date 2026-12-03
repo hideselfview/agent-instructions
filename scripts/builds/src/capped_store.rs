@@ -663,7 +663,7 @@ impl Applying<'_> {
         for removed in removed {
             match (removed, &unit) {
                 (true, Unit::Folder(_)) => {
-                    self.tool.places.count_deleted();
+                    self.tool.deleted.count();
                     cleaned.folders += 1
                 }
                 (true, Unit::Files(_)) => cleaned.files += 1,

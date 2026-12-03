@@ -256,9 +256,13 @@ fn copy_settings(
 /// holding its settings, as `prune_caches` does once a cache is over its cap;
 /// the old contents go to the trash.
 pub(crate) fn replace_cache(tool: &Tool, cache: &SharedCache, dir: &Path) -> Result<Evicted> {
-    crate::evict::replace(&tool.places, &tool.system, dir, &|live, replacement| {
-        copy_settings(live, replacement, cache.settings, &copy_preserving)
-    })
+    crate::evict::replace(
+        &tool.places,
+        &tool.system,
+        dir,
+        &|live, replacement| copy_settings(live, replacement, cache.settings, &copy_preserving),
+        &tool.deleted,
+    )
 }
 
 /// `cp -Rp <from> <to>`: the files with their modes and times.
@@ -321,10 +325,13 @@ fn prune_caches(
         } else if run.dry() {
             note(format!("would delete {} ({reason})", dir.display()));
         } else {
-            let moved =
-                crate::evict::replace(&tool.places, &tool.system, &dir, &|live, replacement| {
-                    copy_settings(live, replacement, cache.settings, &copy)
-                });
+            let moved = crate::evict::replace(
+                &tool.places,
+                &tool.system,
+                &dir,
+                &|live, replacement| copy_settings(live, replacement, cache.settings, &copy),
+                &tool.deleted,
+            );
             match moved? {
                 Evicted::Deleted => note(format!(
                     "deleted {} ({reason}); every checkout downloads into it again",
@@ -764,7 +771,7 @@ fn naming_texts(tops: &[&Path], files: &[String]) -> std::result::Result<Vec<Str
 /// own prune with <options> (`prune_hosts`), and then removes app
 /// checkouts on a host still under the floor (`lane_size::relieve_hosts`).
 pub fn clean(tool: &Tool, run: Run, idle: u64, warm: bool, options: &[String]) -> Result<usize> {
-    let before = tool.places.deleted_folders();
+    let before = tool.deleted.folders();
     // Before the roots are pruned: a worktree about to go has nothing to prune.
     retire_free(tool, &tool.roots()?, run)?;
     // Remove the host worktrees after retire_free runs, because the jobs of
@@ -819,7 +826,7 @@ pub fn clean(tool: &Tool, run: Run, idle: u64, warm: bool, options: &[String]) -
         empty_trash(tool)?;
     }
     crate::sizes::forget_unrooted(&tool.places)?;
-    Ok(tool.places.deleted_folders() - before)
+    Ok(tool.deleted.folders() - before)
 }
 
 /// Runs each recorded host's own `builds prune` with <options>, this
@@ -854,7 +861,7 @@ fn prune_hosts(
 
 /// Starts removing everything in the trash in the background.
 pub fn empty_trash(tool: &Tool) -> Result<()> {
-    crate::trash::empty_background(&tool.places)
+    crate::trash::empty_background(&tool.places, &tool.deleted)
 }
 
 #[cfg(test)]

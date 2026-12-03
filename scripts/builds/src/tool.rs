@@ -36,6 +36,8 @@ pub struct Tool {
     pub changed: Changed,
     /// Sizes measured ahead, for `status`, which reads every folder once.
     measured: HashMap<PathBuf, Measure>,
+    /// How many folders the command deleted whole (`evict::Deleted`).
+    pub deleted: crate::evict::Deleted,
 }
 
 impl Tool {
@@ -65,6 +67,7 @@ impl Tool {
             now,
             changed,
             measured: HashMap::new(),
+            deleted: Default::default(),
         })
     }
 

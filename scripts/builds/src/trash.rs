@@ -202,7 +202,7 @@ fn entries(folder: &Path) -> Result<Vec<PathBuf>> {
 
 /// Empties the trash before returning: each slot once no other process is
 /// removing it.
-pub fn empty_now(places: &Places) -> Result<()> {
+pub fn empty_now(places: &Places, deleted: &crate::evict::Deleted) -> Result<()> {
     for folder in take_out(places)? {
         for slot in entries(&folder)? {
             if slot.is_dir() {
@@ -213,7 +213,7 @@ pub fn empty_now(places: &Places) -> Result<()> {
                         // now and counted itself: only a slot that is still
                         // there is one an earlier process left.
                         if slot.exists() && remove_or_warn(&slot) {
-                            places.count_deleted();
+                            deleted.count();
                         }
                     }
                     Err(_) if !slot.exists() => {}
@@ -246,7 +246,7 @@ pub fn empty_now(places: &Places) -> Result<()> {
 
 /// Starts emptying the trash in the background. A slot another process is
 /// removing is left to it.
-pub fn empty_background(places: &Places) -> Result<()> {
+pub fn empty_background(places: &Places, deleted: &crate::evict::Deleted) -> Result<()> {
     for folder in take_out(places)? {
         let mut paths = Vec::new();
         let mut holds = Vec::new();
@@ -254,7 +254,7 @@ pub fn empty_background(places: &Places) -> Result<()> {
             if slot.is_dir() {
                 match try_lock_folder(&slot) {
                     Ok(Some(hold)) => {
-                        places.count_deleted();
+                        deleted.count();
                         holds.push(hold);
                         paths.push(slot);
                     }

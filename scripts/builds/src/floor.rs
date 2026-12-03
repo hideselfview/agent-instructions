@@ -164,7 +164,7 @@ fn shrink_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
             Evicted::Deleted => {
                 note(format!("deleted {} ({why})", dir.display()));
                 // The old contents hold their space until the trash is empty.
-                crate::trash::empty_now(&tool.places)?;
+                crate::trash::empty_now(&tool.places, &tool.deleted)?;
                 free.freed(measured.kib)?;
             }
             Evicted::InUse => note(format!(
@@ -299,7 +299,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     if !run.dry() {
         // Folders already renamed into the trash still hold their space until
         // the background removal finishes.
-        crate::trash::empty_now(&tool.places)?;
+        crate::trash::empty_now(&tool.places, &tool.deleted)?;
         free.kib = tool.free_kib()?;
     }
     let gone: Vec<&Root> = roots.iter().filter(|root| root.live.is_none()).collect();
