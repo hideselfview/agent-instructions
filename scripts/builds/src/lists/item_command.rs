@@ -509,7 +509,8 @@ pub fn work_to_keep(
 }
 
 /// The store changes of stopping running item <id>, inside a write: its run
-/// ends, it keeps <kept> (from `work_to_keep`), and it gets a note with <why>.
+/// ends (`running::stop` refuses an item that is closed or does not run), it
+/// keeps <kept> (from `work_to_keep`), and it gets a note with <why>.
 pub fn stop_in(
     db: &Connection,
     id: Id,
@@ -517,7 +518,6 @@ pub fn stop_in(
     why: &str,
     kept: &[kept_work::KeptWork],
 ) -> Result<()> {
-    open_item(&store::read(db)?, id)?;
     running::stop(db, id, stamp)?;
     if !kept.is_empty() {
         kept_work::keep(db, id, kept)?;

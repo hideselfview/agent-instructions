@@ -575,8 +575,7 @@ fn plan_stops(
     if !matches!(agent.work, Work::Implementing { .. }) {
         return Ok(Vec::new());
     }
-    let running = crate::claude_sessions::running_now(&places.claude_sessions())
-        .map_err(|why| Fail::Message(format!("reading the running Claude Code sessions: {why}")))?;
+    let running = running_sessions(places)?;
     let own = agent.work.places();
     let mut stopping = Vec::new();
     for number in &agent.items {
@@ -920,8 +919,7 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
     let judge_lock = (agent.work == Work::Judge)
         .then(|| hold_judge_lock(tool, &store))
         .transpose()?;
-    let running = crate::claude_sessions::running_now(&tool.places.claude_sessions())
-        .map_err(|why| Fail::Message(format!("reading the running Claude Code sessions: {why}")))?;
+    let running = running_sessions(&tool.places)?;
     let joined = join(&lists, agent, &ids, &agents, &running)?;
     let base = match message_file {
         Some(path) => {
@@ -1018,6 +1016,12 @@ fn record_told(
     };
     let stamp = crate::lists::Stamp::resolve(tool.now, args, cwd)?;
     crate::review::judge_told::record(store, &stamp, &matters, session)
+}
+
+/// The Claude Code sessions that run now.
+fn running_sessions(places: &Places) -> Result<Vec<Running>> {
+    crate::claude_sessions::running_now(&places.claude_sessions())
+        .map_err(|why| Fail::Message(format!("reading the running Claude Code sessions: {why}")))
 }
 
 /// The record in <running> of Claude Code session <session>, None when it
