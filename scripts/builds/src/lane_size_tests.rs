@@ -434,7 +434,7 @@ fn a_host_under_the_floor_loses_its_least_used_app_checkout_but_a_lanes_last() {
 }
 
 #[test]
-fn the_caps_count_the_pool_and_leave_out_the_checkouts_agents_own() {
+fn a_lane_at_its_cap_adds_no_checkout_whether_or_not_agents_own_them() {
     let full: String = (1..=LANE_CAP).map(|n| format!("m1:app-{n}\n")).collect();
     let world = World::new("size-owned-cap", &full);
     let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
@@ -447,7 +447,8 @@ fn the_caps_count_the_pool_and_leave_out_the_checkouts_agents_own() {
             crate::app_owner::give(&world.places, "demo", Lane::ANDROID, owner, checkout).unwrap();
         }
     }
-    // Three builds wait for the pool's two checkouts.
+    // Three builds wait for the pool's two checkouts, and the lane has the
+    // most checkouts it may have.
     std::fs::create_dir_all(world.places.root.join("demo/app-android.queue")).unwrap();
     std::fs::write(
         world.places.root.join("demo/app-android.queue/order"),
@@ -455,8 +456,41 @@ fn the_caps_count_the_pool_and_leave_out_the_checkouts_agents_own() {
     )
     .unwrap();
     let grown = grow(world.at(Lane::ANDROID), 0, NOW).unwrap();
-    assert!(grown, "the pool has {} of {LANE_CAP}", LANE_CAP - 2);
-    assert_eq!(world.entries().len(), LANE_CAP + 1);
+    assert!(
+        !grown,
+        "the lane has {LANE_CAP} checkouts, two of them owned"
+    );
+    assert_eq!(world.entries().len(), LANE_CAP);
+}
+
+#[test]
+fn the_host_cap_and_this_macs_cap_count_the_checkouts_agents_own() {
+    let scratch_entries: String = (1..=HOST_CAP).map(|n| format!("m1:app-{n}\n")).collect();
+    let world = World::new("size-owned-host-cap", &scratch_entries);
+    let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
+    {
+        let _guard = Queue::of(&world.places, "demo", Lane::ANDROID)
+            .guard()
+            .unwrap();
+        crate::app_owner::give(&world.places, "demo", Lane::ANDROID, &agent, "m1:app-1").unwrap();
+    }
+    assert_eq!(checkouts_on(&world.places, "m1").unwrap(), HOST_CAP);
+}
+
+#[test]
+fn this_mac_takes_no_checkout_past_the_lane_cap_or_its_own_cap() {
+    let local: String = (1..=LANE_CAP).map(|n| format!("app-{n}\n")).collect();
+    let world = World::new("size-local-cap", &local);
+    let lack = local_cap_lack(&world.places, "demo", Lane::ANDROID)
+        .unwrap()
+        .expect("the lane is at its cap");
+    assert!(lack.contains("the most a lane has"), "{lack}");
+    let fewer: String = (1..LANE_CAP).map(|n| format!("app-{n}\n")).collect();
+    let world = World::new("size-local-room", &fewer);
+    assert_eq!(
+        local_cap_lack(&world.places, "demo", Lane::ANDROID).unwrap(),
+        None
+    );
 }
 
 #[test]

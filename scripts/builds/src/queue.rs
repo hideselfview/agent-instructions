@@ -380,6 +380,11 @@ impl Queue {
             .unwrap_or(order.len())
     }
 
+    /// How many app checkouts the lane has, those an agent owns included.
+    pub fn lane_size(&self) -> Result<usize> {
+        Ok(self.entries()?.len())
+    }
+
     /// How many app checkouts the lane's pool has.
     pub fn pool_size(&self) -> Result<usize> {
         Ok(self.locks()?.entries.len())

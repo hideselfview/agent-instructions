@@ -177,9 +177,9 @@ fn demand(queue: &Queue, lane: Lane) -> Result<Demand> {
     if waiting <= slots {
         return Ok(Demand::None);
     }
-    if slots >= LANE_CAP {
+    if queue.lane_size()? >= LANE_CAP {
         return Ok(Demand::AtCap(format!(
-            "{} lane has {LANE_CAP} app checkouts that no agent owns, the most the pool has",
+            "{} lane has {LANE_CAP} app checkouts, those that agents own included, the most a lane has",
             lane.word()
         )));
     }
@@ -460,6 +460,9 @@ pub fn grow_here(
         repo,
         lane,
     } = at;
+    if let Some(lack) = local_cap_lack(places, repo, lane)? {
+        return Ok(Some(vec![lack]));
+    }
     let local = host::local_host(places)?;
     let mut probe = (here.probe)();
     let mut made_room = false;
@@ -495,12 +498,6 @@ pub fn grow_here(
     let Some((_, probe)) = fits.into_iter().next() else {
         return Ok(Some(lacks));
     };
-    let held = checkouts_on(places, &local.name)?;
-    if held >= HOST_CAP {
-        return Ok(Some(vec![format!(
-            "this Mac holds {held} app checkouts, the most a host holds"
-        )]));
-    }
     let why = format!(
         "{reason}, and this Mac had {:.1} cores idle and {} of disk free while no host could take one",
         probe.free_cores(),
@@ -515,6 +512,26 @@ pub fn grow_here(
         "builds added {entry} to {repo}'s {} app checkouts on this Mac: {why}",
         lane.word()
     ));
+    Ok(None)
+}
+
+/// Why this Mac may not take another checkout of <repo>'s <lane>: the lane has
+/// `LANE_CAP` checkouts or this Mac holds `HOST_CAP`, in both the checkouts
+/// that agents own counted. None when it may.
+pub fn local_cap_lack(places: &Places, repo: &str, lane: Lane) -> Result<Option<String>> {
+    let size = Queue::of(places, repo, lane).lane_size()?;
+    if size >= LANE_CAP {
+        return Ok(Some(format!(
+            "{repo}'s {} lane has {size} app checkouts, those that agents own included, the most a lane has",
+            lane.word()
+        )));
+    }
+    let held = checkouts_on(places, host::LOCAL)?;
+    if held >= HOST_CAP {
+        return Ok(Some(format!(
+            "this Mac holds {held} app checkouts, those that agents own included, the most a host holds"
+        )));
+    }
     Ok(None)
 }
 
@@ -589,19 +606,9 @@ fn fitting_hosts(
 fn checkouts_on(places: &Places, host_name: &str) -> Result<usize> {
     let mut count = 0;
     for repo in places.repo_folder_names()? {
-        let mut owned = Vec::new();
-        for lane in crate::repo_lanes::with_files(places, &repo)? {
-            owned.extend(
-                crate::app_owner::read(places, &repo, lane)?
-                    .owned
-                    .into_iter()
-                    .map(|owned| owned.checkout),
-            );
-        }
         count += places
             .app_checkout_entries(&repo)?
             .iter()
-            .filter(|entry| !owned.contains(entry))
             .filter(|entry| crate::app_remote::host_of(entry) == host_name)
             .count();
     }

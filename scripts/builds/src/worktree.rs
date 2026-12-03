@@ -707,6 +707,14 @@ fn make_local_app_checkout(
     if only_with_none && has_local()? {
         return Ok(None);
     }
+    if only_with_none
+        && let Some(lack) = crate::lane_size::local_cap_lack(&tool.places, repo, lane)?
+    {
+        fail!(
+            "{repo}'s {} lane has no app checkout on this Mac, and builds adds none: {lack}",
+            lane.word()
+        );
+    }
     tool.places.require_volume()?;
     let main = tool.places.home.join(crate::host::clone_path(repo));
     if !main.is_dir() {

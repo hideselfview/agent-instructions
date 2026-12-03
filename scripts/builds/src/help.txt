@@ -1360,8 +1360,12 @@ among those with at least one core free, free disk above the floor
 GB for ios and 10 GB for android, as measured on the M1; a host that has a
 checkout of the lane to clone from, below, needs only what the clone does not
 share: about 12.3 GB for mac, 8.2 GB for ios and 1.3 GB for android), and fewer
-than 6 app checkouts in all; a lane has at most 4. Neither count includes the
-checkouts that agents own, which only the free-space floor limits. The new checkout's first
+than 6 app checkouts in all; a lane has at most 4. Both counts include the
+checkouts that agents own: a lane at its cap, or a host at its cap, adds no
+checkout, and a build waits for one to free. The same caps hold for the
+checkout this Mac adds when no host can (`grow_here`) and for the one a build
+that may run only on this Mac makes in a lane with none here, which fails
+naming the cap. The new checkout's first
 build makes it on the host, as for one `builds app-checkout --host` records.
 The checkouts follow the waiting builds across lanes: when only the disk keeps
 every host from taking the checkout, builds first removes the idle checkouts of
