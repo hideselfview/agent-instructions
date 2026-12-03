@@ -103,8 +103,9 @@
 //! steps that build what a test line runs: the `test <lane>:<program>`
 //! line's, else the lane's default line's and those of each named line with
 //! no needs line of its own. A test run builds the steps of its line first in
-//! the same run, and a shots run the `needs <lane>` steps when the branch
-//! changes nothing the lane's `on` lines match. A `needs-tests <pattern>
+//! the same run, and a shots run the `needs <lane>:shots` steps, else the
+//! `needs <lane>` steps when the branch changes nothing the lane's `on` lines
+//! match. A `needs-tests <pattern>
 //! <Class>...` line names the test classes a changed path matching the
 //! pattern needs: `builds app-build` runs them, and `builds land` refuses a
 //! branch no passing app build of which ran them (app_landing.rs). A `sources
@@ -303,6 +304,14 @@ impl Config {
     /// need built.
     pub fn needs_of(&self, lane: Lane) -> Vec<String> {
         self.needs_line(lane, None)
+    }
+
+    /// The steps of <lane>'s `needs <lane>:shots` lines, in the order the steps
+    /// are written: what the lane's shots runs take the shots of. The shots
+    /// line runs from what they built, so a lane that names them compiles
+    /// before it takes a device.
+    pub fn shots_needs(&self, lane: Lane) -> Vec<String> {
+        self.needs_line(lane, Some("shots"))
     }
 
     /// The steps that build what <lane>'s test line for <program> runs (the

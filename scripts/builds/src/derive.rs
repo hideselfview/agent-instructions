@@ -16,8 +16,9 @@
 //! `--all-shots <lane>` runs that whole set in the
 //! lane. A lane with such a run builds
 //! what its changed paths need, or, when they need nothing in that lane, what
-//! its `needs <lane>` line names, so the run has a build of <ref> to run
-//! against; a `--test` run builds the `needs` steps of its test line either
+//! its `needs <lane>` line names (or its `needs <lane>:shots` line, which a
+//! shots run builds whatever its changed paths need), so the run has a build of
+//! <ref> to run against; a `--test` run builds the `needs` steps of its test line either
 //! way, since the line runs what they build. A
 //! `--shots` or `--all-shots` run can reuse a cached report when a passing app
 //! build of <ref> covers its prefix. The lane records the reused comparisons
@@ -59,8 +60,9 @@ const DESIGN_SHOTS: &str = "--design-shots";
 /// of every `on` line that matches a path of <changed>, the steps that the
 /// test lines of the test classes among <picks> run (`app_build::tests_need`,
 /// each class through the program <program_of> names for it in its lane),
-/// and, for a lane with a shots run among <picks> and no step a changed path
-/// picks, the steps of its `needs <lane>` lines. A lane with no step and no
+/// and, for a lane with a shots run among <picks>, the steps of its `needs
+/// <lane>:shots` lines, or when it has none and no step a changed path picks,
+/// the steps of its `needs <lane>` lines. A lane with no step and no
 /// pick is left out.
 pub fn plan(
     config: &Config,
@@ -89,8 +91,13 @@ pub fn plan(
                 .any(|step| step.lane == lane && wanted.contains(step.name.as_str()));
             let mut needed =
                 app_build::tests_need(config, lane, picks, &|class| program_of(lane, class))?;
-            if shots && !changes_lane {
-                needed.extend(config.needs_of(lane));
+            if shots {
+                let own = config.shots_needs(lane);
+                if !own.is_empty() {
+                    needed.extend(own);
+                } else if !changes_lane {
+                    needed.extend(config.needs_of(lane));
+                }
             }
             let names: Vec<String> = config
                 .steps

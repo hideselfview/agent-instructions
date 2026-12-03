@@ -130,6 +130,37 @@ fn a_test_class_pick_builds_what_the_lane_needs_beside_the_steps_the_branch_pick
 }
 
 #[test]
+fn a_shots_pick_builds_the_shots_needs_beside_the_steps_the_branch_picks() {
+    let config = parse_config(&format!(
+        "{CONFIG_TEXT}step mac macos-shots-tests ./ms\nneeds mac:shots macos-shots-tests\nsources mac:shots shots\ntest mac:shots ./t --bundle shots {{class}}\n"
+    ))
+    .unwrap();
+    let shots = vec![Pick::Shots(
+        Lane::MAC,
+        shots::Prefix::parse("mac.welcome.").unwrap(),
+    )];
+    let changed = plan(
+        &config,
+        &paths(&["bae-macos/x.swift"]),
+        &shots,
+        &default_program,
+    )
+    .unwrap();
+    assert_eq!(
+        names(&changed),
+        vec![("mac", vec!["macos-tests", "macos-shots-tests"])]
+    );
+    let untouched = plan(
+        &config,
+        &paths(&["bae-library/src/lib.rs"]),
+        &shots,
+        &default_program,
+    )
+    .unwrap();
+    assert_eq!(names(&untouched), vec![("mac", vec!["macos-shots-tests"])]);
+}
+
+#[test]
 fn a_shot_test_class_builds_its_own_test_lines_step_and_not_the_lanes() {
     let config = parse_config(&format!(
         "{CONFIG_TEXT}step mac macos-shots-tests ./ms\non design/ macos-shots-tests\nneeds mac:shots macos-shots-tests\nsources mac:shots shots\ntest mac:shots ./t --run-only --bundle shots {{class}}\n"

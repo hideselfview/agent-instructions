@@ -617,7 +617,9 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
   needs <lane>[:<name>] <step>...
                     the steps that build what a test line runs: with
                     :<name>, the `test <lane>:<name>` line's, else the
-                    lane's default test line's
+                    lane's default test line's; `needs <lane>:shots` also
+                    names what the lane's shots runs build before they take a
+                    device, in place of the lane's default steps
   sources <lane>[:<name>] <folder>...
                     the folders that declare the lane's test classes
   test <lane>[:<name>] <program> [<args>...]
