@@ -6,7 +6,6 @@
 
 use crate::app_timing::RunRow;
 use crate::cargo_run_outcome::FinishedRun;
-use crate::land_run::Landing;
 use crate::text::counted;
 
 /// The names a line gives at most, so a busy hour stays one line.
@@ -17,7 +16,8 @@ const NAMED: usize = 3;
 pub struct Happened {
     /// The ids of the items that landed.
     pub landed: Vec<String>,
-    pub landings: Vec<Landing>,
+    /// How many landings did not land.
+    pub failed_landings: usize,
     pub app_builds: Vec<RunRow>,
     pub cargo_runs: Vec<FinishedRun>,
     /// The agents that ended while an item they were given stays open.
@@ -43,16 +43,11 @@ pub fn since_line(project: &str, happened: &Happened) -> String {
             listed(&happened.landed)
         )
     };
-    let failed_landings = happened
-        .landings
-        .iter()
-        .filter(|landing| !landing.landed)
-        .count();
     let failed_builds = happened.app_builds.iter().filter(|run| run.failed).count();
     let failed_runs = happened.cargo_runs.iter().filter(|run| run.failed).count();
     let mut line = format!(
         "{project}: {landed}; failed: {}, {}, {}",
-        counted(failed_landings, "landing", "landings"),
+        counted(happened.failed_landings, "landing", "landings"),
         counted(failed_builds, "app build", "app builds"),
         counted(failed_runs, "test run", "test runs"),
     );

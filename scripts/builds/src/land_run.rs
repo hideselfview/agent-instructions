@@ -198,35 +198,15 @@ pub fn allow_app_steps(db: &Connection) -> Result<()> {
     )
 }
 
-/// A landing run: its branch, whether it landed, and the kind of the last
-/// step it reached.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Landing {
-    pub branch: Option<String>,
-    pub landed: bool,
-    pub last_step: Option<String>,
-}
-
-/// The landing runs that started at or after <since>, oldest first.
-pub fn runs_since(db: &Connection, since: i64) -> Result<Vec<Landing>> {
-    let mut statement = db
-        .prepare(
-            "SELECT r.branch, r.landed, \
-                    (SELECT s.kind FROM land_step s WHERE s.land_id = r.id \
-                     ORDER BY s.position DESC LIMIT 1) \
-             FROM land_run r WHERE r.started_at >= ?1 ORDER BY r.started_at, r.id",
-        )
-        .sql()?;
-    let rows = statement
-        .query_map([since], |row| {
-            Ok(Landing {
-                branch: row.get(0)?,
-                landed: row.get::<_, i64>(1)? == 1,
-                last_step: row.get(2)?,
-            })
-        })
-        .sql()?;
-    rows.map(|row| row.sql()).collect()
+/// How many landing runs that started at or after <since> did not land.
+pub fn failed_since(db: &Connection, since: i64) -> Result<usize> {
+    db.query_row(
+        "SELECT COUNT(*) FROM land_run WHERE started_at >= ?1 AND landed = 0",
+        [since],
+        |row| row.get::<_, i64>(0),
+    )
+    .sql()
+    .map(|count| count as usize)
 }
 
 #[cfg(test)]

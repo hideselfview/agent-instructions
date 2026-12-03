@@ -244,7 +244,7 @@ fn happened(project: &Project, from: i64, running: &[String]) -> Result<Happened
                 _ => None,
             })
             .collect(),
-        landings: crate::land_run::runs_since(db, from)?,
+        failed_landings: crate::land_run::failed_since(db, from)?,
         app_builds: crate::app_timing::runs_since(db, from, &project.path)?,
         cargo_runs: crate::cargo_run_outcome::runs_since(db, from)?,
         ended_without_landing,

@@ -1338,27 +1338,25 @@ pub fn allow_reclosing(db: &Connection) -> Result<()> {
 /// A finding of a review run, with how the judge settled it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FindingRow {
-    /// When its run was made.
-    pub raised_at: i64,
     /// How the judge settled it (`confirmed` or `dropped`) and when; None while
     /// it waits.
     pub settled: Option<(String, i64)>,
 }
 
-/// The findings raised or settled at or after <since>, oldest run first.
+/// The findings raised or settled at or after <since>, oldest run first, with
+/// how each was settled.
 pub fn findings_since(db: &Connection, since: i64) -> Result<Vec<FindingRow>> {
     let mut statement = db
         .prepare(
-            "SELECT r.at, f.settled, f.settled_at FROM review_finding f \
+            "SELECT f.settled, f.settled_at FROM review_finding f \
              JOIN review_call c ON c.id = f.call_id JOIN review_run r ON r.id = c.run_id \
              WHERE r.at >= ?1 OR f.settled_at >= ?1 ORDER BY r.at, f.id",
         )
         .sql()?;
     let rows = statement
         .query_map([since], |row| {
-            let (how, at): (Option<String>, Option<i64>) = (row.get(1)?, row.get(2)?);
+            let (how, at): (Option<String>, Option<i64>) = (row.get(0)?, row.get(1)?);
             Ok(FindingRow {
-                raised_at: row.get(0)?,
                 settled: how.zip(at),
             })
         })
