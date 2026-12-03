@@ -984,8 +984,7 @@ fn a_person_job_suspends_the_lowest_priority_first_and_never_the_persons() {
 #[test]
 fn only_a_person_job_books_other_numbers_of_cores() {
     assert!(Booking::flagged(8).is_err());
-    assert!(Booking::flagged_for_person(0).is_err());
-    let booking = Booking::flagged_for_person(8).unwrap();
+    let booking = Booking::flagged_for_person(std::num::NonZeroU32::new(8).unwrap());
     assert_eq!(booking.cores, 8);
     let scratch = Scratch::new("bump-many");
     let places = scratch.places();
@@ -1164,7 +1163,9 @@ fn a_build_is_the_persons_only_with_person_and_may_name_cores_only_then() {
     let args = build_args(&["demo", "HEAD", "macos", "--person", "--cores", "9"]);
     assert_eq!(
         Person::of_args(&args).unwrap(),
-        Some(Person { cores: Some(9) })
+        Some(Person {
+            cores: std::num::NonZeroU32::new(9)
+        })
     );
     let args = build_args(&["demo", "HEAD", "macos", "--cores", "2"]);
     let error = Person::of_args(&args).unwrap_err().text();

@@ -1008,7 +1008,7 @@ that gave its cores) and what waits.
 
 `builds app-build ... --person` and `builds cargo --person ...` mark one command
 as the person's, for each step it runs, until it ends; the dashboard's shots
-runs pass it. The job starts at once: it books its kind's number of cores, or
+runs pass it. The job starts at once when other jobs can free its cores: it books its kind's number of cores, or
 with `--cores N` any number up to its host's cores (more than 4 only with
 `--person`), and a simulator or shots step books 1 core for each device. It
 takes the cores its host has free, and for the rest builds suspends the

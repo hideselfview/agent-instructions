@@ -902,7 +902,7 @@ pub fn reserve_here(
             preferred: None,
             simulators: 0,
             memory: &|_| crate::host_memory::read(ssh, &local),
-            stopper: &|_| crate::job_signal::Over::on(ssh, &local),
+            stopper: &|_| crate::job_signal::Over::on(places, ssh, &local),
         },
         say,
         &crate::lock::takeover_stopped,

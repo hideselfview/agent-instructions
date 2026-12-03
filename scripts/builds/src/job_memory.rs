@@ -21,6 +21,12 @@ pub const VARIABLE: &str = "BUILDS_RESERVATION";
 /// jobs (`cmd_print`).
 pub const COMMAND: &str = "__job-memory";
 
+/// The id of the job whose reservation a process with <environment> names, if
+/// it names one.
+pub fn job_id(environment: &[std::ffi::OsString]) -> Option<String> {
+    procs::environment_value(environment, VARIABLE).map(|id| id.to_string_lossy().into_owned())
+}
+
 /// The memory the jobs on this host take now, in KiB, by the reservation
 /// that each names.
 pub fn read() -> Result<HashMap<String, u64>> {
@@ -38,10 +44,10 @@ pub fn read() -> Result<HashMap<String, u64>> {
             }
             continue;
         };
-        let Some(id) = procs::environment_value(&environment, VARIABLE) else {
+        let Some(id) = job_id(&environment) else {
             continue;
         };
-        let (pids, devices) = jobs.entry(id.to_string_lossy().into_owned()).or_default();
+        let (pids, devices) = jobs.entry(id).or_default();
         pids.push(process.pid);
         if let Some(udids) = procs::environment_value(&environment, crate::simulator::VARIABLES) {
             devices.extend(udids.to_string_lossy().split(',').map(str::to_string));

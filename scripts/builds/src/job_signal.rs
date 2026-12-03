@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::fail;
 use crate::fail::Result;
 use crate::host::{Host, Ssh};
+use crate::places::Places;
 use crate::procs::{self, Processes};
 
 /// The command line word that makes builds signal a job's processes
@@ -68,11 +69,8 @@ fn pids_of(id: &str) -> Result<Vec<i32>> {
         .filter(|process| process.uid == me)
         .filter(|process| {
             procs::environment(process.pid)
-                .and_then(|environment| {
-                    procs::environment_value(&environment, crate::job_memory::VARIABLE)
-                        .map(|value| value == id)
-                })
-                .unwrap_or(false)
+                .and_then(|environment| crate::job_memory::job_id(&environment))
+                .is_some_and(|job| job == id)
         })
         .map(|process| process.pid)
         .collect();
@@ -113,7 +111,7 @@ pub fn send(id: &str, action: Action) -> Result<()> {
             return Ok(());
         }
     }
-    Ok(())
+    fail!("job {id} kept starting processes while builds stopped it")
 }
 
 /// `builds __job-signal stop|continue <id>`: signals job <id>'s processes on
@@ -125,13 +123,15 @@ pub fn cmd_signal(action: &str, id: &str) -> Result<()> {
 /// A host that signals its jobs through `builds __job-signal`: this Mac
 /// directly, any other over ssh.
 pub struct Over {
+    places: Places,
     ssh: Ssh,
     host: Host,
 }
 
 impl Over {
-    pub fn on(ssh: &Ssh, host: &Host) -> Arc<dyn Stopper> {
+    pub fn on(places: &Places, ssh: &Ssh, host: &Host) -> Arc<dyn Stopper> {
         Arc::new(Over {
+            places: places.clone(),
             ssh: ssh.clone(),
             host: host.clone(),
         })
@@ -143,16 +143,19 @@ impl Stopper for Over {
         if self.host.target.is_none() {
             return send(id, action);
         }
-        let script = format!(
-            "\"$HOME/.local/bin/builds\" {COMMAND} {} {id}",
-            action.word()
-        );
-        let what = format!(
+        let doing = format!(
             "telling job {id} on {} to {}",
             crate::host::place(&self.host.name),
             action.word()
         );
-        match crate::host::output_at(&self.ssh, &self.host, &script, &what) {
+        let words = format!("{COMMAND} {} {id}", action.word());
+        match crate::host_setup::ask_builds_there(
+            &self.places,
+            &self.ssh,
+            &self.host,
+            &words,
+            &doing,
+        )? {
             Ok(_) => Ok(()),
             Err(error) => fail!("{error}"),
         }

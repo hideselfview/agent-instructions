@@ -458,12 +458,12 @@ impl Held {
         let flagged;
         let booking = match self.person.and_then(|person| person.cores) {
             Some(cores) if job != crate::reservations::Job::Simulator => {
-                flagged = crate::reservations::Booking::flagged_for_person(cores)?;
+                flagged = crate::reservations::Booking::flagged_for_person(cores);
                 &flagged
             }
             _ => booking,
         };
-        let stopper = crate::job_signal::Over::on(&self.ssh, &host);
+        let stopper = crate::job_signal::Over::on(&self.places, &self.ssh, &host);
         crate::reservations::reserve(
             &self.places,
             &crate::reservations::Ask {

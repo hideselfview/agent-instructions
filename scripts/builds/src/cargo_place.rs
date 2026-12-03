@@ -554,6 +554,13 @@ pub fn reserve_among(
             cores: *cores,
         })
         .collect();
+    let asked_host = |name: &str| {
+        let (host, _) = hosts
+            .iter()
+            .find(|(host, _)| host.name == name)
+            .expect("the ledger asks only for the hosts it was given");
+        host
+    };
     let reserved = reservations::reserve(
         places,
         &reservations::Ask {
@@ -564,20 +571,8 @@ pub fn reserve_among(
             hosts: &capacities,
             preferred,
             simulators: 0,
-            memory: &|name| {
-                let (host, _) = hosts
-                    .iter()
-                    .find(|(host, _)| host.name == name)
-                    .expect("the ledger asks only for the hosts it was given");
-                crate::host_memory::read(ssh, host)
-            },
-            stopper: &|name| {
-                let (host, _) = hosts
-                    .iter()
-                    .find(|(host, _)| host.name == name)
-                    .expect("the ledger asks only for the hosts it was given");
-                crate::job_signal::Over::on(ssh, host)
-            },
+            memory: &|name| crate::host_memory::read(ssh, asked_host(name)),
+            stopper: &|name| crate::job_signal::Over::on(places, ssh, asked_host(name)),
         },
         say,
         &crate::lock::takeover_stopped,

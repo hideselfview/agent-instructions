@@ -138,45 +138,49 @@ The spec uses these words:
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
 - Each cargo run, each `builds remote run` job and each step of an app build
-  books 1, 2 or 4 cores, and the same number for each device a simulator or
-  shots step boots, up to the host's devices. The repo's `.app-build` lists the
-  number for each kind of job (`cores` lines), or the agent passes `--cores N`
-  for a job the repo does not list; builds refuses a job with neither and books
-  no default. A cargo run that a step started runs inside the step's booking,
-  and fails when it finds that booking without `BUILDS_CORES`.
-  `builds host list` shows each booking's number and the line or flag that gave
-  it. A job reserves the memory its kind of step takes, as it reserves cores. A
-  step starts once its host has 2 cores free and the memory the step takes. No
-  host leaves 2 or more cores free while a job that can run there waits, and a
-  job can run there only when the host also has its memory free. Jobs that wait
-  start in line order, and no job takes the memory of a host that a job ahead of
-  it waits for. A simulator or shots step starts once its host has the cores and
-  memory of one device free, and takes each other device it may boot whose cores
-  and memory the host has free when builds places it, so it never waits in line
-  for devices it can run without.
+  books 1, 2 or 4 cores (the person's own job, below, books other numbers), and
+  the same number for each device a simulator or shots step boots, up to the
+  host's devices. The repo's `.app-build` lists the number for each kind of job
+  (`cores` lines), or the agent passes `--cores N` for a job the repo does not
+  list; builds refuses a job with neither and books no default. A cargo run that
+  a step started runs inside the step's booking, and fails when it finds that
+  booking without `BUILDS_CORES`. `builds host list` shows each booking's number
+  and the line or flag that gave it. A job reserves the memory its kind of step
+  takes, as it reserves cores. A step starts once its host has 2 cores free and
+  the memory the step takes. No host leaves 2 or more cores free while a job
+  that can run there waits, and a job can run there only when the host also has
+  its memory free. Jobs that wait start in line order, and no job takes the
+  memory of a host that a job ahead of it waits for. A simulator or shots step
+  starts once its host has the cores and memory of one device free, and takes
+  each other device it may boot whose cores and memory the host has free when
+  builds places it, so it never waits in line for devices it can run without.
 - `builds pause --why TEXT` holds every new job and `builds resume` ends the
   hold. While builds is paused, each cargo run, app build step and other job
-  that asks for cores waits on its host before it reserves them, and says each
-  minute that builds is paused, by whom, since when and why; none fails or times
-  out. A job that runs already finishes. `builds agent run` and
-  `builds agent resume` refuse while builds is paused, naming the pause.
-  `builds host list`, `builds health` and the dashboard show the pause on their
-  first line, and health prints no line for items that wait for an agent.
-- The person's own job starts at once. `builds app-build ... --person` and
-  `builds cargo --person ...` mark one command as the person's, for each step it
-  runs, until it ends; the dashboard's shots runs pass it too. The job books its
-  kind's number, or with `--cores N` any number up to its host's cores, and a
-  simulator or shots step books 1 core for each device. It takes the cores its
-  host has free, and for the rest builds suspends the process trees of the
-  fewest other jobs whose cores cover them, those of the lowest priority and the
-  newest first, never a job of the person's own. The person's job starts once
-  each of them stands still, and waits only for memory. When it ends, builds
-  continues them where they stopped; the time a job stood still does not count
-  against its step's time limit, and no agent sees a failure or retries. A
-  simulator or app under test that launchd started is outside the step's tree
-  and keeps running. A person's job runs while builds is paused, since the pause
-  holds the agents' work and never the person's live build. `builds host list`
-  and the dashboard show each suspended job and the job it waits for.
+  that asks for cores, except the person's own job (below), waits on its host
+  before it reserves them, and says each minute that builds is paused, by whom,
+  since when and why; none fails or times out. A job that runs already finishes.
+  `builds agent run` and `builds agent resume` refuse while builds is paused,
+  naming the pause. `builds host list`, `builds health` and the dashboard show
+  the pause on their first line, and health prints no line for items that wait
+  for an agent.
+- The person's own job starts at once when other jobs can free its cores.
+  `builds app-build ... --person` and `builds cargo --person ...` mark one
+  command as the person's, for each step it runs, until it ends; the dashboard's
+  shots runs pass it too. The job books its kind's number, or with `--cores N`
+  any number up to its host's cores, and a simulator or shots step books 1 core
+  for each device. It takes the cores its host has free, and for the rest builds
+  suspends the process trees of the fewest other jobs whose cores cover them,
+  those of the lowest priority and the newest first, never a job of the person's
+  own. The person's job starts once each of them stands still, and fails, naming
+  the job, when one has not stopped within 30 seconds. It waits in line as any
+  job does when the jobs it may suspend do not cover its cores, and it waits for
+  memory. When it ends, builds continues them where they stopped; the time a job
+  stood still does not count against its step's time limit, and no agent sees a
+  failure or retries. A simulator or app under test that launchd started is
+  outside the step's tree and keeps running. A person's job runs while builds is
+  paused, since the pause holds the agents' work and never the person's live
+  build. `builds host list` and the dashboard show each suspended job and the
+  job it waits for.
 - builds takes each kind of step's memory from the peak memory that the hosts
   measured for their app build steps, a measured cargo run and a measured
   simulator device: 8 GiB for an xcodebuild step, 6.5 GiB for a Gradle step, 6

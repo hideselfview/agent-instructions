@@ -2967,7 +2967,9 @@ fn a_lane_is_told_the_run_is_the_persons() {
             named: "my-branch",
             project: None,
             host: None,
-            person: Some(crate::reservations::Person { cores: Some(8) }),
+            person: Some(crate::reservations::Person {
+                cores: std::num::NonZeroU32::new(8),
+            }),
         },
         (false, false),
         (&[], &[]),

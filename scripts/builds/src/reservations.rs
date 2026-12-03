@@ -126,14 +126,11 @@ impl Booking {
 
     /// The booking of `--person --cores <cores>`: any number of cores at
     /// least one, of which a host gives at most its own.
-    pub fn flagged_for_person(cores: u32) -> Result<Booking> {
-        if cores == 0 {
-            fail!("`--cores 0` books no cores");
-        }
-        Ok(Booking {
-            cores,
+    pub fn flagged_for_person(cores: std::num::NonZeroU32) -> Booking {
+        Booking {
+            cores: cores.get(),
             from: format!("`--person --cores {cores}`"),
-        })
+        }
     }
 
     /// The booking of the `--cores` of a command's <args>, when it has one:
@@ -141,7 +138,10 @@ impl Booking {
     pub fn of_flag(args: &crate::args::Args, person: bool) -> Result<Option<Booking>> {
         args.value("cores")?
             .map(|text| match (text.parse::<u32>(), person) {
-                (Ok(cores), true) => Booking::flagged_for_person(cores),
+                (Ok(cores), true) => match std::num::NonZeroU32::new(cores) {
+                    Some(cores) => Ok(Booking::flagged_for_person(cores)),
+                    None => fail!("`--cores 0` books no cores"),
+                },
                 (Ok(cores), false) => Booking::flagged(cores),
                 (Err(_), true) => fail!("--cores is {text:?}, not a number of cores"),
                 (Err(_), false) => {
@@ -351,7 +351,7 @@ impl Standing {
 /// person's way (`Standing`), with <cores> cores when the run has `--cores N`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Person {
-    pub cores: Option<u32>,
+    pub cores: Option<std::num::NonZeroU32>,
 }
 
 impl Person {
@@ -359,7 +359,8 @@ impl Person {
     /// `--cores` without it fails: a job books more than 4 cores only for
     /// the person.
     pub fn of_args(args: &crate::args::Args) -> Result<Option<Person>> {
-        let cores = Booking::of_flag(args, args.switch("person"))?.map(|booking| booking.cores);
+        let cores = Booking::of_flag(args, args.switch("person"))?
+            .and_then(|booking| std::num::NonZeroU32::new(booking.cores));
         if cores.is_some() && !args.switch("person") {
             fail!("--cores is for a person's run: add --person");
         }
@@ -545,8 +546,13 @@ impl Drop for Reservation {
             ));
         }
         // The removal changed the ledger's folder, which wakes the watcher.
-        if let Some(watcher) = self.watcher.take() {
-            let _ = watcher.join();
+        if let Some(watcher) = self.watcher.take()
+            && watcher.join().is_err()
+        {
+            note(format!(
+                "builds' watcher of the reservation {} panicked: its commands may stay stopped",
+                self.path.display()
+            ));
         }
     }
 }
@@ -1340,11 +1346,35 @@ impl Watch {
     /// continues them when no running job has: each time the ledger changes,
     /// or a job that marked them exits. Ends when the job does.
     fn run(&self) -> Result<()> {
+        let stopped = AtomicBool::new(false);
+        let ran = self.watch(&stopped);
+        // A failure leaves the commands as they are only when they run: the
+        // thread continues what it stopped before it reports the failure.
+        if stopped.load(Ordering::SeqCst) {
+            self.suspended.go_on();
+            let continued = self.stopper.signal(&self.id, Action::Continue);
+            return match (ran, continued) {
+                (Err(error), Err(also)) => fail!(
+                    "{}; and the commands of {} stay stopped: {}",
+                    error.text(),
+                    self.what,
+                    also.text()
+                ),
+                (ran, Ok(())) => ran,
+                (Ok(()), Err(also)) => Err(also),
+            };
+        }
+        ran
+    }
+
+    /// The loop of `run`, which says in <stopped_out> whether it left the
+    /// commands stopped.
+    fn watch(&self, stopped_out: &AtomicBool) -> Result<()> {
         let mut stopped = false;
         // When the stopped commands next get another stop.
         let mut stop_again = Instant::now();
         let ending = || self.ending.load(Ordering::SeqCst);
-        let ended = loop {
+        loop {
             let change = crate::lock_wake::Change::start(&self.dir)?;
             let asked = self.marked()?;
             if ending() {
@@ -1355,6 +1385,7 @@ impl Watch {
                     match self.stopper.signal(&self.id, Action::Stop) {
                         Ok(()) => {
                             stopped = true;
+                            stopped_out.store(true, Ordering::SeqCst);
                             stop_again = Instant::now() + RESTOP_EVERY;
                             self.suspended.stop();
                             self.say_stopped(suspension.by())?;
@@ -1362,12 +1393,18 @@ impl Watch {
                         Err(error) => {
                             // The job that marked this one fails when it
                             // hears no word, and its end continues this one.
-                            let _ = self.stopper.signal(&self.id, Action::Continue);
                             note(format!(
                                 "builds could not stop {}: {}",
                                 self.what,
                                 error.text()
                             ));
+                            if let Err(error) = self.stopper.signal(&self.id, Action::Continue) {
+                                fail!(
+                                    "builds could not continue the commands of {} that its failed stop reached: {}",
+                                    self.what,
+                                    error.text()
+                                );
+                            }
                         }
                     }
                 }
@@ -1375,6 +1412,7 @@ impl Watch {
                 (None, true) => {
                     self.stopper.signal(&self.id, Action::Continue)?;
                     stopped = false;
+                    stopped_out.store(false, Ordering::SeqCst);
                     self.suspended.go_on();
                     self.clear()?;
                 }
@@ -1396,12 +1434,7 @@ impl Watch {
             if !change.wait(&exits, &self.what, &ending, deadline)? {
                 break Ok(());
             }
-        };
-        if stopped {
-            self.suspended.go_on();
-            self.stopper.signal(&self.id, Action::Continue)?;
         }
-        ended
     }
 }
 
@@ -1682,7 +1715,8 @@ fn describe(
                                     .reserved
                                     .iter()
                                     .find(|other| other.id == suspension.by())
-                                    .map_or("the job that took its cores", |other| &other.what)
+                                    .map(|other| other.what.as_str())
+                                    .expect("a suspension names a reservation of the ledger")
                             ),
                             None => String::new(),
                         }

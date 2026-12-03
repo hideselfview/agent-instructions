@@ -199,7 +199,7 @@ declare! {
                  <prefix>]... [--all-shots <app>]... [--fresh] [--host <name>] [--project P] \
                  [--person [--cores N]]",
                 "builds app-build <repo> --lane <app> <ref> --built-ref <name> [--project P] \
-                 [--needs-only] [--fresh] [--host <name>] [<step>...] [--test <lane> <Class>]... [--shots <lane> \
+                 [--needs-only] [--fresh] [--host <name>] [--person [--cores N]] [<step>...] [--test <lane> <Class>]... [--shots <lane> \
                  <prefix>]... [--all-shots <lane>]...",
                 "builds app-build <repo> --list",
             ];
