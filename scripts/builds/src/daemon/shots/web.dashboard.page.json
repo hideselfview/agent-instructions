@@ -1258,6 +1258,121 @@
     "locks": [],
     "queues": [],
     "findings": [],
+    "outcomes": {
+     "far": [
+      "bae: in flight: #3153 \"Open the grid's detail with its row\" is 2d8h old; usual start to landing 54m",
+      "bae: bae/side-8: no write for 2h29m; usual gap 2m",
+      "app lanes: bae mac: 13 builds waiting; usual 1"
+     ],
+     "now": [
+      {
+       "title": "bae",
+       "measures": [
+        {
+         "text": "in flight: #3153 \"Open the grid's detail with its row\" is 2d8h old; usual start to landing 54m",
+         "far": true
+        },
+        {
+         "text": "    agent running (292k of 1000k); in state needs review for 12m; usual 4m",
+         "far": false
+        },
+        {
+         "text": "    bae/side-8: no write for 2h29m; usual gap 2m",
+         "far": true
+        },
+        {
+         "text": "reviews: 2 findings wait for the judge, the oldest for 5m; usual review turnaround 8m",
+         "far": false
+        },
+        {
+         "text": "the stack: 3 questions wait on you, the oldest for 2h10m; usual answer time 1h20m",
+         "far": false
+        }
+       ]
+      },
+      {
+       "title": "app lanes",
+       "measures": [
+        {
+         "text": "bae mac: 13 builds waiting; usual 1",
+         "far": true
+        }
+       ]
+      },
+      {
+       "title": "hosts",
+       "measures": [
+        {
+         "text": "m1: 4 of 10 cores reserved",
+         "far": false
+        },
+        {
+         "text": "m1: memory pressure normal; usual normal",
+         "far": false
+        }
+       ]
+      }
+     ],
+     "since_from": 1794693180,
+     "since": [
+      {
+       "title": "bae",
+       "measures": [
+        {
+         "text": "window: the last 1h00m",
+         "far": false
+        },
+        {
+         "text": "items landed: 3 (#3150, #3151, #3152)",
+         "far": false
+        },
+        {
+         "text": "landings failed: 1 (fix stopped at checks)",
+         "far": false
+        },
+        {
+         "text": "reviews: 4 run, 6 findings raised, 5 confirmed, 1 dropped",
+         "far": false
+        },
+        {
+         "text": "app builds: 9 finished, 1 failed (bae mac: shots: 3 scenes differ)",
+         "far": false
+        },
+        {
+         "text": "test runs: 12 finished, 0 failed",
+         "far": false
+        },
+        {
+         "text": "agents: 2 started, 3 ended; ended without landing: abc with #3153",
+         "far": false
+        },
+        {
+         "text": "items: 2 added, 0 stopped",
+         "far": false
+        }
+       ]
+      }
+     ],
+     "rates": [
+      {
+       "title": "bae",
+       "measures": [
+        {
+         "text": "items landed: 3 this hour (usual 4), 21 today (usual 40)",
+         "far": false
+        },
+        {
+         "text": "start to landing: 2h29m this hour (usual 52m), 1h10m today (usual 52m)",
+         "far": false
+        },
+        {
+         "text": "app builds that failed: 11% of 9 this hour (usual 8%), 9% of 80 today (usual 10%)",
+         "far": false
+        }
+       ]
+      }
+     ]
+    },
     "leftover": [
      {
       "reading": "waiting",
