@@ -3611,7 +3611,7 @@ mod tests {
         let scratch = crate::testing::Scratch::new("health-lost-placement");
         let ssh = crate::testing::ssh_at(&scratch.script(
             "ssh",
-            r#"case "${10}" in
+            r#"case "${16}" in
   *'echo "uid=$(id -u)"'*) printf '%s\n' uid=501 now=5000 ps_follows=1 \
     '41 0 501 0.0 0:01 40:00 S /usr/bin/builds cargo test' \
     '43 41 501 0.0 11:01 40:00 S /tmp/target/debug/deps/demo-0123456789abcdef' \

@@ -1064,6 +1064,13 @@ that may run sudo, then run `builds host add <name> <user>@<address>` and,
 with a person at this terminal to type the sudo password, `builds host setup
 <name>`.
 
+builds opens one ssh connection to each host, with its socket in the build
+root's .builds-ssh folder, and runs every command to that host over it. The
+connection closes after ten minutes with no command. When the host stops
+answering, the connection ends within a minute, the commands waiting on it
+fail, and the next command opens a new one. A command that finds the socket
+of a connection that hangs waits ten seconds, then opens its own connection.
+
 A host refuses jobs when it answers but cannot start one, such as a Mac whose
 Xcode license is not accepted, so that git fails there. builds passes over it,
 `builds health` lists it under "needs action" with what it said, and builds

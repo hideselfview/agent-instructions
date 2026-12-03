@@ -556,6 +556,26 @@ fn a_script_at_the_terminal_runs_on_the_host() {
     assert!(message.starts_with("sudo on host m1 failed"), "{message}");
 }
 
+/// Every ssh command, and the ssh that git runs, shares one master connection
+/// per host, whose socket is in a folder only the person can use.
+#[test]
+fn every_ssh_command_shares_the_hosts_master_connection() {
+    let scratch = Scratch::new("host-master");
+    let ssh = fake_ssh(&scratch, &scratch.dir.join("remote-home"));
+    let masters = scratch.dir.join("system").join("ssh-masters");
+    let command = ssh.command("u@m1", "true", Terminal::None).unwrap();
+    let said = format!("{:?} {}", command, ssh.git_command().unwrap());
+    for option in [
+        "ControlMaster=auto",
+        "ControlPersist=",
+        &format!("ControlPath={}/%C", masters.display()),
+    ] {
+        assert_eq!(said.matches(option).count(), 2, "{option} in {said}");
+    }
+    let mode = std::os::unix::fs::PermissionsExt::mode(&masters.metadata().unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o700);
+}
+
 fn sh(script: &str) -> Command {
     let mut command = Command::new("sh");
     command.arg("-c").arg(script);

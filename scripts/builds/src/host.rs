@@ -57,17 +57,23 @@ const CONNECT_SECONDS: u32 = 10;
 const ALIVE_SECONDS: u32 = 15;
 const ALIVE_MISSES: u32 = 4;
 
+/// How long a host's master connection stays up with no command on it.
+const MASTER_IDLE_SECONDS: u32 = 600;
+
 /// How builds runs a script on a host: over the system's ssh to another Mac,
 /// or with sh on this Mac, with the system's programs (system.rs) either way.
 #[derive(Clone, Debug)]
 pub struct Ssh {
     system: System,
+    /// The folder of the master connections' sockets, one per host.
+    masters: PathBuf,
 }
 
 impl Ssh {
-    /// The way <system> runs scripts on hosts (`System::ssh`).
-    pub fn of(system: System) -> Ssh {
-        Ssh { system }
+    /// The way <system> runs scripts on hosts (`System::ssh`), with each
+    /// host's master connection socket in <masters>.
+    pub fn of(system: System, masters: PathBuf) -> Ssh {
+        Ssh { system, masters }
     }
 
     /// The programs the scripts run.
@@ -75,10 +81,18 @@ impl Ssh {
         &self.system
     }
 
-    /// The options every connection takes: never ask for a password, and give
-    /// up on a host that does not answer, whether while connecting or later.
-    fn options() -> [String; 8] {
-        [
+    /// The options every connection takes: never ask for a password, give
+    /// up on a host that does not answer, whether while connecting or later,
+    /// and share one master connection per host, which the first command
+    /// opens and which stays up for `MASTER_IDLE_SECONDS` after the last one.
+    /// A master whose host stopped answering ends within a minute
+    /// (`ALIVE_SECONDS`): the commands waiting on it fail with ssh's status
+    /// 255, and the next command opens a new master.
+    fn options(&self) -> Result<[String; 14]> {
+        std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+            .create(&self.masters)
+            .context(|| format!("making the folder {}", self.masters.display()))?;
+        Ok([
             "-o".to_string(),
             "BatchMode=yes".to_string(),
             "-o".to_string(),
@@ -87,7 +101,13 @@ impl Ssh {
             format!("ServerAliveInterval={ALIVE_SECONDS}"),
             "-o".to_string(),
             format!("ServerAliveCountMax={ALIVE_MISSES}"),
-        ]
+            "-o".to_string(),
+            "ControlMaster=auto".to_string(),
+            "-o".to_string(),
+            format!("ControlPersist={MASTER_IDLE_SECONDS}"),
+            "-o".to_string(),
+            format!("ControlPath={}/%C", self.masters.display()),
+        ])
     }
 
     /// `ssh <options> [-t] <target> sh -c <script>`, with the system's
@@ -95,7 +115,7 @@ impl Ssh {
     /// <terminal> says so.
     pub fn command(&self, target: &str, script: &str, terminal: Terminal) -> Result<Command> {
         let mut command = self.system.command(Program::Ssh)?;
-        command.args(Self::options());
+        command.args(self.options()?);
         if terminal == Terminal::Person {
             command.arg("-t");
         }
@@ -110,7 +130,7 @@ impl Ssh {
         Ok(format!(
             "{} {}",
             sh_quote(&self.system.path(Program::Ssh)?.to_string_lossy()),
-            Self::options().join(" ")
+            self.options()?.join(" ")
         ))
     }
 }

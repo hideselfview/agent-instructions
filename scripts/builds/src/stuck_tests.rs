@@ -468,12 +468,12 @@ fn remote_busy_processes_survive_a_cwd_lookup_without_matches() {
     let scratch = crate::testing::Scratch::new("busy-cwd-exit");
     let ssh = crate::testing::ssh_at(&scratch.script(
         "ssh",
-        r#"case "${9}" in
+        r#"case "${15}" in
   m1) ;;
   denied) echo "lsof: Permission denied" >&2; exit 1 ;;
   invalid) echo "not a folder record"; echo "lsof: failed" >&2; exit 1 ;;
   complete)
-    case "${10}" in
+    case "${16}" in
       *"lsof -a -d cwd -Fpn -p 42,43,44,45'")
         for pid in 42 43 44 45; do
           printf '%s\n' "p$pid" fcwd n/Users/x/dev/bae-worktrees/side-7
@@ -483,22 +483,22 @@ fn remote_busy_processes_survive_a_cwd_lookup_without_matches() {
       *) exit 2 ;;
     esac ;;
   partial|partial-ps-denied|partial-success)
-    case "${10}" in
+    case "${16}" in
       *"lsof "*) printf '%s\n' p43 fcwd n/Users/x/dev/bae-worktrees/side-7
         echo "lsof: Permission denied" >&2
-        if [ "${9}" = partial-success ]; then exit 0; fi
+        if [ "${15}" = partial-success ]; then exit 0; fi
         exit 1 ;;
-      *"ps -axww"*) if [ "${9}" = partial-ps-denied ]; then
+      *"ps -axww"*) if [ "${15}" = partial-ps-denied ]; then
         echo "ps: Permission denied" >&2; exit 1
       fi ;;
     esac ;;
   ps-denied)
-    case "${10}" in
+    case "${16}" in
       *"ps -axww"*) echo "ps: Permission denied" >&2; exit 1 ;;
     esac ;;
   unreachable) echo "ssh: Connection refused" >&2; exit 255 ;;
 esac
-case "${10}" in
+case "${16}" in
   *"lsof -a -d cwd -Fpn -p 42,43,44,45'") exit 1 ;;
   *"ps -axww -o "*) printf '%s\n' now=5003 ps_follows=1 \
     '43 0 0 0.0 16:40.00 40:03 R /usr/bin/live' \
