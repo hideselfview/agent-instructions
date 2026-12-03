@@ -55,11 +55,11 @@ every part it prints. When the text changes, each builds command an agent runs
 prints one line that gives `builds ack`, and runs as usual; the agent runs
 `builds ack` and reads what changed: one Before/Now line for each change it
 has not read, and a changed section whole only when no such line covers it.
-Only `builds ack` counts the change as read. Run `builds ack` bare: a hook refuses a pipe, a redirect or a
-script around it. A coordinator, a design session and a judge add `--role
-coordinator`, `--role design` or `--role judge`; an agent that takes up
-another role runs `builds ack` again with that role. After a compaction, the
-agent names its roles again.
+Only `builds ack` counts the change as read. Run `builds ack` bare: a hook
+refuses a pipe, a redirect or a script around it. A coordinator, a design
+session and a judge add `--role coordinator`, `--role design` or `--role
+judge`; an agent that takes up another role runs `builds ack` again with that
+role. After a compaction, the agent names its roles again.
 
 builds gives a Claude Code agent each coding rule that covers a file when the
 agent first edits the file, with the findings that recent first reviews
@@ -468,12 +468,12 @@ incremental on in a profile, set profile.dev.incremental in Cargo.toml, never
 CARGO_INCREMENTAL=1.
 
 In a side worktree, `builds cargo` runs test, clippy, check, doc and nextest
-run|list on the host where it finishes first: the host that ran the
-checkout's last run of the same subcommand while that host has room, else the
-host with the most unreserved cores (CORES). It sends the checkout's HEAD plus its working
-tree (staged and unstaged edits, deletions and untracked files), prints the
-same output and exits with the same status. One line on stderr names the
-host, and one names each host it skipped and why. The host's cargo gets
+run|list on the host where it finishes first: the host that ran the checkout's
+last run of the same subcommand while that host has room, else the host with
+the most unreserved cores (CORES). It sends the checkout's HEAD plus its
+working tree (staged and unstaged edits, deletions and untracked files),
+prints the same output and exits with the same status. One line on stderr
+names the host, and one names each host it skipped and why. The host's cargo gets
 BUILDS_CARGO_LEAN, CLIPPY_ARGS, RUSTDOCFLAGS, RUSTFLAGS, RUST_BACKTRACE,
 RUST_LOG and RUST_TEST_THREADS from the caller's environment. A stop signal
 stops cargo on the host. A connection that fails mid-run fails the command,
@@ -1086,14 +1086,14 @@ floor, and deletes only whole folders that no build uses. `builds health`
 shows when the last cleanup finished and what it did, and lists it as needing
 action when none finished in 12 hours. No other builds command deletes.
 
-Each build folder has a cap (the smaller of its `.build-dirs` cap and 20
-GiB): the cleanup deletes a folder over its cap whole while no build runs in
-it, and the next build fills it again, mostly from sccache. The cleanup also
-deletes each build inside a folder, such as an Xcode tree or a SwiftPM build,
-that no build used for BUILDS_UNUSED_DAYS days. The shared download caches, DerivedData, the
-shots runs and pictures, the review texts and the web pictures each have a
-cap as well. A command that needs a deleted review text (`builds review
-audit`, `propose`) says so and goes on.
+Each build folder has a cap (the smaller of its `.build-dirs` cap and 20 GiB):
+the cleanup deletes a folder over its cap whole while no build runs in it, and
+the next build fills it again, mostly from sccache. The cleanup also deletes
+each build inside a folder, such as an Xcode tree or a SwiftPM build, that no
+build used for BUILDS_UNUSED_DAYS days. The shared download caches,
+DerivedData, the shots runs and pictures, the review texts and the web
+pictures each have a cap as well. A command that needs a deleted review
+text (`builds review audit`, `propose`) says so and goes on.
 
 The volume keeps a free-space floor of 30 GiB (BUILDS_FREE_FLOOR_GIB). Under
 it, the cleanup deletes idle folders, the least recently written first, until
