@@ -1250,7 +1250,8 @@
     "queues": [],
     "findings": [],
     "leftover": [],
-    "schedule_needed": false
+    "schedule_needed": false,
+    "reserved_cores": []
    },
    "health_error": null,
    "hosts": [],
