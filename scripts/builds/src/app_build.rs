@@ -1357,8 +1357,7 @@ fn run_steps_with(
         };
         let mut simulators: Vec<(crate::simulator_lock::Lease, String)> = Vec::new();
         if let Some(device_type) = &step.simulator {
-            let Some(leases) = held.take_simulator(&step.name, devices, cores.devices(wanted))?
-            else {
+            let Some(leases) = held.take_simulator(&step.name, devices, cores.fits(wanted))? else {
                 return Ok(Ended::Stopped);
             };
             for lease in leases {

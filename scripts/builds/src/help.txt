@@ -952,9 +952,8 @@ CORES
 
 Each host's cores are its capacity, and every `builds cargo` and `builds lake`
 run and every step of an app build reserves some of them before it starts: up
-to 4 for a cargo run, an xcodebuild step or a Gradle step, and 4 for each
-simulator device that a step in the simulator or one that takes shots may boot
-(at most the host's cores).
+to 4 for a cargo run, an xcodebuild step or a Gradle step, and 4 for each device
+that a simulator or shots step may boot (at most the host's cores).
 builds runs the job on a host with at least 2 unreserved cores (or all the
 cores of a host that has fewer) and the job's memory free, reserving as many
 cores as the job asks for or the host has free, whichever is fewer, so no host

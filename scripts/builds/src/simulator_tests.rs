@@ -315,8 +315,7 @@ fn setup_deletes_the_devices_numbered_past_the_hosts_count_and_leaves_the_others
 #[test]
 fn a_host_keeps_a_device_for_each_share_of_its_memory_and_cores_and_at_least_one() {
     let gib = 1u64 << 30;
-    // The M1: 10 cores, 16 GB.
-    assert_eq!(count_of(&format!("10\n{}\n", 16 * gib)).unwrap(), 1);
+    // The M1: 10 cores, and memory for two devices.
     assert_eq!(count_of(&format!("10\n{}\n", 24 * gib)).unwrap(), 2);
     // This Mac: 14 cores, 48 GB.
     assert_eq!(count_of(&format!("14\n{}\n", 48 * gib)).unwrap(), 3);

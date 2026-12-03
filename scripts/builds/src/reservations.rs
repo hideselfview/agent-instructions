@@ -64,9 +64,8 @@ pub const CARGO: u32 = 4;
 pub const XCODEBUILD: u32 = 4;
 /// Cores an app build's Gradle step asks for.
 pub const GRADLE: u32 = 4;
-/// Cores a step asks for each simulator device it boots. On 2026-11-29, while
-/// a run of builds' iOS shots harness launched a scene, a device's processes
-/// took 3.4 cores and xcodebuild up to 0.65.
+/// Cores a step asks for each simulator device it boots (3.4 at a scene's
+/// launch on 2026-11-29, with xcodebuild's 0.65).
 pub const DEVICE_CORES: u32 = 4;
 
 // The memory each kind of job takes, in MiB, rounded up to half a GiB. The
@@ -285,8 +284,7 @@ pub struct Ask<'a> {
 }
 
 impl Ask<'_> {
-    /// The cores the job asks for: a simulator job's are one device's for
-    /// each device it may boot, at least one.
+    /// The cores the job asks for: a device's for each one a simulator job boots.
     fn cores(&self) -> u32 {
         match self.job {
             Job::Simulator => DEVICE_CORES * self.simulators.max(1) as u32,
@@ -311,9 +309,8 @@ pub struct Reservation {
 }
 
 impl Reservation {
-    /// How many of <wanted> simulator devices the reserved cores cover, at
-    /// least one.
-    pub fn devices(&self, wanted: usize) -> usize {
+    /// How many of <wanted> devices the cores cover, at least one.
+    pub fn fits(&self, wanted: usize) -> usize {
         ((self.cores / DEVICE_CORES) as usize).clamp(1, wanted.max(1))
     }
 

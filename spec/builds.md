@@ -138,13 +138,13 @@ The spec uses these words:
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
 - Each cargo run and each step of an app build takes the cores it can use, up to
-  4, and a step that runs in the simulator or takes shots takes 4 for each
-  device it boots, up to the host's devices. It reserves the memory its kind of
-  step takes, as it reserves cores. A step starts once its host has 2 cores free
-  and the memory the step takes. No host leaves 2 or more cores free while a job
-  that can run there waits, and a job can run there only when the host also has
-  its memory free. Jobs that wait start in line order, and no job takes the
-  memory of a host that a job ahead of it waits for.
+  4, and 4 for each device a simulator or shots step boots, up to the host's
+  devices. It reserves the memory its kind of step takes, as it reserves cores.
+  A step starts once its host has 2 cores free and the memory the step takes. No
+  host leaves 2 or more cores free while a job that can run there waits, and a
+  job can run there only when the host also has its memory free. Jobs that wait
+  start in line order, and no job takes the memory of a host that a job ahead of
+  it waits for.
 - builds takes each kind of step's memory from the peak memory that the hosts
   measured for their app build steps, a measured cargo run and a measured
   simulator device: 8 GiB for an xcodebuild step, 6.5 GiB for a Gradle step, 6
