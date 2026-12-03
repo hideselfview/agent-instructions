@@ -286,40 +286,31 @@ impl Fake {
     /// What the program prints for the prompt that begins `Task: <task>`:
     /// the structured answer <body>.
     pub fn answer_task(&self, task: &str, body: serde_json::Value) {
-        let envelope = serde_json::json!({
-            "is_error": false,
-            "total_cost_usd": 0.005,
-            "usage": {"input_tokens": 50, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 5},
-            "structured_output": body
-        });
-        std::fs::write(
-            self.dir.join(format!("answer-{task}.json")),
-            envelope.to_string(),
-        )
-        .unwrap();
+        self.write_answer(&format!("answer-{task}.json"), body);
     }
 
     /// The answer to the next call of <task> only, after the answers queued
     /// before it. Later calls get the answer `answer_task` set.
     pub fn answer_next(&self, task: &str, body: serde_json::Value) {
+        let prefix = format!("next-{task}-");
         let queued = std::fs::read_dir(&self.dir)
             .unwrap()
             .filter(|entry| {
                 let name = entry.as_ref().unwrap().file_name();
-                name.to_string_lossy().starts_with(&format!("next-{task}-"))
+                name.to_string_lossy().starts_with(&prefix)
             })
             .count();
+        self.write_answer(&format!("{prefix}{queued:03}"), body);
+    }
+
+    fn write_answer(&self, file: &str, body: serde_json::Value) {
         let envelope = serde_json::json!({
             "is_error": false,
             "total_cost_usd": 0.005,
             "usage": {"input_tokens": 50, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 5},
             "structured_output": body
         });
-        std::fs::write(
-            self.dir.join(format!("next-{task}-{queued:03}")),
-            envelope.to_string(),
-        )
-        .unwrap();
+        std::fs::write(self.dir.join(file), envelope.to_string()).unwrap();
     }
 
     pub fn fail(&self, group: &str) {

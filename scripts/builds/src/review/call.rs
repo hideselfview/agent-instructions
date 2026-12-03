@@ -27,11 +27,8 @@ pub struct Answer {
     pub findings: Vec<Raw>,
     /// For a group that lists the sites it judges: its summary and sites, as JSON.
     pub sites: Option<String>,
-    /// The verdict for every open finding the prompt listed, by finding ID.
-    pub follow_up: BTreeMap<i64, FollowUp>,
-    /// The open findings the answer gave no verdict or two verdicts for, which
-    /// builds asks the reviewer about again (`run_again`).
-    pub unanswered: Vec<i64>,
+    /// The verdicts for the open findings the prompt listed.
+    pub follow_up: FollowUps,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -56,13 +53,13 @@ struct FollowUpEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Output {
+pub struct Output<A = Answer> {
     pub model: String,
     /// The reviewer's JSON answer as printed, or why there was none.
     pub output: String,
     pub usage: Usage,
     /// The answer, or why there is none.
-    pub answer: Result<Answer, String>,
+    pub answer: Result<A, String>,
     pub diagnostics: Vec<String>,
 }
 
@@ -272,51 +269,55 @@ pub(super) fn run(
     parts: &prompt::Parts,
     checkout: Option<&Path>,
 ) -> Output {
-    let invoked = reviewer.invoke(&prompt::schema(), &parts.system, &parts.message, checkout);
-    output_of(invoked, names, given, enumerate)
+    ask(reviewer, parts, checkout, |body| {
+        let mut answer = if enumerate {
+            sites_of(body, names)?
+        } else {
+            answer_of(body, names)?
+        };
+        answer.follow_up = follow_up_of(body, given)?;
+        Ok(answer)
+    })
 }
 
-fn output_of(invoked: Invoked, names: &[String], given: &[i64], enumerate: bool) -> Output {
+/// Sends <parts> to the reviewer and reads its answer body with <read>.
+fn ask<A>(
+    reviewer: &Selected,
+    parts: &prompt::Parts,
+    checkout: Option<&Path>,
+    read: impl FnOnce(&Value) -> Result<A, String>,
+) -> Output<A> {
+    let invoked = reviewer.invoke(&prompt::schema(), &parts.system, &parts.message, checkout);
+    read_output(invoked, read)
+}
+
+fn read_output<A>(invoked: Invoked, read: impl FnOnce(&Value) -> Result<A, String>) -> Output<A> {
     let output = invoked.answer_text();
     Output {
         model: invoked.model,
         output,
         usage: invoked.usage,
         diagnostics: invoked.diagnostics,
-        answer: invoked.body.and_then(|body| {
-            let mut answer = if enumerate {
-                sites_of(&body, names)?
-            } else {
-                answer_of(&body, names)?
-            };
-            let FollowUps {
-                verdicts,
-                unanswered,
-            } = follow_up_of(&body, given)?;
-            answer.follow_up = verdicts;
-            answer.unanswered = unanswered;
-            Ok(answer)
-        }),
+        answer: invoked.body.and_then(|body| read(&body)),
     }
 }
 
 /// Reads the answer of <text>, the JSON `claude -p` printed.
 #[cfg(test)]
 pub fn parse(text: &str, names: &[String]) -> Output {
-    output_of(
+    read_output(
         super::provider::claude_envelope(text.as_bytes(), "opus"),
-        names,
-        &[],
-        false,
+        |body| answer_of(body, names),
     )
 }
 
-/// The verdicts of an answer that are usable, and the listed findings it gave
-/// no verdict or two verdicts for.
-#[derive(Debug)]
-struct FollowUps {
-    verdicts: BTreeMap<i64, FollowUp>,
-    unanswered: Vec<i64>,
+/// The verdicts of an answer that are usable, by finding ID, and the listed
+/// findings it gave no verdict or two verdicts for, which builds asks the
+/// reviewer about again (`run_again`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FollowUps {
+    pub verdicts: BTreeMap<i64, FollowUp>,
+    pub unanswered: Vec<i64>,
 }
 
 /// Accept one verdict for each finding the prompt listed. A finding the
@@ -373,41 +374,27 @@ pub(super) fn run_again(
     given: &[i64],
     parts: &prompt::Parts,
     checkout: Option<&Path>,
-) -> Output {
-    let invoked = reviewer.invoke(&prompt::schema(), &parts.system, &parts.message, checkout);
-    let output = invoked.answer_text();
-    Output {
-        model: invoked.model,
-        output,
-        usage: invoked.usage,
-        diagnostics: invoked.diagnostics,
-        answer: invoked.body.and_then(|body| {
-            let FollowUps { verdicts, unanswered } = follow_up_of(&body, given)?;
-            if let Some(id) = unanswered.first() {
-                return Err(format!(
-                    "The reviewer gave no single verdict for open finding {id}, even when asked again."
-                ));
-            }
-            Ok(Answer {
-                verdicts: Vec::new(),
-                findings: Vec::new(),
-                sites: None,
-                follow_up: verdicts,
-                unanswered,
-            })
-        }),
-    }
+) -> Output<FollowUps> {
+    ask(reviewer, parts, checkout, |body| {
+        let follow_up = follow_up_of(body, given)?;
+        match follow_up.unanswered.first() {
+            Some(id) => Err(format!(
+                "The reviewer gave no single verdict for open finding {id}, even when asked again."
+            )),
+            None => Ok(follow_up),
+        }
+    })
 }
 
 /// <first> with the verdicts of <again>, its second answer, added; both
 /// calls' usage counts.
-pub(super) fn with_again(mut first: Output, again: Output) -> Output {
+pub(super) fn with_again(mut first: Output, again: Output<FollowUps>) -> Output {
     let usage = first.usage.merge(again.usage);
     first.diagnostics.extend(again.diagnostics);
     first.answer = match (first.answer, again.answer, usage) {
         (Ok(mut answer), Ok(again), Ok(())) => {
-            answer.follow_up.extend(again.follow_up);
-            answer.unanswered.clear();
+            answer.follow_up.verdicts.extend(again.verdicts);
+            answer.follow_up.unanswered.clear();
             Ok(answer)
         }
         (Err(why), ..) | (_, Err(why), _) | (_, _, Err(why)) => Err(why),
@@ -472,8 +459,7 @@ fn answer_of(body: &Value, names: &[String]) -> Result<Answer, String> {
         verdicts,
         findings,
         sites: None,
-        follow_up: BTreeMap::new(),
-        unanswered: Vec::new(),
+        follow_up: FollowUps::default(),
     })
 }
 
@@ -535,8 +521,7 @@ fn sites_of(body: &Value, names: &[String]) -> Result<Answer, String> {
         verdicts,
         findings,
         sites: Some(json!({"summary": summary, "sites": sites}).to_string()),
-        follow_up: BTreeMap::new(),
-        unanswered: Vec::new(),
+        follow_up: FollowUps::default(),
     })
 }
 

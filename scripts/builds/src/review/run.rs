@@ -1012,10 +1012,10 @@ pub fn ask_groups(
         let setup = prompt::setup(group, unit.members, &selected);
         let given_ids: Vec<i64> = view.held.iter().map(|f| f.id).collect();
         let exchange_of = |parts: &prompt::Parts,
-                           output: &call::Output,
+                           (model, output, tokens): (&str, &str, call::Tokens),
                            started_at,
                            began: crate::clock::Moment| NewExchange {
-            model: output.model.clone(),
+            model: model.to_string(),
             unit: unit
                 .reads
                 .file()
@@ -1024,8 +1024,8 @@ pub fn ask_groups(
             pass: pass as i64,
             system: reviewer.instructions(&parts.system).into_owned(),
             message: parts.message.clone(),
-            output: output.output.clone(),
-            tokens: output.usage.tokens,
+            output: output.to_string(),
+            tokens,
             started_at,
             ms: began.elapsed().as_millis() as i64,
         };
@@ -1040,11 +1040,16 @@ pub fn ask_groups(
             &parts,
             checkout,
         );
-        let mut exchanges = vec![exchange_of(&parts, &output, started_at, began)];
+        let mut exchanges = vec![exchange_of(
+            &parts,
+            (&output.model, &output.output, output.usage.tokens),
+            started_at,
+            began,
+        )];
         // The reviewer may give a finding no verdict or two: ask again about
         // only those findings, and keep the verdicts it gave right.
         let unanswered = match &output.answer {
-            Ok(answer) => answer.unanswered.clone(),
+            Ok(answer) => answer.follow_up.unanswered.clone(),
             Err(_) => Vec::new(),
         };
         if !unanswered.is_empty() {
@@ -1066,7 +1071,12 @@ pub fn ask_groups(
             let started_at = crate::app_timing::now();
             let began = crate::clock::Moment::now();
             let again = call::run_again(&selected, &unanswered, &again_parts, checkout);
-            exchanges.push(exchange_of(&again_parts, &again, started_at, began));
+            exchanges.push(exchange_of(
+                &again_parts,
+                (&again.model, &again.output, again.usage.tokens),
+                started_at,
+                began,
+            ));
             output = call::with_again(output, again);
         }
         if !output.diagnostics.is_empty() {
@@ -1326,7 +1336,7 @@ fn checked(
             return call;
         }
     };
-    call.follow_up = answer.follow_up;
+    call.follow_up = answer.follow_up.verdicts;
     call.verdicts = answer.verdicts;
     call.sites = answer.sites;
     for raw in answer.findings {
