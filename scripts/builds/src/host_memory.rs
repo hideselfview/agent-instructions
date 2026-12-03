@@ -1,8 +1,8 @@
 //! A host's memory, which the probe script (host.rs) reads: the kernel's
-//! memory pressure level, which decides whether the host is over its load
-//! band in `builds health`, the free share and swap in use, which health only
-//! reports, and the memory the kernel can give without swapping, which
-//! decides whether a host has the memory a job reserves (reservations.rs).
+//! memory pressure level, the free share and swap in use, which health and
+//! the host samples only report, and the memory the kernel can give without
+//! swapping, which decides whether a host has the memory a job reserves
+//! (reservations.rs).
 
 use crate::fail;
 use crate::fail::Result;
