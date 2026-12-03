@@ -171,7 +171,6 @@ pub struct Health {
     pub schedule_needed: bool,
     /// The views of how work moves (`health_outcomes_read`); None until
     /// `attach_outcomes` reads them.
-    #[serde(default)]
     pub outcomes: Option<crate::health_outcomes_read::Outcomes>,
 }
 

@@ -123,9 +123,7 @@ fn a_sample_of_this_mac_goes_to_every_stores_table() {
 
 #[test]
 fn the_newest_sample_of_each_host_and_the_load_for_each_core_are_read_back() {
-    let scratch = Scratch::new("host-sample-read");
-    let store = make_store(&scratch.places(), &["bae"]);
-    let mut db = crate::db::open(&store.database(), crate::db::Make::Never).unwrap();
+    let mut db = crate::db::memory();
     record(&mut db, 1_000, &[sample("m1", 5.0), sample("m2", 1.0)]).unwrap();
     let mut warned = sample("m1", 20.0);
     warned.memory = Pressure::Warning;
@@ -133,8 +131,8 @@ fn the_newest_sample_of_each_host_and_the_load_for_each_core_are_read_back() {
     assert_eq!(
         latest(&db).unwrap(),
         [
-            ("m1".to_string(), 2_000, "warning".to_string()),
-            ("m2".to_string(), 1_000, "normal".to_string())
+            ("m1".to_string(), "warning".to_string()),
+            ("m2".to_string(), "normal".to_string())
         ]
     );
     assert_eq!(

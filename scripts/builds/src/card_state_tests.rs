@@ -129,7 +129,7 @@ fn a_write_deletes_the_old_rows_but_keeps_each_worktrees_last() {
 }
 
 #[test]
-fn the_rows_since_a_moment_and_the_current_state_of_an_item_are_read_back() {
+fn the_stretches_since_a_moment_and_the_current_state_of_an_item_are_read_back() {
     let mut db = db();
     let id = item(&db, vec![]);
     let none = BTreeSet::new();
@@ -142,9 +142,23 @@ fn the_rows_since_a_moment_and_the_current_state_of_an_item_are_read_back() {
     )
     .unwrap();
     assert_eq!(
-        rows_since(&db, NOON + 20).unwrap(),
-        [(SIDE.to_string(), NOON + 30, "needs-review".to_string())]
+        stretches_since(&db, NOON + 5, NOON + 50).unwrap(),
+        [
+            Stretch {
+                worktree: SIDE.to_string(),
+                state: "working".to_string(),
+                start: NOON + 10,
+                end: NOON + 30,
+            },
+            Stretch {
+                worktree: SIDE.to_string(),
+                state: "needs-review".to_string(),
+                start: NOON + 30,
+                end: NOON + 50,
+            },
+        ]
     );
+    assert_eq!(stretches_since(&db, NOON + 20, NOON + 50).unwrap().len(), 1);
     assert_eq!(
         current_of(&db, id).unwrap(),
         Some(("needs-review".to_string(), NOON + 30))

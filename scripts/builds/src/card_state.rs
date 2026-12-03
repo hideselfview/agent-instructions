@@ -148,17 +148,26 @@ pub fn read_item(db: &Connection, id: Id, until: i64) -> Result<Vec<Stretch>> {
     rows.map(|row| row.sql()).collect()
 }
 
-/// Every row kept at or after <since> as (worktree, when it began, state),
-/// in time order for each worktree.
-pub fn rows_since(db: &Connection, since: i64) -> Result<Vec<(String, i64, String)>> {
+/// The stretches of every card since <since>, in time order for each
+/// worktree, a worktree's last row ending at <until>.
+pub fn stretches_since(db: &Connection, since: i64, until: i64) -> Result<Vec<Stretch>> {
     let mut statement = db
         .prepare(
-            "SELECT worktree, at, state FROM card_state WHERE at >= ?1 \
-             ORDER BY worktree, at, id",
+            "SELECT s.worktree, s.state, s.at, \
+                    (SELECT n.at FROM card_state n WHERE n.worktree = s.worktree AND n.id > s.id \
+                     ORDER BY n.id LIMIT 1) \
+             FROM card_state s WHERE s.at >= ?1 ORDER BY s.worktree, s.at, s.id",
         )
         .sql()?;
     let rows = statement
-        .query_map([since], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .query_map([since], |row| {
+            Ok(Stretch {
+                worktree: row.get(0)?,
+                state: row.get(1)?,
+                start: row.get(2)?,
+                end: row.get::<_, Option<i64>>(3)?.unwrap_or(until),
+            })
+        })
         .sql()?;
     rows.map(|row| row.sql()).collect()
 }

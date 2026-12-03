@@ -1349,7 +1349,7 @@ function outcomesView() {
   const view = (cls, title, sections) => attnList(cls, title, sections.flatMap(section =>
     [row(section.title, false, true), ...section.measures.map(m => row(m.text.trim(), m.far, false))]));
   const lists = outcomes ? [
-    attnList("far", "Far from usual", outcomes.far.map(text => row(text, true, true))),
+    attnList("far", "Far from usual", outcomes.far.map(text => row(text, false, true))),
     view("now", "Now", outcomes.now),
     view("since", "Since the last check", outcomes.since),
     view("rates", "Rates", outcomes.rates),

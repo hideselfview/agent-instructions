@@ -287,8 +287,8 @@ fn the_stack_shows_the_oldest_question_against_the_usual_answer_time() {
 #[test]
 fn a_host_under_memory_pressure_is_marked() {
     let measures = memory_measures(&[
-        ("m1".to_string(), NOW, "normal".to_string()),
-        ("m2".to_string(), NOW, "warning".to_string()),
+        ("m1".to_string(), "normal".to_string()),
+        ("m2".to_string(), "warning".to_string()),
     ]);
     assert_eq!(measures[0].text, "m1: memory pressure normal; usual normal");
     assert!(!measures[0].far);

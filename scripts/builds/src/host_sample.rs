@@ -116,17 +116,16 @@ pub fn start(places: Places, ssh: Ssh) -> Result<()> {
     Ok(())
 }
 
-/// The newest sample of each host: its name, when it was taken and its
-/// memory pressure word.
-pub fn latest(db: &Connection) -> Result<Vec<(String, i64, String)>> {
+/// The newest sample of each host: its name and its memory pressure word.
+pub fn latest(db: &Connection) -> Result<Vec<(String, String)>> {
     let mut statement = db
         .prepare(
-            "SELECT host, at, memory FROM host_sample s \
+            "SELECT host, memory FROM host_sample s \
              WHERE at = (SELECT MAX(at) FROM host_sample WHERE host = s.host) ORDER BY host",
         )
         .sql()?;
     let rows = statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
         .sql()?;
     rows.map(|row| row.sql()).collect()
 }

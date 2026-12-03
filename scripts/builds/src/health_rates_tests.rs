@@ -104,23 +104,25 @@ fn a_share_of_few_runs_is_too_noisy_to_mark() {
 #[test]
 fn a_cards_in_flight_time_is_shared_out_by_state_and_a_state_that_grew_is_marked() {
     let day_start = |back: i64| NOW - 3 * HOUR - back * DAY;
+    let stretch = |state: &str, start, end| Stretch {
+        worktree: "/d/bae-worktrees/side-1".to_string(),
+        state: state.to_string(),
+        start,
+        end,
+    };
     let mut stretches: Vec<Stretch> = (1..=5)
         .flat_map(|back| {
             let start = day_start(back);
             [
-                ("working".to_string(), start, start + 2 * HOUR),
-                (
-                    "needs-review".to_string(),
-                    start + 2 * HOUR,
-                    start + 3 * HOUR,
-                ),
+                stretch("working", start, start + 2 * HOUR),
+                stretch("needs-review", start + 2 * HOUR, start + 3 * HOUR),
             ]
         })
         .collect();
     // Today the card waits two of the three hours; a free card is no work.
-    stretches.push(("working".to_string(), day_start(0), day_start(0) + HOUR));
-    stretches.push(("needs-review".to_string(), day_start(0) + HOUR, NOW));
-    stretches.push(("free".to_string(), day_start(0), NOW));
+    stretches.push(stretch("working", day_start(0), day_start(0) + HOUR));
+    stretches.push(stretch("needs-review", day_start(0) + HOUR, NOW));
+    stretches.push(stretch("free", day_start(0), NOW));
     let measure = state_measure(&stretches, clock());
     assert_eq!(
         measure.text,
@@ -131,13 +133,21 @@ fn a_cards_in_flight_time_is_shared_out_by_state_and_a_state_that_grew_is_marked
 
 #[test]
 fn the_usual_stretch_of_a_state_is_the_median_length_of_its_ended_stretches() {
-    let stretches: Vec<Stretch> = vec![
-        ("needs-review".to_string(), 0, 600),
-        ("needs-review".to_string(), 1000, 1200),
-        ("needs-review".to_string(), 2000, 3000),
-        ("working".to_string(), 0, 60),
+    let stretch = |state: &str, start, end| Stretch {
+        worktree: "/d/bae-worktrees/side-1".to_string(),
+        state: state.to_string(),
+        start,
+        end,
+    };
+    let stretches = vec![
+        stretch("needs-review", 0, 600),
+        stretch("needs-review", 1000, 1200),
+        stretch("needs-review", 2000, 3000),
+        stretch("working", 0, 60),
+        // The card is in this state still: its stretch has not ended.
+        stretch("working", 4000, 5000),
     ];
-    let usual = usual_stretch(&stretches);
+    let usual = usual_stretch(&stretches, 5000);
     assert_eq!(usual["needs-review"], 600);
     assert_eq!(usual["working"], 60);
 }

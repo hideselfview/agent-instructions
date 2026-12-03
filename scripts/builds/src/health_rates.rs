@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::card_state::Stretch;
 use crate::health_outcomes::{Measure, far_time, median};
 use crate::text::{DAY, duration};
 
@@ -168,10 +169,6 @@ pub fn share_measure(label: &str, rows: &[(i64, bool)], clock: Clock, marked: bo
     }
 }
 
-/// A stretch of one state of a card: the state's name and when it began and
-/// ended.
-pub type Stretch = (String, i64, i64);
-
 /// The states whose time does not count as work in flight.
 fn in_flight(state: &str) -> bool {
     !(matches!(state, "free" | "gone") || state.starts_with("kept"))
@@ -181,10 +178,10 @@ fn in_flight(state: &str) -> bool {
 /// window (<end>, <len>).
 fn state_seconds(stretches: &[Stretch], (end, len): (i64, i64)) -> BTreeMap<String, i64> {
     let mut seconds = BTreeMap::new();
-    for (state, start, stop) in stretches.iter().filter(|(state, ..)| in_flight(state)) {
-        let (from, to) = ((*start).max(end - len), (*stop).min(end));
+    for stretch in stretches.iter().filter(|stretch| in_flight(&stretch.state)) {
+        let (from, to) = (stretch.start.max(end - len), stretch.end.min(end));
         if to > from {
-            *seconds.entry(state.clone()).or_insert(0) += to - from;
+            *seconds.entry(stretch.state.clone()).or_insert(0) += to - from;
         }
     }
     seconds
@@ -238,11 +235,14 @@ pub fn state_measure(stretches: &[Stretch], clock: Clock) -> Measure {
 }
 
 /// The usual time a card spends in one state at a stretch, by state: the
-/// median length of the stretches of the history that ended.
-pub fn usual_stretch(stretches: &[Stretch]) -> BTreeMap<String, i64> {
+/// median length of the stretches that ended before <now>.
+pub fn usual_stretch(stretches: &[Stretch], now: i64) -> BTreeMap<String, i64> {
     let mut by_state: BTreeMap<&str, Vec<i64>> = BTreeMap::new();
-    for (state, start, stop) in stretches {
-        by_state.entry(state).or_default().push(stop - start);
+    for stretch in stretches.iter().filter(|stretch| stretch.end < now) {
+        by_state
+            .entry(&stretch.state)
+            .or_default()
+            .push(stretch.end - stretch.start);
     }
     by_state
         .into_iter()

@@ -1350,9 +1350,9 @@ pub fn review_runs_since(db: &Connection, since: i64) -> Result<Vec<i64>> {
 pub struct FindingRow {
     /// When its run was made.
     pub raised_at: i64,
-    /// `confirmed` or `dropped`; None while it waits.
-    pub settled: Option<String>,
-    pub settled_at: Option<i64>,
+    /// How the judge settled it (`confirmed` or `dropped`) and when; None while
+    /// it waits.
+    pub settled: Option<(String, i64)>,
 }
 
 /// The findings raised or settled at or after <since>, oldest run first.
@@ -1366,10 +1366,10 @@ pub fn findings_since(db: &Connection, since: i64) -> Result<Vec<FindingRow>> {
         .sql()?;
     let rows = statement
         .query_map([since], |row| {
+            let (how, at): (Option<String>, Option<i64>) = (row.get(1)?, row.get(2)?);
             Ok(FindingRow {
                 raised_at: row.get(0)?,
-                settled: row.get(1)?,
-                settled_at: row.get(2)?,
+                settled: how.zip(at),
             })
         })
         .sql()?;

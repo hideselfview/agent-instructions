@@ -78,8 +78,10 @@ pub fn since_measures(happened: &Happened, from: i64, now: i64) -> Vec<Measure> 
             .findings
             .iter()
             .filter(|finding| {
-                finding.settled.as_deref() == Some(settled)
-                    && finding.settled_at.is_some_and(|at| at >= from)
+                finding
+                    .settled
+                    .as_ref()
+                    .is_some_and(|(how, at)| how == settled && *at >= from)
             })
             .count()
     };

@@ -485,10 +485,10 @@ pub fn stack_measure(opened: &[i64], usual_answer: Option<i64>, now: i64) -> Mea
 }
 
 /// Each host's memory pressure: any word but `normal` is far from usual.
-pub fn memory_measures(latest: &[(String, i64, String)]) -> Vec<Measure> {
+pub fn memory_measures(latest: &[(String, String)]) -> Vec<Measure> {
     latest
         .iter()
-        .map(|(host, _, memory)| {
+        .map(|(host, memory)| {
             Measure::new(
                 format!("{host}: memory pressure {memory}; usual normal"),
                 memory != "normal",

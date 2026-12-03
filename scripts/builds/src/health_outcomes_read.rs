@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::card_state::Stretch;
 use crate::fail::Result;
 use crate::health::Health;
 use crate::health_outcomes::{
@@ -17,15 +18,13 @@ use crate::health_outcomes::{
     stack_measure, usual_gap,
 };
 use crate::health_rates::{
-    Clock, Stretch, count_measure, median_measure, share_measure, state_measure, time_measure,
-    usual_stretch,
+    Clock, count_measure, median_measure, share_measure, state_measure, time_measure, usual_stretch,
 };
 use crate::health_since::{Happened, since_measures};
 use crate::lists::derive::item_times;
 use crate::lists::store::{Loaded, Store};
 use crate::lists::{How, Lists, Record};
 use crate::places::Places;
-use crate::text::DAY;
 
 /// One titled group of measures: a project's, or the app lanes'.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,25 +185,6 @@ fn in_flight(project: &Project, health: &Health, running: &[String]) -> Result<V
     Ok(flying)
 }
 
-/// The stretches the cards spent in each state since <from>, as (state,
-/// start, end); a worktree's last row ends at <now>. The second list leaves
-/// out each worktree's last row, which has not ended.
-fn stretches(project: &Project, from: i64, now: i64) -> Result<(Vec<Stretch>, Vec<Stretch>)> {
-    let rows = crate::card_state::rows_since(&project.conn, from)?;
-    let (mut all, mut ended) = (Vec::new(), Vec::new());
-    for (at, row) in rows.iter().enumerate() {
-        let next = rows
-            .get(at + 1)
-            .filter(|next| next.0 == row.0)
-            .map(|next| next.1);
-        all.push((row.2.clone(), row.1, next.unwrap_or(now)));
-        if let Some(next) = next {
-            ended.push((row.2.clone(), row.1, next));
-        }
-    }
-    Ok((all, ended))
-}
-
 /// The runs of the app lane <lane> of <repo> since <since>, in every store
 /// that holds the repo.
 fn lane_runs(places: &Places, repo: &str, lane: &str, since: i64) -> Result<Vec<BuildRun>> {
@@ -303,7 +283,7 @@ fn happened(project: &Project, from: i64, running: &[String]) -> Result<Happened
         ended_without_landing,
         stopped: crate::lists::running::stopped_since(db, from)?
             .into_iter()
-            .map(|(id, _)| format!("#{id}"))
+            .map(|id| format!("#{id}"))
             .collect(),
         added: crate::lists::item_event::added_since(db, from)?
             .into_iter()
@@ -313,7 +293,12 @@ fn happened(project: &Project, from: i64, running: &[String]) -> Result<Happened
 }
 
 /// The rates of <project> at <clock>.
-fn rates(project: &Project, flow: &Flow, all: &[Stretch], clock: Clock) -> Result<Vec<Measure>> {
+fn rates(
+    project: &Project,
+    flow: &Flow,
+    stretches: &[Stretch],
+    clock: Clock,
+) -> Result<Vec<Measure>> {
     let db = &project.conn;
     let from = clock.history_from;
     let mut out = flow_measures(flow, clock.now);
@@ -349,10 +334,8 @@ fn rates(project: &Project, flow: &Flow, all: &[Stretch], clock: Clock) -> Resul
         &findings
             .iter()
             .filter_map(|finding| {
-                Some((
-                    finding.settled_at?,
-                    finding.settled.as_deref() == Some("confirmed"),
-                ))
+                let (how, at) = finding.settled.as_ref()?;
+                Some((*at, how == "confirmed"))
             })
             .collect::<Vec<_>>(),
         clock,
@@ -399,7 +382,7 @@ fn rates(project: &Project, flow: &Flow, all: &[Stretch], clock: Clock) -> Resul
         clock,
         true,
     ));
-    out.push(state_measure(all, clock));
+    out.push(state_measure(stretches, clock));
     out.push(median_measure(
         "host load for each core",
         &crate::host_sample::loads_since(db, from)?,
@@ -422,7 +405,10 @@ pub fn read(
 ) -> Result<Outcomes> {
     let from = history_start(now);
     let since_from = since_from.unwrap_or(now - 3600).max(from);
-    let midnight = crate::text::local_start_of(&crate::text::local_day(now)).unwrap_or(now - DAY);
+    let day = crate::text::local_day(now);
+    let Some(midnight) = crate::text::local_start_of(&day) else {
+        crate::fail!("today, {day}, has no local midnight");
+    };
     let clock = Clock {
         now,
         midnight,
@@ -450,11 +436,18 @@ pub fn read(
             continue;
         };
         let Some(store) = stores.iter().find(|store| store.project == loaded.project) else {
-            continue;
+            crate::fail!(
+                "project {} loaded, but no store of it was found",
+                loaded.project
+            );
         };
         let path = store.database();
         let Some(conn) = crate::db::open_reader(&path)? else {
-            continue;
+            crate::fail!(
+                "project {} loaded, but {} does not exist",
+                loaded.project,
+                path.display()
+            );
         };
         let project = Project {
             name: &loaded.project,
@@ -463,14 +456,14 @@ pub fn read(
             path,
         };
         let flow = Flow::read(lists, now)?;
-        let (all, ended) = stretches(&project, from, now)?;
+        let stretches = crate::card_state::stretches_since(&project.conn, from, now)?;
         let usuals = Usuals {
             gap: usual_gap(&crate::hook_stats::run_starts(
                 &project.conn,
                 from,
                 &project.path,
             )?),
-            stay: usual_stretch(&ended),
+            stay: usual_stretch(&stretches, now),
         };
         let mut measures =
             in_flight_measures(&in_flight(&project, health, &running)?, &flow, &usuals, now);
@@ -506,7 +499,7 @@ pub fn read(
         });
         rates_view.push(Section {
             title: project.name.to_string(),
-            measures: rates(&project, &flow, &all, clock)?,
+            measures: rates(&project, &flow, &stretches, clock)?,
         });
         hosts.extend(memory_measures(&crate::host_sample::latest(&project.conn)?));
     }

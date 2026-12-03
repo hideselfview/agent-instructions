@@ -33,13 +33,11 @@ fn each_failure_names_where_it_stopped_and_what_it_printed() {
         landed: vec!["#7".into(), "#9".into()],
         landings: vec![
             Landing {
-                started_at: FROM + 1,
                 branch: Some("work".into()),
                 landed: true,
                 last_step: Some("finish".into()),
             },
             Landing {
-                started_at: FROM + 2,
                 branch: Some("fix".into()),
                 landed: false,
                 last_step: Some("checks".into()),
@@ -49,19 +47,16 @@ fn each_failure_names_where_it_stopped_and_what_it_printed() {
         findings: vec![
             FindingRow {
                 raised_at: FROM + 5,
-                settled: Some("confirmed".into()),
-                settled_at: Some(FROM + 8),
+                settled: Some(("confirmed".into(), FROM + 8)),
             },
             FindingRow {
                 raised_at: FROM + 5,
-                settled: Some("dropped".into()),
-                settled_at: Some(FROM + 9),
+                settled: Some(("dropped".into(), FROM + 9)),
             },
             // Raised before the window, settled inside it.
             FindingRow {
                 raised_at: FROM - 500,
-                settled: Some("confirmed".into()),
-                settled_at: Some(FROM + 3),
+                settled: Some(("confirmed".into(), FROM + 3)),
             },
         ],
         app_builds: vec![RunRow {
