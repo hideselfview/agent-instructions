@@ -15,6 +15,8 @@ pub enum AgentRole {
     Implementing,
     /// Writes a plan or briefs, and commits nothing.
     Planner,
+    /// Settles the findings of the project's reviews (review/judge.rs).
+    Judge,
 }
 
 impl AgentRole {
@@ -23,13 +25,18 @@ impl AgentRole {
         match self {
             AgentRole::Implementing => "implementing",
             AgentRole::Planner => "planner",
+            AgentRole::Judge => "judge",
         }
     }
 
     pub fn from_word(word: &str) -> Option<AgentRole> {
-        [AgentRole::Implementing, AgentRole::Planner]
-            .into_iter()
-            .find(|role| role.word() == word)
+        [
+            AgentRole::Implementing,
+            AgentRole::Planner,
+            AgentRole::Judge,
+        ]
+        .into_iter()
+        .find(|role| role.word() == word)
     }
 }
 
@@ -49,6 +56,9 @@ pub enum Work {
     Implementing { places: Vec<Place> },
     /// Writes a plan or briefs, and commits nothing.
     Planner,
+    /// Settles the findings of the project's reviews, in the folder of the
+    /// project's rules checkout.
+    Judge,
 }
 
 impl Work {
@@ -56,14 +66,15 @@ impl Work {
         match self {
             Work::Implementing { .. } => AgentRole::Implementing,
             Work::Planner => AgentRole::Planner,
+            Work::Judge => AgentRole::Judge,
         }
     }
 
-    /// The worktrees of an implementing agent; none for a planner.
+    /// The worktrees of an implementing agent; none for a planner or a judge.
     pub fn places(&self) -> &[Place] {
         match self {
             Work::Implementing { places } => places,
-            Work::Planner => &[],
+            Work::Planner | Work::Judge => &[],
         }
     }
 }
@@ -80,7 +91,8 @@ pub struct Agent {
     pub model: String,
     pub tier: Tier,
     pub folder: String,
-    pub brief: String,
+    /// The brief it was given; None for a judge, which is given none.
+    pub brief: Option<String>,
     pub started_at: i64,
     pub started_by: String,
     pub items: Vec<u32>,
@@ -271,20 +283,23 @@ pub fn forget_run(db: &Connection, session: &str) -> Result<()> {
 /// The columns of an `agent` row: the agent without its places and items.
 struct Row {
     agent: Agent,
-    implementing: bool,
+    role: AgentRole,
 }
 
 fn row_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     let role: String = row.get("role")?;
+    let role = AgentRole::from_word(&role).expect("agent.role is checked");
     let tier: String = row.get("tier")?;
     let tokens: Option<i64> = row.get("context_tokens")?;
     let window: Option<i64> = row.get("context_window")?;
     Ok(Row {
-        implementing: AgentRole::from_word(&role).expect("agent.role is checked")
-            == AgentRole::Implementing,
+        role,
         agent: Agent {
             session: row.get("session")?,
-            work: Work::Planner,
+            work: match role {
+                AgentRole::Judge => Work::Judge,
+                AgentRole::Implementing | AgentRole::Planner => Work::Planner,
+            },
             model: row.get("model")?,
             tier: Tier::from_word(&tier).expect("agent.tier is checked"),
             folder: row.get("folder")?,
@@ -303,7 +318,7 @@ fn row_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
 /// <row>'s agent with its places and items.
 fn complete(db: &Connection, row: Row) -> Result<Agent> {
     let mut agent = row.agent;
-    if row.implementing {
+    if row.role == AgentRole::Implementing {
         let mut statement = db
             .prepare(
                 "SELECT worktree, branch FROM agent_place WHERE session = ?1 ORDER BY worktree",
@@ -424,6 +439,26 @@ pub fn sessions_done_with(db: &Connection) -> Result<Vec<String>> {
         .sql()?
         .collect::<rusqlite::Result<Vec<_>>>()
         .sql()
+}
+
+/// Makes `agent` again as agent_record.sql writes it, with the judge role and
+/// a brief that a judge lacks: each agent keeps its row.
+pub fn allow_judge(db: &Connection) -> Result<()> {
+    use crate::db::{remake_table, statement};
+    remake_table(
+        db,
+        "agent",
+        statement(
+            include_str!("agent_record.sql"),
+            "CREATE TABLE agent (",
+            ") STRICT, WITHOUT ROWID;",
+        ),
+        |db| {
+            db.execute_batch("INSERT INTO agent SELECT * FROM agent_old")
+                .sql()
+        },
+        &[],
+    )
 }
 
 /// Makes `agent_item` again as agent_record.sql writes it, with the time each

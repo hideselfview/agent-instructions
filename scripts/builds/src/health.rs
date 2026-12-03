@@ -58,7 +58,7 @@ pub enum FindingKind {
     Branch,
     /// Work that has made no progress for the configured interval.
     Still,
-    /// A project's findings wait for a settle and no judge listens.
+    /// A project's findings wait for a settle and builds reaches no judge.
     Judge,
     Lists,
     /// A worktree whose claim file cannot be read.
@@ -2059,7 +2059,8 @@ impl HostProcesses {
 /// they could not be read.
 pub(crate) type ClaudeSessions = std::result::Result<Vec<crate::claude_sessions::Running>, String>;
 
-/// What health says of each project whose findings wait for a missing judge.
+/// What health says of each project whose findings wait for a judge that
+/// builds reaches none of, and has not started.
 fn judge_findings(tool: &Tool, stores: &[Store], running: &ClaudeSessions) -> Vec<Finding> {
     let sessions = tool.sessions();
     let running = match running {
@@ -2101,12 +2102,9 @@ fn judge_findings(tool: &Tool, stores: &[Store], running: &ClaudeSessions) -> Ve
             let age = crate::health_stillness::elapsed(tool.now, at);
             findings.push(Finding::new(
                 FindingKind::Judge,
-                Advice::run(
-                    format!(
-                        "No judge listens for project {project}. The oldest {what} has waited {age} for {matter}. Start a judge session and run"
-                    ),
-                    format!("builds judge listen --project {project} --by judge"),
-                ),
+                Advice::said(format!(
+                    "No judge answers for project {project}. The oldest {what} has waited {age} for {matter}. builds health starts a judge session for the project (`builds agent run --role judge`), which settles it: when this line stays, read the judge's log with `builds agent list --project {project}`"
+                )),
             ));
         }
     }

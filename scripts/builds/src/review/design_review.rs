@@ -14,7 +14,6 @@ use std::path::Path;
 
 use crate::ack::agent::Caller;
 use crate::fail::{Fail, Result};
-use crate::inbox::Messaging;
 use crate::lists::design::design_commits;
 use crate::lists::design_drawn::{ProgramRenders, Renders};
 use crate::lists::design_paths::Globs;
@@ -122,15 +121,13 @@ pub fn read(
 /// which waits on the person's approval: where its rules review stands, after
 /// a review of its branch when the review has a change to read, as
 /// `builds review <worktree>` runs it with the rules and reviewer of <tool>.
-/// <runner> gives the agent that runs the review, and <own> the inbox of its
-/// session (judge.rs).
+/// <runner> gives the agent that runs the review (judge.rs).
 pub fn start(
     tool: &Tool,
     store: &Store,
     id: Id,
     stamp: &Stamp,
     runner: impl FnOnce() -> Result<Option<Caller>>,
-    own: Option<&Messaging>,
 ) -> Result<String> {
     let material = Material::load(&tool.reviewer.rules_root, &store.project)?;
     let lists = store.load()?;
@@ -154,7 +151,6 @@ pub fn start(
             worktree,
             stamp,
             runner()?.as_ref(),
-            own,
         )?);
         standing = read(
             store,

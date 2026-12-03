@@ -317,8 +317,6 @@ fn a_codex_workers_record_keeps_its_own_thread_and_not_its_coordinators() {
     use crate::inbox::Destinations;
     let worker =
         crate::ack::agent::ThreadId::parse("00000000-0000-4000-8000-000000000001").unwrap();
-    let coordinator =
-        crate::ack::agent::ThreadId::parse("00000000-0000-4000-8000-000000000002").unwrap();
     let Recording {
         scratch,
         dir,
@@ -359,7 +357,6 @@ fn a_codex_workers_record_keeps_its_own_thread_and_not_its_coordinators() {
         || {
             Ok(Some(Destinations::Codex {
                 thread: worker.clone(),
-                coordinator: coordinator.clone(),
             }))
         },
         || Ok(None),

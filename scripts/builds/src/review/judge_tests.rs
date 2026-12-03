@@ -281,15 +281,13 @@ impl Reviewed {
         .unwrap()
     }
 
-    fn tell(&self, caller: Option<&Caller>, own: Option<&Messaging>) -> String {
+    pub(in crate::review) fn tell(&self) -> String {
         tell(
             &self.demo.store,
             &stamp("tester"),
             &self.demo.tool.sessions(),
             &crate::testing::running_claude(&self.demo.tool.places),
             &self.to_settle().notice().unwrap(),
-            caller,
-            own,
         )
         .unwrap()
     }
@@ -364,8 +362,7 @@ fn a_listening_judge_is_told_the_findings_to_settle() {
     r.listen_as_judge(&judge);
     running_session(&r.demo.tool.places, "s-judge");
     let received = FakeInbox::listen(Path::new(judge.stored().1));
-    let coordinator = r.inbox("c.sock");
-    let said = r.tell(Some(&agent), Some(&coordinator));
+    let said = r.tell();
     let lines = received.received();
     assert!(lines[0].contains(TOKEN), "the auth line carries the token");
     let told = message(&lines);
@@ -386,24 +383,28 @@ fn a_listening_judge_is_told_the_findings_to_settle() {
 }
 
 #[test]
-fn with_no_judge_a_dispatched_agents_coordinator_is_told() {
+fn with_no_judge_builds_starts_one_and_tells_no_coordinator() {
     let agent = caller("s1", "a1");
-    let r = reviewed("judge-coord", Some(&agent));
-    // A judge listened, and its session no longer runs.
+    let r = reviewed("judge-none", Some(&agent));
+    // A session that registered by hand listened, and no longer runs.
     r.listen_as_judge(&r.inbox("j.sock"));
-    let own = r.inbox("c.sock");
-    let received = FakeInbox::listen(Path::new(own.stored().1));
-    let said = r.tell(Some(&agent), Some(&own));
-    let told = message(&received.received());
+    let coordinator = r.inbox("c.sock");
+    let received = FakeInbox::listen(Path::new(coordinator.stored().1));
+    let said = r.tell();
     assert!(
-        told.starts_with(
-            "No judge listens for project demo, and your agent a1 ran a review: findings"
-        ),
-        "{told}"
+        said.contains("has no judge, so builds started one"),
+        "{said}"
     );
-    assert!(said.contains("builds told your coordinator"), "{said}");
-    let nobody = r.tell(Some(&agent), None);
-    assert!(nobody.contains("builds told nobody"), "{nobody}");
+    assert!(said.contains("builds review wait"), "{said}");
+    assert!(!said.contains("coordinator"), "{said}");
+    assert_eq!(
+        r.demo.tool.sessions().starter.started(),
+        ["agent run --role judge --project demo --by builds"]
+    );
+    // Nothing was sent to any inbox: the fake inbox still waits for its one
+    // connection, which a connection of ours ends.
+    drop(std::os::unix::net::UnixStream::connect(coordinator.stored().1).unwrap());
+    assert!(received.received().is_empty());
 }
 
 #[test]
@@ -413,34 +414,32 @@ fn a_judge_whose_session_runs_but_whose_inbox_is_gone_is_still_the_judge() {
     // The judge's session runs, and nothing listens on its inbox socket.
     r.listen_as_judge(&r.inbox("j.sock"));
     running_session(&r.demo.tool.places, "s-judge");
-    let said = r.tell(Some(&agent), Some(&r.inbox("c.sock")));
-    assert!(!said.contains("No judge listens"), "{said}");
+    let said = r.tell();
+    assert!(!said.contains("started one"), "{said}");
     assert!(
         said.contains("builds judge listen --project demo --by judge"),
         "{said}"
     );
     // Settle reads the same fact: the coordinator may not settle.
     let conn = r.demo.store.open_existing().unwrap();
-    let refused = may_judge(
-        &conn,
-        &r.demo.tool.sessions(),
-        &crate::testing::running_claude(&r.demo.tool.places),
-        r.finding,
-        Some(&caller("s1", "s1")),
-    )
-    .unwrap_err()
-    .text();
+    let refused = may_judge(&conn, r.finding, Some(&caller("s1", "s1")))
+        .unwrap_err()
+        .text();
     assert!(refused.contains("only the judge settles"), "{refused}");
 }
 
 #[test]
-fn with_no_judge_a_main_agent_or_the_person_settles_and_nobody_is_told() {
-    let r = reviewed("judge-self", None);
-    for who in [Some(caller("s1", "s1")), None] {
-        let said = r.tell(who.as_ref(), Some(&r.inbox("never.sock")));
-        assert!(said.contains("settle findings"), "{said}");
-        assert!(said.contains("yourself"), "{said}");
-    }
+fn with_no_judge_no_session_but_the_person_gives_a_verdict() {
+    let r = reviewed("judge-nobody", None);
+    let conn = r.demo.store.open_existing().unwrap();
+    let refused = may_judge(&conn, r.finding, Some(&caller("s1", "s1")))
+        .unwrap_err()
+        .text();
+    assert!(refused.contains("only the judge settles"), "{refused}");
+    assert!(refused.contains("none registered"), "{refused}");
+    may_judge(&conn, r.finding, None).unwrap();
+    let said = r.tell();
+    assert!(said.contains("started one"), "{said}");
     let mut empty = r.to_settle();
     empty.findings.clear();
     assert!(
@@ -538,15 +537,15 @@ fn the_agent_of_the_branch_never_settles_its_findings() {
         );
     }
     assert_eq!(r.last_settle(), None);
-    // With no judge listening, the coordinator, its session's main agent,
-    // settles it.
+    // With no judge, the coordinator, its session's main agent, settles
+    // nothing either.
     r.settle_as(
         Some(&caller("s1", "s1")),
         &["confirmed", "--why", "real"],
         "coordinator",
     )
-    .unwrap();
-    assert_eq!(r.last_settle().as_deref(), Some("confirmed by coordinator"));
+    .unwrap_err();
+    assert_eq!(r.last_settle(), None);
     let refused = r
         .settle_as(
             Some(&agent),
@@ -561,10 +560,9 @@ fn the_agent_of_the_branch_never_settles_its_findings() {
 }
 
 #[test]
-fn while_a_judge_listens_only_the_judge_or_the_person_gives_a_verdict() {
+fn only_the_judge_or_the_person_gives_a_verdict() {
     let r = reviewed("judge-only", Some(&caller("s1", "a1")));
     r.listen_as_judge(&r.inbox("j.sock"));
-    running_session(&r.demo.tool.places, "s-judge");
     let coordinator = caller("s1", "s1");
     let refused = r
         .settle_as(
@@ -608,10 +606,9 @@ fn while_a_judge_listens_only_the_judge_or_the_person_gives_a_verdict() {
 }
 
 #[test]
-fn the_person_settles_whether_or_not_a_judge_listens() {
+fn the_person_settles_whether_or_not_a_judge_runs() {
     let r = reviewed("judge-person", Some(&caller("s1", "a1")));
     r.listen_as_judge(&r.inbox("j.sock"));
-    running_session(&r.demo.tool.places, "s-judge");
     r.settle_as(None, &["dropped", "--why", "wrong"], "person")
         .unwrap();
     assert_eq!(r.last_settle().as_deref(), Some("dropped by person"));
@@ -647,7 +644,6 @@ impl Reviewed {
                 )
                 .unwrap(),
                 caller,
-                None,
             ),
             "keep" => crate::review::keep_command(
                 &self.demo.tool,
@@ -664,7 +660,7 @@ impl Reviewed {
 
     /// The dispute the store records with its answer, and what telling the
     /// settler of it says to <caller>.
-    fn dispute(&self, caller: Option<&Caller>, own: Option<&Messaging>) -> String {
+    fn dispute(&self) -> String {
         let conn = self.demo.store.open_existing().unwrap();
         let finding = record::finding_of(&conn, self.finding).unwrap();
         tell(
@@ -673,8 +669,6 @@ impl Reviewed {
             &self.demo.tool.sessions(),
             &crate::testing::running_claude(&self.demo.tool.places),
             &dispute_notice(&conn, "demo", &finding).unwrap(),
-            caller,
-            own,
         )
         .unwrap()
     }
@@ -720,7 +714,7 @@ fn a_dispute_tells_the_judge_and_the_wait_ends_when_the_judge_keeps_the_finding(
         .unwrap();
     let judge = r.inbox("j.sock");
     let received = FakeInbox::listen(Path::new(judge.stored().1));
-    let said = r.dispute(Some(&agent), None);
+    let said = r.dispute();
     let told = message(&received.received());
     assert!(
         told.contains(&format!(
@@ -986,18 +980,8 @@ fn a_codex_main_thread_cannot_settle_a_finding_on_its_own_branch() {
     let main = caller(thread, thread);
     let r = reviewed("judge-main-thread", Some(&main));
     let db = r.demo.store.open_existing().unwrap();
-    let refusal = may_judge(
-        &db,
-        &r.demo.tool.sessions(),
-        &crate::testing::running_claude(&r.demo.tool.places),
-        r.finding,
-        Some(&main),
-    )
-    .unwrap_err()
-    .text();
+    let refusal = may_judge(&db, r.finding, Some(&main)).unwrap_err().text();
     assert!(refusal.contains("on your branch"), "{refusal}");
-    let said = r.tell(Some(&main), None);
-    assert!(said.contains("independent session"), "{said}");
 }
 
 #[test]
@@ -1008,7 +992,7 @@ fn the_judge_does_not_receive_findings_from_its_own_review() {
     r.listen_as_judge(&judge);
     running_session(&r.demo.tool.places, "s-judge");
 
-    let said = r.tell(Some(&owner), None);
+    let said = r.tell();
     assert!(said.contains("ran the review and cannot settle"), "{said}");
     assert!(said.contains("independent session"), "{said}");
     assert!(
@@ -1050,7 +1034,6 @@ fn a_dispute_records_the_agent_that_made_it_not_the_claim_of_the_worktree() {
         )
         .unwrap(),
         Some(&agent),
-        None,
     )
     .unwrap();
     let conn = r.demo.store.open_existing().unwrap();

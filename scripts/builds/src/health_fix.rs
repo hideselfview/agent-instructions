@@ -306,10 +306,11 @@ pub fn release_stalled_claims(
 /// Tells each project's judge again of each finding that waits and that no
 /// running builds process is telling the judge's session of,
 /// tells each judge that has not acknowledged the text to acknowledge it
-/// (review/judge_ack.rs), and forgets each judge whose session ended, so that the coordinator
-/// settles the findings that wait (review/judge_told.rs). Returns one line
-/// for each message it sent, each judge it forgot and each store it could not
-/// read or send for.
+/// (review/judge_ack.rs), forgets each judge that no session can judge for any
+/// more and starts a judge for each project that has findings that wait and
+/// none (review/judge_told.rs). Returns one line for each message it sent,
+/// each judge it forgot or started and each store it could not read or send
+/// for.
 pub fn tell_judges(
     tool: &Tool,
     stores: &[Store],
@@ -334,6 +335,9 @@ pub fn tell_judges(
         let done = crate::review::judge_told::forget_ended(store, &stamp, &sessions, running)
             .and_then(|forgot| {
                 lines.extend(forgot);
+                lines.extend(crate::review::judge_told::start_missing(
+                    store, &sessions, running,
+                )?);
                 crate::review::judge_told::tell_waiting(store, &stamp, &sessions, running)
             })
             .and_then(|mut told| {

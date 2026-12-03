@@ -71,12 +71,11 @@ pub enum ReviewWait {
     Unreviewed(usize),
 }
 
-/// Who settles a review's findings: the judge while one listens
-/// (review/judge.rs), else the coordinator.
+/// Who settles a review's findings: the project's judge (review/judge.rs), or
+/// an independent session when the judge ran the review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Settler {
     Judge,
-    Coordinator,
     Independent,
 }
 
@@ -126,7 +125,6 @@ impl ReviewWait {
                 findings(n, "review"),
                 match settler {
                     Settler::Judge => "the judge",
-                    Settler::Coordinator => "the coordinator",
                     Settler::Independent => "an independent session",
                 },
                 if n == 1 { "it" } else { "them" }

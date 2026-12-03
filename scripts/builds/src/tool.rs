@@ -146,7 +146,7 @@ impl Tool {
 
     /// How this machine reaches the agent sessions registered with builds.
     pub fn sessions(&self) -> crate::inbox::Sessions {
-        crate::inbox::Sessions::of(&self.places, &self.system)
+        crate::inbox::Sessions::of(&self.places, &self.system).starting_with(&self.program)
     }
 
     pub fn roots(&self) -> Result<Vec<Root>> {

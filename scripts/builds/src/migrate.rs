@@ -227,13 +227,17 @@ const BEFORE_APP_BUILD_BASES_STAMP: i64 = 1_012_849_006;
 /// build step's processes had at once.
 const BEFORE_APP_BUILD_STEP_PEAKS_STAMP: i64 = 1_147_288_185;
 
+/// The stamp of the schema before `builds agent run` could start a judge: an
+/// agent was an implementing agent or a planner, and had a brief.
+const BEFORE_JUDGE_AGENT_STAMP: i64 = 480_091_065;
+
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
 /// move from this schema, since every store carries this stamp: the change
 /// adds the move, puts this stamp at the end of `STAMPS` under a name that
 /// says what the schema lacked, and sets this to the new schema's stamp, which
 /// the compiler's error names.
-const SCHEMA_STAMP: i64 = 480_091_065;
+const SCHEMA_STAMP: i64 = 954_533_374;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -243,7 +247,7 @@ const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves, oldest schema first.
 /// A new move adds the stamp of the schema before it at the end.
-const STAMPS: [i64; 59] = [
+const STAMPS: [i64; 60] = [
     BEFORE_CONDITION_ENDERS_STAMP,
     BEFORE_ITEM_EVENT_STAMP,
     BEFORE_LAND_RUN_STAMP,
@@ -303,6 +307,7 @@ const STAMPS: [i64; 59] = [
     BEFORE_NO_SPEC_DECIDED_STAMP,
     BEFORE_APP_BUILD_BASES_STAMP,
     BEFORE_APP_BUILD_STEP_PEAKS_STAMP,
+    BEFORE_JUDGE_AGENT_STAMP,
 ];
 
 /// Whether a store stamped <found> comes before the move that follows the
@@ -721,6 +726,13 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
     if before(found, BEFORE_APP_BUILD_STEP_PEAKS_STAMP) {
         crate::app_timing::allow_unmeasured_cpu(&tx)?;
         tx.execute_batch(db::APP_BUILD_STEP_PEAKS_PART).sql()?;
+    }
+    // Every store from before `builds agent run` could start a judge gets the
+    // agents' table again with the judge role and a brief a judge lacks; each
+    // agent keeps its row. A store from before the agents' tables got today's
+    // tables above.
+    if !before(found, BEFORE_AGENT_RECORD_STAMP) && before(found, BEFORE_JUDGE_AGENT_STAMP) {
+        crate::agent_record::allow_judge(&tx)?;
     }
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx

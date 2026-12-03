@@ -1691,16 +1691,6 @@ impl Model {
         let Some(newest) = worktree.git.ahead.first() else {
             return Ok(None);
         };
-        // The daemon never reads the processes to answer: it takes the
-        // sessions from its last sample, and fails with the reading's error
-        // when that failed.
-        let running = {
-            let state = self.state.lock().expect("no panic holding it");
-            match state.last_sample().map_err(crate::fail::Fail::text)? {
-                Some(sample) => sample.machine.claude_sessions.clone(),
-                None => return Ok(Some(ItemWait::RulesReview(ReviewWait::Checking))),
-            }
-        };
         let store = crate::lists::store::Store::named(&self.places, &lists.project)
             .map_err(crate::fail::Fail::text)?;
         let Some(verdict) =
@@ -1709,13 +1699,7 @@ impl Model {
         else {
             return Ok(Some(ItemWait::RulesReview(ReviewWait::Checking)));
         };
-        super::review_cards::standing(
-            &store,
-            &self.sessions(),
-            &running,
-            &newest.full,
-            verdict?.as_ref(),
-        )
+        super::review_cards::standing(&store, &newest.full, verdict?.as_ref())
     }
 
     /// The claim and git facts of the worktree at <worktree>; no agent and no

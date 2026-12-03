@@ -1,7 +1,7 @@
-//! The judge of a project's reviews: a standing Codex or Claude Code session that
-//! settles the findings of every review of the project's branches, so that
-//! each finding is judged by a session that keeps the rules and the earlier
-//! settles in its context.
+//! The judge of a project's reviews: a standing Codex or Claude Code session
+//! that settles the findings of every review of the project's branches, so
+//! that each finding is judged by a session that keeps the rules and the
+//! earlier settles in its context.
 //!
 //! ```text
 //! builds judge listen --project P [--by WHO]
@@ -11,36 +11,43 @@
 //! ```
 //!
 //! `listen` keeps the inbox of the session that runs it (inbox.rs) as the
-//! project's judge, in place of any earlier one. Claude Code's running
-//! sessions (claude_sessions.rs) and Codex's resumable threads determine
-//! whether the judge can receive a message. Only a main session judges.
-//! A dispatched agent works on a branch the judge may need to settle.
+//! project's judge, in place of any earlier one. Only a main session judges.
+//! A dispatched agent works on a branch the judge may need to settle. Only
+//! the registered judge and the person give a verdict on a finding
+//! (`may_judge`), whether or not the judge's process runs.
+//!
+//! The project always has a judge, and builds starts it. A judge that `builds
+//! agent run --role judge` started is a recorded agent (agent_record.rs): its
+//! process ends when it has settled what it was sent, and it stays the judge
+//! while it idles. builds sends it a notice through its inbox while its
+//! process runs, and otherwise resumes its session with the notice as the
+//! message, in a process of its own (`deliver`), one resume at a time for the
+//! project (`judge_lock`). When the project has no judge, or its judge is
+//! past the handoff size, builds starts one (`start`), which finds every
+//! matter that waits when it runs `builds judge listen`.
 //!
 //! An implementing agent reviews its own branch. When a review leaves
 //! findings that nobody has settled, `builds review` tells the judge of them
-//! (`tell`), or, when no judge listens, the coordinator: the session that
-//! dispatched the agent, whose inbox the agent shares. builds records the
-//! dispatched agent that ran each review run as the agent of the branch it
-//! read, which never settles that run's findings, and while a judge listens,
-//! only the judge settles a finding (`may_judge`). The agent then runs
-//! `builds review wait` as a background task, which
-//! ends once every finding is settled (`wait`): no inbox reaches a
+//! (`tell`). builds records the agent that ran each review run as the agent
+//! of the branch it read, and the judge that ran a review never settles its
+//! findings. The agent then runs `builds review wait` as a background task,
+//! which ends once every finding is settled (`wait`): no inbox reaches a
 //! dispatched agent, and a background task's end does. Each settle tells the
 //! waits through a folder of the store that a wait watches (`tell_waits`).
 //!
 //! When someone thinks the judge confirmed a finding wrongly, they dispute it
-//! once (`dispute`): builds tells the judge, or the coordinator, as for a
-//! review, and the wait ends once the judge answers, by settling the finding
-//! again as dropped or by keeping it (`keep`). A second disagreement goes to
-//! the coordinator, who asks the person whether to allow the finding to land.
-//! The tables are `judge.sql`; this is the only code that writes them.
+//! once (`dispute`): builds tells the judge as for a review, and the wait ends
+//! once the judge answers, by settling the finding again as dropped or by
+//! keeping it (`keep`). A second disagreement goes to the coordinator, who
+//! asks the person whether to allow the finding to land. The tables are
+//! `judge.sql`; this is the only code that writes them.
 //!
 //! builds records each matter it told a judge's session of (`judge_told.rs`),
-//! and sends a judge that listens every matter it has not told that session
-//! of: when the session starts listening, and after each settle, dispute or
-//! answer, whichever put the matter there. A matter whose builds process
-//! still runs is left to that process, which tells the judge itself;
-//! `builds health` sends the others again.
+//! and sends the judge every matter it has not told that session of: when the
+//! session starts listening, and after each settle, dispute or answer,
+//! whichever put the matter there. A matter whose builds process still runs
+//! is left to that process, which tells the judge itself; `builds health`
+//! sends the others again.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -53,7 +60,8 @@ use crate::args::{Args, current_dir};
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::inbox::{Messaging, Recipient, Sent, StoredEndpoint};
+use crate::inbox::starter::Start;
+use crate::inbox::{Messaging, Sent, StoredEndpoint};
 use crate::lists::Stamp;
 use crate::lists::store::Store;
 use crate::review::judge_told::{self, Matter};
@@ -80,6 +88,10 @@ impl Judge {
 
 /// The session that last listened as the project's judge, whether or not it
 /// still runs.
+pub fn registered(db: &Connection) -> Result<Option<Judge>> {
+    last(db)
+}
+
 fn last(db: &Connection) -> Result<Option<Judge>> {
     let row = db
         .query_row(
@@ -133,6 +145,72 @@ pub fn listening(
     Ok(available.then_some(judge))
 }
 
+/// How builds reaches the project's registered judge now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// The judge's session runs, or its Codex thread resumes: builds sends to
+    /// its inbox.
+    Inbox(Judge),
+    /// The judge is a recorded judge agent whose
+    /// process ended: builds resumes its session with the message.
+    Idle(Judge),
+}
+
+impl Reach {
+    pub fn judge(&self) -> &Judge {
+        match self {
+            Reach::Inbox(judge) | Reach::Idle(judge) => judge,
+        }
+    }
+}
+
+/// How builds reaches the registered judge, None when it reaches none: no
+/// judge is registered, a judge that a session registered by hand has ended,
+/// or a recorded judge is past the handoff size, so that builds starts
+/// another (`start`). <running> are Claude Code's running sessions.
+pub fn reach(
+    db: &Connection,
+    sessions: &crate::inbox::Sessions,
+    running: &[crate::claude_sessions::Running],
+) -> Result<Option<Reach>> {
+    let Some(judge) = last(db)? else {
+        return Ok(None);
+    };
+    let runs = running
+        .iter()
+        .any(|session| session.session_id == judge.session);
+    if let Some(agent) = crate::agent_record::read(db, &judge.session)?
+        && agent.work == crate::agent_record::Work::Judge
+    {
+        if agent.context.is_some_and(|context| context.past_handoff()) {
+            return Ok(None);
+        }
+        return Ok(Some(if runs {
+            Reach::Inbox(judge)
+        } else {
+            Reach::Idle(judge)
+        }));
+    }
+    Ok(listening(db, sessions, running)?.map(Reach::Inbox))
+}
+
+/// Whether a judge that `builds agent run --role judge` started runs now, is
+/// not past the handoff size and is not the registered judge: it was started
+/// to be the judge, and has not yet run `builds judge listen`.
+pub fn is_starting(db: &Connection, running: &[crate::claude_sessions::Running]) -> Result<bool> {
+    let registered = last(db)?.map(|judge| judge.session);
+    for agent in crate::agent_record::read_all(db)? {
+        if agent.work == crate::agent_record::Work::Judge
+            && registered.as_deref() != Some(agent.session.as_str())
+            && !agent.context.is_some_and(|context| context.past_handoff())
+            && running.iter().any(|run| run.session_id == agent.session)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Records the caller as the agent of the reviewed branch, including a main
 /// session that ran a review on its own branch.
 pub fn record_branch_agent(db: &Connection, run: i64, caller: &Caller) -> Result<()> {
@@ -161,14 +239,10 @@ pub fn branch_agent(db: &Connection, run: i64) -> Result<Option<Caller>> {
     .sql()
 }
 
-/// Whether <owner>, the agent that ran a review, is the one that would settle
-/// its findings: the project's <judge> while one listens, else a session's
-/// main agent, the coordinator. Such a review needs an independent settler.
-pub fn would_settle(judge: Option<&Judge>, owner: &Caller) -> bool {
-    match judge {
-        Some(judge) => judge.is(owner),
-        None => !owner.is_dispatched(),
-    }
+/// Whether <owner>, the agent that ran a review, is the project's <judge>,
+/// which would settle its findings. Such a review needs an independent judge.
+pub fn would_settle(judge: &Judge, owner: &Caller) -> bool {
+    judge.is(owner)
 }
 
 /// Whether <finding>'s review belongs to an agent that matches <is>.
@@ -191,7 +265,7 @@ pub fn may_record(db: &Connection, id: i64, caller: Option<&Caller>) -> Result<(
     let finding = record::finding_of(db, id)?;
     if owner_matches(db, &finding, |owner| owner == caller)? {
         fail!(
-            "you ran review run {}, which raised finding {id} on your branch, so you never settle it: the judge settles it, or the coordinator when no judge listens",
+            "you ran review run {}, which raised finding {id} on your branch, so you never settle it: only the judge settles it",
             finding.run_id
         );
     }
@@ -199,26 +273,23 @@ pub fn may_record(db: &Connection, id: i64, caller: Option<&Caller>) -> Result<(
 }
 
 /// Refuses <caller> a verdict on finding <id> (confirmed, dropped, or dropped
-/// on a second settle) as `may_record` does, and, while a judge listens
-/// (`listening`, with Claude Code's <running> sessions), unless
-/// <caller> is the judge. The person (no caller) is never refused.
-pub fn may_judge(
-    db: &Connection,
-    sessions: &crate::inbox::Sessions,
-    running: &[crate::claude_sessions::Running],
-    id: i64,
-    caller: Option<&Caller>,
-) -> Result<()> {
+/// on a second settle) as `may_record` does, and unless <caller> is the
+/// project's registered judge, whether or not the judge's process runs. The
+/// person (no caller) is never refused.
+pub fn may_judge(db: &Connection, id: i64, caller: Option<&Caller>) -> Result<()> {
     may_record(db, id, caller)?;
     let Some(caller) = caller else {
         return Ok(());
     };
-    match listening(db, sessions, running)? {
-        Some(judge) if !judge.is(caller) => fail!(
-            "{} judges this project's reviews while its session runs, and only the judge settles a finding: leave finding {id} to it",
+    match last(db)? {
+        Some(judge) if judge.is(caller) => Ok(()),
+        Some(judge) => fail!(
+            "{} judges this project's reviews, and only the judge settles a finding: leave finding {id} to it",
             judge.by
         ),
-        _ => Ok(()),
+        None => fail!(
+            "only the judge settles a finding, and this project has none registered: builds starts a judge when a review needs one, so leave finding {id} to it"
+        ),
     }
 }
 
@@ -246,44 +317,12 @@ impl ToSettle {
     }
 }
 
-/// The session builds tells of a review's findings: the judge, or, with no
-/// judge listening, the coordinator of the dispatched agent that runs the
-/// command.
-enum Settler<'a> {
-    Judge(&'a Judge),
-    Coordinator(&'a Caller),
-}
-
-impl Settler<'_> {
-    /// The message's opening, about <project>: to the coordinator, it says
-    /// that its agent <did> something.
-    fn opening(&self, project: &str, did: &str) -> String {
-        match self {
-            Settler::Judge(_) => format!("You judge project {project}"),
-            Settler::Coordinator(agent) => format!(
-                "No judge listens for project {project}, and your agent {} {did}",
-                agent.id
-            ),
-        }
-    }
-
-    /// The `--by` that the settler's commands carry.
-    fn by(&self) -> &str {
-        match self {
-            Settler::Judge(judge) => &judge.by,
-            Settler::Coordinator(_) => "WHO",
-        }
-    }
-}
-
 /// What an agent tells the session that settles: the findings of a review
 /// to settle, or a dispute of a confirmed finding to answer.
 pub struct Notice {
     project: String,
     landing: i64,
-    /// What the agent did, as the coordinator's message says it.
-    did: &'static str,
-    /// The message after its opening, given the `--by` that the settler's
+    /// The message after its opening, given the `--by` that the judge's
     /// commands carry.
     message: Box<dyn Fn(&str) -> String>,
     /// What builds told the settler, as the agent reads it: "to settle
@@ -294,8 +333,6 @@ pub struct Notice {
     pub matters: Vec<(i64, Matter)>,
     /// What the agent's wait ends on and prints.
     wait_ends: &'static str,
-    /// What the agent does when it settles findings itself.
-    yourself: String,
 }
 
 impl ToSettle {
@@ -308,7 +345,6 @@ impl ToSettle {
         Some(Notice {
             project: self.project.clone(),
             landing: self.landing,
-            did: "ran a review",
             message: Box::new(move |by| {
                 let place = match &to.worktree {
                     Some(worktree) => format!("{} in {}", to.key, worktree.display()),
@@ -331,10 +367,6 @@ impl ToSettle {
                 .collect(),
             asked: format!("to settle findings {}", self.ids()),
             wait_ends: "the review has no finding left to settle, and prints each settle with its reason",
-            yourself: format!(
-                "settle findings {} yourself with `builds review settle N confirmed|dropped --why TEXT`.",
-                self.ids()
-            ),
         })
     }
 }
@@ -351,7 +383,6 @@ pub fn dispute_notice(db: &Connection, project: &str, finding: &Finding) -> Resu
     Ok(Notice {
         project: project.to_string(),
         landing,
-        did: "disputes a finding",
         message: Box::new(move |by| {
             let project = &project_owned;
             format!(
@@ -363,24 +394,117 @@ pub fn dispute_notice(db: &Connection, project: &str, finding: &Finding) -> Resu
         matters: vec![(id, Matter::Answer)],
         asked: format!("of your dispute of finding {id}"),
         wait_ends: "the dispute has its answer, and prints the answer",
-        yourself: format!(
-            "you settle findings yourself: settle finding {id} again as dropped, or keep it with `builds review keep {id} --why TEXT`."
-        ),
     })
 }
 
-/// Sends <notice> to the eligible session that settles, and returns
-/// what to tell <caller>, the agent that sent it: whom builds told, and
-/// that it waits with `builds review wait`. A session's main agent or the
-/// person, with no judge listening, settles itself.
+/// The lock file that keeps one resume or start of the project's judge at a
+/// time, in <store_dir>.
+pub fn judge_lock(store_dir: &Path) -> PathBuf {
+    store_dir.join("judge.lock")
+}
+
+/// What became of a notice builds delivered to the judge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// The judge's inbox took it, or was gone.
+    Sent(Sent),
+    /// builds resumed the idle judge's session with the notice as its message,
+    /// in a process of its own.
+    Resumed,
+    /// Another resume or start of the judge holds the judge lock, so builds
+    /// sent nothing: the notice stays untold, and `judge_told::tell_waiting`
+    /// sends it once the judge runs.
+    Busy,
+}
+
+/// Sends <notice> to the judge <reach> names, and returns what became of it.
+pub(super) fn tell_judge(
+    store: &Store,
+    sessions: &crate::inbox::Sessions,
+    reach: &Reach,
+    notice: &Notice,
+) -> Result<Delivery> {
+    let judge = reach.judge();
+    let text = notice.text(judge);
+    match reach {
+        Reach::Inbox(judge) => Ok(Delivery::Sent(sessions.send(&judge.inbox, &text)?)),
+        Reach::Idle(judge) => resume(store, sessions, judge, &text),
+    }
+}
+
+/// Resumes the idle recorded judge <judge> with <text> as its message, in a
+/// process of its own, under the judge lock, which that process holds until it
+/// has recorded itself. When the judge runs once the lock is held, sends to
+/// its inbox instead.
+fn resume(
+    store: &Store,
+    sessions: &crate::inbox::Sessions,
+    judge: &Judge,
+    text: &str,
+) -> Result<Delivery> {
+    let path = judge_lock(&store.dir);
+    let Some(lock) = crate::flock::try_lock_creating(&path, libc::LOCK_EX)? else {
+        return Ok(Delivery::Busy);
+    };
+    let running = running_claude(sessions)?;
+    if running.iter().any(|run| run.session_id == judge.session) {
+        return Ok(Delivery::Sent(sessions.send(&judge.inbox, text)?));
+    }
+    let message = sessions.starter.message_file(&judge.session, text)?;
+    sessions.starter.start(
+        Start::Resume {
+            project: &store.project,
+            session: &judge.session,
+            message: &message,
+        },
+        &lock,
+    )?;
+    Ok(Delivery::Resumed)
+}
+
+/// What `start` did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Started {
+    /// builds started a judge session, which finds each matter that waits
+    /// when it runs `builds judge listen`.
+    Started,
+    /// A judge started earlier has not run `builds judge listen` yet, or
+    /// another command is starting one now.
+    Starting,
+}
+
+/// Starts a judge session for the project with `builds agent run --role
+/// judge`, in a process of its own, unless one is starting.
+pub fn start(
+    store: &Store,
+    sessions: &crate::inbox::Sessions,
+    running: &[crate::claude_sessions::Running],
+) -> Result<Started> {
+    if is_starting(&*store.open_existing()?, running)? {
+        return Ok(Started::Starting);
+    }
+    let Some(lock) = crate::flock::try_lock_creating(&judge_lock(&store.dir), libc::LOCK_EX)?
+    else {
+        return Ok(Started::Starting);
+    };
+    sessions.starter.start(
+        Start::New {
+            project: &store.project,
+        },
+        &lock,
+    )?;
+    Ok(Started::Started)
+}
+
+/// Sends <notice> to the project's judge, starting one when the project has
+/// none, and returns what to tell the agent that sent it: what builds did, and
+/// that the agent waits with `builds review wait`.
 pub fn tell(
     store: &Store,
     stamp: &Stamp,
     sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
     notice: &Notice,
-    caller: Option<&Caller>,
-    own: Option<&Messaging>,
 ) -> Result<String> {
     let project = &notice.project;
     let db = store.open_existing()?;
@@ -390,53 +514,53 @@ pub fn tell(
         notice.wait_ends
     );
     let asked = &notice.asked;
-    if let Some(judge) = listening(&db, sessions, running)? {
-        if has_owner(&db, notice, |owner| would_settle(Some(&judge), owner))? {
-            return Ok(format!(
-                "{} ran the review and cannot settle its findings. Ask an independent session to register as judge. {waits}",
-                judge.by
-            ));
-        }
-        return Ok(match tell_judge(sessions, &judge, notice)? {
-            delivery @ (Sent::Delivered | Sent::Queued) => {
-                judge_told::record(store, stamp, &notice.matters, &judge.session)?;
-                format!(
-                    "builds told the judge of project {project} ({}) {asked}. {}{waits}",
-                    judge.by,
-                    delivery.resume_notice()
-                )
-            }
-            Sent::Gone => format!(
-                "The judge of project {project} ({}) runs, but its inbox is gone, so builds told nobody, and only the judge settles while its session runs: tell the judge to run `builds judge listen --project {project} --by {}` again, which sends it {asked}, then {}",
-                judge.by,
-                judge.by,
-                waits.replacen("Run", "run", 1)
+    let Some(reach) = reach(&db, sessions, running)? else {
+        return Ok(match start(store, sessions, running)? {
+            Started::Started => format!(
+                "Project {project} has no judge, so builds started one. It settles {asked} when it runs `builds judge listen`. {waits}"
+            ),
+            Started::Starting => format!(
+                "Project {project} has no judge yet, and builds is starting one. It settles {asked} when it runs `builds judge listen`. {waits}"
             ),
         });
+    };
+    let judge = reach.judge();
+    if has_owner(&db, notice, |owner| would_settle(judge, owner))? {
+        return Ok(format!(
+            "{} ran the review and cannot settle its findings. Ask an independent session to register as judge. {waits}",
+            judge.by
+        ));
     }
-    match caller {
-        Some(caller) if caller.is_dispatched() => {
-            if let Some(own) = own {
-                let delivery = sessions.send(own, &notice.text(&Settler::Coordinator(caller)))?;
-                if delivery != Sent::Gone {
-                    return Ok(format!(
-                        "No judge listens for project {project}, so builds told your coordinator {asked}. {}{waits}",
-                        delivery.resume_notice()
-                    ));
-                }
-            }
-            Ok(format!(
-                "No judge listens for project {project}, and nothing reads your session's inbox, so builds told nobody: tell your coordinator {asked}, then {}",
-                waits.replacen("Run", "run", 1)
-            ))
+    Ok(match tell_judge(store, sessions, &reach, notice)? {
+        delivery @ (Delivery::Sent(Sent::Delivered | Sent::Queued) | Delivery::Resumed) => {
+            judge_told::record(store, stamp, &notice.matters, &judge.session)?;
+            format!(
+                "builds told the judge of project {project} ({}) {asked}. {}{waits}",
+                judge.by,
+                delivery.notice()
+            )
         }
-        Some(caller) if has_owner(&db, notice, |owner| owner == caller)? => Ok(format!(
-            "No judge listens for project {project}. Ask an independent session to settle the findings. {waits}"
-        )),
-        _ => Ok(format!(
-            "No judge listens for project {project}: {}\n",
-            notice.yourself
-        )),
+        Delivery::Busy => format!(
+            "builds is resuming the judge of project {project} ({}) for another notice, so it has not told it {asked} yet: builds tells it once it runs. {waits}",
+            judge.by
+        ),
+        Delivery::Sent(Sent::Gone) => format!(
+            "The judge of project {project} ({}) runs, but its inbox is gone, so builds told nobody, and only the judge settles: tell the judge to run `builds judge listen --project {project} --by {}` again, which sends it {asked}, then {}",
+            judge.by,
+            judge.by,
+            waits.replacen("Run", "run", 1)
+        ),
+    })
+}
+
+impl Delivery {
+    /// What the delivery adds to the line that says the judge was told.
+    pub fn notice(self) -> &'static str {
+        match self {
+            Delivery::Sent(sent) => sent.resume_notice(),
+            Delivery::Resumed => "The judge's session was idle, so builds resumed it. ",
+            Delivery::Busy => "",
+        }
     }
 }
 
@@ -450,22 +574,13 @@ fn has_owner(db: &Connection, notice: &Notice, is: impl Fn(&Caller) -> bool) -> 
     Ok(false)
 }
 
-/// Sends <notice> to <judge> alone, with no fallback to a coordinator.
-pub(super) fn tell_judge(
-    sessions: &crate::inbox::Sessions,
-    judge: &Judge,
-    notice: &Notice,
-) -> Result<Sent> {
-    sessions.send(&judge.inbox, &notice.text(&Settler::Judge(judge)))
-}
-
 impl Notice {
-    /// The message to <settler>: the opening, then the notice's words.
-    fn text(&self, settler: &Settler) -> String {
+    /// The message to <judge>: the opening, then the notice's words.
+    fn text(&self, judge: &Judge) -> String {
         format!(
-            "{}: {}",
-            settler.opening(&self.project, self.did),
-            (self.message)(settler.by())
+            "You judge project {}: {}",
+            self.project,
+            (self.message)(&judge.by)
         )
     }
 }
@@ -826,7 +941,7 @@ pub fn cmd_listen(tool: &Tool, args: &Args) -> Result<()> {
         args,
         &current_dir()?,
         tool.session.caller()?.as_ref(),
-        Messaging::for_session(&tool.session, Recipient::ThisThread)?.as_ref(),
+        Messaging::for_session(&tool.session)?.as_ref(),
     )?;
     crate::output::answer(said);
     Ok(())
@@ -870,23 +985,33 @@ pub fn listen_command(
     Ok(said)
 }
 
-/// Forgets the project's judge, whose session ended, so that the coordinator
-/// settles the findings that wait.
+/// Forgets the project's judge.
 pub fn forget(db: &Connection) -> Result<()> {
     db.execute("DELETE FROM review_judge", []).sql()?;
     Ok(())
 }
 
-/// The judge that last listened, when its session no longer runs (`last`,
-/// `listening`).
+/// The judge that last listened, when builds should forget it: a judge that a
+/// session registered by hand, whose session no longer runs (`last`,
+/// `listening`), or a recorded judge that is past the handoff size and idle,
+/// which a judge that builds started replaces. A recorded judge under the
+/// handoff size stays the judge while it idles.
 pub(super) fn ended(
     db: &Connection,
     sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
 ) -> Result<Option<Judge>> {
-    Ok(match last(db)? {
-        Some(judge) if listening(db, sessions, running)?.is_none() => Some(judge),
-        _ => None,
+    let Some(judge) = last(db)? else {
+        return Ok(None);
+    };
+    let runs = running
+        .iter()
+        .any(|session| session.session_id == judge.session);
+    Ok(match crate::agent_record::read(db, &judge.session)? {
+        Some(agent) if agent.work == crate::agent_record::Work::Judge => {
+            (!runs && agent.context.is_some_and(|context| context.past_handoff())).then_some(judge)
+        }
+        _ => listening(db, sessions, running)?.is_none().then_some(judge),
     })
 }
 

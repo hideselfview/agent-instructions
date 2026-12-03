@@ -119,8 +119,6 @@ fn telling_the_judge_of_findings_records_each_one() {
         &r.demo.tool.sessions(),
         &crate::testing::running_claude(&r.demo.tool.places),
         &notice,
-        Some(&agent),
-        None,
     )
     .unwrap();
     received.received();
@@ -335,15 +333,20 @@ fn health_sends_the_judge_again_a_dispute_whose_writer_ended() {
 }
 
 #[test]
-fn health_forgets_a_judge_whose_session_ended_so_the_coordinator_settles() {
+fn health_forgets_a_judge_a_session_registered_when_the_session_ends_and_starts_another() {
     let r = reviewed("told-health-ended", Some(&caller("s1", "a1")));
     r.listen_as_judge(&r.inbox("j.sock"));
     let lines = health(&r);
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains("ended"), "{lines:?}");
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("can judge no more"), "{lines:?}");
     assert!(
         lines[0].contains(&format!("findings {} wait", r.finding)),
         "{lines:?}"
+    );
+    assert!(lines[1].contains("so builds started one"), "{lines:?}");
+    assert_eq!(
+        r.demo.tool.sessions().starter.started(),
+        ["agent run --role judge --project demo --by builds"]
     );
     let kept: i64 = r
         .demo
@@ -353,7 +356,6 @@ fn health_forgets_a_judge_whose_session_ended_so_the_coordinator_settles() {
         .query_row("SELECT count(*) FROM review_judge", [], |row| row.get(0))
         .unwrap();
     assert_eq!(kept, 0);
-    assert!(health(&r).is_empty());
 }
 
 fn health_report(r: &Reviewed) -> crate::health::Health {
@@ -400,12 +402,12 @@ fn health_lists_a_project_whose_findings_wait_for_a_missing_judge() {
         .unwrap();
     r.demo.tool.now = recorded_at + 12 * 60;
     let lines = crate::health::lines(&health_report(&r));
-    let expected = "    No judge listens for project demo. The oldest finding has waited 12m for a settle. Start a judge session and run `builds judge listen --project demo --by judge`";
+    let expected = "    No judge answers for project demo. The oldest finding has waited 12m for a settle. builds health starts a judge session for the project (`builds agent run --role judge`), which settles it: when this line stays, read the judge's log with `builds agent list --project demo`";
     assert_eq!(
         lines
             .iter()
             .skip_while(|line| *line != "needs action:")
-            .filter(|line| line.contains("No judge listens for project demo"))
+            .filter(|line| line.contains("No judge answers for project demo"))
             .collect::<Vec<_>>(),
         [expected],
         "{lines:#?}"
@@ -478,12 +480,12 @@ fn health_names_a_dispute_that_waits_for_a_missing_judge_as_one_to_answer() {
     let mut r = r;
     r.demo.tool.now = disputed_at + 3 * 60;
     let lines = crate::health::lines(&health_report(&r));
-    let expected = "    No judge listens for project demo. The oldest dispute has waited 3m for an answer. Start a judge session and run `builds judge listen --project demo --by judge`";
+    let expected = "    No judge answers for project demo. The oldest dispute has waited 3m for an answer. builds health starts a judge session for the project (`builds agent run --role judge`), which settles it: when this line stays, read the judge's log with `builds agent list --project demo`";
     assert_eq!(
         lines
             .iter()
             .skip_while(|line| *line != "needs action:")
-            .filter(|line| line.contains("No judge listens for project demo"))
+            .filter(|line| line.contains("No judge answers for project demo"))
             .collect::<Vec<_>>(),
         [expected],
         "{lines:#?}"
@@ -495,4 +497,127 @@ fn stamp_at(by: &str, at: i64) -> crate::lists::record::Stamp {
         at,
         by: by.to_string(),
     }
+}
+
+fn writable(r: &Reviewed) -> crate::db::Held {
+    crate::db::open(&r.demo.store.database(), crate::db::Make::Never).unwrap()
+}
+
+/// Records a judge that `builds agent run --role judge` started, with
+/// <tokens> of context, as the project's judge, whose session
+/// <session> does not run unless the test says so.
+fn recorded_judge(r: &Reviewed, session: &str, tokens: u64) {
+    let agent = crate::agent_record::Agent {
+        session: session.to_string(),
+        work: crate::agent_record::Work::Judge,
+        model: "m".to_string(),
+        tier: crate::model_tier::Tier::Strongest,
+        folder: "/r".to_string(),
+        brief: None,
+        started_at: 5,
+        started_by: "builds".to_string(),
+        items: Vec::new(),
+        context: None,
+    };
+    let process = crate::agent_record::Process {
+        pid: 1,
+        pid_started: None,
+        started_at: 5,
+        message: "h".to_string(),
+    };
+    let conn = writable(r);
+    crate::agent_record::start(&conn, &agent, &process).unwrap();
+    crate::agent_record::set_tokens(&conn, session, tokens).unwrap();
+    drop(conn);
+    let stamp = stamp("judge");
+    r.demo
+        .store
+        .write(&stamp, "judge listen", |db| {
+            judge::listen(db, &r.inbox("j.sock"), &caller(session, session), &stamp)
+        })
+        .unwrap();
+}
+
+#[test]
+fn health_keeps_an_idle_recorded_judge_and_forgets_one_past_the_handoff_size() {
+    let r = reviewed("told-health-idle", Some(&caller("s1", "a1")));
+    end_writers(&r.demo.store);
+    recorded_judge(&r, "j-idle", 1000);
+    let lines = health(&r);
+    assert!(
+        lines.iter().all(|line| !line.contains("can judge no more")),
+        "{lines:?}"
+    );
+    let kept = |db: &rusqlite::Connection| -> i64 {
+        db.query_row("SELECT count(*) FROM review_judge", [], |row| row.get(0))
+            .unwrap()
+    };
+    assert_eq!(kept(&r.demo.store.open_existing().unwrap()), 1);
+    let conn = writable(&r);
+    crate::agent_record::set_tokens(&conn, "j-idle", crate::agent_record::HANDOFF_TOKENS).unwrap();
+    drop(conn);
+    let lines = health(&r);
+    assert!(
+        lines.iter().any(|line| line.contains("can judge no more")),
+        "{lines:?}"
+    );
+    assert_eq!(kept(&r.demo.store.open_existing().unwrap()), 0);
+}
+
+#[test]
+fn an_idle_recorded_judge_is_resumed_with_the_notice_and_a_second_notice_waits_for_the_lock() {
+    let r = reviewed("told-resume", Some(&caller("s1", "a1")));
+    recorded_judge(&r, "j-idle", 1000);
+    let said = r.tell();
+    assert!(said.contains("told the judge of project demo"), "{said}");
+    assert!(said.contains("resumed it"), "{said}");
+    let starts = r.demo.tool.sessions().starter.started();
+    assert_eq!(starts.len(), 1, "{starts:?}");
+    assert!(
+        starts[0].starts_with("agent resume j-idle --message-file "),
+        "{starts:?}"
+    );
+    let message_file = starts[0]
+        .split(' ')
+        .skip_while(|word| *word != "--message-file")
+        .nth(1)
+        .unwrap();
+    let message = std::fs::read_to_string(message_file).unwrap();
+    assert!(message.starts_with("You judge project demo"), "{message}");
+    assert_eq!(told_sessions(&r, r.finding, "settle"), ["j-idle"]);
+
+    // Another resume holds the judge lock: the notice stays untold.
+    let other = another_review(&r, 2, "work2");
+    end_writers(&r.demo.store);
+    let held =
+        crate::flock::lock_creating(&judge::judge_lock(&r.demo.store.dir), libc::LOCK_EX).unwrap();
+    let lines = health(&r);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("untold until the judge runs")),
+        "{lines:?}"
+    );
+    assert!(told_sessions(&r, other, "settle").is_empty());
+    assert_eq!(r.demo.tool.sessions().starter.started().len(), 1);
+    drop(held);
+    // Once the lock is free, the next send resumes the judge with it.
+    let lines = health(&r);
+    assert!(
+        lines.iter().any(|line| line.contains("resumed it")),
+        "{lines:?}"
+    );
+    assert_eq!(told_sessions(&r, other, "settle"), ["j-idle"]);
+}
+
+#[test]
+fn a_recorded_judge_past_the_handoff_size_is_replaced_by_a_new_one() {
+    let r = reviewed("told-past-handoff", Some(&caller("s1", "a1")));
+    recorded_judge(&r, "j-old", crate::agent_record::HANDOFF_TOKENS);
+    let said = r.tell();
+    assert!(said.contains("so builds started one"), "{said}");
+    assert_eq!(
+        r.demo.tool.sessions().starter.started(),
+        ["agent run --role judge --project demo --by builds"]
+    );
 }

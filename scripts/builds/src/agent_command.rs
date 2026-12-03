@@ -20,6 +20,7 @@ use crate::claude_sessions::Running;
 use crate::db::{self, Sql};
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
+use crate::inbox::starter::HELD_LOCK;
 use crate::lists::draft::find_brief;
 use crate::lists::item::open_item;
 use crate::lists::item_show::render_item;
@@ -30,6 +31,7 @@ use crate::lists::{Id, Lists};
 use crate::model_tier::Tier;
 use crate::output::note;
 use crate::places::Places;
+use crate::review::judge;
 use crate::review::provider::Provider;
 use crate::tool::Tool;
 
@@ -74,6 +76,7 @@ pub fn plan(lists: &Lists, role: AgentRole, ids: &[Id], brief: Option<&str>) -> 
         .map(|id| open_item(lists, *id))
         .collect::<Result<Vec<_>>>()?;
     match role {
+        AgentRole::Judge => fail!("a judge takes no item: start it with `--role judge` alone"),
         AgentRole::Planner => {
             let Some(brief) = brief else {
                 fail!("a planner needs the brief that says what to plan: pass --brief P");
@@ -193,8 +196,10 @@ fn make_folder(tool: &Tool, session: &str) -> Result<Folder> {
 
 /// The name an agent shows in Claude Code's resume list.
 fn agent_name(project: &str, role: AgentRole, items: &[u32]) -> String {
-    let items: Vec<String> = items.iter().map(u32::to_string).collect();
-    format!("{project} {} {}", items.join(" "), role.word())
+    let mut words = vec![project.to_string()];
+    words.extend(items.iter().map(u32::to_string));
+    words.push(role.word().to_string());
+    words.join(" ")
 }
 
 /// Each of <ids> as `builds item show` prints it.
@@ -253,13 +258,121 @@ fn record_process<T>(
     }
 }
 
+/// The judge lock of <store>, held by this process: the one the process that
+/// started it passed on (`HELD_LOCK`), or a new one, which fails while another
+/// start or resume of the project's judge holds it.
+fn hold_judge_lock(store: &Store) -> Result<std::fs::File> {
+    if let Some(fd) = std::env::var_os(HELD_LOCK) {
+        let fd: i32 = fd
+            .to_str()
+            .and_then(|text| text.parse().ok())
+            .ok_or_else(|| Fail::Message(format!("{HELD_LOCK} names no descriptor")))?;
+        return crate::flock::adopt(fd);
+    }
+    match crate::flock::try_lock_creating(&judge::judge_lock(&store.dir), libc::LOCK_EX)? {
+        Some(lock) => Ok(lock),
+        None => fail!(
+            "builds is starting or resuming the judge of project {} in another process: run this command again once that process has recorded itself",
+            store.project
+        ),
+    }
+}
+
+/// Releases <lock>, the judge lock, now that the process it kept others out
+/// for is recorded.
+fn release_judge_lock(lock: &std::fs::File) -> Result<()> {
+    crate::flock::unlock(lock).context(|| "releasing the judge lock".to_string())
+}
+
+/// `builds agent run --role judge`: starts the project's judge session, in the
+/// folder of the rules checkout, and runs until its process ends. Refuses when
+/// the project has a judge that builds reaches or one starts (review/judge.rs).
+fn run_judge(
+    tool: &Tool,
+    args: &Args,
+    cwd: &Path,
+    out: &mut dyn Write,
+    store: &Store,
+) -> Result<()> {
+    if !args.positional().is_empty() {
+        fail!("a judge takes no item: start it with `--role judge --project P`");
+    }
+    let lists = store.load()?;
+    let started_by = resolve_by(args, cwd)?;
+    let file = project_file::load(&tool.reviewer.rules_root, &lists.project)?;
+    let lock = hold_judge_lock(store)?;
+    let sessions = tool.sessions();
+    let running = judge::running_claude(&sessions)?;
+    {
+        let db = store.open_existing()?;
+        if judge::reach(&db, &sessions, &running)?.is_some() || judge::is_starting(&db, &running)? {
+            fail!(
+                "project {} has a judge already: send it a message with `builds agent resume`, or wait for it",
+                lists.project
+            );
+        }
+    }
+    let folder = tool.reviewer.rules_root.clone();
+    let session = new_session_id()?;
+    let made = make_folder(tool, &session)?;
+    let tier = Tier::Strongest;
+    let model = tier.model(Provider::Claude);
+    let prompt = Opening {
+        project: &lists.project,
+        description: &file.description,
+        work: &Work::Judge,
+        items: &[],
+        brief: None,
+        message: None,
+        hard_limits_file: &file.path,
+        hard_limits: &file.hard_limits,
+        trailer: tier.trailer(),
+        scratch: &made.scratch.display().to_string(),
+    }
+    .text();
+    let name = agent_name(&lists.project, AgentRole::Judge, &[]);
+    let arguments = agent_launch::arguments(model, &name, Session::New(&session));
+    let command = agent_launch::command(&tool.system, &arguments, &folder)?;
+    let started = agent_launch::start(command, &prompt, Log::append(&made.log)?)?;
+    let agent = Agent {
+        session: session.clone(),
+        work: Work::Judge,
+        model: model.to_string(),
+        tier,
+        folder: folder.display().to_string(),
+        brief: None,
+        started_at: tool.now,
+        started_by,
+        items: Vec::new(),
+        context: None,
+    };
+    let (started, ()) = record_process(store, started, &prompt, tool.now, |db, process| {
+        agent_record::start(db, &agent, process)
+    })?;
+    release_judge_lock(&lock)?;
+    let _ = writeln!(
+        out,
+        "agent {session}: {} of project {}, model {model}, folder {}, log {}",
+        AgentRole::Judge.word(),
+        lists.project,
+        folder.display(),
+        made.log.display()
+    );
+    let _ = out.flush();
+    drive(&tool.places, store, &session, 1, model, started, out)
+}
+
 /// `builds agent run`, printing to <out>.
 /// `builds agent run`.
 pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<()> {
     let word = args.require("role")?;
     let Some(role) = AgentRole::from_word(word) else {
-        fail!("--role takes implementing or planner, not {word:?}");
+        fail!("--role takes implementing, planner or judge, not {word:?}");
     };
+    if role == AgentRole::Judge {
+        let store = Store::resolve(&tool.places, args, cwd)?;
+        return run_judge(tool, args, cwd, out, &store);
+    }
     let ids = args
         .positional()
         .iter()
@@ -284,6 +397,7 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
     let folder = match &plan.work {
         Work::Implementing { places } => PathBuf::from(&places[0].worktree),
         Work::Planner => planner_folder(tool, &repos, &brief_path)?,
+        Work::Judge => unreachable!("run starts a judge before it plans items"),
     };
     let session = new_session_id()?;
     let made = make_folder(tool, &session)?;
@@ -293,10 +407,10 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
         description: &file.description,
         work: &plan.work,
         items: &items,
-        brief: &Brief {
+        brief: Some(&Brief {
             name: &brief.name,
             text: &brief.text,
-        },
+        }),
         message: message.as_deref(),
         hard_limits_file: &file.path,
         hard_limits: &file.hard_limits,
@@ -315,7 +429,7 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
         model: model.to_string(),
         tier: plan.tier,
         folder: folder.display().to_string(),
-        brief: plan.brief,
+        brief: Some(plan.brief),
         started_at: tool.now,
         started_by,
         items: item_numbers,
@@ -656,13 +770,27 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
         fail!("project {} records no agent {session}", lists.project);
     };
     if let Some(context) = agent.context.filter(|context| context.past_handoff()) {
+        let next = match agent.work {
+            Work::Judge => "start a fresh judge with `builds agent run --role judge`".to_string(),
+            Work::Implementing { .. } | Work::Planner => format!(
+                "start a fresh agent on its items with `builds agent run`. For an item that still runs, first give it a brief that names the agent's handoff file with `builds item handoff N --brief P`; the agent keeps its scratch files in {}",
+                tool.places.agents().join(session).join("scratch").display()
+            ),
+        };
         fail!(
-            "agent {session} has {} of context, past the handoff size of {}, so builds does not resume it: start a fresh agent on its items with `builds agent run`. For an item that still runs, first give it a brief that names the agent's handoff file with `builds item handoff N --brief P`; the agent keeps its scratch files in {}",
+            "agent {session} has {} of context, past the handoff size of {}, so builds does not resume it: {next}",
             crate::agent_list::thousands(context.tokens),
             crate::agent_list::thousands(agent_record::HANDOFF_TOKENS),
-            tool.places.agents().join(session).join("scratch").display()
         );
     }
+    if agent.work == Work::Judge && !ids.is_empty() {
+        fail!("agent {session} is a judge, which takes no item: give it --message-file alone");
+    }
+    // One resume of the project's judge at a time: the lock is held until the
+    // message reached the inbox or the new process is recorded.
+    let judge_lock = (agent.work == Work::Judge)
+        .then(|| hold_judge_lock(&store))
+        .transpose()?;
     let running = crate::claude_sessions::running_now(&tool.places.claude_sessions())
         .map_err(|why| Fail::Message(format!("reading the running Claude Code sessions: {why}")))?;
     let joined = join(&lists, agent, &ids, &agents, &running)?;
@@ -693,6 +821,9 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
                 .sql()?;
             agent_record::join(&tx, session, &joined.work, &new_ids, tool.now)?;
             tx.commit().sql()?;
+            if let Some(lock) = &judge_lock {
+                release_judge_lock(lock)?;
+            }
             let _ = writeln!(out, "agent {session}: the message reached its inbox");
             return Ok(());
         }
@@ -717,6 +848,9 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
         agent_record::set_folder(db, session, folder)?;
         agent_record::add_process(db, session, process)
     })?;
+    if let Some(lock) = &judge_lock {
+        release_judge_lock(lock)?;
+    }
     let _ = writeln!(
         out,
         "agent {session}: resumed in {folder}, log {}",

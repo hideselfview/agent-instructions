@@ -175,6 +175,7 @@ declare! {
             Run => [["agent", "run"]], [
                 "builds agent run --role implementing|planner N [M...] [--brief P] \
                  [--message-file F] [--project P] [--by WHO]",
+                "builds agent run --role judge [--project P] [--by WHO]",
             ];
             Resume => [["agent", "resume"]], [
                 "builds agent resume SESSION [--item N]... [--message-file F] [--project P] [--by WHO]",

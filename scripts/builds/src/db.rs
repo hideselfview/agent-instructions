@@ -523,10 +523,8 @@ CREATE TABLE design_deleted (
 /// the schema.
 #[cfg(test)]
 fn without_step_shots(schema: String) -> String {
-    with_required_cpu(without_unreported_usage(schema.replacen(
-        &format!("\n{APP_BUILD_STEP_SHOTS_PART}"),
-        "",
-        1,
+    with_no_judge_agent(with_required_cpu(without_unreported_usage(
+        schema.replacen(&format!("\n{APP_BUILD_STEP_SHOTS_PART}"), "", 1),
     )))
 }
 
@@ -875,11 +873,11 @@ fn text_before(part: &str) -> String {
 /// keeping the time of each (`with_ack_version_time`).
 #[cfg(test)]
 fn joined_before(part: &str) -> String {
-    with_required_cpu(with_held_and_deferred(with_closed_once(
+    with_no_judge_agent(with_required_cpu(with_held_and_deferred(with_closed_once(
         with_ack_version_time(with_listed_lanes(with_spec_decided(
             parts_before(part).join("\n"),
         ))),
-    )))
+    ))))
 }
 
 /// <schema> as it was before an app build run and a dropped shots prefix could
@@ -952,7 +950,39 @@ pub fn schema_before_app_build_bases() -> String {
 /// the schema, and with a CPU time for every step.
 #[cfg(test)]
 pub fn schema_before_app_build_step_peaks() -> String {
-    with_required_cpu(schema().replacen(&format!("\n{APP_BUILD_STEP_PEAKS_PART}"), "", 1))
+    with_no_judge_agent(with_required_cpu(schema().replacen(
+        &format!("\n{APP_BUILD_STEP_PEAKS_PART}"),
+        "",
+        1,
+    )))
+}
+
+/// <schema> as it was before `builds agent run` could start a judge: an agent
+/// was an implementing agent or a planner, and had a brief.
+#[cfg(test)]
+pub fn with_no_judge_agent(schema: String) -> String {
+    schema
+        .replacen(
+            "CHECK (role IN ('implementing', 'planner', 'judge'))",
+            "CHECK (role IN ('implementing', 'planner'))",
+            1,
+        )
+        .replacen(
+            "    brief TEXT CHECK (brief <> ''),",
+            "    brief TEXT NOT NULL CHECK (brief <> ''),",
+            1,
+        )
+        .replacen(
+            "    CHECK ((context_window IS NULL) OR (context_tokens IS NOT NULL)),\n    CHECK ((role = 'judge') = (brief IS NULL))\n",
+            "    CHECK ((context_window IS NULL) OR (context_tokens IS NOT NULL))\n",
+            1,
+        )
+}
+
+/// The schema as it was before `builds agent run` could start a judge.
+#[cfg(test)]
+pub fn schema_before_judge_agent() -> String {
+    with_no_judge_agent(schema())
 }
 
 /// <schema> as it was before an app build step could lack a CPU time: with the
@@ -1112,7 +1142,7 @@ pub fn schema_before_item_change() -> String {
 /// recorded: without their tables, the last part of the schema.
 #[cfg(test)]
 pub fn without_agent_record(schema: String) -> String {
-    let part = without_agent_item_given(AGENT_RECORD_PART.to_string());
+    let part = with_no_judge_agent(without_agent_item_given(AGENT_RECORD_PART.to_string()));
     without_agent_item_given(schema).replacen(&format!("\n{part}"), "", 1)
 }
 

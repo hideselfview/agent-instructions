@@ -15,7 +15,7 @@ fn agent(session: &str) -> Agent {
         model: "claude-sonnet-5-5".into(),
         tier: Tier::Implementation,
         folder: "/w/side-1".into(),
-        brief: "b.md".into(),
+        brief: Some("b.md".into()),
         started_at: 1_794_571_200,
         started_by: "coordinator".into(),
         items: vec![1],

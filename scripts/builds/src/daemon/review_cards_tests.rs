@@ -62,13 +62,7 @@ fn standing_at(
         git,
     };
     let verdict = reads.verdict_at(&demo.store, version, &worktree)?;
-    super::standing(
-        &demo.store,
-        &demo.tool.sessions(),
-        &crate::testing::running_claude(&demo.tool.places),
-        &git.ahead.first().unwrap().full,
-        &verdict,
-    )
+    super::standing(&demo.store, &git.ahead.first().unwrap().full, &verdict)
 }
 
 /// The standing of <side> as the daemon reads it now.
@@ -144,7 +138,7 @@ fn a_card_follows_the_review_from_none_to_findings_to_fixes_and_says_nothing_onc
         standing(&reads, &demo, &side),
         Some(ItemWait::RulesReview(ReviewWait::ToSettle(
             1,
-            Settler::Coordinator
+            Settler::Judge
         )))
     );
     // The store's first finding.

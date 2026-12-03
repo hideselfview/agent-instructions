@@ -71,11 +71,9 @@ impl<'a> Judgment<'a> {
 /// Where the review of the commits through <newest> stands, given their
 /// <verdict>. None when land would take them as far as the review goes,
 /// or when the commits need no review. Findings to settle wait on the
-/// judge while one listens, which <store> and <sessions> say.
+/// project's judge, whom <store> names.
 pub fn standing(
     store: &Store,
-    sessions: &crate::inbox::Sessions,
-    running: &[crate::claude_sessions::Running],
     newest: &str,
     verdict: &Verdict,
 ) -> Result<Option<ItemWait>, String> {
@@ -86,20 +84,18 @@ pub fn standing(
         Judgment::NotRun => ReviewWait::NotRun,
         Judgment::ToSettle(findings) => {
             let conn = store.open_existing().map_err(Fail::text)?;
-            let judge =
-                crate::review::judge::listening(&conn, sessions, running).map_err(Fail::text)?;
-            let mut settler = if judge.is_some() {
-                Settler::Judge
-            } else {
-                Settler::Coordinator
-            };
+            let judge = crate::review::judge::registered(&conn).map_err(Fail::text)?;
+            let mut settler = Settler::Judge;
             let mut reviewed = std::collections::BTreeSet::new();
             for finding in findings {
                 if !reviewed.insert(finding.run_id) {
                     continue;
                 }
+                let Some(judge) = &judge else {
+                    break;
+                };
                 let is = |owner: &crate::ack::agent::Caller| {
-                    crate::review::judge::would_settle(judge.as_ref(), owner)
+                    crate::review::judge::would_settle(judge, owner)
                 };
                 if crate::review::judge::owner_matches(&conn, finding, is).map_err(Fail::text)? {
                     settler = Settler::Independent;

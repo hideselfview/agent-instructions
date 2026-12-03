@@ -177,7 +177,7 @@ pre-commit checks in the main checkout and `builds status --json --no-folders`.
 
 AGENTS
 
-`builds agent run` starts an agent on items. builds writes the agent's
+`builds agent run` starts an agent on items, or a judge. builds writes the agent's
 opening prompt, starts Claude Code with the flags of the agent's role, records
 the session and reads the agent's context. Every `builds agent` command but
 `agent start` (ACKNOWLEDGING THE RULES) needs acknowledgement. The coordinator
@@ -197,6 +197,17 @@ process ends.
       - planner: every N is an open item that no agent runs, and --brief names
         the brief of the plan. The planner runs the strongest model in the
         worktrees folder of the repo whose main checkout holds the brief.
+      - judge: `--role judge --project P` takes no item and no --brief. The
+        judge runs the strongest model in the folder of the rules checkout,
+        named `P judge`. Its prompt holds the project's description, the
+        line that has it acknowledge the judge role's reading for P, run
+        `builds judge listen --project P --by judge`, then settle what builds
+        sends it (`builds help workflow`, JUDGING), the project's hard limits
+        and its scratch folder. builds refuses to start a judge while another
+        process starts or resumes the project's judge (the judge lock), while
+        the project has a judge that builds reaches, and while a judge that
+        started earlier has not yet run `judge listen`. builds starts a judge
+        itself when a review or `builds health` finds the project has none.
       builds writes the prompt from these parts, in this order, and no
       template: the project's description (the first paragraph of
       projects/<project>.md in the rules checkout), the role's line, the
@@ -244,6 +255,13 @@ process ends.
         resume unless all those items run in the same worktrees.
       - When Claude Code's record of running sessions names SESSION, builds
         sends the message to the session's inbox and exits at once.
+      - A judge takes no --item. builds takes the project's judge lock (a
+        file in the project's store) before it decides between the inbox and a
+        new process, and fails while another process holds it. It holds the
+        lock until the message reached the inbox or the new process is
+        recorded. A review, `settle` or `builds health` that has a message for
+        an idle judge runs this command in a process of its own that outlives
+        it, and leaves the message untold while the lock is held.
       - Otherwise, or when nothing listens at the inbox, builds runs `claude
         -p --resume SESSION` with the flags of the agent's role and the
         recorded model, appends to the agent's log, records a new process,
@@ -5279,14 +5297,19 @@ agent-instructions and run `review replay --rules-root` on it.
                               reviewed commit in the store folder's
                               reviews-running, which the dashboard reads.
                               When the review leaves findings that nobody has
-                              settled, builds tells the judge of them (`judge
-                              listen`), once, in a message that names the
-                              landing, the findings and the worktree. When no
-                              judge listens and an agent that a session
-                              dispatched runs the review, builds tells that
-                              session, the agent's coordinator, instead. When
-                              the person or a session's main agent runs it
-                              with no judge listening, builds tells nobody.
+                              settled, builds tells the judge of them, once,
+                              in a message that names the landing, the
+                              findings and the worktree. The judge's session
+                              takes the message in its inbox while it runs;
+                              an idle judge that `agent run --role judge`
+                              started gets its session resumed with the
+                              message (`judge listen`). When the project has
+                              no judge, or its judge is past the handoff
+                              size, builds starts one in a process of its
+                              own, prints that it did and that the agent waits
+                              with `builds review wait`, and the judge finds
+                              the findings when it runs `judge listen`.
+                              The coordinator settles nothing.
                               builds records the dispatched agent that ran
                               each run as the agent of the branch
   {review copy}
@@ -5303,13 +5326,16 @@ agent-instructions and run `review replay --rules-root` on it.
   {review settle #1}
                               the judge's verdict on a finding, kept with who
                               and when. builds refuses a finding that is
-                              settled already. While a judge listens (`judge
-                              listen`), builds takes a verdict only from the
-                              judge and the person; with none listening, the
-                              coordinator settles, unless it ran the review.
-                              An independent session settles in that case.
-                              builds refuses every settle from the agent who
-                              ran the review that raised the finding.
+                              settled already. builds takes a verdict only
+                              from the project's registered judge (`judge
+                              listen`), whether or not its process runs, and
+                              from the person; it refuses every other
+                              session, a coordinator included, and refuses
+                              every settle from the agent who ran the review
+                              that raised the finding. A judge that ran the
+                              review settles none of its findings: an
+                              independent session registers as judge for
+                              them.
   {review settle #2}
                               change an open confirmed finding to dropped,
                               and keep the first settle beside the second;
@@ -5323,13 +5349,18 @@ agent-instructions and run `review replay --rules-root` on it.
   {judge listen}
                               register this Codex or Claude Code session as
                               project P's judge, replacing any earlier judge.
-                              Codex queues a message to the registered thread
-                              and asks the daemon to resume it. A saved thread
-                              can judge while idle. A Claude Code session
-                              judges while its process runs. builds sends
-                              each review's findings to settle (`review`), and
-                              takes a verdict on a finding only from it and
-                              the person (`review settle`). builds records
+                              The judge that `agent run --role judge` starts
+                              runs it as its first command. Codex queues a
+                              message to the registered thread and asks the
+                              daemon to resume it. A saved thread can judge
+                              while idle. A Claude Code session that a person
+                              started judges while its process runs. A judge
+                              that `agent run --role judge` started stays the
+                              judge while it idles, and builds resumes it for
+                              each message. builds sends each review's
+                              findings to settle (`review`), and takes a
+                              verdict on a finding only from it and the person
+                              (`review settle`). builds records
                               each finding it told the session of. When the
                               session starts listening, and after each
                               settle, dispute and answer, builds sends it
@@ -5341,9 +5372,12 @@ agent-instructions and run `review replay --rules-root` on it.
                               reviews. An independent judge must register to
                               settle those findings. `builds health` sends such a
                               finding again once no running builds process
-                              is still telling the judge of it, and forgets a
-                              judge whose session ended. The coordinator can
-                              then settle findings from another agent.
+                              is still telling the judge of it, forgets a
+                              judge that a session registered by hand once
+                              that session ends, forgets a judge that builds
+                              started once its context passes the handoff
+                              size and it idles, and starts a judge for a
+                              project that has findings that wait and none.
                               A judge whose session runs
                               stays the judge when its inbox is gone: builds
                               tells the agent so and tells nobody else, and
@@ -5375,8 +5409,8 @@ agent-instructions and run `review replay --rules-root` on it.
                               the dispute under the agent that ran the
                               command (--agent or BUILDS_AGENT), not under
                               the claim of the worktree, and tells the judge,
-                              or, with no judge listening, the coordinator,
-                              as `review` tells it of findings; health names
+                              starting one when the project has none, as
+                              `review` tells it of findings; health names
                               a dispute that waits for a missing judge as
                               one to answer from its first run. `review wait` then waits
                               for the answer too. The judge answers by

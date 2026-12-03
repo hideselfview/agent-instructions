@@ -18,6 +18,32 @@ pub fn inherit(fd: RawFd) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Makes a descriptor close on exec again, so that no program the process
+/// starts keeps the lock on it.
+pub fn close_on_exec(fd: RawFd) -> std::io::Result<()> {
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The lock file that descriptor <fd> names, which a parent process locked
+/// and passed on with `inherit`. The descriptor closes on exec from here on.
+/// The caller owns the descriptor: nothing else closes it.
+pub fn adopt(fd: RawFd) -> Result<File> {
+    use std::os::fd::FromRawFd;
+    close_on_exec(fd)
+        .map_err(|error| Fail::Message(format!("reading descriptor {fd}: {error}")))?;
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// Releases <file>'s lock for every process that holds the same open file,
+/// the parent that passed it on included.
+pub fn unlock(file: &File) -> std::io::Result<()> {
+    flock(file, libc::LOCK_UN).map(|_| ())
+}
+
 /// Calls flock(2) with <operation> on <file>, and calls it again when a
 /// signal interrupts the wait. Returns false when <operation> has `LOCK_NB`
 /// and another process holds a lock that keeps this one out.

@@ -3391,3 +3391,57 @@ fn a_store_from_before_app_build_step_peaks_gets_the_table_and_keeps_its_steps()
     conn.execute("UPDATE app_build_steps SET cpu_ms = NULL", [])
         .unwrap();
 }
+
+#[test]
+fn the_judge_agent_stamp_is_the_schema_before_it() {
+    assert_eq!(
+        db::stamp_of_text(&db::schema_before_judge_agent()),
+        BEFORE_JUDGE_AGENT_STAMP
+    );
+}
+
+/// A store from before `builds agent run` could start a judge keeps each
+/// agent's row with its brief and its places, and takes a judge afterwards.
+#[test]
+fn a_store_from_before_judge_agents_keeps_its_agents_and_takes_a_judge() {
+    let scratch = Scratch::new("move-judge-agent");
+    let places = scratch.places();
+    let path = scratch.dir.join(DATABASE);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&db::schema_before_judge_agent())
+            .unwrap();
+        conn.pragma_update(None, "user_version", BEFORE_JUDGE_AGENT_STAMP)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO agent (session, role, model, tier, folder, brief, started_at, started_by) \
+             VALUES ('s1', 'planner', 'm', 'strongest', '/w', 'b.md', 70, 'coordinator');
+             INSERT INTO agent_process (session, number, pid, started_at, message) VALUES ('s1', 1, 5, 70, 'h');",
+        )
+        .unwrap();
+    }
+    move_store(&places, &path, 0).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    let kept: (String, Option<String>) = conn
+        .query_row(
+            "SELECT role, brief FROM agent WHERE session = 's1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, ("planner".into(), Some("b.md".into())));
+    let processes: i64 = conn
+        .query_row("SELECT COUNT(*) FROM agent_process", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(processes, 1);
+    conn.execute(
+        "INSERT INTO agent (session, role, model, tier, folder, started_at, started_by) \
+         VALUES ('j1', 'judge', 'm', 'strongest', '/r', 80, 'builds')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

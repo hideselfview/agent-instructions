@@ -11,7 +11,7 @@ fn opening<'a>(
         description: "demo is a tool.\nIt runs here.\n",
         work,
         items,
-        brief,
+        brief: Some(brief),
         message,
         hard_limits_file: "/rules/projects/demo.md",
         hard_limits: "- Never edit the main checkout.\n",
@@ -86,7 +86,11 @@ fn a_planner_prompt_names_the_coordinator_role_and_no_worktree() {
 #[test]
 fn every_section_a_role_line_names_is_a_heading_of_the_workflow_page() {
     let headings = crate::help::sections(crate::help::WORKFLOW_HELP);
-    for role in [AgentRole::Implementing, AgentRole::Planner] {
+    for role in [
+        AgentRole::Implementing,
+        AgentRole::Planner,
+        AgentRole::Judge,
+    ] {
         assert!(headings.contains(&role.section()), "{}", role.section());
         assert!(role.line("demo").contains(role.section()));
     }
@@ -117,5 +121,26 @@ fn a_resume_message_adds_the_new_items_the_land_command_and_the_trailer() {
     assert_eq!(
         resume_message("demo", "Go on.", &places, &[7], &[], "T"),
         "Go on.\n"
+    );
+}
+
+#[test]
+fn a_judge_prompt_names_the_ack_the_listen_command_and_the_judging_section_and_has_no_brief() {
+    let unused = Brief {
+        name: "unused.md",
+        text: "unused",
+    };
+    let mut judge = opening(&Work::Judge, &[], &unused, None);
+    judge.brief = None;
+    let text = judge.text();
+    assert!(
+        text.contains("builds ack --project demo --role judge")
+            && text.contains("builds judge listen --project demo --by judge")
+            && text.contains("JUDGING"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("The brief, ") && !text.contains("Co-Authored-By"),
+        "{text}"
     );
 }

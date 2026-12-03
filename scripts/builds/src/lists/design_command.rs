@@ -16,7 +16,7 @@ use crate::checkout::Checkout;
 use crate::command::design::Design as Subcommand;
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::inbox::{Destinations, Messaging, Recipient};
+use crate::inbox::{Destinations, Messaging};
 use crate::lists::design::{self, DesignRequest, Drawn, Landed, PlaceAnswer, Settlement, Shown};
 use crate::lists::design_drawn::{ProgramRenders, Renders, Sameness};
 use crate::lists::design_paths::{self, Changes, Globs, PlaceKind};
@@ -82,39 +82,12 @@ pub(super) fn run_with(
     runner: impl FnOnce() -> Result<Option<Caller>>,
 ) -> Result<String> {
     let cwd = std::env::current_dir().context(|| "reading the current directory".to_string())?;
-    let messaging = |destinations: Option<Destinations>| {
-        (
-            destinations.as_ref().map(|to| to.at(Recipient::ThisThread)),
-            destinations
-                .as_ref()
-                .map(|to| to.at(Recipient::Coordinator)),
-        )
-    };
+    let recorder = |destinations: Option<Destinations>| destinations.map(|to| to.this_thread());
     match command {
         Subcommand::Places => places(tool, args),
         Subcommand::Only => only(tool, args),
-        Subcommand::Record => {
-            let (recorder, coordinator) = messaging(destinations()?);
-            record(
-                tool,
-                args,
-                &cwd,
-                recorder.as_ref(),
-                coordinator.as_ref(),
-                runner,
-            )
-        }
-        Subcommand::Amend => {
-            let (recorder, coordinator) = messaging(destinations()?);
-            amend(
-                tool,
-                args,
-                &cwd,
-                recorder.as_ref(),
-                coordinator.as_ref(),
-                runner,
-            )
-        }
+        Subcommand::Record => record(tool, args, &cwd, recorder(destinations()?).as_ref(), runner),
+        Subcommand::Amend => amend(tool, args, &cwd, recorder(destinations()?).as_ref(), runner),
         Subcommand::Approve => approve(tool, args, &cwd),
         Subcommand::Check => check(tool, args),
         Subcommand::Landed => landed(tool, args),
@@ -128,7 +101,7 @@ pub(super) fn run_with(
         Subcommand::PublishFiles => publish_files(tool, args),
         Subcommand::PublishLast => publish_last(tool, args),
         Subcommand::Listen => {
-            let inbox = destinations()?.map(|to| to.at(Recipient::ThisThread));
+            let inbox = destinations()?.map(|to| to.this_thread());
             super::publish_command::listen(tool, args, &cwd, inbox.as_ref())
         }
         Subcommand::PublishTake => super::publish_command::take(tool, args, &cwd),
@@ -485,7 +458,6 @@ fn record(
     args: &Args,
     cwd: &Path,
     session: Option<&Messaging>,
-    coordinator: Option<&Messaging>,
     runner: impl FnOnce() -> Result<Option<Caller>>,
 ) -> Result<String> {
     args.exactly(0)?;
@@ -531,15 +503,7 @@ fn record(
     if !awaits {
         return Ok(words);
     }
-    review_first(
-        tool,
-        &scope.store,
-        recorded.design,
-        &stamp,
-        runner,
-        coordinator,
-        words,
-    )
+    review_first(tool, &scope.store, recorded.design, &stamp, runner, words)
 }
 
 /// <words>, what a record or amend of design change <id>, which waits on the
@@ -553,10 +517,9 @@ fn review_first(
     id: Id,
     stamp: &Stamp,
     runner: impl FnOnce() -> Result<Option<Caller>>,
-    session: Option<&Messaging>,
     words: String,
 ) -> Result<String> {
-    match crate::review::design_review::start(tool, store, id, stamp, runner, session) {
+    match crate::review::design_review::start(tool, store, id, stamp, runner) {
         Ok(review) => Ok(words + &review),
         Err(error) => fail!(
             "{words}builds could not run the rules review of design change {id}, which waits on it before the person reviews it: {}\nRun builds review in the change's worktree.",
@@ -570,7 +533,6 @@ fn amend(
     args: &Args,
     cwd: &Path,
     session: Option<&Messaging>,
-    coordinator: Option<&Messaging>,
     runner: impl FnOnce() -> Result<Option<Caller>>,
 ) -> Result<String> {
     let [id] = args.exactly(1)? else {
@@ -640,7 +602,7 @@ fn amend(
     if !awaits {
         return Ok(words);
     }
-    review_first(tool, &scope.store, id, &stamp, runner, coordinator, words)
+    review_first(tool, &scope.store, id, &stamp, runner, words)
 }
 
 /// The last commit of open change <id> of the scope's repo, when the range's

@@ -28,11 +28,15 @@ brief, and its job is that the work lands: while the queue holds work, it keeps
 every build host busy (DISPATCH). The agents implement, review their own
 branches and land them.
 
-A judge session settles the findings of those reviews (REVIEW). When it starts,
-it runs `builds judge listen --project P` for each project it judges, and while
-it listens, only it and the person give a verdict on a finding. When no judge
-listens, the coordinator settles the findings, except those of a review the
-coordinator ran, which an independent session settles.
+A judge session settles the findings of those reviews (REVIEW). Only the
+project's judge and the person give a verdict on a finding, and the
+coordinator never does. builds starts the judge when a review needs one:
+`builds agent run --role judge --project P` starts a session that runs `builds
+judge listen --project P` when it starts, and builds keeps it as the judge
+while it idles, resuming its session with each message. A session that sends
+the judge a message resumes it too: `builds agent resume <judge session>
+--message-file F`. A judge that ran a review settles none of its findings, so
+an independent session registers as judge for them.
 
 A design session draws the boards (pictures of screens, kept in the repo) that
 the apps are built to match: new screens, new layouts, and anything that needs
@@ -487,8 +491,8 @@ with no --kind.
 
   1. The agent commits its work and runs `builds review <worktree> --item N`,
      which gives the reviewers the item's brief. builds tells the judge of the
-     findings nobody has settled, or, with no judge listening, the agent's
-     coordinator.
+     findings nobody has settled. When the project has no judge, builds starts
+     one, says so, and the judge finds the findings when it starts.
   2. The agent runs `builds review wait <landing>` as a background task. No
      message reaches an agent that a session dispatched, so the wait's end
      tells it: the wait ends once no finding waits for a settle, and prints
@@ -809,8 +813,9 @@ on hosts under memory pressure, releases claims that nothing holds, releases a
 claim whose worktree holds nothing origin/main lacks and has had no change and
 no build for 2 hours (BUILDS_IDLE_CLAIM_HOURS) and stops an item marked running
 there, ends reviews whose branch has nothing left to land, retires free side
-worktrees, sends the judge again each finding that waits for a settle, forgets
-a judge whose session ended, and stops each process whose caller is gone and
+worktrees, sends the judge again each finding that waits for a settle, starts
+a judge for a project that has findings that wait and none, forgets a judge
+whose session can judge no more, and stops each process whose caller is gone and
 whose only work is what it prints. It never runs sudo, and stops other
 processes only with `--stop-junk`. The lines below are the rows that health
 leaves to the coordinator.
@@ -829,9 +834,10 @@ leaves to the coordinator.
     a board edit of a change the person decided, the implementing agent.
   - A running item whose worktree is gone or unclaimed: land it, stop it
     (`builds item stop`) or hand it on.
-  - A project whose findings wait for a settle while no judge listens, with
-    how long the oldest has waited: start a judge session and run `builds
-    judge listen --project P --by judge` from it.
+  - A project whose findings wait for a settle while no judge answers, with
+    how long the oldest has waited: health starts the judge (`builds agent
+    run --role judge`) itself, so a row that stays means the judge did not
+    start: read its log (`builds agent list`, `builds agent show`).
   - A branch with commits origin/main lacks that no worktree checks out and
     no item names: check it out in a worktree (`builds new <repo> --resume
     <branch>`) and land it or take an item there, or throw it away

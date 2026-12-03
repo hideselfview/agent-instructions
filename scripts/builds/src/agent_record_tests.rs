@@ -12,7 +12,7 @@ fn agent(session: &str) -> Agent {
         model: "claude-sonnet-5-5".into(),
         tier: Tier::Implementation,
         folder: "/w/side-3".into(),
-        brief: "plans/briefs/a.md".into(),
+        brief: Some("plans/briefs/a.md".into()),
         started_at: 1000,
         started_by: "coordinator".into(),
         items: vec![1, 2],

@@ -1,15 +1,15 @@
 //! What builds told the judge: every review finding that waits for the judge
-//! reaches it, and none sits unseen while a judge listens.
+//! reaches it, and none sits unseen while the project has a judge.
 //!
 //! A finding waits for the judge in two ways (`Matter`): nobody has settled
 //! it, or someone disputed it as confirmed and the judge has not answered.
 //! The builds process that makes a finding wait writes its row in
 //! `review_judge_told` (`judge_told.sql`; this is the only code that writes
 //! it) in the same transaction (`begin`), naming itself by its pid and start
-//! time, and then tells the judge, or the coordinator, itself. Telling a
+//! time, and then tells the judge itself. Telling a
 //! judge's session of a matter marks the row told (`record`).
 //!
-//! `tell_waiting` sends the judge that listens each waiting matter that no
+//! `tell_waiting` sends the project's judge each waiting matter that no
 //! running process is telling the judge of: a matter whose row is told to
 //! another session than the judge's, or has no row, and whose writer no longer
 //! runs (the process table says, never how long the matter waited). It runs:
@@ -18,8 +18,9 @@
 //!   findings raised before it listened reached no judge;
 //! - after each settle, dispute and answer, so that a finding that waits again
 //!   because of it reaches the judge too;
-//! - from `builds health`, which also forgets the judge whose session ended
-//!   (`forget_ended`), so that the coordinator settles.
+//! - from `builds health`, which also forgets a judge that no session can
+//!   judge for any more (`forget_ended`) and starts a judge for a project that
+//!   has none and has matters that wait (`start_missing`).
 
 use std::collections::BTreeSet;
 
@@ -32,7 +33,7 @@ use crate::inbox::Sent;
 use crate::lists::Stamp;
 use crate::lists::store::Store;
 use crate::procs::Processes;
-use crate::review::judge::{self, Judge, ToSettle, Wait, Waiting};
+use crate::review::judge::{self, Delivery, Judge, ToSettle, Wait, Waiting};
 use crate::review::record;
 
 /// What a finding asks of the judge.
@@ -151,7 +152,8 @@ fn waiting_in(db: &Connection) -> Result<Vec<Waiting>> {
 }
 
 /// When the oldest finding to settle and the oldest dispute to answer
-/// started waiting, if no judge listens.
+/// started waiting, if the project has no judge that builds reaches or is
+/// starting.
 pub struct OldestWithoutJudge {
     pub settle: Option<i64>,
     pub answer: Option<i64>,
@@ -168,7 +170,7 @@ pub fn oldest_waiting_without_judge(
         settle: None,
         answer: None,
     };
-    if judge::listening(&read, sessions, running)?.is_some() {
+    if judge::reach(&read, sessions, running)?.is_some() || judge::is_starting(&read, running)? {
         return Ok(oldest);
     }
     let older = |known: Option<i64>, at: i64| Some(known.map_or(at, |known| known.min(at)));
@@ -194,7 +196,7 @@ fn untold(db: &Connection, judge: &Judge) -> Result<Vec<Waiting>> {
     let mut candidates = Vec::new();
     for waiting in waiting_in(db)? {
         if judge::owner_matches(db, &waiting.finding, |owner| {
-            judge::would_settle(Some(judge), owner)
+            judge::would_settle(judge, owner)
         })? {
             continue;
         }
@@ -214,13 +216,14 @@ fn untold(db: &Connection, judge: &Judge) -> Result<Vec<Waiting>> {
         .collect())
 }
 
-/// Sends the project's judge, when one listens (Claude Code's running
-/// sessions are in <sessions>), each matter that waits and that no running
-/// builds process is telling the judge's session of: one message for the
-/// findings to settle of each landing, and one for each dispute to answer.
-/// Marks each matter a message reached told. Returns a line for each message
-/// sent, and one when the judge's inbox is gone, which leaves its matters
-/// untold.
+/// Sends the project's judge, when builds reaches one (`judge::reach`, with
+/// Claude Code's running sessions in <running>), each matter that waits and
+/// that no running builds process is telling the judge's session of: one
+/// message for the findings to settle of each landing, and one for each
+/// dispute to answer. An idle judge is resumed with the first message, and
+/// the others stay untold until it runs. Marks each matter a message reached
+/// told. Returns a line for each message sent, and one when the judge's inbox
+/// is gone, which leaves its matters untold.
 pub fn tell_waiting(
     store: &Store,
     stamp: &Stamp,
@@ -228,10 +231,11 @@ pub fn tell_waiting(
     running: &[crate::claude_sessions::Running],
 ) -> Result<Vec<String>> {
     let conn = store.open_existing()?;
-    let Some(judge) = judge::listening(&conn, sessions, running)? else {
+    let Some(reach) = judge::reach(&conn, sessions, running)? else {
         return Ok(Vec::new());
     };
-    let waiting = untold(&conn, &judge)?;
+    let judge = reach.judge();
+    let waiting = untold(&conn, judge)?;
     let mut notices = Vec::new();
     let mut landings: Vec<i64> = Vec::new();
     for waited in &waiting {
@@ -273,16 +277,23 @@ pub fn tell_waiting(
     }
     let mut lines = Vec::new();
     for (notice, line) in notices {
-        match judge::tell_judge(sessions, &judge, &notice)? {
-            accepted @ (Sent::Delivered | Sent::Queued) => {
+        match judge::tell_judge(store, sessions, &reach, &notice)? {
+            delivery @ (Delivery::Sent(Sent::Delivered | Sent::Queued) | Delivery::Resumed) => {
                 record(store, stamp, &notice.matters, &judge.session)?;
                 lines.push(
-                    format!("{line}. {}", accepted.resume_notice())
+                    format!("{line}. {}", delivery.notice())
                         .trim_end()
                         .to_string(),
                 );
             }
-            Sent::Gone => {
+            Delivery::Busy => {
+                lines.push(format!(
+                    "builds is resuming the judge {} of project {} for another notice, so it left findings that wait untold until the judge runs",
+                    judge.by, store.project
+                ));
+                break;
+            }
+            Delivery::Sent(Sent::Gone) => {
                 lines.push(format!(
                     "the inbox of the judge {} of project {} is gone, so builds could not tell it of findings that wait",
                     judge.by, store.project
@@ -294,9 +305,30 @@ pub fn tell_waiting(
     Ok(lines)
 }
 
-/// Forgets the project's judge when its session no longer runs, so that the
-/// coordinator settles the findings that wait; returns the line that says
-/// so, naming the findings that wait, and None when no judge ended.
+/// Starts a judge for the project when matters wait for one and builds
+/// reaches none (`judge::start`); returns the line that says so, and None
+/// when nothing waits or a judge is reached or starting.
+pub fn start_missing(
+    store: &Store,
+    sessions: &crate::inbox::Sessions,
+    running: &[crate::claude_sessions::Running],
+) -> Result<Option<String>> {
+    let conn = store.open_existing()?;
+    if judge::reach(&conn, sessions, running)?.is_some() || waiting_in(&conn)?.is_empty() {
+        return Ok(None);
+    }
+    Ok(match judge::start(store, sessions, running)? {
+        judge::Started::Started => Some(format!(
+            "project {} had findings that wait and no judge, so builds started one",
+            store.project
+        )),
+        judge::Started::Starting => None,
+    })
+}
+
+/// Forgets the project's judge when no session can judge for it any more
+/// (`judge::ended`); returns the line that says so, naming the findings that
+/// wait, and None when no judge ended.
 pub fn forget_ended(
     store: &Store,
     stamp: &Stamp,
@@ -313,9 +345,9 @@ pub fn forget_ended(
         .collect();
     store.write(stamp, "judge forgotten", judge::forget)?;
     Ok(Some(format!(
-        "the session of project {}'s judge {} ended, so builds forgot it{}",
-        store.project,
+        "the judge {} of project {} can judge no more, so builds forgot it{}",
         judge.by,
+        store.project,
         if waiting.is_empty() {
             String::new()
         } else {

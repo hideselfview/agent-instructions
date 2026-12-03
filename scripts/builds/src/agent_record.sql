@@ -7,14 +7,14 @@
 
 -- Each agent, by its Claude Code session, with the role it was started for,
 -- the model and tier it runs, the folder its last process started in and the
--- brief it was given.
+-- brief it was given. A judge is given no brief: its prompt is its role's.
 CREATE TABLE agent (
     session TEXT PRIMARY KEY CHECK (session <> ''),
-    role TEXT NOT NULL CHECK (role IN ('implementing', 'planner')),
+    role TEXT NOT NULL CHECK (role IN ('implementing', 'planner', 'judge')),
     model TEXT NOT NULL CHECK (model <> ''),
     tier TEXT NOT NULL CHECK (tier IN ('implementation', 'strongest')),
     folder TEXT NOT NULL CHECK (folder <> ''),
-    brief TEXT NOT NULL CHECK (brief <> ''),
+    brief TEXT CHECK (brief <> ''),
     -- When and by whom `builds agent run` started it, seconds since 1970.
     started_at INTEGER NOT NULL CHECK (started_at > 0),
     started_by TEXT NOT NULL CHECK (started_by <> ''),
@@ -23,7 +23,8 @@ CREATE TABLE agent (
     -- until the agent's result line names it.
     context_tokens INTEGER CHECK (context_tokens >= 0),
     context_window INTEGER CHECK (context_window > 0),
-    CHECK ((context_window IS NULL) OR (context_tokens IS NOT NULL))
+    CHECK ((context_window IS NULL) OR (context_tokens IS NOT NULL)),
+    CHECK ((role = 'judge') = (brief IS NULL))
 ) STRICT, WITHOUT ROWID;
 
 -- The worktree and branch of each repo an implementing agent's items run in,

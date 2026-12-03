@@ -12,12 +12,16 @@ pub const IMPLEMENTING_SECTION: &str = "WHAT AN IMPLEMENTING AGENT DOES";
 /// The section of `builds help workflow` that says what a planner does.
 pub const PLANNER_SECTION: &str = "WHAT A PLANNER DOES";
 
+/// The section of `builds help workflow` that says what a judge does.
+pub const JUDGE_SECTION: &str = "JUDGING";
+
 impl AgentRole {
     /// The section of the workflow page that holds this role's steps.
     pub fn section(self) -> &'static str {
         match self {
             AgentRole::Implementing => IMPLEMENTING_SECTION,
             AgentRole::Planner => PLANNER_SECTION,
+            AgentRole::Judge => JUDGE_SECTION,
         }
     }
 
@@ -27,6 +31,10 @@ impl AgentRole {
         match self {
             AgentRole::Implementing => format!(
                 "You are an implementing agent of project {project}. Run `builds ack --project {project}` and read every part. Then do the items below as builds help workflow, {} says.",
+                self.section()
+            ),
+            AgentRole::Judge => format!(
+                "You are the judge of project {project}. Run `builds ack --project {project} --role judge` and read every part. Then run `builds judge listen --project {project} --by judge`, and then settle what builds sends you as builds help workflow, {} says.",
                 self.section()
             ),
             AgentRole::Planner => format!(
@@ -43,7 +51,8 @@ pub struct Opening<'a> {
     pub description: &'a str,
     pub work: &'a Work,
     pub items: &'a [Item<'a>],
-    pub brief: &'a Brief<'a>,
+    /// None for a judge, which is given no brief.
+    pub brief: Option<&'a Brief<'a>>,
     /// The coordinator's own words for this start, after the brief.
     pub message: Option<&'a str>,
     pub hard_limits_file: &'a str,
@@ -101,7 +110,8 @@ fn trailer(trailer: &str) -> String {
 impl Opening<'_> {
     /// The prompt: the project's description, the role's line, the worktrees
     /// of an implementing agent, each item and the brief whole, the project's
-    /// hard limits, the commit trailer and the scratch folder.
+    /// hard limits, the commit trailer (a judge commits nothing, so it gets
+    /// none) and the scratch folder.
     pub fn text(&self) -> String {
         let mut parts = vec![
             self.description.trim_end().to_string(),
@@ -111,7 +121,9 @@ impl Opening<'_> {
             let ids: Vec<u32> = self.items.iter().map(|item| item.id).collect();
             parts.push(places(self.project, held, &ids));
         }
-        parts.push(items_and_brief(self.items, self.brief));
+        if let Some(brief) = self.brief {
+            parts.push(items_and_brief(self.items, brief));
+        }
         if let Some(message) = self.message {
             parts.push(message.trim_end().to_string());
         }
@@ -121,7 +133,9 @@ impl Opening<'_> {
             self.hard_limits_file,
             self.hard_limits.trim_end()
         ));
-        parts.push(trailer(self.trailer));
+        if self.work.role() != AgentRole::Judge {
+            parts.push(trailer(self.trailer));
+        }
         parts.push(format!("Keep your scratch files in {}.", self.scratch));
         parts.join("\n\n") + "\n"
     }

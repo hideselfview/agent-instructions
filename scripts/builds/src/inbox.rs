@@ -23,6 +23,7 @@
 
 use std::io::{ErrorKind, Write};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::time::Duration;
 
 use crate::ack::agent::ThreadId;
@@ -31,6 +32,7 @@ use crate::fail;
 use crate::fail::Result;
 
 mod codex;
+pub mod starter;
 
 /// How long a write to the socket may wait. A session that is busy still
 /// reads its inbox between its tool calls, so a send that stalls is a fault.
@@ -89,23 +91,17 @@ impl Messaging {
         }
     }
 
-    /// The address of the caller's own thread or its coordinator.
-    pub fn for_session(
-        session: &crate::ack::agent::Session,
-        to: Recipient,
-    ) -> Result<Option<Self>> {
-        Ok(Destinations::for_session(session)?.map(|destinations| destinations.at(to)))
+    /// The address of the caller's own thread.
+    pub fn for_session(session: &crate::ack::agent::Session) -> Result<Option<Self>> {
+        Ok(Destinations::for_session(session)?.map(|destinations| destinations.this_thread()))
     }
 }
 
-/// The two destinations of a recording agent. Claude uses one inbox for
-/// both, while a Codex worker and its coordinator have separate threads.
+/// The destination of a recording agent: a Claude session's one inbox, or a
+/// Codex worker's own thread.
 pub enum Destinations {
     Shared(Messaging),
-    Codex {
-        thread: ThreadId,
-        coordinator: ThreadId,
-    },
+    Codex { thread: ThreadId },
 }
 
 impl Destinations {
@@ -115,10 +111,7 @@ impl Destinations {
         use crate::ack::agent::{Identity, Session};
         match session {
             Session::Codex { .. } => match session.identity()? {
-                Some(Identity::Codex { session, thread }) => Ok(Some(Self::Codex {
-                    thread,
-                    coordinator: session,
-                })),
+                Some(Identity::Codex { thread, .. }) => Ok(Some(Self::Codex { thread })),
                 _ => Ok(None),
             },
             Session::Claude { inbox, .. } => match inbox {
@@ -134,16 +127,10 @@ impl Destinations {
         }
     }
 
-    pub fn at(&self, recipient: Recipient) -> Messaging {
+    pub fn this_thread(&self) -> Messaging {
         match self {
             Self::Shared(inbox) => inbox.clone(),
-            Self::Codex {
-                thread,
-                coordinator,
-            } => Messaging::Codex(match recipient {
-                Recipient::ThisThread => thread.clone(),
-                Recipient::Coordinator => coordinator.clone(),
-            }),
+            Self::Codex { thread } => Messaging::Codex(thread.clone()),
         }
     }
 }
@@ -181,12 +168,6 @@ pub fn move_legacy_destination(
     )
 }
 
-#[derive(Clone, Copy)]
-pub enum Recipient {
-    ThisThread,
-    Coordinator,
-}
-
 /// Whether a message reached the inbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sent {
@@ -215,6 +196,8 @@ pub struct Sessions {
     /// The system whose Codex CLI delivers and checks registered thread
     /// notifications.
     pub system: crate::system::System,
+    /// How builds starts the judge's session (`starter.rs`).
+    pub starter: starter::Starter,
 }
 
 impl Sessions {
@@ -224,7 +207,15 @@ impl Sessions {
         Sessions {
             claude: places.claude_sessions(),
             system: system.clone(),
+            starter: starter::Starter::new(places),
         }
+    }
+
+    /// These sessions, starting the judge with processes of <program>, the
+    /// builds program that runs.
+    pub fn starting_with(mut self, program: &Path) -> Sessions {
+        self.starter = self.starter.of_program(program);
+        self
     }
 
     pub fn send(&self, to: &Messaging, text: &str) -> Result<Sent> {

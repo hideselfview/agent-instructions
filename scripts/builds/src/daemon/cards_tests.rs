@@ -731,12 +731,12 @@ fn commits_whose_rules_review_is_not_finished_are_in_review_and_the_card_says_wh
     assert_eq!(said(ReviewWait::NotRun), ("Needs review".to_string(), None));
     assert_eq!(said(ReviewWait::Running), ("Reviewing".to_string(), None));
     assert_eq!(
-        said(ReviewWait::ToSettle(3, Settler::Coordinator)),
+        said(ReviewWait::ToSettle(3, Settler::Independent)),
         (
             "Findings to settle".to_string(),
             pill(
                 "3 findings",
-                "3 review findings wait for the coordinator to settle them."
+                "3 review findings wait for an independent session to settle them."
             )
         )
     );

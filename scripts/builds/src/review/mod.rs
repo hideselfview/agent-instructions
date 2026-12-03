@@ -113,7 +113,6 @@ use crate::checkout::Checkout;
 use crate::command::review;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::inbox::{Messaging, Recipient};
 use crate::lists::Stamp;
 use crate::lists::design_paths::Globs;
 use crate::lists::spec_check::Brief;
@@ -238,12 +237,7 @@ pub fn cmd_review(tool: &Tool, command: review::Review, args: &Args) -> Result<(
         review::Groups => list_groups(tool, args),
         review::Wait => wait_command(tool, args),
         review::Settle => settle(tool, args, tool.session.caller()?.as_ref()),
-        review::Dispute => dispute_command(
-            tool,
-            args,
-            tool.session.caller()?.as_ref(),
-            Messaging::for_session(&tool.session, Recipient::Coordinator)?.as_ref(),
-        ),
+        review::Dispute => dispute_command(tool, args, tool.session.caller()?.as_ref()),
         review::Keep => keep_command(tool, args, tool.session.caller()?.as_ref()),
         review::Show => show(tool, args),
         review::Run => run_command(tool, args),
@@ -1101,14 +1095,7 @@ fn run_command(tool: &Tool, args: &Args) -> Result<()> {
         stamp,
     }) = to_settle
     {
-        crate::output::answer(tell_settlers(
-            tool,
-            &store,
-            &stamp,
-            &to_settle,
-            caller.as_ref(),
-            Messaging::for_session(&tool.session, Recipient::Coordinator)?.as_ref(),
-        )?);
+        crate::output::answer(tell_settlers(tool, &store, &stamp, &to_settle)?);
     }
     match reported.refusal {
         Some(_) => Err(Fail::Exit(1)),
@@ -1118,8 +1105,8 @@ fn run_command(tool: &Tool, args: &Args) -> Result<()> {
 
 /// Reviews the branch that the worktree <worktree> of <repo> has checked out
 /// past origin/main, as `builds review <worktree>` does with the rules and
-/// reviewer of <tool>, as <runner>, whose session's inbox is <own>; tells
-/// the judge, or the coordinator, of the findings nobody has settled; and
+/// reviewer of <tool>, as <runner>; tells the judge of the findings nobody has
+/// settled, and starts one when the project has none; and
 /// returns what the review and the telling said. `builds design record` and
 /// `amend` run it for a design change whose review has a change to read
 /// (`design_review::start`).
@@ -1130,7 +1117,6 @@ pub fn review_branch(
     worktree: &Path,
     stamp: &Stamp,
     runner: Option<&Caller>,
-    own: Option<&crate::inbox::Messaging>,
 ) -> Result<String> {
     let db = store.open_existing()?;
     let key = landing_key(&db, repo, worktree)?;
@@ -1165,7 +1151,7 @@ pub fn review_branch(
         worktree: Some(worktree.to_path_buf()),
         findings: unsettled(store, landing)?,
     };
-    text.push_str(&tell_settlers(tool, store, stamp, &to_settle, runner, own)?);
+    text.push_str(&tell_settlers(tool, store, stamp, &to_settle)?);
     Ok(text)
 }
 
@@ -1181,22 +1167,20 @@ fn unsettled(store: &Store, landing: i64) -> Result<Vec<i64>> {
     )
 }
 
-/// Tells the judge, or the coordinator, of the findings of <to_settle>, as
-/// <caller>, whose session's inbox is <own>, then sends the judge each
-/// finding that waits for it and that builds has not told the judge's
-/// session of (`tell_judge_waiting`), and returns what both said.
+/// Tells the judge of the findings of <to_settle>, starting one when the
+/// project has none, then sends the judge each finding that waits for it and
+/// that builds has not told the judge's session of (`tell_judge_waiting`),
+/// and returns what both said.
 fn tell_settlers(
     tool: &Tool,
     store: &Store,
     stamp: &Stamp,
     to_settle: &judge::ToSettle,
-    caller: Option<&Caller>,
-    own: Option<&crate::inbox::Messaging>,
 ) -> Result<String> {
     let sessions = tool.sessions();
     let running = judge::running_claude(&sessions)?;
     let mut text = match to_settle.notice() {
-        Some(notice) => judge::tell(store, stamp, &sessions, &running, &notice, caller, own)?,
+        Some(notice) => judge::tell(store, stamp, &sessions, &running, &notice)?,
         None => String::new(),
     };
     for line in judge_told::tell_waiting(store, stamp, &sessions, &running)? {
@@ -1467,7 +1451,7 @@ fn settle(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()> {
     let running = judge::running_claude(&sessions)?;
     if again {
         store.write(&stamp, &format!("review settle {id} again"), |db| {
-            judge::may_judge(db, &sessions, &running, id, caller)?;
+            judge::may_judge(db, id, caller)?;
             record::settle_again(db, id, why, stamp.at, &stamp.by)
         })?;
         judge::tell_waits(&store.dir)?;
@@ -1488,7 +1472,7 @@ fn settle(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()> {
         return tell_judge_waiting(&store, &stamp, &sessions, &running);
     }
     let held = store.write(&stamp, &format!("review settle {id}"), |db| {
-        judge::may_judge(db, &sessions, &running, id, caller)?;
+        judge::may_judge(db, id, caller)?;
         record::settle(db, id, how, why, stamp.at, &stamp.by)?;
         let Some(landing) = record::finding_of(db, id)?.landing_id else {
             return Ok(None);
@@ -1531,16 +1515,10 @@ fn finding_named(args: &Args) -> Result<i64> {
         .map_err(|_| Fail::Message(format!("'{finding}' is not a finding number")))
 }
 
-/// `builds review dispute FINDING --why TEXT`, run by <caller>, whose
-/// session's inbox is <own>: records that <caller> thinks the judge
-/// confirmed the finding wrongly, and tells the judge, or the coordinator,
-/// once (judge.rs).
-fn dispute_command(
-    tool: &Tool,
-    args: &Args,
-    caller: Option<&Caller>,
-    own: Option<&crate::inbox::Messaging>,
-) -> Result<()> {
+/// `builds review dispute FINDING --why TEXT`, run by <caller>: records that
+/// <caller> thinks the judge confirmed the finding wrongly, and tells the
+/// judge once, starting one when the project has none (judge.rs).
+fn dispute_command(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()> {
     let id = finding_named(args)?;
     let why = args.why()?;
     let (store, conn) = store_of(tool, args)?;
@@ -1564,8 +1542,6 @@ fn dispute_command(
         &sessions,
         &running,
         &judge::dispute_notice(&conn, &store.project, &finding)?,
-        caller,
-        own,
     )?);
     tell_judge_waiting(&store, &stamp, &sessions, &running)
 }
@@ -1583,7 +1559,7 @@ fn keep_command(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()>
     let sessions = tool.sessions();
     let running = judge::running_claude(&sessions)?;
     store.write(&stamp, &format!("review keep {id}"), |db| {
-        judge::may_judge(db, &sessions, &running, id, caller)?;
+        judge::may_judge(db, id, caller)?;
         if again {
             judge::correct_keep(db, id, why, &stamp)
         } else {

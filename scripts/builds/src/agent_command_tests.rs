@@ -781,3 +781,131 @@ fn resume_refuses_an_agent_past_the_handoff_size() {
         );
     }
 }
+
+#[test]
+fn a_judge_starts_in_the_rules_folder_at_the_strongest_tier_with_no_item_and_no_brief() {
+    let demo = project_demo("agent-run-judge");
+    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-opus-5-5");
+    let dir = fake_claude(&demo, &[&init, RESULT], 0);
+    let (result, out) = run_command(&demo, &["--role", "judge"]);
+    result.unwrap();
+    assert!(
+        out.contains("judge of project demo, model claude-opus-5-5"),
+        "{out}"
+    );
+    let prompt = std::fs::read_to_string(dir.join("prompt.txt")).unwrap();
+    for part in [
+        "Demo is a tool.",
+        "You are the judge of project demo.",
+        "builds ack --project demo --role judge",
+        "builds judge listen --project demo --by judge",
+        "JUDGING",
+        "/agents/",
+    ] {
+        assert!(prompt.contains(part), "{part}\n{prompt}");
+    }
+    assert!(!prompt.contains("The brief, "), "{prompt}");
+    assert!(!prompt.contains("Co-Authored-By"), "{prompt}");
+    let args = std::fs::read_to_string(dir.join("args.txt")).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    assert!(args.windows(2).any(|pair| pair == ["--name", "demo judge"]));
+    assert_eq!(
+        std::fs::canonicalize(std::fs::read_to_string(dir.join("cwd.txt")).unwrap().trim())
+            .unwrap(),
+        std::fs::canonicalize(&demo.tool.reviewer.rules_root).unwrap()
+    );
+    assert_eq!(
+        rows(&demo, "SELECT role, tier, brief FROM agent"),
+        ["Text(\"judge\")|Text(\"strongest\")|Null"]
+    );
+    assert_eq!(
+        rows(&demo, "SELECT item FROM agent_item"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_judge_takes_no_item_and_no_brief_and_does_not_start_while_another_start_holds_the_lock() {
+    let demo = project_demo("agent-run-judge-refused");
+    let (result, _) = run_command(&demo, &["--role", "judge", "1"]);
+    assert!(result.unwrap_err().text().contains("takes no item"));
+    let brief = demo.brief("b.md");
+    let refused = crate::args::Args::of(
+        crate::command::Command::Agent(crate::command::agent::Run),
+        &words(&["--role", "judge", "--brief", &brief]),
+    )
+    .unwrap_err()
+    .text();
+    assert!(refused.contains("usage: builds agent run"), "{refused}");
+    let held =
+        crate::flock::lock_creating(&judge::judge_lock(&demo.store.dir), libc::LOCK_EX).unwrap();
+    let (result, _) = run_command(&demo, &["--role", "judge"]);
+    let error = result.unwrap_err().text();
+    assert!(error.contains("starting or resuming the judge"), "{error}");
+    drop(held);
+    assert_eq!(
+        rows(&demo, "SELECT session FROM agent"),
+        Vec::<String>::new()
+    );
+}
+
+/// The session of a judge that ran once and ended.
+fn ended_judge(name: &str) -> (Demo, String) {
+    let demo = project_demo(name);
+    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-opus-5-5");
+    fake_claude(&demo, &[&init, RESULT], 0);
+    let (result, out) = run_command(&demo, &["--role", "judge"]);
+    result.unwrap();
+    let session = out
+        .lines()
+        .next()
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .trim_start_matches("agent ")
+        .to_string();
+    (demo, session)
+}
+
+#[test]
+fn a_message_resumes_an_idle_judge_under_the_lock_and_reaches_a_running_one_through_its_inbox() {
+    let (demo, session) = ended_judge("ar-judge-resume");
+    let message = message_file(&demo, "Findings wait.\n");
+    // Another resume holds the lock: this one fails and sends nothing.
+    let held =
+        crate::flock::lock_creating(&judge::judge_lock(&demo.store.dir), libc::LOCK_EX).unwrap();
+    let (result, _) = resume_command(&demo, &["resume", &session, "--message-file", &message]);
+    let error = result.unwrap_err().text();
+    assert!(error.contains("starting or resuming the judge"), "{error}");
+    drop(held);
+    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-opus-5-5");
+    let dir = fake_claude(&demo, &[&init, RESULT], 0);
+    let (result, out) = resume_command(&demo, &["resume", &session, "--message-file", &message]);
+    result.unwrap();
+    assert!(out.contains("resumed in"), "{out}");
+    let args = std::fs::read_to_string(dir.join("args.txt")).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    assert_eq!(args[args.len() - 2..], ["--resume", session.as_str()]);
+    assert!(args.windows(2).any(|pair| pair == ["--name", "demo judge"]));
+    assert_eq!(
+        rows(&demo, "SELECT number FROM agent_process ORDER BY number"),
+        ["Integer(1)", "Integer(2)"]
+    );
+    // The lock is free again once the process is recorded.
+    drop(
+        crate::flock::try_lock_creating(&judge::judge_lock(&demo.store.dir), libc::LOCK_EX)
+            .unwrap()
+            .expect("the resume released the lock"),
+    );
+    // A running judge takes the message in its inbox.
+    let socket = demo.scratch.dir.join("s.sock");
+    let inbox = crate::testing::FakeInbox::listen(&socket);
+    record_running(&demo, &session, &socket);
+    let (result, out) = resume_command(&demo, &["resume", &session, "--message-file", &message]);
+    result.unwrap();
+    assert!(out.contains("reached its inbox"), "{out}");
+    assert!(inbox.received()[0].contains("Findings wait."));
+    let (result, _) = resume_command(&demo, &["resume", &session, "--item", "1"]);
+    assert!(result.unwrap_err().text().contains("takes no item"));
+}
