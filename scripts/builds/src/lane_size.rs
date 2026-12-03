@@ -59,7 +59,7 @@ use crate::output::note;
 use crate::places::Places;
 use crate::prune::Run;
 use crate::queue::{self, Queue};
-use crate::reservations::{self, Capacity, Job};
+use crate::reservations::{self, Capacity};
 use crate::text::{human, minutes_since};
 use boards::app_build::Platform;
 use std::path::PathBuf;
@@ -629,7 +629,7 @@ fn fitting_hosts(
             host: host.name.clone(),
             cores: probe.cores,
         }
-        .request(Job::of_lane(lane).cores());
+        .request(reservations::JOB_CORES);
         if probe.platform.os != crate::host_platform::Os::Mac {
             lacks.push(format!(
                 "{} runs {}, and app builds run only on a Mac",

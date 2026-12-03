@@ -46,7 +46,7 @@ use serde::Deserialize;
 use crate::fail;
 use crate::fail::Result;
 use crate::host::sh_quote;
-use crate::reservations::{DEVICE_CORES, DEVICE_MIB};
+use crate::reservations::{DEVICE_MIB, JOB_CORES};
 
 /// The command that lists a host's simulator runtimes.
 pub const RUNTIMES: &str = "xcrun simctl list runtimes --json";
@@ -122,7 +122,7 @@ pub fn device_count(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result
 }
 
 /// How many devices builds keeps on a host with <said>, what `HARDWARE`
-/// printed: one for each `DEVICE_MIB` of its memory and each `DEVICE_CORES`
+/// printed: one for each `DEVICE_MIB` of its memory and each `JOB_CORES`
 /// of its cores, the fewer of the two, and at least one.
 fn count_of(said: &str) -> Result<usize> {
     let numbers: Vec<u64> = said
@@ -136,7 +136,7 @@ fn count_of(said: &str) -> Result<usize> {
         fail!("`{HARDWARE}` printed {said:?}, not two numbers");
     };
     let by_memory = bytes / (DEVICE_MIB << 20);
-    let by_cores = cores / u64::from(DEVICE_CORES);
+    let by_cores = cores / u64::from(JOB_CORES);
     Ok(by_memory.min(by_cores).max(1) as usize)
 }
 

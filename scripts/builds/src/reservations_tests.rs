@@ -189,7 +189,7 @@ fn a_job_asks_for_at_most_the_cores_of_the_host() {
     let hosts = [capacity("tiny", 2)];
     let reserved = take(&places, &ask(Job::Cargo, &hosts, None));
     assert_eq!(reserved.cores, 2);
-    assert_eq!(capacity("tiny", 1).request(Job::Simulator.cores()), 1);
+    assert_eq!(capacity("tiny", 1).request(JOB_CORES), 1);
 }
 
 #[test]
@@ -387,9 +387,9 @@ fn a_job_waits_while_fewer_than_two_cores_are_free_and_takes_what_frees_up() {
 
 #[test]
 fn a_host_with_one_core_gives_its_core_and_a_two_core_job_takes_two() {
-    assert_eq!(capacity("tiny", 1).least(Job::Cargo.cores()), 1);
-    assert_eq!(capacity("mac", 8).least(Job::Simulator.cores()), 2);
-    assert_eq!(capacity("mac", 8).least(Job::Cargo.cores()), 2);
+    assert_eq!(capacity("tiny", 1).least(JOB_CORES), 1);
+    assert_eq!(capacity("mac", 8).least(JOB_CORES), 2);
+    assert_eq!(capacity("mac", 8).least(JOB_CORES), 2);
 }
 
 #[test]
@@ -529,7 +529,7 @@ fn a_step_reserves_the_memory_and_cores_of_each_simulator_device_it_may_boot() {
     assert_eq!(
         (held.cores, held.memory_kib, held.devices),
         (
-            3 * DEVICE_CORES,
+            3 * JOB_CORES,
             Job::Simulator.memory_kib() + 3 * DEVICE_MIB * 1024,
             3
         )
@@ -549,7 +549,7 @@ fn a_simulator_step_starts_with_the_devices_whose_memory_is_free() {
     assert_eq!(
         (held.cores, held.memory_kib, held.devices),
         (
-            2 * DEVICE_CORES,
+            2 * JOB_CORES,
             Job::Simulator.memory_kib() + 2 * DEVICE_MIB * 1024,
             2
         )
@@ -566,7 +566,7 @@ fn a_simulator_step_with_memory_for_one_device_starts_with_it() {
     let hosts = [capacity("mac", 14)];
     let _cargo = take(&places, &ask(Job::Cargo, &hosts, None));
     let held = take_at_once(&places, &hosts, (Job::Simulator, 3), free(31 * GIB));
-    assert_eq!((held.cores, held.devices), (DEVICE_CORES, 1));
+    assert_eq!((held.cores, held.devices), (JOB_CORES, 1));
 }
 
 /// A running job counts against a host's free memory for the part of its

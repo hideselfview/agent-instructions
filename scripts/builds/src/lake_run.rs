@@ -183,7 +183,7 @@ pub fn run_here(
     let status = lake
         .command
         .args(args)
-        .env(crate::job_memory::VARIABLE, reservation.id())
+        .envs(reservation.variables())
         .status()
         .context(|| "running lake".to_string())?;
     Ok(crate::fail::exit_code(status))

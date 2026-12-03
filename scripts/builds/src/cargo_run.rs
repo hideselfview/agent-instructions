@@ -805,18 +805,10 @@ impl Reserved {
         }
     }
 
-    /// The variable that marks the run's processes as its reservation's job
-    /// (job_memory.rs). A run that inherited its cores has none of its own:
-    /// its processes carry the mark of the job that reserved them.
-    fn mark(&self) -> Option<(&'static str, String)> {
-        match self {
-            Reserved::Inherited(_) => None,
-            Reserved::Held(held) => Some((crate::job_memory::VARIABLE, held.id())),
-        }
-    }
-
-    /// The variables a host's run gets: the cores in `BUILDS_CORES`, and for
-    /// a run that holds its reservation the mark of its processes (`mark`).
+    /// The variables of a run: the cores in `BUILDS_CORES`, and for a run
+    /// that holds its reservation the mark of its processes as the job's
+    /// (job_memory.rs). A run that inherited its cores has no mark of its
+    /// own: its processes carry the mark of the job that reserved them.
     fn variables(&self) -> Vec<(&'static str, String)> {
         match self {
             Reserved::Inherited(cores) => vec![(crate::reservations::VARIABLE, cores.to_string())],
@@ -918,7 +910,7 @@ impl CargoSetup {
             .into_iter()
             .filter(|name| env(name).is_none())
             .map(|name| (name, cores.to_string()))
-            .chain(reservation.mark())
+            .chain(reservation.variables())
             .collect();
         self
     }
@@ -984,7 +976,7 @@ fn run_mutants_here(
         .args(&args[1..])
         .env_remove(HOOK_CHECK_VARIABLE)
         .envs(setup.env())
-        .envs(reservation.mark())
+        .envs(reservation.variables())
         .status()
         .context(|| "running cargo mutants".to_string())?;
     drop(guard);

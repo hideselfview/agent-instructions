@@ -69,15 +69,9 @@ use crate::host_memory::Reading;
 use crate::output::note;
 use crate::places::Places;
 
-/// Cores a `builds cargo` run asks for: a build, test or lint run.
-pub const CARGO: u32 = 4;
-/// Cores an app build's xcodebuild step asks for.
-pub const XCODEBUILD: u32 = 4;
-/// Cores an app build's Gradle step asks for.
-pub const GRADLE: u32 = 4;
-/// Cores a step asks for each simulator device it boots (3.4 at a scene's
-/// launch on 2026-11-29, with xcodebuild's 0.65).
-pub const DEVICE_CORES: u32 = 4;
+/// Cores each job asks for, and a simulator step for each device it boots
+/// (3.4 at a scene's launch on 2026-11-29, with xcodebuild's 0.65).
+pub const JOB_CORES: u32 = 4;
 
 // The memory each kind of job takes, in MiB, rounded up to half a GiB. The
 // figures of the app build steps are the 90th percentile of the peak memory
@@ -129,16 +123,6 @@ pub enum Job {
 }
 
 impl Job {
-    /// The cores the job asks for, before the host's own cores cap them.
-    pub fn cores(self) -> u32 {
-        match self {
-            Job::Cargo => CARGO,
-            Job::Xcodebuild => XCODEBUILD,
-            Job::Gradle => GRADLE,
-            Job::Simulator => DEVICE_CORES,
-        }
-    }
-
     /// The memory the job reserves, in KiB.
     pub fn memory_kib(self) -> u64 {
         1024 * match self {
@@ -300,8 +284,8 @@ impl Ask<'_> {
     /// each one a simulator job boots.
     fn cores(&self, devices: usize) -> u32 {
         match self.job {
-            Job::Simulator => DEVICE_CORES * devices.max(1) as u32,
-            job => job.cores(),
+            Job::Simulator => JOB_CORES * devices.max(1) as u32,
+            _ => JOB_CORES,
         }
     }
 
@@ -321,7 +305,7 @@ impl Ask<'_> {
     /// the most that both cover, up to `simulators`, and at least
     /// `fewest_devices`.
     fn devices(&self, cores: u32, free: Option<u64>) -> usize {
-        let by_cores = (cores / DEVICE_CORES) as usize;
+        let by_cores = (cores / JOB_CORES) as usize;
         let by_memory = free.map_or(self.simulators, |free| {
             (free.saturating_sub(self.job.memory_kib()) / (DEVICE_MIB * 1024)) as usize
         });
@@ -345,18 +329,12 @@ pub struct Reservation {
 }
 
 impl Reservation {
-    /// The id that names the reservation to its job's processes
-    /// (job_memory.rs): its record's name after `reserved.`.
-    pub fn id(&self) -> String {
-        id_of(&self.path)
-    }
-
     /// The variables that give the job's commands its cores (`VARIABLE`) and
     /// mark its processes as the job's (job_memory.rs `VARIABLE`).
     pub fn variables(&self) -> [(&'static str, String); 2] {
         [
             (VARIABLE, self.cores.to_string()),
-            (crate::job_memory::VARIABLE, self.id()),
+            (crate::job_memory::VARIABLE, id_of(&self.path)),
         ]
     }
 
