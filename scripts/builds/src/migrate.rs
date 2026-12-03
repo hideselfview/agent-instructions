@@ -727,13 +727,14 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
 }
 
 /// Drops every design change a store holds and the tables that held them: the
-/// records, how each closed, the waits of items on them and the origin of any
+/// records, how each closed and the commits it landed, the waits of items on them and the origin of any
 /// item or question that one made. A board edit is a change of its branch
 /// now, and the person's approval is a decision.
 fn drop_design_changes(tx: &Connection, found: i64) -> Result<()> {
     tx.execute_batch(
         "UPDATE item SET origin = NULL WHERE origin IN (SELECT id FROM record WHERE kind = 'design');
          UPDATE question SET origin = NULL WHERE origin IN (SELECT id FROM record WHERE kind = 'design');
+         DELETE FROM closing_commit WHERE record_id IN (SELECT id FROM record WHERE kind = 'design');
          DELETE FROM closing WHERE kind = 'design';
          DROP TABLE item_wait_design;
          DROP TABLE design_session;

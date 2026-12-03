@@ -3040,3 +3040,37 @@ fn a_store_from_before_judge_agents_keeps_its_agents_and_takes_a_judge() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store that holds a landed design change loses the change with its
+/// closing and the closing's commits, and equals a fresh schema.
+#[test]
+fn a_store_with_a_landed_design_change_drops_it_with_its_commits() {
+    let scratch = Scratch::new("move-landed-design");
+    let places = scratch.places();
+    let path = scratch.dir.join(DATABASE);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&db::schema_with_design()).unwrap();
+        conn.pragma_update(None, "user_version", BEFORE_NO_DESIGN_CHANGES_STAMP)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO repo (name) VALUES ('bae');
+             INSERT INTO record (id, kind, opened_at, opened_by) VALUES (1, 'design', 70, 'design-session');
+             INSERT INTO design (id, title, details, repo, worktree) VALUES (1, 'Rows', 'Draws rows.', 'bae', '/w');
+             INSERT INTO closing (record_id, kind, how, at, by) VALUES (1, 'design', 'landed', 80, 'coordinator');
+             INSERT INTO closing_commit (record_id, how, position, sha) \
+             VALUES (1, 'landed', 0, '0123456789abcdef0123456789abcdef01234567');",
+        )
+        .unwrap();
+    }
+    move_store(&places, &path, 0).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    let commits: i64 = conn
+        .query_row("SELECT COUNT(*) FROM closing_commit", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(commits, 0);
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}
