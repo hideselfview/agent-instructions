@@ -50,7 +50,6 @@ pub fn sources(rules_root: &Path, project: &str) -> Result<Vec<Source>> {
         crate::ack::text::Text::for_roles(&crate::ack::text::Role::ALL)
             .sections
             .into_iter()
-            .filter(|section| !section.is_entry())
             .map(|section| Source {
                 name: section.name,
                 text: section.text,

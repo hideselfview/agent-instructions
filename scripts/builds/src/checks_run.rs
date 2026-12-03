@@ -205,7 +205,7 @@ fn z_list(text: &str) -> Vec<String> {
 }
 
 /// `git diff --cached --name-only --diff-filter=ACMR`.
-fn staged(top: &Path) -> Result<Vec<String>> {
+pub fn staged(top: &Path) -> Result<Vec<String>> {
     let text = git_text(
         git(top).args([
             "diff",

@@ -143,11 +143,6 @@ impl Section {
     pub fn hash(&self) -> String {
         format!("{:08x}", crate::text::fnv1a(&self.text))
     }
-
-    /// Whether the section is an entry of the help changelog.
-    pub fn is_entry(&self) -> bool {
-        is_entry_name(&self.name)
-    }
 }
 
 fn is_entry_name(name: &str) -> bool {
@@ -168,10 +163,13 @@ fn entries(changelog: &str) -> Vec<Section> {
         .collect()
 }
 
-/// The whole text, its sections in the order builds lists them.
+/// The whole text: its sections in the order builds lists them, and the
+/// entries of the help changelog, which an agent that acknowledged an older
+/// text reads in place of the sections that changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Text {
     pub sections: Vec<Section>,
+    pub entries: Vec<Section>,
 }
 
 impl Text {
@@ -207,8 +205,10 @@ impl Text {
                 }));
             }
         }
-        sections.extend(entries(changelog));
-        Text { sections }
+        Text {
+            sections,
+            entries: entries(changelog),
+        }
     }
 
     /// The roles whose sections <known> (each section's name and hash) holds.
@@ -219,10 +219,20 @@ impl Text {
             .collect()
     }
 
+    /// Every section, then every entry, in the order `parts` prints them.
+    fn shown(&self) -> Vec<&Section> {
+        self.sections.iter().chain(&self.entries).collect()
+    }
+
+    /// Whether the text has nothing to read.
+    pub fn is_empty(&self) -> bool {
+        self.sections.is_empty() && self.entries.is_empty()
+    }
+
     /// The version: the hash of every section's name and text, in order.
     pub fn version(&self) -> String {
         let mut whole = String::new();
-        for section in &self.sections {
+        for section in self.shown() {
             whole.push_str(&section.name);
             whole.push('\0');
             whole.push_str(&section.text);
@@ -233,8 +243,8 @@ impl Text {
 
     /// Each section's name and hash, as an acknowledgement keeps them.
     pub fn hashes(&self) -> Vec<(String, String)> {
-        self.sections
-            .iter()
+        self.shown()
+            .into_iter()
             .map(|section| (section.name.clone(), section.hash()))
             .collect()
     }
@@ -255,25 +265,22 @@ impl Text {
                 .any(|(name, hash)| *name == section.name && *hash == section.hash())
         };
         let existing = known.iter().any(|(name, _)| !is_entry_name(name));
-        let new_entries = existing
-            && self
-                .sections
-                .iter()
-                .any(|section| section.is_entry() && !knows(section));
+        let entries: Vec<Section> = self
+            .entries
+            .iter()
+            .filter(|entry| existing && !knows(entry))
+            .cloned()
+            .collect();
         let sections = self
             .sections
             .iter()
             .filter(|section| !knows(section))
             .filter(|section| {
-                if section.is_entry() {
-                    new_entries
-                } else {
-                    !(new_entries && known.iter().any(|(name, _)| *name == section.name))
-                }
+                entries.is_empty() || !known.iter().any(|(name, _)| *name == section.name)
             })
             .cloned()
             .collect();
-        Text { sections }
+        Text { sections, entries }
     }
 
     /// The names of the sections that <acknowledged> (each section's name and
@@ -293,7 +300,7 @@ impl Text {
     /// line that names it, and a part that starts inside a section says so
     /// on its first line.
     pub fn parts(&self) -> Vec<Vec<String>> {
-        let sections = &self.sections;
+        let sections = self.shown();
         let count = sections.len();
         let mut parts: Vec<Vec<String>> = Vec::new();
         let mut lines: Vec<String> = Vec::new();

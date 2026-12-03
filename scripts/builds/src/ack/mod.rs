@@ -233,12 +233,12 @@ impl Agent {
             return Ok(Standing::Current);
         }
         match last {
-            None if !unread.sections.is_empty() => return Ok(Standing::NotAcknowledged),
+            None if !unread.is_empty() => return Ok(Standing::NotAcknowledged),
             None => {}
             Some(_) => {
                 let kept =
                     record::acknowledged_sections(&tx, &self.caller.session, &self.caller.id)?;
-                if !unread.sections.is_empty() || !text.removed_since(&kept).is_empty() {
+                if !unread.is_empty() || !text.removed_since(&kept).is_empty() {
                     return Ok(Standing::Changed);
                 }
             }
@@ -371,7 +371,7 @@ fn start(places: &Places, agent: &Agent, text: &Text, now: i64) -> Result<String
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .sql()?;
-    if unread.sections.is_empty() {
+    if unread.is_empty() {
         let removed = text.removed_since(&record::acknowledged_sections(
             &tx,
             &agent.caller.session,
@@ -414,13 +414,12 @@ fn start(places: &Places, agent: &Agent, text: &Text, now: i64) -> Result<String
     let skipped: Vec<&str> = text
         .sections
         .iter()
-        .filter(|section| !section.is_entry())
         .filter(|section| !unread.sections.iter().any(|s| s.name == section.name))
         .map(|section| section.name.as_str())
         .collect();
     let skipped = if skipped.is_empty() {
         String::new()
-    } else if unread.sections.iter().any(|section| section.is_entry()) {
+    } else if !unread.entries.is_empty() {
         format!(
             "This reading leaves out the sections you acknowledged in this session: {}. Each entry below says how one of them changed since.\n",
             skipped.join(", ")

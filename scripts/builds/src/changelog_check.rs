@@ -10,7 +10,6 @@
 
 use std::path::Path;
 
-use crate::args::Args;
 use crate::fail;
 use crate::fail::Result;
 use boards::{git, git_text};
@@ -31,7 +30,6 @@ pub fn is_entry(line: &str) -> bool {
         .is_some_and(|(before, now)| {
             !before.trim().trim_end_matches('.').trim().is_empty()
                 && !now.trim().trim_end_matches('.').trim().is_empty()
-                && !line.contains('\n')
         })
 }
 
@@ -63,22 +61,10 @@ pub fn refusal(staged: &[String], added: &[String]) -> Option<String> {
     None
 }
 
-/// `builds checks changelog [<worktree>]`.
-pub fn cmd(args: &Args) -> Result<()> {
-    let worktree = args
-        .positional()
-        .first()
-        .map_or(Path::new("."), |worktree| Path::new(worktree.as_str()));
-    let top = git_text(
-        git(worktree).args(["rev-parse", "--show-toplevel"]),
-        "find the top of the worktree",
-    )?;
-    let top = Path::new(top.trim());
-    let staged = git_text(
-        git(top).args(["diff", "--cached", "--name-only", "--diff-filter=ACMR"]),
-        "list the staged files",
-    )?;
-    let staged: Vec<String> = staged.lines().map(str::to_string).collect();
+/// `builds checks changelog`, which the hook runs in the repo's top.
+pub fn cmd() -> Result<()> {
+    let top = Path::new(".");
+    let staged = crate::checks_run::staged(top)?;
     let diff = git_text(
         git(top).args([
             "diff",

@@ -1,11 +1,7 @@
 use super::*;
 
 fn names(text: &Text) -> Vec<String> {
-    text.sections
-        .iter()
-        .filter(|s| !s.is_entry())
-        .map(|s| s.name.clone())
-        .collect()
+    text.sections.iter().map(|s| s.name.clone()).collect()
 }
 
 const OLD_ENTRY: &str = "Before: agents re-read whole sections. Now: they read a line.";
@@ -28,9 +24,9 @@ fn an_agent_that_acknowledged_an_older_text_reads_only_the_entries_since_it() {
     let known = older.hashes();
     let newer = reworded(with_changelog(&format!("{OLD_ENTRY}\n{NEW_ENTRY}\n")));
     let unread = newer.unread(&known);
-    assert_eq!(unread.sections.len(), 1, "{unread:?}");
-    assert!(unread.sections[0].is_entry());
-    assert_eq!(unread.sections[0].text, format!("{NEW_ENTRY}\n"));
+    assert!(unread.sections.is_empty(), "{unread:?}");
+    assert_eq!(unread.entries.len(), 1, "{unread:?}");
+    assert_eq!(unread.entries[0].text, format!("{NEW_ENTRY}\n"));
 }
 
 #[test]
@@ -38,7 +34,7 @@ fn an_agent_with_no_acknowledgement_reads_the_full_text_and_no_entry() {
     let text = with_changelog(&format!("{OLD_ENTRY}\n{NEW_ENTRY}\n"));
     let unread = text.unread(&[]);
     assert_eq!(names(&unread), names(&text));
-    assert!(unread.sections.iter().all(|s| !s.is_entry()));
+    assert!(unread.entries.is_empty());
 }
 
 #[test]
@@ -61,7 +57,7 @@ fn a_section_the_agent_never_acknowledged_is_read_whole_beside_the_entries() {
             "builds help lists overview, the order of the stack"
         ]
     );
-    assert_eq!(unread.sections.iter().filter(|s| s.is_entry()).count(), 1);
+    assert_eq!(unread.entries.len(), 1);
 }
 
 #[test]
@@ -149,7 +145,7 @@ fn each_role_adds_the_sections_of_its_role() {
 fn every_section_of_every_page_is_read_by_some_role_and_none_is_lost() {
     let everything = Text::for_roles(&Role::ALL);
     let mut held: Vec<String> = Vec::new();
-    for section in everything.sections.iter().filter(|s| !s.is_entry()) {
+    for section in &everything.sections {
         held.extend(
             crate::help::sections(&section.text)
                 .into_iter()
@@ -165,12 +161,7 @@ fn every_section_of_every_page_is_read_by_some_role_and_none_is_lost() {
     want.sort();
     assert_eq!(held, want);
     let lines = |text: &str| text.lines().filter(|l| !l.is_empty()).count();
-    let held_lines: usize = everything
-        .sections
-        .iter()
-        .filter(|s| !s.is_entry())
-        .map(|s| lines(&s.text))
-        .sum();
+    let held_lines: usize = everything.sections.iter().map(|s| lines(&s.text)).sum();
     assert_eq!(
         held_lines,
         lines(crate::help::WORKFLOW_HELP) + lines(crate::help::LISTS_OVERVIEW)
@@ -212,6 +203,7 @@ fn long_text() -> Text {
     };
     Text {
         sections: vec![section("first", 600), section("second", 50)],
+        entries: vec![],
     }
 }
 

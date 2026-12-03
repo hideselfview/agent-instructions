@@ -629,7 +629,7 @@ fn run(
             },
             args,
         ),
-        Checks(checks::Changelog) => changelog_check::cmd(args),
+        Checks(checks::Changelog) => changelog_check::cmd(),
         Checks(checks::Tests) => checks_run::cmd_tests(
             crate::checks::Machine {
                 places: &Places::from_env()?,

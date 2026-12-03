@@ -297,7 +297,7 @@ declare! {
             ];
             List => [["checks", "list"]], ["builds checks list [<worktree>]"];
             Tests => [["checks", "tests"]], ["builds checks tests --since <rev> [--run]"];
-            Changelog => [["checks", "changelog"]], ["builds checks changelog [<worktree>]"];
+            Changelog => [["checks", "changelog"]], ["builds checks changelog"];
         }
         Review(review::Review) {
             /// `review <worktree>`, and `review run <worktree>`.
