@@ -209,10 +209,12 @@ pub fn empty_now(places: &Places) -> Result<()> {
                 // Waits for a removal already running. Its slot is then gone.
                 match lock_folder(&slot) {
                     Ok(_held) => {
-                        // No eviction of this process removes it: it is a
-                        // slot an earlier process left.
-                        places.count_deleted();
-                        remove_or_warn(&slot);
+                        // A removal this process started has finished by
+                        // now and counted itself: only a slot that is still
+                        // there is one an earlier process left.
+                        if slot.exists() && remove_or_warn(&slot) {
+                            places.count_deleted();
+                        }
                     }
                     Err(_) if !slot.exists() => {}
                     Err(error) => return Err(error),
