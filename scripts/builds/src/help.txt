@@ -3597,9 +3597,11 @@ reports that line and lists it as needing action when no cleanup has finished
 in 12 hours.
 
 `builds setup`, `builds new`, `item take`, `app-build`, `cargo`, `land` and
-`health` never walk or delete. Under the floor they ask the service to run and
-go on. Under the hard floor, where a build would fail, they fail and say the
-service's state and what its last cleanup did. `builds prune` asks the service
+`health` never walk or delete. `setup`, which runs before every hook and build,
+checks the floors: under the floor it asks the service to run and goes on, and
+under the hard floor, where a build would fail, it fails and says the service's
+state and what its last cleanup did. Provisioning an app checkout that needs
+room asks the service and waits for that cleanup to end. `builds prune` asks the service
 to run, with its --idle options, or says that a cleanup runs; `builds prune
 --dry-run` runs here, deletes nothing and says what a cleanup would delete.
 

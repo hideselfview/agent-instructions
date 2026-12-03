@@ -6,9 +6,10 @@
 //! unit inside a folder it keeps.
 //!
 //! `builds setup`, `builds cargo`, provisioning, landing and health delete
-//! nothing. Under the floor they ask for a cleanup (`require_room`) and go
-//! on; under the hard floor, where a build would fail, they fail and say what
-//! the service is doing. `builds prune` asks for a cleanup too, with the
+//! nothing. `setup`, which runs before every hook and build, asks for a
+//! cleanup under the floor (`require_room`) and goes on; under the hard
+//! floor, where a build would fail, it fails and says what the service is
+//! doing. Provisioning an app checkout asks and waits (`ask_and_wait`). `builds prune` asks for a cleanup too, with the
 //! options it was given.
 //!
 //! At most one cleanup runs on a host at a time: it holds the cleanup lock
@@ -199,12 +200,23 @@ pub fn ask(tool: &Tool, request: Request) -> Result<Asked> {
 /// Asks for a cleanup and waits until it ends: for a command that cannot go
 /// on without the space, such as the provisioning of an app checkout.
 pub fn ask_and_wait(tool: &Tool) -> Result<()> {
+    let before = last(&tool.places)?;
     ask(tool, Request::default())?;
     let started = Instant::now();
+    // The manager starts the job on its own, so nothing tells this process
+    // when it begins: it begins once the lock is held or a cleanup has
+    // recorded its end. A job that does neither in START_LIMIT failed to
+    // start, which this says.
     while !is_running(&tool.places)? {
-        if started.elapsed() > START_LIMIT {
-            // It may have run and ended between two looks.
+        if last(&tool.places)? != before {
             return Ok(());
+        }
+        if started.elapsed() > START_LIMIT {
+            fail!(
+                "the cleanup service did not start a cleanup within {}s. {}",
+                START_LIMIT.as_secs(),
+                state(tool)
+            );
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -233,10 +245,10 @@ pub fn state(tool: &Tool) -> String {
         Ok(None) => "no cleanup has finished".to_string(),
         Err(error) => error.text(),
     };
-    let running = if is_running(&tool.places).unwrap_or(false) {
-        "; a cleanup runs now"
-    } else {
-        ""
+    let running = match is_running(&tool.places) {
+        Ok(true) => "; a cleanup runs now".to_string(),
+        Ok(false) => String::new(),
+        Err(error) => format!("; whether a cleanup runs is unknown: {}", error.text()),
     };
     format!("{job}; {last}{running}")
 }
@@ -261,9 +273,9 @@ pub fn require_room(tool: &Tool) -> Result<()> {
             human(hard),
             state(tool),
             match asked {
-                Ok(Asked::Started) => "builds asked it to run a cleanup",
-                Ok(Asked::AlreadyRunning) => "a cleanup is running now",
-                Err(_) => "builds could not ask it to run a cleanup",
+                Ok(Asked::Started) => "builds asked it to run a cleanup".to_string(),
+                Ok(Asked::AlreadyRunning) => "a cleanup is running now".to_string(),
+                Err(error) => format!("builds could not ask it to run a cleanup: {}", error.text()),
             }
         );
     }
