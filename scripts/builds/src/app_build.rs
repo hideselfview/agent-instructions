@@ -1585,6 +1585,9 @@ struct StepsWith<'a> {
     /// The project of the app build, which a step on a host carries so that
     /// its `builds cargo` runs take a compile slot there.
     project: Option<&'a str>,
+    /// Where the project's store is, which records a step's `builds cargo`
+    /// runs.
+    places: &'a Places,
 }
 
 /// What a step measured, as `MeasureFile::read` or `RemoteApp::take_results`
@@ -1672,7 +1675,7 @@ fn run_remote_step(
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
     let taken = with
         .project
-        .map(|project| remote.database_of_project(project))
+        .map(|project| Ok(crate::lists::store::Store::named(with.places, project)?.database()))
         .transpose()
         .and_then(|database| remote.take_results(&files, database.as_deref()));
     *measures = read_measures(taken, &step.name);
@@ -3296,6 +3299,7 @@ impl<'a> LaneBuild<'a> {
             programs: self.programs,
             watch: crate::app_platform::of(self.lane).builds_with_xcode(),
             project: self.request.of.project,
+            places: self.places,
         };
         let results = config.results_of(self.lane);
         let ran = (|| {

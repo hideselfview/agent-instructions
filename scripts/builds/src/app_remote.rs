@@ -611,12 +611,6 @@ impl<'a> RemoteApp<'a> {
         Ok((held, files))
     }
 
-    /// The database of the project <project>'s store on this Mac, which
-    /// records the cargo runs of the checkout's steps (`take_results`).
-    pub fn database_of_project(&self, project: &str) -> Result<PathBuf> {
-        Ok(crate::lists::store::Store::named(&self.places, project)?.database())
-    }
-
     /// What the step that wrote <files> left on the host: its measures, None
     /// when it left none (`MeasureFile::read`), and the rows of its `builds
     /// cargo` runs, which the function records in the database at <database>

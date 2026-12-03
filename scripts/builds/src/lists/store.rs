@@ -648,10 +648,9 @@ pub fn database_of(
     checkout: &Checkout,
     flag: Option<&str>,
 ) -> Result<Option<std::path::PathBuf>> {
-    Ok(
-        project_of(places, checkout, flag)?
-            .map(|project| places.lists.join(project).join(DATABASE)),
-    )
+    project_of(places, checkout, flag)?
+        .map(|project| Ok(Store::named(places, &project)?.database()))
+        .transpose()
 }
 
 /// The project <checkout>'s work is in, or None when its repo is in none:

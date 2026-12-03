@@ -640,7 +640,9 @@ fn a_step_on_a_host_runs_under_its_measure_and_brings_back_its_measures_and_carg
     std::fs::set_permissions(there.join("builds"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let worktree = app.locate().unwrap();
     std::fs::create_dir_all(format!("{worktree}.job")).unwrap();
-    let database = s.places.lists.join("demo").join(crate::db::DATABASE);
+    let database = crate::lists::store::Store::named(&s.places, "demo")
+        .unwrap()
+        .database();
     std::fs::create_dir_all(database.parent().unwrap()).unwrap();
     assert_eq!(app.take_results(&files, Some(&database)).unwrap(), None);
     assert!(!database.exists(), "no row, so nothing recorded");
