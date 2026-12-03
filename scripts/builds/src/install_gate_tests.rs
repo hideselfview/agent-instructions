@@ -435,27 +435,24 @@ fn health_distinguishes_an_install_handoff_from_an_idle_lock() {
     assert_eq!(waiting(&places).unwrap(), InstallRead::Handoff);
 }
 
+/// An install that runs while an app build waits for its lanes waits for no
+/// use of the build, and the lane that starts meanwhile waits at the closed
+/// gate until the install ends, then runs on its parent's programs.
 #[test]
-fn an_app_build_lane_does_not_wait_at_the_gate_install_closed_for_its_parent() {
+fn an_app_build_lane_that_starts_during_an_install_waits_for_it_and_runs() {
     let scratch = Scratch::new("install-lane-parent");
     let places = scratch.places();
     let quiet = &mut |_: &str| {};
-    // The parent of the lane keeps a connection open while it waits for the lane.
     let Entered::Start(parent) =
         PerConnection::enter(places.clone(), 21, "app-build", "10:00:00", None, quiet).unwrap()
     else {
         panic!("the connections gate is open");
     };
     let parent_generation = parent.generation;
-    let connection = parent.take().unwrap();
+    // The parent has no connection open while it waits for its lanes.
     let (closer, install) = closing(&places);
-    assert_eq!(
-        next(&install),
-        said("waiting for process 21, builds app-build, since 10:00:00"),
-        "install waits for the parent's open connection"
-    );
-    // The lane starts while install waits for its parent: it cannot wait for
-    // install, which waits for the lane's parent, which waits for the lane.
+    assert_eq!(next(&install), Event::Done(true));
+    let closed = closer.join().unwrap();
     let (events, lane) = channel();
     let starter = {
         let places = places.clone();
@@ -466,18 +463,39 @@ fn an_app_build_lane_does_not_wait_at_the_gate_install_closed_for_its_parent() {
                 "app-build lane",
                 "10:00:01",
                 Some(parent_generation),
-                &mut |_| {},
+                &mut |line| events.send(line.to_string()).unwrap(),
             );
-            events.send(entered.is_err()).unwrap();
+            let Ok(Entered::Start(lane)) = entered else {
+                panic!("the lane starts");
+            };
+            lane
         })
     };
-    assert!(
-        lane.recv_timeout(PATIENCE).expect("the lane does not wait"),
-        "the lane refuses to start and says to run the build again"
+    assert_eq!(
+        lane.recv_timeout(PATIENCE).unwrap(),
+        WAITS_FOR_MOVE,
+        "the lane waits for the install"
     );
-    starter.join().unwrap();
+    drop(closed);
+    let lane = starter.join().unwrap();
+    assert!(
+        lane.install_ran().unwrap(),
+        "the lane counts the install that ran since its parent started"
+    );
+    assert!(lane.take().unwrap().is_some());
+}
+
+#[test]
+fn a_process_with_a_connection_open_cannot_wait_for_its_lanes() {
+    let scratch = Scratch::new("install-lane-no-connection");
+    use_per_connection(PerConnection::new(scratch.places(), 41, "app-build", "10:00:00").unwrap());
+    require_no_connection("its lanes").unwrap();
+    let connection = for_connection().unwrap().unwrap();
+    let said = require_no_connection("its lanes").unwrap_err().text();
+    assert!(
+        said.contains("store connection open while it waits for its lanes"),
+        "{said}"
+    );
     drop(connection);
-    drop(parent);
-    assert_eq!(next(&install), Event::Done(true));
-    drop(closer.join().unwrap());
+    require_no_connection("its lanes").unwrap();
 }

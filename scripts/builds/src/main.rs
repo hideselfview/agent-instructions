@@ -495,8 +495,8 @@ fn failure_code(command: &str) -> u8 {
 /// (`Command::stores`). <args> is the command line after the program.
 /// Returns the use the command holds for its life, or None when the command
 /// takes a use per store connection, takes none, or runs under a holder's
-/// use. An app build lane refuses to start if its parent picked its program
-/// before an install moved the stores. Other commands that waited at a closed
+/// use. An app build lane waits at a closed gate and counts the installs from
+/// its parent's generation. Other commands that waited at a closed
 /// gate run the program at the same path in their place, with the same
 /// arguments.
 ///

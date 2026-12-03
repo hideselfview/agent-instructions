@@ -3939,6 +3939,7 @@ pub fn run_lanes(
     needs_only: &[Lane],
     fresh: bool,
 ) -> Result<()> {
+    install_gate::require_no_connection("its lanes")?;
     let pids = lane_pid_slots(lanes.len());
     unsafe {
         for signal in lock::STOP_SIGNALS {

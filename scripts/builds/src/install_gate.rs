@@ -26,11 +26,9 @@
 //! - Every other command takes a connection use while each store connection
 //!   it opens is open. Its writes are each one short transaction, so a
 //!   command such as `builds cargo test` holds no use while it builds. An
-//!   app build's lane is such a command: it refuses to start if an install
-//!   changed the generation since its parent started. After the lane starts,
-//!   an install waits for none of its steps. The lane hands its run to the
-//!   installed builds if the generation changes while it builds
-//!   (handed_runs.rs).
+//!   app build's lane is such a command. An install waits for none of its
+//!   steps. The lane hands its run to the installed builds if the generation
+//!   changed since its parent started (handed_runs.rs).
 //!
 //! Install first takes the install lock, which it holds until its program
 //! is on PATH, so a second install waits for it, and no install moves a
@@ -49,11 +47,13 @@
 //! gate; the others keep working.
 //!
 //! A command that finds a gate closed when it starts waits until the gate
-//! opens. A lane started by an app build never waits: its parent may have a
-//! connection open that install waits for, so the lane fails and the app
-//! build runs again. Otherwise the lane compares generations while holding
-//! the connections gate open. Other commands run the program at their own
-//! path in their place. A connection that finds the gate closed waits too,
+//! opens. A lane started by an app build waits too, then goes on whatever
+//! the generation: it runs the programs its parent started with and counts
+//! the installs from its parent's generation, so a write it makes after an
+//! install moved the stores goes to the installed builds (handed_runs.rs).
+//! An app build holds no connection while it waits for its lanes, so a lane
+//! at the gate never waits for an install that waits for the lane's parent.
+//! Other commands run the program at their own path in their place. A connection that finds the gate closed waits too,
 //! then opens the store; when install moved it to another schema, db.rs
 //! refuses it and says to run the command again.
 //!
@@ -222,20 +222,6 @@ fn pass(
     Ok((gate, was_open))
 }
 
-/// Passes the connections gate for an app build's lane: a shared lock on it
-/// when it is open. Fails when install closed it, since the lane's parent may
-/// be what install waits for.
-fn pass_without_waiting(places: &Places) -> Result<File> {
-    let path = Kind::Connection.gate(places);
-    let gate = open(&path)?;
-    if !try_lock(&gate, libc::LOCK_SH, &path)? {
-        fail!(
-            "builds install runs, so the app build lane cannot start. Run builds app-build again."
-        );
-    }
-    Ok(gate)
-}
-
 fn pass_lock(
     file: &File,
     path: &Path,
@@ -354,35 +340,45 @@ impl PerConnection {
         parent_generation: Option<u64>,
         say: &mut dyn FnMut(&str),
     ) -> Result<Entered<Self>> {
-        let _gate = match parent_generation {
-            // The parent of a lane waits for the lane, and may have a
-            // connection open that install waits for: a lane that waited for
-            // install would wait for its own parent's wait.
-            Some(_) => pass_without_waiting(&places)?,
-            None => match pass(&places, Kind::Connection, pid, RUNS_AGAIN, say)? {
-                (gate, true) => gate,
-                (_, false) => return Ok(Entered::RunAgain),
-            },
+        let waiting = if parent_generation.is_some() {
+            WAITS_FOR_MOVE
+        } else {
+            RUNS_AGAIN
         };
-        let uses = Self::new(places, pid, what, since)?;
-        if parent_generation.is_some_and(|parent| parent != uses.generation) {
-            fail!(
-                "builds install ran before the app build lane started. Run builds app-build again."
-            );
+        let (_gate, was_open) = pass(&places, Kind::Connection, pid, waiting, say)?;
+        if !was_open && parent_generation.is_none() {
+            return Ok(Entered::RunAgain);
         }
-        Ok(Entered::Start(uses))
+        Ok(Entered::Start(match parent_generation {
+            Some(parent) => Self::counting_from(places, pid, what, since, parent),
+            None => Self::new(places, pid, what, since)?,
+        }))
     }
 
     pub fn new(places: Places, pid: u32, what: &str, since: &str) -> Result<PerConnection> {
-        Ok(PerConnection {
-            generation: generation(&places)?,
+        let installs = generation(&places)?;
+        Ok(Self::counting_from(places, pid, what, since, installs))
+    }
+
+    /// A process that counts the installs from <generation>: a lane counts
+    /// from the generation of the app build that started it, since it runs
+    /// the programs that build started with.
+    fn counting_from(
+        places: Places,
+        pid: u32,
+        what: &str,
+        since: &str,
+        generation: u64,
+    ) -> PerConnection {
+        PerConnection {
+            generation,
             places,
             pid,
             what: what.to_string(),
             since: since.to_string(),
             shared: Mutex::new(Weak::new()),
             holding: AtomicBool::new(false),
-        })
+        }
     }
 
     /// Takes a command use that the process holds until it drops the value
@@ -494,6 +490,24 @@ impl ConnectionUse {
 /// This process's connection uses, when it takes them. `use_per_connection`
 /// sets it once, when the process starts.
 static PER_CONNECTION: OnceLock<PerConnection> = OnceLock::new();
+
+/// Fails when this process has a store connection open. A command that waits
+/// for builds commands it started, such as an app build waiting for its lanes,
+/// holds none: install waits for every open connection, and those commands may
+/// wait at the gate install closed.
+pub fn require_no_connection(waiting_for: &str) -> Result<()> {
+    let Some(per_connection) = PER_CONNECTION.get() else {
+        return Ok(());
+    };
+    let shared = per_connection
+        .shared
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if shared.strong_count() > 0 {
+        fail!("this command holds a store connection open while it waits for {waiting_for}");
+    }
+    Ok(())
+}
 
 /// Gives a lane the install generation of the app build that starts it.
 /// A parent covered by another command's use needs no generation to compare.
