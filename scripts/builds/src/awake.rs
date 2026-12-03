@@ -333,8 +333,6 @@ impl crate::command::Command {
                 host::Add
                 | host::Setup
                 | host::SetupHere
-                | host::SpeedHere
-                | host::Band
                 | host::List
                 | host::Cache
                 | host::Remove

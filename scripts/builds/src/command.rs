@@ -252,11 +252,6 @@ declare! {
                 "builds host setup local",
             ];
             SetupHere => [["host", "setup-here"]], ["builds host setup-here [<version>...]"];
-            SpeedHere => [["host", "speed-here"]], ["builds host speed-here"];
-            Band => [["host", "band"]], [
-                "builds host band <name> <low> <high>",
-                "builds host band <name> clear",
-            ];
             List => [["host", "list"]], ["builds host list"];
             Cache => [["host", "cache"]], ["builds host cache"];
             Remove => [["host", "remove"]], ["builds host remove <name>"];

@@ -31,7 +31,7 @@ use crate::awake::KeepAwake;
 use crate::checkout::Checkout;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::host::{self, Host, LINUX_ROOT, REMOTE_ROOT, Ssh, VOLUME, choose, clone_path, sh_quote};
+use crate::host::{self, Host, LINUX_ROOT, REMOTE_ROOT, Ssh, VOLUME, clone_path, sh_quote};
 use crate::host_platform::Os;
 use crate::job_claim::Holders;
 use crate::output::note;
@@ -1293,23 +1293,32 @@ pub fn run_job(
     }
 }
 
-/// The host a job runs on, the OS it runs, and the line that says why
-/// `pick_host` picked it.
+/// The host a job runs on, the OS it runs, the line that says why
+/// `pick_host` picked it, and the cores and memory the job reserved there,
+/// which it keeps until the value drops.
 pub struct Picked {
     pub host: Host,
     pub os: Os,
     pub why: String,
+    pub _reservation: crate::reservations::Reservation,
 }
 
-/// Picks the host: the one named, or the least loaded, which runs this
-/// machine's OS (`host::choose`).
+/// Picks the host and reserves the job's cores and memory there, as a
+/// `builds cargo` run does (reservations.rs): the one named, or the one of
+/// this machine's OS above the free-disk floor with the most unreserved
+/// cores. A job that fits no host waits in line, at <priority>; <what> names
+/// it for the lines that say who holds cores.
 pub fn pick_host(
     places: &Places,
     ssh: &Ssh,
     floor_kib: u64,
     named: Option<&str>,
+    priority: crate::reservations::Priority,
+    what: &str,
 ) -> Result<Picked> {
     let hosts = host::all(places)?;
+    let mut skipped = Vec::new();
+    let mut candidates: Vec<(Host, host::Probe)> = Vec::new();
     match named {
         Some(name) => {
             let Some(found) = hosts.into_iter().find(|host| host.name == name) else {
@@ -1318,23 +1327,83 @@ pub fn pick_host(
             // A named host that does not answer fails the job; nothing falls
             // back to another.
             match host::probe(places, ssh, &found) {
-                Ok(probe) => Ok(Picked {
-                    host: found,
-                    os: probe.platform.os,
-                    why: format!("host {name}, named with --host"),
-                }),
+                Ok(probe) => candidates.push((found, probe)),
                 Err(error) => fail!("host {name} is not reachable: {error}"),
             }
         }
         None => {
-            let (host, why) = choose(&host::probe_all(places, ssh, hosts), floor_kib)?;
-            Ok(Picked {
-                host,
-                os: Os::here(),
-                why,
-            })
+            let here = Os::here();
+            for (host, probe) in host::probe_all(places, ssh, hosts) {
+                if let Some(why) = host::passed_over(&host, &probe, floor_kib) {
+                    skipped.push(why.to_string());
+                } else if let Ok(probe) = probe {
+                    if probe.platform.os == here {
+                        candidates.push((host, probe));
+                    } else {
+                        skipped.push(format!(
+                            "{} runs {}, not {}",
+                            host.name,
+                            probe.platform.os.word(),
+                            here.word()
+                        ));
+                    }
+                }
+            }
         }
     }
+    if candidates.is_empty() {
+        fail!("no host can take the job: {}", skipped.join("; "));
+    }
+    let capacities: Vec<crate::reservations::Capacity> = candidates
+        .iter()
+        .map(|(host, probe)| crate::reservations::Capacity {
+            host: host.name.clone(),
+            cores: probe.cores,
+        })
+        .collect();
+    let Some(reservation) = crate::reservations::reserve(
+        places,
+        &crate::reservations::Ask {
+            job: crate::reservations::Job::Cargo,
+            priority,
+            what,
+            hosts: &capacities,
+            preferred: None,
+            simulators: 0,
+            available: &|name| {
+                let (host, _) = candidates
+                    .iter()
+                    .find(|(host, _)| host.name == name)
+                    .expect("the ledger asks only for the hosts it was given");
+                crate::host_memory::available_kib(ssh, host)
+            },
+        },
+        &|words| note(words),
+        &crate::lock::takeover_stopped,
+    )?
+    else {
+        fail!("stopped while waiting for cores");
+    };
+    let (host, probe) = candidates
+        .into_iter()
+        .find(|(host, _)| host.name == reservation.host)
+        .expect("the reservation is on a host that was asked");
+    let mut why = match named {
+        Some(name) => format!("host {name}, named with --host"),
+        None => format!(
+            "host {}, with {} of its {} cores reserved",
+            host.name, reservation.cores, probe.cores
+        ),
+    };
+    for skipped in skipped {
+        why.push_str(&format!("; {skipped}"));
+    }
+    Ok(Picked {
+        host,
+        os: probe.platform.os,
+        why,
+        _reservation: reservation,
+    })
 }
 
 /// Runs <request> on <host>, which runs <os>, as `run_job` does. Only one
@@ -1402,11 +1471,15 @@ pub fn cmd_step(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> 
 pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
     let request = parse(args)?;
     let source = source_of(&tool.places, &request.repo, &request.what)?;
+    let priority = crate::reservations::priority_of(&tool.places, Checkout::at(&source)?.as_ref())?;
+    let what = format!("builds remote run {}", request.command.join(" "));
     let picked = pick_host(
         &tool.places,
         ssh,
         tool.rules.floor_kib,
         request.host.as_deref(),
+        priority,
+        &what,
     )?;
     note(picked.why);
     match run_job_on(

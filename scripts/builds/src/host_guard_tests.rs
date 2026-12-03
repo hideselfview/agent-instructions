@@ -138,8 +138,6 @@ fn the_host_is_asked_to_hold_the_guard_of_the_checkout_in_its_folder() {
         name: "m1".to_string(),
         target: Some("u@m1".to_string()),
         cores: 10,
-        speed: None,
-        band: None,
     };
     let hold = start(&ssh, &host, "/Users/u/dev/demo-worktrees/builds-android-5").unwrap();
     let args = std::fs::read_to_string(home.join("args")).unwrap();

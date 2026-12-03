@@ -137,9 +137,9 @@ The spec uses these words:
   Mac stays here.
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
-- Each cargo run and each step of an app build takes the cores it can use, up to
-  4, and 4 for each device a simulator or shots step boots, up to the host's
-  devices. It reserves the memory its kind of step takes, as it reserves cores.
+- Each cargo run, each `builds remote run` job and each step of an app build
+  takes the cores it can use, up to 4, and 4 for each device a simulator or
+  shots step boots, up to the host's devices. It reserves the memory its kind of step takes, as it reserves cores.
   A step starts once its host has 2 cores free and the memory the step takes. No
   host leaves 2 or more cores free while a job that can run there waits, and a
   job can run there only when the host also has its memory free. Jobs that wait
@@ -305,11 +305,10 @@ The spec uses these words:
   on: work that has not moved for 30 minutes (not the design session's items,
   which the coordinator never takes), disk under the floor, junk shells,
   unlanded work in a worktree no one claims, findings that wait for a judge. It
-  lists no cause that an outcome measure already shows, such as a host under its
-  load band, and no branch that no worktree or item holds (the dashboard's
-  Leftover work list shows it). Before it prints, it makes each fix that needs
-  no judgment, such as releasing claims nothing holds, and writes what each fix
-  did to its log, never to the report.
+  lists no cause that an outcome measure already shows, and no branch that no
+  worktree or item holds (the dashboard's Leftover work list shows it). Before
+  it prints, it makes each fix that needs no judgment, such as releasing claims
+  nothing holds, and writes what each fix did to its log, never to the report.
 - `builds health` tells a session to release a worktree only when no item runs
   there.
 - The report is short enough to read whole in about 20 lines. A step that many

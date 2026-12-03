@@ -320,11 +320,9 @@ fn a_host_installs_through_its_own_builds_and_a_lost_connection_is_not_a_failed_
     let places = scratch.places();
     let asked = scratch.dir.join("asked");
     let host = Host {
-        band: None,
         name: "m1".to_string(),
         target: Some("user@m1".to_string()),
         cores: 10,
-        speed: Some(1.0),
     };
     let on = |body: &str| {
         let program = scratch.stand_in(

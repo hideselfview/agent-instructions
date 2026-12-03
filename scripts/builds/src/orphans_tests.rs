@@ -5,8 +5,6 @@ fn m1() -> Host {
         name: "m1".to_string(),
         target: Some("u@m1".to_string()),
         cores: 10,
-        speed: Some(0.8),
-        band: None,
     }
 }
 

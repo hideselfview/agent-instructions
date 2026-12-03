@@ -64,8 +64,6 @@ fn host(name: &str) -> Host {
         name: name.to_string(),
         target: Some(format!("u@{name}")),
         cores: 10,
-        speed: Some(0.8),
-        band: None,
     }
 }
 

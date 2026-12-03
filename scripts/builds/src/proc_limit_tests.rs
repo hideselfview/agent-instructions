@@ -21,8 +21,6 @@ fn host(name: &str) -> Host {
         name: name.to_string(),
         target: (name != "local").then(|| format!("me@{name}")),
         cores: 8,
-        speed: Some(1.0),
-        band: None,
     }
 }
 

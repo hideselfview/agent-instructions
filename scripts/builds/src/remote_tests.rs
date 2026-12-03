@@ -1,6 +1,7 @@
 use super::*;
 use crate::host::tests::fake_ssh;
 use crate::host_platform::Os;
+use crate::reservations::Priority;
 use crate::testing::{Scratch, fifo, git, gone_pid, host_builds};
 
 fn args(words: &[&str]) -> Vec<String> {
@@ -35,11 +36,9 @@ fn setup(name: &str) -> Setup {
     fake_builds(&home);
     let ssh = fake_ssh(&scratch, &home);
     let host = Host {
-        band: None,
         name: "m1".to_string(),
         target: Some("user@m1".to_string()),
         cores: 10,
-        speed: Some(1.0),
     };
     Setup {
         scratch,
@@ -292,17 +291,46 @@ fn an_unreachable_named_host_fails_naming_it() {
     let remote_hosts = host::hosts_file(&places);
     std::fs::create_dir_all(remote_hosts.parent().unwrap()).unwrap();
     std::fs::write(&remote_hosts, "gone unreachable 4\nm1 user@m1 10\n").unwrap();
-    let Err(Fail::Message(message)) = pick_host(&places, &s.ssh, 0, Some("gone")) else {
+    let Err(Fail::Message(message)) =
+        pick_host(&places, &s.ssh, 0, Some("gone"), Priority::Normal, "a job")
+    else {
         panic!("expected a failure");
     };
     assert!(message.contains("host gone is not reachable"), "{message}");
     assert!(message.contains("Connection refused"), "{message}");
-    let picked = pick_host(&places, &s.ssh, 0, Some("m1")).unwrap();
+    let picked = pick_host(&places, &s.ssh, 0, Some("m1"), Priority::Normal, "a job").unwrap();
     assert_eq!(picked.host.name, "m1");
     assert!(picked.why.contains("named with --host"));
+    drop(picked);
     // Unnamed, the unreachable host is skipped and the line says so.
-    let picked = pick_host(&places, &s.ssh, 0, None).unwrap();
+    let picked = pick_host(&places, &s.ssh, 0, None, Priority::Normal, "a job").unwrap();
     assert!(picked.why.contains("gone is unreachable"), "{}", picked.why);
+}
+
+/// A job `builds remote run` picks a host for holds cores of that host in the
+/// ledger, as a `builds cargo` run does, until the pick drops.
+#[test]
+fn a_picked_host_has_the_jobs_cores_reserved_until_the_pick_drops() {
+    let s = setup("remote-reserved");
+    let places = s.scratch.places();
+    let remote_hosts = host::hosts_file(&places);
+    std::fs::create_dir_all(remote_hosts.parent().unwrap()).unwrap();
+    std::fs::write(&remote_hosts, "m1 user@m1 10\n").unwrap();
+    let picked = pick_host(&places, &s.ssh, 0, Some("m1"), Priority::Normal, "a job").unwrap();
+    let held = crate::reservations::read(&places).unwrap().reserved;
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(
+        (held[0].host.as_str(), held[0].what.as_str()),
+        ("m1", "a job")
+    );
+    assert!(held[0].cores >= 1);
+    drop(picked);
+    assert!(
+        crate::reservations::read(&places)
+            .unwrap()
+            .reserved
+            .is_empty()
+    );
 }
 
 #[test]
@@ -349,8 +377,6 @@ fn a_job_script_holds_its_host_awake_and_a_steps_leaves_that_to_the_build_around
         name: "m1".to_string(),
         target: Some("u@m1".to_string()),
         cores: 10,
-        speed: None,
-        band: None,
     };
     let command = ["true".to_string()];
     let job = run_script(&host, "wt", &command, "1-1", Hold::Script);
@@ -518,11 +544,9 @@ fn killed_caller() {
     };
     let places = Places::from_env().unwrap();
     let host = Host {
-        band: None,
         name: "m1".to_string(),
         target: Some("user@m1".to_string()),
         cores: 10,
-        speed: Some(1.0),
     };
     let transport = Transport {
         places: &places,

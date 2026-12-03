@@ -2186,7 +2186,7 @@ fn report(
     // holds none, and builds health prints every busy process, not only the
     // ones stuck.rs judges stuck.
     let ssh = tool.ssh();
-    let mut hosts = crate::host::all(&tool.places)?;
+    let hosts = crate::host::all(&tool.places)?;
     let lock = tool.places.daemon_lock();
     let dashboard = crate::daemon::live::DashboardLock::new(&lock)
         .pid()
@@ -2220,7 +2220,7 @@ fn report(
         });
     timing.done("scan and probe hosts");
     let fixed = crate::health_fix::fix_hosts(
-        &mut hosts,
+        &hosts,
         &probes,
         tool.rules.floor_kib,
         &crate::health_fix::Fixes {
@@ -2228,15 +2228,6 @@ fn report(
                 Ok(crate::cleanup::Asked::Started) => Ok(()),
                 Ok(crate::cleanup::Asked::AlreadyRunning) => Err(crate::cleanup::BUSY.to_string()),
                 Err(fault) => Err(fault.text()),
-            },
-            measure: &|host| {
-                let target = host.target.as_deref().expect("a host to measure is remote");
-                let os = crate::host::read_probe(&ssh, Some(target))?.platform.os;
-                // Health runs with no person at a terminal, so a sudo step
-                // that setup still lacks fails and says what to run.
-                crate::host_setup::setup_host(&tool.places, &ssh, host, os, false, &tool.program)
-                    .map(|set_up| set_up.speed)
-                    .map_err(|fault| fault.text())
             },
         },
     );
@@ -3481,8 +3472,6 @@ mod tests {
             name: "m1".into(),
             target: Some("m1".into()),
             cores: 8,
-            speed: None,
-            band: None,
         };
         let mut scanned = nothing_scanned();
         scanned.scans.push((
@@ -3530,8 +3519,6 @@ esac"#,
             name: "m1".into(),
             target: Some("m1".into()),
             cores: 8,
-            speed: None,
-            band: None,
         };
         let places = scratch.places();
         let home = places.home.clone();

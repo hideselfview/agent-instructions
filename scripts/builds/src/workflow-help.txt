@@ -443,12 +443,6 @@ Order:
 Limits that hold work back on purpose:
   - Disk under the floor: start nothing new until builds prunes. Disk is
     never a question for the person.
-  - Every host that takes cargo work over its band, under memory pressure,
-    or under 5% CPU idle: start nothing new except builds items. A host's
-    band is the 5-minute load that `builds host band` sets, or 0.75 to 1.25
-    times its cores; health shows each host's load, memory and CPU idle
-    share. While one host that takes cargo work has room, `builds cargo`
-    sends the work there, so the others hold nothing back.
   - Dead code is never a question for the person, except where
     rules/necessary-code/write-only-what-is-needed-today.md (Dead code) says.
 

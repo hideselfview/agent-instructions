@@ -1057,8 +1057,6 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
   {host add}
   {host setup}
   {host setup-here}
-  {host speed-here}
-  {host band}
   {host list}
   {host cache}
   {host remove}
@@ -1067,14 +1065,11 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       Manage the hosts. `add` records a host, asking it over ssh for its
       cores. `setup` installs on the host what builds needs (on Linux the
       packages, through sudo, and the `linux-package` lines' packages), puts
-      this Mac's builds there, times the host's core speed, and on a Mac
+      this Mac's builds there, and on a Mac
       turns on the UI test settings, turns off Spotlight on the build volume
       and leaves one iOS simulator runtime (above); `setup local` does the
-      last three on this Mac. builds runs `setup-here` and `speed-here` on a
-      host itself. `band` sets the band of 5-minute load that `builds
-      health` aims to keep the host in (`local` is this Mac); `clear` removes
-      it, and a host with no band has 0.75 to 1.25 times its cores. `list`
-      asks every host for its OS, load per core, band, reserved and total
+      last three on this Mac. builds runs `setup-here` on a host itself.
+      `list` asks every host for its OS, load per core, reserved and total
       cores, memory, free disk,
       whether it answers and whether it refuses jobs. `cache` prints each
       host's sccache hit rate over the last hour, day and week. `remove`
@@ -1092,9 +1087,10 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       neither changes the checkout. The commit goes to the host only, never
       to GitHub. A checkout's jobs reuse one worktree on the host, which
       keeps its build output between jobs. A stop signal stops the command on
-      the host. Without --host, builds picks the least loaded host that
-      answers, has disk above the floor and takes jobs, and says which and
-      why.
+      the host. Without --host, builds picks the host that answers, has disk
+      above the floor and takes jobs, and has the most unreserved cores, and
+      says which and why. The job reserves cores and memory on that host as a
+      `builds cargo` run does, and waits in line while no host has room.
   {remote step}
       `app-build` runs each step of a checkout on a host this way; no one
       else does.

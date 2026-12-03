@@ -447,7 +447,12 @@ pub fn cmd_install(tool: &Tool) -> Result<()> {
         &tool.places,
         tool.now,
         std::env::var_os(crate::install_gate::VARIABLE),
-        || put_on_path(&tool.places, &tool.program),
+        || {
+            // Before the program goes on PATH, so no command of it reads a
+            // line of the old format.
+            crate::host::move_file(&tool.places)?;
+            put_on_path(&tool.places, &tool.program)
+        },
         &mut |line| note(line),
     )?;
     tool.places.require_volume()?;

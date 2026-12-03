@@ -1,10 +1,10 @@
 //! Hosts: the Macs builds can run a job on. This Mac is always one (`local`);
 //! `builds host add` records another, reached over ssh. builds keeps the list
-//! in the file `hosts` beside the lists folder, one `<name> <target> <cores>
-//! [<speed>]` per line, with a line `band <name> <low> <high>` for each host
-//! (this Mac included) that has a load band (host_band.rs). builds asks each
-//! host for its load, cores, free disk and memory, and whether
-//! git runs there, when `builds host list` or `builds remote run` needs them.
+//! in the file `hosts` beside the lists folder, one `<name> <target> <cores>`
+//! per line. builds asks each host for its load, cores, free disk and memory,
+//! and whether git runs there, when `builds host list` or `builds cargo` needs
+//! them. Which host a job takes is the ledger's decision (reservations.rs):
+//! no load, band or core speed enters it.
 //!
 //! A host refuses jobs when it answers but cannot start one: git fails there
 //! (as when its Xcode license is not accepted), or sending a job's commit or
@@ -39,7 +39,6 @@ use std::process::{Command, Stdio};
 use crate::checkout::parallel_map;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::host_band::Band;
 use crate::host_memory::Memory;
 use crate::places::Places;
 use crate::system::{Program, System};
@@ -272,14 +271,6 @@ pub struct Host {
     /// The ssh target (`user@machine`); None for this Mac.
     pub target: Option<String>,
     pub cores: u32,
-    /// How fast one of its cores compiles against one of this Mac's
-    /// (`core_speed`), measured by `builds host setup`: 1 for this Mac, None
-    /// for a host added and not yet set up.
-    pub speed: Option<f64>,
-    /// The 5-minute load that health aims to keep the host in
-    /// (`builds host band`); None for a host that keeps the shares of its
-    /// cores.
-    pub band: Option<Band>,
 }
 
 impl Host {
@@ -289,14 +280,7 @@ impl Host {
             name: LOCAL.to_string(),
             target: None,
             cores: std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
-            speed: Some(1.0),
-            band: None,
         }
-    }
-
-    /// The host's band, or the shares of <cores> when it has none.
-    pub fn band_for(&self, cores: u32) -> Band {
-        self.band.unwrap_or_else(|| Band::of_cores(cores))
     }
 
     pub fn describe(&self) -> String {
@@ -740,8 +724,6 @@ pub enum PassedOver {
     },
     /// Git fails on the host, as <said>, so it refuses every job.
     GitFails { host: String, said: String },
-    /// `builds host setup` has not measured the host's core speed.
-    NoSpeed { host: String },
 }
 
 impl std::fmt::Display for PassedOver {
@@ -763,10 +745,6 @@ impl std::fmt::Display for PassedOver {
             PassedOver::GitFails { host, said } => {
                 write!(out, "{host} refuses jobs (git fails there: {said})")
             }
-            PassedOver::NoSpeed { host } => write!(
-                out,
-                "{host} has no measured core speed (`builds host setup {host}`)"
-            ),
         }
     }
 }
@@ -806,19 +784,6 @@ pub fn hosts_file(places: &Places) -> PathBuf {
     places.lists.parent().unwrap_or(&places.lists).join("hosts")
 }
 
-/// What the hosts file holds: the recorded remote hosts, in the order they
-/// were added, each with its band, and this Mac's band.
-#[derive(Clone, Debug, PartialEq)]
-pub struct HostsFile {
-    pub remote: Vec<Host>,
-    pub local_band: Option<Band>,
-}
-
-/// The recorded remote hosts, in the order they were added.
-pub fn read_remote(places: &Places) -> Result<Vec<Host>> {
-    Ok(read_file(places)?.remote)
-}
-
 /// The host <name> that `builds host list` shows, this Mac included; fails
 /// when it has none.
 pub fn named(places: &Places, name: &str) -> Result<Host> {
@@ -840,54 +805,22 @@ pub fn remote_named(places: &Places, entry: &str, name: &str) -> Result<Host> {
     }
 }
 
-/// Reads the hosts file; a file that is not there holds nothing.
-pub fn read_file(places: &Places) -> Result<HostsFile> {
+/// The recorded remote hosts, in the order they were added; a file that is
+/// not there holds nothing.
+pub fn read_remote(places: &Places) -> Result<Vec<Host>> {
     let file = hosts_file(places);
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(HostsFile {
-                remote: Vec::new(),
-                local_band: None,
-            });
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => fail!("reading {}: {error}", file.display()),
     };
     let mut hosts: Vec<Host> = Vec::new();
-    let mut bands: Vec<(String, Band)> = Vec::new();
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        if let [word, name, low, high] = fields[..]
-            && word == crate::host_band::LINE_WORD
-        {
-            let band = match Band::parse(low, high) {
-                Ok(band) => band,
-                Err(fault) => fail!(
-                    "{} has a band that is not valid ({}): {line}",
-                    file.display(),
-                    fault.text()
-                ),
-            };
-            bands.push((name.to_string(), band));
-            continue;
-        }
-        let (name, target, cores, speed) = match fields[..] {
-            [name, target, cores] => (name, target, cores, None),
-            [name, target, cores, speed] => (name, target, cores, Some(speed)),
-            _ => fail!(
-                "{} has a line that is not `<name> <target> <cores> [<speed>]` or `band <name> <low> <high>`: {line}",
+        let [name, target, cores] = line.split_whitespace().collect::<Vec<_>>()[..] else {
+            fail!(
+                "{} has a line that is not `<name> <target> <cores>`: {line}",
                 file.display()
-            ),
-        };
-        let speed = match speed {
-            None => None,
-            Some(text) => match text.parse::<f64>() {
-                Ok(speed) if speed > 0.0 && speed.is_finite() => Some(speed),
-                _ => fail!(
-                    "{} has a speed that is not a positive number: {line}",
-                    file.display()
-                ),
-            },
+            );
         };
         hosts.push(Host {
             name: name.to_string(),
@@ -895,114 +828,66 @@ pub fn read_file(places: &Places) -> Result<HostsFile> {
             cores: cores
                 .parse()
                 .context(|| format!("reading the cores in {}", file.display()))?,
-            speed,
-            band: None,
         });
     }
-    let mut local_band = None;
-    for (name, band) in bands {
-        if name == LOCAL {
-            local_band = Some(band);
-        } else if let Some(host) = hosts.iter_mut().find(|host| host.name == name) {
-            host.band = Some(band);
-        } else {
-            fail!(
-                "{} has a band for {name}, which is not a recorded host",
-                file.display()
-            );
-        }
-    }
-    Ok(HostsFile {
-        remote: hosts,
-        local_band,
-    })
+    Ok(hosts)
 }
 
-/// Applies <apply> to what the hosts file holds and writes the result, under
-/// the lock on `hosts.lock` beside it from before the read until after the
+/// Applies <apply> to the recorded hosts and writes the result, under the
+/// lock on `hosts.lock` beside the file from before the read until after the
 /// write, so changes made at once are all kept. Every change to the file goes
 /// through here. When <apply> fails, the file stays as it was.
-fn change<T>(places: &Places, apply: impl FnOnce(&mut HostsFile) -> Result<T>) -> Result<T> {
+fn change<T>(places: &Places, apply: impl FnOnce(&mut Vec<Host>) -> Result<T>) -> Result<T> {
     let file = hosts_file(places);
     let dir = file.parent().expect("a file has a folder");
     std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
     let _one_at_a_time = crate::flock::lock_creating(&file.with_extension("lock"), libc::LOCK_EX)?;
-    let mut hosts = read_file(places)?;
+    let mut hosts = read_remote(places)?;
     let changed = apply(&mut hosts)?;
     write_file(&file, &hosts)?;
     Ok(changed)
 }
 
-fn write_file(file: &Path, hosts: &HostsFile) -> Result<()> {
-    let mut text: String = hosts
-        .remote
+fn write_file(file: &Path, hosts: &[Host]) -> Result<()> {
+    let text: String = hosts
         .iter()
         .map(|host| {
             let target = host
                 .target
                 .as_deref()
                 .expect("a recorded host has a target");
-            match host.speed {
-                Some(speed) => format!("{} {target} {} {speed:.3}\n", host.name, host.cores),
-                None => format!("{} {target} {}\n", host.name, host.cores),
-            }
+            format!("{} {target} {}\n", host.name, host.cores)
         })
         .collect();
-    let bands = std::iter::once((LOCAL, hosts.local_band)).chain(
-        hosts
-            .remote
-            .iter()
-            .map(|host| (host.name.as_str(), host.band)),
-    );
-    for (name, band) in bands {
-        if let Some(band) = band {
-            text.push_str(&band.line(name));
-        }
-    }
     crate::whole_file::write(file, text)
 }
 
-/// Records <speed> as host <name>'s core speed against this Mac's.
-pub fn record_speed(places: &Places, name: &str, speed: f64) -> Result<()> {
-    change(places, |file| {
-        let Some(recorded) = file
-            .remote
-            .iter_mut()
-            .find(|recorded| recorded.name == name)
-        else {
-            fail!("host {name} is no longer recorded");
-        };
-        recorded.speed = Some(speed);
-        Ok(())
-    })
-}
-
-/// Records <band> as host <name>'s load band, or removes the band when
-/// <band> is None. <name> is `local` for this Mac or a recorded host.
-pub fn set_band(places: &Places, name: &str, band: Option<Band>) -> Result<()> {
-    change(places, |file| {
-        if name == LOCAL {
-            file.local_band = band;
-        } else if let Some(host) = file.remote.iter_mut().find(|host| host.name == name) {
-            host.band = band;
-        } else {
-            fail!("no host named {name} (`builds host list`)");
-        }
-        Ok(())
-    })
-}
-
-/// This Mac with the load band `builds host band local` set, if any.
-pub fn local_host(places: &Places) -> Result<Host> {
-    let mut local = Host::local();
-    local.band = read_file(places)?.local_band;
-    Ok(local)
+/// Rewrites the hosts file from the format that had a core speed column and
+/// `band` lines to the current one, which `builds install` does before it puts
+/// this program on PATH, so no command reads an old line.
+pub fn move_file(places: &Places) -> Result<()> {
+    let file = hosts_file(places);
+    if !file.exists() {
+        return Ok(());
+    }
+    let _one_at_a_time = crate::flock::lock_creating(&file.with_extension("lock"), libc::LOCK_EX)?;
+    let text = std::fs::read_to_string(&file).context(|| format!("reading {}", file.display()))?;
+    let moved: String = text
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|fields| !fields.is_empty() && fields[0] != "band")
+        .map(|fields| format!("{}\n", fields[..fields.len().min(3)].join(" ")))
+        .collect();
+    if moved == text {
+        return Ok(());
+    }
+    crate::whole_file::write(&file, moved)
 }
 
 /// This Mac, then every recorded host.
 pub fn all(places: &Places) -> Result<Vec<Host>> {
-    let mut hosts = vec![local_host(places)?];
-    hosts.extend(read_file(places)?.remote);
+    let mut hosts = vec![Host::local()];
+    hosts.extend(read_remote(places)?);
     Ok(hosts)
 }
 
@@ -1022,11 +907,6 @@ pub fn add(places: &Places, ssh: &Ssh, name: &str, target: &str) -> Result<Host>
     if name == LOCAL {
         fail!("{LOCAL} is this Mac, which is always a host");
     }
-    if name == crate::host_band::LINE_WORD {
-        fail!(
-            "{name:?} starts the lines of the hosts file that hold load bands, so no host may take it"
-        );
-    }
     if target.is_empty() || target.starts_with('-') || target.contains(char::is_whitespace) {
         fail!("{target:?} is not an ssh target (user@machine)");
     }
@@ -1039,14 +919,12 @@ pub fn add(places: &Places, ssh: &Ssh, name: &str, target: &str) -> Result<Host>
         name: name.to_string(),
         target: Some(target.to_string()),
         cores: probe.cores,
-        speed: None,
-        band: None,
     };
     change(places, |file| {
-        if file.remote.iter().any(|host| host.name == name) {
+        if file.iter().any(|host| host.name == name) {
             fail!("host {name} is already recorded; `builds host remove {name}` first");
         }
-        file.remote.push(host.clone());
+        file.push(host.clone());
         Ok(())
     })?;
     Ok(host)
@@ -1054,13 +932,13 @@ pub fn add(places: &Places, ssh: &Ssh, name: &str, target: &str) -> Result<Host>
 
 pub fn remove(places: &Places, name: &str) -> Result<()> {
     change(places, |file| {
-        let Some(at) = file.remote.iter().position(|host| host.name == name) else {
+        let Some(at) = file.iter().position(|host| host.name == name) else {
             if name == LOCAL {
                 fail!("{LOCAL} is this Mac, which is always a host");
             }
             fail!("no host named {name}");
         };
-        file.remote.remove(at);
+        file.remove(at);
         Ok(())
     })?;
     for refused in Refused::ALL {
@@ -1073,13 +951,12 @@ pub fn remove(places: &Places, name: &str) -> Result<()> {
 pub fn list_line(host: &Host, probe: &std::result::Result<Probe, String>) -> String {
     match probe {
         Ok(probe) => format!(
-            "{}  {}  {}  {} cores  load {:.2} per core  load band {}  {}  free {}  {}",
+            "{}  {}  {}  {} cores  load {:.2} per core  {}  free {}  {}",
             host.name,
             host.describe(),
             probe.platform.text(),
             probe.cores,
             probe.load_per_core(),
-            host.band_for(probe.cores).text(),
             probe.memory.text(),
             human(probe.free_kib),
             match &probe.git_fails {
@@ -1093,87 +970,6 @@ pub fn list_line(host: &Host, probe: &std::result::Result<Probe, String>) -> Str
             host.describe(),
             host.cores
         ),
-    }
-}
-
-/// The host to run on: the reachable one above the free-disk floor, of this
-/// machine's OS, with the lowest load average per core (the first of
-/// equals), and the line that says why. A command `builds remote run` is
-/// given is one for this machine's OS. Fails, naming each host and what is
-/// wrong with it, when none fits.
-pub fn choose(
-    hosts: &[(Host, std::result::Result<Probe, String>)],
-    floor_kib: u64,
-) -> Result<(Host, String)> {
-    let here = crate::host_platform::Os::here();
-    let mut best: Option<(&Host, &Probe)> = None;
-    let mut skipped = Vec::new();
-    for (host, probe) in hosts {
-        if let Some(why) = passed_over(host, probe, floor_kib) {
-            skipped.push(why.to_string());
-        } else if let Ok(probe) = probe
-            && probe.platform.os != here
-        {
-            skipped.push(format!(
-                "{} runs {}, not {}",
-                host.name,
-                probe.platform.os.word(),
-                here.word()
-            ));
-        } else if let Ok(probe) = probe
-            && best.is_none_or(|(_, held)| probe.load_per_core() < held.load_per_core())
-        {
-            best = Some((host, probe));
-        }
-    }
-    let Some((host, probe)) = best else {
-        fail!("no host can take the job: {}", skipped.join("; "));
-    };
-    let mut why = format!(
-        "host {}: load {:.2} per core, free {}",
-        host.name,
-        probe.load_per_core(),
-        human(probe.free_kib)
-    );
-    for (other, other_probe) in hosts {
-        if other.name != host.name
-            && passed_over(other, other_probe, floor_kib).is_none()
-            && let Ok(other_probe) = other_probe
-            && other_probe.platform.os == here
-        {
-            why.push_str(&format!(
-                "; {} {:.2}",
-                other.name,
-                other_probe.load_per_core()
-            ));
-        }
-    }
-    for skipped in skipped {
-        why.push_str(&format!("; {skipped}"));
-    }
-    Ok((host.clone(), why))
-}
-
-/// Whether `builds cargo` may run a build on <host>, given its <probe>: its
-/// probe and its measured core speed when it may, else why not. A host may
-/// take one when `passed_over` finds nothing against it and `builds host
-/// setup` measured its core speed.
-pub fn takes_cargo<'a>(
-    host: &Host,
-    probe: &'a std::result::Result<Probe, String>,
-    floor_kib: u64,
-) -> std::result::Result<(&'a Probe, f64), PassedOver> {
-    if let Some(why) = passed_over(host, probe, floor_kib) {
-        return Err(why);
-    }
-    let Ok(probe) = probe else {
-        unreachable!("passed_over passes over a host that did not answer");
-    };
-    match host.speed {
-        Some(speed) => Ok((probe, speed)),
-        None => Err(PassedOver::NoSpeed {
-            host: host.name.clone(),
-        }),
     }
 }
 
@@ -1238,18 +1034,23 @@ impl std::fmt::Display for CannotRun {
     }
 }
 
-/// Whether `builds cargo` may run <runs> on <host>, given its <probe>: what
-/// `takes_cargo` returns when the host may take cargo builds, and for a
-/// run that needs programs also has them at their pinned versions.
+/// Whether `builds cargo` may run <runs> on <host>, given its <probe>: its
+/// probe when `passed_over` finds nothing against the host and, for a run that
+/// needs programs, the host has them at their pinned versions; else why not.
 pub fn takes_run<'a>(
     host: &Host,
     probe: &'a std::result::Result<Probe, String>,
     floor_kib: u64,
     runs: Runs,
-) -> std::result::Result<(&'a Probe, f64), CannotRun> {
-    let (probe, speed) = takes_cargo(host, probe, floor_kib).map_err(CannotRun::PassedOver)?;
+) -> std::result::Result<&'a Probe, CannotRun> {
+    if let Some(why) = passed_over(host, probe, floor_kib) {
+        return Err(CannotRun::PassedOver(why));
+    }
+    let Ok(probe) = probe else {
+        unreachable!("passed_over passes over a host that did not answer");
+    };
     has_what_runs_needs(host, probe, runs).map_err(CannotRun::LacksProgram)?;
-    Ok((probe, speed))
+    Ok(probe)
 }
 
 /// Whether <host>, which answered with <probe>, has each program <runs>
@@ -1282,8 +1083,8 @@ pub fn has_what_runs_needs(
 
 /// The hosts a cargo build may run on, each with its probe, in the order of
 /// <hosts> (`all` puts this Mac first): the reachable hosts above the
-/// free-disk floor with a measured core speed (and the programs the run
-/// needs: `takes_run`). The line says why, with each host's cores and each
+/// free-disk floor (and with the programs the run needs: `takes_run`). The
+/// line says why, with each host's cores and each
 /// host that was left out. A host left out is not a failure: the caller runs
 /// on another, and on this Mac when none is left.
 pub fn takes_runs(
@@ -1295,7 +1096,7 @@ pub fn takes_runs(
     let mut fits: Vec<(Host, Probe)> = Vec::new();
     for (host, probe) in hosts {
         match takes_run(host, probe, floor_kib, runs) {
-            Ok((probe, _speed)) => fits.push((host.clone(), probe.clone())),
+            Ok(probe) => fits.push((host.clone(), probe.clone())),
             Err(why) => skipped.push(why.to_string()),
         }
     }
@@ -1365,11 +1166,6 @@ pub fn cmd_setup_here(tool: &Tool, kept: &[String]) -> Result<()> {
     crate::cargo_program::install_all(&tool.places.home)?;
     crate::install::run_sccache_server(&tool.places, &tool.system)?;
     crate::cleanup_service::install(&tool.places, &tool.system)
-}
-
-/// `builds host speed-here`.
-pub fn cmd_speed_here() -> Result<()> {
-    crate::host_setup::cmd_speed_here()
 }
 
 /// `builds host clear-xcode`.

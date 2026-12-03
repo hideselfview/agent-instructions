@@ -294,11 +294,9 @@ fn two_lanes_that_add_at_once_never_pass_the_host_cap() {
 fn a_host_that_cannot_build_the_mac_lane_takes_no_mac_checkout() {
     let probes = vec![(
         Host {
-            band: None,
             name: "m1".to_string(),
             target: Some("user@m1".to_string()),
             cores: 10,
-            speed: None,
         },
         Ok(Probe {
             platform: crate::host_platform::Platform::here(),
@@ -747,11 +745,9 @@ fn mac_probe(cores: u32, load: f64, idle: f64) -> Probe {
 
 fn host_named(name: &str) -> Host {
     Host {
-        band: None,
         name: name.to_string(),
         target: Some(format!("user@{name}")),
         cores: 14,
-        speed: None,
     }
 }
 

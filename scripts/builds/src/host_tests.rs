@@ -1,6 +1,5 @@
 use super::*;
 use crate::fail::Fail;
-use crate::host_band::Band;
 use crate::host_memory::{Memory, Pressure};
 use crate::testing::Scratch;
 
@@ -255,10 +254,6 @@ fn a_host_whose_git_fails_is_passed_over_saying_what_git_said() {
         why.contains("m1 refuses jobs (git fails there: no license)"),
         "{why}"
     );
-    let (chosen, why) = choose(&hosts, 50).unwrap();
-    assert_eq!(chosen, host("local"));
-    assert!(why.contains("m1 refuses jobs"), "{why}");
-    assert!(!why.contains("m1 0.00"), "{why}");
 }
 
 #[test]
@@ -389,83 +384,10 @@ fn refusals_keep_the_first_time_and_go_with_their_host() {
 
 fn host(name: &str) -> Host {
     Host {
-        band: None,
         name: name.to_string(),
         target: Some(format!("u@{name}")),
         cores: 10,
-        speed: Some(1.0),
     }
-}
-
-fn probe_of(load: f64, free_kib: u64) -> std::result::Result<Probe, String> {
-    Ok(Probe {
-        platform: crate::host_platform::Platform::here(),
-        memory: crate::host_memory::Memory::at_rest(),
-        cores: 10,
-        load: [load, load, load],
-        free_kib,
-        cpu_idle_percent: 100.0,
-        git_fails: None,
-        nextest: crate::cargo_program::Has::Nothing,
-        mutants: crate::cargo_program::Has::Nothing,
-        node: crate::cargo_program::Has::Nothing,
-        processes: crate::proc_limit::ProcessUse {
-            count: 100,
-            limit: 10_000,
-        },
-    })
-}
-
-#[test]
-fn picks_the_lowest_load_per_core_above_the_floor() {
-    let hosts = vec![
-        (host("a"), probe_of(5.0, 100)),
-        (host("b"), probe_of(1.0, 100)),
-        (host("c"), probe_of(0.1, 5)),
-        (host("d"), Err("ssh failed".to_string())),
-    ];
-    let (picked, why) = choose(&hosts, 50).unwrap();
-    assert_eq!(picked.name, "b");
-    assert!(why.starts_with("host b: load 0.10 per core"), "{why}");
-    assert!(why.contains("a 0.50"), "{why}");
-    assert!(why.contains("c has"), "{why}");
-    assert!(why.contains("d is unreachable (ssh failed)"), "{why}");
-}
-
-/// `builds remote run` runs its command only on a host of this machine's
-/// OS, however idle another is.
-#[test]
-fn a_host_of_another_os_runs_no_remote_command() {
-    let mut linux = probe_of(0.0, 100);
-    if let Ok(probe) = &mut linux {
-        probe.platform.os = crate::host_platform::Os::Linux;
-    }
-    let hosts = vec![(host("a"), probe_of(5.0, 100)), (host("box"), linux)];
-    let (picked, why) = choose(&hosts, 50).unwrap();
-    assert_eq!(picked.name, "a");
-    assert!(why.contains("box runs Linux, not macOS"), "{why}");
-}
-
-#[test]
-fn equal_loads_pick_the_first() {
-    let hosts = vec![
-        (host("a"), probe_of(1.0, 100)),
-        (host("b"), probe_of(1.0, 100)),
-    ];
-    assert_eq!(choose(&hosts, 0).unwrap().0.name, "a");
-}
-
-#[test]
-fn no_host_fits_names_each() {
-    let hosts = vec![
-        (host("a"), Err("refused".to_string())),
-        (host("b"), probe_of(0.0, 1)),
-    ];
-    let Err(Fail::Message(message)) = choose(&hosts, 50) else {
-        panic!("expected a failure");
-    };
-    assert!(message.contains("a is unreachable (refused)"), "{message}");
-    assert!(message.contains("b has"), "{message}");
 }
 
 #[test]
@@ -554,89 +476,62 @@ fn the_hosts_a_run_may_take_keep_their_order_and_the_others_are_named() {
     );
 }
 
-/// A host with no measured speed is left out, naming `builds host setup`.
+/// The hosts file has one `<name> <target> <cores>` line for each recorded
+/// host, and a line of any other shape is an error.
 #[test]
-fn a_host_with_no_measured_core_speed_takes_no_run() {
-    let at = |name: &str, speed: Option<f64>| Host {
-        speed,
-        ..host(name)
-    };
-    let hosts = vec![
-        (at("local", Some(1.0)), probe_with(8, 6.0, 100)),
-        (at("new", None), probe_with(10, 0.0, 100)),
-    ];
-    let (taken, why) = takes_runs(&hosts, 50, crate::host::Runs::Cargo);
-    let names: Vec<&str> = taken.iter().map(|(h, _)| h.name.as_str()).collect();
-    assert_eq!(names, ["local"]);
-    assert!(
-        why.contains("new has no measured core speed (`builds host setup new`)"),
-        "{why}"
-    );
-}
-
-/// The hosts file keeps a host's speed once setup measured it, and a host
-/// added and not yet set up has none.
-#[test]
-fn the_hosts_file_keeps_each_hosts_speed() {
-    let scratch = Scratch::new("host-speeds");
+fn the_hosts_file_keeps_each_host_on_a_line_of_three_fields() {
+    let scratch = Scratch::new("host-file");
     let places = scratch.places();
     let file = hosts_file(&places);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "m1 u@m1 10 0.712\nnew u@new 8\n").unwrap();
-    let hosts = read_remote(&places).unwrap();
-    let speeds: Vec<Option<f64>> = hosts.iter().map(|h| h.speed).collect();
-    assert_eq!(speeds, [Some(0.712), None]);
+    std::fs::write(&file, "m1 u@m1 10\nnew u@new 8\n").unwrap();
+    assert_eq!(read_remote(&places).unwrap().len(), 2);
     change(&places, |_| Ok(())).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "m1 u@m1 10 0.712\nnew u@new 8\n"
+        "m1 u@m1 10\nnew u@new 8\n"
     );
-    std::fs::write(&file, "m1 u@m1 10 fast\n").unwrap();
-    assert!(read_remote(&places).is_err());
-    std::fs::write(&file, "m1 u@m1 10 0\n").unwrap();
-    assert!(read_remote(&places).is_err());
+    for text in [
+        "m1 u@m1 10 0.712\n",
+        "m1 u@m1 10\nband local 25 30\n",
+        "m1 u@m1\n",
+    ] {
+        std::fs::write(&file, text).unwrap();
+        assert!(read_remote(&places).is_err(), "{text}");
+    }
 }
 
-/// The hosts file keeps a band for this Mac and for a recorded host, `all`
-/// gives each host its band, and a host with none has none.
+/// `builds install` rewrites the old format, with a core speed after the
+/// cores and `band` lines, to the current one, and leaves the current one
+/// as it is.
 #[test]
-fn the_hosts_file_keeps_each_hosts_load_band() {
-    let scratch = Scratch::new("host-bands");
+fn moving_the_hosts_file_drops_the_speed_column_and_the_band_lines() {
+    let scratch = Scratch::new("host-file-move");
     let places = scratch.places();
+    move_file(&places).unwrap();
     let file = hosts_file(&places);
+    assert!(!file.exists(), "a missing file stays missing");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "m1 u@m1 10 0.712\nnew u@new 8\n").unwrap();
-    assert!(all(&places).unwrap().iter().all(|host| host.band.is_none()));
-
-    let local = Band::parse("25", "30").unwrap();
-    let m1 = Band::parse("20", "25").unwrap();
-    set_band(&places, LOCAL, Some(local)).unwrap();
-    set_band(&places, "m1", Some(m1)).unwrap();
+    std::fs::write(
+        &file,
+        "m1 u@m1 10 0.712\nnew u@new 8\nband local 25 30\nband m1 20 25\n",
+    )
+    .unwrap();
+    move_file(&places).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "m1 u@m1 10 0.712\nnew u@new 8\nband local 25 30\nband m1 20 25\n"
+        "m1 u@m1 10\nnew u@new 8\n"
     );
-    let bands: Vec<Option<Band>> = all(&places).unwrap().iter().map(|h| h.band).collect();
-    assert_eq!(bands, [Some(local), Some(m1), None]);
-
-    // Another write to the file keeps the bands.
-    record_speed(&places, "new", 0.5).unwrap();
-    let bands: Vec<Option<Band>> = all(&places).unwrap().iter().map(|h| h.band).collect();
-    assert_eq!(bands, [Some(local), Some(m1), None]);
-
-    // Removing a host removes its band, and clearing a band removes its line.
-    remove(&places, "m1").unwrap();
-    set_band(&places, LOCAL, None).unwrap();
+    assert_eq!(read_remote(&places).unwrap().len(), 2);
+    move_file(&places).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "new u@new 8 0.500\n"
+        "m1 u@m1 10\nnew u@new 8\n"
     );
-    let fault = set_band(&places, "gone", Some(local)).unwrap_err().text();
-    assert!(fault.contains("no host named gone"), "{fault}");
 }
 
 /// Changes made to the hosts file at once are all kept: here each host's
-/// speed and band, each written by a thread of its own.
+/// removal, made by a thread of its own.
 #[test]
 fn changes_to_the_hosts_file_made_at_once_are_all_kept() {
     let scratch = Scratch::new("host-concurrent-changes");
@@ -646,57 +541,16 @@ fn changes_to_the_hosts_file_made_at_once_are_all_kept() {
     let names: Vec<String> = (0..16).map(|n| format!("m{n}")).collect();
     let text: String = names.iter().map(|n| format!("{n} u@{n} 8\n")).collect();
     std::fs::write(&file, text).unwrap();
-    let band = Band::parse("20", "25").unwrap();
-    let start = std::sync::Barrier::new(2 * names.len());
+    let start = std::sync::Barrier::new(names.len());
     std::thread::scope(|scope| {
         for name in &names {
             scope.spawn(|| {
                 start.wait();
-                record_speed(&places, name, 0.5).unwrap();
-            });
-            scope.spawn(|| {
-                start.wait();
-                set_band(&places, name, Some(band)).unwrap();
+                remove(&places, name).unwrap();
             });
         }
     });
-    for host in read_remote(&places).unwrap() {
-        assert_eq!(
-            (host.speed, host.band),
-            (Some(0.5), Some(band)),
-            "{}",
-            host.name
-        );
-    }
-}
-
-/// A host with no band has the shares of its cores; a band that is not two
-/// numbers with the low end under the high end, or that names a host that is
-/// not recorded, is an error.
-#[test]
-fn a_host_without_a_band_keeps_the_shares_of_its_cores_and_a_bad_band_fails() {
-    let band = host("m1").band_for(10);
-    assert_eq!((band.low, band.high), (7.5, 12.5));
-    for (low, high) in [
-        ("30", "25"),
-        ("25", "25"),
-        ("0", "5"),
-        ("x", "5"),
-        ("5", "inf"),
-    ] {
-        assert!(Band::parse(low, high).is_err(), "{low} {high}");
-    }
-    let scratch = Scratch::new("host-bad-bands");
-    let places = scratch.places();
-    let file = hosts_file(&places);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    for text in [
-        "m1 u@m1 10\nband m1 30 25\n",
-        "m1 u@m1 10\nband gone 20 25\n",
-    ] {
-        std::fs::write(&file, text).unwrap();
-        assert!(read_file(&places).is_err(), "{text}");
-    }
+    assert_eq!(read_remote(&places).unwrap(), Vec::<Host>::new());
 }
 
 /// A script run at the terminal runs on the host through `ssh -t`.
@@ -706,11 +560,9 @@ fn a_script_at_the_terminal_runs_on_the_host() {
     let home = scratch.dir.join("remote-home");
     let ssh = fake_ssh(&scratch, &home);
     let m1 = Host {
-        band: None,
         name: "m1".to_string(),
         target: Some("u@m1".to_string()),
         cores: 10,
-        speed: Some(1.0),
     };
     run_at_terminal(&ssh, &m1, "touch ran && touch 'ran too'").unwrap();
     assert!(home.join("ran").exists() && home.join("ran too").exists());

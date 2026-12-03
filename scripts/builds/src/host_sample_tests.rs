@@ -49,8 +49,6 @@ fn only_the_hosts_that_answered_have_a_sample() {
         name: name.to_string(),
         target: None,
         cores: 8,
-        speed: None,
-        band: None,
     };
     let answers = vec![
         (host("m1"), Ok(probe)),

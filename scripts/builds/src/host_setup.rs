@@ -2,13 +2,12 @@
 //! there (a Mac gets this Mac's `builds` program; a Linux
 //! host first gets what its builds need and then builds builds from this
 //! program's sources, host_linux.rs), running the host's sccache server under
-//! its service manager, measuring the speed of its cores against this Mac's,
-//! and on a Mac turning on the settings that UI tests need there
+//! its service manager, and on a Mac turning on the settings that UI tests need there
 //! (ui_test_settings.rs), turning off Spotlight's indexing of its build
 //! volume (spotlight.rs) and leaving it with the one iOS simulator runtime its
 //! Xcode builds for (simulator.rs).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 
 use crate::fail;
@@ -24,16 +23,12 @@ pub struct SetUp {
     pub root: String,
     /// What `builds host setup-here` said there.
     pub said: String,
-    /// The host's core speed against this Mac's, now in the hosts file.
-    pub speed: f64,
 }
 
 /// Sets <host>, which runs <os>, up to take jobs: on Linux installs what
 /// its builds need first (`host_linux::prepare`, whose sudo steps need a
 /// person at this terminal, <at_terminal>), installs <builds>, this
-/// program, there (`install_on_host`) and records the host's core speed against this Mac's
-/// (`core_speed`) in the hosts file, timing the same compile there with
-/// `builds host speed-here` and here.
+/// program, there (`install_on_host`).
 pub fn setup_host(
     places: &Places,
     ssh: &Ssh,
@@ -49,17 +44,7 @@ pub fn setup_host(
     let (root, installed) = install_on_host(places, ssh, host, os, builds)?;
     said.push(installed);
     let said = said.join("\n");
-    let printed = run_builds_there(places, ssh, host, "host speed-here", "timing a compile")?;
-    let there = crate::core_speed::parse_line(&printed)?;
-    let here = crate::core_speed::time_compile(&speed_folder())?;
-    let speed = crate::core_speed::factor(here, there);
-    host::record_speed(places, &host.name, speed)?;
-    Ok(SetUp { root, said, speed })
-}
-
-/// Where `builds host speed-here` and `setup_host` time their compile.
-fn speed_folder() -> PathBuf {
-    std::env::temp_dir().join(format!("builds-speed-{}", std::process::id()))
+    Ok(SetUp { root, said })
 }
 
 /// Runs `~/.local/bin/builds <words>` on <host> with its builds root and
@@ -233,8 +218,8 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, name: &str) -> Result<()> {
             crate::output::answer_line(format!("host {name}: {line}"));
         }
         crate::output::say(format!(
-            "installed builds on host {name}, with its builds root in {}; its cores compile at {:.2} of this Mac's speed",
-            set_up.root, set_up.speed
+            "installed builds on host {name}, with its builds root in {}",
+            set_up.root
         ));
     }
     if os == Os::Mac {
@@ -259,14 +244,6 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, name: &str) -> Result<()> {
         )?;
         crate::output::say(format!("host {name}: {said}"));
     }
-    Ok(())
-}
-
-/// `builds host speed-here`: times the fixed compile on this Mac and prints
-/// the line `setup_host` reads.
-pub fn cmd_speed_here() -> Result<()> {
-    let took = crate::core_speed::time_compile(&speed_folder())?;
-    crate::output::answer_line(crate::core_speed::line(took));
     Ok(())
 }
 

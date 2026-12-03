@@ -153,13 +153,11 @@ fn host_m1(scratch: &Scratch, places: &Places) -> (Ssh, Host, PathBuf) {
     let ssh = fake_ssh(scratch, &home);
     let file = crate::host::hosts_file(places);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "m1 user@m1 10 1.0\n").unwrap();
+    std::fs::write(&file, "m1 user@m1 10\n").unwrap();
     let host = Host {
         name: "m1".to_string(),
         target: Some("user@m1".to_string()),
         cores: 10,
-        speed: Some(1.0),
-        band: None,
     };
     (ssh, host, home.join("volume/caches/tools/lints"))
 }
@@ -329,7 +327,7 @@ fn fetch_tells_a_host_that_lacks_the_key_from_one_it_could_not_ask() {
     assert!(fetched.copy.is_none());
     assert_eq!(fetched.misses, vec!["host m1 does not have it".to_string()]);
 
-    std::fs::write(crate::host::hosts_file(&places), "m1 unreachable 10 1.0\n").unwrap();
+    std::fs::write(crate::host::hosts_file(&places), "m1 unreachable 10\n").unwrap();
     let fetched = fetch(&places, &ssh, "lints", &key, &toolchain).unwrap();
     assert!(fetched.copy.is_none());
     assert!(

@@ -502,7 +502,7 @@ pub fn grow_here(
     if let Some(lack) = local_cap_lack(places, repo, lane)? {
         return Ok(Some(vec![lack]));
     }
-    let local = host::local_host(places)?;
+    let local = host::Host::local();
     let mut probe = (here.probe)();
     let mut made_room = false;
     let (fits, lacks) = loop {
@@ -1154,7 +1154,7 @@ pub fn place_on_this_mac(
         repo,
         lane,
     };
-    let local = crate::host::local_host(places)?;
+    let local = crate::host::Host::local();
     let here = crate::lane_size::Here {
         probe: &|| crate::host::probe(places, ssh, &local),
         make_room: &|| crate::cleanup::require_room(tool),

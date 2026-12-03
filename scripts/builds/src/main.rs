@@ -83,7 +83,6 @@ mod comments;
 mod commit_gate;
 #[cfg(target_os = "macos")]
 mod core_foundation;
-mod core_speed;
 mod daemon;
 mod db;
 mod derive;
@@ -126,7 +125,6 @@ mod hook_impact;
 mod hook_stats;
 mod host;
 mod host_alerts;
-mod host_band;
 mod host_chrome;
 mod host_dialog;
 mod host_display;
@@ -737,8 +735,6 @@ fn run(
         Host(host::Add) => crate::host::cmd_add(&tool(session)?, &ssh(), args),
         Host(host::Setup) => crate::host::cmd_setup(&tool(session)?, &ssh(), args),
         Host(host::SetupHere) => crate::host::cmd_setup_here(&tool(session)?, args.positional()),
-        Host(host::SpeedHere) => crate::host::cmd_speed_here(),
-        Host(host::Band) => host_band::cmd_band(&tool(session)?, args),
         Host(host::List) => crate::host::cmd_list(&tool(session)?, &ssh()),
         Host(host::Cache) => crate::host::cmd_cache(&tool(session)?),
         Host(host::Remove) => crate::host::cmd_remove(&tool(session)?, args),

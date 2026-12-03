@@ -4,13 +4,11 @@ use std::cell::{Cell, RefCell};
 
 const GIB: u64 = 1024 * 1024;
 
-fn host(name: &str, speed: Option<f64>) -> Host {
+fn host(name: &str) -> Host {
     Host {
-        band: None,
         name: name.to_string(),
         target: (name != LOCAL).then(|| format!("u@{name}")),
         cores: 10,
-        speed,
     }
 }
 
@@ -38,11 +36,11 @@ fn probe(free_gib: f64, git_fails: Option<&str>) -> Probed {
 /// run tells what the prune did.
 #[test]
 fn a_host_under_the_floor_gets_a_prune_started_and_is_not_probed_again() {
-    let mut hosts = [host("m1", Some(0.8))];
+    let hosts = [host("m1")];
     let probes = [probe(29.7, None)];
     let pruned = RefCell::new(Vec::new());
     let lines = fix_hosts(
-        &mut hosts,
+        &hosts,
         &probes,
         30 * GIB,
         &Fixes {
@@ -50,7 +48,6 @@ fn a_host_under_the_floor_gets_a_prune_started_and_is_not_probed_again() {
                 pruned.borrow_mut().push("started");
                 Ok(())
             },
-            measure: &|_| panic!("a host with a speed is not measured"),
         },
     );
     assert_eq!(*pruned.borrow(), ["started"]);
@@ -74,11 +71,11 @@ fn two_hosts_under_the_floor_start_one_prune_and_each_line_says_how_it_went() {
         (Ok(()), "asked for a cleanup for"),
         (Err("ssh failed".to_string()), "failed: ssh failed"),
     ] {
-        let mut hosts = [host("m1", Some(0.8)), host("m2", Some(0.8))];
+        let hosts = [host("m1"), host("m2")];
         let probes = [probe(10.0, None), probe(12.0, None)];
         let starts = Cell::new(0);
         let lines = fix_hosts(
-            &mut hosts,
+            &hosts,
             &probes,
             30 * GIB,
             &Fixes {
@@ -86,7 +83,6 @@ fn two_hosts_under_the_floor_start_one_prune_and_each_line_says_how_it_went() {
                     starts.set(starts.get() + 1);
                     result.clone()
                 },
-                measure: &|_| panic!("not measured"),
             },
         );
         assert_eq!(starts.get(), 1);
@@ -100,87 +96,49 @@ fn two_hosts_under_the_floor_start_one_prune_and_each_line_says_how_it_went() {
 #[test]
 fn a_prune_that_is_running_or_fails_is_said() {
     let fixes = |said: &'static str| {
-        move |hosts: &mut [Host], probes: &[Probed]| {
+        move |hosts: &[Host], probes: &[Probed]| {
             fix_hosts(
                 hosts,
                 probes,
                 30 * GIB,
                 &Fixes {
                     prune: &|| Err(said.to_string()),
-                    measure: &|_| panic!("not measured"),
                 },
             )
         }
     };
-    let mut hosts = [host("m1", Some(0.8))];
+    let hosts = [host("m1")];
     let probes = [probe(29.0, None)];
     assert_eq!(
-        fixes("a cleanup of the build volume is already running")(&mut hosts, &probes),
+        fixes("a cleanup of the build volume is already running")(&hosts, &probes),
         ["host m1 has 29.0G free, under the floor of 30.0G: a cleanup is already running"]
     );
     assert_eq!(
-        fixes("ssh to u@m1 failed")(&mut hosts, &probes),
+        fixes("ssh to u@m1 failed")(&hosts, &probes),
         ["pruning host m1 failed: ssh to u@m1 failed"]
     );
 }
 
-/// A host with no measured speed that nothing else holds back is measured. A
-/// host under the floor is pruned first, and one with failing git or no
-/// answer is left for the findings, with nothing fixed or said.
+/// A host with failing git or no answer is left for the findings, with
+/// nothing fixed or said.
 #[test]
-fn a_host_with_no_speed_is_measured_and_a_host_needing_judgment_is_left() {
-    let mut hosts = [
-        host(LOCAL, Some(1.0)),
-        host("new", None),
-        host("broken", None),
-        host("gone", None),
-    ];
+fn a_host_needing_judgment_is_left() {
+    let hosts = [host(LOCAL), host("new"), host("broken"), host("gone")];
     let probes = [
         probe(100.0, None),
         probe(100.0, None),
         probe(100.0, Some("no license")),
         Err("ssh to u@gone failed".to_string()),
     ];
-    let measured = RefCell::new(Vec::new());
     let lines = fix_hosts(
-        &mut hosts,
+        &hosts,
         &probes,
         30 * GIB,
         &Fixes {
             prune: &|| panic!("no host is under the floor"),
-            measure: &|host| {
-                measured.borrow_mut().push(host.name.clone());
-                Ok(0.8)
-            },
         },
     );
-    assert_eq!(*measured.borrow(), ["new"]);
-    assert_eq!(
-        lines,
-        ["measured the core speed of host new: 0.80 of this Mac's"]
-    );
-    assert_eq!(hosts[1].speed, Some(0.8));
-    assert_eq!(hosts[2].speed, None);
-    assert_eq!(hosts[3].speed, None);
-}
-
-/// A host under the floor with no speed gets its prune started and no
-/// measuring: measuring waits for a run that finds it above the floor.
-#[test]
-fn a_host_under_the_floor_with_no_speed_is_not_measured_until_a_run_finds_it_above_it() {
-    let mut hosts = [host("m1", None)];
-    let probes = [probe(10.0, None)];
-    let lines = fix_hosts(
-        &mut hosts,
-        &probes,
-        30 * GIB,
-        &Fixes {
-            prune: &|| Ok(()),
-            measure: &|_| panic!("a host under the floor is not measured"),
-        },
-    );
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert_eq!(hosts[0].speed, None);
+    assert_eq!(lines, Vec::<String>::new());
 }
 
 /// The fix stops each orphan whose only work is what it prints, and leaves

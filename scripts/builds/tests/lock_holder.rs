@@ -211,10 +211,7 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' sh -c "$*"
                 home = home.display()
             ),
         );
-        // With a core speed recorded: health measures a host that has none by
-        // setting it up (health_fix.rs), which replaces the stand-in builds
-        // with the real one.
-        std::fs::write(self.dir.join("hosts"), "m1 user@m1 10 1.00\n").unwrap();
+        std::fs::write(self.dir.join("hosts"), "m1 user@m1 10\n").unwrap();
     }
 
     fn run(&self, args: &[&str]) -> std::process::Output {
@@ -428,8 +425,7 @@ fn a_stopped_holder_stops_its_whole_build_before_the_waiter_starts() {
     );
 }
 
-/// `builds health` sets up a host whose core speed it does not know, and a
-/// setup replaces the host's builds and loads a launchd job under the label
+/// A setup replaces the host's builds and loads a launchd job under the label
 /// of the person's sccache server. On the demo's host, health does neither:
 /// it only reads the jobs, through the fake launchctl.
 #[test]

@@ -8,11 +8,9 @@ use std::path::Path;
 
 fn host(name: &str) -> Host {
     Host {
-        band: None,
         name: name.to_string(),
         target: Some(format!("u@{name}")),
         cores: 10,
-        speed: Some(1.0),
     }
 }
 
@@ -22,11 +20,9 @@ fn install_program_copies_builds_to_the_host_and_makes_its_root() {
     let home = scratch.dir.join("remote-home");
     let ssh = fake_ssh(&scratch, &home);
     let host = Host {
-        band: None,
         name: "m1".to_string(),
         target: Some("user@m1".to_string()),
         cores: 10,
-        speed: Some(1.0),
     };
     let builds = scratch.builds_program();
     install_program(&ssh, &host, &builds).unwrap();
@@ -53,11 +49,9 @@ fn install_program_copies_builds_to_the_host_and_makes_its_root() {
     );
     assert!(install_program(&ssh, &Host::local(), &builds).is_err());
     let gone = Host {
-        band: None,
         name: "gone".to_string(),
         target: Some("unreachable".to_string()),
         cores: 1,
-        speed: Some(1.0),
     };
     let Err(Fail::Message(message)) = install_program(&ssh, &gone, &builds) else {
         panic!("expected a failure");
@@ -125,9 +119,8 @@ fn a_builds_command_on_a_host_returns_its_output_or_fails_with_it() {
     .unwrap();
     std::fs::set_permissions(&builds, std::fs::Permissions::from_mode(0o755)).unwrap();
     let m1 = host("m1");
-    let printed =
-        run_builds_there(&places, &ssh, &m1, "host speed-here", "timing a compile").unwrap();
-    assert_eq!(printed, "said host speed-here\nms=5\n");
+    let printed = run_builds_there(&places, &ssh, &m1, "host setup-here", "setting up").unwrap();
+    assert_eq!(printed, "said host setup-here\nms=5\n");
     let Err(Fail::Message(message)) = run_builds_there(&places, &ssh, &m1, "fail", "setting up")
     else {
         panic!("expected a failure");

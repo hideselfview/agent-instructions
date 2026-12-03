@@ -4,21 +4,17 @@ use crate::testing::Scratch;
 
 fn remote_host() -> Host {
     Host {
-        band: None,
         name: "m1".to_string(),
         target: Some("u@m1".to_string()),
         cores: 10,
-        speed: None,
     }
 }
 
 fn local_host() -> Host {
     Host {
-        band: None,
         name: LOCAL.to_string(),
         target: None,
         cores: 10,
-        speed: None,
     }
 }
 

@@ -1,10 +1,8 @@
 //! What `builds health` fixes before it lists what needs acting on: each
 //! dispatch blocker that a command fixes with no judgment call. A build host
 //! under the free-disk floor gets the prune `builds prune` runs, started in the
-//! background so that health does not wait for it, a host with
-//! no measured core speed gets its speed measured (`builds host setup`, without
-//! its sudo steps), and a claim on a worktree that nothing holds is
-//! released, a review landing with nothing left to land is ended (landed or
+//! background so that health does not wait for it, and a claim on a worktree
+//! that nothing holds is released, a review landing with nothing left to land is ended (landed or
 //! abandoned), and a process whose caller is gone and whose only work is what
 //! it prints is stopped (orphans.rs), and a main checkout that lacks commits
 //! of origin/main is fast-forwarded unless it holds the person's own work,
@@ -30,30 +28,22 @@ pub struct Fixes<'a> {
     /// Starts the one prune that frees every host under the floor, in the
     /// background, and returns at once, or says why it did not start.
     pub prune: &'a dyn Fn() -> std::result::Result<(), String>,
-    /// Measures a host's core speed against this Mac's and records it.
-    pub measure: &'a dyn Fn(&Host) -> std::result::Result<f64, String>,
 }
 
-/// Fixes each host of <hosts> that `host::takes_cargo` passes over for a
+/// Fixes each host of <hosts> that `host::passed_over` passes over for a
 /// reason builds can fix, with <fixes>. <probes> holds each host's probe, in
 /// the order of <hosts>. A host under the floor gets a prune started, which
-/// runs on after health ends (`cleanup::ask`), and a
-/// host it measures gets its speed. Returns one line for each fix and each
-/// fix that failed.
-pub fn fix_hosts(
-    hosts: &mut [Host],
-    probes: &[Probed],
-    floor_kib: u64,
-    fixes: &Fixes,
-) -> Vec<String> {
+/// runs on after health ends (`cleanup::ask`). Returns one line for each fix
+/// and each fix that failed.
+pub fn fix_hosts(hosts: &[Host], probes: &[Probed], floor_kib: u64, fixes: &Fixes) -> Vec<String> {
     let mut lines = Vec::new();
     // One prune serves every host under the floor, so it starts once.
     let mut prune = None;
-    for (host, probe) in hosts.iter_mut().zip(probes) {
+    for (host, probe) in hosts.iter().zip(probes) {
         let name = host.name.clone();
         let place = crate::host::place(&name);
         if let Some(PassedOver::UnderFloor { free_kib, .. }) =
-            crate::host::takes_cargo(host, probe, floor_kib).err()
+            crate::host::passed_over(host, probe, floor_kib)
         {
             let had = human(free_kib);
             match prune.get_or_insert_with(|| (fixes.prune)()) {
@@ -66,22 +56,6 @@ pub fn fix_hosts(
                     human(floor_kib)
                 )),
                 Err(said) => lines.push(format!("pruning {place} failed: {said}")),
-            }
-        }
-        if host.target.is_some()
-            && let Some(PassedOver::NoSpeed { .. }) =
-                crate::host::takes_cargo(host, probe, floor_kib).err()
-        {
-            match (fixes.measure)(host) {
-                Ok(speed) => {
-                    host.speed = Some(speed);
-                    lines.push(format!(
-                        "measured the core speed of {place}: {speed:.2} of this Mac's"
-                    ));
-                }
-                Err(said) => lines.push(format!(
-                    "measuring the core speed of {place} failed: {said}"
-                )),
             }
         }
     }

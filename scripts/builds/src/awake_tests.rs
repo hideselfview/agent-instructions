@@ -36,8 +36,6 @@ fn host(target: Option<&str>) -> Host {
         name: "m1".to_string(),
         target: target.map(str::to_string),
         cores: 10,
-        speed: None,
-        band: None,
     }
 }
 

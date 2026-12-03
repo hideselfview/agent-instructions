@@ -192,11 +192,9 @@ fn a_hook_checks_run_tells_the_host_it_runs_for_a_hook() {
 
 fn host(name: &str, target: Option<&str>) -> Host {
     Host {
-        band: None,
         name: name.to_string(),
         target: target.map(str::to_string),
         cores: 10,
-        speed: Some(1.0),
     }
 }
 
@@ -352,7 +350,7 @@ fn fill(places: &Places, host: &str, cores: u32) -> crate::reservations::Reserva
 fn two_hosts(places: &Places) {
     let file = host::hosts_file(places);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "m1 user@m1 10 1.0\n").unwrap();
+    std::fs::write(&file, "m1 user@m1 10\n").unwrap();
 }
 
 #[test]
@@ -816,7 +814,7 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
     let places = r.scratch.places();
     let file = host::hosts_file(&places);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "m1 user@m1 10 1.0\n").unwrap();
+    std::fs::write(&file, "m1 user@m1 10\n").unwrap();
     let ssh = refusing_ssh(&r);
     let m1 = host("m1", Some("user@m1"));
     std::fs::write(r.home.join("refuses"), "").unwrap();
@@ -938,11 +936,9 @@ fn only_a_named_other_host_gets_the_note_that_the_command_runs_here() {
 #[test]
 fn a_job_that_builds_a_macos_package_stays_off_linux_hosts() {
     let host = Host {
-        band: None,
         name: "box".to_string(),
         target: Some("user@box".to_string()),
         cores: 10,
-        speed: Some(1.0),
     };
     let mut probe = probe(0.0).unwrap();
     assert_eq!(
