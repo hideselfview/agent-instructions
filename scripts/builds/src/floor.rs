@@ -203,14 +203,12 @@ fn remove_app_checkouts(tool: &Tool, free: &mut Free, target: u64) -> Result<Opt
         },
     )?;
     // A dry run deleted nothing: it counts what the removals would free.
-    let roots: Vec<PathBuf> = removed
-        .iter()
-        .map(|checkout| tool.places.checkout_root(&checkout.repo, &checkout.entry))
-        .collect();
-    let would_free = if free.run.dry() {
-        tool.measure_all(&roots)?.iter().map(|m| m.kib).sum()
-    } else {
-        0
+    let would_free = match removed {
+        Some(checkout) if free.run.dry() => {
+            let root = tool.places.checkout_root(&checkout.repo, &checkout.entry);
+            tool.measure_all(&[root])?.iter().map(|m| m.kib).sum()
+        }
+        _ => 0,
     };
     free.freed(would_free)?;
     Ok(kept)

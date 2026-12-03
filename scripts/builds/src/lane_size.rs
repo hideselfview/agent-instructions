@@ -1040,16 +1040,16 @@ pub struct Disk<'a> {
 /// checkout (`remove_for_floor`). With <run> dry, it says which checkout it
 /// would remove first. <now> is the time it judges by, in seconds since 1970.
 /// Gives <report> each line that says what it removed (Ok) or kept (Err), and
-/// returns the checkouts it removed or would remove.
+/// returns the first checkout it removed or, on a dry run, would remove.
 pub fn relieve(
     at: (&Places, &Ssh),
     pick: &dyn Fn(&str) -> bool,
     disk: &Disk,
     (now, run): (i64, Run),
     report: &mut dyn FnMut(std::result::Result<String, String>),
-) -> Result<Vec<Removable>> {
+) -> Result<Option<Removable>> {
     let (places, ssh) = at;
-    let mut removed = Vec::new();
+    let mut removed = None;
     let Disk {
         place,
         target_kib,
@@ -1083,7 +1083,7 @@ pub fn relieve(
                 continue;
             }
         }
-        removed.push(checkout);
+        removed.get_or_insert(checkout);
         if run.dry() {
             break;
         }
