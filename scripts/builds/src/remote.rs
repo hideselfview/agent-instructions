@@ -1306,14 +1306,14 @@ pub struct Picked {
 /// Picks the host and reserves the job's cores and memory there, as a
 /// `builds cargo` run does (reservations.rs): the one named, or the one of
 /// this machine's OS above the free-disk floor with the most unreserved
-/// cores. A job that fits no host waits in line, at <priority>; <what> names
+/// cores. A job that fits no host waits in line, as <standing> says; <what> names
 /// it for the lines that say who holds cores.
 pub fn pick_host(
     places: &Places,
     ssh: &Ssh,
     floor_kib: u64,
     named: Option<&str>,
-    priority: crate::reservations::Priority,
+    standing: crate::reservations::Standing,
     what: &str,
     booking: &crate::reservations::Booking,
 ) -> Result<Picked> {
@@ -1363,7 +1363,7 @@ pub fn pick_host(
         places,
         ssh,
         &hosts,
-        (priority, what),
+        (standing, what),
         booking,
         None,
         &|words| note(words),
@@ -1455,7 +1455,10 @@ pub fn cmd_step(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> 
 pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
     let request = parse(args)?;
     let source = source_of(&tool.places, &request.repo, &request.what)?;
-    let priority = crate::reservations::priority_of(&tool.places, Checkout::at(&source)?.as_ref())?;
+    let standing = crate::reservations::Standing::waits(crate::reservations::priority_of(
+        &tool.places,
+        Checkout::at(&source)?.as_ref(),
+    )?);
     let what = format!("builds remote run {}", request.command.join(" "));
     let Some(program) = request.command.first() else {
         fail!(
@@ -1467,14 +1470,14 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
         Some(&source),
         "remote",
         program,
-        crate::reservations::Booking::of_flag(args)?,
+        crate::reservations::Booking::of_flag(args, false)?,
     )?;
     let picked = pick_host(
         &tool.places,
         ssh,
         tool.rules.floor_kib,
         request.host.as_deref(),
-        priority,
+        standing,
         &what,
         &booking,
     )?;

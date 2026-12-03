@@ -60,13 +60,16 @@ pub fn cmd_lake(
         subcommand,
         flagged,
     )?;
-    let priority = crate::reservations::priority_of(&places, checkout.as_ref())?;
+    let standing = crate::reservations::Standing::waits(crate::reservations::priority_of(
+        &places,
+        checkout.as_ref(),
+    )?);
     let say = |words: String| crate::output::note(words);
     let (choice, mut reservation) = match stays_here(args, checkout.as_ref()) {
         Some(why) => {
             cargo_place::note_runs_here(named.as_deref(), &why);
             let held =
-                crate::cargo_run::reserve_here(&places, &ssh, priority, &what, &booking, &say)?;
+                crate::cargo_run::reserve_here(&places, &ssh, standing, &what, &booking, &say)?;
             (Choice::Here(why), held)
         }
         None => cargo_place::choose(
@@ -81,7 +84,7 @@ pub fn cmd_lake(
                 },
                 runs: Runs::Lake,
                 macos: None,
-                priority,
+                standing,
                 what: &what,
                 booking: &booking,
             },
@@ -106,7 +109,7 @@ pub fn cmd_lake(
     if job.is_none() && remote {
         drop(reservation);
         reservation =
-            crate::cargo_run::reserve_here(&places, &ssh, priority, &what, &booking, &say)?;
+            crate::cargo_run::reserve_here(&places, &ssh, standing, &what, &booking, &say)?;
     }
     let code = match job {
         Some(job) => cargo_place::finish_untimed(job)?,

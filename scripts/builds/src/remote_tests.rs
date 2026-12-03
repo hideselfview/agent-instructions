@@ -1,7 +1,7 @@
 use super::*;
 use crate::host::tests::fake_ssh;
 use crate::host_platform::Os;
-use crate::reservations::Priority;
+use crate::reservations::{Priority, Standing};
 use crate::testing::{Scratch, fifo, git, gone_pid, host_builds};
 
 fn args(words: &[&str]) -> Vec<String> {
@@ -296,7 +296,7 @@ fn an_unreachable_named_host_fails_naming_it() {
         &s.ssh,
         0,
         Some("gone"),
-        Priority::Normal,
+        Standing::waits(Priority::Normal),
         "a job",
         &crate::testing::booking(),
     ) else {
@@ -309,7 +309,7 @@ fn an_unreachable_named_host_fails_naming_it() {
         &s.ssh,
         0,
         Some("m1"),
-        Priority::Normal,
+        Standing::waits(Priority::Normal),
         "a job",
         &crate::testing::booking(),
     )
@@ -323,7 +323,7 @@ fn an_unreachable_named_host_fails_naming_it() {
         &s.ssh,
         0,
         None,
-        Priority::Normal,
+        Standing::waits(Priority::Normal),
         "a job",
         &crate::testing::booking(),
     )
@@ -345,7 +345,7 @@ fn a_picked_host_has_the_jobs_cores_reserved_until_the_pick_drops() {
         &s.ssh,
         0,
         Some("m1"),
-        Priority::Normal,
+        Standing::waits(Priority::Normal),
         "a job",
         &crate::testing::booking(),
     )

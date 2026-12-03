@@ -144,6 +144,7 @@ mod install_gate;
 mod install_hook;
 mod job_claim;
 mod job_memory;
+mod job_signal;
 mod kept;
 #[cfg(target_os = "macos")]
 mod kqueue;
@@ -295,6 +296,14 @@ fn run_program() -> ExitCode {
         return match job_memory::cmd_print() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => exit_code_after(job_memory::COMMAND, error),
+        };
+    }
+    if let [word, action, id] = args.as_slice()
+        && word == job_signal::COMMAND
+    {
+        return match job_signal::cmd_signal(&action.to_string_lossy(), &id.to_string_lossy()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => exit_code_after(job_signal::COMMAND, error),
         };
     }
     if let Some((word, rest)) = args.split_first()
@@ -634,13 +643,14 @@ fn run(
         Cargo => cargo_run::cmd_cargo(
             system,
             args.positional(),
-            crate::reservations::Booking::of_flag(args)?,
+            args.switch("person"),
+            crate::reservations::Booking::of_flag(args, args.switch("person"))?,
             changed,
         ),
         Lake => lake_run::cmd_lake(
             system,
             args.positional(),
-            crate::reservations::Booking::of_flag(args)?,
+            crate::reservations::Booking::of_flag(args, false)?,
             changed,
         ),
         Version => {

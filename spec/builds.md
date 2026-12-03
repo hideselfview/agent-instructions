@@ -162,6 +162,21 @@ The spec uses these words:
   `builds agent resume` refuse while builds is paused, naming the pause.
   `builds host list`, `builds health` and the dashboard show the pause on their
   first line, and health prints no line for items that wait for an agent.
+- The person's own job starts at once. `builds app-build ... --person` and
+  `builds cargo --person ...` mark one command as the person's, for each step it
+  runs, until it ends; the dashboard's shots runs pass it too. The job books its
+  kind's number, or with `--cores N` any number up to its host's cores, and a
+  simulator or shots step books 1 core for each device. It takes the cores its
+  host has free, and for the rest builds suspends the process trees of the
+  fewest other jobs whose cores cover them, those of the lowest priority and the
+  newest first, never a job of the person's own. The person's job starts once
+  each of them stands still, and waits only for memory. When it ends, builds
+  continues them where they stopped; the time a job stood still does not count
+  against its step's time limit, and no agent sees a failure or retries. A
+  simulator or app under test that launchd started is outside the step's tree
+  and keeps running. A person's job runs while builds is paused, since the pause
+  holds the agents' work and never the person's live build. `builds host list`
+  and the dashboard show each suspended job and the job it waits for.
 - builds takes each kind of step's memory from the peak memory that the hosts
   measured for their app build steps, a measured cargo run and a measured
   simulator device: 8 GiB for an xcodebuild step, 6.5 GiB for a Gradle step, 6

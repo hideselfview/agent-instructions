@@ -252,6 +252,7 @@ pub fn locked_flag(args: &[String]) -> Option<&'static str> {
 pub fn cmd_cargo(
     system: &crate::system::System,
     args: &[String],
+    person: bool,
     flagged: Option<crate::reservations::Booking>,
     changed: &Changed,
 ) -> Result<()> {
@@ -316,7 +317,10 @@ pub fn cmd_cargo(
             .map_or(dir.clone(), |c| c.top.clone())
             .display()
     );
-    let priority = crate::reservations::priority_of(&places, checkout.as_ref())?;
+    let standing = crate::reservations::Standing::of(
+        crate::reservations::priority_of(&places, checkout.as_ref())?,
+        person,
+    );
     let say = |words: String| crate::output::note(words);
     // A run that a step of an app build or a host's job started runs inside
     // the cores that were reserved for it, and reserves none itself.
@@ -349,7 +353,7 @@ pub fn cmd_cargo(
             cargo_place::note_runs_here(named.as_deref(), &why);
             (
                 Choice::Here(why),
-                Reserved::Held(reserve_here(&places, &ssh, priority, &what, booking, &say)?),
+                Reserved::Held(reserve_here(&places, &ssh, standing, &what, booking, &say)?),
             )
         }
         (Cores::Books(booking), None) => {
@@ -379,7 +383,7 @@ pub fn cmd_cargo(
                     wanted,
                     runs: tool.runs(&key.subcommand),
                     macos: macos.as_deref(),
-                    priority,
+                    standing,
                     what: &what,
                     booking,
                 },
@@ -422,7 +426,7 @@ pub fn cmd_cargo(
             &mut reservation,
             Reserved::Inherited(cores),
         ));
-        reservation = Reserved::Held(reserve_here(&places, &ssh, priority, &what, booking, &say)?);
+        reservation = Reserved::Held(reserve_here(&places, &ssh, standing, &what, booking, &say)?);
     }
     let cores = reservation.cores();
     let (host, load) = match (&job, picked) {
@@ -877,7 +881,7 @@ impl Reserved {
 pub fn reserve_here(
     places: &Places,
     ssh: &crate::host::Ssh,
-    priority: crate::reservations::Priority,
+    standing: crate::reservations::Standing,
     what: &str,
     booking: &crate::reservations::Booking,
     say: &dyn Fn(String),
@@ -892,12 +896,13 @@ pub fn reserve_here(
         &crate::reservations::Ask {
             job: crate::reservations::Job::Cargo,
             booking,
-            priority,
+            standing,
             what,
             hosts: &hosts,
             preferred: None,
             simulators: 0,
             memory: &|_| crate::host_memory::read(ssh, &local),
+            stopper: &|_| crate::job_signal::Over::on(ssh, &local),
         },
         say,
         &crate::lock::takeover_stopped,
@@ -1078,12 +1083,15 @@ mod tests {
             &crate::reservations::Ask {
                 job: crate::reservations::Job::Xcodebuild,
                 booking: &booking,
-                priority: crate::reservations::Priority::Normal,
+                standing: crate::reservations::Standing::waits(
+                    crate::reservations::Priority::Normal,
+                ),
                 what: "a step",
                 hosts: &hosts,
                 preferred: None,
                 simulators: 0,
                 memory: &memory,
+                stopper: &|_| crate::job_signal::Recording::standing_by(),
             },
             &|_| {},
             &|| false,

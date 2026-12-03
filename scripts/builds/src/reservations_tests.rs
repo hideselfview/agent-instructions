@@ -1,5 +1,6 @@
 use super::*;
 use crate::host_memory::Reading;
+use crate::job_signal::Recording;
 use crate::testing::Scratch;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -38,12 +39,13 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
     Ask {
         job,
         booking: &BOOKING,
-        priority: Priority::Normal,
+        standing: Standing::waits(Priority::Normal),
         what: "a test",
         hosts,
         preferred,
         simulators: 0,
         memory: &plenty,
+        stopper: &|_| Recording::standing_by(),
     }
 }
 
@@ -51,7 +53,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
 const POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
 fn take(places: &Places, ask: &Ask) -> Reservation {
-    reserve_polling(places, ask, &|_| {}, &|| false, POLL)
+    reserve_polling(places, ask, &|_| {}, &|| false, (POLL, STOP_WITHIN))
         .unwrap()
         .expect("nothing stopped the wait")
 }
@@ -68,9 +70,15 @@ fn take_at_once(
     let mut asked = ask(job, hosts, None);
     asked.simulators = simulators;
     asked.memory = &reading;
-    reserve_polling(places, &asked, &|said| panic!("{said}"), &|| false, POLL)
-        .unwrap()
-        .expect("nothing stopped the wait")
+    reserve_polling(
+        places,
+        &asked,
+        &|said| panic!("{said}"),
+        &|| false,
+        (POLL, STOP_WITHIN),
+    )
+    .unwrap()
+    .expect("nothing stopped the wait")
 }
 
 #[test]
@@ -118,7 +126,7 @@ fn start_waiter_with(
     let handle = std::thread::spawn(move || {
         let available = |_: &str| Ok(free(memory.load(Ordering::SeqCst)));
         let mut asked = ask(job, &hosts, None);
-        asked.priority = priority;
+        asked.standing = Standing::waits(priority);
         asked.memory = &available;
         let reserved = reserve_polling(
             &places,
@@ -127,7 +135,7 @@ fn start_waiter_with(
                 said.send(()).ok();
             },
             &|| false,
-            POLL,
+            (POLL, STOP_WITHIN),
         )
         .unwrap()
         .expect("nothing stopped the wait");
@@ -520,7 +528,7 @@ fn a_host_whose_memory_cannot_be_read_fails_the_wait() {
     let unread = |_: &str| -> Result<Reading> { fail!("m1 did not answer") };
     let mut asked = ask(Job::Cargo, &hosts, None);
     asked.memory = &unread;
-    let said = reserve_polling(&places, &asked, &|_| {}, &|| false, POLL)
+    let said = reserve_polling(&places, &asked, &|_| {}, &|| false, (POLL, STOP_WITHIN))
         .unwrap_err()
         .text();
     assert!(said.contains("m1 did not answer"), "{said}");
@@ -591,6 +599,9 @@ fn a_running_job_counts_for_the_memory_it_has_yet_to_take() {
         memory_kib,
         what: "a test".to_string(),
         from: String::new(),
+        priority: Priority::Normal,
+        started: 0,
+        suspension: None,
     };
     let reserved = [
         held("1.0", 8 * GIB),
@@ -669,7 +680,7 @@ fn a_job_asked_while_builds_is_paused_waits_and_starts_after_resume() {
                     said.send(words).ok();
                 },
                 &|| false,
-                POLL,
+                (POLL, STOP_WITHIN),
             );
             reserved.unwrap().expect("nothing stopped the wait").cores
         })
@@ -709,7 +720,7 @@ fn a_job_waiting_in_line_when_builds_is_paused_books_nothing_until_resume() {
                     said.send(words).ok();
                 },
                 &|| false,
-                POLL,
+                (POLL, STOP_WITHIN),
             )
             .unwrap()
             .expect("nothing stopped the wait")
@@ -724,4 +735,438 @@ fn a_job_waiting_in_line_when_builds_is_paused_books_nothing_until_resume() {
     assert!(read(&places).unwrap().reserved.is_empty());
     crate::pause::clear(&places).unwrap();
     assert_eq!(waiting.join().unwrap(), 4);
+}
+
+/// The stopper that every job of a test shares, which records each signal.
+fn recorder() -> Arc<Recording> {
+    Arc::new(Recording::default())
+}
+
+/// <asked> as a job of <standing> that books <cores> cores and sends its
+/// signals through <recorder>.
+fn with_recorder<'a>(
+    asked: Ask<'a>,
+    booking: &'a Booking,
+    standing: Standing,
+    stopper: &'a (dyn Fn(&str) -> Arc<dyn crate::job_signal::Stopper> + Sync),
+) -> Ask<'a> {
+    Ask {
+        booking,
+        standing,
+        stopper,
+        ..asked
+    }
+}
+
+/// The id of the reservation <held>, which its commands carry.
+fn id_in(held: &Reservation) -> String {
+    id_of(&held.path)
+}
+
+/// The cores a person's job needs come from the free cores first, and a host
+/// with them free has no job suspended.
+#[test]
+fn a_person_job_takes_free_cores_and_suspends_nothing() {
+    let scratch = Scratch::new("bump-free");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 8)];
+    let rec = recorder();
+    let stopper = |_: &str| -> Arc<dyn crate::job_signal::Stopper> { rec.clone() };
+    let two = Booking::flagged(2).unwrap();
+    let _running = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &two,
+            Standing::waits(Priority::Normal),
+            &stopper,
+        ),
+    );
+    let four = Booking::flagged(4).unwrap();
+    let person = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &four,
+            Standing::of(Priority::Normal, true),
+            &stopper,
+        ),
+    );
+    assert_eq!(person.cores, 4);
+    assert!(rec.sent().is_empty());
+    assert!(
+        read(&places)
+            .unwrap()
+            .reserved
+            .iter()
+            .all(|held| held.suspension.is_none())
+    );
+}
+
+/// A person's job on a full host suspends one job, the newest of the lowest
+/// priority, starts once it has stopped, and resumes it when the person's job
+/// ends. The host's reserved cores never pass its own.
+#[test]
+fn a_person_job_on_a_full_host_suspends_the_newest_job_and_resumes_it_at_its_end() {
+    let scratch = Scratch::new("bump-full");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    crate::install_gate::stamp_this_format(&places).unwrap();
+    let hosts = [capacity("mac", 8)];
+    let rec = recorder();
+    let stopper = |_: &str| -> Arc<dyn crate::job_signal::Stopper> { rec.clone() };
+    let four = Booking::flagged(4).unwrap();
+    let older = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &four,
+            Standing::waits(Priority::Normal),
+            &stopper,
+        ),
+    );
+    let newer = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &four,
+            Standing::waits(Priority::Normal),
+            &stopper,
+        ),
+    );
+    let person = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &four,
+            Standing::of(Priority::Normal, true),
+            &stopper,
+        ),
+    );
+    // The person's job started at once, on the cores of the newer job.
+    let (me, victim, spared) = (id_in(&person), id_in(&newer), id_in(&older));
+    let ledger = read(&places).unwrap();
+    let suspended: Vec<_> = ledger
+        .reserved
+        .iter()
+        .filter_map(|held| {
+            held.suspension
+                .as_ref()
+                .map(|suspension| (held.id.clone(), suspension.clone()))
+        })
+        .collect();
+    assert_eq!(
+        suspended,
+        [(victim.clone(), Suspension::Stopped { by: me.clone() })]
+    );
+    assert_eq!(ledger.reserved_on()["mac"].cores, 8);
+    assert!(rec.sent().contains(&(victim.clone(), Action::Stop)));
+    assert!(!rec.sent().iter().any(|(id, _)| *id == spared));
+    // `host list` says what the suspended job waits for.
+    let lines = lines(&places, &hosts).unwrap().join("\n");
+    assert!(lines.contains("suspended until a test ends"), "{lines}");
+    drop(person);
+    assert!(rec.wait_for(&victim, Action::Continue));
+    assert!(
+        read(&places)
+            .unwrap()
+            .reserved
+            .iter()
+            .all(|held| held.suspension.is_none())
+    );
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"].cores, 8);
+}
+
+/// The fewest jobs that free the cores go, even when the newest jobs are
+/// small: the one large job, not the two small ones.
+#[test]
+fn a_person_job_suspends_the_fewest_jobs_that_free_its_cores() {
+    let scratch = Scratch::new("bump-fewest");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 6)];
+    let rec = recorder();
+    let stopper = |_: &str| -> Arc<dyn crate::job_signal::Stopper> { rec.clone() };
+    let (one, four) = (Booking::flagged(1).unwrap(), Booking::flagged(4).unwrap());
+    let large = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &four,
+            Standing::waits(Priority::Normal),
+            &stopper,
+        ),
+    );
+    let _small = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &one,
+            Standing::waits(Priority::Normal),
+            &stopper,
+        ),
+    );
+    let _smaller = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &one,
+            Standing::waits(Priority::Normal),
+            &stopper,
+        ),
+    );
+    let person = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &four,
+            Standing::of(Priority::Normal, true),
+            &stopper,
+        ),
+    );
+    assert_eq!(person.cores, 4);
+    let stopped: Vec<String> = rec.sent().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(stopped, [id_in(&large)]);
+}
+
+/// Jobs of the first priority go after those of the normal one, and a job of
+/// the person's priority never goes.
+#[test]
+fn a_person_job_suspends_the_lowest_priority_first_and_never_the_persons() {
+    let scratch = Scratch::new("bump-priority");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 6)];
+    let rec = recorder();
+    let stopper = |_: &str| -> Arc<dyn crate::job_signal::Stopper> { rec.clone() };
+    let two = Booking::flagged(2).unwrap();
+    let normal = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &two,
+            Standing::waits(Priority::Normal),
+            &stopper,
+        ),
+    );
+    let _first = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &two,
+            Standing::waits(Priority::First),
+            &stopper,
+        ),
+    );
+    let _theirs = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &two,
+            Standing::waits(Priority::Person),
+            &stopper,
+        ),
+    );
+    let person = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &two,
+            Standing::of(Priority::Normal, true),
+            &stopper,
+        ),
+    );
+    assert_eq!(person.cores, 2);
+    let stopped: Vec<String> = rec.sent().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(stopped, [id_in(&normal)]);
+}
+
+/// A person's job books more than 4 cores, up to the host's, and a job that
+/// is not the person's books 1, 2 or 4.
+#[test]
+fn only_a_person_job_books_other_numbers_of_cores() {
+    assert!(Booking::flagged(8).is_err());
+    assert!(Booking::flagged_for_person(0).is_err());
+    let booking = Booking::flagged_for_person(8).unwrap();
+    assert_eq!(booking.cores, 8);
+    let scratch = Scratch::new("bump-many");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 10)];
+    let rec = recorder();
+    let stopper = |_: &str| -> Arc<dyn crate::job_signal::Stopper> { rec.clone() };
+    let person = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &booking,
+            Standing::of(Priority::Normal, true),
+            &stopper,
+        ),
+    );
+    assert_eq!(person.cores, 8);
+    // A host with fewer cores gives its own.
+    let small = [capacity("mac", 6)];
+    let scratch = Scratch::new("bump-many-small");
+    let places = scratch.places();
+    let person = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &small, None),
+            &booking,
+            Standing::of(Priority::Normal, true),
+            &stopper,
+        ),
+    );
+    assert_eq!(person.cores, 6);
+}
+
+/// A person's simulator step books one core for each device.
+#[test]
+fn a_person_simulator_step_books_one_core_for_each_device() {
+    let scratch = Scratch::new("bump-simulator");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 8)];
+    let rec = recorder();
+    let stopper = |_: &str| -> Arc<dyn crate::job_signal::Stopper> { rec.clone() };
+    let held = take_with(
+        &places,
+        &hosts,
+        &stopper,
+        Standing::of(Priority::Normal, true),
+        2,
+    );
+    assert_eq!((held.cores, held.devices), (2, 2));
+}
+
+/// A simulator job of <simulators> devices at <standing>, with 31 GiB free.
+fn take_with(
+    places: &Places,
+    hosts: &[Capacity],
+    stopper: &(dyn Fn(&str) -> Arc<dyn crate::job_signal::Stopper> + Sync),
+    standing: Standing,
+    simulators: usize,
+) -> Reservation {
+    let reading = |_: &str| Ok(free(64 * GIB));
+    let mut asked = ask(Job::Simulator, hosts, None);
+    asked.simulators = simulators;
+    asked.memory = &reading;
+    asked.standing = standing;
+    asked.stopper = stopper;
+    reserve_polling(
+        places,
+        &asked,
+        &|said| panic!("{said}"),
+        &|| false,
+        (POLL, STOP_WITHIN),
+    )
+    .unwrap()
+    .expect("nothing stopped the wait")
+}
+
+/// A person's job runs while builds is paused, and a job of anyone else
+/// waits.
+#[test]
+fn a_person_job_runs_while_builds_is_paused() {
+    let scratch = Scratch::new("bump-paused");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 8)];
+    crate::pause::set(&places, "grid-coordinator", "fix builds", 1_000).unwrap();
+    let person = take(
+        &places,
+        &Ask {
+            standing: Standing::of(Priority::Normal, true),
+            ..ask(Job::Cargo, &hosts, None)
+        },
+    );
+    assert_eq!(person.cores, JOB_CORES);
+}
+
+/// A job that does not stop leaves the person's job unstarted: the person's
+/// job fails, naming the job, and the reservation it made ends.
+#[test]
+fn a_person_job_fails_when_a_suspended_job_does_not_stop() {
+    let scratch = Scratch::new("bump-stuck");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 4)];
+    let rec = recorder();
+    let stopper = |_: &str| -> Arc<dyn crate::job_signal::Stopper> { rec.clone() };
+    let four = Booking::flagged(4).unwrap();
+    let running = take(
+        &places,
+        &with_recorder(
+            ask(Job::Cargo, &hosts, None),
+            &four,
+            Standing::waits(Priority::Normal),
+            &stopper,
+        ),
+    );
+    rec.fails.store(true, Ordering::SeqCst);
+    let asked = with_recorder(
+        ask(Job::Cargo, &hosts, None),
+        &four,
+        Standing::of(Priority::Normal, true),
+        &stopper,
+    );
+    let error = reserve_polling(
+        &places,
+        &asked,
+        &|_| {},
+        &|| false,
+        (POLL, std::time::Duration::from_millis(300)),
+    )
+    .unwrap_err()
+    .text();
+    assert!(error.contains("a test did not stop"), "{error}");
+    // Only the running job is in the ledger, and it is not suspended.
+    let ledger = read(&places).unwrap();
+    assert_eq!(ledger.reserved.len(), 1);
+    assert!(ledger.reserved[0].suspension.is_none());
+    drop(running);
+}
+
+/// The time a job stood still does not count as quiet time.
+#[test]
+fn the_time_a_job_stands_still_is_not_quiet_time() {
+    let suspended = Suspended::default();
+    let began = Instant::now();
+    suspended.stop();
+    std::thread::sleep(Duration::from_millis(60));
+    suspended.go_on();
+    let quiet = suspended.quiet_since(began);
+    let all = began.elapsed();
+    assert!(
+        quiet + Duration::from_millis(60) <= all,
+        "{quiet:?} of {all:?}"
+    );
+}
+
+/// <words> as the arguments of `builds app-build`.
+fn build_args(words: &[&str]) -> crate::args::Args {
+    crate::args::Args::of(
+        crate::command::Command::AppBuild(crate::command::app_build::Build),
+        &words
+            .iter()
+            .map(|word| word.to_string())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap()
+}
+
+/// `--person` marks the run, with the cores of `--cores` when it has them,
+/// and `--cores` with no `--person` is refused.
+#[test]
+fn a_build_is_the_persons_only_with_person_and_may_name_cores_only_then() {
+    let args = build_args(&["demo", "HEAD", "macos"]);
+    assert_eq!(Person::of_args(&args).unwrap(), None);
+    let args = build_args(&["demo", "HEAD", "macos", "--person"]);
+    assert_eq!(
+        Person::of_args(&args).unwrap(),
+        Some(Person { cores: None })
+    );
+    let args = build_args(&["demo", "HEAD", "macos", "--person", "--cores", "9"]);
+    assert_eq!(
+        Person::of_args(&args).unwrap(),
+        Some(Person { cores: Some(9) })
+    );
+    let args = build_args(&["demo", "HEAD", "macos", "--cores", "2"]);
+    let error = Person::of_args(&args).unwrap_err().text();
+    assert!(error.contains("add --person"), "{error}");
 }

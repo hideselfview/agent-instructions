@@ -505,6 +505,7 @@ pub fn derive_and_run(
             named: git_ref,
             project,
             host: args.value("host")?,
+            person: crate::reservations::Person::of_args(args)?,
         },
         &lanes,
         &picks,

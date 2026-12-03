@@ -322,7 +322,7 @@ fn chosen_with(
             wanted,
             runs,
             macos: None,
-            priority: crate::reservations::Priority::Normal,
+            standing: crate::reservations::Standing::waits(crate::reservations::Priority::Normal),
             what: "a test",
             booking: &crate::testing::booking(),
         },
@@ -341,7 +341,11 @@ fn fill(places: &Places, host: &str, cores: u32) -> crate::reservations::Reserva
         std::process::id(),
         900_000 + cores
     ));
-    std::fs::write(&path, format!("{host}\t{cores}\t0\ta full host\ta test\n")).unwrap();
+    std::fs::write(
+        &path,
+        format!("{host}\t{cores}\t0\ta full host\ta test\tnormal\t0\t\n"),
+    )
+    .unwrap();
     crate::reservations::Reservation::for_test(path, host, cores)
 }
 

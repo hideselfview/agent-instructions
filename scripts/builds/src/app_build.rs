@@ -892,11 +892,13 @@ fn keep_for<'a>(
     all: &'a lock::Captured,
     fault: Option<&'a Found>,
     read: &'a lock::EachLine,
+    reservation: &crate::reservations::Reservation,
 ) -> Keep<'a> {
     Keep {
         all: (kind == StepKind::Shots).then_some(all),
         line_with: fault.map(|found| (HOST_FAULT_TEXTS, found)),
         each_line: Some(read),
+        suspended: Some(reservation.suspended()),
     }
 }
 
@@ -1176,7 +1178,7 @@ impl LocalSteps<'_> {
     ) -> Result<Within> {
         let (top, shots) = (self.top, self.shots);
         let kept = lock::Captured::default();
-        let keep = keep_for(kind, &kept, fault, read);
+        let keep = keep_for(kind, &kept, fault, read, reservation);
         let (mut command, _writing) = if takes_pictures(step) {
             (shots.local_command(step), Some(shots.writing()?))
         } else {
@@ -1761,7 +1763,7 @@ fn run_remote_step(
     variables.extend(step_variables(reservation, simulators));
     let held = with_variables(held, &variables);
     let kept = lock::Captured::default();
-    let keep = keep_for(kind, &kept, fault, read);
+    let keep = keep_for(kind, &kept, fault, read, reservation);
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
     let taken = with
         .project
@@ -1845,6 +1847,9 @@ const BUILT_REF: &str = "--built-ref";
 /// caches every shot of its picks for the lane's app tree
 /// (`capture_query`), and takes the shots from the folder.
 const NEEDS_ONLY: &str = "--needs-only";
+
+/// What a lane's process is given first when the run is the person's.
+const PERSON: &str = "--person";
 
 /// What a lane's process is given first when the run has `--fresh`: its shots
 /// runs take every shot again and replace the pictures in the picture folder.
@@ -2946,6 +2951,7 @@ fn build_lane(
         lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, owner)?
     };
     held.worktree = process_worktree()?;
+    held.person = request.of.person;
     loop {
         let mut site = Site::of(
             places,
@@ -3932,6 +3938,9 @@ pub struct BuildOf<'a> {
     /// The host the run's steps run on, when the caller chose one
     /// (`--host`, `HOST`).
     pub host: Option<&'a str>,
+    /// The person's run (`--person`): its steps book their cores the
+    /// person's way (reservations.rs).
+    pub person: Option<crate::reservations::Person>,
 }
 
 /// The arguments after `builds` that start <lane>'s process for the run of
@@ -3954,6 +3963,12 @@ fn lane_words(
         .chain(fresh.then_some(FRESH))
         .map(str::to_string)
         .collect();
+    if let Some(person) = of.person {
+        words.push(PERSON.to_string());
+        if let Some(cores) = person.cores {
+            words.extend(["--cores".to_string(), cores.to_string()]);
+        }
+    }
     words.extend(names.iter().cloned());
     words.extend(
         picks
@@ -4280,6 +4295,7 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
                 named,
                 project: project.as_deref(),
                 host: args.value("host")?,
+                person: crate::reservations::Person::of_args(args)?,
             },
             names,
             picks: &picks,
@@ -4321,6 +4337,7 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             named: commit,
             project: project.as_deref(),
             host,
+            person: crate::reservations::Person::of_args(args)?,
         },
         &plan.lanes,
         &BuildPicks::pending(plan.picks),

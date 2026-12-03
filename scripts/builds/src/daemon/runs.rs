@@ -481,7 +481,8 @@ impl Runs {
                     .arg("--shots")
                     .arg(prefix)
                     .arg(crate::project_flag::PROJECT)
-                    .arg(project);
+                    .arg(project)
+                    .arg("--person");
             }
         }
         command.stdin(Stdio::null()).stdout(log).stderr(errors);

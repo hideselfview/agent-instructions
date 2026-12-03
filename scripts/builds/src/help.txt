@@ -1001,10 +1001,26 @@ seconds. Waiting jobs
 take freed cores and memory in this order, then by when they began to wait: the person's
 own builds (run from a main checkout), then the builds of items placed first
 in the queue, then every other job, and no job takes the memory of a host
-that a job ahead of it waits for. builds never stops a running job to make
-room. `builds host list` and `builds health` show each host's reserved and
+that a job ahead of it waits for. builds stops a running job only for the
+person's job (below). `builds host list` and `builds health` show each host's reserved and
 total cores, its reserved memory, what holds them (each with the line or flag
 that gave its cores) and what waits.
+
+`builds app-build ... --person` and `builds cargo --person ...` mark one command
+as the person's, for each step it runs, until it ends; the dashboard's shots
+runs pass it. The job starts at once: it books its kind's number of cores, or
+with `--cores N` any number up to its host's cores (more than 4 only with
+`--person`), and a simulator or shots step books 1 core for each device. It
+takes the cores its host has free, and for the rest builds suspends the
+process trees of the fewest other jobs whose cores cover them, those of the
+lowest priority and the newest first, never a job of the person's own. The job
+starts once each of them stands still. When it ends, builds continues them where they stopped; the time
+a job stood still does not count against its step's time limit, and no agent
+sees a failure or retries. A simulator or app under test that launchd started
+is outside the step's tree and keeps running. The person's job still waits for
+memory, since a suspended job keeps its memory, and runs while builds is paused
+(below). `builds host list`, `builds health` and the dashboard show each
+suspended job and the job it waits for.
 
 While builds is paused, no job starts and none fails: each job that asks for
 cores waits before it reserves them, on every host, and says each minute that

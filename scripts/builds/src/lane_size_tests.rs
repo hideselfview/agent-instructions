@@ -75,7 +75,7 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
         let path = dir.join(format!("reserved.{}.{}", std::process::id(), cores));
         std::fs::write(
             &path,
-            format!("{host}\t{cores}\t0\ta test's step\ta test\n"),
+            format!("{host}\t{cores}\t0\ta test's step\ta test\tnormal\t0\t\n"),
         )
         .unwrap();
         Reserved(path)

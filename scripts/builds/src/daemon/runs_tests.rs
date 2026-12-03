@@ -184,7 +184,7 @@ fn a_shots_run_takes_one_component_s_shots_beside_the_lane_s_build() {
     assert_eq!(done.reference.as_deref(), Some(COMMIT));
     assert!(
         done.output.contains(&format!(
-            "args: app-build demo {COMMIT} --shots {prefix} --project demo\n"
+            "args: app-build demo {COMMIT} --shots {prefix} --project demo --person\n"
         )),
         "{}",
         done.output

@@ -350,6 +350,10 @@ pub struct Held {
     /// The worktree the build is for, which the command that took the lock
     /// read once (app_build.rs); None for a holder that runs in no checkout.
     pub worktree: Option<String>,
+    /// The person's run this build is part of (`--person`): its steps book
+    /// their cores the person's way, with the cores of the run's `--cores`
+    /// for each step that has no simulator device of its own.
+    pub person: Option<crate::reservations::Person>,
 }
 
 impl Held {
@@ -449,12 +453,23 @@ impl Held {
             }
         };
         let what = format!("{}'s {}, step {step}", self.repo, self.checkout);
+        // A step of the person's run books the run's `--cores`, except one
+        // that runs in the simulator, which books for each device.
+        let flagged;
+        let booking = match self.person.and_then(|person| person.cores) {
+            Some(cores) if job != crate::reservations::Job::Simulator => {
+                flagged = crate::reservations::Booking::flagged_for_person(cores)?;
+                &flagged
+            }
+            _ => booking,
+        };
+        let stopper = crate::job_signal::Over::on(&self.ssh, &host);
         crate::reservations::reserve(
             &self.places,
             &crate::reservations::Ask {
                 job,
                 booking,
-                priority,
+                standing: crate::reservations::Standing::of(priority, self.person.is_some()),
                 what: &what,
                 hosts: &[crate::reservations::Capacity {
                     host: host.name.clone(),
@@ -463,6 +478,7 @@ impl Held {
                 preferred: None,
                 simulators,
                 memory: &|_| crate::host_memory::read(&self.ssh, &host),
+                stopper: &|_| stopper.clone(),
             },
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),
@@ -561,6 +577,7 @@ impl Held {
         let ssh = self.ssh.clone();
         let owner = self.owner.clone();
         let worktree = self.worktree.clone();
+        let person = self.person;
         let own = self.ticket.is_none().then(|| self.checkout.clone());
         let (lane, takes, joined_at, waited) =
             (self.lane, self.takes.clone(), self.joined_at, self.waited);
@@ -618,6 +635,7 @@ impl Held {
             joined_at,
             waited: waited + waiting.elapsed(),
             worktree,
+            person,
         };
         held.record(None)?;
         queue::repoint(&held.places, &held.repo, held.lane)?;
@@ -1522,6 +1540,7 @@ fn take_in(
         joined_at: now,
         waited: waiting.elapsed(),
         worktree: None,
+        person: None,
     };
     held.record(None)?;
     // The waiters behind read the locks and the holders' records again: a
@@ -1643,6 +1662,9 @@ pub struct Keep<'a> {
     pub line_with: Option<(&'static [&'static str], &'a Found)>,
     /// Each line, given to the reader.
     pub each_line: Option<&'a EachLine>,
+    /// When the job's commands stood still, which the command's time limit
+    /// leaves out of its quiet time.
+    pub suspended: Option<Arc<crate::reservations::Suspended>>,
 }
 
 impl Keep<'_> {
@@ -1853,17 +1875,20 @@ fn run_group(
     // leaves an index.lock that fails every later build in the checkout.
     let (ended, over) = channel::<()>();
     let timed_out = Arc::new(AtomicBool::new(false));
+    let suspended = keep.suspended.clone();
     let watcher = limit.map(|limit| {
         let timed_out = timed_out.clone();
         let last_output = last_output.clone();
         std::thread::spawn(move || {
             // Each output moves the end of the wait on, so the command stops
-            // only once it has been quiet for <limit>.
+            // only once it has been quiet for <limit>. The time the job
+            // stood still while a person's job had its cores is not quiet.
             loop {
-                let quiet = last_output
-                    .lock()
-                    .expect("no thread panicked holding it")
-                    .elapsed();
+                let last = *last_output.lock().expect("no thread panicked holding it");
+                let quiet = match &suspended {
+                    Some(suspended) => suspended.quiet_since(last),
+                    None => last.elapsed(),
+                };
                 let Some(left) = limit.checked_sub(quiet).filter(|left| !left.is_zero()) else {
                     break;
                 };

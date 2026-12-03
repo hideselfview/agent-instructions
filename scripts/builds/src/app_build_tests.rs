@@ -1629,6 +1629,7 @@ fn my_branch() -> LaneRequest<'static> {
             named: "my-branch",
             project: Some("demo"),
             host: None,
+            person: None,
         },
         names: &[],
         picks: &[],
@@ -1676,6 +1677,7 @@ fn a_lane_is_told_the_ref_the_caller_named_beside_the_commit_it_builds() {
             named: "my-branch",
             project: Some("demo"),
             host: None,
+            person: None,
         },
         (false, false),
         (&["macos".to_string()], &[]),
@@ -2954,6 +2956,30 @@ fn a_chosen_host_sets_where_the_steps_run_unless_a_step_stays_on_this_mac() {
     assert!(error.contains("--host m1 cannot run signed"), "{error}");
 }
 
+/// A lane of the person's run is told so, with the cores the run names.
+#[test]
+fn a_lane_is_told_the_run_is_the_persons() {
+    let words = lane_words(
+        "bae",
+        Lane::MAC,
+        BuildOf {
+            commit: "c0ffee",
+            named: "my-branch",
+            project: None,
+            host: None,
+            person: Some(crate::reservations::Person { cores: Some(8) }),
+        },
+        (false, false),
+        (&[], &[]),
+    );
+    assert!(
+        words
+            .windows(3)
+            .any(|three| three == ["--person", "--cores", "8"]),
+        "{words:?}"
+    );
+}
+
 #[test]
 fn a_lane_is_told_the_host_the_caller_chose() {
     let words = lane_words(
@@ -2964,6 +2990,7 @@ fn a_lane_is_told_the_host_the_caller_chose() {
             named: "my-branch",
             project: None,
             host: Some("m1"),
+            person: None,
         },
         (false, false),
         (&[], &[]),

@@ -127,7 +127,7 @@ declare! {
             "builds discard <repo> --branch B --why TEXT [--by WHO] [--project P]",
         ];
         Cargo => [["cargo"]], [
-            "builds cargo [--cores N] <subcommand> [<args>...]",
+            "builds cargo [--person] [--cores N] <subcommand> [<args>...]",
             "builds cargo update (-p <package>... | -w) [<args>...]",
             "builds cargo tree|metadata|locate-project|pkgid|verify-project [<args>...]",
         ];
@@ -193,9 +193,11 @@ declare! {
             /// of a repo's steps.
             Build => [["app-build"]], [
                 "builds app-build <repo> <ref> [--test <Class>]... [--shots <prefix>]... \
-                 [--design-shots] [--all-shots <app>]... [--fresh] [--host <name>] [--project P]",
+                 [--design-shots] [--all-shots <app>]... [--fresh] [--host <name>] [--project P] \
+                 [--person [--cores N]]",
                 "builds app-build <repo> <ref> <step>... [--test <app> <Class>]... [--shots <app> \
-                 <prefix>]... [--all-shots <app>]... [--fresh] [--host <name>] [--project P]",
+                 <prefix>]... [--all-shots <app>]... [--fresh] [--host <name>] [--project P] \
+                 [--person [--cores N]]",
                 "builds app-build <repo> --lane <app> <ref> --built-ref <name> [--project P] \
                  [--needs-only] [--fresh] [--host <name>] [<step>...] [--test <lane> <Class>]... [--shots <lane> \
                  <prefix>]... [--all-shots <lane>]...",

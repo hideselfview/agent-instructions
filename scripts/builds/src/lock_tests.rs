@@ -235,6 +235,7 @@ fn a_capturing_run_keeps_what_the_command_printed_on_both_streams() {
                 all: Some(&kept),
                 line_with: None,
                 each_line: None,
+                suspended: None,
             }
         ),
         Err(Fail::Exit(4))
@@ -259,6 +260,7 @@ fn a_watching_run_keeps_the_first_line_that_holds_the_text() {
                 all: None,
                 line_with: Some((&["plugin failed"], &found)),
                 each_line: None,
+                suspended: None,
             },
         );
         found.lock().unwrap().clone()
@@ -295,6 +297,7 @@ fn a_reading_run_gives_each_line_to_its_reader() {
             all: None,
             line_with: None,
             each_line: Some(&each),
+            suspended: None,
         },
     )
     .unwrap();
@@ -400,7 +403,7 @@ fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
     std::fs::write(
         dir.join(format!("reserved.{}.0", std::process::id())),
         format!(
-            "local\t{}\t0\ta full Mac\ta test\n",
+            "local\t{}\t0\ta full Mac\ta test\tnormal\t0\t\n",
             crate::host::Host::local().cores
         ),
     )
@@ -623,6 +626,7 @@ fn a_command_that_keeps_printing_runs_past_its_limit_and_one_gone_quiet_does_not
         all: None,
         line_with: None,
         each_line: Some(&each),
+        suspended: None,
     };
     let mut printing = Command::new("sh");
     printing.args([
@@ -1052,4 +1056,25 @@ fn a_place_names_the_host_a_build_chose_and_this_mac_is_here() {
     assert!(!on.allows("m2:builds-mac-1"));
     assert!(!on.allows("app-1"));
     assert_eq!(Where::on_host(crate::host::LOCAL), Where::Here);
+}
+
+/// A command whose job stands still makes no progress and is not stuck: its
+/// quiet time stops while the job stands still.
+#[test]
+fn a_command_whose_job_stands_still_does_not_pass_its_limit() {
+    let suspended = Arc::new(crate::reservations::Suspended::default());
+    suspended.stop();
+    let mut start = Command::new("sh");
+    start.args(["-c", "sleep 0.6"]);
+    let within = run_in_group_keeping(
+        start,
+        "sh",
+        Some(Duration::from_millis(200)),
+        Keep {
+            suspended: Some(suspended),
+            ..Keep::default()
+        },
+    )
+    .unwrap();
+    assert!(matches!(within, Within::Ran(Ran::Finished)));
 }

@@ -476,7 +476,7 @@ pub struct Placing<'a> {
     pub wanted: Wanted<'a>,
     pub runs: host::Runs,
     pub macos: Option<&'a str>,
-    pub priority: reservations::Priority,
+    pub standing: reservations::Standing,
     /// What the command is, for the lines that name who holds cores.
     pub what: &'a str,
     /// The cores the command books.
@@ -516,7 +516,7 @@ pub fn choose(
         places,
         ssh,
         &hosts,
-        (placing.priority, placing.what),
+        (placing.standing, placing.what),
         placing.booking,
         preferred,
         say,
@@ -542,7 +542,7 @@ pub fn reserve_among(
     places: &Places,
     ssh: &Ssh,
     hosts: &[(Host, u32)],
-    (priority, what): (reservations::Priority, &str),
+    (standing, what): (reservations::Standing, &str),
     booking: &reservations::Booking,
     preferred: Option<&str>,
     say: &dyn Fn(String),
@@ -559,7 +559,7 @@ pub fn reserve_among(
         &reservations::Ask {
             job: reservations::Job::Cargo,
             booking,
-            priority,
+            standing,
             what,
             hosts: &capacities,
             preferred,
@@ -570,6 +570,13 @@ pub fn reserve_among(
                     .find(|(host, _)| host.name == name)
                     .expect("the ledger asks only for the hosts it was given");
                 crate::host_memory::read(ssh, host)
+            },
+            stopper: &|name| {
+                let (host, _) = hosts
+                    .iter()
+                    .find(|(host, _)| host.name == name)
+                    .expect("the ledger asks only for the hosts it was given");
+                crate::job_signal::Over::on(ssh, host)
             },
         },
         say,
