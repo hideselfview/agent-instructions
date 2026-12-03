@@ -43,6 +43,18 @@ pub struct Tool {
     pub held_judge_lock: Option<i32>,
 }
 
+/// The descriptor that `judge_start::HELD_LOCK` names, None when it is unset.
+fn held_judge_lock() -> Result<Option<i32>> {
+    use crate::review::judge_start::HELD_LOCK;
+    let Some(value) = std::env::var_os(HELD_LOCK) else {
+        return Ok(None);
+    };
+    match value.to_str().and_then(|text| text.parse().ok()) {
+        Some(fd) => Ok(Some(fd)),
+        None => crate::fail!("{HELD_LOCK} names no descriptor: {value:?}"),
+    }
+}
+
 impl Tool {
     /// A tool whose builds program is <program>, which runs <system>'s
     /// programs and adds the build roots the command changes to <changed>.
@@ -71,9 +83,7 @@ impl Tool {
             changed,
             measured: HashMap::new(),
             deleted: Default::default(),
-            held_judge_lock: std::env::var(crate::review::judge_start::HELD_LOCK)
-                .ok()
-                .and_then(|text| text.parse().ok()),
+            held_judge_lock: held_judge_lock()?,
         })
     }
 
