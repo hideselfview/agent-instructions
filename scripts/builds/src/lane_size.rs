@@ -1154,6 +1154,19 @@ pub fn place_on_this_mac(
         repo,
         lane,
     };
+    let main = places.home.join(crate::host::clone_path(repo));
+    if !main.is_dir() {
+        let lacks = vec![format!(
+            "{repo} has no clone at {} to add a checkout to",
+            main.display()
+        )];
+        note(format!(
+            "this Mac takes no {} lane checkout of {repo}: {}",
+            lane.word(),
+            lacks.join("; ")
+        ));
+        return Ok(Some(lacks));
+    }
     let local = crate::host::Host::local();
     let here = crate::lane_size::Here {
         probe: &|| crate::host::probe(places, ssh, &local),
