@@ -367,30 +367,29 @@ pub fn derive_and_run(
                 "{DESIGN_SHOTS} reads the project's design places, and repo {repo} is in no project"
             );
         };
-        let globs = crate::lists::design_paths::Globs::of_each(lists, repo);
-        let found =
-            crate::app_design_shots::picked(&globs, &changed, &config.lanes, &mut |lane| {
-                declarations.names(lane, &commit).ok_or_else(|| {
-                    crate::fail::Fail::Message(format!(
-                        "{DESIGN_SHOTS} could not read the {} shots declared at {commit}",
-                        lane.word()
-                    ))
-                })
-            })?;
+        let found = crate::app_design_shots::picked_in_lanes(
+            lists,
+            repo,
+            &changed,
+            &config.lanes,
+            (&mut declarations, &commit),
+            DESIGN_SHOTS,
+        )?;
         for line in &found.left_out {
             note(format!("{DESIGN_SHOTS} picks no shot for this: {line}"));
         }
-        for prefix in &found.prefixes {
-            picks.push(Pick::from_flag(
-                lane_of_prefix(prefix, &config.lanes)?,
-                PickKind::Shots,
-                prefix,
-            )?);
+        let prefixes: Vec<&str> = found
+            .shots
+            .iter()
+            .map(|(_, prefix)| prefix.as_str())
+            .collect();
+        for (lane, prefix) in &found.shots {
+            picks.push(Pick::from_flag(*lane, PickKind::Shots, prefix)?);
         }
         note(format!(
             "{DESIGN_SHOTS} picked {} shots prefixes: {}",
-            found.prefixes.len(),
-            found.prefixes.join(", ")
+            prefixes.len(),
+            prefixes.join(", ")
         ));
     }
     // A changed path that a `needs-tests` line matches runs the line's classes,

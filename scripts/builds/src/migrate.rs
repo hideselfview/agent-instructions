@@ -692,7 +692,7 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
     // Every store from before builds stopped keeping design changes loses the
     // design changes, open or landed, and their tables.
     if before(found, BEFORE_NO_DESIGN_CHANGES_STAMP) {
-        drop_design_changes(&tx)?;
+        drop_design_changes(&tx, found)?;
     }
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
@@ -730,30 +730,42 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
 /// records, how each closed, the waits of items on them and the origin of any
 /// item or question that one made. A board edit is a change of its branch
 /// now, and the person's approval is a decision.
-fn drop_design_changes(tx: &Connection) -> Result<()> {
+fn drop_design_changes(tx: &Connection, found: i64) -> Result<()> {
     tx.execute_batch(
         "UPDATE item SET origin = NULL WHERE origin IN (SELECT id FROM record WHERE kind = 'design');
          UPDATE question SET origin = NULL WHERE origin IN (SELECT id FROM record WHERE kind = 'design');
          DELETE FROM closing WHERE kind = 'design';
-         DROP TABLE IF EXISTS item_wait_design;
-         DROP TABLE IF EXISTS design_session;
-         DROP TABLE IF EXISTS review_circle_box;
-         DROP TABLE IF EXISTS review_circle;
-         DROP TABLE IF EXISTS review_board;
-         DROP TABLE IF EXISTS review_section;
-         DROP TABLE IF EXISTS design_deleted;
-         DROP TABLE IF EXISTS design_tip;
-         DROP TABLE IF EXISTS design_place;
-         DROP TABLE IF EXISTS design_board;
-         DROP TABLE IF EXISTS design_variant;
-         DROP TABLE IF EXISTS design_variants;
-         DROP TABLE IF EXISTS design_decision;
-         DROP TABLE IF EXISTS design_fix;
-         DROP TABLE IF EXISTS design_approval;
-         DROP TABLE IF EXISTS design;
+         DROP TABLE item_wait_design;
+         DROP TABLE design_session;
+         DROP TABLE review_circle;
+         DROP TABLE review_board;
+         DROP TABLE review_section;
+         DROP TABLE design_deleted;
+         DROP TABLE design_tip;
+         DROP TABLE design_place;
+         DROP TABLE design_decision;
+         DROP TABLE design_fix;
+         DROP TABLE design_approval;
+         DROP TABLE design;
          DELETE FROM record WHERE kind = 'design';",
     )
     .sql()?;
+    // The tables that only some schemas held. A store from before the
+    // circles of a review board that surround a box has no table for them,
+    // and nor has one from before the variants of a design change or after
+    // they left; a store from before the boards' links has theirs.
+    if !before(found, BEFORE_DESIGN_CIRCLE_BOX_STAMP) {
+        tx.execute_batch("DROP TABLE review_circle_box;").sql()?;
+    }
+    if before(found, BEFORE_NO_BOARD_LINK_STAMP) {
+        tx.execute_batch("DROP TABLE design_board;").sql()?;
+    }
+    if !before(found, BEFORE_DESIGN_VARIANTS_STAMP)
+        && before(found, BEFORE_DESIGN_VARIANTS_LEFT_STAMP)
+    {
+        tx.execute_batch("DROP TABLE design_variant; DROP TABLE design_variants;")
+            .sql()?;
+    }
     // The two tables whose checks named the design kind, made again as
     // record.sql writes them: each row stays.
     let schema = include_str!("lists/record.sql");

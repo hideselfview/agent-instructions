@@ -360,75 +360,14 @@ fn a_source_is_listed_apart_even_where_the_component_glob_would_take_it() {
 }
 
 #[test]
-fn a_spec_file_alone_is_no_design_change_though_its_sections_are_places() {
+fn a_spec_file_alone_is_no_design_change() {
     let scratch = Scratch::new("design-paths-spec-alone");
     let dir = scratch.dir.join("bae");
     repo(&dir, "target 1\n");
     let sha = commit(&dir, &[("spec/bae.md", "# bae\n\ntext\n")], "spec");
     let changes = changes_of(&dir, &full_globs(), &[sha]).unwrap();
     assert!(!changes.is_design_change() && !changes.only_design());
-    assert_eq!(changes.spec, set(&["spec/bae.md#bae"]));
     assert!(changes.outside.is_empty());
-}
-
-#[test]
-fn the_spec_sections_a_design_change_touches_are_places_by_heading() {
-    let scratch = Scratch::new("design-paths-spec");
-    let dir = scratch.dir.join("bae");
-    repo(&dir, "target 1\n");
-    let text = "# bae\n\nintro\n\n## 1. One\n\none\n\n```\n# not a heading\n```\n\n### 1.1 Sub\n\nsub\n\n## 2. Two\n\ntwo\n";
-    commit(&dir, &[("spec/bae.md", text)], "spec");
-    git(&dir, &["tag", "specced"]);
-    // Edits one line in 1.1, one in the code fence of 1. One, deletes a line of 2. Two.
-    let edited = text
-        .replace("sub\n", "sub changed\n")
-        .replace("# not a heading", "# still not")
-        .replace("\ntwo\n", "\n");
-    let sha = commit(
-        &dir,
-        &[("spec/bae.md", &edited), ("design/mocks/A.dc.html", "1")],
-        "board and spec",
-    );
-    let changes = changes_of(&dir, &full_globs(), &[sha]).unwrap();
-    assert_eq!(changes.places, set(&["design/mocks/A.dc.html"]));
-    assert_eq!(
-        changes.spec,
-        set(&[
-            "spec/bae.md#1. One",
-            "spec/bae.md#1.1 Sub",
-            "spec/bae.md#2. Two"
-        ])
-    );
-    assert!(changes.outside.is_empty() && changes.only_design());
-}
-
-#[test]
-fn a_spec_file_deleted_or_edited_above_its_first_heading_is_one_place() {
-    let scratch = Scratch::new("design-paths-spec-edges");
-    let dir = scratch.dir.join("bae");
-    repo(&dir, "target 1\n");
-    commit(
-        &dir,
-        &[
-            ("spec/a.md", "preamble\n\n# A\n\nx\n"),
-            ("spec/b.md", "b\n"),
-        ],
-        "specs",
-    );
-    let edit = commit(
-        &dir,
-        &[
-            ("spec/a.md", "preamble 2\n\n# A\n\nx\n"),
-            ("design/theme.toml", "t"),
-        ],
-        "preamble",
-    );
-    let changes = changes_of(&dir, &full_globs(), &[edit]).unwrap();
-    assert_eq!(changes.spec, set(&["spec/a.md#(before the first heading)"]));
-    git(&dir, &["rm", "-q", "spec/b.md"]);
-    let gone = commit(&dir, &[("design/theme.toml", "u")], "delete b");
-    let changes = changes_of(&dir, &full_globs(), &[gone]).unwrap();
-    assert_eq!(changes.spec, set(&["spec/b.md#(file deleted)"]));
 }
 
 #[test]

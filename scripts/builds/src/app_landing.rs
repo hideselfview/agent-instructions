@@ -638,30 +638,18 @@ impl<'a> BranchBuilds<'a> {
         declarations: &mut ShotDeclarations<'_>,
     ) -> Result<Vec<(Lane, String)>> {
         let lists = records.lists()?;
-        let globs = crate::lists::design_paths::Globs::of_each(&lists, records.repo);
-        let target = self.target;
-        let picked =
-            crate::app_design_shots::picked(&globs, changed, &config.lanes, &mut |lane| {
-                declarations.names(lane, target).ok_or_else(|| {
-                    crate::fail::Fail::Message(format!(
-                        "land could not read the {} shots declared at {target}",
-                        lane.word()
-                    ))
-                })
-            })?;
-        for line in &picked.left_out {
+        let picks = crate::app_design_shots::picked_in_lanes(
+            &lists,
+            records.repo,
+            changed,
+            &config.lanes,
+            (declarations, self.target),
+            "land",
+        )?;
+        for line in &picks.left_out {
             crate::output::note(format!("no app build needs to run a shot for this: {line}"));
         }
-        picked
-            .prefixes
-            .into_iter()
-            .map(|prefix| {
-                Ok((
-                    crate::derive::lane_of_prefix(&prefix, &config.lanes)?,
-                    prefix,
-                ))
-            })
-            .collect()
+        Ok(picks.shots)
     }
 }
 

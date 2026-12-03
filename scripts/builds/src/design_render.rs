@@ -11,8 +11,7 @@
 //!
 //! A board is drawn from a `boards::Source`: a directory's files, or the
 //! files at a commit, which git reads without checking anything out. A
-//! preview's frame starts at `PREVIEW_START` and takes the size the preview
-//! reports (`preview_fit.js`).
+//! preview's frame takes the size the preview reports (`preview_fit.js`).
 //!
 
 use std::collections::BTreeMap;

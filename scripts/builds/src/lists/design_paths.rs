@@ -20,10 +20,8 @@
 //! either end, such as a folder of the components' sources, are shared
 //! sources. A source glob names the shared design-system sources (the
 //! component sources, the tokens): any of them can change any component's
-//! drawing, so they are listed apart. A spec glob names the spec files; each
-//! section of a spec file (by heading) the commits touch is a place, written
-//! `path#heading`. A spec file alone makes no design change (the spec moves
-//! with every commit). A path none of this covers is outside the design files.
+//! drawing, so they are listed apart. A spec glob names the spec files; a spec file
+//! alone makes no design change (the spec moves with every commit). A path none of this covers is outside the design files.
 //!
 //! A drawing (`drawing_at`) is the git object each changed board, component
 //! folder and source is at one commit. Comparing two drawings tells whether
@@ -247,8 +245,6 @@ pub struct Changes {
     pub places: BTreeSet<String>,
     /// Changed shared design-system sources, by file.
     pub sources: BTreeSet<String>,
-    /// Changed spec sections, `path#heading`.
-    pub spec: BTreeSet<String>,
     /// Changed files under the globs' root directories that are none of
     /// the above.
     pub shared: BTreeSet<String>,
@@ -257,11 +253,8 @@ pub struct Changes {
     pub deleted: BTreeSet<String>,
     /// Changed paths that are no design file.
     pub outside: BTreeSet<String>,
-    /// Changed spec files, before their sections are read.
+    /// Changed spec files.
     spec_files: BTreeSet<String>,
-    /// Some changed file is a board, a component file other than its README
-    /// or a shared source: one that can change what a board draws.
-    draws: bool,
 }
 
 impl Changes {
@@ -379,10 +372,8 @@ pub fn classify(globs: &Globs, paths: &[String]) -> Changes {
     for path in paths {
         if sources.iter().any(|glob| glob.matches(path)) {
             changes.sources.insert(path.clone());
-            changes.draws = true;
         } else if let Some(place) = places.iter().find_map(|glob| glob.place(path)) {
             changes.places.insert(place);
-            changes.draws |= !changes_no_drawing(path);
         } else if spec.iter().any(|glob| glob.matches(path)) {
             changes.spec_files.insert(path.clone());
         } else if roots.iter().any(|root| {
@@ -395,94 +386,6 @@ pub fn classify(globs: &Globs, paths: &[String]) -> Changes {
         }
     }
     changes
-}
-
-/// The section of each line of <text>: the heading it sits under (the text
-/// after the `#`s), None before the first heading. Headings inside a code
-/// fence are not headings.
-fn headings(text: &str) -> Vec<Option<String>> {
-    let mut current: Option<String> = None;
-    let mut fenced = false;
-    let mut out = Vec::new();
-    for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
-        } else if !fenced {
-            let hashes = line.chars().take_while(|c| *c == '#').count();
-            if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
-                current = Some(line[hashes..].trim().to_string());
-            }
-        }
-        out.push(current.clone());
-    }
-    out
-}
-
-fn section_key(path: &str, heading: &Option<String>) -> String {
-    format!(
-        "{path}#{}",
-        heading.as_deref().unwrap_or("(before the first heading)")
-    )
-}
-
-/// The new-side line ranges of a `-U0` diff's hunks: (first line, count).
-fn hunks(diff: &str) -> Vec<(usize, usize)> {
-    diff.lines()
-        .filter_map(|line| {
-            let header = line.strip_prefix("@@ ")?;
-            let new = header
-                .split_whitespace()
-                .find_map(|part| part.strip_prefix('+'))?;
-            let (start, count) = new.split_once(',').unwrap_or((new, "1"));
-            Some((start.parse().ok()?, count.parse().ok()?))
-        })
-        .collect()
-}
-
-/// The sections of spec file <path> that commit <sha> touches. A file the
-/// commit deletes is the one section `path#(file deleted)`; a deletion inside
-/// a file touches the section the deleted lines sat in.
-fn spec_sections(top: &Path, sha: &str, path: &str) -> Result<BTreeSet<String>> {
-    let diff = git_text(
-        git(top).args([
-            "diff-tree",
-            "-p",
-            "-U0",
-            "--no-color",
-            "--no-commit-id",
-            "--root",
-            "-m",
-            sha,
-            "--",
-            path,
-        ]),
-        &format!("read what {sha} changes in {path}"),
-    )?;
-    if diff.lines().any(|line| line == "+++ /dev/null") {
-        return Ok(BTreeSet::from([format!("{path}#(file deleted)")]));
-    }
-    let text = git_text(
-        git(top).args(["show", &format!("{sha}:{path}")]),
-        &format!("read {path} as {sha} has it"),
-    )?;
-    let by_line = headings(&text);
-    let mut sections = BTreeSet::new();
-    for (start, count) in hunks(&diff) {
-        let lines: Vec<usize> = if count == 0 {
-            vec![start]
-        } else {
-            (start..start + count).collect()
-        };
-        for line in lines {
-            let heading = line
-                .checked_sub(1)
-                .and_then(|at| by_line.get(at))
-                .cloned()
-                .flatten();
-            sections.insert(section_key(path, &heading));
-        }
-    }
-    Ok(sections)
 }
 
 /// The paths commit <sha> changes in the checkout at <top>. A merge counts
@@ -526,10 +429,8 @@ fn main_commit(top: &Path) -> Result<String> {
 /// <globs>.
 pub fn changes_of(top: &Path, globs: &Globs, shas: &[String]) -> Result<Changes> {
     let mut paths = Vec::new();
-    let mut per_commit = Vec::new();
     for sha in shas {
         let changed = commit_paths(top, sha)?;
-        per_commit.push((sha, changed.clone()));
         paths.extend(changed);
     }
     let mut changes = classify(globs, &paths);
@@ -575,11 +476,6 @@ pub fn changes_of(top: &Path, globs: &Globs, shas: &[String]) -> Result<Changes>
                     );
                 }
             }
-        }
-    }
-    for (sha, changed) in per_commit {
-        for path in changed.iter().filter(|p| changes.spec_files.contains(*p)) {
-            changes.spec.extend(spec_sections(top, sha, path)?);
         }
     }
     Ok(changes)

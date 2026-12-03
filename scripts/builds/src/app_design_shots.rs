@@ -94,6 +94,45 @@ pub fn picked(
     Ok(Picked { prefixes, left_out })
 }
 
+/// What `picked_in_lanes` picks: each prefix with its lane, and each change
+/// that picked no shot, said in a line.
+pub struct LanePicks {
+    pub shots: Vec<(Lane, String)>,
+    pub left_out: Vec<String>,
+}
+
+/// `picked` for a caller that has a repo's lists and a commit's shot
+/// declarations: the picks with each one's lane, and the changes that picked
+/// no shot. <who> names the caller in the failure to read a lane's
+/// declarations at <commit>.
+pub fn picked_in_lanes(
+    lists: &[crate::lists::Lists],
+    repo: &str,
+    changed: &[String],
+    lanes: &[Lane],
+    (declarations, commit): (&mut crate::shots_declared::ShotDeclarations<'_>, &str),
+    who: &str,
+) -> Result<LanePicks> {
+    let globs = Globs::of_each(lists, repo);
+    let found = picked(&globs, changed, lanes, &mut |lane| {
+        declarations.names(lane, commit).ok_or_else(|| {
+            crate::fail::Fail::Message(format!(
+                "{who} could not read the {} shots declared at {commit}",
+                lane.word()
+            ))
+        })
+    })?;
+    let shots = found
+        .prefixes
+        .into_iter()
+        .map(|prefix| Ok((crate::derive::lane_of_prefix(&prefix, lanes)?, prefix)))
+        .collect::<Result<_>>()?;
+    Ok(LanePicks {
+        shots,
+        left_out: found.left_out,
+    })
+}
+
 #[cfg(test)]
 #[path = "app_design_shots_tests.rs"]
 mod tests;
