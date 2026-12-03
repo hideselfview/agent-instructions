@@ -278,8 +278,9 @@ pub struct Ask<'a> {
     /// The host the job prefers while it has room for the job: the warm host
     /// of a cargo run, the host of an agent's own checkout.
     pub preferred: Option<&'a str>,
-    /// The simulator devices the job may boot, whose memory it reserves
-    /// beside its own.
+    /// The most simulator devices the job may boot. It starts with one, and
+    /// reserves the cores and memory of each other one that the host has
+    /// free when the job is placed.
     pub simulators: usize,
     /// What the memory of the host of each name in <hosts> has for the job
     /// now (host_memory.rs `read`), which the job reads again each time it
@@ -288,17 +289,39 @@ pub struct Ask<'a> {
 }
 
 impl Ask<'_> {
-    /// The cores the job asks for: a device's for each one a simulator job boots.
-    fn cores(&self) -> u32 {
+    /// The cores the job asks for with <devices> devices: a device's for
+    /// each one a simulator job boots.
+    fn cores(&self, devices: usize) -> u32 {
         match self.job {
-            Job::Simulator => DEVICE_CORES * self.simulators.max(1) as u32,
+            Job::Simulator => DEVICE_CORES * devices.max(1) as u32,
             job => job.cores(),
         }
     }
 
-    /// The memory the job reserves, in KiB: its own and its devices'.
-    fn memory_kib(&self) -> u64 {
-        self.job.memory_kib() + self.simulators as u64 * DEVICE_MIB * 1024
+    /// The fewest devices the job starts with: one for a job that boots any.
+    fn fewest_devices(&self) -> usize {
+        self.simulators.min(1)
+    }
+
+    /// The memory the job reserves with <devices> devices, in KiB: its own
+    /// and theirs.
+    fn memory_kib(&self, devices: usize) -> u64 {
+        self.job.memory_kib() + devices as u64 * DEVICE_MIB * 1024
+    }
+
+    /// The devices the job takes on a host where it got <cores> cores and has
+    /// <free> KiB of memory free (None where no job holds a reservation):
+    /// the most that both cover, up to `simulators`, and at least
+    /// `fewest_devices`.
+    fn devices(&self, cores: u32, free: Option<u64>) -> usize {
+        let by_cores = (cores / DEVICE_CORES) as usize;
+        let by_memory = free.map_or(self.simulators, |free| {
+            (free.saturating_sub(self.job.memory_kib()) / (DEVICE_MIB * 1024)) as usize
+        });
+        self.simulators
+            .min(by_cores)
+            .min(by_memory)
+            .max(self.fewest_devices())
     }
 }
 
@@ -310,14 +333,11 @@ pub struct Reservation {
     pub host: String,
     pub cores: u32,
     pub memory_kib: u64,
+    /// The simulator devices whose cores and memory the job holds.
+    pub devices: usize,
 }
 
 impl Reservation {
-    /// How many of <wanted> devices the cores cover, at least one.
-    pub fn fits(&self, wanted: usize) -> usize {
-        ((self.cores / DEVICE_CORES) as usize).clamp(1, wanted.max(1))
-    }
-
     /// The id that names the reservation to its job's processes
     /// (job_memory.rs): its record's name after `reserved.`.
     pub fn id(&self) -> String {
@@ -342,6 +362,7 @@ impl Reservation {
             host: host.to_string(),
             cores,
             memory_kib: 0,
+            devices: 0,
         }
     }
 }
@@ -610,8 +631,9 @@ struct Room<'a> {
     free: u32,
     /// Whether the unreserved cores reach `Capacity::least`.
     cores: bool,
-    /// Whether the host has the job's memory free (`free_kib`).
-    memory: bool,
+    /// The memory the host has free for the job (`free_kib`), None where no
+    /// job holds a reservation.
+    memory_kib: Option<u64>,
 }
 
 /// The memory a host can give the next job, of which <reading> says what
@@ -655,48 +677,56 @@ fn rooms<'a>(
             Room {
                 host,
                 free,
-                cores: free >= host.least(ask.cores()),
-                memory: used.is_none() || free_kib(here, reading) >= ask.memory_kib(),
+                cores: free >= host.least(ask.cores(ask.fewest_devices())),
+                memory_kib: used.map(|_| free_kib(here, reading)),
             }
         })
         .collect()
 }
 
-/// The host <ask> gets, with the cores reserved on it, out of <rooms>. A host
-/// has room when it has `Capacity::least` cores unreserved and the job's
-/// memory free, and the job reserves what it asks for or the host's
-/// unreserved cores when they are fewer. The choice: the preferred host when
-/// it has room for the whole request, else the host with the most unreserved
-/// cores (the first of those in the order of the hosts on a tie). None when
-/// no host has room.
-fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32)> {
-    let fitting: Vec<(&Capacity, u32, u32)> = rooms
+/// Where <ask> goes, out of <rooms>: the host, the cores reserved on it and
+/// the devices the job takes. A host has room when it has
+/// `Capacity::least` cores unreserved and the memory of the job with its
+/// fewest devices free, and the job reserves what it asks for or the host's
+/// unreserved cores when they are fewer, and then the devices those cores
+/// and the host's free memory cover (`Ask::devices`), and no more cores than
+/// those devices ask for. The choice: the preferred host when it has room for
+/// the whole request, else the host with the most unreserved cores (the
+/// first of those in the order of the hosts on a tie). None when no host has
+/// room.
+fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32, usize)> {
+    let least_kib = ask.memory_kib(ask.fewest_devices());
+    let fitting: Vec<(&Room, u32)> = rooms
         .iter()
-        .filter(|room| room.cores && room.memory)
+        .filter(|room| room.cores && room.memory_kib.is_none_or(|free| free >= least_kib))
         .map(|room| {
             (
-                room.host,
-                room.host.request(ask.cores()).min(room.free),
-                room.free,
+                room,
+                room.host.request(ask.cores(ask.simulators)).min(room.free),
             )
         })
         .collect();
-    let chosen = fitting
+    let (room, got) = fitting
         .iter()
-        .find(|(host, got, _)| {
-            Some(host.host.as_str()) == ask.preferred && *got == host.request(ask.cores())
+        .find(|(room, got)| {
+            Some(room.host.host.as_str()) == ask.preferred
+                && *got == room.host.request(ask.cores(ask.simulators))
         })
         .or_else(|| {
             // The first of the hosts with the most free cores.
-            fitting.iter().fold(
-                None,
-                |best: Option<&(&Capacity, u32, u32)>, next| match best {
-                    Some(best) if best.2 >= next.2 => Some(best),
+            fitting
+                .iter()
+                .fold(None, |best: Option<&(&Room, u32)>, next| match best {
+                    Some(best) if best.0.free >= next.0.free => Some(best),
                     _ => Some(next),
-                },
-            )
+                })
         })?;
-    Some((chosen.0.host.clone(), chosen.1))
+    let devices = ask.devices(*got, room.memory_kib);
+    Some((
+        room.host.host.clone(),
+        (*got).min(ask.cores(devices)),
+        devices,
+    ))
 }
 
 /// What the memory of each host of <ask> has for the job now, read on all
@@ -791,8 +821,8 @@ fn reserve_polling(
                 .flat_map(|waiter| waiter.hosts.iter().map(String::as_str))
                 .collect();
             let rooms = rooms(ask, &ledger, &readings, &taken);
-            if let Some((host, cores)) = place(ask, &rooms) {
-                let memory_kib = ask.memory_kib();
+            if let Some((host, cores, devices)) = place(ask, &rooms) {
+                let memory_kib = ask.memory_kib(devices);
                 let path = dir.join(format!("reserved.{pid}.{number}"));
                 crate::whole_file::write(
                     &path,
@@ -804,6 +834,7 @@ fn reserve_polling(
                     host,
                     cores,
                     memory_kib,
+                    devices,
                 }));
             }
             let now = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
@@ -816,18 +847,23 @@ fn reserve_polling(
                     crate::text::counted(
                         ask.hosts
                             .iter()
-                            .map(|host| host.least(ask.cores()))
+                            .map(|host| host.least(ask.cores(ask.fewest_devices())))
                             .min()
                             .unwrap_or(1) as usize,
                         "core",
                         "cores"
                     ),
-                    crate::text::human(ask.memory_kib()),
+                    crate::text::human(ask.memory_kib(ask.fewest_devices())),
                     describe(ask.hosts, &ledger, Some(&readings))
                 ));
             }
             exits = ledger.reserved.iter().map(|held| held.pid).collect();
-            for_memory = rooms.iter().any(|room| room.cores && !room.memory);
+            for_memory = rooms.iter().any(|room| {
+                room.cores
+                    && room
+                        .memory_kib
+                        .is_some_and(|free| free < ask.memory_kib(ask.fewest_devices()))
+            });
         }
         let deadline = for_memory.then(|| std::time::Instant::now() + poll);
         if !change.wait(&exits, ask.what, stopped, deadline)? {

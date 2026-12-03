@@ -426,11 +426,12 @@ impl Held {
         }
     }
 
-    /// Reserves the cores and memory of <job>, and the memory of the
-    /// <simulators> devices it boots, on this checkout's host for <step>,
-    /// waiting in line while the host has too few cores unreserved or too
-    /// little memory free (reservations.rs). None when a takeover or an
-    /// install stopped this build while it waited.
+    /// Reserves the cores and memory of <job> on this checkout's host for
+    /// <step>, with those of one device and of each other one of the
+    /// <simulators> it may boot that the host has free, waiting in line while
+    /// the host has too few cores unreserved or too little memory free
+    /// (reservations.rs). None when a takeover or an install stopped this
+    /// build while it waited.
     pub fn take_cores(
         &self,
         step: &str,

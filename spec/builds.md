@@ -144,13 +144,16 @@ The spec uses these words:
   host leaves 2 or more cores free while a job that can run there waits, and a
   job can run there only when the host also has its memory free. Jobs that wait
   start in line order, and no job takes the memory of a host that a job ahead of
-  it waits for.
+  it waits for. A simulator or shots step starts once its host has the cores and
+  memory of one device free, and takes each other device it may boot whose cores
+  and memory the host has free when builds places it, so it never waits in line
+  for devices it can run without.
 - builds takes each kind of step's memory from the peak memory that the hosts
   measured for their app build steps, a measured cargo run and a measured
   simulator device: 8 GiB for an xcodebuild step, 6.5 GiB for a Gradle step, 6
   GiB for a step that runs in the simulator or takes shots plus 11 GiB for each
-  device it may boot, and 5 GiB for a cargo run. A step shuts down the devices
-  it booted when it ends, and a step whose device stays booted fails the build,
+  device it takes, and 5 GiB for a cargo run. A step shuts down the devices it
+  booted when it ends, and a step whose device stays booted fails the build,
   since the device keeps memory that no job reserves.
 - builds counts a host's free memory as the memory its kernel can give without
   swapping when it places a job, never as the free share that `memory_pressure`

@@ -510,10 +510,58 @@ fn a_step_reserves_the_memory_and_cores_of_each_simulator_device_it_may_boot() {
     asked.simulators = 3;
     let held = take(&places, &asked);
     assert_eq!(
-        held.memory_kib,
-        Job::Simulator.memory_kib() + 3 * DEVICE_MIB * 1024
+        (held.cores, held.memory_kib, held.devices),
+        (
+            3 * DEVICE_CORES,
+            Job::Simulator.memory_kib() + 3 * DEVICE_MIB * 1024,
+            3
+        )
     );
-    assert_eq!((held.cores, held.fits(2)), (3 * DEVICE_CORES, 2));
+}
+
+/// A shots step that may boot three devices, on a host that can give 40G
+/// beside a cargo run's 5G, starts with the two whose memory is free, and
+/// holds the cores and memory of those two.
+#[test]
+fn a_simulator_step_starts_with_the_devices_whose_memory_is_free() {
+    let scratch = Scratch::new("memory-some-devices");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let _cargo = take(&places, &ask(Job::Cargo, &hosts, None));
+    let reading = |_: &str| Ok(free(40 * GIB));
+    let mut asked = ask(Job::Simulator, &hosts, None);
+    asked.simulators = 3;
+    asked.memory = &reading;
+    let held = reserve_polling(&places, &asked, &|said| panic!("{said}"), &|| false, POLL)
+        .unwrap()
+        .expect("nothing stopped the wait");
+    assert_eq!(
+        (held.cores, held.memory_kib, held.devices),
+        (
+            2 * DEVICE_CORES,
+            Job::Simulator.memory_kib() + 2 * DEVICE_MIB * 1024,
+            2
+        )
+    );
+}
+
+/// A shots step that may boot three devices, on a host that can give 31G
+/// beside a cargo run's 5G, starts with the one device whose memory is free
+/// rather than wait for the others'.
+#[test]
+fn a_simulator_step_with_memory_for_one_device_starts_with_it() {
+    let scratch = Scratch::new("memory-one-device");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let _cargo = take(&places, &ask(Job::Cargo, &hosts, None));
+    let reading = |_: &str| Ok(free(31 * GIB));
+    let mut asked = ask(Job::Simulator, &hosts, None);
+    asked.simulators = 3;
+    asked.memory = &reading;
+    let held = reserve_polling(&places, &asked, &|said| panic!("{said}"), &|| false, POLL)
+        .unwrap()
+        .expect("nothing stopped the wait");
+    assert_eq!((held.cores, held.devices), (DEVICE_CORES, 1));
 }
 
 /// A running xcodebuild step whose processes took all of its 8G, which the

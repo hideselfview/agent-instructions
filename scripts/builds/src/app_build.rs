@@ -1350,16 +1350,18 @@ fn run_steps_with(
             (Some(_), Some(count)) if takes_pictures(step) => count.clamp(1, devices),
             (Some(_), _) => 1,
         };
-        // The step's cores and memory, and a device's of each for every device
-        // it may boot, are reserved on the checkout's host while the step
-        // runs, and its commands get the cores in `BUILDS_CORES` and the
-        // reservation's id, by which the host finds the step's processes.
+        // The step's cores and memory, and a device's of each for one device
+        // and for each other one up to <wanted> that the host has them free
+        // for, are reserved on the checkout's host while the step runs, and
+        // its commands get the cores in `BUILDS_CORES` and the reservation's
+        // id, by which the host finds the step's processes.
         let Some(reservation) = held.take_cores(&step.name, job_of(step, kind), wanted)? else {
             return Ok(Ended::Stopped);
         };
         let mut simulators: Vec<(crate::simulator_lock::Lease, String)> = Vec::new();
         if let Some(device_type) = &step.simulator {
-            let Some(leases) = held.take_simulator(&step.name, devices, reservation.fits(wanted))? else {
+            let Some(leases) = held.take_simulator(&step.name, devices, reservation.devices)?
+            else {
                 return Ok(Ended::Stopped);
             };
             for lease in leases {
