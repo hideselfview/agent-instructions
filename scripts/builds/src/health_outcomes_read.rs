@@ -415,13 +415,12 @@ pub fn read(
         history_from: from,
     };
     let running: Vec<String> = crate::claude_sessions::running_now(&places.claude_sessions())
-        .map(|sessions| {
-            sessions
-                .into_iter()
-                .map(|session| session.session_id)
-                .collect()
-        })
-        .unwrap_or_default();
+        .map_err(|why| {
+            crate::fail::Fail::Message(format!("reading the running Claude Code sessions: {why}"))
+        })?
+        .into_iter()
+        .map(|session| session.session_id)
+        .collect();
     let (mut now_view, mut since_view, mut rates_view) = (Vec::new(), Vec::new(), Vec::new());
     let mut hosts = health
         .reserved_cores

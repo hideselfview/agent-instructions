@@ -126,41 +126,39 @@ pub struct Stretch {
 /// The stretches of the cards that listed item <id>, in time order, a
 /// worktree's last row ending at <until>.
 pub fn read_item(db: &Connection, id: Id, until: i64) -> Result<Vec<Stretch>> {
-    let mut statement = db
-        .prepare(
-            "SELECT s.worktree, s.state, s.at, \
-                    (SELECT n.at FROM card_state n WHERE n.worktree = s.worktree AND n.id > s.id \
-                     ORDER BY n.id LIMIT 1) \
-             FROM card_state s JOIN card_state_item i ON i.state_id = s.id \
-             WHERE i.item_id = ?1 ORDER BY s.at, s.id",
-        )
-        .sql()?;
-    let rows = statement
-        .query_map([id], |row| {
-            Ok(Stretch {
-                worktree: row.get(0)?,
-                state: row.get(1)?,
-                start: row.get(2)?,
-                end: row.get::<_, Option<i64>>(3)?.unwrap_or(until),
-            })
-        })
-        .sql()?;
-    rows.map(|row| row.sql()).collect()
+    stretches(
+        db,
+        "FROM card_state s JOIN card_state_item i ON i.state_id = s.id \
+         WHERE i.item_id = ?1 ORDER BY s.at, s.id",
+        i64::from(id.0),
+        until,
+    )
 }
 
 /// The stretches of every card since <since>, in time order for each
 /// worktree, a worktree's last row ending at <until>.
 pub fn stretches_since(db: &Connection, since: i64, until: i64) -> Result<Vec<Stretch>> {
+    stretches(
+        db,
+        "FROM card_state s WHERE s.at >= ?1 ORDER BY s.worktree, s.at, s.id",
+        since,
+        until,
+    )
+}
+
+/// The stretches of the rows that <from_where> (a FROM … WHERE … ORDER BY over
+/// `card_state s`, with one parameter) selects. A row's stretch ends where the
+/// next row of its worktree begins, and the last one at <until>.
+fn stretches(db: &Connection, from_where: &str, param: i64, until: i64) -> Result<Vec<Stretch>> {
     let mut statement = db
-        .prepare(
+        .prepare(&format!(
             "SELECT s.worktree, s.state, s.at, \
                     (SELECT n.at FROM card_state n WHERE n.worktree = s.worktree AND n.id > s.id \
-                     ORDER BY n.id LIMIT 1) \
-             FROM card_state s WHERE s.at >= ?1 ORDER BY s.worktree, s.at, s.id",
-        )
+                     ORDER BY n.id LIMIT 1) {from_where}"
+        ))
         .sql()?;
     let rows = statement
-        .query_map([since], |row| {
+        .query_map([param], |row| {
             Ok(Stretch {
                 worktree: row.get(0)?,
                 state: row.get(1)?,
