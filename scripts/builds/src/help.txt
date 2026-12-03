@@ -1154,32 +1154,37 @@ STATUS, HEALTH AND THE DASHBOARD
   {health}
       How work is moving, and what is stuck, within a minute. It exits 1
       when a measure is far from its usual value or something else needs
-      acting on, and never runs sudo. It prints first each measure far from
-      its usual value, one line with the usual value beside it; then, for each
-      project, the time from start to landing against the last days, items
-      landed per day with the trend, each item in flight with its age and the
-      time since its worktree's last write and last commit against the usual
-      gap, and the commits waiting to land; for each app lane, the builds
-      waiting, the oldest wait and each running build against the lane's usual
-      wait and build time; and each host's reserved and total cores and idle CPU share. Every
-      usual value is the median of the last 14 days of the runs, landings,
-      commit hook runs and app builds that builds records (`builds waits`
-      shows the same records). A measure is far from its usual value when it
-      is at least twice the usual and, for a time, 5 minutes over it, or, for
-      a count, 3 over it. Under "needs action" it lists each other finding
-      with what to run: a host that does not answer or refuses jobs, low free
-      disk, an sccache server that stalls, junk agent shells (--stop-junk
-      stops them), busy processes that look stuck, each lane whose app
-      origin/main did not build ("origin/main is broken for <lane>", which an
-      app build of a branch also says, since the branch did not cause it),
-      whether the dashboard runs, and each open item, claimed worktree, agent
-      process, app build, review, landing and install that has not moved for
-      30 minutes (BUILDS_STILL_MINUTES), following its waits to the work at
-      the end. Before it prints, health makes each fix that needs no judgment
-      call and writes one line for each to ~/Library/Caches/builds/health.log
-      (`builds help workflow`, HEALTH CHECK). Last it says whether the
-      coordinator's health schedule has work to watch. --json prints the same
-      as JSON, with the measures under `outcomes`.
+      acting on, and never runs sudo. It prints four views, then what else
+      needs acting on. Far from usual: each measure far from its usual value,
+      one line with the usual value beside it. Now: for each project, each item
+      in flight with its agent, its card's state and how long it has been in
+      it, its age, its worktree's time since the last write and last commit
+      and its commits waiting, the findings and disputes that wait for the
+      judge, and the questions that wait on you; each app lane's builds
+      waiting and running against the lane's usual wait and build time; each
+      host's reserved and total cores and memory pressure. Since the last
+      check: what changed since the same caller's last run, or in the last
+      hour for a caller with none. Rates: this hour and today against the same
+      hours of the last days, for landings, the time from start to landing,
+      reviews, app builds, test and hook failures, the time work spends in each
+      state and the load on each host. Every usual value is the median of the
+      last 14 days of what builds records (`builds waits` shows part of it). A
+      measure is far from its usual value when it is at least twice the usual
+      and, for a time, 5 minutes over it, or, for a count, 3 over it. Under
+      "needs action" it lists each other finding with what to run: a host that
+      does not answer or refuses jobs, low free disk, an sccache server that
+      stalls, junk agent shells (--stop-junk stops them), busy processes that
+      look stuck, each lane whose app origin/main did not build ("origin/main
+      is broken for <lane>", which an app build of a branch also says, since
+      the branch did not cause it), whether the dashboard runs, and each open
+      item, claimed worktree, agent process, app build, review, landing and
+      install that has not moved for 30 minutes (BUILDS_STILL_MINUTES),
+      following its waits to the work at the end. Before it prints, health
+      makes each fix that needs no judgment call and writes one line for each
+      to ~/Library/Caches/builds/health.log (`builds help workflow`, HEALTH
+      CHECK). Last it says whether the coordinator's health schedule has work
+      to watch. --json prints the same as JSON, with the views under
+      `outcomes`. The dashboard draws the same views.
   {dashboard stage}
       Serves the dashboard's page for one shot of agent-instructions' web
       app from the fixture <folder>/<shot>.json, on a port it prints, until

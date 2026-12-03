@@ -781,14 +781,21 @@ schedule: can stop", delete the schedule, and create it again when new work
 opens or a hold clears. A check that finds nothing the person must act on
 needs no message to them.
 
-The coordinator's job at a check is to keep work moving. Health prints the
-measures of how work moves, first the ones far from their usual value, each
-beside its usual value, then, for each project, how long items take from
-start to landing, how many land each day, each item in flight with its age and
-the time since its worktree's last write and last commit, and each lane's
-builds waiting, oldest wait and run time, then each host's reserved and total
-cores and idle CPU. Then health lists what else is stuck or needs the
-coordinator.
+The coordinator's job at a check is to keep work moving. Health gives it four
+views, each short, in this order:
+  - Far from usual: every measure below that is far from its usual value, one
+    line each, with the usual value beside it.
+  - Now: each running item with its agent, its worktree's last write and last
+    commit, its commits waiting, its state and its age; each app lane's builds
+    waiting and running; the findings and disputes that wait for the judge; the
+    questions that wait on the person; each host's reserved cores and memory.
+  - Since the last check: the items landed, the landings, reviews, app builds
+    and test runs that failed, the agents that started and ended, and the
+    items added and stopped since the caller's last check.
+  - Rates: this hour and today against the same hours of the last days.
+The dashboard shows the same views. Then health lists what else is stuck or
+needs the coordinator. A line marked `new:` is one that the caller's last
+check did not print.
 
 At each check the coordinator reads the whole report and takes every line far
 from usual, and anything else that a person who must keep work moving would
@@ -797,11 +804,6 @@ for hours, a branch with many commits and no landing, a lane with many builds
 waiting. It finds the cause from the whole picture, then acts on it in the
 same turn: it starts work, unblocks it, batches it, resumes an agent, stops
 one, or adds capacity. An explanation of why something waits is not an action.
-
-Health puts `new:` before each needs-action line that the same caller's last
-`builds health` run did not print, ignoring the times, process ids, loads,
-CPU shares and sizes in the lines. A caller with no earlier run gets every
-line marked.
 
 Health makes each fix that needs no judgment call before it prints, and
 writes one line for each to its log (`builds help`, STATUS, HEALTH AND THE
