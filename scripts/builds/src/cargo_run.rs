@@ -249,7 +249,12 @@ pub fn locked_flag(args: &[String]) -> Option<&'static str> {
 /// recorder's when cargo succeeded and a reported unit could not be recorded.
 /// An update builds nothing and runs as cargo_update.rs says, and a read as
 /// cargo_read.rs says. A build adds its checkout's build root to <changed>.
-pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Changed) -> Result<()> {
+pub fn cmd_cargo(
+    system: &crate::system::System,
+    args: &[String],
+    flagged: Option<crate::reservations::Booking>,
+    changed: &Changed,
+) -> Result<()> {
     let (subcommand, format, tool): (&[String], &str, cargo_place::CargoTool) = match args
         .first()
         .map(String::as_str)
@@ -321,6 +326,18 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
         std::process::id() as i32,
         &env,
     )?;
+    // A run that books cores of its own needs a number for them, and is
+    // refused before it books anything when it has none.
+    let booking = match inherited {
+        Some(_) => None,
+        None => Some(crate::app_config::booking_in(
+            checkout.as_ref().map(|checkout| checkout.top.as_path()),
+            "cargo",
+            &subcommand[0],
+            flagged,
+        )?),
+    };
+    let booking = || booking.as_ref().expect("a run that books has its number");
     let (choice, mut reservation) = match (
         inherited,
         cargo_place::stays_here(args, tool, checkout.as_ref(), &env),
@@ -333,7 +350,14 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             cargo_place::note_runs_here(named.as_deref(), &why);
             (
                 Choice::Here(why),
-                Reserved::Held(reserve_here(&places, &ssh, priority, &what, &say)?),
+                Reserved::Held(reserve_here(
+                    &places,
+                    &ssh,
+                    priority,
+                    &what,
+                    booking(),
+                    &say,
+                )?),
             )
         }
         (None, None) => {
@@ -365,6 +389,7 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
                     macos: macos.as_deref(),
                     priority,
                     what: &what,
+                    booking: booking(),
                 },
                 &say,
             )?;
@@ -405,7 +430,14 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             &mut reservation,
             Reserved::Inherited(cores),
         ));
-        reservation = Reserved::Held(reserve_here(&places, &ssh, priority, &what, &say)?);
+        reservation = Reserved::Held(reserve_here(
+            &places,
+            &ssh,
+            priority,
+            &what,
+            booking(),
+            &say,
+        )?);
     }
     let cores = reservation.cores();
     let (host, load) = match (&job, picked) {
@@ -855,6 +887,7 @@ pub fn reserve_here(
     ssh: &crate::host::Ssh,
     priority: crate::reservations::Priority,
     what: &str,
+    booking: &crate::reservations::Booking,
     say: &dyn Fn(String),
 ) -> Result<crate::reservations::Reservation> {
     let local = crate::host::Host::local();
@@ -866,6 +899,7 @@ pub fn reserve_here(
         places,
         &crate::reservations::Ask {
             job: crate::reservations::Job::Cargo,
+            booking,
             priority,
             what,
             hosts: &hosts,
@@ -1046,10 +1080,12 @@ mod tests {
                 taken_kib: HashMap::new(),
             })
         };
+        let booking = crate::reservations::Booking::flagged(4).unwrap();
         let held = crate::reservations::reserve(
             &places,
             &crate::reservations::Ask {
                 job: crate::reservations::Job::Xcodebuild,
+                booking: &booking,
                 priority: crate::reservations::Priority::Normal,
                 what: "a step",
                 hosts: &hosts,

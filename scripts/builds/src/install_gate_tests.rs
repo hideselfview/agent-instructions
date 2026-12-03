@@ -547,15 +547,17 @@ fn a_state_use_fails_on_a_state_of_another_format() {
     let scratch = Scratch::new("state-format");
     let places = scratch.places();
     let say = &mut |line: &str| panic!("the gate is open: {line}");
-    drop(enter_state(&places, 5, "cargo test", "10:00:00", say).unwrap());
     std::fs::create_dir_all(places.install_dir()).unwrap();
+    stamp_this_format(&places).unwrap();
+    drop(enter_state(&places, 5, "cargo test", "10:00:00", say).unwrap());
     std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
     let said = enter_state(&places, 5, "cargo test", "10:00:00", say)
         .unwrap_err()
         .text();
     assert!(
-        said.contains("is in format 0, and this builds reads format 1")
-            && said.contains("run the command again"),
+        said.contains(&format!(
+            "is in format 0, and this builds reads format {FORMAT}"
+        )) && said.contains("run the command again"),
         "{said}"
     );
 }

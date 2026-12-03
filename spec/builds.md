@@ -138,16 +138,22 @@ The spec uses these words:
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
 - Each cargo run, each `builds remote run` job and each step of an app build
-  takes the cores it can use, up to 4, and 4 for each device a simulator or
-  shots step boots, up to the host's devices. It reserves the memory its kind of
-  step takes, as it reserves cores. A step starts once its host has 2 cores free
-  and the memory the step takes. No host leaves 2 or more cores free while a job
-  that can run there waits, and a job can run there only when the host also has
-  its memory free. Jobs that wait start in line order, and no job takes the
-  memory of a host that a job ahead of it waits for. A simulator or shots step
-  starts once its host has the cores and memory of one device free, and takes
-  each other device it may boot whose cores and memory the host has free when
-  builds places it, so it never waits in line for devices it can run without.
+  books 1, 2 or 4 cores, and the same number for each device a simulator or
+  shots step boots, up to the host's devices. The repo's `.app-build` lists the
+  number for each kind of job (`cores` lines), or the agent passes `--cores N`
+  for a job the repo does not list; builds refuses a job with neither and books
+  no default. A cargo run that a step started runs inside the step's booking,
+  and fails when it finds that booking without `BUILDS_CORES`.
+  `builds host list` shows each booking's number and the line or flag that gave
+  it. A job reserves the memory its kind of step takes, as it reserves cores. A
+  step starts once its host has 2 cores free and the memory the step takes. No
+  host leaves 2 or more cores free while a job that can run there waits, and a
+  job can run there only when the host also has its memory free. Jobs that wait
+  start in line order, and no job takes the memory of a host that a job ahead of
+  it waits for. A simulator or shots step starts once its host has the cores and
+  memory of one device free, and takes each other device it may boot whose cores
+  and memory the host has free when builds places it, so it never waits in line
+  for devices it can run without.
 - builds takes each kind of step's memory from the peak memory that the hosts
   measured for their app build steps, a measured cargo run and a measured
   simulator device: 8 GiB for an xcodebuild step, 6.5 GiB for a Gradle step, 6

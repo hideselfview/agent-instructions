@@ -7,6 +7,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 const GIB: u64 = 1024 * 1024;
 
+/// The cores the jobs of these tests book.
+const JOB_CORES: u32 = 4;
+
+static BOOKING: std::sync::LazyLock<Booking> =
+    std::sync::LazyLock::new(|| Booking::flagged(JOB_CORES).unwrap());
+
 /// A host whose kernel can give <kib> without swapping, where no job's
 /// processes take any memory.
 fn free(kib: u64) -> Reading {
@@ -31,6 +37,7 @@ fn capacity(host: &str, cores: u32) -> Capacity {
 fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'a> {
     Ask {
         job,
+        booking: &BOOKING,
         priority: Priority::Normal,
         what: "a test",
         hosts,
@@ -280,7 +287,7 @@ fn a_reservation_of_a_process_that_ended_counts_for_nothing() {
     let dir = dir_of(&places);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join(format!("reserved.{pid}.0"));
-    std::fs::write(&file, "mac\t8\t0\ta run that ended\n").unwrap();
+    std::fs::write(&file, "mac\t8\t0\ta run that ended\ta test\n").unwrap();
     assert!(read(&places).unwrap().reserved.is_empty());
     assert!(!file.exists(), "the read deletes the record");
     let hosts = [capacity("mac", 8)];
@@ -292,6 +299,8 @@ fn the_lines_say_each_hosts_reserved_and_total_cores_its_reserved_memory_and_who
     let scratch = Scratch::new("cores-lines");
     let places = scratch.places();
     let hosts = [capacity("mac", 8)];
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    crate::install_gate::stamp_this_format(&places).unwrap();
     assert_eq!(
         lines(&places, &hosts).unwrap(),
         ["mac has 0 of 8 cores and 0M of memory reserved"]
@@ -301,7 +310,7 @@ fn the_lines_say_each_hosts_reserved_and_total_cores_its_reserved_memory_and_who
     assert_eq!(
         said,
         [format!(
-            "mac has 4 of 8 cores and {memory} of memory reserved (a test: 4 cores, {memory})",
+            "mac has 4 of 8 cores and {memory} of memory reserved (a test: 4 cores from `--cores 4`, {memory})",
             memory = crate::text::human(Job::Cargo.memory_kib())
         )]
     );
@@ -581,6 +590,7 @@ fn a_running_job_counts_for_the_memory_it_has_yet_to_take() {
         cores: 4,
         memory_kib,
         what: "a test".to_string(),
+        from: String::new(),
     };
     let reserved = [
         held("1.0", 8 * GIB),
@@ -606,4 +616,29 @@ fn a_host_with_its_free_share_past_the_reserved_memory_takes_a_cargo_run() {
         .collect();
     let held = take_at_once(&places, &hosts, (Job::Cargo, 0), free(48 * GIB * 82 / 100));
     assert_eq!(held.host, "mac");
+}
+
+/// A job books its number of cores, and a simulator job books it for each
+/// device it boots.
+#[test]
+fn a_job_books_the_number_in_its_booking_for_itself_and_for_each_device() {
+    let scratch = Scratch::new("cores-booking");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let one = Booking::flagged(1).unwrap();
+    let mut asked = ask(Job::Cargo, &hosts, None);
+    asked.booking = &one;
+    assert_eq!(take(&places, &asked).cores, 1);
+    let mut shots = ask(Job::Simulator, &hosts, None);
+    shots.booking = &one;
+    shots.simulators = 3;
+    let held = take(&places, &shots);
+    assert_eq!((held.cores, held.devices), (3, 3));
+    let ledger = read(&places).unwrap();
+    assert!(
+        ledger
+            .reserved
+            .iter()
+            .all(|held| held.from == "`--cores 1`")
+    );
 }

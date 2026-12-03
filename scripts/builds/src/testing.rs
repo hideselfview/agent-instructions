@@ -538,6 +538,42 @@ pub fn started_builds(dir: &Path, version: &str) -> PathBuf {
     builds
 }
 
+/// <text>, an `.app-build`, with a `cores` line of 2 for each `step`, `test`
+/// and `shots` line that has none, which every such line needs.
+pub fn listed(text: &str) -> String {
+    let mut text = text.to_string();
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let mut wanted: Vec<(&str, String)> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words[..] {
+            ["step", _, name, ..] => wanted.push(("step", name.to_string())),
+            ["test", name, ..] => wanted.push(("test", name.to_string())),
+            ["shots", name, ..] => wanted.push(("shots", name.to_string())),
+            _ => {}
+        }
+    }
+    for (kind, name) in wanted {
+        let line = format!("cores {kind} {name} ");
+        if !text.lines().any(|have| have.trim().starts_with(&line)) {
+            text.push_str(&format!("{line}2\n"));
+        }
+    }
+    text
+}
+
+/// `app_config::parse_config` of <text> with the `cores` lines `listed` adds.
+pub fn parse_config(text: &str) -> crate::fail::Result<crate::app_config::Config> {
+    crate::app_config::parse_config(&listed(text))
+}
+
+/// A booking for a test's step or line.
+pub fn booking() -> crate::reservations::Booking {
+    crate::reservations::Booking::flagged(2).unwrap()
+}
+
 /// What every step costs by the stand-in `builds` of `write_measuring_builds`.
 pub const STAND_IN_MEASURES: crate::step_measure::Measures = crate::step_measure::Measures {
     cpu_ms: 5,

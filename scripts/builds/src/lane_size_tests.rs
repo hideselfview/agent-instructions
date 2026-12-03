@@ -73,7 +73,11 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
         let dir = crate::reservations::dir_of(&self.places);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("reserved.{}.{}", std::process::id(), cores));
-        std::fs::write(&path, format!("{host}\t{cores}\t0\ta test's step\n")).unwrap();
+        std::fs::write(
+            &path,
+            format!("{host}\t{cores}\t0\ta test's step\ta test\n"),
+        )
+        .unwrap();
         Reserved(path)
     }
 
@@ -748,7 +752,7 @@ fn host_named(name: &str) -> Host {
 }
 
 /// Growth places a checkout by the cores no reservation holds: a Mac at load
-/// 0 with 3 cores unreserved takes none, and a Mac at load 37 on 14 cores with
+/// 0 with 1 core unreserved takes none, and a Mac at load 37 on 14 cores with
 /// 10 unreserved takes one.
 #[test]
 fn a_hosts_room_is_its_unreserved_cores_never_its_load_average() {
@@ -759,10 +763,10 @@ fn a_hosts_room_is_its_unreserved_cores_never_its_load_average() {
     };
     assert_eq!(fits(mac_probe(14, 37.0), 10).len(), 1);
     assert!(
-        fits(mac_probe(14, 0.0), 3).is_empty(),
-        "a step reserves 4 cores, and 3 are unreserved"
+        fits(mac_probe(14, 0.0), 1).is_empty(),
+        "a job starts with 2 cores, and 1 is unreserved"
     );
-    assert_eq!(fits(mac_probe(14, 37.0), 4).len(), 1);
+    assert_eq!(fits(mac_probe(14, 37.0), 2).len(), 1);
 }
 
 #[test]
@@ -775,13 +779,13 @@ fn growth_picks_the_host_with_the_most_unreserved_cores() {
     let free = [
         ("a".to_string(), 6),
         ("b".to_string(), 12),
-        ("c".to_string(), 2),
+        ("c".to_string(), 1),
     ];
     let (fits, lacks) = fitting_hosts(Lane::MAC, 0, &probes, judged(&free));
     let names: Vec<&str> = fits.iter().map(|fit| fit.host.name.as_str()).collect();
     assert_eq!(names, ["b", "a"], "b's load does not count, its cores do");
     assert!(
-        lacks[0].contains("c has 2 of 14 cores unreserved"),
+        lacks[0].contains("c has 1 of 14 cores unreserved"),
         "{lacks:?}"
     );
 }

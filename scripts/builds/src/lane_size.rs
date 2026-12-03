@@ -592,8 +592,8 @@ struct Judged<'a> {
 /// The hosts that may take a checkout of <lane>, the one with the most
 /// unreserved cores first: of the hosts in <probes>, those that answer, take
 /// jobs, are Macs, are not in `refusing`, have
-/// unreserved cores for the lane's build step (`Job::of_lane`) when `room`
-/// requires it, and would keep their free disk above <floor_kib> with one more
+/// the cores that a job starts with unreserved (`reservations::LEAST`) when
+/// `room` requires it, and would keep their free disk above <floor_kib> with one more
 /// checkout of the lane, which takes only what its clone does not share
 /// (`new_checkout_kib`) on a host in `cloning`. With them, what each other
 /// host lacks. The caller checks `HOST_CAP` under the host's guard.
@@ -629,7 +629,7 @@ fn fitting_hosts(
             host: host.name.clone(),
             cores: probe.cores,
         }
-        .request(reservations::JOB_CORES);
+        .request(reservations::LEAST);
         if probe.platform.os != crate::host_platform::Os::Mac {
             lacks.push(format!(
                 "{} runs {}, and app builds run only on a Mac",
@@ -643,7 +643,7 @@ fn fitting_hosts(
             ));
         } else if room == Room::Required && free < need {
             lacks.push(format!(
-                "{} has {free} of {} cores unreserved, under the {need} that a {} lane build step reserves",
+                "{} has {free} of {} cores unreserved, under the {need} that a job of the {} lane starts with",
                 host.name,
                 probe.cores,
                 lane.word()

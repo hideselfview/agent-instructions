@@ -743,6 +743,8 @@ mod tests {
         let store = places.lists.join("builds");
         std::fs::create_dir_all(&store).unwrap();
         drop(crate::db::open(&store.join(crate::db::DATABASE), crate::db::Make::Allowed).unwrap());
+        std::fs::create_dir_all(places.install_dir()).unwrap();
+        crate::install_gate::stamp_this_format(&places).unwrap();
         let held = hook_run(&places, 11);
         let uses = places.install_dir().join("commands");
         std::fs::write(
@@ -812,6 +814,8 @@ mod tests {
         let store = places.lists.join("builds");
         std::fs::create_dir_all(&store).unwrap();
         drop(crate::db::open(&store.join(crate::db::DATABASE), crate::db::Make::Allowed).unwrap());
+        std::fs::create_dir_all(places.install_dir()).unwrap();
+        crate::install_gate::stamp_this_format(&places).unwrap();
         (scratch, places)
     }
 

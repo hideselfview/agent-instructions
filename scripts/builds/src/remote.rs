@@ -1315,6 +1315,7 @@ pub fn pick_host(
     named: Option<&str>,
     priority: crate::reservations::Priority,
     what: &str,
+    booking: &crate::reservations::Booking,
 ) -> Result<Picked> {
     let hosts = host::all(places)?;
     let mut skipped = Vec::new();
@@ -1358,10 +1359,15 @@ pub fn pick_host(
         .iter()
         .map(|(host, probe)| (host.clone(), probe.cores))
         .collect();
-    let reservation =
-        crate::cargo_place::reserve_among(places, ssh, &hosts, (priority, what), None, &|words| {
-            note(words)
-        })?;
+    let reservation = crate::cargo_place::reserve_among(
+        places,
+        ssh,
+        &hosts,
+        (priority, what),
+        booking,
+        None,
+        &|words| note(words),
+    )?;
     let (host, probe) = candidates
         .into_iter()
         .find(|(host, _)| host.name == reservation.host)
@@ -1451,6 +1457,12 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
     let source = source_of(&tool.places, &request.repo, &request.what)?;
     let priority = crate::reservations::priority_of(&tool.places, Checkout::at(&source)?.as_ref())?;
     let what = format!("builds remote run {}", request.command.join(" "));
+    let booking = crate::app_config::booking_in(
+        Some(&source),
+        "remote",
+        request.command.first().map_or("", String::as_str),
+        crate::reservations::Booking::of_flag(args)?,
+    )?;
     let picked = pick_host(
         &tool.places,
         ssh,
@@ -1458,6 +1470,7 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
         request.host.as_deref(),
         priority,
         &what,
+        &booking,
     )?;
     note(picked.why);
     match run_job_on(

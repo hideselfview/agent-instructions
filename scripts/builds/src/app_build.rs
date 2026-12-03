@@ -615,6 +615,7 @@ fn lane_steps_with(
                 PickKind::Class => run.picker.opens_windows.then_some(Access::Exclusive),
             },
             ci_only: false,
+            booking: run.picker.booking.clone(),
             // A run that reads its shots from the picture folder runs no app.
             simulator: simulator.filter(|_| !reads_pictures).map(str::to_string),
             tests: match kind {
@@ -706,6 +707,7 @@ fn capture_step(
         place: lock::Where::Anywhere,
         window: window_access(prefixes, windowed),
         ci_only: false,
+        booking: picker.booking.clone(),
         simulator: simulator.map(str::to_string),
         tests: None,
     })
@@ -1023,9 +1025,10 @@ trait StepRunner {
     ) -> StepRun;
 }
 
-/// The job a step is, which sets the cores it reserves: a step in the
-/// simulator or one that takes shots asks for a device's for each device, one
-/// of the android lane for Gradle's, and any other for xcodebuild's.
+/// The job a step is, which sets the memory it reserves and whether its
+/// cores count for each device: a step in the simulator or one that takes
+/// shots books its cores for each device, one of the android lane is
+/// Gradle's, and any other is xcodebuild's.
 fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
     use crate::reservations::Job;
     if step.simulator.is_some() || kind == StepKind::Shots {
@@ -1355,7 +1358,9 @@ fn run_steps_with(
         // for, are reserved on the checkout's host while the step runs, and
         // its commands get the cores in `BUILDS_CORES` and the reservation's
         // id, by which the host finds the step's processes.
-        let Some(reservation) = held.take_cores(&step.name, job_of(step, kind), wanted)? else {
+        let Some(reservation) =
+            held.take_cores(&step.name, job_of(step, kind), &step.booking, wanted)?
+        else {
             return Ok(Ended::Stopped);
         };
         let mut simulators: Vec<(crate::simulator_lock::Lease, String)> = Vec::new();

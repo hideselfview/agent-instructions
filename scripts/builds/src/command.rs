@@ -106,7 +106,7 @@ declare! {
         ];
         RulesOnEdit => [["rules-on-edit"]], ["builds rules-on-edit"];
         Setup => [["setup"]], ["builds setup [--no-prepare] [<checkout>]"];
-        Lake => [["lake"]], ["builds lake build [<args>...]"];
+        Lake => [["lake"]], ["builds lake [--cores N] build [<args>...]"];
         Tool => [["tool"]], ["builds tool <name> [<checkout>]"];
         Toolchain => [["toolchain"]], [
             "builds toolchain <channel> [--profile P] [--component C]... [--target T]...",
@@ -127,7 +127,7 @@ declare! {
             "builds discard <repo> --branch B --why TEXT [--by WHO] [--project P]",
         ];
         Cargo => [["cargo"]], [
-            "builds cargo <subcommand> [<args>...]",
+            "builds cargo [--cores N] <subcommand> [<args>...]",
             "builds cargo update (-p <package>... | -w) [<args>...]",
             "builds cargo tree|metadata|locate-project|pkgid|verify-project [<args>...]",
         ];
@@ -260,9 +260,9 @@ declare! {
         }
         Remote(remote::Remote) {
             Run => [["remote", "run"]], [
-                "builds remote run <repo> <ref> [--host <name>] -- <command> [<args>...]",
-                "builds remote run <repo> --staged [--host <name>] -- <command> [<args>...]",
-                "builds remote run <repo> --working [--host <name>] -- <command> [<args>...]",
+                "builds remote run <repo> <ref> [--host <name>] [--cores N] -- <command> [<args>...]",
+                "builds remote run <repo> --staged [--host <name>] [--cores N] -- <command> [<args>...]",
+                "builds remote run <repo> --working [--host <name>] [--cores N] -- <command> [<args>...]",
             ];
             Step => [["remote", "step"]], [
                 "builds remote step <host> <worktree> -- <command> [<args>...]",

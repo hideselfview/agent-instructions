@@ -27,19 +27,27 @@ fn a_repo_takes_the_device_type_its_app_build_names() {
     std::fs::create_dir(&inside).unwrap();
     assert_eq!(device_type_at(&inside).unwrap(), None);
 
-    std::fs::write(top.join(".app-build"), "step web site ./build.sh\n").unwrap();
+    std::fs::write(
+        top.join(".app-build"),
+        crate::testing::listed("step web site ./build.sh\n"),
+    )
+    .unwrap();
     assert_eq!(device_type_at(&inside).unwrap(), None);
 
-    std::fs::write(top.join(".app-build"), ios_lines("ios", PHONE)).unwrap();
+    std::fs::write(
+        top.join(".app-build"),
+        crate::testing::listed(&ios_lines("ios", PHONE)),
+    )
+    .unwrap();
     assert_eq!(device_type_at(&inside).unwrap().as_deref(), Some(PHONE));
 
     std::fs::write(
         top.join(".app-build"),
-        format!(
+        crate::testing::listed(&format!(
             "app phone ios\napp pad ios\n{}{}",
             ios_lines("phone", PHONE),
             ios_lines("pad", PAD)
-        ),
+        )),
     )
     .unwrap();
     let error = device_type_at(&inside).unwrap_err().text();

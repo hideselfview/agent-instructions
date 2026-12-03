@@ -640,6 +640,14 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
   opens-windows <lane>[:<name>]...
                     the test lines whose runs open windows (bae's mac:ui)
   ci-only <step>... steps that only CI runs, such as a whole test suite
+  cores <kind> <name> <N>
+                    the cores a job books, 1, 2 or 4: `cores step <step>`,
+                    `cores test <app>[:<program>]` and `cores shots <app>`
+                    (for each simulator device) for each step, test line and
+                    shots line, which need one, and `cores cargo
+                    <subcommand>`, `cores lake <subcommand>` and `cores
+                    remote <program>` for `builds cargo`, `builds lake` and
+                    `builds remote run` in the repo
   limit <step> <time>
                     how long the step may print nothing (90s, 30m, 2h), in
                     place of 45 minutes
@@ -951,15 +959,21 @@ installed program and says so.
 CORES
 
 Each host's cores are its capacity, and every `builds cargo` and `builds lake`
-run and every step of an app build reserves some of them before it starts: up
-to 4 for a cargo run, an xcodebuild step or a Gradle step, and 4 for each device
-that a simulator or shots step may boot (at most the host's cores).
+run and every step of an app build reserves some of them before it starts: 1, 2
+or 4, the number that the repo's `.app-build` lists for the job's kind (`cores`
+lines, APP BUILDS) or that the caller passes with `--cores N`, and the same
+number for each device that a simulator or shots step may boot (at most the
+host's cores). builds refuses a job that has neither, before it reserves
+anything, and says to add the line or pass the flag; it books no default.
 builds runs the job on a host with at least 2 unreserved cores (or all the
 cores of a host that has fewer) and the job's memory free, reserving as many
 cores as the job asks for or the host has free, whichever is fewer, so no host
 keeps 2 cores idle while a job that fits its memory waits for it. The job runs capped to the cores it reserved: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
 commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
-the test threads. A `builds cargo` run inside a step reserves nothing more.
+the test threads. A `builds cargo` run inside a step reserves nothing more:
+it finds the step's reservation by the process it descends from, and fails,
+naming the reservation and `BUILDS_CORES`, when a script between them dropped
+or changed the variable.
 A simulator or shots step starts once a host has the cores and memory of one
 device free, and takes each other device it may boot whose cores and memory
 the host has free when builds places it.
@@ -988,7 +1002,8 @@ own builds (run from a main checkout), then the builds of items placed first
 in the queue, then every other job, and no job takes the memory of a host
 that a job ahead of it waits for. builds never stops a running job to make
 room. `builds host list` and `builds health` show each host's reserved and
-total cores, its reserved memory, what holds them and what waits.
+total cores, its reserved memory, what holds them (each with the line or flag
+that gave its cores) and what waits.
 
 
 WEB PICTURES

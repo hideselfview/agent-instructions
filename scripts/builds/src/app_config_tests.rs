@@ -6,6 +6,12 @@ fn checkout_lock(scratch: &Scratch) -> std::fs::File {
     lock::take_unrecorded_checkout(&scratch.places(), "demo", Lane::MAC, "side-1").unwrap()
 }
 
+/// `parse_config` of <text>, which lists 2 cores for each line that needs a
+/// number and has none.
+fn parse_config(text: &str) -> Result<Config> {
+    super::parse_config(&crate::testing::listed(text))
+}
+
 const CONFIG_TEXT: &str =
     "mac build mkdir out.app\nmac app out.app\nmac bundle demo.test\nandroid build ./a.sh --x\n";
 
@@ -60,6 +66,7 @@ fn a_config_names_each_platforms_build() {
             tests: Vec::new(),
             sources: Vec::new(),
             simulators: Vec::new(),
+            jobs: Vec::new(),
         }
     );
 }
@@ -159,6 +166,7 @@ fn step_lines_name_a_command_each_in_the_order_written() {
         place: Where::Anywhere,
         window: None,
         ci_only: false,
+        booking: Booking::listed("step", name, 2).unwrap(),
         simulator: None,
         tests: None,
     };
@@ -247,6 +255,7 @@ fn a_test_line_gives_a_lane_the_command_that_runs_its_classes() {
                 program: None,
                 command: words("./t.sh --run-only {class}"),
                 opens_windows: false,
+                booking: Booking::listed("test", "mac", 2).unwrap(),
                 limits: None,
             },
             Picker {
@@ -255,6 +264,7 @@ fn a_test_line_gives_a_lane_the_command_that_runs_its_classes() {
                 program: None,
                 command: words("./g.sh --tests *{class}"),
                 opens_windows: false,
+                booking: Booking::listed("test", "android", 2).unwrap(),
                 limits: None,
             },
         ]
@@ -299,6 +309,7 @@ fn the_word_that_holds_the_class_appears_once_for_each_class() {
         program: None,
         command: words("./g.sh --tests *{class} --continue"),
         opens_windows: false,
+        booking: crate::testing::booking(),
         limits: None,
     };
     assert_eq!(
@@ -882,4 +893,97 @@ fn a_test_time_line_with_a_test_name_sets_that_tests_time() {
         .unwrap_err()
         .text();
     assert!(error.contains("no `test-time mac:ui` line"), "{error}");
+}
+
+#[test]
+fn a_listed_kind_books_its_lines_number() {
+    let config = super::parse_config(
+        "step mac macos-tests ./t\ncores step macos-tests 4\n\
+         test mac:hosted ./t {class}\ncores test mac:hosted 2\n\
+         shots mac ./s --select {select}\ncores shots mac 1\n\
+         cores cargo clippy 2\ncores lake build 4\n",
+    )
+    .unwrap();
+    assert_eq!(config.steps[0].booking.cores, 4);
+    assert_eq!(config.pickers[0].booking.cores, 2);
+    assert_eq!(config.pickers[1].booking.cores, 1);
+    assert_eq!(config.booking("cargo", "clippy").unwrap().cores, 2);
+    assert_eq!(config.booking("lake", "build").unwrap().cores, 4);
+    assert_eq!(config.steps[0].booking.from, "`cores step macos-tests 4`");
+}
+
+#[test]
+fn a_step_test_or_shots_line_with_no_cores_line_is_refused_naming_the_line() {
+    for (text, line) in [
+        ("step mac a ./a\n", "cores step a N"),
+        ("test mac ./t {class}\n", "cores test mac N"),
+        ("shots mac ./s {select}\n", "cores shots mac N"),
+    ] {
+        let said = super::parse_config(text).unwrap_err().text();
+        assert!(said.contains(line), "{said}");
+    }
+}
+
+#[test]
+fn a_number_of_cores_other_than_1_2_or_4_is_refused() {
+    for number in ["0", "3", "8", "four"] {
+        let text = format!("step mac a ./a\ncores step a {number}\n");
+        let said = super::parse_config(&text).unwrap_err().text();
+        assert!(said.contains(&format!("cores step a {number}")), "{said}");
+    }
+    assert!(Booking::flagged(3).is_err());
+    assert!(Booking::flagged(2).is_ok());
+}
+
+#[test]
+fn a_cores_line_that_names_no_step_is_refused() {
+    let said = super::parse_config("cores step ghost 2\n")
+        .unwrap_err()
+        .text();
+    assert!(said.contains("step ghost"), "{said}");
+}
+
+#[test]
+fn a_job_with_no_number_is_refused_naming_the_line_and_the_flag_and_a_flag_gives_one() {
+    let scratch = Scratch::new("booking-in");
+    let top = scratch.dir.join("repo");
+    std::fs::create_dir_all(&top).unwrap();
+    // No `.app-build`.
+    let said = booking_in(Some(&top), "cargo", "clippy", None)
+        .unwrap_err()
+        .text();
+    assert!(
+        said.contains("cores cargo clippy N") && said.contains("--cores N"),
+        "{said}"
+    );
+    std::fs::write(top.join(CONFIG), "cores cargo build 2\n").unwrap();
+    assert_eq!(
+        booking_in(Some(&top), "cargo", "build", None)
+            .unwrap()
+            .cores,
+        2
+    );
+    let said = booking_in(Some(&top), "cargo", "clippy", None)
+        .unwrap_err()
+        .text();
+    assert!(said.contains("cores cargo clippy N"), "{said}");
+    let flagged = Booking::flagged(1).unwrap();
+    assert_eq!(
+        booking_in(Some(&top), "cargo", "clippy", Some(flagged))
+            .unwrap()
+            .from,
+        "`--cores 1`"
+    );
+    assert!(booking_in(None, "cargo", "build", None).is_err());
+}
+
+#[test]
+fn this_repos_app_build_lists_every_cargo_command_builds_runs() {
+    let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for command in ["build", "check", "clippy", "test", "nextest"] {
+        assert!(
+            booking_in(Some(&top), "cargo", command, None).is_ok(),
+            "{command}"
+        );
+    }
 }

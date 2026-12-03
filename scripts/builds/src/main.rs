@@ -630,8 +630,18 @@ fn run(
     match command {
         // These run in the caller's environment as it is, which cargo
         // inherits; `cargo` asks git about its checkout without changing it.
-        Cargo => cargo_run::cmd_cargo(system, args.positional(), changed),
-        Lake => lake_run::cmd_lake(system, args.positional(), changed),
+        Cargo => cargo_run::cmd_cargo(
+            system,
+            args.positional(),
+            crate::reservations::Booking::of_flag(args)?,
+            changed,
+        ),
+        Lake => lake_run::cmd_lake(
+            system,
+            args.positional(),
+            crate::reservations::Booking::of_flag(args)?,
+            changed,
+        ),
         Version => {
             output::answer_line(version());
             Ok(())

@@ -1,5 +1,6 @@
 use super::*;
-use crate::app_config::{check_out, parse_config, run_git};
+use crate::app_config::{check_out, run_git};
+use crate::testing::parse_config;
 use crate::testing::{Scratch, git, repo};
 use std::os::fd::AsFd;
 

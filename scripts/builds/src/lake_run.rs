@@ -29,7 +29,12 @@ use crate::roots::Changed;
 
 /// `builds lake build [<args>...]`, which adds its checkout's build root to
 /// <changed>.
-pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Changed) -> Result<()> {
+pub fn cmd_lake(
+    system: &crate::system::System,
+    args: &[String],
+    flagged: Option<crate::reservations::Booking>,
+    changed: &Changed,
+) -> Result<()> {
     let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
     let places = Places::from_env()?;
     let checkout = Checkout::at_keeping_env(&dir)?;
@@ -46,12 +51,19 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
             .map_or(dir.clone(), |c| c.top.clone())
             .display()
     );
+    let booking = crate::app_config::booking_in(
+        checkout.as_ref().map(|checkout| checkout.top.as_path()),
+        "lake",
+        args.first().map_or("", String::as_str),
+        flagged,
+    )?;
     let priority = crate::reservations::priority_of(&places, checkout.as_ref())?;
     let say = |words: String| crate::output::note(words);
     let (choice, mut reservation) = match stays_here(args, checkout.as_ref()) {
         Some(why) => {
             cargo_place::note_runs_here(named.as_deref(), &why);
-            let held = crate::cargo_run::reserve_here(&places, &ssh, priority, &what, &say)?;
+            let held =
+                crate::cargo_run::reserve_here(&places, &ssh, priority, &what, &booking, &say)?;
             (Choice::Here(why), held)
         }
         None => cargo_place::choose(
@@ -68,6 +80,7 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
                 macos: None,
                 priority,
                 what: &what,
+                booking: &booking,
             },
             &say,
         )?,
@@ -89,7 +102,8 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
     // own cores in place of the host's.
     if job.is_none() && remote {
         drop(reservation);
-        reservation = crate::cargo_run::reserve_here(&places, &ssh, priority, &what, &say)?;
+        reservation =
+            crate::cargo_run::reserve_here(&places, &ssh, priority, &what, &booking, &say)?;
     }
     let code = match job {
         Some(job) => cargo_place::finish_untimed(job)?,

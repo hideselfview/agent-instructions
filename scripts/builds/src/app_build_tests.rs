@@ -1,7 +1,8 @@
 use super::*;
-use crate::app_config::{PickKind, parse_config};
+use crate::app_config::PickKind;
 use crate::app_timing::{self, StepKind, StepResult};
 use crate::testing::Scratch;
+use crate::testing::parse_config;
 use std::time::Duration;
 
 /// The steps and the picks of `builds app-build demo main <words>`, with the
@@ -174,6 +175,7 @@ fn steps_stop_at_the_first_failure() {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -234,6 +236,7 @@ fn a_step_that_fails_after_xcodebuild_said_it_cannot_start_is_the_hosts_failure(
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -313,6 +316,7 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -325,6 +329,7 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -1232,6 +1237,7 @@ fn fake(name: &str, command: &[&str], limit: Option<Duration>) -> Step {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     }
@@ -1696,7 +1702,9 @@ fn shots_repo(dir: &std::path::Path) {
     crate::testing::repo(dir, "target\n");
     std::fs::write(
         dir.join(CONFIG),
-        "step mac macos true\nshots mac true {select}\nshots-declared mac app/shots\n",
+        crate::testing::listed(
+            "step mac macos true\nshots mac true {select}\nshots-declared mac app/shots\n",
+        ),
     )
     .unwrap();
     std::fs::create_dir_all(dir.join("app/shots")).unwrap();
@@ -2332,6 +2340,7 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_no_run(
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
+        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -2354,7 +2363,7 @@ fn plans_over_a_base_without_the_lanes_shots(base_config: Option<&str>) {
     let top = scratch.dir.join("repo");
     crate::testing::repo(&top, "target\n");
     if let Some(text) = base_config {
-        std::fs::write(top.join(CONFIG), text).unwrap();
+        std::fs::write(top.join(CONFIG), crate::testing::listed(text)).unwrap();
         crate::testing::git(&top, &["add", CONFIG]);
         crate::testing::git(&top, &["commit", "-q", "-m", "Base"]);
     }
@@ -2364,7 +2373,9 @@ fn plans_over_a_base_without_the_lanes_shots(base_config: Option<&str>) {
     crate::testing::git(&top, &["checkout", "-q", "-b", "work"]);
     std::fs::write(
         top.join(CONFIG),
-        "step mac macos true\nshots mac true {select}\nshots-declared mac app/shots\n",
+        crate::testing::listed(
+            "step mac macos true\nshots mac true {select}\nshots-declared mac app/shots\n",
+        ),
     )
     .unwrap();
     std::fs::create_dir_all(top.join("app/shots")).unwrap();

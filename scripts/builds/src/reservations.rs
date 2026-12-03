@@ -1,7 +1,8 @@
 //! Core and memory reservations, the way Kubernetes schedules by CPU and
 //! memory requests. Each host has its cores as capacity. Every `builds cargo`
-//! run and every step of an app build asks for up to a number of cores and
-//! for the memory its kind of job takes (`Job`), and starts on a host with at
+//! run and every step of an app build asks for up to the number of cores that
+//! its `.app-build` lists for its kind of job or that its caller passes
+//! (`Booking`), and for the memory its kind of job takes (`Job`), and starts on a host with at
 //! least `LEAST` unreserved cores and that memory free, reserving what the
 //! host has free up to that number of cores, and the whole memory. It runs
 //! capped to the cores it got: cargo's `-j`, the test threads, and
@@ -69,9 +70,51 @@ use crate::host_memory::Reading;
 use crate::output::note;
 use crate::places::Places;
 
-/// Cores each job asks for, and a simulator step for each device it boots
-/// (3.4 at a scene's launch on 2026-11-29, with xcodebuild's 0.65).
-pub const JOB_CORES: u32 = 4;
+/// The numbers of cores a job may book: the person wants every job to book
+/// few, so that jobs progress across tasks.
+pub const BOOKABLE: [u32; 3] = [1, 2, 4];
+
+/// The cores a job books, and where the number came from, for the lines that
+/// name each booking. A simulator or shots job books the number for each
+/// device it boots.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Booking {
+    pub cores: u32,
+    /// What gave the number: the `.app-build` line (`cores step macos-tests
+    /// 4`) or the flag (`--cores 2`).
+    pub from: String,
+}
+
+impl Booking {
+    /// The number of cores a line or a flag gave, when it is one a job may
+    /// book.
+    fn checked(cores: u32, from: String) -> Result<Booking> {
+        if !BOOKABLE.contains(&cores) {
+            fail!("{from} books {cores} cores; a job books 1, 2 or 4");
+        }
+        Ok(Booking { cores, from })
+    }
+
+    /// The booking of the `.app-build` line `cores <kind> <name> <cores>`.
+    pub fn listed(kind: &str, name: &str, cores: u32) -> Result<Booking> {
+        Booking::checked(cores, format!("`cores {kind} {name} {cores}`"))
+    }
+
+    /// The booking of `--cores <cores>`.
+    pub fn flagged(cores: u32) -> Result<Booking> {
+        Booking::checked(cores, format!("`--cores {cores}`"))
+    }
+
+    /// The booking of the `--cores` of a command's <args>, when it has one.
+    pub fn of_flag(args: &crate::args::Args) -> Result<Option<Booking>> {
+        args.value("cores")?
+            .map(|text| match text.parse::<u32>() {
+                Ok(cores) => Booking::flagged(cores),
+                Err(_) => fail!("--cores is {text:?}, not a number of cores (1, 2 or 4)"),
+            })
+            .transpose()
+    }
+}
 
 // The memory each kind of job takes, in MiB, rounded up to half a GiB. The
 // figures of the app build steps are the 90th percentile of the peak memory
@@ -260,6 +303,8 @@ impl Capacity {
 pub struct Ask<'a> {
     pub job: Job,
     pub priority: Priority,
+    /// The cores the job books.
+    pub booking: &'a Booking,
     /// What the job is, for a line that names who holds or waits for cores:
     /// "bae's mac-1, step test".
     pub what: &'a str,
@@ -280,12 +325,12 @@ pub struct Ask<'a> {
 }
 
 impl Ask<'_> {
-    /// The cores the job asks for with <devices> devices: a device's for
+    /// The cores the job asks for with <devices> devices: its booking for
     /// each one a simulator job boots.
     fn cores(&self, devices: usize) -> u32 {
         match self.job {
-            Job::Simulator => JOB_CORES * devices.max(1) as u32,
-            _ => JOB_CORES,
+            Job::Simulator => self.booking.cores * devices.max(1) as u32,
+            _ => self.booking.cores,
         }
     }
 
@@ -305,7 +350,7 @@ impl Ask<'_> {
     /// the most that both cover, up to `simulators`, and at least
     /// `fewest_devices`.
     fn devices(&self, cores: u32, free: Option<u64>) -> usize {
-        let by_cores = (cores / JOB_CORES) as usize;
+        let by_cores = (cores / self.booking.cores) as usize;
         let by_memory = free.map_or(self.simulators, |free| {
             (free.saturating_sub(self.job.memory_kib()) / (DEVICE_MIB * 1024)) as usize
         });
@@ -400,6 +445,8 @@ pub struct Held {
     pub cores: u32,
     pub memory_kib: u64,
     pub what: String,
+    /// What gave its cores (`Booking::from`).
+    pub from: String,
 }
 
 /// A job that waits in the ledger.
@@ -566,7 +613,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
         };
         let fields: Vec<&str> = text.trim_end_matches('\n').split('\t').collect();
         match (name, &fields[..]) {
-            (Name::Reserved, [host, cores, memory_kib, what]) => {
+            (Name::Reserved, [host, cores, memory_kib, what, from]) => {
                 let (Ok(cores), Ok(memory_kib)) = (cores.parse(), memory_kib.parse()) else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
@@ -577,6 +624,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     cores,
                     memory_kib,
                     what: what.to_string(),
+                    from: from.to_string(),
                 });
             }
             (Name::Waiting { joined, number }, [priority, job, what, hosts]) => {
@@ -834,7 +882,11 @@ fn reserve_polling(
                 let path = dir.join(format!("reserved.{pid}.{number}"));
                 crate::whole_file::write(
                     &path,
-                    format!("{host}\t{cores}\t{memory_kib}\t{}\n", field(ask.what)),
+                    format!(
+                        "{host}\t{cores}\t{memory_kib}\t{}\t{}\n",
+                        field(ask.what),
+                        field(&ask.booking.from)
+                    ),
                 )?;
                 drop(pending);
                 return Ok(Some(Reservation {
@@ -896,9 +948,10 @@ fn describe(
                 .filter(|held| held.host == host.host)
                 .map(|held| {
                     format!(
-                        "{}: {}, {}",
+                        "{}: {} from {}, {}",
                         held.what,
                         crate::text::counted(held.cores as usize, "core", "cores"),
+                        held.from,
                         crate::text::human(held.memory_kib)
                     )
                 })

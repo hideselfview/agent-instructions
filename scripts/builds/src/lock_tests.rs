@@ -400,7 +400,7 @@ fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
     std::fs::write(
         dir.join(format!("reserved.{}.0", std::process::id())),
         format!(
-            "local\t{}\t0\ta full Mac\n",
+            "local\t{}\t0\ta full Mac\ta test\n",
             crate::host::Host::local().cores
         ),
     )

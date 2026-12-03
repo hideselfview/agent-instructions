@@ -426,8 +426,8 @@ impl Held {
         }
     }
 
-    /// Reserves the cores and memory of <job> on this checkout's host for
-    /// <step>, with those of one device and of each other one of the
+    /// Reserves the cores of <booking> and the memory of <job> on this
+    /// checkout's host for <step>, with those of one device and of each other one of the
     /// <simulators> it may boot that the host has free, waiting in line while
     /// the host has too few cores unreserved or too little memory free
     /// (reservations.rs). None when a takeover or an install stopped this
@@ -436,6 +436,7 @@ impl Held {
         &self,
         step: &str,
         job: crate::reservations::Job,
+        booking: &crate::reservations::Booking,
         simulators: usize,
     ) -> Result<Option<crate::reservations::Reservation>> {
         let host = self.host()?;
@@ -452,6 +453,7 @@ impl Held {
             &self.places,
             &crate::reservations::Ask {
                 job,
+                booking,
                 priority,
                 what: &what,
                 hosts: &[crate::reservations::Capacity {

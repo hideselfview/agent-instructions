@@ -291,19 +291,43 @@ fn an_unreachable_named_host_fails_naming_it() {
     let remote_hosts = host::hosts_file(&places);
     std::fs::create_dir_all(remote_hosts.parent().unwrap()).unwrap();
     std::fs::write(&remote_hosts, "gone unreachable 4\nm1 user@m1 10\n").unwrap();
-    let Err(Fail::Message(message)) =
-        pick_host(&places, &s.ssh, 0, Some("gone"), Priority::Normal, "a job")
-    else {
+    let Err(Fail::Message(message)) = pick_host(
+        &places,
+        &s.ssh,
+        0,
+        Some("gone"),
+        Priority::Normal,
+        "a job",
+        &crate::testing::booking(),
+    ) else {
         panic!("expected a failure");
     };
     assert!(message.contains("host gone is not reachable"), "{message}");
     assert!(message.contains("Connection refused"), "{message}");
-    let picked = pick_host(&places, &s.ssh, 0, Some("m1"), Priority::Normal, "a job").unwrap();
+    let picked = pick_host(
+        &places,
+        &s.ssh,
+        0,
+        Some("m1"),
+        Priority::Normal,
+        "a job",
+        &crate::testing::booking(),
+    )
+    .unwrap();
     assert_eq!(picked.host.name, "m1");
     assert!(picked.why.contains("named with --host"));
     drop(picked);
     // Unnamed, the unreachable host is skipped and the line says so.
-    let picked = pick_host(&places, &s.ssh, 0, None, Priority::Normal, "a job").unwrap();
+    let picked = pick_host(
+        &places,
+        &s.ssh,
+        0,
+        None,
+        Priority::Normal,
+        "a job",
+        &crate::testing::booking(),
+    )
+    .unwrap();
     assert!(picked.why.contains("gone is unreachable"), "{}", picked.why);
 }
 
@@ -316,7 +340,16 @@ fn a_picked_host_has_the_jobs_cores_reserved_until_the_pick_drops() {
     let remote_hosts = host::hosts_file(&places);
     std::fs::create_dir_all(remote_hosts.parent().unwrap()).unwrap();
     std::fs::write(&remote_hosts, "m1 user@m1 10\n").unwrap();
-    let picked = pick_host(&places, &s.ssh, 0, Some("m1"), Priority::Normal, "a job").unwrap();
+    let picked = pick_host(
+        &places,
+        &s.ssh,
+        0,
+        Some("m1"),
+        Priority::Normal,
+        "a job",
+        &crate::testing::booking(),
+    )
+    .unwrap();
     let held = crate::reservations::read(&places).unwrap().reserved;
     assert_eq!(held.len(), 1, "{held:?}");
     assert_eq!(

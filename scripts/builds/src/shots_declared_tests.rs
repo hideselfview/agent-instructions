@@ -1,6 +1,6 @@
 use super::*;
-use crate::app_config::parse_config;
 use crate::lane::Lane;
+use crate::testing::parse_config;
 use crate::testing::{Scratch, git, repo};
 use crate::window_lock::Access;
 

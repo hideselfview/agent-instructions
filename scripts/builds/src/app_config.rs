@@ -18,6 +18,15 @@
 //!
 //! A line starting with `#` is a comment.
 //!
+//! A `cores <kind> <name> <N>` line says how many cores (1, 2 or 4) the jobs of
+//! a kind book while they run (reservations.rs `Booking`): `cores step
+//! <step>` for a step, `cores test <app>[:<program>]` for the runs of a test
+//! line, `cores shots <app>` for each device a run of the app's `shots` line
+//! may boot, and `cores cargo <subcommand>`, `cores lake <subcommand>` and
+//! `cores remote <program>` for the commands that book cores for a job in the
+//! repo. Every `step`, `test` and `shots` line needs its `cores` line, and a
+//! job with no line books nothing and is refused (`Config::booking`).
+//!
 //! An `app <name> <platform>` line names an app and its platform, which the
 //! shots checker reads (`boards::app_build`): builds checks the line and
 //! otherwise skips it. An app named for a platform needs no line.
@@ -126,6 +135,7 @@ use crate::lane::Lane;
 use crate::lock::{self, Where, Within};
 use crate::places::Places;
 use crate::process::Detached;
+use crate::reservations::Booking;
 use boards::app_build::Apps;
 use boards::{git, git_stdout, git_text};
 
@@ -172,6 +182,9 @@ pub struct Config {
     pub sources: Vec<Source>,
     /// The `simulator` lines: each lane's simulator device type.
     pub simulators: Vec<(Lane, String)>,
+    /// The `cores cargo`, `cores lake` and `cores remote` lines: kind, name
+    /// and booking.
+    pub jobs: Vec<(String, String, crate::reservations::Booking)>,
 }
 
 /// A `needs <lane>[:<program>] <step>...` line: the steps that build what the
@@ -228,6 +241,22 @@ impl Rule {
 }
 
 impl Config {
+    /// The booking of the `builds <kind>` (`cargo`, `lake`, `remote`) job
+    /// named <name> (its subcommand or program), from its `cores` line.
+    /// Fails naming the line to add when the repo lists none.
+    pub fn booking(&self, kind: &str, name: &str) -> Result<crate::reservations::Booking> {
+        match self
+            .jobs
+            .iter()
+            .find(|(own, own_name, _)| own == kind && own_name == name)
+        {
+            Some((_, _, booking)) => Ok(booking.clone()),
+            None => fail!(
+                "{CONFIG} lists no cores for `builds {kind} {name}`: add a `cores {kind} {name} N` line (N is 1, 2 or 4), or pass --cores N"
+            ),
+        }
+    }
+
     /// The lines that say how to build <lane>'s test app, when it has them.
     pub fn test_app_of(&self, lane: Lane) -> Option<&TestApp> {
         self.test_apps.iter().find(|install| install.lane == lane)
@@ -453,6 +482,8 @@ pub struct Picker {
     /// one only when its prefix starts a scene shown in its window
     /// (`Step::window`).
     pub opens_windows: bool,
+    /// The cores its runs book, from its `cores test` or `cores shots` line.
+    pub booking: crate::reservations::Booking,
     /// The limits of a `test-time` line for this line: how long a test and a
     /// step of a test may take (test_times.rs).
     pub limits: Option<TestLimits>,
@@ -628,6 +659,10 @@ pub struct Step {
     /// True for a step a `ci-only` line names: only CI runs it, and
     /// `builds app-build` refuses it.
     pub ci_only: bool,
+    /// The cores the step books, for each device it boots (its `cores step`
+    /// line, or the `cores test` or `cores shots` line of the line that runs
+    /// it).
+    pub booking: crate::reservations::Booking,
     /// The device type of the host's iOS simulator device that the step's
     /// run uses, when it runs in the simulator: it holds the host's
     /// simulator lock and gets the device builds keeps (simulator.rs).
@@ -767,6 +802,8 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut tests: Vec<TestRule> = Vec::new();
     let mut sources: Vec<Source> = Vec::new();
     let mut simulators: Vec<(Lane, String)> = Vec::new();
+    // The `cores` lines: kind, name and booking.
+    let mut listed: Vec<(String, String, Booking)> = Vec::new();
     for line in text
         .lines()
         .map(str::trim)
@@ -821,6 +858,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     place: Where::Anywhere,
                     window: None,
                     ci_only: false,
+                    booking: unlisted(),
                     simulator: None,
                     tests: None,
                 });
@@ -866,6 +904,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     program,
                     command,
                     opens_windows,
+                    booking: unlisted(),
                     limits: None,
                 });
             }
@@ -1058,6 +1097,22 @@ pub fn parse_config(text: &str) -> Result<Config> {
                 }
                 simulators.push((lane, value.to_string()));
             }
+            ("cores", _) => {
+                let named = words(field);
+                let [kind, name, number] = &named[..] else {
+                    fail!("{CONFIG}: {line:?} needs a kind, a name and a number of cores");
+                };
+                let Ok(number) = number.parse::<u32>() else {
+                    fail!("{CONFIG}: {line:?}: {number:?} is no number of cores");
+                };
+                if listed.iter().any(|(k, n, _)| k == kind && n == name) {
+                    fail!("{CONFIG}: two cores lines for {kind} {name}");
+                }
+                let booking = Booking::listed(kind, name, number).map_err(|error| {
+                    crate::fail::Fail::Message(format!("{CONFIG}: {}", error.text()))
+                })?;
+                listed.push((kind.clone(), name.clone(), booking));
+            }
             ("limit", _) => {
                 let Some(limit) = parse_duration(value) else {
                     fail!("{CONFIG}: {line:?} needs a step and a time like 90s, 30m or 2h");
@@ -1184,6 +1239,56 @@ pub fn parse_config(text: &str) -> Result<Config> {
             );
         }
     }
+    // Each step, test line and shots line books the cores its `cores` line
+    // lists, and each `cores` line names one of them or a job of a command.
+    let mut taken = vec![false; listed.len()];
+    let mut take = |kind: &str, name: &str| -> Option<Booking> {
+        let at = listed.iter().position(|(k, n, _)| k == kind && n == name)?;
+        taken[at] = true;
+        Some(listed[at].2.clone())
+    };
+    for step in &mut steps {
+        let Some(booking) = take("step", &step.name) else {
+            fail!(
+                "{CONFIG}: step {} has no `cores step {} N` line (N is 1, 2 or 4)",
+                step.name,
+                step.name
+            );
+        };
+        step.booking = booking;
+    }
+    for picker in &mut pickers {
+        let (kind, name) = match picker.kind {
+            PickKind::Class => (
+                "test",
+                lane_and_program_word(picker.lane, picker.program.as_deref()),
+            ),
+            PickKind::Shots => ("shots", picker.lane.word().to_string()),
+        };
+        let Some(booking) = take(kind, &name) else {
+            fail!(
+                "{CONFIG}: the {} line for {name} has no `cores {kind} {name} N` line (N is 1, 2 or 4)",
+                picker.kind.line()
+            );
+        };
+        picker.booking = booking;
+    }
+    for (at, (kind, name, _)) in listed.iter().enumerate() {
+        match kind.as_str() {
+            "cargo" | "lake" | "remote" => {}
+            _ if taken[at] => {}
+            "step" | "test" | "shots" => {
+                fail!("{CONFIG}: a cores line names {kind} {name}, which {CONFIG} does not name")
+            }
+            _ => fail!(
+                "{CONFIG}: a cores line names the kind {kind:?}, which is none of step, test, shots, cargo, lake and remote"
+            ),
+        }
+    }
+    let jobs = listed
+        .into_iter()
+        .filter(|(kind, _, _)| matches!(kind.as_str(), "cargo" | "lake" | "remote"))
+        .collect();
     let installs = installs
         .into_iter()
         .map(TestAppLines::whole)
@@ -1210,7 +1315,46 @@ pub fn parse_config(text: &str) -> Result<Config> {
         tests,
         sources,
         simulators,
+        jobs,
     })
+}
+
+/// The booking of the `builds <kind>` job named <name> that runs in the
+/// checkout at <top> (None for a job in no checkout): the number <flag> gives,
+/// else the one the checkout's `.app-build` lists. Fails, naming the line to
+/// add and the flag, when neither gives one.
+pub fn booking_in(
+    top: Option<&Path>,
+    kind: &str,
+    name: &str,
+    flag: Option<Booking>,
+) -> Result<Booking> {
+    if let Some(booking) = flag {
+        return Ok(booking);
+    }
+    let Some(top) = top else {
+        fail!(
+            "`builds {kind} {name}` runs in no checkout, which lists no cores: pass --cores N (N is 1, 2 or 4)"
+        );
+    };
+    let file = top.join(CONFIG);
+    match std::fs::read_to_string(&file) {
+        Ok(text) => parse_config(&text)?.booking(kind, name),
+        Err(error) if crate::fail::gone(&error) => fail!(
+            "{} has no {CONFIG}, which would list the cores of `builds {kind} {name}`: add a `cores {kind} {name} N` line (N is 1, 2 or 4), or pass --cores N",
+            top.display()
+        ),
+        Err(error) => fail!("reading {}: {error}", file.display()),
+    }
+}
+
+/// The booking of a step or line before the end of the parse gives it its
+/// `cores` line's.
+fn unlisted() -> Booking {
+    Booking {
+        cores: 0,
+        from: String::new(),
+    }
 }
 
 /// Runs git in <top>, failing with what it said.

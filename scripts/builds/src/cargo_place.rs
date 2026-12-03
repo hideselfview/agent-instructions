@@ -479,6 +479,8 @@ pub struct Placing<'a> {
     pub priority: reservations::Priority,
     /// What the command is, for the lines that name who holds cores.
     pub what: &'a str,
+    /// The cores the command books.
+    pub booking: &'a reservations::Booking,
 }
 
 /// Chooses where the command, run by this process, runs, and reserves its
@@ -515,6 +517,7 @@ pub fn choose(
         ssh,
         &hosts,
         (placing.priority, placing.what),
+        placing.booking,
         preferred,
         say,
     )?;
@@ -540,6 +543,7 @@ pub fn reserve_among(
     ssh: &Ssh,
     hosts: &[(Host, u32)],
     (priority, what): (reservations::Priority, &str),
+    booking: &reservations::Booking,
     preferred: Option<&str>,
     say: &dyn Fn(String),
 ) -> Result<reservations::Reservation> {
@@ -554,6 +558,7 @@ pub fn reserve_among(
         places,
         &reservations::Ask {
             job: reservations::Job::Cargo,
+            booking,
             priority,
             what,
             hosts: &capacities,

@@ -102,7 +102,7 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// files of the app lanes and the other files a running builds reads that
 /// another builds process writes. A change of any raises it, and `builds
 /// install` then waits for every state use before it moves them.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// The install generation an app build passes to each lane it starts.
 const LANE_GENERATION: &str = "BUILDS_APP_BUILD_GENERATION";
