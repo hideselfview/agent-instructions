@@ -139,15 +139,15 @@ The spec uses these words:
   host.
 - Each cargo run, each `builds remote run` job and each step of an app build
   takes the cores it can use, up to 4, and 4 for each device a simulator or
-  shots step boots, up to the host's devices. It reserves the memory its kind of step takes, as it reserves cores.
-  A step starts once its host has 2 cores free and the memory the step takes. No
-  host leaves 2 or more cores free while a job that can run there waits, and a
-  job can run there only when the host also has its memory free. Jobs that wait
-  start in line order, and no job takes the memory of a host that a job ahead of
-  it waits for. A simulator or shots step starts once its host has the cores and
-  memory of one device free, and takes each other device it may boot whose cores
-  and memory the host has free when builds places it, so it never waits in line
-  for devices it can run without.
+  shots step boots, up to the host's devices. It reserves the memory its kind of
+  step takes, as it reserves cores. A step starts once its host has 2 cores free
+  and the memory the step takes. No host leaves 2 or more cores free while a job
+  that can run there waits, and a job can run there only when the host also has
+  its memory free. Jobs that wait start in line order, and no job takes the
+  memory of a host that a job ahead of it waits for. A simulator or shots step
+  starts once its host has the cores and memory of one device free, and takes
+  each other device it may boot whose cores and memory the host has free when
+  builds places it, so it never waits in line for devices it can run without.
 - builds takes each kind of step's memory from the peak memory that the hosts
   measured for their app build steps, a measured cargo run and a measured
   simulator device: 8 GiB for an xcodebuild step, 6.5 GiB for a Gradle step, 6
