@@ -1413,7 +1413,9 @@ pub fn lists_findings(
     worktrees: &[crate::lists::held::Worktree],
     reviews: crate::review::verdicts::Judging<'_>,
 ) -> Result<Vec<Advice>> {
-    let held = crate::lists::held::inspect(loaded, worktrees);
+    let held = crate::lists::held::inspect(loaded, worktrees, &|| {
+        crate::lists::store::every_lists(places_in).map_err(|fault| fault.text())
+    });
     for one in claimed.iter_mut() {
         let landing = worktrees
             .iter()
