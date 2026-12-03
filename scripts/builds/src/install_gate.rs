@@ -225,7 +225,7 @@ fn pass(
 /// Passes the connections gate for an app build's lane: a shared lock on it
 /// when it is open. Fails when install closed it, since the lane's parent may
 /// be what install waits for.
-fn pass_without_waiting(places: &Places) -> Result<(File, bool)> {
+fn pass_without_waiting(places: &Places) -> Result<File> {
     let path = Kind::Connection.gate(places);
     let gate = open(&path)?;
     if !try_lock(&gate, libc::LOCK_SH, &path)? {
@@ -233,7 +233,7 @@ fn pass_without_waiting(places: &Places) -> Result<(File, bool)> {
             "builds install runs, so the app build lane cannot start. Run builds app-build again."
         );
     }
-    Ok((gate, true))
+    Ok(gate)
 }
 
 fn pass_lock(
@@ -354,16 +354,16 @@ impl PerConnection {
         parent_generation: Option<u64>,
         say: &mut dyn FnMut(&str),
     ) -> Result<Entered<Self>> {
-        let (_gate, was_open) = match parent_generation {
+        let _gate = match parent_generation {
             // The parent of a lane waits for the lane, and may have a
             // connection open that install waits for: a lane that waited for
             // install would wait for its own parent's wait.
             Some(_) => pass_without_waiting(&places)?,
-            None => pass(&places, Kind::Connection, pid, RUNS_AGAIN, say)?,
+            None => match pass(&places, Kind::Connection, pid, RUNS_AGAIN, say)? {
+                (gate, true) => gate,
+                (_, false) => return Ok(Entered::RunAgain),
+            },
         };
-        if !was_open && parent_generation.is_none() {
-            return Ok(Entered::RunAgain);
-        }
         let uses = Self::new(places, pid, what, since)?;
         if parent_generation.is_some_and(|parent| parent != uses.generation) {
             fail!(
