@@ -185,10 +185,9 @@ The spec uses these words:
   pressure level on it reads normal, and holds new jobs while it reads warning
   or critical, since that level counts the compressed and swappable memory that
   macOS itself goes by; the host swaps rather than leave cores idle while memory
-  is available. A job's memory shows in the level only as the job grows, so a
-  host admits at most one new job in each 30 seconds. A host where no job runs,
-  and the person's own job, start whatever the level. `builds host list` shows
-  each host's pressure level with its free share and swap.
+  is available. A host where no job runs, and the person's own job, start
+  whatever the level. `builds host list` shows each host's pressure level with
+  its free share and swap.
 - A step shuts down the devices it booted when it ends, and a step whose device
   stays booted fails the build.
 - Each checkout builds into its own folders on the build volume

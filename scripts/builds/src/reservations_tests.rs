@@ -40,15 +40,8 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
 /// How often a test's job that waits for memory pressure reads it again.
 const POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
-/// The times of a test's wait: a host admits a job at once after another.
-const TIMES: (
-    std::time::Duration,
-    std::time::Duration,
-    std::time::Duration,
-) = (POLL, STOP_WITHIN, std::time::Duration::ZERO);
-
 fn take(places: &Places, ask: &Ask) -> Reservation {
-    reserve_polling(places, ask, &|_| {}, &|| false, TIMES)
+    reserve_polling(places, ask, &|_| {}, &|| false, (POLL, STOP_WITHIN))
         .unwrap()
         .expect("nothing stopped the wait")
 }
@@ -65,9 +58,15 @@ fn take_at_once(
     let mut asked = ask(job, hosts, None);
     asked.simulators = simulators;
     asked.pressure = &pressure;
-    reserve_polling(places, &asked, &|said| panic!("{said}"), &|| false, TIMES)
-        .unwrap()
-        .expect("nothing stopped the wait")
+    reserve_polling(
+        places,
+        &asked,
+        &|said| panic!("{said}"),
+        &|| false,
+        (POLL, STOP_WITHIN),
+    )
+    .unwrap()
+    .expect("nothing stopped the wait")
 }
 
 #[test]
@@ -130,7 +129,7 @@ fn start_waiter_with(
                 said.send(()).ok();
             },
             &|| false,
-            TIMES,
+            (POLL, STOP_WITHIN),
         )
         .unwrap()
         .expect("nothing stopped the wait");
@@ -465,11 +464,10 @@ fn a_person_job_runs_on_a_host_under_pressure() {
     assert_eq!(held.host, "mac");
 }
 
-/// A host admits a job while its pressure is normal and it admitted no other
-/// within the settling time, and a host with no reservation admits at any
-/// pressure.
+/// A host admits a job while its pressure is normal, and a host with no
+/// reservation admits at any pressure.
 #[test]
-fn a_host_admits_a_job_only_at_normal_pressure_and_once_the_last_one_settled() {
+fn a_host_admits_a_job_only_at_normal_pressure() {
     let hosts = [capacity("mac", 14)];
     let asked = ask(Job::Cargo, &hosts, None);
     let held = Held {
@@ -487,16 +485,28 @@ fn a_host_admits_a_job_only_at_normal_pressure_and_once_the_last_one_settled() {
         reserved: vec![held],
         waiting: Vec::new(),
     };
-    let settle = Duration::from_nanos(50);
-    let admits = |ledger: &Ledger, pressure: Pressure, now: u128| {
+    let admits = |ledger: &Ledger, pressure: Pressure| {
         let pressures = HashMap::from([("mac".to_string(), pressure)]);
-        rooms(&asked, ledger, &pressures, (&[], now, settle))[0].admits
+        rooms(&asked, ledger, &pressures, &[])[0].admits
     };
-    assert!(admits(&running, Pressure::Normal, 150));
-    assert!(!admits(&running, Pressure::Normal, 149), "not yet settled");
-    assert!(!admits(&running, Pressure::Warning, 150));
-    assert!(!admits(&running, Pressure::Critical, 150));
-    assert!(admits(&Ledger::default(), Pressure::Critical, 0));
+    assert!(admits(&running, Pressure::Normal));
+    assert!(!admits(&running, Pressure::Warning));
+    assert!(!admits(&running, Pressure::Critical));
+    assert!(admits(&Ledger::default(), Pressure::Critical));
+}
+
+/// A host at normal pressure starts each job that its free cores cover with
+/// no wait between starts.
+#[test]
+fn a_host_at_normal_pressure_starts_every_job_its_cores_cover_at_once() {
+    let scratch = Scratch::new("pressure-no-gap");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 12)];
+    let held: Vec<Reservation> = (0..3)
+        .map(|_| take_at_once(&places, &hosts, (Job::Cargo, 0), Pressure::Normal))
+        .collect();
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 12);
+    drop(held);
 }
 
 #[test]
@@ -537,7 +547,7 @@ fn a_host_whose_memory_cannot_be_read_fails_the_wait() {
     let unread = |_: &str| -> Result<Pressure> { fail!("m1 did not answer") };
     let mut asked = ask(Job::Cargo, &hosts, None);
     asked.pressure = &unread;
-    let said = reserve_polling(&places, &asked, &|_| {}, &|| false, TIMES)
+    let said = reserve_polling(&places, &asked, &|_| {}, &|| false, (POLL, STOP_WITHIN))
         .unwrap_err()
         .text();
     assert!(said.contains("m1 did not answer"), "{said}");
@@ -616,7 +626,7 @@ fn a_job_asked_while_builds_is_paused_waits_and_starts_after_resume() {
                     said.send(words).ok();
                 },
                 &|| false,
-                TIMES,
+                (POLL, STOP_WITHIN),
             );
             reserved.unwrap().expect("nothing stopped the wait").cores
         })
@@ -656,7 +666,7 @@ fn a_job_waiting_in_line_when_builds_is_paused_books_nothing_until_resume() {
                     said.send(words).ok();
                 },
                 &|| false,
-                TIMES,
+                (POLL, STOP_WITHIN),
             )
             .unwrap()
             .expect("nothing stopped the wait")
@@ -988,9 +998,15 @@ fn take_with(
     asked.pressure = &pressure;
     asked.standing = standing;
     asked.stopper = stopper;
-    reserve_polling(places, &asked, &|said| panic!("{said}"), &|| false, TIMES)
-        .unwrap()
-        .expect("nothing stopped the wait")
+    reserve_polling(
+        places,
+        &asked,
+        &|said| panic!("{said}"),
+        &|| false,
+        (POLL, STOP_WITHIN),
+    )
+    .unwrap()
+    .expect("nothing stopped the wait")
 }
 
 /// A person's job runs while builds is paused, and a job of anyone else
@@ -1042,11 +1058,7 @@ fn a_person_job_fails_when_a_suspended_job_does_not_stop() {
         &asked,
         &|_| {},
         &|| false,
-        (
-            POLL,
-            std::time::Duration::from_millis(300),
-            std::time::Duration::ZERO,
-        ),
+        (POLL, std::time::Duration::from_millis(300)),
     )
     .unwrap_err()
     .text();

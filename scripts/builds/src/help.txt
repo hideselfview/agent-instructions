@@ -983,9 +983,7 @@ builds places it. A step shuts down the devices it booted when it ends.
 builds books no memory for a job. A host admits a new job only while macOS's
 memory pressure level on it reads normal, the level that counts compressed and
 swappable memory, and holds new jobs while it reads warning or critical. A
-job's memory shows in the level only as the job grows, so a host admits at most
-one new job in each 30 seconds. A host where no job runs, and the person's
-job, start whatever the level. builds finds a job's processes by its
+host where no job runs, and the person's job, start whatever the level. builds finds a job's processes by its
 reservation, which the job's commands carry in `BUILDS_RESERVATION`.
 
 A job for which no host has 2 unreserved cores and a normal memory pressure

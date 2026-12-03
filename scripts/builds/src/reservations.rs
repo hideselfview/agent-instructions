@@ -13,10 +13,8 @@
 //!
 //! A host admits a new job only while macOS's memory pressure level on it
 //! reads normal (host_memory.rs `read`), and holds new jobs while it reads
-//! warning or critical. A job's memory shows in that level only as the job
-//! grows, so a host also admits no job within `SETTLE` of the one it admitted
-//! last. A host where no job holds a reservation takes a job whatever its
-//! level: a job that waited there would wait while the host runs nothing. Each
+//! warning or critical. A host where no job holds a reservation takes a job
+//! whatever its level: a job that waited there would wait while the host runs nothing. Each
 //! job's commands carry its reservation's id, by which the host finds its
 //! processes (job_signal.rs). A step that runs in the simulator shuts the
 //! devices down when it ends (app_build.rs).
@@ -939,12 +937,6 @@ pub fn unreserved(places: &Places, hosts: &[Capacity]) -> Result<Vec<(String, u3
         .collect())
 }
 
-/// How long a host waits after it admits a job before it admits another: a
-/// job's memory shows in the host's pressure level only as the job grows, so
-/// jobs admitted seconds apart would each read a normal level and together
-/// make the host swap.
-const SETTLE: Duration = Duration::from_secs(30);
-
 /// What one host of an ask has for its job, given what the reservations there
 /// hold and the host's memory pressure.
 struct Room<'a> {
@@ -954,19 +946,18 @@ struct Room<'a> {
     /// Whether the unreserved cores reach `Capacity::least`.
     cores: bool,
     /// Whether the host admits a job now: no job holds a reservation there,
-    /// or its memory pressure is normal and it admitted none of its jobs
-    /// within <settle> of <now>, in nanoseconds since 1970.
+    /// or its memory pressure is normal.
     admits: bool,
 }
 
 /// What each host of <ask> that no job ahead in line waits for (<taken>)
-/// has for the job at <now>, given the reservations of <ledger> and the
-/// memory pressure of each host (<pressures>).
+/// has for the job, given the reservations of <ledger> and the memory
+/// pressure of each host (<pressures>).
 fn rooms<'a>(
     ask: &'a Ask,
     ledger: &Ledger,
     pressures: &HashMap<String, Pressure>,
-    (taken, now, settle): (&[&str], u128, Duration),
+    taken: &[&str],
 ) -> Vec<Room<'a>> {
     let reserved = ledger.reserved_on();
     ask.hosts
@@ -975,11 +966,6 @@ fn rooms<'a>(
         .map(|host| {
             let used = reserved.get(&host.host);
             let free = host.cores.saturating_sub(used.copied().unwrap_or(0));
-            let settled = ledger
-                .reserved
-                .iter()
-                .filter(|held| held.host == host.host)
-                .all(|held| now.saturating_sub(held.started) >= settle.as_nanos());
             let normal = pressures
                 .get(&host.host)
                 .expect("`read_pressures` reads every host of the ask")
@@ -988,7 +974,7 @@ fn rooms<'a>(
                 host,
                 free,
                 cores: free >= host.least(ask.cores(ask.fewest_devices())),
-                admits: used.is_none() || (normal && settled),
+                admits: used.is_none() || normal,
             }
         })
         .collect()
@@ -1423,23 +1409,19 @@ pub fn reserve(
         ask,
         say,
         stopped,
-        (
-            Duration::from_secs(PRESSURE_POLL_SECONDS),
-            STOP_WITHIN,
-            SETTLE,
-        ),
+        (Duration::from_secs(PRESSURE_POLL_SECONDS), STOP_WITHIN),
     )
 }
 
 /// `reserve`, reading the memory pressure of a host that keeps the job waiting
-/// again every <poll>, giving up on a suspended job that has not stopped within
-/// <stop_within>, and admitting no job to a host within <settle> of the last.
+/// again every <poll>, and giving up on a suspended job that has not stopped
+/// within <stop_within>.
 fn reserve_polling(
     places: &Places,
     ask: &Ask,
     say: &dyn Fn(String),
     stopped: &dyn Fn() -> bool,
-    (poll, stop_within, settle): (Duration, Duration, Duration),
+    (poll, stop_within): (Duration, Duration),
 ) -> Result<Option<Reservation>> {
     if ask.hosts.is_empty() {
         fail!("no host can take {}", ask.what);
@@ -1488,12 +1470,7 @@ fn reserve_polling(
                 .iter()
                 .flat_map(|waiter| waiter.hosts.iter().map(String::as_str))
                 .collect();
-            let rooms = rooms(
-                ask,
-                &ledger,
-                &pressures,
-                (&taken, crate::job_claim::now_nanos(), settle),
-            );
+            let rooms = rooms(ask, &ledger, &pressures, &taken);
             // Read under the ledger's lock, which `pause::set` takes too, so
             // a job that waits in line when builds is paused books nothing.
             // A person's job runs through the pause.
