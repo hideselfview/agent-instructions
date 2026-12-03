@@ -271,6 +271,9 @@ pub struct Queue {
     checkouts_file: PathBuf,
     /// The lane's record of the checkouts that agents own (app_owner.rs).
     owners_file: PathBuf,
+    /// Claude Code's records of its running sessions, which say which owners
+    /// live.
+    sessions: PathBuf,
     /// The lane's locks, one file per app checkout.
     locks_dir: PathBuf,
 }
@@ -294,14 +297,15 @@ pub fn guard_at(path: &Path) -> Result<Guard> {
 
 impl Queue {
     pub fn of(places: &Places, repo: &str, lane: Lane) -> Queue {
-        Queue::in_repo_dir(&places.root.join(repo), lane)
+        Queue::in_repo_dir(&places.root.join(repo), places.claude_sessions(), lane)
     }
 
-    pub fn in_repo_dir(repo_dir: &Path, lane: Lane) -> Queue {
+    pub fn in_repo_dir(repo_dir: &Path, sessions: PathBuf, lane: Lane) -> Queue {
         Queue {
             dir: repo_dir.join(lane.queue_dir_name()),
             checkouts_file: repo_dir.join(lane.checkouts_file_name()),
             owners_file: repo_dir.join(lane.owners_file_name()),
+            sessions,
             locks_dir: repo_dir.join(lane.locks_dir_name()),
         }
     }
@@ -330,7 +334,7 @@ impl Queue {
     /// already. A checkout an agent owns is no place for a waiter to take, so
     /// it counts only for the pid of the build that holds it.
     fn locks(&self) -> Result<Locks> {
-        let owners = crate::app_owner::read_file(&self.owners_file)?;
+        let owners = crate::app_owner::read_file(&self.owners_file, &self.sessions)?;
         let (mut entries, mut free, mut lendable, mut held, mut owned_holders) = (
             Vec::new(),
             Vec::new(),
@@ -424,9 +428,10 @@ impl Queue {
         crate::whole_file::write(&self.dir.join("order"), text)
     }
 
-    /// Each ticket whose build holds no lock, next first, with where it may build.
-    /// A ticket that no process holds locked belongs to a build that ended,
-    /// and is no waiter.
+    /// Each build that waits, next first, with where it may build: each
+    /// ticket whose build holds no lock, then each build that waits for the
+    /// checkout its agent owns, which has no ticket. A ticket that no process
+    /// holds locked belongs to a build that ended, and is no waiter.
     pub fn waiting(&self) -> Result<Vec<(i32, Where)>> {
         let holders = self.locks()?.holders();
         let mut waiting = Vec::new();
@@ -439,6 +444,11 @@ impl Queue {
             };
             if !holders.contains(&pid) && crate::flock::is_held(&self.ticket_path(&name))? {
                 waiting.push((pid, where_for_waiter(&name)));
+            }
+        }
+        for (pid, checkout) in self.owned_waits()? {
+            if !holders.contains(&pid) {
+                waiting.push((pid, Where::on_host(crate::app_remote::host_of(&checkout))));
             }
         }
         Ok(waiting)
@@ -1028,7 +1038,7 @@ pub fn cmd_queue(places: &Places, args: &crate::args::Args) -> Result<()> {
                         crate::output::answer_line(format!(
                             "{} {checkout}: owned by {}, whose builds alone run in it",
                             lane.word(),
-                            owner.words()?
+                            owner.words()
                         ));
                         // The run record says which build holds the lock.
                         let record = places.app_lock_run_file(repo, lane, checkout);

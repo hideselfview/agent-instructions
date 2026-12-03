@@ -4,70 +4,68 @@
 //! there, so each build after the first is an incremental one, and no other
 //! build takes that checkout.
 //!
-//! The owner is the claimed side worktree the build runs in, since a claim is
-//! how builds says who works in a worktree (claim.rs): a handoff to a fresh
-//! agent keeps the worktree and its claim, so the fresh agent inherits the
-//! checkout, and a landing, a stop or a release removes the claim, which ends
-//! the ownership. A record whose claim is gone names nobody, and each write
-//! of the file drops it.
+//! The owner is the agent's live Claude Code session (claude_sessions.rs),
+//! named by the session id that Claude Code gives the shells it starts
+//! (`ack::SESSION`), together with the side worktree its build runs in. The
+//! ownership ends the moment the session ends: a record whose session no
+//! longer runs names nobody, so its checkout goes back to the pool, and each
+//! write of the file drops the record. A fresh agent that takes over a
+//! worktree is a new session and takes a checkout of its own.
 //!
 //! The records are one file in the repo's folder, `app-<lane>-owners`, with a
 //! line for each checkout that an owner has (`owns`) and for each checkout
-//! builds took from an owner while its claim lived (`lost`), which the
+//! builds took from an owner while its session ran (`lost`), which the
 //! owner's next build says and then removes. Every read that decides what a
 //! build may take and every write happens under the lane's queue guard
 //! (queue.rs `Queue::guard`), as the lane's set of checkouts does.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::checkout::Checkout;
 use crate::fail;
-use crate::fail::{Context, Result};
+use crate::fail::Result;
 use crate::lane::Lane;
 use crate::places::Places;
 
-/// The agent that owns a lane's checkout: the claimed side worktree its
-/// builds run in.
+/// The agent that owns a lane's checkout: its live Claude Code session, and
+/// the side worktree its builds run in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Owner {
     pub worktree: PathBuf,
-    /// The worktree's claim file, which exists while an agent holds the
-    /// worktree.
-    pub claim: PathBuf,
+    /// The id of the Claude Code session that runs the builds.
+    pub session: String,
 }
 
 impl Owner {
-    /// The owner of the builds that run in the current folder: its claimed
-    /// side worktree. None for a folder with no claim, such as the main
-    /// checkout, whose builds own nothing.
+    /// The owner of the builds that run in the current folder: the Claude Code
+    /// session whose shell runs them, in the side worktree it is in. None for
+    /// a folder that is no side worktree, such as the main checkout, and for
+    /// a shell that no Claude Code session started: those builds own nothing.
     pub fn here() -> Result<Option<Owner>> {
         let Some(checkout) = Checkout::at(Path::new("."))? else {
             return Ok(None);
         };
-        let claim = checkout.claim_file();
-        let held = checkout.is_side()
-            && claim
-                .try_exists()
-                .context(|| format!("looking for {}", claim.display()))?;
-        Ok(held.then_some(Owner {
+        let session = match std::env::var(crate::ack::SESSION) {
+            Ok(session) if !session.is_empty() => session,
+            Ok(_) | Err(std::env::VarError::NotPresent) => return Ok(None),
+            Err(std::env::VarError::NotUnicode(_)) => {
+                fail!("{} is not Unicode", crate::ack::SESSION)
+            }
+        };
+        Ok(checkout.is_side().then_some(Owner {
             worktree: checkout.top,
-            claim,
+            session,
         }))
     }
 
-    /// Whether an agent still holds the worktree.
-    pub fn lives(&self) -> Result<bool> {
-        self.claim
-            .try_exists()
-            .context(|| format!("looking for {}", self.claim.display()))
-    }
-
-    /// Who holds the worktree and where it is, for a line of output.
-    pub fn words(&self) -> Result<String> {
-        Ok(match crate::claim::Claim::read(&self.claim)? {
-            Some(claim) => format!("{} in {}", claim.who, self.worktree.display()),
-            None => self.worktree.display().to_string(),
-        })
+    /// Who runs the builds and where, for a line of output.
+    pub fn words(&self) -> String {
+        format!(
+            "the Claude Code session {} in {}",
+            self.session,
+            self.worktree.display()
+        )
     }
 }
 
@@ -153,27 +151,45 @@ pub fn checkouts_of_worktree(places: &Places, worktree: &str) -> Result<Vec<(Lan
 
 /// The owners of <repo>'s <lane> checkouts that live.
 pub fn read(places: &Places, repo: &str, lane: Lane) -> Result<Owners> {
-    read_file(&file_of(places, repo, lane))
+    read_file(&file_of(places, repo, lane), &places.claude_sessions())
 }
 
-/// `read` for the file <file>.
-pub fn read_file(file: &Path) -> Result<Owners> {
+/// The ids of the Claude Code sessions that run, from the records in <dir>.
+fn live_sessions(dir: &Path) -> Result<HashSet<String>> {
+    match crate::claude_sessions::running_now(dir) {
+        Ok(running) => Ok(running.into_iter().map(|run| run.session_id).collect()),
+        Err(why) => fail!("reading the running Claude Code sessions: {why}"),
+    }
+}
+
+/// `read` for the file <file>, with the running sessions' records in
+/// <sessions>.
+pub fn read_file(file: &Path, sessions: &Path) -> Result<Owners> {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Owners::default()),
         Err(error) => fail!("reading {}: {error}", file.display()),
     };
     let mut owners = Owners::default();
+    let mut live: Option<HashSet<String>> = None;
+    let mut lives = |owner: &Owner| -> Result<bool> {
+        if live.is_none() {
+            live = Some(live_sessions(sessions)?);
+        }
+        Ok(live
+            .as_ref()
+            .is_some_and(|live| live.contains(&owner.session)))
+    };
     for line in text.lines().filter(|line| !line.is_empty()) {
         let fields: Vec<&str> = line.splitn(4, '\t').collect();
-        let owner = |worktree: &str, claim: &str| Owner {
+        let owner = |worktree: &str, session: &str| Owner {
             worktree: worktree.into(),
-            claim: claim.into(),
+            session: session.to_string(),
         };
         match fields[..] {
-            ["owns", checkout, worktree, claim] => {
-                let owner = owner(worktree, claim);
-                if owner.lives()? {
+            ["owns", checkout, worktree, session] => {
+                let owner = owner(worktree, session);
+                if lives(&owner)? {
                     owners.owned.push(Owned {
                         checkout: checkout.to_string(),
                         owner,
@@ -191,15 +207,15 @@ pub fn read_file(file: &Path) -> Result<Owners> {
                     owners.lent.push((checkout.to_string(), pid));
                 }
             }
-            ["lost", worktree, claim, why] => {
-                let owner = owner(worktree, claim);
-                if owner.lives()? {
+            ["lost", worktree, session, why] => {
+                let owner = owner(worktree, session);
+                if lives(&owner)? {
                     owners.lost.push((owner, why.to_string()));
                 }
             }
-            ["took", worktree, claim] => {
-                let owner = owner(worktree, claim);
-                if owner.lives()? {
+            ["took", worktree, session] => {
+                let owner = owner(worktree, session);
+                if lives(&owner)? {
                     owners.took.push(owner);
                 }
             }
@@ -217,7 +233,7 @@ fn write(places: &Places, repo: &str, lane: Lane, owners: &Owners) -> Result<()>
             "owns\t{}\t{}\t{}\n",
             owned.checkout,
             owned.owner.worktree.display(),
-            owned.owner.claim.display()
+            owned.owner.session
         ));
     }
     for (checkout, pid) in &owners.lent {
@@ -227,7 +243,7 @@ fn write(places: &Places, repo: &str, lane: Lane, owners: &Owners) -> Result<()>
         text.push_str(&format!(
             "lost\t{}\t{}\t{}\n",
             owner.worktree.display(),
-            owner.claim.display(),
+            owner.session,
             why.replace(['\n', '\t'], " ")
         ));
     }
@@ -235,7 +251,7 @@ fn write(places: &Places, repo: &str, lane: Lane, owners: &Owners) -> Result<()>
         text.push_str(&format!(
             "took\t{}\t{}\n",
             owner.worktree.display(),
-            owner.claim.display()
+            owner.session
         ));
     }
     if text.is_empty() {

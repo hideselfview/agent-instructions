@@ -762,17 +762,21 @@ pub fn sample(
         }
         // `Queue::waiting` is the tickets whose builds hold no lock.
         let in_line = match path.parent().and_then(|locks_dir| locks_dir.parent()) {
-            Some(repo_dir) => match crate::queue::Queue::in_repo_dir(repo_dir, *lane).waiting() {
-                Ok(in_line) => in_line,
-                Err(error) => {
-                    unread.push(format!(
-                        "{}, so health cannot tell who waits in {repo}'s {} lane",
-                        error.text(),
-                        lane.word()
-                    ));
-                    Vec::new()
+            Some(repo_dir) => {
+                match crate::queue::Queue::in_repo_dir(repo_dir, machine.claude_sessions(), *lane)
+                    .waiting()
+                {
+                    Ok(in_line) => in_line,
+                    Err(error) => {
+                        unread.push(format!(
+                            "{}, so health cannot tell who waits in {repo}'s {} lane",
+                            error.text(),
+                            lane.word()
+                        ));
+                        Vec::new()
+                    }
                 }
-            },
+            }
             None => {
                 unread.push(format!(
                     "{} has no repo folder, so health cannot tell who waits in {repo}'s {} lane",

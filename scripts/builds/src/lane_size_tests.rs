@@ -481,12 +481,8 @@ fn an_idle_checkout_an_agent_owns_stays_until_its_claim_ends() {
         .unwrap();
     }
     shrink(world.at(Lane::ANDROID), Run::Real, NOW).unwrap();
-    assert_eq!(
-        world.entries().len(),
-        2,
-        "its agent still holds the worktree"
-    );
-    std::fs::remove_file(&agent.claim).unwrap();
+    assert_eq!(world.entries().len(), 2, "its agent's session still runs");
+    crate::app_owner::tests::end_session(&world.scratch, "agent");
     shrink(world.at(Lane::ANDROID), Run::Real, NOW).unwrap();
     assert_eq!(world.entries(), ["m1:app-1"]);
 }

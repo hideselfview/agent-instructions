@@ -9,7 +9,7 @@ const SETTLE: Duration = Duration::from_millis(300);
 
 /// The lane's queue with one app checkout, so one build goes at a time.
 fn queue(scratch: &Scratch) -> Queue {
-    let queue = Queue::in_repo_dir(&scratch.dir, Lane::MAC);
+    let queue = Queue::in_repo_dir(&scratch.dir, scratch.places().claude_sessions(), Lane::MAC);
     set_slots(&queue, 1);
     queue
 }
@@ -385,7 +385,7 @@ fn with_a_lock_free_a_waiter_moves_in_behind_the_builds_that_hold_one() {
 
 /// The lane's queue with the checkouts <entries>, in the order given.
 fn queue_with(scratch: &Scratch, entries: &[&str]) -> Queue {
-    let queue = Queue::in_repo_dir(&scratch.dir, Lane::MAC);
+    let queue = Queue::in_repo_dir(&scratch.dir, scratch.places().claude_sessions(), Lane::MAC);
     let text: String = entries.iter().map(|entry| format!("{entry}\n")).collect();
     std::fs::write(&queue.checkouts_file, text).unwrap();
     queue
@@ -583,4 +583,41 @@ fn a_waiter_that_chose_a_host_waits_for_that_hosts_checkout_while_others_take_th
     let found: BTreeMap<_, _> = queue.app_waits().unwrap().into_iter().collect();
     assert!(found[&20].is_empty(), "{found:?}");
     drop(tickets);
+}
+
+#[test]
+fn a_build_that_waits_for_its_agents_checkout_counts_as_waiting() {
+    let scratch = Scratch::new("queue-owned-wait");
+    let queue = queue_with(&scratch, &["app-1", "m1:app-2"]);
+    std::fs::create_dir_all(&queue.dir).unwrap();
+    assert!(queue.waiting().unwrap().is_empty());
+    let local = queue.record_owned_wait("app-1").unwrap();
+    let remote = queue.record_owned_wait("m1:app-2").unwrap();
+    let me = std::process::id() as i32;
+    assert_eq!(
+        queue.waiting().unwrap(),
+        vec![(me, Where::Here), (me, Where::On("m1".to_string()))]
+    );
+    drop(local);
+    drop(remote);
+    assert!(queue.waiting().unwrap().is_empty());
+}
+
+#[test]
+fn an_agents_checkout_is_the_pools_again_when_its_session_ends() {
+    let scratch = Scratch::new("queue-owner-session");
+    let queue = queue_with(&scratch, &["app-1", "app-2"]);
+    let agent = crate::app_owner::tests::owner_in(&scratch, "agent");
+    std::fs::write(
+        &queue.owners_file,
+        format!(
+            "owns\tapp-1\t{}\t{}\n",
+            agent.worktree.display(),
+            agent.session
+        ),
+    )
+    .unwrap();
+    assert_eq!(queue.pool_size().unwrap(), 1);
+    crate::app_owner::tests::end_session(&scratch, "agent");
+    assert_eq!(queue.pool_size().unwrap(), 2);
 }

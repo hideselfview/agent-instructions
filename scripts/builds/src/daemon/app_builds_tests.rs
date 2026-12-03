@@ -451,7 +451,7 @@ fn the_lanes_real_queue_and_command_lines_name_each_waiting_branch() {
             ),
         ),
     ];
-    let waiting = Queue::in_repo_dir(&scratch.dir, Lane::MAC)
+    let waiting = Queue::in_repo_dir(&scratch.dir, scratch.dir.join("sessions"), Lane::MAC)
         .waiting()
         .unwrap();
     assert_eq!(

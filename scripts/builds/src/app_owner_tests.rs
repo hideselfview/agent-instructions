@@ -1,12 +1,34 @@
 use super::*;
 use crate::testing::Scratch;
 
-/// An owner whose claim exists, in the scratch folder.
+/// The record of the running session <name> in the scratch folder, a file of
+/// its own that names this test's process, as Claude Code writes one.
+fn session_file(scratch: &Scratch, name: &str) -> std::path::PathBuf {
+    scratch
+        .places()
+        .claude_sessions()
+        .join(format!("{}-{name}.json", std::process::id()))
+}
+
+/// An owner whose session runs, in the scratch folder.
 pub fn owner_in(scratch: &Scratch, name: &str) -> Owner {
     let worktree = scratch.places().root.join(format!("{name}-worktree"));
-    let claim = scratch.places().root.join(format!("{name}-claim"));
-    std::fs::write(&claim, "agent-x\t2026-11-30 22:54\n").unwrap();
-    Owner { worktree, claim }
+    let session = format!("{name}-session");
+    let file = session_file(scratch, name);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let me = std::process::id();
+    let started = crate::job_claim::now_nanos() / 1_000_000;
+    std::fs::write(
+        &file,
+        format!(r#"{{"pid":{me},"sessionId":"{session}","startedAt":{started}}}"#),
+    )
+    .unwrap();
+    Owner { worktree, session }
+}
+
+/// Ends <owner>'s session, which <owner_in> started as <name>.
+pub fn end_session(scratch: &Scratch, name: &str) {
+    std::fs::remove_file(session_file(scratch, name)).unwrap();
 }
 
 #[test]
@@ -36,13 +58,13 @@ fn an_owner_has_the_checkout_it_was_given_and_no_other_does() {
 }
 
 #[test]
-fn a_checkout_is_nobodys_once_its_owners_claim_is_gone() {
-    let scratch = Scratch::new("owner-claim-gone");
+fn a_checkout_is_nobodys_once_its_owners_session_has_ended() {
+    let scratch = Scratch::new("owner-session-ended");
     let places = scratch.places();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
     let owner = owner_in(&scratch, "one");
     give(&places, "demo", Lane::MAC, &owner, "app-1").unwrap();
-    std::fs::remove_file(&owner.claim).unwrap();
+    end_session(&scratch, "one");
     let owners = read(&places, "demo", Lane::MAC).unwrap();
     assert!(!owners.reserves("app-1"));
     // The next write drops the record.
@@ -86,12 +108,10 @@ fn the_checkouts_of_a_worktree_are_found_in_every_lane_of_its_repo() {
     let scratch = Scratch::new("owner-worktree");
     let places = scratch.places();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
-    let claim = places.root.join("claim");
-    std::fs::write(&claim, "agent-x\t2026-11-30 22:54\n").unwrap();
     let worktree = places.root.join("dev/demo-worktrees/side-3");
     let owner = Owner {
         worktree: worktree.clone(),
-        claim: claim.clone(),
+        ..owner_in(&scratch, "agent-x")
     };
     give(&places, "demo", Lane::MAC, &owner, "mac-1").unwrap();
     give(
@@ -115,7 +135,7 @@ fn the_checkouts_of_a_worktree_are_found_in_every_lane_of_its_repo() {
         []
     );
     assert_eq!(checkouts_of_worktree(&places, "/w/side-1").unwrap(), []);
-    let words = owner.words().unwrap();
+    let words = owner.words();
     assert!(
         words.contains("agent-x") && words.contains("side-3"),
         "{words}"
@@ -123,30 +143,24 @@ fn the_checkouts_of_a_worktree_are_found_in_every_lane_of_its_repo() {
 }
 
 #[test]
-fn a_claim_that_cannot_be_looked_for_is_an_error_and_not_an_ended_agent() {
-    use std::os::unix::fs::PermissionsExt;
-    let scratch = Scratch::new("owner-stat-error");
+fn a_record_of_sessions_that_cannot_be_read_is_an_error_and_not_an_ended_agent() {
+    let scratch = Scratch::new("owner-sessions-unreadable");
     let places = scratch.places();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
-    let closed = places.root.join("closed");
-    std::fs::create_dir_all(&closed).unwrap();
-    let claim = closed.join("claim");
-    std::fs::write(&claim, "agent-x\t2026-11-30 22:54\n").unwrap();
-    let owner = Owner {
-        worktree: places.root.join("side-3"),
-        claim,
-    };
+    let owner = owner_in(&scratch, "one");
     give(&places, "demo", Lane::MAC, &owner, "app-1").unwrap();
-    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let broken = places.claude_sessions().join("broken.json");
+    std::fs::write(&broken, "{").unwrap();
     let read_error = read(&places, "demo", Lane::MAC);
-    let lives_error = owner.lives();
-    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(
-        read_error.unwrap_err().text().contains("looking for"),
+        read_error
+            .unwrap_err()
+            .text()
+            .contains("reading the running Claude Code sessions"),
         "the record was read as an agent that ended"
     );
-    assert!(lives_error.is_err());
-    // The record is still there once the claim can be looked for.
+    // The record is still there once the sessions can be read.
+    std::fs::remove_file(&broken).unwrap();
     assert!(read(&places, "demo", Lane::MAC).unwrap().reserves("app-1"));
 }
 
