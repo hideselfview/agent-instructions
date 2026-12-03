@@ -1,4 +1,10 @@
 use super::*;
+use crate::lists::design_paths::Globs;
+use crate::lists::fixtures::{NOON, stamp};
+use crate::lists::item_fixtures::{Demo, demo};
+use crate::lists::project::{GlobKind, parse_globs, set_design_globs};
+use crate::review::fakes::{self, Fake};
+use crate::review::{Inputs, Reported, cases, review, run};
 use serde_json::json;
 
 #[test]
@@ -161,15 +167,10 @@ case "$effort" in
     Program::new(scratch.script("codex", &shell), scratch.dir.clone())
 }
 
-#[test]
-fn code_design_capture_and_replay_use_sol() {
-    use crate::lists::design_paths::Globs;
-    use crate::lists::fixtures::{NOON, stamp};
-    use crate::lists::item_fixtures::demo;
-    use crate::lists::project::{GlobKind, parse_globs, set_design_globs};
-    use crate::review::{Inputs, cases, fakes, review, run};
-
-    let demo = demo("codex-review-models");
+/// A demo whose design files are design/*.html and spec/*.md, with the fake
+/// reviewer's rules and group looks, whose rule-d judges design files.
+fn sol_demo(name: &str) -> (Demo, Fake) {
+    let demo = demo(name);
     let fake = fakes::fake(&demo.scratch.dir);
     fakes::looks_group(&fake);
     demo.store
@@ -186,62 +187,111 @@ fn code_design_capture_and_replay_use_sol() {
             )
         })
         .unwrap();
-    let code = demo.add_side(1, "agent", "code");
-    demo.commit(&code, "a.rs");
-    let design = demo.add_side(2, "agent", "design");
-    std::fs::create_dir_all(design.join("design")).unwrap();
-    demo.commit(&design, "design/panel.html");
-    let branch = |worktree: &Path, label: &str, program: &Program| {
-        review(&Inputs {
-            store: &demo.store,
-            project: "demo",
-            repo: "demo",
-            worktree,
-            base: "origin/main",
-            head: None,
-            key: label,
-            root: &fake.root,
-            reviewer: program,
-            stamp: &stamp(NOON),
-            brief: None,
-            runner: None,
-        })
-        .unwrap()
-    };
-    let answer = |rule| {
-        json!({
-            "rules": [{"rule": rule, "verdict": "none", "findings": []}],
-            "summary": null,
-            "follow_up": null,
-            "sites": null,
-        })
-    };
-    let sol = expecting_model(&demo.scratch, answer("rule-a"));
-    let reviewed = branch(&code, "branch:code", &sol);
+    (demo, fake)
+}
+
+/// The review by <program> of <worktree>'s commits past origin/main, as
+/// change <key>.
+fn branch(demo: &Demo, fake: &Fake, worktree: &Path, key: &str, program: &Program) -> Reported {
+    review(&Inputs {
+        base: "origin/main",
+        reviewer: program,
+        ..fake.inputs(demo, worktree, key, &stamp(NOON))
+    })
+    .unwrap()
+}
+
+/// A side worktree of <demo> that commits <files>.
+fn side_with(demo: &Demo, n: usize, name: &str, files: &[&str]) -> PathBuf {
+    let side = demo.add_side(n, "agent", name);
+    for file in files {
+        if let Some(dir) = Path::new(file).parent() {
+            std::fs::create_dir_all(side.join(dir)).unwrap();
+        }
+        demo.commit(&side, file);
+    }
+    side
+}
+
+/// A Codex answer of no findings for <rule>.
+fn no_finding(rule: &str) -> Value {
+    json!({
+        "rules": [{"rule": rule, "verdict": "none", "findings": []}],
+        "summary": null,
+        "follow_up": null,
+        "sites": null,
+    })
+}
+
+/// Asserts that the review of a side that commits <files>, by a reviewer that
+/// expects sol and answers <answer>, passes and names sol.
+fn reviewed_with_sol(name: &str, files: &[&str], answer: Value) {
+    let (demo, fake) = sol_demo(name);
+    let side = side_with(&demo, 1, "work", files);
+    let sol = expecting_model(&demo.scratch, answer);
+    let reviewed = branch(&demo, &fake, &side, "branch:work", &sol);
+    assert!(reviewed.refusal.is_none(), "{}", reviewed.text);
+    assert!(reviewed.text.contains("gpt-6.2-sol"), "{}", reviewed.text);
+}
+
+#[test]
+fn a_code_review_uses_sol() {
+    reviewed_with_sol("codex-review-code", &["a.rs"], no_finding("rule-a"));
+}
+
+#[test]
+fn a_board_review_uses_sol() {
+    reviewed_with_sol(
+        "codex-review-board",
+        &["design/panel.html"],
+        no_finding("rule-d"),
+    );
+}
+
+#[test]
+fn a_review_of_code_and_a_board_uses_sol() {
+    let (demo, fake) = sol_demo("codex-review-mixed");
+    let side = side_with(&demo, 1, "work", &["a.rs", "design/panel.html"]);
+    let reviewers = expecting_effort(
+        &demo.scratch,
+        &[
+            ("medium", no_finding("rule-d")),
+            ("high", no_finding("rule-a")),
+        ],
+    );
+    let reviewed = branch(&demo, &fake, &side, "branch:work", &reviewers);
     assert!(reviewed.refusal.is_none(), "{}", reviewed.text);
     assert!(reviewed.text.contains("gpt-6.2-sol"));
+}
 
-    let sol = expecting_model(&demo.scratch, answer("rule-d"));
-    let reviewed = branch(&design, "branch:design", &sol);
-    assert!(reviewed.refusal.is_none(), "{}", reviewed.text);
-    assert!(reviewed.text.contains("gpt-6.2-sol"));
-
-    let retry = demo.add_side(3, "agent", "retry");
-    std::fs::create_dir_all(retry.join("design")).unwrap();
-    demo.commit(&retry, "design/panel.html");
+#[test]
+fn a_retry_that_adds_code_to_a_failed_board_review_uses_sol() {
+    let (demo, fake) = sol_demo("codex-review-retry");
+    let retry = side_with(&demo, 1, "retry", &["design/panel.html"]);
     let executable = demo.scratch.script("codex", "cat >/dev/null\nexit 2");
     let offline = Program::new(executable, demo.scratch.dir.clone());
-    assert!(branch(&retry, "branch:retry", &offline).refusal.is_some());
+    assert!(
+        branch(&demo, &fake, &retry, "branch:retry", &offline)
+            .refusal
+            .is_some()
+    );
     demo.commit(&retry, "a.rs");
     let online = expecting_effort(
         &demo.scratch,
-        &[("medium", answer("rule-d")), ("high", answer("rule-a"))],
+        &[
+            ("medium", no_finding("rule-d")),
+            ("high", no_finding("rule-a")),
+        ],
     );
-    let retries = branch(&retry, "branch:retry", &online);
+    let retries = branch(&demo, &fake, &retry, "branch:retry", &online);
     assert!(retries.refusal.is_none(), "{}", retries.text);
     assert!(retries.text.contains("gpt-6.2-sol"), "{}", retries.text);
+}
 
-    let capture = demo.add_side(5, "agent", "capture-code");
+#[test]
+fn a_review_of_capture_code_uses_sol() {
+    let (demo, fake) = sol_demo("codex-review-capture");
+    let capture = demo.add_side(1, "agent", "capture-code");
     std::fs::write(capture.join(".app-build"), "shots-declared mac app/shots\n").unwrap();
     std::fs::create_dir_all(capture.join("app/shots")).unwrap();
     demo.commit(&capture, "app/shots/AccessibilitySnapshot.swift");
@@ -252,33 +302,30 @@ fn code_design_capture_and_replay_use_sol() {
         "app/shots/**",
         "Write the accessibility snapshot.",
     );
-    let sol = expecting_model(&demo.scratch, answer("rule-b"));
-    let reviewed = branch(&capture, "branch:capture-code", &sol);
+    let sol = expecting_model(&demo.scratch, no_finding("rule-b"));
+    let reviewed = branch(&demo, &fake, &capture, "branch:capture-code", &sol);
     assert!(reviewed.refusal.is_none(), "{}", reviewed.text);
     assert!(reviewed.text.contains("gpt-6.2-sol"));
+}
 
-    let mixed = demo.add_side(6, "agent", "mixed-code-and-board");
-    std::fs::create_dir_all(mixed.join("design")).unwrap();
-    demo.commit(&mixed, "a.rs");
-    demo.commit(&mixed, "design/panel.html");
-    let reviewers = expecting_effort(
-        &demo.scratch,
-        &[("medium", answer("rule-d")), ("high", answer("rule-a"))],
-    );
-    let reviewed = branch(&mixed, "branch:mixed-code-and-board", &reviewers);
-    assert!(reviewed.refusal.is_none(), "{}", reviewed.text);
-    assert!(reviewed.text.contains("gpt-6.2-sol"));
-
-    let code_fix = demo.add_side(4, "agent", "review-code-finding");
-    demo.commit(&code_fix, "a.rs");
-    let mut finding = answer("rule-a");
+#[test]
+fn a_spec_change_after_a_code_finding_is_reviewed_with_sol() {
+    let (demo, fake) = sol_demo("codex-review-code-finding");
+    let code_fix = side_with(&demo, 1, "review-code-finding", &["a.rs"]);
+    let mut finding = no_finding("rule-a");
     finding["rules"][0]["verdict"] = json!("finding");
     finding["rules"][0]["findings"] = json!([{
         "clause": "Never do the bad thing here.", "file": "a.rs", "line": 1,
         "code": "a.rs", "problem": "The code does the bad thing.",
     }]);
     let raises = expecting_model(&demo.scratch, finding);
-    let first = branch(&code_fix, "branch:review-code-finding", &raises);
+    let first = branch(
+        &demo,
+        &fake,
+        &code_fix,
+        "branch:review-code-finding",
+        &raises,
+    );
     let landing = first.landing.unwrap();
     let open = demo
         .store
@@ -298,14 +345,25 @@ fn code_design_capture_and_replay_use_sol() {
         .unwrap();
     std::fs::create_dir_all(code_fix.join("spec")).unwrap();
     demo.commit(&code_fix, "spec/app.md");
-    let mut closes = answer("rule-a");
+    let mut closes = no_finding("rule-a");
     closes["follow_up"] = json!([{"id": open, "verdict": "fixed"}]);
     let closes_reviewer = expecting_model(&demo.scratch, closes);
-    let rereviewed = branch(&code_fix, "branch:review-code-finding", &closes_reviewer);
+    let rereviewed = branch(
+        &demo,
+        &fake,
+        &code_fix,
+        "branch:review-code-finding",
+        &closes_reviewer,
+    );
     assert!(rereviewed.refusal.is_none(), "{}", rereviewed.text);
     assert!(rereviewed.text.contains("gpt-6.2-sol"));
+}
 
-    let sol = expecting_model(&demo.scratch, answer("rule-a"));
+#[test]
+fn a_replay_uses_sol() {
+    let (demo, fake) = sol_demo("codex-replay");
+    let code = side_with(&demo, 1, "code", &["a.rs"]);
+    let sol = expecting_model(&demo.scratch, no_finding("rule-a"));
     let case = cases::Case {
         name: "example".into(),
         project: "demo".into(),
