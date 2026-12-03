@@ -61,35 +61,3 @@ fn an_item_with_an_open_wait_or_with_no_waits_is_not_listed() {
     let top = worktree_with_a_commit(&scratch);
     assert_eq!(findings(&Ok(loaded(&top, false))).unwrap(), Vec::new());
 }
-
-#[test]
-fn the_waits_of_a_kept_item_are_open_unless_none_is_or_every_one_is_met() {
-    let db = db();
-    let asked = question(&db);
-    let blocker = item(&db, vec![]);
-    let kept_item = item(
-        &db,
-        vec![
-            Wait::Question(asked),
-            Wait::Item(blocker),
-            Wait::condition("the person is back", crate::lists::Ender::Coordinator),
-        ],
-    );
-    let none = item(&db, vec![]);
-    let lists = read(&db);
-    assert_eq!(
-        kept_waits(&lists, lists.item(none).unwrap()),
-        KeptWaits::None
-    );
-    assert_eq!(
-        kept_waits(&lists, lists.item(kept_item).unwrap()),
-        KeptWaits::Open
-    );
-    let met = item(&db, vec![Wait::Question(asked)]);
-    close(&db, asked, How::Done("shown".into()), &stamp(NOON + 60)).unwrap();
-    let lists = read(&db);
-    assert_eq!(
-        kept_waits(&lists, lists.item(met).unwrap()),
-        KeptWaits::None
-    );
-}

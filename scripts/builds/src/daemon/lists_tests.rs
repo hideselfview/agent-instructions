@@ -617,3 +617,23 @@ fn a_store_that_commits_without_a_pause_is_read_once_after_each_rest() {
         busy.elapsed()
     );
 }
+
+/// An item that keeps a worktree shows Ready (no open wait) when it has no
+/// waits or each is met, and Blocked while one is open.
+#[test]
+fn a_kept_item_waits_on_open_records_only() {
+    use crate::lists::record::close;
+    use crate::lists::{How, Wait};
+    let db = db();
+    let asked = crate::lists::fixtures::question(&db);
+    let blocker = item(&db, vec![]);
+    let none = item(&db, vec![]);
+    let open = item(&db, vec![Wait::Question(asked), Wait::Item(blocker)]);
+    let met = item(&db, vec![Wait::Question(asked)]);
+    close(&db, asked, How::Done("shown".into()), &stamp(NOON + 60)).unwrap();
+    let lists = read(&db);
+    let card = |id| kept_card(&lists, lists.item(id).unwrap()).unwrap();
+    assert_eq!(card(none), crate::daemon::cards::KeptCard::None);
+    assert_eq!(card(met), crate::daemon::cards::KeptCard::None);
+    assert!(matches!(card(open), crate::daemon::cards::KeptCard::Open(waits) if waits.len() == 1));
+}

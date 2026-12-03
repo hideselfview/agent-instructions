@@ -525,10 +525,11 @@ pub fn kept_card(
     item: &crate::lists::Item,
 ) -> Result<super::cards::KeptCard, String> {
     use super::cards::KeptCard;
-    use crate::lists::kept_work::{KeptWaits, kept_waits};
-    Ok(match kept_waits(lists, item) {
-        KeptWaits::None => KeptCard::None,
-        KeptWaits::Open => KeptCard::Open(item_waits(lists, item)?),
+    let open = item_waits(lists, item)?;
+    Ok(if open.is_empty() {
+        KeptCard::None
+    } else {
+        KeptCard::Open(open)
     })
 }
 
