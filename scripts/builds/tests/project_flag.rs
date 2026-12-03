@@ -195,6 +195,18 @@ fn each_command_on_a_two_project_repo_takes_project_or_the_claims() {
             }
         }
     }
+    // A command about the hosts belongs to no project, so an agent that has
+    // acknowledged the text runs it from an unclaimed checkout with no
+    // `--project`.
+    let hosts = said(
+        &command(&dir, Some("s1"), &["--agent", "s1", "host", "list"])
+            .current_dir(&unclaimed)
+            .output()
+            .unwrap(),
+    );
+    for refusal in ["two projects", "acknowledg"] {
+        assert!(!hosts.contains(refusal), "host list: {hosts}");
+    }
     let missing = builds(&dir, None, &["queue", "demo", "--project", "three"]);
     assert!(
         said(&missing).contains("there are no lists for project three"),

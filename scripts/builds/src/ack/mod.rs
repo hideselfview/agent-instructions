@@ -64,7 +64,19 @@ pub fn gate(
     let Some(identity) = session.identity()? else {
         return Ok(());
     };
-    if let Some(notice) = check(places, &identity, project, &current_dir()?)? {
+    let cwd = current_dir()?;
+    // A command that takes no project needs none of a repo two projects hold
+    // either: the acknowledgement is of the text, which every project
+    // shares, so the store of a project of the repo that has the agent's
+    // acknowledgement answers for it.
+    let acknowledged_in = match project {
+        None if args.takes_no_project() => {
+            Agent::project_acknowledged(places, &identity.caller(), &cwd)?
+        }
+        _ => None,
+    };
+    let project = project.or(acknowledged_in.as_deref());
+    if let Some(notice) = check(places, &identity, project, &cwd)? {
         crate::output::warn(notice.trim_end_matches('\n'));
     }
     // SAFETY: no other thread runs yet, so none reads the environment while
@@ -131,6 +143,31 @@ impl Agent {
             store,
             flags,
         })
+    }
+
+    /// The project, among those that hold the repo of <cwd>, whose store has
+    /// <caller>'s acknowledgement, or None when <cwd> is in no repo of a
+    /// project or no such store has one.
+    fn project_acknowledged(
+        places: &Places,
+        caller: &agent::Caller,
+        cwd: &Path,
+    ) -> Result<Option<String>> {
+        let Some(checkout) = Checkout::at(cwd)? else {
+            return Ok(None);
+        };
+        let repo = checkout.repo();
+        for store in stores(places)? {
+            if !store.repos()?.contains(&repo) {
+                continue;
+            }
+            if let Some(db) = db::open_reader(&store.database())?
+                && record::last(&db, &caller.session, &caller.id)?.is_some()
+            {
+                return Ok(Some(store.project));
+            }
+        }
+        Ok(None)
     }
 
     /// The agent as messages name it.
@@ -598,6 +635,14 @@ fn forget_compacted(places: &Places, session: &str, thread: &str) -> Result<()> 
 }
 
 impl Args {
+    /// Whether the command takes no project, so that a repo two projects hold
+    /// needs no `--project` for it: the commands about hosts and the
+    /// installed builds, which belong to no project.
+    pub fn takes_no_project(&self) -> bool {
+        use crate::command::Command::*;
+        matches!(self.command(), Host(_) | Install | Health | Prune)
+    }
+
     /// Whether the acknowledgement check (ack/mod.rs `gate`) covers the
     /// command. It passes `ack` itself; the hook that gives an agent its
     /// rules; the commands that use no store, since the check reads one and
