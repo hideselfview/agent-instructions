@@ -188,8 +188,12 @@ The spec uses these words:
   is available. A host where no job runs, and the person's own job, start
   whatever the level. `builds host list` shows each host's pressure level with
   its free share and swap.
-- A step shuts down the devices it booted when it ends, and a step whose device
-  stays booted fails the build.
+- A step leaves the devices it booted booted, and its Gradle daemon and Kotlin
+  daemon running. The next step that leases a booted device skips the boot, and
+  a step leases a booted device before any other. The builds daemon shuts down a
+  device that no run has leased for 10 minutes and stops the daemons that no
+  Gradle step has used for 10 minutes, except the devices that queued simulator
+  steps will use. No other job's need for memory shuts one down.
 - Each checkout builds into its own folders on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.

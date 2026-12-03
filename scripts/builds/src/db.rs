@@ -183,10 +183,6 @@ pub const ITEM_WAIT_FOREIGN_PART: &str = include_str!("lists/item_wait_foreign.s
 /// (app_build_bases.sql); the schema holds it after the items' foreign waits.
 pub const APP_BUILD_BASES_PART: &str = include_str!("app_build_bases.sql");
 
-/// The most memory each app build step's processes had at once
-/// (app_build_step_peaks.sql); the schema holds it after the merge bases.
-pub const APP_BUILD_STEP_PEAKS_PART: &str = include_str!("app_build_step_peaks.sql");
-
 /// Each part of the schema, in the order the schema holds them: the lists'
 /// tables, then the hook stats', then the app-build timings', then the review's, then the hook checks'
 /// starting loads, then the cargo runs', then
@@ -201,7 +197,7 @@ pub const APP_BUILD_STEP_PEAKS_PART: &str = include_str!("app_build_step_peaks.s
 /// review's cap. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 50] = [
+const SCHEMA_PARTS: [&str; 49] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -250,7 +246,6 @@ const SCHEMA_PARTS: [&str; 50] = [
     APP_BUILD_BASE_MISSES_PART,
     ITEM_WAIT_FOREIGN_PART,
     APP_BUILD_BASES_PART,
-    APP_BUILD_STEP_PEAKS_PART,
     REVIEW_KEPT_OPEN_FINDING_PART,
 ];
 

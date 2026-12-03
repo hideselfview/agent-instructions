@@ -16,7 +16,6 @@ fn step(name: &str, kind: StepKind, at: i64, wall_ms: u64, result: StepResult) -
         started_at: at,
         wall_ms,
         cpu_ms: Some(wall_ms / 2),
-        peak_kib: None,
         result,
         shots: None,
     }
@@ -90,7 +89,6 @@ fn a_step_keeps_the_cost_its_measure_read() {
     let path = store(&scratch);
     let mut measured = step("macos-tests", StepKind::Step, NOW, 4000, StepResult::Passed);
     measured.cpu_ms = Some(7_250);
-    measured.peak_kib = Some(4_718_592);
     let mut unmeasured = step("macos", StepKind::Step, NOW, 10, StepResult::Passed);
     unmeasured.cpu_ms = None;
     let mut built = run(
@@ -104,10 +102,6 @@ fn a_step_keeps_the_cost_its_measure_read() {
     record(&path, &built).unwrap();
     let read = crate::app_timing::read_named_run(&path).unwrap();
     assert_eq!(read, built);
-    assert_eq!(
-        read.steps.iter().map(|s| s.peak_kib).collect::<Vec<_>>(),
-        [Some(4_718_592), None]
-    );
 }
 
 #[test]

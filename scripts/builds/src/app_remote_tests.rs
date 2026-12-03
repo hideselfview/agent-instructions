@@ -632,7 +632,7 @@ fn a_step_on_a_host_runs_under_its_measure_and_brings_back_its_measures_and_carg
     std::fs::write(
         there.join("builds"),
         format!(
-            "#!/bin/sh\n[ \"$1\" = __measure ] || exit 99\necho '{{\"cpu_ms\":1234,\"peak_kib\":5678}}' > \"$2\"\necho '{}' >> \"${name}\"\n",
+            "#!/bin/sh\n[ \"$1\" = __measure ] || exit 99\necho '{{\"cpu_ms\":1234}}' > \"$2\"\necho '{}' >> \"${name}\"\n",
             serde_json::to_string(&row).unwrap()
         ),
     )
@@ -650,10 +650,7 @@ fn a_step_on_a_host_runs_under_its_measure_and_brings_back_its_measures_and_carg
     app.on_host(&shell_line(&held), "running the step").unwrap();
     assert_eq!(
         app.take_results(&files, Some(&database)).unwrap(),
-        Some(crate::step_measure::Measures {
-            cpu_ms: 1234,
-            peak_kib: 5678
-        })
+        Some(crate::step_measure::Measures { cpu_ms: 1234 })
     );
     let conn = crate::db::open_reader(&database).unwrap().unwrap();
     let recorded: Vec<(String, String)> = conn

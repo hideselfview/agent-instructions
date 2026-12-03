@@ -132,9 +132,6 @@ pub struct StepRecord {
     /// User and system CPU time of the step's processes and of the daemons
     /// that ran its compiles (step_measure.rs); 0 for a step with no measure.
     pub cpu_ms: Option<u64>,
-    /// The most memory those processes had at once, in KiB; None for a step
-    /// with no measure.
-    pub peak_kib: Option<u64>,
     /// Whether the step ran at the merge base to make the run the commit's
     /// shots compare with (true) or at the commit (false); None for a step
     /// that builds recorded before it kept this, and until the lane's run of
@@ -235,7 +232,6 @@ impl Timer {
             started_at: self.started_at,
             wall_ms: self.began.elapsed().as_millis() as u64,
             cpu_ms: measures.map(|measures| measures.cpu_ms),
-            peak_kib: measures.map(|measures| measures.peak_kib),
             at_merge_base: None,
             result,
             shots: None,
@@ -416,7 +412,6 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     }
     crate::app_build_step_failure::record(&tx, id, &run.steps)?;
     crate::app_build_step_shots::record(&tx, id, &run.steps)?;
-    crate::app_build_step_peaks::record(&tx, id, &run.steps)?;
     if let Some(base) = &run.base {
         crate::app_build_bases::record(&tx, id, base)?;
     }
@@ -521,7 +516,6 @@ pub fn read_run(
     };
     let mut said = crate::app_build_step_failure::read(&conn, id)?;
     let mut used = crate::app_build_step_shots::read(&conn, id)?;
-    let mut peaks = crate::app_build_step_peaks::read(&conn, id)?;
     let steps: Vec<StepRow> = conn
         .prepare(
             "SELECT name, kind, started_at, wall_ms, cpu_ms, at_merge_base, result FROM app_build_steps
@@ -565,7 +559,6 @@ pub fn read_run(
             started_at,
             wall_ms: wall_ms as u64,
             cpu_ms: cpu_ms.map(|cpu| cpu as u64),
-            peak_kib: peaks.remove(&(position as u32)),
             at_merge_base,
             result,
             shots: used.remove(&(position as u32)),

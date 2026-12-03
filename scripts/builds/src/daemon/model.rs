@@ -801,6 +801,24 @@ impl Model {
             if self.stopped.load(Ordering::SeqCst) {
                 return;
             }
+            // The devices and daemons that no step has used for a while
+            // stop; a host that fails keeps them for the next round.
+            match crate::host::all(&self.places) {
+                Ok(hosts) => {
+                    let now = std::time::SystemTime::now();
+                    for host in hosts {
+                        if let Err(error) = super::hosts::stop_idle(&self.places, &ssh, &host, now)
+                        {
+                            crate::output::note(format!(
+                                "stopping the idle warm devices and daemons of {}: {}",
+                                host.name,
+                                error.text()
+                            ));
+                        }
+                    }
+                }
+                Err(error) => crate::output::note(format!("reading the hosts: {}", error.text())),
+            }
             match super::hosts::read(&self.places, &ssh) {
                 Ok(mut hosts) => {
                     let now = now_seconds();

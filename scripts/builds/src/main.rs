@@ -25,7 +25,6 @@ mod app_build_commit;
 mod app_build_requested_commit;
 mod app_build_reused_shots;
 mod app_build_step_failure;
-mod app_build_step_peaks;
 mod app_build_step_shots;
 mod app_clone;
 mod app_config;

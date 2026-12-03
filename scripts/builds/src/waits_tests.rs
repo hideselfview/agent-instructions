@@ -155,7 +155,6 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
         started_at: 1_100,
         wall_ms,
         cpu_ms: Some(1),
-        peak_kib: None,
         result: crate::app_timing::StepResult::Passed,
         shots: None,
     };

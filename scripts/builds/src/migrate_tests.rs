@@ -2,17 +2,26 @@ use super::*;
 use crate::db::DATABASE;
 use crate::testing::Scratch;
 
-/// A store in <dir> with the schema from before the index of the calls that
-/// kept a finding open, stamped so.
-pub fn store_before_kept_open_finding(dir: &std::path::Path) -> std::path::PathBuf {
+/// A store in <dir> with <schema>, stamped <stamp>, and a table of each
+/// step's peak memory, which every store a move knows has.
+fn store_at(dir: &std::path::Path, schema: &str, stamp: i64) -> std::path::PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let path = dir.join(DATABASE);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(&db::schema_before_kept_open_finding())
+    conn.execute_batch(schema).unwrap();
+    conn.execute_batch("CREATE TABLE app_build_step_peaks (run_id INTEGER)")
         .unwrap();
-    conn.pragma_update(None, "user_version", BEFORE_KEPT_OPEN_FINDING_STAMP)
-        .unwrap();
+    conn.pragma_update(None, "user_version", stamp).unwrap();
     path
+}
+
+/// A store from before the index of the calls that kept a finding open.
+pub fn store_before_kept_open_finding(dir: &std::path::Path) -> std::path::PathBuf {
+    store_at(
+        dir,
+        &db::schema_before_kept_open_finding(),
+        BEFORE_KEPT_OPEN_FINDING_STAMP,
+    )
 }
 
 fn has_index(conn: &Connection) -> bool {
@@ -69,14 +78,6 @@ fn a_move_that_would_not_equal_a_fresh_schema_rolls_back() {
     );
 }
 
-#[test]
-fn the_kept_open_finding_stamp_is_the_schema_before_it() {
-    assert_eq!(
-        db::stamp_of_text(&db::schema_before_kept_open_finding()),
-        BEFORE_KEPT_OPEN_FINDING_STAMP
-    );
-}
-
 /// A store from before builds indexed the calls that kept a finding open gets
 /// the index and equals a fresh schema.
 #[test]
@@ -91,4 +92,23 @@ fn a_store_from_before_the_kept_open_finding_index_gets_it() {
         db::schema_rows(&db::memory()).unwrap()
     );
     assert!(has_index(&conn));
+}
+
+/// A store from before builds stopped recording each step's peak memory loses
+/// that table and equals a fresh schema.
+#[test]
+fn a_store_from_before_no_step_peaks_loses_the_table() {
+    let scratch = Scratch::new("move-no-step-peaks");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema(),
+        BEFORE_NO_STEP_PEAKS_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
 }

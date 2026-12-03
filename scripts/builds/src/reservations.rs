@@ -16,8 +16,9 @@
 //! warning or critical. A host where no job holds a reservation takes a job
 //! whatever its level: a job that waited there would wait while the host runs nothing. Each
 //! job's commands carry its reservation's id, by which the host finds its
-//! processes (job_signal.rs). A step that runs in the simulator shuts the
-//! devices down when it ends (app_build.rs).
+//! processes (job_signal.rs). A step that runs in the simulator leaves its
+//! devices booted, and the builds daemon shuts down the idle ones
+//! (daemon/hosts.rs `stop_idle`).
 //!
 //! This Mac places every job, so the ledger is a folder here, `reservations`
 //! beside the file `hosts`: one file per reservation, `reserved.<pid>.<n>`,

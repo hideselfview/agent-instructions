@@ -34,10 +34,11 @@ pub fn cmd_simulator(
         crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
     };
     let devices = crate::simulator::device_count(crate::procs::cores() as u32);
+    let booted = crate::simulator::booted_names(&mut run)?;
     let Some(lease) = crate::simulator_lock::take(
         places,
         crate::host::LOCAL,
-        devices,
+        (devices, &booted),
         &what,
         &|words| note(words),
         // Only a takeover stops a wait early, and nothing takes this run over.

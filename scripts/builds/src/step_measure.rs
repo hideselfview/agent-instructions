@@ -18,10 +18,6 @@
 //! shared by every step that runs on the host at once, so a step's share is
 //! the daemon's whole use while it ran, which counts a concurrent step's
 //! compiles too.
-//!
-//! The peak memory is the largest sum of physical memory that the command's
-//! processes (the command and its descendants) and the daemons with their
-//! descendants had at one sample, taken every `INTERVAL`.
 
 use std::collections::HashMap;
 use std::process::Command;
@@ -52,8 +48,6 @@ pub struct Measures {
     /// User and system CPU time of the step's processes and the daemons that
     /// ran its compiles.
     pub cpu_ms: u64,
-    /// The most resident memory those processes had at once.
-    pub peak_kib: u64,
 }
 
 impl Measures {
@@ -67,24 +61,22 @@ impl Measures {
 /// What the measure has read of one run.
 #[derive(Default)]
 struct Tally {
-    peak_kib: u64,
     /// For each daemon process seen, its CPU time when first seen (zero for a
     /// process that began after the run did) and when last seen.
     daemons: HashMap<i32, (Duration, Duration)>,
     started: bool,
 }
 
-/// What the measure reads of a process: its physical memory in bytes, and its
-/// CPU time with the children it waited for.
+/// What the measure reads of a process: its CPU time with the children it
+/// waited for.
 struct Readers<'a> {
-    memory: &'a dyn Fn(i32) -> Option<u64>,
     cpu: &'a dyn Fn(i32) -> Option<Duration>,
 }
 
 impl Tally {
-    /// Counts the processes of <procs>, a listing taken now: the memory of
-    /// the command's tree (<root> and its descendants, none before the
-    /// command starts) and of the daemons, and the daemons' CPU time.
+    /// Counts the daemons of <procs>, a listing taken now: their CPU time.
+    /// <root> is the command's pid, none before the command starts, and its
+    /// tree is no daemon.
     fn observe(&mut self, procs: &Processes, root: Option<i32>, read: &Readers) {
         let tree = procs.with_descendants(root.into_iter());
         let daemons: Vec<i32> = procs
@@ -93,11 +85,6 @@ impl Tally {
             .filter(|proc| DAEMONS.contains(&proc.name.as_str()) && !tree.contains(&proc.pid))
             .map(|proc| proc.pid)
             .collect();
-        let mut counted = tree;
-        counted.extend(procs.with_descendants(daemons.iter().copied()));
-        // A process that ended since the listing has no memory to read.
-        let resident: u64 = counted.iter().filter_map(|pid| (read.memory)(*pid)).sum();
-        self.peak_kib = self.peak_kib.max(resident / 1024);
         // A daemon that ended since the listing has no CPU time to read; its
         // last reading stands.
         for (pid, now) in daemons
@@ -122,23 +109,15 @@ impl Tally {
     }
 }
 
-/// The CPU time of every child this process has waited for, and the largest
-/// resident memory of one of them, in KiB.
-fn children_usage() -> (Duration, u64) {
+/// The CPU time of every child this process has waited for.
+fn children_cpu() -> Duration {
     let mut usage = unsafe { std::mem::zeroed::<libc::rusage>() };
     // SAFETY: the call fills the struct it is given.
     unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, &mut usage) };
     let part = |time: libc::timeval| {
         Duration::new(time.tv_sec.max(0) as u64, time.tv_usec.max(0) as u32 * 1000)
     };
-    // macOS counts ru_maxrss in bytes, Linux in KiB.
-    let largest = usage.ru_maxrss.max(0) as u64;
-    let kib = if cfg!(target_os = "macos") {
-        largest / 1024
-    } else {
-        largest
-    };
-    (part(usage.ru_utime) + part(usage.ru_stime), kib)
+    part(usage.ru_utime) + part(usage.ru_stime)
 }
 
 /// <command> run under `builds __measure`, which writes the command's
@@ -213,7 +192,6 @@ pub fn run_measured(command: &[String]) -> Result<(i32, Measures)> {
         let tally = tally.clone();
         move |root: Option<i32>| {
             let read = Readers {
-                memory: &|pid| procs::usage(pid).map(|(_, bytes)| bytes),
                 cpu: &|pid| procs::tree_cpu(pid).map(Duration::from_secs_f64),
             };
             match Processes::read() {
@@ -253,13 +231,12 @@ pub fn run_measured(command: &[String]) -> Result<(i32, Measures)> {
     // counted as the command ended.
     sample(Some(root));
     let status = status.context(|| format!("waiting for {program}"))?;
-    let (tree_cpu, largest_kib) = children_usage();
+    let tree_cpu = children_cpu();
     let tally = tally.lock().expect("no thread panicked holding it");
     Ok((
         crate::fail::exit_code(status),
         Measures {
             cpu_ms: (tree_cpu + tally.daemon_cpu()).as_millis() as u64,
-            peak_kib: tally.peak_kib.max(largest_kib),
         },
     ))
 }

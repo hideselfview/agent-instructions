@@ -13,7 +13,6 @@ fn step(name: &str, result: StepResult) -> StepRecord {
         started_at: 40,
         wall_ms: 10,
         cpu_ms: Some(5),
-        peak_kib: None,
         result,
         shots: None,
     }

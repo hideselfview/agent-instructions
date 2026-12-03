@@ -28,7 +28,6 @@ fn run() -> RunRecord {
             started_at: 1_000_002,
             wall_ms: 60_000,
             cpu_ms: Some(30_000),
-            peak_kib: None,
             result: StepResult::Passed,
             shots: None,
         }],

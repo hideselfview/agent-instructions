@@ -1522,10 +1522,6 @@ fn a_fake_step_records_what_its_measure_read_and_one_past_its_limit_records_a_ti
         log[0].cpu_ms,
         Some(crate::testing::STAND_IN_MEASURES.cpu_ms)
     );
-    assert_eq!(
-        log[0].peak_kib,
-        Some(crate::testing::STAND_IN_MEASURES.peak_kib)
-    );
     assert!(log[0].wall_ms > 0);
     let mut log = Vec::new();
     let _ = run_steps(
@@ -2009,7 +2005,6 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
             started_at: 5,
             wall_ms: 1,
             cpu_ms: Some(1),
-            peak_kib: None,
             result,
             shots: None,
         };

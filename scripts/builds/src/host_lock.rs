@@ -67,10 +67,15 @@ pub struct Held {
     /// Dropped after `drop` runs, so the lock outlasts the run file.
     _lock: File,
     run_file: Option<PathBuf>,
+    /// The lock file, which `drop` touches (`free_since`).
+    file: PathBuf,
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
+        if let Err(error) = touch(&self.file) {
+            note(error.text());
+        }
         // Removed while the lock is still held, so a waiter never reads the
         // record of a run that has ended.
         if let Some(run_file) = &self.run_file
@@ -235,9 +240,42 @@ pub fn try_take(file: &Path, what: &str) -> Result<std::result::Result<Held, Str
 }
 
 /// Creates the folder of the lock file <file>.
-fn create_folder_of(file: &Path) -> Result<()> {
+pub fn create_folder_of(file: &Path) -> Result<()> {
     let dir = file.parent().expect("a lock file has a folder");
     std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))
+}
+
+/// When the lock file <file> was last released, with the lock taken
+/// exclusively until the file returned drops, or None while a run holds it:
+/// `touch` records each release, and a file nobody ever held reads as made.
+pub fn free_since(file: &Path) -> Result<Option<(std::time::SystemTime, File)>> {
+    create_folder_of(file)?;
+    let Some(lock) = crate::flock::try_lock_creating(file, libc::LOCK_EX)? else {
+        return Ok(None);
+    };
+    let modified = lock
+        .metadata()
+        .and_then(|data| data.modified())
+        .context(|| format!("reading when {} was last held", file.display()))?;
+    Ok(Some((modified, lock)))
+}
+
+/// Takes the lock file <file> shared, waiting while a run holds it
+/// exclusively, until the lock returned drops: for a step that uses a
+/// resource beside others.
+pub fn hold_shared(file: &Path) -> Result<Held> {
+    create_folder_of(file)?;
+    let lock = crate::flock::lock_creating(file, libc::LOCK_SH)?;
+    hold(file, lock, "", Access::Shared, Descriptor::Closed)
+}
+
+/// Records that a run released the lock file <file> now.
+pub fn touch(file: &Path) -> Result<()> {
+    std::fs::File::options()
+        .write(true)
+        .open(file)
+        .and_then(|open| open.set_modified(std::time::SystemTime::now()))
+        .context(|| format!("recording the release of {}", file.display()))
 }
 
 /// The holder record of the lock file <file>: `<file>.run`.
@@ -275,6 +313,7 @@ fn hold(
     let held = Held {
         _lock: lock,
         run_file: (access == Access::Exclusive).then(|| holder_file(file)),
+        file: file.to_path_buf(),
     };
     if let Some(run_file) = &held.run_file {
         let holder = Holder {

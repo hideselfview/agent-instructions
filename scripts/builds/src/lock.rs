@@ -492,23 +492,31 @@ impl Held {
     }
 
     /// Leases up to <wanted> of the simulator devices of this checkout's host
-    /// for <step>: one, waiting while other runs lease every one, and each
+    /// for <step>, those named in <booted> first: one, waiting while other runs lease every one, and each
     /// other that is free (simulator_lock.rs `take_up_to`). None when a
     /// takeover or an install stopped this build while it waited.
     pub fn take_simulator(
         &self,
         step: &str,
         wanted: usize,
+        booted: &[String],
     ) -> Result<Option<Vec<crate::simulator_lock::Lease>>> {
         crate::simulator_lock::take_up_to(
             &self.places,
             host_of(&self.checkout),
-            crate::simulator::device_count(self.host()?.cores),
+            (crate::simulator::device_count(self.host()?.cores), booted),
             wanted,
             &format!("{}'s {}, step {step}", self.repo, self.checkout),
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),
         )
+    }
+
+    /// Locks this checkout's host's Gradle file shared until the file drops,
+    /// so that no stop of idle daemons reaches a daemon the step uses
+    /// (daemon/hosts.rs `stop_idle`).
+    pub fn using_gradle(&self) -> Result<crate::host_lock::Held> {
+        crate::host_lock::hold_shared(&self.places.app_gradle_lock_file(host_of(&self.checkout)))
     }
 
     /// Writes the record of this build's run beside its lock, naming <step>

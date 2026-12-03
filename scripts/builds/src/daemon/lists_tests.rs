@@ -355,7 +355,6 @@ fn a_recorded_app_build_run_reaches_the_feeds_hooks_and_health() {
             started_at: at,
             wall_ms: 5000,
             cpu_ms: Some(4000),
-            peak_kib: None,
             result: StepResult::Passed,
             shots: None,
         }],

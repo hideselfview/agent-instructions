@@ -10,7 +10,7 @@ fn two_runs_at_once_on_one_host_lease_two_devices() {
     let first = take(
         &places,
         "m1",
-        2,
+        (2, &[]),
         "demo's ios-1, step test",
         &|_| (),
         &|| false,
@@ -20,7 +20,7 @@ fn two_runs_at_once_on_one_host_lease_two_devices() {
     let second = take(
         &places,
         "m1",
-        2,
+        (2, &[]),
         "other's ios-2, step shots",
         &|_| panic!("the second run waited with a device free"),
         &|| false,
@@ -40,7 +40,7 @@ fn a_run_that_splits_leases_every_free_device_up_to_the_ones_it_wants() {
     let other = take(
         &places,
         "m1",
-        3,
+        (3, &[]),
         "other's ios-2, step test",
         &|_| (),
         &|| false,
@@ -51,7 +51,7 @@ fn a_run_that_splits_leases_every_free_device_up_to_the_ones_it_wants() {
     let split = take_up_to(
         &places,
         "m1",
-        3,
+        (3, &[]),
         3,
         "demo's ios-1, step shots",
         &|_| (),
@@ -65,7 +65,7 @@ fn a_run_that_splits_leases_every_free_device_up_to_the_ones_it_wants() {
     let again = take_up_to(
         &places,
         "m1",
-        3,
+        (3, &[]),
         1,
         "third's ios-3, step shots",
         &|_| (),
@@ -84,7 +84,7 @@ fn a_run_that_splits_waits_for_one_device_and_takes_no_more_than_it_wants() {
     let split = take_up_to(
         &places,
         "m1",
-        3,
+        (3, &[]),
         2,
         "demo's ios-1, step shots",
         &|_| (),
@@ -97,7 +97,7 @@ fn a_run_that_splits_waits_for_one_device_and_takes_no_more_than_it_wants() {
     let rest = take(
         &places,
         "m1",
-        3,
+        (3, &[]),
         "other's ios-2, step test",
         &|_| (),
         &|| false,
@@ -114,7 +114,7 @@ fn a_run_waits_while_every_device_is_leased_and_names_their_runs() {
     let first = take(
         &places,
         "m1",
-        2,
+        (2, &[]),
         "demo's ios-1, step test",
         &|_| (),
         &|| false,
@@ -124,7 +124,7 @@ fn a_run_waits_while_every_device_is_leased_and_names_their_runs() {
     let second = take(
         &places,
         "m1",
-        2,
+        (2, &[]),
         "other's ios-2, step shots",
         &|_| (),
         &|| false,
@@ -138,7 +138,7 @@ fn a_run_waits_while_every_device_is_leased_and_names_their_runs() {
             let third = take(
                 &places,
                 "m1",
-                2,
+                (2, &[]),
                 "demo's ios-3, step shots",
                 &|words| announced.send(words.to_string()).unwrap(),
                 &|| false,
@@ -169,12 +169,19 @@ fn a_run_waits_while_every_device_is_leased_and_names_their_runs() {
 fn runs_on_two_hosts_lease_their_own_devices() {
     let scratch = Scratch::new("simulator-two-hosts");
     let places = scratch.places();
-    let m1 = take(&places, "m1", 1, "a", &|_| (), &|| false)
+    let m1 = take(&places, "m1", (1, &[]), "a", &|_| (), &|| false)
         .unwrap()
         .unwrap();
-    let local = take(&places, "local", 1, "b", &|_| panic!("waited"), &|| false)
-        .unwrap()
-        .unwrap();
+    let local = take(
+        &places,
+        "local",
+        (1, &[]),
+        "b",
+        &|_| panic!("waited"),
+        &|| false,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(
         (m1.device(), local.device()),
         ("builds-1".into(), "builds-1".into())
@@ -218,7 +225,7 @@ fn a_dead_runs_device_is_free_for_the_next_run() {
             let lease = take(
                 &places,
                 "m1",
-                1,
+                (1, &[]),
                 "next",
                 &|words| announced.send(words.to_string()).unwrap(),
                 &|| false,
@@ -236,4 +243,27 @@ fn a_dead_runs_device_is_free_for_the_next_run() {
             "builds-1"
         );
     });
+}
+
+#[test]
+fn a_run_leases_a_booted_free_device_before_any_other() {
+    let scratch = Scratch::new("simulator-booted-first");
+    let places = scratch.places();
+    let booted = ["builds-3".to_string()];
+    let lease = take(&places, "m1", (4, &booted), "a", &|_| (), &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(lease.device(), "builds-3");
+    // While it is leased, the next run takes the first free device.
+    let next = take(&places, "m1", (4, &booted), "b", &|_| (), &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.device(), "builds-1");
+    let split = take_up_to(&places, "m1", (4, &booted), 3, "c", &|_| (), &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        split.iter().map(Lease::device).collect::<Vec<_>>(),
+        ["builds-2", "builds-4"]
+    );
 }

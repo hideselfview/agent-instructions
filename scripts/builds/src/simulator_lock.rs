@@ -41,45 +41,56 @@ fn device_file(places: &Places, host: &str, number: usize) -> std::path::PathBuf
 pub fn take(
     places: &Places,
     host: &str,
-    devices: usize,
+    (devices, booted): (usize, &[String]),
     what: &str,
     announce: &dyn Fn(&str),
     stopped: &dyn Fn() -> bool,
 ) -> Result<Option<Lease>> {
-    let files: Vec<std::path::PathBuf> = (1..=devices)
-        .map(|number| device_file(places, host, number))
+    let order = booted_first(devices, booted);
+    let files: Vec<std::path::PathBuf> = order
+        .iter()
+        .map(|number| device_file(places, host, *number))
         .collect();
     let resources = format!("{host}'s simulator devices");
     Ok(
         crate::host_lock::take_one_of(&files, &resources, what, announce, stopped)?.map(
             |(index, held)| Lease {
                 _held: held,
-                device: device_name(index + 1),
+                device: device_name(order[index]),
             },
         ),
     )
 }
 
+/// The numbers of <host>'s <devices> devices in the order a run leases them:
+/// the devices named in <booted> first, then the others, each in number order.
+fn booted_first(devices: usize, booted: &[String]) -> Vec<usize> {
+    let (warm, cold): (Vec<usize>, Vec<usize>) =
+        (1..=devices).partition(|number| booted.contains(&device_name(*number)));
+    [warm, cold].concat()
+}
+
 /// Leases up to <wanted> of <host>'s <devices> simulator devices for the run
 /// <what> describes, for a run that splits its work across them: the first
-/// free one as `take` does, waiting while every one is leased, then each
-/// other that no run leases, in order, without waiting. The leases are in
+/// free one as `take` does, a booted one before any other, waiting while
+/// every one is leased, then each other that no run leases, in the same order,
+/// without waiting. The leases are in
 /// device order and number at least one. None when <stopped> says a
 /// takeover stopped this build while it waited.
 pub fn take_up_to(
     places: &Places,
     host: &str,
-    devices: usize,
+    (devices, booted): (usize, &[String]),
     wanted: usize,
     what: &str,
     announce: &dyn Fn(&str),
     stopped: &dyn Fn() -> bool,
 ) -> Result<Option<Vec<Lease>>> {
-    let Some(first) = take(places, host, devices, what, announce, stopped)? else {
+    let Some(first) = take(places, host, (devices, booted), what, announce, stopped)? else {
         return Ok(None);
     };
     let mut leases = vec![first];
-    for number in 1..=devices {
+    for number in booted_first(devices, booted) {
         if leases.len() >= wanted {
             break;
         }
@@ -110,6 +121,19 @@ pub fn try_take(
                 device: device.to_string(),
             },
         ),
+    )
+}
+
+/// When <host>'s device <device> was last leased, or None while a run leases
+/// it, without holding it.
+pub fn free_since(
+    places: &Places,
+    host: &str,
+    device: &str,
+) -> Result<Option<std::time::SystemTime>> {
+    Ok(
+        crate::host_lock::free_since(&places.app_simulator_lock_file(host, device))?
+            .map(|(since, _lock)| since),
     )
 }
 

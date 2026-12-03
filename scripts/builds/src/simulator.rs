@@ -105,7 +105,7 @@ pub fn device_name(number: usize) -> String {
 }
 
 /// The number of the device builds keeps named <name>: 2 for `builds-2`.
-fn device_number(name: &str) -> Option<usize> {
+pub fn device_number(name: &str) -> Option<usize> {
     let number = name.strip_prefix(DEVICE)?.strip_prefix('-')?;
     number
         .bytes()
@@ -319,6 +319,8 @@ struct ListedDevice {
     name: String,
     #[serde(rename = "deviceTypeIdentifier")]
     device_type: String,
+    /// `Booted` or `Shutdown`.
+    state: String,
 }
 
 /// A simulator device on a host.
@@ -330,6 +332,9 @@ pub struct Device {
     pub device_type: String,
     /// The id of the runtime it runs on.
     pub runtime: String,
+    /// Whether it is booted: a device a step used stays booted as the host's
+    /// warm device (daemon/hosts.rs `stop_idle`).
+    pub booted: bool,
 }
 
 /// The devices in <said>, what `DEVICES` printed.
@@ -347,6 +352,7 @@ pub fn devices(said: &str) -> Result<Vec<Device>> {
                 name: device.name,
                 device_type: device.device_type,
                 runtime: runtime.clone(),
+                booted: device.state == "Booted",
             })
         })
         .collect())
@@ -390,7 +396,7 @@ pub fn plan(devices: &[Device], name: &str, runtime: &str, device_type: &str) ->
 
 /// Makes the host's device <name>, the device the run leased, of
 /// <device_type> on its one iOS runtime, the build its Xcode chose, and
-/// boots it, with <run>, which runs a script on the host and returns what it
+/// boots it unless it is booted, with <run>, which runs a script on the host and returns what it
 /// printed. Returns the device's id, or why the host cannot run it.
 pub fn ready(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
@@ -418,16 +424,24 @@ pub fn ready(
             &format!("deleting the simulator device {name} builds replaces"),
         )?;
     }
-    let udid = match plan.device {
+    let (udid, booted) = match plan.device {
         UseOrCreate::Use(udid) => {
             if let Some(unusable) = in_home(run, root, name, &udid)? {
                 return Ok(Err(unusable));
             }
-            udid
+            let booted = devices.iter().any(|one| one.udid == udid && one.booted);
+            (udid, booted)
         }
-        UseOrCreate::Create => create(run, root, name, device_type, &runtime)?,
+        UseOrCreate::Create => (create(run, root, name, device_type, &runtime)?, false),
     };
-    boot(run, name, &udid)?;
+    // A device a step left booted is the host's warm device: the next step
+    // that leases it skips the boot.
+    if booted {
+        crate::output::note(format!("simulator {name} already booted"));
+    } else {
+        crate::output::note(format!("simulator {name} boots"));
+        boot(run, name, &udid)?;
+    }
     Ok(Ok(udid))
 }
 
@@ -476,7 +490,9 @@ fn delete(
     run(
         &root.script(
             &sh_quote(udid),
-            r#"xcrun simctl delete "$udid" && rm -rf "$data""#,
+            // A warm device is booted, and `delete` fails on one. When the
+            // shutdown fails, the device stays booted and `delete` says so.
+            r#"xcrun simctl shutdown "$udid" 2>/dev/null; xcrun simctl delete "$udid" && rm -rf "$data""#,
         ),
         what,
     )?;
@@ -567,6 +583,17 @@ pub fn ready_as_it_is(
     Ok(Ok(udid))
 }
 
+/// The names of the host's devices that are booted, with <run> as for
+/// `ready`.
+pub fn booted_names(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<Vec<String>> {
+    let listed = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
+    Ok(listed
+        .into_iter()
+        .filter(|device| device.booted)
+        .map(|device| device.name)
+        .collect())
+}
+
 /// Boots the device <name>, whose id is <udid>, and returns once it has
 /// booted, with <run> as for `ready`.
 fn boot(run: &mut dyn FnMut(&str, &str) -> Result<String>, name: &str, udid: &str) -> Result<()> {
@@ -577,9 +604,8 @@ fn boot(run: &mut dyn FnMut(&str, &str) -> Result<String>, name: &str, udid: &st
     Ok(())
 }
 
-/// Shuts down the device <udid>, which a step booted, with <run> as for
-/// `ready`: a booted device keeps its memory after the step ends, and the
-/// next step's reservation would count it (reservations.rs).
+/// Shuts down the device <udid>, a warm device that no step has used for
+/// `daemon::hosts::IDLE`, with <run> as for `ready`.
 pub fn shut_down(run: &mut dyn FnMut(&str, &str) -> Result<String>, udid: &str) -> Result<()> {
     run(
         &format!("xcrun simctl shutdown {}", sh_quote(udid)),

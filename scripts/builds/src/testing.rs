@@ -606,10 +606,8 @@ pub fn booking() -> crate::reservations::Booking {
 }
 
 /// What every step costs by the stand-in `builds` of `write_measuring_builds`.
-pub const STAND_IN_MEASURES: crate::step_measure::Measures = crate::step_measure::Measures {
-    cpu_ms: 5,
-    peak_kib: 6,
-};
+pub const STAND_IN_MEASURES: crate::step_measure::Measures =
+    crate::step_measure::Measures { cpu_ms: 5 };
 
 /// Writes at <program> a stand-in `builds` whose `__measure` runs the command
 /// it is given and writes `STAND_IN_MEASURES` to its file, as step_measure.rs

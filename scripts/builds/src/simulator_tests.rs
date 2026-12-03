@@ -33,6 +33,7 @@ fn device(udid: &str, name: &str, device_type: &str, runtime: &str) -> Device {
         name: name.to_string(),
         device_type: device_type.to_string(),
         runtime: runtime.to_string(),
+        booted: false,
     }
 }
 
@@ -138,7 +139,7 @@ fn a_run_with_no_device_type_fails_on_a_host_with_no_device_of_builds() {
             RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
             MATCHES => matches("23C55"),
             DEVICES => format!(
-                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "MINE", "name": "iPhone 17", "deviceTypeIdentifier": "{PHONE}"}}]}}}}"#
+                r#"{{"devices": {{"{RUNTIME}": [{{"udid": "MINE", "name": "iPhone 17", "deviceTypeIdentifier": "{PHONE}", "state": "Shutdown"}}]}}}}"#
             ),
             other => panic!("builds touched a device: {other}"),
         })
@@ -516,7 +517,7 @@ fn a_device_builds_creates_keeps_its_data_in_the_builds_root_and_deleting_it_del
     let (root, mut run) = fake_host(
         &scratch,
         format!(
-            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds-2", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds-2", "deviceTypeIdentifier": "{PAD}", "state": "Shutdown"}}]}}}}"#
         ),
     );
     assert_eq!(
@@ -535,13 +536,56 @@ fn a_device_builds_creates_keeps_its_data_in_the_builds_root_and_deleting_it_del
 }
 
 #[test]
+fn a_second_step_uses_the_device_the_first_left_booted_with_no_boot() {
+    let scratch = crate::testing::Scratch::new("simulator-warm");
+    linked_device(&scratch, "WARM");
+    let (root, mut run) = fake_host(
+        &scratch,
+        format!(
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "WARM", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}", "state": "Booted"}}]}}}}"#
+        ),
+    );
+    assert_eq!(
+        ready(&mut run, &root, "builds-1", PHONE).unwrap(),
+        Ok("WARM".to_string())
+    );
+    assert!(!scratch.places().home.join("booted-WARM").exists());
+}
+
+#[test]
+fn a_device_that_is_shut_down_is_booted() {
+    let scratch = crate::testing::Scratch::new("simulator-cold");
+    linked_device(&scratch, "COLD");
+    let (root, mut run) = fake_host(
+        &scratch,
+        format!(
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "COLD", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}", "state": "Shutdown"}}]}}}}"#
+        ),
+    );
+    assert_eq!(
+        ready(&mut run, &root, "builds-1", PHONE).unwrap(),
+        Ok("COLD".to_string())
+    );
+    assert!(scratch.places().home.join("booted-COLD").exists());
+}
+
+#[test]
+fn the_booted_devices_are_the_ones_the_listing_says_are() {
+    let said = format!(
+        r#"{{"devices": {{"{RUNTIME}": [{{"udid": "A", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}", "state": "Booted"}}, {{"udid": "B", "name": "builds-2", "deviceTypeIdentifier": "{PHONE}", "state": "Shutdown"}}]}}}}"#
+    );
+    let mut run = |_: &str, _: &str| -> Result<String> { Ok(said.clone()) };
+    assert_eq!(booted_names(&mut run).unwrap(), ["builds-1"]);
+}
+
+#[test]
 fn a_run_with_no_device_type_boots_the_leased_device_as_it_is() {
     let scratch = crate::testing::Scratch::new("simulator-as-it-is");
     linked_device(&scratch, "OURS");
     let (root, mut run) = fake_host(
         &scratch,
         format!(
-            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "MINE", "name": "iPhone 17", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "OTHER", "name": "builds-1", "deviceTypeIdentifier": "{PAD}"}}, {{"udid": "OURS", "name": "builds-2", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "MINE", "name": "iPhone 17", "deviceTypeIdentifier": "{PHONE}", "state": "Shutdown"}}, {{"udid": "OTHER", "name": "builds-1", "deviceTypeIdentifier": "{PAD}", "state": "Shutdown"}}, {{"udid": "OURS", "name": "builds-2", "deviceTypeIdentifier": "{PAD}", "state": "Shutdown"}}]}}}}"#
         ),
     );
     assert_eq!(
@@ -558,7 +602,7 @@ fn a_run_with_no_device_type_creates_the_leased_device_of_the_type_of_another_of
     let (root, mut run) = fake_host(
         &scratch,
         format!(
-            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "OLD", "name": "builds", "deviceTypeIdentifier": "{PHONE}", "state": "Shutdown"}}, {{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PAD}", "state": "Shutdown"}}]}}}}"#
         ),
     );
     assert_eq!(
@@ -580,7 +624,7 @@ fn a_run_fails_naming_its_device_when_the_devices_data_is_in_the_home_folder() {
     let (root, mut run) = fake_host(
         &scratch,
         format!(
-            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}"}}]}}}}"#
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}", "state": "Shutdown"}}]}}}}"#
         ),
     );
     let in_home = Unusable::DataInHome {
@@ -607,14 +651,14 @@ fn setup_moves_the_data_of_each_device_no_run_holds_and_fails_naming_a_leased_on
     let (root, mut run) = fake_host(
         &scratch,
         format!(
-            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}"}}, {{"udid": "TWO", "name": "builds-2", "deviceTypeIdentifier": "{PAD}"}}]}}}}"#
+            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}", "state": "Shutdown"}}, {{"udid": "TWO", "name": "builds-2", "deviceTypeIdentifier": "{PAD}", "state": "Shutdown"}}]}}}}"#
         ),
     );
     // A run holds builds-2.
     let first = crate::simulator_lock::take(
         &places,
         crate::host::LOCAL,
-        2,
+        (2, &[]),
         "demo's ios-1, step test",
         &|_| (),
         &|| false,
@@ -624,7 +668,7 @@ fn setup_moves_the_data_of_each_device_no_run_holds_and_fails_naming_a_leased_on
     let second = crate::simulator_lock::take(
         &places,
         crate::host::LOCAL,
-        2,
+        (2, &[]),
         "demo's ios-2, step shots",
         &|_| (),
         &|| false,

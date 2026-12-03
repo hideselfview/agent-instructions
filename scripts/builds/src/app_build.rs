@@ -1000,9 +1000,9 @@ trait StepRunner {
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>>;
 
-    /// Shuts down the checkout's host's simulator device <udid>, which a step
-    /// booted (simulator.rs `shut_down`).
-    fn shut_down_simulator(&mut self, udid: &str) -> Result<()>;
+    /// The names of the checkout's host's simulator devices that are booted
+    /// (simulator.rs `booted_names`).
+    fn booted_simulators(&mut self) -> Result<Vec<String>>;
 
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
     /// <simulators> when given, watching for a line of `HOST_FAULTS` when
@@ -1109,14 +1109,11 @@ impl StepRunner for LocalSteps<'_> {
         )
     }
 
-    fn shut_down_simulator(&mut self, udid: &str) -> Result<()> {
+    fn booted_simulators(&mut self) -> Result<Vec<String>> {
         let system = self.system;
-        crate::simulator::shut_down(
-            &mut |script, what| {
-                crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
-            },
-            udid,
-        )
+        crate::simulator::booted_names(&mut |script, what| {
+            crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
+        })
     }
 
     fn run(
@@ -1238,9 +1235,9 @@ impl StepRunner for RemoteSteps<'_, '_> {
         )
     }
 
-    fn shut_down_simulator(&mut self, udid: &str) -> Result<()> {
+    fn booted_simulators(&mut self) -> Result<Vec<String>> {
         let remote = &mut *self.remote;
-        crate::simulator::shut_down(&mut |script, what| remote.on_host(script, what), udid)
+        crate::simulator::booted_names(&mut |script, what| remote.on_host(script, what))
     }
 
     fn run(
@@ -1345,9 +1342,14 @@ fn run_steps_with(
         else {
             return Ok(Ended::Stopped);
         };
+        let _gradle = (job_of(step, kind) == crate::reservations::Job::Gradle)
+            .then(|| held.using_gradle())
+            .transpose()?;
         let mut simulators: Vec<(crate::simulator_lock::Lease, String)> = Vec::new();
         if let Some(device_type) = &step.simulator {
-            let Some(leases) = held.take_simulator(&step.name, reservation.devices)? else {
+            let booted = runner.booted_simulators()?;
+            let Some(leases) = held.take_simulator(&step.name, reservation.devices, &booted)?
+            else {
                 return Ok(Ended::Stopped);
             };
             for lease in leases {
@@ -1391,17 +1393,6 @@ fn run_steps_with(
             watch.then_some(&found),
             &each,
         );
-        // The devices end with the step that booted them, so their memory
-        // frees with its reservation. A device that stays booted keeps its
-        // memory from every later job on the host, so the step fails.
-        let mut booted = Vec::new();
-        for udid in &udids {
-            if let Err(fault) = runner.shut_down_simulator(udid) {
-                let said = format!("the simulator device {udid} stays booted: {}", fault.text());
-                note(format!("step {}: {said}", step.name));
-                booted.push(said);
-            }
-        }
         // How well a test run ran, which its reader then says, and the limits
         // a `test-time` line sets for it.
         let tests = match &step.tests {
@@ -1429,7 +1420,6 @@ fn run_steps_with(
         // check, so a step that ran to its end fails.
         if matches!(&outcome, Ok(Within::Ran(Ran::Finished))) {
             breaches.extend(unread);
-            breaches.extend(booted);
         }
         // A step that ran to its end, passed or failed, leaves its measures
         // (step_measure.rs): none means the measure did not run or could not
