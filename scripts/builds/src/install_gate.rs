@@ -49,7 +49,9 @@
 //! gate; the others keep working.
 //!
 //! A command that finds a gate closed when it starts waits until the gate
-//! opens. A lane started by an app build compares generations while holding
+//! opens. A lane started by an app build never waits: its parent may have a
+//! connection open that install waits for, so the lane fails and the app
+//! build runs again. Otherwise the lane compares generations while holding
 //! the connections gate open. Other commands run the program at their own
 //! path in their place. A connection that finds the gate closed waits too,
 //! then opens the store; when install moved it to another schema, db.rs
@@ -220,6 +222,20 @@ fn pass(
     Ok((gate, was_open))
 }
 
+/// Passes the connections gate for an app build's lane: a shared lock on it
+/// when it is open. Fails when install closed it, since the lane's parent may
+/// be what install waits for.
+fn pass_without_waiting(places: &Places) -> Result<(File, bool)> {
+    let path = Kind::Connection.gate(places);
+    let gate = open(&path)?;
+    if !try_lock(&gate, libc::LOCK_SH, &path)? {
+        fail!(
+            "builds install runs, so the app build lane cannot start. Run builds app-build again."
+        );
+    }
+    Ok((gate, true))
+}
+
 fn pass_lock(
     file: &File,
     path: &Path,
@@ -338,12 +354,13 @@ impl PerConnection {
         parent_generation: Option<u64>,
         say: &mut dyn FnMut(&str),
     ) -> Result<Entered<Self>> {
-        let waiting = if parent_generation.is_some() {
-            WAITS_FOR_MOVE
-        } else {
-            RUNS_AGAIN
+        let (_gate, was_open) = match parent_generation {
+            // The parent of a lane waits for the lane, and may have a
+            // connection open that install waits for: a lane that waited for
+            // install would wait for its own parent's wait.
+            Some(_) => pass_without_waiting(&places)?,
+            None => pass(&places, Kind::Connection, pid, RUNS_AGAIN, say)?,
         };
-        let (_gate, was_open) = pass(&places, Kind::Connection, pid, waiting, say)?;
         if !was_open && parent_generation.is_none() {
             return Ok(Entered::RunAgain);
         }

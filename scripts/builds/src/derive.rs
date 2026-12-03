@@ -402,7 +402,14 @@ pub fn derive_and_run(
     let asked_for_picks = !picks.is_empty();
     app_build::require_pickers(&config, &picks)?;
     let use_cache = !fresh && Pick::prefixes(&picks).next().is_some();
-    let records = if use_cache { store } else { None };
+    // Its connections end here: the lanes below run long, and an install waits
+    // for every open connection of this command.
+    let records = if use_cache {
+        store
+    } else {
+        drop(store);
+        None
+    };
     let picks = if use_cache {
         let program = crate::this_program()?;
         app_build::serve_cached(

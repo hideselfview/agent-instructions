@@ -434,3 +434,50 @@ fn health_distinguishes_an_install_handoff_from_an_idle_lock() {
     lock(&file, libc::LOCK_EX, &path).unwrap();
     assert_eq!(waiting(&places).unwrap(), InstallRead::Handoff);
 }
+
+#[test]
+fn an_app_build_lane_does_not_wait_at_the_gate_install_closed_for_its_parent() {
+    let scratch = Scratch::new("install-lane-parent");
+    let places = scratch.places();
+    let quiet = &mut |_: &str| {};
+    // The parent of the lane keeps a connection open while it waits for the lane.
+    let Entered::Start(parent) =
+        PerConnection::enter(places.clone(), 21, "app-build", "10:00:00", None, quiet).unwrap()
+    else {
+        panic!("the connections gate is open");
+    };
+    let parent_generation = parent.generation;
+    let connection = parent.take().unwrap();
+    let (closer, install) = closing(&places);
+    assert_eq!(
+        next(&install),
+        said("waiting for process 21, builds app-build, since 10:00:00"),
+        "install waits for the parent's open connection"
+    );
+    // The lane starts while install waits for its parent: it cannot wait for
+    // install, which waits for the lane's parent, which waits for the lane.
+    let (events, lane) = channel();
+    let starter = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            let entered = PerConnection::enter(
+                places,
+                22,
+                "app-build lane",
+                "10:00:01",
+                Some(parent_generation),
+                &mut |_| {},
+            );
+            events.send(entered.is_err()).unwrap();
+        })
+    };
+    assert!(
+        lane.recv_timeout(PATIENCE).expect("the lane does not wait"),
+        "the lane refuses to start and says to run the build again"
+    );
+    starter.join().unwrap();
+    drop(connection);
+    drop(parent);
+    assert_eq!(next(&install), Event::Done(true));
+    drop(closer.join().unwrap());
+}
