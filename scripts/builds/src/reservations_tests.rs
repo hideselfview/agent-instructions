@@ -688,3 +688,40 @@ fn a_job_asked_while_builds_is_paused_waits_and_starts_after_resume() {
     assert_eq!(asking.join().unwrap(), 4);
     drop(running);
 }
+
+/// A job that waits in line when builds is paused books nothing, though the
+/// cores it waits for free up, and books once builds resumes.
+#[test]
+fn a_job_waiting_in_line_when_builds_is_paused_books_nothing_until_resume() {
+    let scratch = Scratch::new("cores-paused-in-line");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 4)];
+    let running = take(&places, &ask(Job::Cargo, &hosts, None));
+    let (said, heard) = channel::<String>();
+    let waiting = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            let hosts = [capacity("mac", 4)];
+            reserve_polling(
+                &places,
+                &ask(Job::Xcodebuild, &hosts, None),
+                &|words| {
+                    said.send(words).ok();
+                },
+                &|| false,
+                POLL,
+            )
+            .unwrap()
+            .expect("nothing stopped the wait")
+            .cores
+        })
+    };
+    // The job waits in line for the cores of the running one.
+    assert!(heard.recv().unwrap().contains("ahead in line"));
+    crate::pause::set(&places, "grid-coordinator", "fix builds", 1_000).unwrap();
+    drop(running);
+    assert!(heard.recv().unwrap().contains("builds is paused"));
+    assert!(read(&places).unwrap().reserved.is_empty());
+    crate::pause::clear(&places).unwrap();
+    assert_eq!(waiting.join().unwrap(), 4);
+}

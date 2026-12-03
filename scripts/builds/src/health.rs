@@ -1682,24 +1682,13 @@ pub fn listed(findings: &[Finding]) -> Vec<Finding> {
 /// prints nothing.
 pub fn lines(health: &Health) -> Vec<String> {
     let mut out = Vec::new();
-    // While builds is paused the items that wait for an agent are no finding:
-    // no agent can start.
     if let Some(paused) = &health.paused {
         out.push(paused.clone());
     }
     if !health.shells.junk.is_empty() {
         out.extend(crate::shells::lines(&health.shells));
     }
-    let findings: Vec<Finding> = listed(&health.findings)
-        .into_iter()
-        .filter(|finding| {
-            health.paused.is_none()
-                || !matches!(
-                    finding.cause,
-                    Some(crate::health_actions::Cause::Unstarted { .. })
-                )
-        })
-        .collect();
+    let findings = listed(&health.findings);
     if findings.is_empty() {
         out.push("needs action: nothing".to_string());
     } else {
@@ -2937,6 +2926,15 @@ mod tests {
                 blocks: 0,
             },
         ));
+        crate::health_stillness::append(
+            &mut health,
+            &Ok(Vec::new()),
+            &Err("no progress read".to_string()),
+            None,
+            &crate::testing::Scratch::new("health-paused").places(),
+            now,
+            60,
+        );
         let printed = lines(&health);
         assert_eq!(printed[0], "builds is paused by me since then: why");
         assert!(
@@ -2944,12 +2942,6 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("ready with no agent")),
             "{printed:?}"
-        );
-        health.paused = None;
-        assert!(
-            lines(&health)
-                .iter()
-                .any(|line| line.contains("ready with no agent"))
         );
     }
 

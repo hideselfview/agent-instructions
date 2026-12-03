@@ -68,9 +68,9 @@ pub fn set(places: &Places, by: &str, why: &str, now: i64) -> Result<Pause> {
     let (_, _lock) = crate::reservations::open(places)?;
     let since = read(places)?.map_or(now, |pause| pause.since);
     let pause = Pause {
-        by: by.replace(['\t', '\n'], " "),
+        by: crate::reservations::field(by),
         since,
-        why: why.replace(['\t', '\n'], " "),
+        why: crate::reservations::field(why),
     };
     crate::whole_file::write(
         &file_of(places),

@@ -594,7 +594,7 @@ pub fn held_by_ancestor(
 
 /// One line of a record: its fields without tabs and newlines, which separate
 /// them.
-fn field(text: &str) -> String {
+pub(crate) fn field(text: &str) -> String {
     text.replace(['\t', '\n'], " ")
 }
 
@@ -799,37 +799,6 @@ fn read_memory(ask: &Ask) -> Result<HashMap<String, Reading>> {
 /// that no job reserved frees with no change to the ledger.
 const MEMORY_POLL_SECONDS: u64 = 15;
 
-/// Waits while builds is paused (pause.rs), saying so each minute, which also
-/// keeps a step's time limit from running out, and returns true once builds
-/// runs. Returns false when <stopped> says a takeover stopped this build while
-/// it waited. The wait never fails and never times out.
-fn wait_while_paused(
-    places: &Places,
-    dir: &Path,
-    what: &str,
-    say: &dyn Fn(String),
-    stopped: &dyn Fn() -> bool,
-) -> Result<bool> {
-    let every = std::time::Duration::from_secs(SAY_EVERY_SECONDS as u64);
-    let mut said: Option<std::time::Instant> = None;
-    loop {
-        // The watch starts before the pause is read, so a resume after the
-        // reading wakes the wait.
-        let change = crate::lock_wake::Change::start(dir)?;
-        let Some(pause) = crate::pause::read(places)? else {
-            return Ok(true);
-        };
-        if said.is_none_or(|at| at.elapsed() >= every) {
-            said = Some(std::time::Instant::now());
-            say(format!("{what}: {}", pause.line()));
-        }
-        let deadline = said.expect("said above") + every;
-        if !change.wait(&[], what, stopped, Some(deadline))? {
-            return Ok(false);
-        }
-    }
-}
-
 /// Joins the line, waits until a host of <ask> has room, and returns the
 /// reservation. <say> says that the job waits, at first and again each
 /// minute. Returns None when <stopped> says a takeover stopped this build
@@ -864,9 +833,6 @@ fn reserve_polling(
     }
     let (dir, lock) = open(places)?;
     drop(lock);
-    if !wait_while_paused(places, &dir, ask.what, say, stopped)? {
-        return Ok(None);
-    }
     let pid = std::process::id();
     let number = MADE.fetch_add(1, Ordering::SeqCst);
     let joined = crate::job_claim::now_nanos();
@@ -886,6 +852,8 @@ fn reserve_polling(
     // leaves no file of a job that waits for nothing.
     let pending = Waiting { path: waiting };
     let mut said: Option<i64> = None;
+    // Whether the last line said that builds is paused.
+    let mut said_paused = false;
     loop {
         // The watch starts before the ledger is read, so a change made after
         // the reading wakes the wait.
@@ -911,7 +879,12 @@ fn reserve_polling(
                 .flat_map(|waiter| waiter.hosts.iter().map(String::as_str))
                 .collect();
             let rooms = rooms(ask, &ledger, &readings, &taken);
-            if let Some((host, cores, devices)) = place(ask, &rooms) {
+            // Read under the ledger's lock, which `pause::set` takes too, so
+            // a job that waits in line when builds is paused books nothing.
+            let paused = crate::pause::read(places)?;
+            if paused.is_none()
+                && let Some((host, cores, devices)) = place(ask, &rooms)
+            {
                 let memory_kib = ask.memory_kib(devices);
                 let path = dir.join(format!("reserved.{pid}.{number}"));
                 crate::whole_file::write(
@@ -932,24 +905,31 @@ fn reserve_polling(
                 }));
             }
             let now = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
-            if said.is_none_or(|at| now - at >= SAY_EVERY_SECONDS) {
+            if said.is_none_or(|at| now - at >= SAY_EVERY_SECONDS)
+                || paused.is_some() != said_paused
+            {
                 said = Some(now);
-                say(format!(
-                    "{}: {} ahead in line, and no host has {} unreserved and {} of memory free to take it ({})",
-                    ask.what,
-                    ahead.len(),
-                    crate::text::counted(
-                        ask.hosts
-                            .iter()
-                            .map(|host| host.least(ask.cores(ask.fewest_devices())))
-                            .min()
-                            .unwrap_or(1) as usize,
-                        "core",
-                        "cores"
-                    ),
-                    crate::text::human(ask.memory_kib(ask.fewest_devices())),
-                    describe(ask.hosts, &ledger, Some(&readings))
-                ));
+                said_paused = paused.is_some();
+                if let Some(pause) = &paused {
+                    say(format!("{}: {}", ask.what, pause.line()));
+                } else {
+                    say(format!(
+                        "{}: {} ahead in line, and no host has {} unreserved and {} of memory free to take it ({})",
+                        ask.what,
+                        ahead.len(),
+                        crate::text::counted(
+                            ask.hosts
+                                .iter()
+                                .map(|host| host.least(ask.cores(ask.fewest_devices())))
+                                .min()
+                                .unwrap_or(1) as usize,
+                            "core",
+                            "cores"
+                        ),
+                        crate::text::human(ask.memory_kib(ask.fewest_devices())),
+                        describe(ask.hosts, &ledger, Some(&readings))
+                    ));
+                }
             }
             exits = ledger.reserved.iter().map(|held| held.pid).collect();
             for_memory = rooms.iter().any(|room| room.cores && !room.memory);

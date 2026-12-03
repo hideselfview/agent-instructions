@@ -1190,6 +1190,13 @@ pub fn append(
             }
         }
     }
+    // While builds is paused no agent can start, so an item that waits for one
+    // is no finding.
+    if health.paused.is_some() {
+        health
+            .findings
+            .retain(|finding| !matches!(finding.cause, Some(Cause::Unstarted { .. })));
+    }
 }
 
 #[cfg(test)]
