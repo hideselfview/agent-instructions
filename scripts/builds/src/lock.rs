@@ -207,7 +207,7 @@ pub fn cmd_lock(
     };
     let lane = crate::repo_lanes::parse(places, repo, args.require("lane")?)?;
     end_on_stop_signals();
-    let mut held = take(places, &system.ssh(), repo, lane)?;
+    let mut held = take(places, &system.ssh(&places.root), repo, lane)?;
     loop {
         let mut start = Command::new(command);
         start.args(rest).env("BUILDS_APP_CHECKOUT", &held.checkout);

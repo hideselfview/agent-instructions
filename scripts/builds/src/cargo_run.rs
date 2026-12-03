@@ -308,7 +308,7 @@ pub fn cmd_cargo(
     let named = cargo_place::named_host(&env)?;
     let project = cargo_place::text_variable(&env, APP_BUILD_PROJECT_VARIABLE)?;
     let runner = crate::lake_run::Runner::from_env(&env)?;
-    let ssh = system.ssh();
+    let ssh = system.ssh(&places.root);
     let what = format!(
         "builds cargo {} in {}",
         subcommand.join(" "),
@@ -1339,7 +1339,7 @@ mod tests {
                 crate::host::sh_quote(&asked.to_string_lossy())
             ),
         );
-        let ssh = scratch.system().ssh();
+        let ssh = scratch.ssh();
         let top = scratch.dir.join("demo");
         repo(&top, "target 1G\n");
         std::fs::write(top.join("rust-toolchain"), "1.100.1\n").unwrap();

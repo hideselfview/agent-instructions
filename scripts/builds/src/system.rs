@@ -230,19 +230,11 @@ impl System {
     }
 
     /// How builds runs scripts on hosts with these programs.
-    /// The sockets of the master connections to the hosts are in the build
-    /// root's `.builds-ssh` folder (a stand-in's `ssh-masters`), which is
-    /// short enough for a socket path (104 bytes on macOS).
-    pub fn ssh(&self) -> crate::host::Ssh {
-        let masters = match self {
-            System::Real => {
-                crate::places::build_root(std::env::var_os(crate::places::ROOT_VARIABLE).as_deref())
-                    .unwrap_or_else(|_| PathBuf::from("/Volumes/Builds"))
-                    .join(".builds-ssh")
-            }
-            System::StandIn(folder) => folder.join("ssh-masters"),
-        };
-        crate::host::Ssh::of(self.clone(), masters)
+    /// The sockets of the master connections to the hosts are in the
+    /// `.builds-ssh` folder of <root>, the build root, which is short enough
+    /// for a socket path (104 bytes on macOS).
+    pub fn ssh(&self, root: &Path) -> crate::host::Ssh {
+        crate::host::Ssh::of(self.clone(), root.join(".builds-ssh"))
     }
 }
 

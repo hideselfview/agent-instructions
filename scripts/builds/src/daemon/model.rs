@@ -796,7 +796,7 @@ impl Model {
     /// own: an ssh round trip to a host that does not answer takes ten
     /// seconds, which no other reading waits for.
     fn hosts_loop(self: Arc<Self>) {
-        let ssh = self.system.ssh();
+        let ssh = self.system.ssh(&self.places.root);
         loop {
             if self.stopped.load(Ordering::SeqCst) {
                 return;

@@ -159,7 +159,7 @@ impl Tool {
 
     /// How builds runs scripts on hosts (host.rs `Ssh`).
     pub fn ssh(&self) -> crate::host::Ssh {
-        self.system.ssh()
+        self.system.ssh(&self.places.root)
     }
 
     /// How this machine reaches the agent sessions registered with builds.

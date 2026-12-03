@@ -255,7 +255,7 @@ fn the_script_reads_the_display_with_the_systems_programs() {
         "pgrep",
         r#"case "$2" in SecurityAgent) echo 90;; UserNotificationCenter) printf '%s\n' 812 813;; *) exit 1;; esac"#,
     );
-    let read = read(&scratch.system().ssh(), &Host::local()).unwrap();
+    let read = read(&scratch.ssh(), &Host::local()).unwrap();
     assert_eq!(
         read.display,
         Display {
@@ -289,7 +289,7 @@ fn a_pgrep_that_fails_fails_the_reading() {
     scratch.stand_in("lsappinfo", r#"echo '"LSDisplayName"="bae" "pid"=1'"#);
     scratch.stand_in("osascript", "exit 0");
     scratch.stand_in("pgrep", "echo 'pgrep: sysctl error' >&2; exit 3");
-    let error = read(&scratch.system().ssh(), &Host::local()).unwrap_err();
+    let error = read(&scratch.ssh(), &Host::local()).unwrap_err();
     assert!(error.contains("pgrep said"), "{error}");
 }
 
@@ -600,7 +600,7 @@ fn host_programs(scratch: &Scratch, locked_readings: u32) {
 /// The lane's reading of the scratch's stand-in host (`host_programs`),
 /// which says the screen is locked.
 fn locked_reading(scratch: &Scratch) -> Reading {
-    let reading = read(&scratch.system().ssh(), &Host::local()).unwrap();
+    let reading = read(&scratch.ssh(), &Host::local()).unwrap();
     assert!(reading.display.locked);
     reading
 }

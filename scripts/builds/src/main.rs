@@ -625,7 +625,7 @@ fn run(
         text::use_callers_collation();
         as_called(session)
     };
-    let ssh = || system.ssh();
+    let ssh = || -> Result<crate::host::Ssh> { Ok(system.ssh(&Places::from_env()?.root)) };
     let cwd = crate::args::current_dir;
     let out = &mut output::answer_handle();
     match command {
@@ -715,8 +715,8 @@ fn run(
             }
             Err(why) => fail!("{why}"),
         },
-        Setup => setup::cmd_setup(&tool(session)?, &ssh(), args),
-        New => worktree::cmd_new(&tool(session)?, &ssh(), args),
+        Setup => setup::cmd_setup(&tool(session)?, &ssh()?, args),
+        New => worktree::cmd_new(&tool(session)?, &ssh()?, args),
         Retire => worktree::cmd_retire(&tool(session)?, args),
         Discard => discard::cmd_discard(&tool(session)?, args, &cwd()?),
         Main(main_sync::Sync) => main_checkout::cmd_sync(&tool(session)?, args, &cwd()?),
@@ -732,16 +732,18 @@ fn run(
             claim::cmd_note(&tool.places, args, tool.now)
         }
         Release => claim::cmd_release(&tool(session)?.places, args),
-        AppCheckout(app_checkout::Add) => worktree::cmd_app_checkout(&tool(session)?, &ssh(), args),
+        AppCheckout(app_checkout::Add) => {
+            worktree::cmd_app_checkout(&tool(session)?, &ssh()?, args)
+        }
         AppCheckout(app_checkout::Remove) => {
-            worktree::cmd_app_checkout_remove(&tool(session)?, &ssh(), args)
+            worktree::cmd_app_checkout_remove(&tool(session)?, &ssh()?, args)
         }
         AppCheckout(app_checkout::Reset) => {
-            worktree::cmd_app_checkout_reset(&tool(session)?, &ssh(), args)
+            worktree::cmd_app_checkout_reset(&tool(session)?, &ssh()?, args)
         }
         AppClone => warm::cmd_app_clone(&tool(session)?, args),
         BuildApp => build_app::cmd_build_app(&tool(session)?, args),
-        Status => status::cmd_status(&mut tool(session)?, &ssh(), args),
+        Status => status::cmd_status(&mut tool(session)?, &ssh()?, args),
         Prune => cleanup::cmd_prune(&tool(session)?, args),
         Cleanup => cleanup::cmd_cleanup(&tool(session)?, args),
         Install => install::cmd_install(&tool(session)?),
@@ -759,7 +761,7 @@ fn run(
         Agent(agent::List) => agent_list::list(&tool(session)?, args, &cwd()?, out),
         Agent(agent::Record) => agent_command::record(&tool(session)?, args, &cwd()?),
         Agent(agent::Show) => agent_list::show(&tool(session)?, args, &cwd()?, out),
-        Item(command) => crate::lists::cmd_item(&tool(session)?, &ssh(), command, args),
+        Item(command) => crate::lists::cmd_item(&tool(session)?, &ssh()?, command, args),
         Next => crate::lists::cmd_next(&tool(session)?, args),
         Pause => pause::cmd_pause(&tool(session)?.places, args, &cwd()?),
         Resume => pause::cmd_resume(&tool(session)?.places, args, &cwd()?),
@@ -772,17 +774,17 @@ fn run(
             ack::agent::clear_for_daemon();
             daemon::stage::cmd_stage(args)
         }
-        Host(host::Add) => crate::host::cmd_add(&tool(session)?, &ssh(), args),
-        Host(host::Setup) => crate::host::cmd_setup(&tool(session)?, &ssh(), args),
+        Host(host::Add) => crate::host::cmd_add(&tool(session)?, &ssh()?, args),
+        Host(host::Setup) => crate::host::cmd_setup(&tool(session)?, &ssh()?, args),
         Host(host::SetupHere) => crate::host::cmd_setup_here(&tool(session)?, args.positional()),
-        Host(host::List) => crate::host::cmd_list(&tool(session)?, &ssh()),
+        Host(host::List) => crate::host::cmd_list(&tool(session)?, &ssh()?),
         Host(host::Cache) => crate::host::cmd_cache(&tool(session)?),
         Host(host::Remove) => crate::host::cmd_remove(&tool(session)?, args),
         Host(host::ClearXcode) => crate::host::cmd_clear_xcode(&tool(session)?, args),
-        Host(host::AlertsEnd) => host_alerts::cmd_end(&tool(session)?, &ssh(), args),
-        Remote(remote::Run) => crate::remote::cmd_run(&tool(session)?, &ssh(), args),
-        Remote(remote::Step) => crate::remote::cmd_step(&tool(session)?, &ssh(), args),
-        Command::Tool => built_tools::cmd_tool(&tool(session)?.places, &ssh(), args),
+        Host(host::AlertsEnd) => host_alerts::cmd_end(&tool(session)?, &ssh()?, args),
+        Remote(remote::Run) => crate::remote::cmd_run(&tool(session)?, &ssh()?, args),
+        Remote(remote::Step) => crate::remote::cmd_step(&tool(session)?, &ssh()?, args),
+        Command::Tool => built_tools::cmd_tool(&tool(session)?.places, &ssh()?, args),
         Toolchain => rust_toolchain::cmd_toolchain(&Places::from_env()?, system, args),
     }
 }

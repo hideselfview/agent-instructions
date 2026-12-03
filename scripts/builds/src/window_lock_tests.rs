@@ -267,8 +267,9 @@ fn locked_ssh(dir: &std::path::Path, locked: u32) -> Ssh {
     crate::testing::ssh_program(
         dir,
         &format!(
-            "case \"$*\" in\n*PPID*) echo x >> '{count}.waits' ;;\n*IOConsoleLocked*)\n  n=$(cat '{count}' 2>/dev/null || echo 0)\n  echo $((n + 1)) > '{count}'\n  echo lid=open\n  echo login_dialogs=\n  echo alerts=\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  if [ \"$n\" -lt {locked} ]; then echo 'screen_locked=\"IOConsoleLocked\" = Yes'; else echo 'screen_locked=\"IOConsoleLocked\" = No'; fi ;;\n*) printf 'os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n' ;;\nesac\n",
-            count = count.display()
+            "case \"$*\" in\n*PPID*) echo x >> '{count}.waits' ;;\n*IOConsoleLocked*)\n  n=$(cat '{count}' 2>/dev/null || echo 0)\n  echo $((n + 1)) > '{count}'\n  echo lid=open\n  echo login_dialogs=\n  echo alerts=\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  if [ \"$n\" -lt {locked} ]; then echo 'screen_locked=\"IOConsoleLocked\" = Yes'; else echo 'screen_locked=\"IOConsoleLocked\" = No'; fi ;;\n*) {probe} ;;\nesac\n",
+            count = count.display(),
+            probe = crate::testing::probe_answer("0.00")
         ),
     )
 }
@@ -313,9 +314,10 @@ fn closed_lid_ssh(dir: &std::path::Path, open: &std::path::Path, waiting: &std::
     crate::testing::ssh_program(
         dir,
         &format!(
-            "case \"$*\" in\n*PPID*) echo held > '{waiting}'; while [ ! -e '{open}' ]; do sleep 0.05; done ;;\n*AppleClamshellState*)\n  if [ -e '{open}' ]; then echo lid=open; else echo lid=closed; echo screens=0; fi\n  echo 'screen_locked=\"IOConsoleLocked\" = No'\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  echo login_dialogs=\n  echo alerts= ;;\n*) printf 'os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n' ;;\nesac\n",
+            "case \"$*\" in\n*PPID*) echo held > '{waiting}'; while [ ! -e '{open}' ]; do sleep 0.05; done ;;\n*AppleClamshellState*)\n  if [ -e '{open}' ]; then echo lid=open; else echo lid=closed; echo screens=0; fi\n  echo 'screen_locked=\"IOConsoleLocked\" = No'\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  echo login_dialogs=\n  echo alerts= ;;\n*) {probe} ;;\nesac\n",
             open = open.display(),
-            waiting = waiting.display()
+            waiting = waiting.display(),
+            probe = crate::testing::probe_answer("0.00")
         ),
     )
 }
@@ -447,7 +449,7 @@ fn the_mac_lane_holds_a_window_step_while_this_macs_screen_is_locked() {
             &[crate::lane::AppCheckout::by_person("app-1").unwrap()],
         )
         .unwrap();
-    let held = crate::lock::take(&places, &scratch.system().ssh(), "demo", Lane::MAC).unwrap();
+    let held = crate::lock::take(&places, &scratch.ssh(), "demo", Lane::MAC).unwrap();
     let window = held
         .take_window("shots", Access::Exclusive)
         .unwrap()

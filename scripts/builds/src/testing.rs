@@ -91,6 +91,12 @@ impl Scratch {
     /// scratch folder, which holds the programs the test writes there with
     /// `stand_in`, and until the test writes its own, an lsof that finds no
     /// process holding a file (`QUIET_LSOF`).
+    /// The ssh of the stand-in system (`system`), with its masters in the
+    /// scratch folder.
+    pub fn ssh(&self) -> crate::host::Ssh {
+        self.system().ssh(&self.dir)
+    }
+
     pub fn system(&self) -> crate::system::System {
         let folder = self.dir.join("system");
         if !folder.join("lsof").exists() {
@@ -496,7 +502,7 @@ pub fn stand_in_top(dir: &Path) {
 /// never runs it, and a script it runs on this Mac runs none of the
 /// machine's programs of the table (`no_system`).
 pub fn no_ssh() -> crate::host::Ssh {
-    no_system().ssh()
+    no_system().ssh(Path::new("/nonexistent"))
 }
 
 /// The ssh of the stand-in system whose folder holds <program>, a stand-in
@@ -513,7 +519,7 @@ pub fn ssh_at(program: &Path) -> crate::host::Ssh {
             .expect("a program is in a folder")
             .to_path_buf(),
     )
-    .ssh()
+    .ssh(program.parent().expect("a program is in a folder"))
 }
 
 /// Writes <text> to the file <path> and makes it runnable.
@@ -527,12 +533,9 @@ pub fn executable(path: &Path, text: impl AsRef<[u8]>) {
 /// The ssh of a stand-in system whose folder <dir> holds an `ssh` that runs
 /// the shell script <body>.
 pub fn ssh_program(dir: &Path, body: &str) -> crate::host::Ssh {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).expect("the scratch folder is writable");
     let program = dir.join("ssh");
-    std::fs::write(&program, format!("#!/bin/sh\n{body}")).expect("the scratch folder is writable");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-        .expect("the scratch folder is writable");
+    executable(&program, format!("#!/bin/sh\n{body}"));
     ssh_at(&program)
 }
 

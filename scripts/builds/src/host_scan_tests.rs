@@ -253,7 +253,7 @@ fn a_reading_names_the_detached_processes_and_removes_ended_records() {
     let places = scratch.places();
     let folder = places.root.join(crate::process::FOLDER);
     let local = crate::host::Host::local();
-    let ssh = scratch.system().ssh();
+    let ssh = scratch.ssh();
     let mut command = std::process::Command::new("sh");
     command
         .args(["-c", "read line"])

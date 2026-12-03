@@ -30,7 +30,7 @@ cd '{home}' && HOME='{home}' PATH='{system}':"$PATH" BUILDS_VOLUME='{home}/volum
             system = scratch.dir.join("system").display()
         ),
     );
-    scratch.system().ssh()
+    scratch.ssh()
 }
 
 use std::path::Path;
@@ -562,7 +562,7 @@ fn a_script_at_the_terminal_runs_on_the_host() {
 fn every_ssh_command_shares_the_hosts_master_connection() {
     let scratch = Scratch::new("host-master");
     let ssh = fake_ssh(&scratch, &scratch.dir.join("remote-home"));
-    let masters = scratch.dir.join("system").join("ssh-masters");
+    let masters = scratch.dir.join(".builds-ssh");
     let command = ssh.command("u@m1", "true", Terminal::None).unwrap();
     let said = format!("{:?} {}", command, ssh.git_command().unwrap());
     for option in [

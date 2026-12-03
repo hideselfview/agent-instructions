@@ -43,7 +43,7 @@ pub fn cmd_lake(
     }
     let env = |name: &str| std::env::var_os(name);
     let named = cargo_place::named_host(&env)?;
-    let ssh = system.ssh();
+    let ssh = system.ssh(&places.root);
     let what = format!(
         "builds lake in {}",
         checkout
