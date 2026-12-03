@@ -12,7 +12,7 @@ lists of each project, reviews each branch against the coding rules, and lands
 the branch on main. The spec states what builds does as an agent or the person
 sees it: the behaviors and the rules builds enforces. It says nothing of how
 builds does them; the code and its module comments say that. `builds help` says
-how an agent uses each command.
+how an agent uses each command, and nothing of how builds works inside.
 
 The spec uses these words:
 
