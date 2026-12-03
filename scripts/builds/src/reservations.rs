@@ -81,7 +81,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::fail;
@@ -575,7 +575,6 @@ fn dir_of_record(path: &Path) -> PathBuf {
 #[derive(Debug, Default)]
 pub struct Suspended {
     state: Mutex<Stillness>,
-    changed: Condvar,
 }
 
 #[derive(Debug, Default)]
@@ -584,6 +583,8 @@ struct Stillness {
     since: Option<Instant>,
     /// Each time they stood still and then went on.
     spans: Vec<(Instant, Instant)>,
+    /// What wakes each command that waits for the job to go on.
+    waiters: Vec<libc::c_int>,
 }
 
 impl Suspended {
@@ -595,20 +596,22 @@ impl Suspended {
     /// Returns once the job's commands may start, which a job's own process
     /// waits for before it starts one: a command that starts while the job
     /// stands still would run on the cores a person's job took. Fails when a
-    /// stop signal comes meanwhile.
+    /// stop signal comes meanwhile. The wait sleeps in a kqueue that counts
+    /// the stop signals, which `go_on` wakes through a descriptor.
     pub fn wait_until_running(&self) -> Result<()> {
-        let mut state = self.state.lock().expect("no thread panicked holding it");
-        while state.since.is_some() {
+        loop {
+            let wake;
+            {
+                let mut state = self.state.lock().expect("no thread panicked holding it");
+                if state.since.is_none() {
+                    return Ok(());
+                }
+                wake = crate::lock_wake::Wake::new(libc::SIGUSR2)?;
+                state.waiters.push(wake.notifier()?);
+            }
+            wake.wait()?;
             crate::lock::refuse_when_stopped("waited while a person's job has this job's cores")?;
-            // The wait ends with the continue; a stop signal that comes
-            // while it waits is read at the next turn of this loop.
-            state = self
-                .changed
-                .wait_timeout(state, Duration::from_secs(1))
-                .expect("no thread panicked holding it")
-                .0;
         }
-        Ok(())
     }
 
     fn go_on(&self) {
@@ -616,7 +619,15 @@ impl Suspended {
         if let Some(since) = state.since.take() {
             state.spans.push((since, Instant::now()));
         }
-        self.changed.notify_all();
+        for waiter in state.waiters.drain(..) {
+            // SAFETY: <waiter> is a descriptor this job made for its waiter,
+            // which reads the byte from the other end; a closed read end only
+            // makes the write fail, and nobody waits then.
+            unsafe {
+                libc::write(waiter, [0u8].as_ptr().cast(), 1);
+                libc::close(waiter);
+            }
+        }
     }
 
     /// How long the job's commands have run since <at>: the time since then

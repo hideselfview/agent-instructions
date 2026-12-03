@@ -174,6 +174,17 @@ impl Wake {
         Ok(())
     }
 
+    /// A descriptor of its own that makes `wait` return once a byte is
+    /// written to it, which its holder closes after writing.
+    pub fn notifier(&self) -> Result<libc::c_int> {
+        // SAFETY: F_DUPFD_CLOEXEC copies the descriptor or fails with -1.
+        let write = unsafe { libc::fcntl(self.write, libc::F_DUPFD_CLOEXEC, 0) };
+        if write < 0 {
+            fail!("starting a wait: {}", std::io::Error::last_os_error());
+        }
+        Ok(write)
+    }
+
     /// Ends the wait: no thread of it reports from now on, and a report not
     /// read yet is let go.
     pub fn end(&self, shared: &Arc<Mutex<Shared>>) {
