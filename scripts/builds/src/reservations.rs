@@ -321,10 +321,7 @@ impl Reservation {
     /// The id that names the reservation to its job's processes
     /// (job_memory.rs): its record's name after `reserved.`.
     pub fn id(&self) -> String {
-        crate::checkout::file_name(&self.path)
-            .strip_prefix("reserved.")
-            .expect("`reserve` names each record `reserved.<pid>.<n>`")
-            .to_string()
+        id_of(&self.path)
     }
 
     /// The variables that give the job's commands its cores (`VARIABLE`) and
@@ -458,7 +455,7 @@ pub(crate) fn dir_of(places: &Places) -> PathBuf {
 }
 
 enum Name {
-    Reserved { number: u64 },
+    Reserved,
     Waiting { joined: u128, number: u64 },
 }
 
@@ -469,8 +466,8 @@ fn parse(name: &str) -> Option<(i32, Name)> {
     let named = match parts.next()? {
         "reserved" => {
             let pid = parts.next()?.parse().ok()?;
-            let number = parts.next()?.parse().ok()?;
-            (pid, Name::Reserved { number })
+            parts.next()?.parse::<u64>().ok()?;
+            (pid, Name::Reserved)
         }
         "waiting" => {
             let joined = parts.next()?.parse().ok()?;
@@ -513,6 +510,15 @@ pub fn live_runs<T>(
     Ok(live)
 }
 
+/// The id of the reservation whose record is <path>, which marks its job's
+/// processes (job_memory.rs): the record's name after `reserved.`.
+fn id_of(path: &Path) -> String {
+    crate::checkout::file_name(path)
+        .strip_prefix("reserved.")
+        .expect("each reservation's record is named `reserved.<pid>.<n>`")
+        .to_string()
+}
+
 /// One line of a record: its fields without tabs and newlines, which separate
 /// them.
 fn field(text: &str) -> String {
@@ -534,13 +540,13 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
         };
         let fields: Vec<&str> = text.trim_end_matches('\n').split('\t').collect();
         match (name, &fields[..]) {
-            (Name::Reserved { number }, [host, cores, memory_kib, what]) => {
+            (Name::Reserved, [host, cores, memory_kib, what]) => {
                 let (Ok(cores), Ok(memory_kib)) = (cores.parse(), memory_kib.parse()) else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
                 ledger.reserved.push(Held {
                     pid,
-                    id: format!("{pid}.{number}"),
+                    id: id_of(&path),
                     host: host.to_string(),
                     cores,
                     memory_kib,

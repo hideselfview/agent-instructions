@@ -815,12 +815,13 @@ impl Reserved {
         }
     }
 
-    /// The variables a host's run gets: the cores in `BUILDS_CORES`, and the
-    /// mark of its processes (`mark`).
+    /// The variables a host's run gets: the cores in `BUILDS_CORES`, and for
+    /// a run that holds its reservation the mark of its processes (`mark`).
     fn variables(&self) -> Vec<(&'static str, String)> {
-        std::iter::once((crate::reservations::VARIABLE, self.cores().to_string()))
-            .chain(self.mark())
-            .collect()
+        match self {
+            Reserved::Inherited(cores) => vec![(crate::reservations::VARIABLE, cores.to_string())],
+            Reserved::Held(held) => held.variables().to_vec(),
+        }
     }
 }
 

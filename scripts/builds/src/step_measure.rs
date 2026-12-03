@@ -23,7 +23,7 @@
 //! processes (the command and its descendants) and the daemons with their
 //! descendants had at one sample, taken every `INTERVAL`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -64,18 +64,6 @@ impl Measures {
     }
 }
 
-/// The pids of <roots> and of every process below them in <procs>.
-pub fn with_descendants(procs: &Processes, roots: impl Iterator<Item = i32>) -> HashSet<i32> {
-    let mut found: HashSet<i32> = HashSet::new();
-    let mut pending: Vec<i32> = roots.collect();
-    while let Some(pid) = pending.pop() {
-        if found.insert(pid) {
-            pending.extend(procs.children(pid).map(|child| child.pid));
-        }
-    }
-    found
-}
-
 /// What the measure has read of one run.
 #[derive(Default)]
 struct Tally {
@@ -98,7 +86,7 @@ impl Tally {
     /// the command's tree (<root> and its descendants, none before the
     /// command starts) and of the daemons, and the daemons' CPU time.
     fn observe(&mut self, procs: &Processes, root: Option<i32>, read: &Readers) {
-        let tree = with_descendants(procs, root.into_iter());
+        let tree = procs.with_descendants(root.into_iter());
         let daemons: Vec<i32> = procs
             .list
             .iter()
@@ -106,7 +94,7 @@ impl Tally {
             .map(|proc| proc.pid)
             .collect();
         let mut counted = tree;
-        counted.extend(with_descendants(procs, daemons.iter().copied()));
+        counted.extend(procs.with_descendants(daemons.iter().copied()));
         // A process that ended since the listing has no memory to read.
         let resident: u64 = counted.iter().filter_map(|pid| (read.memory)(*pid)).sum();
         self.peak_kib = self.peak_kib.max(resident / 1024);

@@ -28,10 +28,14 @@ pub fn read() -> Result<HashMap<String, u64>> {
     // SAFETY: getuid reads this process's user and cannot fail.
     let me = unsafe { libc::getuid() };
     let mut jobs: HashMap<String, (Vec<i32>, Vec<String>)> = HashMap::new();
-    // A process of another user keeps its environment from this one, and
-    // a process that ended since the listing has none to read.
+    let mut unread: Vec<String> = Vec::new();
+    // A process of another user keeps its environment from this one, and a
+    // process that ended since the listing has none to read.
     for process in processes.list.iter().filter(|process| process.uid == me) {
         let Some(environment) = procs::environment(process.pid) else {
+            if procs::runs(process.pid) {
+                unread.push(process.pid.to_string());
+            }
             continue;
         };
         let Some(id) = procs::environment_value(&environment, VARIABLE) else {
@@ -42,6 +46,12 @@ pub fn read() -> Result<HashMap<String, u64>> {
         if let Some(udids) = procs::environment_value(&environment, crate::simulator::VARIABLES) {
             devices.extend(udids.to_string_lossy().split(',').map(str::to_string));
         }
+    }
+    if !unread.is_empty() {
+        crate::output::note(format!(
+            "builds could not read the environment of the running processes {}, so their memory counts for no job",
+            unread.join(", ")
+        ));
     }
     // Each device's `launchd_sim` names the device's folder, which its udid
     // names, in its arguments.
@@ -60,7 +70,8 @@ pub fn read() -> Result<HashMap<String, u64>> {
                     .filter(|(_, args)| devices.iter().any(|udid| args.contains(udid.as_str())))
                     .map(|(pid, _)| *pid),
             );
-            let bytes: u64 = crate::step_measure::with_descendants(&processes, pids.into_iter())
+            let bytes: u64 = processes
+                .with_descendants(pids.into_iter())
                 .into_iter()
                 .filter_map(|pid| procs::usage(pid).map(|(_, bytes)| bytes))
                 .sum();

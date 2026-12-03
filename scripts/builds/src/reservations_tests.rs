@@ -516,9 +516,8 @@ fn a_step_reserves_the_memory_and_cores_of_each_simulator_device_it_may_boot() {
     assert_eq!((held.cores, held.fits(2)), (3 * DEVICE_CORES, 2));
 }
 
-/// This Mac on 2026-12-03: an xcodebuild step reserved 8G and its processes
-/// took all of it, which the kernel's 11.1G already leaves out, so a second
-/// xcodebuild step fits beside it.
+/// A running xcodebuild step whose processes took all of its 8G, which the
+/// kernel's reading already leaves out, leaves room for a second one.
 #[test]
 fn a_host_whose_reading_leaves_out_a_running_jobs_memory_takes_a_second_job_that_fits() {
     let scratch = Scratch::new("memory-taken");

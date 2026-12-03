@@ -5,7 +5,7 @@
 //! way: macOS through libproc (procs_macos.rs), Linux through /proc
 //! (procs_linux.rs).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::fail::Result;
@@ -109,6 +109,18 @@ impl Processes {
     /// The direct children of <pid>.
     pub fn children(&self, pid: i32) -> impl Iterator<Item = &Process> {
         self.list.iter().filter(move |p| p.ppid == pid)
+    }
+
+    /// The pids of <roots> and of every process below them.
+    pub fn with_descendants(&self, roots: impl Iterator<Item = i32>) -> HashSet<i32> {
+        let mut found: HashSet<i32> = HashSet::new();
+        let mut pending: Vec<i32> = roots.collect();
+        while let Some(pid) = pending.pop() {
+            if found.insert(pid) {
+                pending.extend(self.children(pid).map(|child| child.pid));
+            }
+        }
+        found
     }
 
     /// <pid> and its ancestors, nearest first.
