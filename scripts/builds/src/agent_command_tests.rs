@@ -383,11 +383,32 @@ fn move_store_past(database: &Path, stamp: i64) {
         .unwrap();
 }
 
+/// A store with one agent row, the only thing a context write needs.
+fn store_with_agent(name: &str) -> (Demo, String, i64) {
+    let demo = demo(name);
+    let database = demo.store.database();
+    let conn = db::open(&database, db::Make::Allowed).unwrap();
+    conn.execute(
+        "INSERT INTO agent (session, role, model, tier, folder, started_at, started_by) \
+         VALUES ('s1', 'judge', 'claude-sonnet-5-5', 'strongest', '/f', 1, 'x')",
+        [],
+    )
+    .unwrap();
+    let stamp = db::stamp_of(&conn, &database).unwrap();
+    (demo, "s1".to_string(), stamp)
+}
+
+fn tokens_raw(database: &Path) -> i64 {
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .query_row("SELECT context_tokens FROM agent", [], |row| row.get(0))
+        .unwrap()
+}
+
 #[test]
 fn a_turn_after_an_install_goes_to_the_installed_program_and_lands_under_the_new_schema() {
-    let (demo, session) = ended_agent("agent-run-turn-install-moved");
+    let (demo, session, stamp) = store_with_agent("agent-run-turn-install-moved");
     let database = demo.store.database();
-    let stamp = db::stamp_of(&db::open(&database, db::Make::Never).unwrap(), &database).unwrap();
     move_store_past(&database, stamp);
     // The installed builds, a stand-in that writes the new schema's store.
     let bin = crate::links::bin(&demo.tool.places.home);
@@ -402,21 +423,17 @@ fn a_turn_after_an_install_goes_to_the_installed_program_and_lands_under_the_new
         ),
     );
     std::fs::rename(&program, bin.join("builds")).unwrap();
-    record_turn(
+    record_context(
         &demo.store,
         &session,
-        &Turn {
-            context: 4321,
-            window: None,
-        },
+        4321,
         || Ok(true),
-        |turn| {
+        || {
             hand_to_installed(
                 &demo.tool.places,
                 &demo.store.project,
                 &session,
-                None,
-                Some(turn),
+                &Handed::Context(4321),
             )
         },
     )
@@ -429,11 +446,7 @@ fn a_turn_after_an_install_goes_to_the_installed_program_and_lands_under_the_new
         )
     );
     // This program cannot open the store of the new schema, so read it raw.
-    let tokens: i64 = rusqlite::Connection::open(&database)
-        .unwrap()
-        .query_row("SELECT context_tokens FROM agent", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(tokens, 4321);
+    assert_eq!(tokens_raw(&database), 4321);
     assert_eq!(
         db::stamp_at(&database).unwrap(),
         stamp + 1,
@@ -443,70 +456,55 @@ fn a_turn_after_an_install_goes_to_the_installed_program_and_lands_under_the_new
 
 #[test]
 fn a_turn_that_meets_another_schema_with_no_install_fails() {
-    let (demo, session) = ended_agent("agent-run-turn-other-schema");
-    let database = demo.store.database();
-    let stamp = db::stamp_of(&db::open(&database, db::Make::Never).unwrap(), &database).unwrap();
-    move_store_past(&database, stamp);
-    let result = record_turn(
+    let (demo, session, stamp) = store_with_agent("agent-run-turn-other-schema");
+    move_store_past(&demo.store.database(), stamp);
+    let result = record_context(
         &demo.store,
         &session,
-        &Turn {
-            context: 1,
-            window: None,
-        },
+        1,
         || Ok(false),
-        |_| panic!("no install ran, so nothing is handed off"),
+        || panic!("no install ran, so nothing is handed off"),
     );
     assert!(result.unwrap_err().text().contains("another builds schema"));
 }
 
 #[test]
 fn a_turn_of_this_programs_schema_is_written_here() {
-    let (demo, session) = ended_agent("agent-run-turn-same-schema");
-    record_turn(
+    let (demo, session, _) = store_with_agent("agent-run-turn-same-schema");
+    record_context(
         &demo.store,
         &session,
-        &Turn {
-            context: 777,
-            window: None,
-        },
+        777,
         || panic!("the store has this program's schema, so no install check is needed"),
-        |_| panic!("nothing is handed off"),
+        || panic!("nothing is handed off"),
     )
     .unwrap();
-    assert_eq!(
-        rows(&demo, "SELECT context_tokens FROM agent"),
-        ["Integer(777)"]
-    );
+    assert_eq!(tokens_raw(&demo.store.database()), 777);
 }
 
 #[test]
-fn agent_record_writes_a_turn_alone_and_refuses_a_partial_end() {
-    let (demo, session) = ended_agent("agent-record-turn");
-    let args = |words: &[&str]| {
-        let mut all = vec![session.as_str()];
+fn agent_record_writes_a_turn_alone_and_fails_loudly_on_what_it_cannot_record() {
+    let (demo, session, _) = store_with_agent("agent-record-turn");
+    let run = |session: &str, words: &[&str]| {
+        let mut all = vec![session];
         all.extend(words);
-        crate::args::Args::of(
+        let args = crate::args::Args::of(
             crate::command::Command::Agent(crate::command::agent::Record),
             &all.iter().map(|word| word.to_string()).collect::<Vec<_>>(),
         )
-        .unwrap()
+        .unwrap();
+        record(&demo.tool, &args, &demo.scratch.dir)
     };
-    record(
-        &demo.tool,
-        &args(&["--project", "demo", "--context", "555", "--window", "9000"]),
-        &demo.scratch.dir,
-    )
-    .unwrap();
-    assert_eq!(
-        rows(&demo, "SELECT context_tokens, context_window FROM agent"),
-        ["Integer(555)|Integer(9000)"]
+    run(&session, &["--project", "demo", "--context", "555"]).unwrap();
+    assert_eq!(tokens_raw(&demo.store.database()), 555);
+    let missing = run("nobody", &["--project", "demo", "--context", "5"]);
+    assert!(
+        missing
+            .unwrap_err()
+            .text()
+            .contains("no record of agent nobody")
     );
-    let partial = record(
-        &demo.tool,
-        &args(&["--project", "demo", "--number", "1"]),
-        &demo.scratch.dir,
-    );
+    let partial = run(&session, &["--project", "demo", "--number", "1"]);
     assert!(partial.unwrap_err().text().contains("go together"));
 }
 

@@ -247,24 +247,33 @@ pub fn end_process(
     Ok(())
 }
 
-/// Records the context of <session>'s agent as <tokens>.
+/// Records the context of <session>'s agent as <tokens>, and fails when
+/// the store has no such agent.
 pub fn set_tokens(db: &Connection, session: &str, tokens: u64) -> Result<()> {
-    db.execute(
-        "UPDATE agent SET context_tokens = ?2 WHERE session = ?1",
-        params![session, tokens as i64],
-    )
-    .sql()?;
+    let changed = db
+        .execute(
+            "UPDATE agent SET context_tokens = ?2 WHERE session = ?1",
+            params![session, tokens as i64],
+        )
+        .sql()?;
+    if changed != 1 {
+        fail!("builds has no record of agent {session}");
+    }
     Ok(())
 }
 
 /// Records <window> as the context window of <session>'s agent, which has
-/// at least one turn.
+/// at least one turn, and fails when the store has no such agent.
 pub fn set_window(db: &Connection, session: &str, window: u64) -> Result<()> {
-    db.execute(
-        "UPDATE agent SET context_window = ?2 WHERE session = ?1",
-        params![session, window as i64],
-    )
-    .sql()?;
+    let changed = db
+        .execute(
+            "UPDATE agent SET context_window = ?2 WHERE session = ?1",
+            params![session, window as i64],
+        )
+        .sql()?;
+    if changed != 1 {
+        fail!("builds has no record of agent {session}");
+    }
     Ok(())
 }
 

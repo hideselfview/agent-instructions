@@ -580,12 +580,12 @@ pub fn run_installed(why: &str) -> Fail {
 /// write to the installed program (`hand_to_installed`), which writes it
 /// under the new schema. A store of another schema that no install moved
 /// fails when <write> opens it.
-pub fn write_after_start<T>(
+pub fn write_after_start(
     database: &Path,
     install_ran: impl FnOnce() -> Result<bool>,
-    write: impl FnOnce() -> Result<T>,
-    hand_off: impl FnOnce() -> Result<T>,
-) -> Result<T> {
+    write: impl FnOnce() -> Result<()>,
+    hand_off: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     if crate::db::stamp_at(database)? != crate::db::stamp() && install_ran()? {
         return hand_off();
     }

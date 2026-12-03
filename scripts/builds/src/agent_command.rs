@@ -470,15 +470,12 @@ fn drive(
             Line::Init(init) => agent_launch::check_init(model, &init)?,
             Line::Turn { context: tokens } => {
                 context = Some(tokens);
-                let recorded = record_turn(
+                let recorded = record_context(
                     store,
                     session,
-                    &Turn {
-                        context: tokens,
-                        window: None,
-                    },
+                    tokens,
                     crate::install_gate::install_ran,
-                    |turn| hand_to_installed(places, &store.project, session, None, Some(turn)),
+                    || hand_to_installed(places, &store.project, session, &Handed::Context(tokens)),
                 );
                 if let Err(error) = recorded
                     && !context_failed
@@ -511,15 +508,7 @@ fn drive(
         session,
         &ending,
         crate::install_gate::install_ran,
-        |ending| {
-            hand_to_installed(
-                places,
-                &store.project,
-                session,
-                Some(ending),
-                ending.turn.as_ref(),
-            )
-        },
+        |ending| hand_to_installed(places, &store.project, session, &Handed::End(ending)),
     );
     read?;
     ended?;
@@ -629,6 +618,16 @@ fn plan_stops(
     Ok(stops)
 }
 
+/// Records <turn> of <session> in the write <conn> is in: the context, and
+/// the window when the turn has one.
+fn apply_turn(conn: &rusqlite::Connection, session: &str, turn: &Turn) -> Result<()> {
+    agent_record::set_tokens(conn, session, turn.context)?;
+    if let Some(window) = turn.window {
+        agent_record::set_window(conn, session, window)?;
+    }
+    Ok(())
+}
+
 /// Records <ending> of <session> and stops <stops> in the write <conn> is in:
 /// the context, the window, the end of process and the stop of each item
 /// that still runs commit together or not at all.
@@ -639,10 +638,7 @@ fn apply_ending(
     stops: &[ItemStop],
 ) -> Result<Vec<Id>> {
     if let Some(turn) = &ending.turn {
-        agent_record::set_tokens(conn, session, turn.context)?;
-        if let Some(window) = turn.window {
-            agent_record::set_window(conn, session, window)?;
-        }
+        apply_turn(conn, session, turn)?;
     }
     agent_record::end_process(conn, session, ending.number, ending.at, ending.status)?;
     let stamp = ending_stamp(session, ending.at);
@@ -700,63 +696,72 @@ fn record_ending(
     )
 }
 
-/// Records <turn> of <session> in <store> as the agent's context. The write
-/// takes the path of every write after the command started
+/// Records <tokens> as the context of <session>'s agent in <store>. The
+/// write takes the path of every write after the command started
 /// (`install_gate::write_after_start`).
-fn record_turn(
+fn record_context(
     store: &Store,
     session: &str,
-    turn: &Turn,
+    tokens: u64,
     install_ran: impl FnOnce() -> Result<bool>,
-    hand_off: impl FnOnce(&Turn) -> Result<()>,
+    hand_off: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     crate::install_gate::write_after_start(
         &store.database(),
         install_ran,
-        || write_turn(store, session, turn),
-        || hand_off(turn),
+        || {
+            let conn = db::open(&store.database(), db::Make::Never)?;
+            agent_record::set_tokens(&conn, session, tokens)
+        },
+        hand_off,
     )
 }
 
-/// Runs the installed builds as `builds agent record`, which records the
-/// end of process <end> of <session> and the context of its last turn
-/// <turn> in the store of <project> under the schema the install moved it
-/// to. Either may be absent, not both.
-fn hand_to_installed(
-    places: &Places,
-    project: &str,
-    session: &str,
-    end: Option<&Ending>,
-    turn: Option<&Turn>,
-) -> Result<()> {
+/// A write of a running `agent run` or `agent resume` that it hands to the
+/// installed builds.
+enum Handed<'a> {
+    /// The end of a process, with the agent's last turn.
+    End(&'a Ending),
+    /// The context of a turn.
+    Context(u64),
+}
+
+/// Runs the installed builds as `builds agent record`, which records
+/// <handed> of <session> in the store of <project> under the schema the
+/// install moved it to.
+fn hand_to_installed(places: &Places, project: &str, session: &str, handed: &Handed) -> Result<()> {
     let mut arguments: Vec<std::ffi::OsString> =
         vec![session.into(), "--project".into(), project.into()];
-    if let Some(end) = end {
-        arguments.extend([
-            "--number".into(),
-            end.number.to_string().into(),
-            "--at".into(),
-            end.at.to_string().into(),
-            "--status".into(),
-            end.status.to_string().into(),
-        ]);
-    }
-    if let Some(turn) = turn {
-        arguments.extend(["--context".into(), turn.context.to_string().into()]);
-        if let Some(window) = turn.window {
-            arguments.extend(["--window".into(), window.to_string().into()]);
+    let what = match handed {
+        Handed::End(end) => {
+            arguments.extend([
+                "--number".into(),
+                end.number.to_string().into(),
+                "--at".into(),
+                end.at.to_string().into(),
+                "--status".into(),
+                end.status.to_string().into(),
+            ]);
+            if let Some(turn) = &end.turn {
+                arguments.extend(["--context".into(), turn.context.to_string().into()]);
+                if let Some(window) = turn.window {
+                    arguments.extend(["--window".into(), window.to_string().into()]);
+                }
+            }
+            format!("the end of agent {session}")
         }
-    }
+        Handed::Context(tokens) => {
+            arguments.extend(["--context".into(), tokens.to_string().into()]);
+            format!("the context of agent {session}")
+        }
+    };
     let using_stores = crate::install_gate::for_connection()?;
     crate::install_gate::hand_to_installed(
         places,
         crate::command::Command::Agent(crate::command::agent::Record),
         &arguments,
         using_stores.as_ref(),
-        &match end {
-            Some(_) => format!("the end of agent {session}"),
-            None => format!("the context of agent {session}"),
-        },
+        &what,
     )
 }
 
@@ -775,13 +780,15 @@ fn number_flag<T: std::str::FromStr>(args: &Args, name: &str) -> Result<Option<T
 
 /// `builds agent record`: records what an older builds program handed over
 /// because an install moved the store: the end of a process (--number, --at
-/// and --status, all or none) and the context of the agent's last turn
-/// (--context and --window).
+/// and --status, all or none, with --context and --window for the agent's
+/// last turn), or the context of a turn alone (--context).
 pub fn record(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     let [session] = args.exactly(1)? else {
         unreachable!("exactly one")
     };
-    let turn = match (number_flag(args, "context")?, number_flag(args, "window")?) {
+    let context = number_flag::<u64>(args, "context")?;
+    let window = number_flag::<u64>(args, "window")?;
+    let turn = match (context, window) {
         (Some(context), window) => Some(Turn { context, window }),
         (None, None) => None,
         (None, Some(_)) => fail!("--window needs --context: a window belongs to a turn"),
@@ -802,7 +809,19 @@ pub fn record(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
             };
             write_ending(&tool.places, &store, session, &ending)
         }
-        ((None, None, None), Some(turn)) => write_turn(&store, session, &turn),
+        (
+            (None, None, None),
+            Some(Turn {
+                context,
+                window: None,
+            }),
+        ) => {
+            let conn = db::open(&store.database(), db::Make::Never)?;
+            agent_record::set_tokens(&conn, session, context)
+        }
+        ((None, None, None), Some(_)) => {
+            fail!("--window goes with the end of a process (--number, --at, --status)")
+        }
         ((None, None, None), None) => {
             fail!(
                 "builds agent record needs --context or the end of a process (--number, --at, --status)"
@@ -810,18 +829,6 @@ pub fn record(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         }
         _ => fail!("--number, --at and --status go together: they record the end of one process"),
     }
-}
-
-/// Records <turn> of <session> in <store>: the context, and the window when
-/// the turn has one, in one transaction.
-fn write_turn(store: &Store, session: &str, turn: &Turn) -> Result<()> {
-    let mut conn = db::open(&store.database(), db::Make::Never)?;
-    let tx = conn.transaction().sql()?;
-    agent_record::set_tokens(&tx, session, turn.context)?;
-    if let Some(window) = turn.window {
-        agent_record::set_window(&tx, session, window)?;
-    }
-    tx.commit().sql()
 }
 
 /// An agent as a resume with new items leaves it.
