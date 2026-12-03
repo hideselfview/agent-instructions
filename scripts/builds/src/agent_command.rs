@@ -498,7 +498,8 @@ fn drive(
         }),
     };
     let ended = record_ending(
-        &store.database(),
+        places,
+        store,
         session,
         &ending,
         crate::install_gate::install_ran,
@@ -537,10 +538,91 @@ struct Ending {
     turn: Option<Turn>,
 }
 
-/// Records <ending> of <session> in one transaction: the context, the window
-/// and the end of process commit together or not at all.
-fn apply_ending(conn: &rusqlite::Connection, session: &str, ending: &Ending) -> Result<()> {
-    let transaction = conn.unchecked_transaction().sql()?;
+/// An item that the end of an agent stops, with the worktrees it keeps
+/// (`item_command::work_to_keep`).
+struct ItemStop {
+    id: Id,
+    kept: Vec<crate::lists::kept_work::KeptWork>,
+}
+
+/// Who writes what the end of <session> changes in the lists.
+fn ending_stamp(session: &str, at: i64) -> crate::lists::Stamp {
+    crate::lists::Stamp {
+        at,
+        by: format!("agent {session}"),
+    }
+}
+
+/// The items that the end of <session> stops, with what each keeps: each
+/// item the agent has that still runs, in the agent's own worktrees, unless
+/// another agent that runs now has it there. An item that landed or finished
+/// no longer runs. Only an implementing agent has items that run. Reads the
+/// worktrees' git state, so it runs before the store's write.
+fn plan_stops(
+    places: &Places,
+    store: &Store,
+    session: &str,
+    stamp: &crate::lists::Stamp,
+) -> Result<Vec<ItemStop>> {
+    let lists = store.load()?;
+    let agents = {
+        let conn = db::open(&store.database(), db::Make::Never)?;
+        agent_record::read_all(&conn)?
+    };
+    let Some(agent) = agents.iter().find(|agent| agent.session == session) else {
+        return Ok(Vec::new());
+    };
+    if !matches!(agent.work, Work::Implementing { .. }) {
+        return Ok(Vec::new());
+    }
+    let running = crate::claude_sessions::running_now(&places.claude_sessions())
+        .map_err(|why| Fail::Message(format!("reading the running Claude Code sessions: {why}")))?;
+    let own = agent.work.places();
+    let mut stopping = Vec::new();
+    for number in &agent.items {
+        let Some(item) = lists.item(Id(*number)) else {
+            continue;
+        };
+        let in_own_places = item
+            .running
+            .iter()
+            .all(|run| own.iter().any(|place| place.worktree == run.worktree));
+        if !item.running.is_empty()
+            && in_own_places
+            && running_holder(item, session, &agents, &running).is_none()
+        {
+            stopping.push(item);
+        }
+    }
+    let ids: Vec<Id> = stopping.iter().map(|item| item.id).collect();
+    let mut stops = Vec::new();
+    if !stopping.is_empty() {
+        let every = crate::lists::store::every_lists(places)?;
+        // As stops in turn: each item sees the ones after it still running,
+        // so the last of the items that share a worktree keeps it.
+        for (at, item) in stopping.into_iter().enumerate() {
+            let kept = crate::lists::item_command::work_to_keep(
+                &every,
+                &store.project,
+                item,
+                &ids[..=at],
+                stamp,
+            )?;
+            stops.push(ItemStop { id: item.id, kept });
+        }
+    }
+    Ok(stops)
+}
+
+/// Records <ending> of <session> and stops <stops> in the write <conn> is in:
+/// the context, the window, the end of process and the stop of each item
+/// that still runs commit together or not at all.
+fn apply_ending(
+    conn: &rusqlite::Connection,
+    session: &str,
+    ending: &Ending,
+    stops: &[ItemStop],
+) -> Result<Vec<Id>> {
     if let Some(turn) = &ending.turn {
         agent_record::set_tokens(conn, session, turn.context)?;
         if let Some(window) = turn.window {
@@ -548,26 +630,57 @@ fn apply_ending(conn: &rusqlite::Connection, session: &str, ending: &Ending) -> 
         }
     }
     agent_record::end_process(conn, session, ending.number, ending.at, ending.status)?;
-    transaction.commit().sql()
+    let stamp = ending_stamp(session, ending.at);
+    let lists = crate::lists::store::read(conn)?;
+    let mut stopped = Vec::new();
+    for stop in stops {
+        // An item that stopped, landed or finished since the plan has nothing
+        // left to stop.
+        if lists
+            .item(stop.id)
+            .is_none_or(|item| item.running.is_empty())
+        {
+            continue;
+        }
+        crate::lists::item_command::stop_in(conn, stop.id, &stamp, "its agent ended", &stop.kept)?;
+        stopped.push(stop.id);
+    }
+    Ok(stopped)
 }
 
-/// Records <ending> in the store at <database>. A store that an install
-/// moved to another schema while this command ran (<install_ran>) is one this
-/// program cannot write, so <hand_off> gives the ending to the installed
-/// program, which writes it. A store of another schema that no install moved
-/// fails when opened.
+/// Records <ending> of <session> in <store>, stops the agent's items that
+/// still run, and then removes the claim of each worktree they keep, as `item
+/// stop` does.
+fn write_ending(places: &Places, store: &Store, session: &str, ending: &Ending) -> Result<()> {
+    let stamp = ending_stamp(session, ending.at);
+    let stops = plan_stops(places, store, session, &stamp)?;
+    let stopped = store.write(&stamp, &format!("agent {session} ended"), |conn| {
+        apply_ending(conn, session, ending, &stops)
+    })?;
+    for stop in stops.iter().filter(|stop| stopped.contains(&stop.id)) {
+        note(format!("stopped {}: its agent ended", stop.id));
+        crate::lists::item_command::remove_claims(stop.id, &stop.kept, false)?;
+    }
+    Ok(())
+}
+
+/// Records <ending> in <store>. A store that an install moved to another
+/// schema while this command ran (<install_ran>) is one this program cannot
+/// write, so <hand_off> gives the ending to the installed program, which
+/// writes it. A store of another schema that no install moved fails when
+/// opened.
 fn record_ending(
-    database: &Path,
+    places: &Places,
+    store: &Store,
     session: &str,
     ending: &Ending,
     install_ran: impl FnOnce() -> Result<bool>,
     hand_off: impl FnOnce(&Ending) -> Result<()>,
 ) -> Result<()> {
-    if db::stamp_at(database)? != db::stamp() && install_ran()? {
+    if db::stamp_at(&store.database())? != db::stamp() && install_ran()? {
         return hand_off(ending);
     }
-    let conn = db::open(database, db::Make::Never)?;
-    apply_ending(&conn, session, ending)
+    write_ending(places, store, session, ending)
 }
 
 /// Runs the installed builds as `builds agent record-end`, which records
@@ -635,8 +748,7 @@ pub fn record_end(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         turn,
     };
     let store = Store::resolve(&tool.places, args, cwd)?;
-    let conn = db::open(&store.database(), db::Make::Never)?;
-    apply_ending(&conn, session, &ending)
+    write_ending(&tool.places, &store, session, &ending)
 }
 
 /// An agent as a resume with new items leaves it.
@@ -645,6 +757,30 @@ struct Joined {
     /// The items that run in the agent's worktrees, which each land command
     /// names; none for a planner.
     landing: Vec<u32>,
+}
+
+/// The agent of <agents> other than <session> that runs now (<running>) and
+/// has <item> in a worktree the item runs in, with that run's place.
+fn running_holder<'a>(
+    item: &'a crate::lists::Item,
+    session: &str,
+    agents: &'a [Agent],
+    running: &[Running],
+) -> Option<(&'a Agent, &'a crate::lists::running::Running)> {
+    agents
+        .iter()
+        .filter(|other| {
+            other.session != session
+                && other.items.contains(&item.id.0)
+                && running_session(running, &other.session).is_some()
+        })
+        .find_map(|other| {
+            let places = other.work.places();
+            item.running
+                .iter()
+                .find(|run| places.iter().any(|place| place.worktree == run.worktree))
+                .map(|run| (other, run))
+        })
 }
 
 /// What <agent> works on once <ids> join it, while the sessions <running>
@@ -687,26 +823,15 @@ fn join(
                 item.id
             );
         }
-        let others = agents.iter().filter(|other| {
-            other.session != agent.session
-                && other.items.contains(&item.id.0)
-                && running_session(running, &other.session).is_some()
-        });
-        for other in others {
-            let theirs = item.running.iter().find(|run| {
-                let places = other.work.places();
-                places.iter().any(|place| place.worktree == run.worktree)
-            });
-            if let Some(run) = theirs {
-                fail!(
-                    "agent {} runs now and has {} in {}, so builds does not give {} to agent {}",
-                    other.session,
-                    item.id,
-                    run.worktree,
-                    item.id,
-                    agent.session
-                );
-            }
+        if let Some((other, run)) = running_holder(item, &agent.session, agents, running) {
+            fail!(
+                "agent {} runs now and has {} in {}, so builds does not give {} to agent {}",
+                other.session,
+                item.id,
+                run.worktree,
+                item.id,
+                agent.session
+            );
         }
     }
     let Some(first) = items.first() else {

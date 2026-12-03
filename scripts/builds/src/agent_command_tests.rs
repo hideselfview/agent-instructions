@@ -202,6 +202,98 @@ fn an_implementing_agent_starts_in_its_worktree_with_the_prompt_the_flags_and_re
     assert!(log.contains("Landed abc."), "{log}");
 }
 
+/// The ids of the items <demo>'s store lists as running.
+fn running_ids(demo: &Demo) -> Vec<u32> {
+    let lists = demo.store.load().unwrap();
+    lists
+        .items
+        .iter()
+        .filter(|item| !item.running.is_empty())
+        .map(|item| item.id.0)
+        .collect()
+}
+
+#[test]
+fn an_agent_that_ends_with_running_items_stops_them_and_keeps_its_worktree_without_a_claim() {
+    let demo = project_demo("agent-end-stops");
+    let side = demo.add_side(1, "agent A", "work");
+    let checkout = crate::checkout::Checkout::find(&side.display().to_string()).unwrap();
+    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    demo.commit(&side, "unlanded");
+    let brief = demo.brief("b.md");
+    take(&demo, &["1", "2"], &side, "work", &brief);
+    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-sonnet-5-5");
+    fake_claude(&demo, &[&init, RESULT], 0);
+    let (result, _) = run_command(&demo, &["--role", "implementing", "1", "2"]);
+    result.unwrap();
+    assert!(running_ids(&demo).is_empty());
+    let lists = demo.store.load().unwrap();
+    // The two items shared the worktree, so the last one to stop keeps it,
+    // as with two `item stop`s in turn.
+    let kept = |id: u32| -> Vec<(String, String)> {
+        let item = lists.item(Id(id)).unwrap();
+        item.kept
+            .iter()
+            .map(|place| (place.worktree.clone(), place.branch.clone()))
+            .collect()
+    };
+    assert!(kept(1).is_empty());
+    assert_eq!(kept(2), [(side.display().to_string(), "work".to_string())]);
+    for item in &lists.items {
+        assert_eq!(item.notes.last().unwrap().text, "stopped: its agent ended");
+    }
+    assert!(
+        crate::claim::Claim::read(&checkout.claim_file())
+            .unwrap()
+            .is_none(),
+        "the kept worktree kept its agent's claim"
+    );
+    assert_eq!(
+        rows(
+            &demo,
+            "SELECT number FROM agent_process WHERE ended_at IS NOT NULL"
+        ),
+        ["Integer(1)"]
+    );
+}
+
+#[test]
+fn the_end_of_an_agent_stops_no_item_that_landed() {
+    let (demo, session) = ended_agent("agent-end-landed");
+    item_words(
+        &demo.tool,
+        &crate::testing::no_ssh(),
+        &words(&["finished", "2", "--made", "the work"]),
+    )
+    .unwrap();
+    let stamp = ending_stamp(&session, 1);
+    let stops = plan_stops(&demo.tool.places, &demo.store, &session, &stamp).unwrap();
+    assert_eq!(stops.iter().map(|stop| stop.id.0).collect::<Vec<_>>(), [1]);
+}
+
+#[test]
+fn the_end_of_an_agent_stops_no_item_another_running_agent_has() {
+    let (demo, session) = ended_agent("agent-end-theirs");
+    // A second agent, which runs now, was given item 2 in the same worktree.
+    let conn = db::open(&demo.store.database(), db::Make::Never).unwrap();
+    let other = "other-session";
+    let record = |sql: &str| conn.execute_batch(sql).unwrap();
+    record(&format!(
+        "INSERT INTO agent (session, role, model, tier, folder, brief, started_at, started_by) \
+         SELECT '{other}', role, model, tier, folder, brief, started_at, started_by FROM agent WHERE session = '{session}'"
+    ));
+    record(&format!(
+        "INSERT INTO agent_place (session, worktree, branch) SELECT '{other}', worktree, branch FROM agent_place WHERE session = '{session}'"
+    ));
+    record(&format!(
+        "INSERT INTO agent_item (session, item, given_at) SELECT '{other}', 2, given_at FROM agent_item WHERE session = '{session}' AND item = 2"
+    ));
+    record_running(&demo, other, &demo.scratch.dir.join("other.sock"));
+    let stamp = ending_stamp(&session, 1);
+    let stops = plan_stops(&demo.tool.places, &demo.store, &session, &stamp).unwrap();
+    assert_eq!(stops.iter().map(|stop| stop.id.0).collect::<Vec<_>>(), [1]);
+}
+
 #[test]
 fn an_ending_that_meets_a_store_an_install_moved_goes_to_the_installed_program() {
     let (demo, session) = ended_agent("agent-run-install-moved");
@@ -227,7 +319,8 @@ fn an_ending_that_meets_a_store_an_install_moved_goes_to_the_installed_program()
     };
     let mut handed = false;
     record_ending(
-        &database,
+        &demo.tool.places,
+        &demo.store,
         &session,
         &ending,
         || Ok(true),
@@ -238,8 +331,7 @@ fn an_ending_that_meets_a_store_an_install_moved_goes_to_the_installed_program()
                 .unwrap()
                 .pragma_update(None, "user_version", stamp)
                 .unwrap();
-            let conn = db::open(&database, db::Make::Never).unwrap();
-            apply_ending(&conn, &session, ending)
+            write_ending(&demo.tool.places, &demo.store, &session, ending)
         },
     )
     .unwrap();
@@ -272,7 +364,14 @@ fn an_ending_that_meets_another_schema_with_no_install_fails() {
         status: 0,
         turn: None,
     };
-    let result = record_ending(&database, &session, &ending, || Ok(false), |_| Ok(()));
+    let result = record_ending(
+        &demo.tool.places,
+        &demo.store,
+        &session,
+        &ending,
+        || Ok(false),
+        |_| Ok(()),
+    );
     assert!(result.is_err());
 }
 
@@ -421,6 +520,9 @@ fn ended_agent(name: &str) -> (Demo, String) {
     fake_claude(&demo, &[&init, &turn(2, 100, 1000), RESULT], 0);
     let (result, out) = run_command(&demo, &["--role", "implementing", "1"]);
     result.unwrap();
+    // The agent's end stopped its item; the coordinator takes it again
+    // before it resumes the agent.
+    take(&demo, &["1"], &side, "work", &brief);
     let session = out
         .split(':')
         .next()
@@ -676,6 +778,13 @@ fn resume_refuses_an_item_another_running_agent_runs() {
     fake_claude(&demo, &[&init, RESULT], 0);
     let (result, out) = run_command(&demo, &["--role", "implementing", "3"]);
     result.unwrap();
+    take(
+        &demo,
+        &["3"],
+        &side,
+        "elsewhere",
+        &demo.brief("elsewhere.md"),
+    );
     let other = out
         .split(':')
         .next()

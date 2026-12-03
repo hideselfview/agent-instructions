@@ -428,8 +428,11 @@ Starting agents:
     WHO`, which claims a worktree for WHO (or claim a worktree you chose
     with `builds claim` and name it with `--worktree W --branch B`), and
     keep the worktree's note current (`builds note`) on every dispatch and
-    handoff. When an agent stops before its work lands, stop its item
-    (`builds item stop`), which keeps the worktree and branch for the item.
+    handoff. When an agent's process ends before its work lands, builds
+    stops the agent's items itself (`builds help`, AGENTS), which keeps the
+    worktree and branch for each item: take the item again and resume the
+    agent to continue. Stop an item by hand (`builds item stop`) only when
+    no agent that builds started ran it.
     Release a worktree by hand only when it holds nothing origin/main lacks.
   - Brief a mechanical change as one change, reviewed with `--kind
     mechanical --checked-by TEXT` (REVIEW).

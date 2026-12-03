@@ -42,7 +42,7 @@ pub mod fixtures;
 pub mod held;
 pub mod item;
 pub mod item_change;
-mod item_command;
+pub(crate) mod item_command;
 pub mod item_event;
 #[cfg(test)]
 pub mod item_fixtures;

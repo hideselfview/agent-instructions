@@ -189,6 +189,13 @@ process ends.
       model, folder and log), and runs until the agent's process ends. Then it
       prints the agent's last result whole and the exit status, and exits
       with the status when it is not 0.
+      - When the process ends, the same write that records the end stops each
+        of the agent's items that still runs, as `builds item stop` does: the
+        item goes back to ready, keeps its worktree and branch when they hold
+        work origin/main lacks, and loses the claim. An item that landed or
+        finished is closed and stays so, and an item that another agent that
+        runs now has stays running. To continue, take the item again (`builds
+        item take`) and resume the agent (`builds agent resume`).
       - implementing: every N is an item that `builds item take` started, all
         in the same worktrees, with the same brief and the same tier. The
         agent runs in the first worktree, with the model of the items' tier.

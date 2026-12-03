@@ -461,38 +461,9 @@ fn stop(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         return Ok(());
     }
     let every = store::every_lists(&tool.places)?;
-    let mut kept = Vec::new();
-    for running in &item.running {
-        let shared = crate::lists::running::running_in_any(&every, &running.worktree)
-            .into_iter()
-            .any(|(lists, other)| !(lists.project == store.project && other.id == id));
-        let git = match crate::side_git::read(Path::new(&running.worktree)) {
-            Ok(git) => git,
-            Err(error) => fail!("reading {}: {error}", running.worktree),
-        };
-        if !shared && (!git.ahead.is_empty() || git.uncommitted > 0) {
-            kept.push(kept_work::KeptWork {
-                worktree: running.worktree.clone(),
-                branch: running.branch.clone(),
-                since: stamp.clone(),
-            });
-        }
-    }
+    let kept = work_to_keep(&every, &store.project, item, &[id], &stamp)?;
     store.write(&stamp, &format!("item stop {id}"), |db| {
-        open_item(&store::read(db)?, id)?;
-        running::stop(db, id, &stamp)?;
-        if !kept.is_empty() {
-            kept_work::keep(db, id, &kept)?;
-        }
-        add_note(
-            db,
-            id,
-            Note {
-                at: stamp.at,
-                by: stamp.by.clone(),
-                text: format!("stopped: {why}"),
-            },
-        )
+        stop_in(db, id, &stamp, &why, &kept)
     })?;
     if kept.is_empty() {
         note(format!("stopped {id}; it is back in the queue"));
@@ -506,12 +477,68 @@ fn stop(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The worktrees open item <item> of project <project> keeps when its run
+/// stops at <stamp> together with the items <stopping> of the project: each
+/// worktree it runs in, where no item but those runs and that holds work origin/main lacks (commits, or files not committed). Reads
+/// the worktrees' git state, so it runs before the store's write.
+pub fn work_to_keep(
+    every: &[Lists],
+    project: &str,
+    item: &Item,
+    stopping: &[Id],
+    stamp: &Stamp,
+) -> Result<Vec<kept_work::KeptWork>> {
+    let mut kept = Vec::new();
+    for running in &item.running {
+        let shared = crate::lists::running::running_in_any(every, &running.worktree)
+            .into_iter()
+            .any(|(lists, other)| !(lists.project == project && stopping.contains(&other.id)));
+        let git = match crate::side_git::read(Path::new(&running.worktree)) {
+            Ok(git) => git,
+            Err(error) => fail!("reading {}: {error}", running.worktree),
+        };
+        if !shared && (!git.ahead.is_empty() || git.uncommitted > 0) {
+            kept.push(kept_work::KeptWork {
+                worktree: running.worktree.clone(),
+                branch: running.branch.clone(),
+                since: stamp.clone(),
+            });
+        }
+    }
+    Ok(kept)
+}
+
+/// The store changes of stopping running item <id>, inside a write: its run
+/// ends, it keeps <kept> (from `work_to_keep`), and it gets a note with <why>.
+pub fn stop_in(
+    db: &Connection,
+    id: Id,
+    stamp: &Stamp,
+    why: &str,
+    kept: &[kept_work::KeptWork],
+) -> Result<()> {
+    open_item(&store::read(db)?, id)?;
+    running::stop(db, id, stamp)?;
+    if !kept.is_empty() {
+        kept_work::keep(db, id, kept)?;
+    }
+    add_note(
+        db,
+        id,
+        Note {
+            at: stamp.at,
+            by: stamp.by.clone(),
+            text: format!("stopped: {why}"),
+        },
+    )
+}
+
 /// Removes the claim of each worktree <kept> names, which item <id> keeps,
 /// and says each it removed. Says how many it removed. When <only_stale>
 /// (the item kept the worktrees in an earlier stop), a claim made since the
 /// keep is a new agent's and stays. A removal that fails stops here and names
 /// the worktree and the command that finishes the job.
-fn remove_claims(id: Id, kept: &[kept_work::KeptWork], only_stale: bool) -> Result<usize> {
+pub fn remove_claims(id: Id, kept: &[kept_work::KeptWork], only_stale: bool) -> Result<usize> {
     let mut removed = 0;
     for place in kept {
         let worktree = place.worktree.as_str();
