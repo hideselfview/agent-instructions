@@ -328,7 +328,7 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             cargo_place::note_runs_here(named.as_deref(), &why);
             (
                 Choice::Here(why),
-                Reserved::Held(reserve_here(&places, priority, &what, &say)?),
+                Reserved::Held(reserve_here(&places, &ssh, priority, &what, &say)?),
             )
         }
         (None, None) => {
@@ -412,7 +412,7 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             &mut reservation,
             Reserved::Inherited(cores),
         ));
-        reservation = Reserved::Held(reserve_here(&places, priority, &what, &say)?);
+        reservation = Reserved::Held(reserve_here(&places, &ssh, priority, &what, &say)?);
     }
     let cores = reservation.cores();
     let (host, load) = match (&job, picked) {
@@ -818,17 +818,18 @@ impl Reserved {
     }
 }
 
-/// Reserves the cores of a cargo run on this Mac, waiting in line while it
-/// has none unreserved.
+/// Reserves the cores and memory of a cargo run on this Mac, waiting in line
+/// while it has too few cores unreserved or too little memory free.
 pub fn reserve_here(
     places: &Places,
+    ssh: &crate::host::Ssh,
     priority: crate::reservations::Priority,
     what: &str,
     say: &dyn Fn(String),
 ) -> Result<crate::reservations::Reservation> {
     let local = crate::host::Host::local();
     let hosts = [crate::reservations::Capacity {
-        host: local.name,
+        host: local.name.clone(),
         cores: local.cores,
     }];
     match crate::reservations::reserve(
@@ -839,6 +840,7 @@ pub fn reserve_here(
             what,
             hosts: &hosts,
             preferred: None,
+            available: &|_| crate::host_memory::available_kib(places, ssh, &local),
         },
         say,
         &crate::lock::takeover_stopped,

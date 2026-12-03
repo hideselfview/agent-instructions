@@ -2,8 +2,10 @@
 //! a host can show a load inside its band while it swaps, and every build on
 //! it then slows down. The probe script (host.rs) prints the values here: the
 //! kernel's memory pressure level, which decides whether the host is over its
-//! band, and the free share and swap in use, which `builds health` only
-//! reports (macOS keeps swap allocated long after pressure ends).
+//! band, the free share and swap in use, which `builds health` only reports
+//! (macOS keeps swap allocated long after pressure ends), and the memory the
+//! kernel can give without swapping, which decides whether a host has the
+//! memory a job reserves (reservations.rs).
 
 use std::ops::ControlFlow;
 
@@ -55,6 +57,14 @@ pub struct Memory {
     pub free_percent: u32,
     /// The swap in use, in MiB.
     pub swap_used_mib: f64,
+    /// The memory the kernel can give without swapping, in KiB: on macOS the
+    /// free pages, the file-backed pages, whose contents it drops and reads
+    /// again from their files, and the purgeable pages, which apps marked as
+    /// memory it may drop; MemAvailable on Linux. On macOS this leaves out
+    /// the inactive pages of apps' own memory, which the kernel frees only by
+    /// compressing or swapping them, and which `memory_pressure` counts as
+    /// free.
+    pub available_kib: u64,
     pub pressure: Pressure,
     /// How many MiB the swap in use grew over the last
     /// `swap_readings::WINDOW_SECONDS` seconds, as the earlier probes of the
@@ -105,19 +115,21 @@ impl Short {
 ///
 /// On macOS the kernel reports its own pressure level, `memory_pressure` the
 /// free share, and awk turns the unit of `vm.swapusage`'s used amount (K, M
-/// or G) into MiB. Linux reports no level of its own, so the script judges
-/// one from /proc/meminfo's MemAvailable, the memory the kernel can give
-/// without swapping: warning under 10% of MemTotal and critical under 5%,
-/// with that share as the free share and SwapTotal less SwapFree as the swap
-/// in use.
+/// or G) into MiB, and the page counts of `Memory::available_kib` into KiB.
+/// Linux reports no level of its own, so the script judges one from
+/// /proc/meminfo's MemAvailable, the memory the kernel can give without
+/// swapping: warning under 10% of MemTotal and critical under 5%, with that
+/// share as the free share, MemAvailable as the memory available, and
+/// SwapTotal less SwapFree as the swap in use.
 pub const SCRIPT: &str = r#"case "$os" in
 Darwin)
   echo memory_free_percent=$(memory_pressure | awk '/free percentage/{gsub("%","",$NF); print $NF}')
   echo memory_pressure_level=$(sysctl -n kern.memorystatus_vm_pressure_level)
   echo swap_used_mib=$(sysctl -n vm.swapusage | awk '{for(i=1;i<=NF;i++) if($i=="used"){v=$(i+2); u=substr(v,length(v)); n=substr(v,1,length(v)-1)+0; if(u=="G")n*=1024; else if(u=="K")n/=1024; printf "%.2f", n}}')
+  echo memory_available_kib=$(sysctl -n hw.pagesize vm.page_free_count vm.page_pageable_external_count vm.page_purgeable_count | awk 'NR==1{size=$1} NR>1{pages+=$1} END{printf "%d", pages*size/1024}')
   ;;
 *)
-  awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{st=$2} /^SwapFree:/{sf=$2} END{p=int(a*100/t); l=1; if(p<10)l=2; if(p<5)l=4; print "memory_free_percent=" p; print "memory_pressure_level=" l; printf "swap_used_mib=%.2f\n", (st-sf)/1024}' /proc/meminfo
+  awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{st=$2} /^SwapFree:/{sf=$2} END{p=int(a*100/t); l=1; if(p<10)l=2; if(p<5)l=4; print "memory_free_percent=" p; print "memory_available_kib=" a; print "memory_pressure_level=" l; printf "swap_used_mib=%.2f\n", (st-sf)/1024}' /proc/meminfo
   ;;
 esac"#;
 
@@ -138,11 +150,16 @@ impl Memory {
         let Ok(swap_used_mib) = swap.parse::<f64>() else {
             fail!("the host's swap in use is not a number of MiB: {swap:?}");
         };
+        let available = value("memory_available_kib")?;
+        let Ok(available_kib) = available.parse::<u64>() else {
+            fail!("the host's memory available is not a number of KiB: {available:?}");
+        };
         let level = value("memory_pressure_level")?;
         let pressure = Pressure::parse(level)?;
         Ok(Memory {
             free_percent,
             swap_used_mib,
+            available_kib,
             pressure,
             swap_grew_mib: None,
         })
@@ -198,6 +215,7 @@ impl Memory {
         Memory {
             free_percent: 80,
             swap_used_mib: 0.0,
+            available_kib: 32 * 1024 * 1024,
             pressure: Pressure::Normal,
             swap_grew_mib: None,
         }
@@ -274,6 +292,20 @@ pub fn hold_for_host_memory(
             Ok(Ran::Finished)
         },
     )
+}
+
+/// The memory <host> can give without swapping now, in KiB
+/// (`Memory::available_kib`, host.rs `read_memory`): what the ledger counts
+/// a host's free memory from (reservations.rs). A test's stand-in system has
+/// no memory of its own, so this Mac has room there for every job's memory.
+pub fn available_kib(places: &crate::places::Places, ssh: &Ssh, host: &Host) -> Result<u64> {
+    if host.target.is_none() && ssh.system().is_stand_in() {
+        return Ok(u64::MAX);
+    }
+    match crate::host::read_memory(places, ssh, host) {
+        Ok(memory) => Ok(memory.available_kib),
+        Err(error) => fail!("{error}"),
+    }
 }
 
 #[cfg(test)]

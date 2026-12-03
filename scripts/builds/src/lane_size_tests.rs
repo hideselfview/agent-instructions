@@ -63,7 +63,7 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
         let idle = (100.0 - 100.0 * load / f64::from(cores)).max(0.0);
         std::fs::write(
             self.scratch.dir.join("probe"),
-            format!("os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\ncpu_idle_percent={idle}\nmemory_free_percent=80\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"),
+            format!("os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\ncpu_idle_percent={idle}\nmemory_free_percent=80\nmemory_available_kib=33554432\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"),
         )
         .unwrap();
     }
@@ -74,7 +74,7 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
         let dir = crate::reservations::dir_of(&self.places);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("reserved.{}.{}", std::process::id(), cores));
-        std::fs::write(&path, format!("{host}\t{cores}\ta test's step\n")).unwrap();
+        std::fs::write(&path, format!("{host}\t{cores}\t0\ta test's step\n")).unwrap();
         Reserved(path)
     }
 
@@ -707,7 +707,7 @@ fn a_lock_on_the_file_of_a_checkout_removed_and_added_again_is_gone() {
 fn this_mac(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe, String> {
     let idle = (100.0 - 100.0 * load / f64::from(cores)).max(0.0);
     crate::host::parse_probe(&format!(
-        "os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\ncpu_idle_percent={idle}\nmemory_free_percent=80\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"
+        "os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\ncpu_idle_percent={idle}\nmemory_free_percent=80\nmemory_available_kib=33554432\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"
     ))
     .map_err(|error| error.text())
 }

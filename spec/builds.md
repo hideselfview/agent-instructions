@@ -136,9 +136,21 @@ The spec uses these words:
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
 - Each cargo run and each step of an app build takes the cores it can use, up to
-  4 (2 for a step that runs in the simulator or takes shots), and starts as soon
-  as a host has 2 cores free. No host leaves 2 or more cores free while a job
-  that can run there waits. Jobs that wait start in line order.
+  4 (2 for a step that runs in the simulator or takes shots), and reserves the
+  memory its kind of step takes, as it reserves cores. A step starts once its
+  host has 2 cores free and the memory the step takes. No host leaves 2 or more
+  cores free while a job that can run there waits, and a job can run there only
+  when the host also has its memory free. Jobs that wait start in line order,
+  and no job takes the memory of a host that a job ahead of it waits for.
+- builds takes each kind of step's memory from the peak memory that the hosts
+  measured for their app build steps, and from a measured cargo run: 8 GiB for
+  an xcodebuild step, 6.5 GiB for a Gradle step, 6 GiB for a step that runs in
+  the simulator or takes shots, and 5 GiB for a cargo run.
+- builds counts a host's free memory as the memory its kernel can give without
+  swapping, never as the free share that `memory_pressure` prints, less the
+  memory of every job that runs there. A host where no job runs takes a job
+  whatever its free memory, and the hold on swap growth and memory pressure
+  guards the memory that no job reserves.
 - Each checkout builds into its own folders on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.

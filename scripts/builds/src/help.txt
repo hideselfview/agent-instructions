@@ -956,19 +956,34 @@ run and every step of an app build reserves some of them before it starts: up
 to 4 for a cargo run, an xcodebuild step or a Gradle step, and up to 2 for a
 step that runs in the simulator or takes shots (at most the host's cores).
 builds runs the job on a host with at least 2 unreserved cores (or all the
-cores of a host that has fewer), reserving as many as the job asks for or the
-host has free, whichever is fewer, so no host keeps 2 cores idle while a job
-waits for it. The job runs capped to the cores it reserved: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
+cores of a host that has fewer) and the job's memory free, reserving as many
+cores as the job asks for or the host has free, whichever is fewer, so no host
+keeps 2 cores idle while a job that fits its memory waits for it. The job runs capped to the cores it reserved: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
 commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
 the test threads. A `builds cargo` run inside a step reserves nothing more.
-A job for which no host has 2 unreserved cores waits, says so each minute (the wait does not count
-against a step's time limit), and starts when a reservation ends. Waiting jobs
-take freed cores in this order, then by when they began to wait: the person's
+
+Each job also reserves the memory that its kind of job takes: 8 GiB for an
+xcodebuild step, 6.5 GiB for a Gradle step, 6 GiB for a step that runs in the
+simulator or takes shots, and 5 GiB for a cargo or lake run. builds took these
+figures from the peak memory that the hosts measured for their app build
+steps, and from a measured cargo run. A host's free memory is the memory its
+kernel can give without swapping (on macOS the free pages, the file contents
+it can drop and the memory apps marked as purgeable; MemAvailable on Linux),
+less the memory of every job that runs there. A host where no job runs takes
+a job whatever its free memory.
+
+A job for which no host has 2 unreserved cores and its memory free waits, says so each minute (the wait does not count
+against a step's time limit), and starts when a reservation ends or the
+host's memory frees: a job that waits for memory reads it again every 15
+seconds. Waiting jobs
+take freed cores and memory in this order, then by when they began to wait: the person's
 own builds (run from a main checkout), then the builds of items placed first
-in the queue, then every other job. builds never stops a running job to make
+in the queue, then every other job, and no job takes the memory of a host
+that a job ahead of it waits for. builds never stops a running job to make
 room. `builds host list` and `builds health` show each host's reserved and
-total cores, what holds them and what waits. A host under memory pressure
-still holds a step (APP BUILDS).
+total cores, its reserved memory, what holds them and what waits. A host under
+memory pressure, or whose swap grows, still holds a step (APP BUILDS): the
+hold guards the memory that no job reserves.
 
 
 WEB PICTURES

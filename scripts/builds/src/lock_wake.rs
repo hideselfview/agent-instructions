@@ -328,6 +328,7 @@ impl Change {
         _exits: &[i32],
         _waiting_for: &str,
         _stopped: &dyn Fn() -> bool,
+        _deadline: Option<std::time::Instant>,
     ) -> Result<bool> {
         unreachable!("Change::start fails off macOS")
     }
@@ -379,15 +380,17 @@ impl Change {
     }
 
     /// Blocks until the folder changed since `start` or since the last
-    /// `wait`, or a process of <exits> exits (one that has exited already
-    /// counts), and returns true; returns false as soon as <stopped> says a
-    /// takeover stopped this build. A stop signal fails the wait (lock.rs
-    /// `refuse_when_stopped`), saying the build <waiting_for>.
+    /// `wait`, a process of <exits> exits (one that has exited already
+    /// counts), or <deadline> passes, and returns true; returns false as soon
+    /// as <stopped> says a takeover stopped this build. A stop signal fails
+    /// the wait (lock.rs `refuse_when_stopped`), saying the build
+    /// <waiting_for>.
     pub fn wait(
         &self,
         exits: &[i32],
         waiting_for: &str,
         stopped: &dyn Fn() -> bool,
+        deadline: Option<std::time::Instant>,
     ) -> Result<bool> {
         for pid in exits {
             match self.wake.kqueue.watch_exit(*pid) {
@@ -403,11 +406,11 @@ impl Change {
                 return Ok(false);
             }
             crate::lock::refuse_when_stopped(&format!("waited for {waiting_for}"))?;
-            let reported = self
-                .wake
-                .kqueue
-                .wait(&mut events, None)
-                .context(|| "Builds could not wait for a change".to_string())?;
+            let reported = match self.wake.kqueue.wait(&mut events, deadline) {
+                Ok(reported) => reported,
+                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return Ok(true),
+                Err(error) => fail!("Builds could not wait for a change: {error}"),
+            };
             let mut changed = false;
             for event in reported {
                 match event.filter {

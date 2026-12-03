@@ -332,7 +332,7 @@ fn fill(places: &Places, host: &str, cores: u32) -> crate::reservations::Reserva
         std::process::id(),
         900_000 + cores
     ));
-    std::fs::write(&path, format!("{host}\t{cores}\ta full host\n")).unwrap();
+    std::fs::write(&path, format!("{host}\t{cores}\t0\ta full host\n")).unwrap();
     crate::reservations::Reservation::for_test(path, host, cores)
 }
 

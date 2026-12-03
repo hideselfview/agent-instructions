@@ -1,13 +1,29 @@
-//! Core reservations, the way Kubernetes schedules by CPU requests. Each host
-//! has its cores as capacity. Every `builds cargo` run and every step of an
-//! app build asks for up to a number of cores (`Job`) and starts on a host
-//! with at least `LEAST` unreserved cores, reserving what the host has free up
-//! to that number. It runs capped to the cores it got: cargo's `-j`, the test
-//! threads, and `BUILDS_CORES` for the commands of a step, which pass it to
-//! xcodebuild's `-jobs` and Gradle's `--max-workers`. So no host keeps `LEAST`
-//! or more cores unreserved while a job that can run there waits. A job that
-//! fits nowhere waits in line, and starts when a reservation ends. No load
-//! average decides anything.
+//! Core and memory reservations, the way Kubernetes schedules by CPU and
+//! memory requests. Each host has its cores as capacity. Every `builds cargo`
+//! run and every step of an app build asks for up to a number of cores and
+//! for the memory its kind of job takes (`Job`), and starts on a host with at
+//! least `LEAST` unreserved cores and that memory free, reserving what the
+//! host has free up to that number of cores, and the whole memory. It runs
+//! capped to the cores it got: cargo's `-j`, the test threads, and
+//! `BUILDS_CORES` for the commands of a step, which pass it to xcodebuild's
+//! `-jobs` and Gradle's `--max-workers`. So no host keeps `LEAST` or more
+//! cores unreserved while a job that can run there waits. A job that fits
+//! nowhere waits in line, and starts when a reservation ends or the host's
+//! memory frees. No load average decides anything.
+//!
+//! A host's free memory is the memory its kernel can give without swapping
+//! now (host_memory.rs `Memory::available_kib`), less all the memory the jobs
+//! running there reserved. A job's memory counts in both once it has taken
+//! it, and so a host runs fewer jobs than its memory could hold: the count
+//! never reads the memory of one job, which the measures of a step read only
+//! once it ends (step_measure.rs), and never counts a job that has yet to
+//! take its memory as free. The memory that no job reserved, such as booted
+//! simulators, build daemons that outlive their step and the person's own
+//! apps, takes its share through the kernel's count, and the hold on swap
+//! growth and pressure guards it (host_memory.rs `Memory::short`). A host
+//! where no job holds a reservation takes a job whatever its free memory:
+//! only memory that no job reserved keeps it short there, and a job that
+//! waited for it would wait while the host runs nothing.
 //!
 //! This Mac places every job, so the ledger is a folder here, `reservations`
 //! beside the file `hosts`: one file per reservation, `reserved.<pid>.<n>`,
@@ -23,13 +39,17 @@
 //! items placed first, then the rest), and within a priority in the order they
 //! began to wait, for each host: a job takes no host that a job ahead of it
 //! still waits for. Every job needs the same `LEAST` cores, so a job ahead
-//! waits for a host only while that host has fewer than `LEAST` cores free,
-//! and the jobs behind it could not start there either: line order costs no
-//! idle core. A running job is never stopped to make room, and keeps the cores
-//! it got.
+//! that waits for a host's cores waits only while that host has fewer than
+//! `LEAST` cores free, and the jobs behind it could not start there either.
+//! A job ahead that waits for a host's memory keeps the jobs behind it off
+//! that host even when one of them needs less memory: none takes the memory
+//! the job ahead waits for. A running job is never stopped to make room, and
+//! keeps the cores and memory it got.
 //! A waiting job sleeps in a kqueue that watches the folder and the processes
 //! that hold reservations (lock_wake.rs `Change`), and reads the ledger again
-//! when an entry is added or removed or a holder exits.
+//! when an entry is added or removed or a holder exits. A job that a host's
+//! memory keeps waiting also reads again every `MEMORY_POLL_SECONDS`, since
+//! memory that no job reserved frees with no change to the ledger.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -48,6 +68,27 @@ pub const XCODEBUILD: u32 = 4;
 pub const GRADLE: u32 = 4;
 /// Cores an app build's simulator or shots step asks for.
 pub const SIMULATOR: u32 = 2;
+
+// The memory each kind of job takes, in MiB, rounded up to half a GiB. The
+// figures of the app build steps are the 90th percentile of the peak memory
+// their steps had (app_build_step_peaks.sql) over the 402 app build steps
+// that m1 and this Mac ran on 2026-12-02 and 2026-12-03. A peak counts the
+// build daemons (sccache's server, XCBBuildService) that the steps running
+// at the same time share, so a step that ran alone took less. Xcodebuild
+// steps peaked at 5633 MiB at the median and 8122 at the 90th percentile,
+// Gradle steps at 3272 and 6406, and simulator and shots steps at 2599 and
+// 5970. No cargo run records its memory: a `builds cargo test` of builds
+// itself on this Mac on 2026-12-03, which compiled the crate and its
+// tests, peaked at 4687 MiB (step_measure.rs).
+
+/// Memory a `builds cargo` or `builds lake` run reserves.
+pub const CARGO_MIB: u64 = 5120;
+/// Memory an app build's xcodebuild step reserves.
+pub const XCODEBUILD_MIB: u64 = 8192;
+/// Memory an app build's Gradle step reserves.
+pub const GRADLE_MIB: u64 = 6656;
+/// Memory an app build's simulator or shots step reserves.
+pub const SIMULATOR_MIB: u64 = 6144;
 
 /// The variable that tells the commands of a step, and the `builds cargo` runs
 /// among them, how many cores the step reserved. A command that starts a
@@ -80,6 +121,16 @@ impl Job {
             Job::Xcodebuild => XCODEBUILD,
             Job::Gradle => GRADLE,
             Job::Simulator => SIMULATOR,
+        }
+    }
+
+    /// The memory the job reserves, in KiB.
+    pub fn memory_kib(self) -> u64 {
+        1024 * match self {
+            Job::Cargo => CARGO_MIB,
+            Job::Xcodebuild => XCODEBUILD_MIB,
+            Job::Gradle => GRADLE_MIB,
+            Job::Simulator => SIMULATOR_MIB,
         }
     }
 
@@ -219,26 +270,32 @@ pub struct Ask<'a> {
     /// The host the job prefers while it has room for the job: the warm host
     /// of a cargo run, the host of an agent's own checkout.
     pub preferred: Option<&'a str>,
+    /// The memory the host of each name in <hosts> can give without
+    /// swapping now, in KiB (host_memory.rs `available_kib`), which the job
+    /// reads again each time it looks for room.
+    pub available: &'a (dyn Fn(&str) -> Result<u64> + Sync),
 }
 
-/// The cores a job holds on a host until the value drops, which deletes the
-/// ledger's record of them.
+/// The cores and memory a job holds on a host until the value drops, which
+/// deletes the ledger's record of them.
 #[derive(Debug)]
 pub struct Reservation {
     path: PathBuf,
     pub host: String,
     pub cores: u32,
+    pub memory_kib: u64,
 }
 
 impl Reservation {
-    /// A reservation of <cores> of <host> whose record is <path>, which a
-    /// test wrote.
+    /// A reservation of <cores> of <host> and no memory, whose record is
+    /// <path>, which a test wrote.
     #[cfg(test)]
     pub fn for_test(path: PathBuf, host: &str, cores: u32) -> Reservation {
         Reservation {
             path,
             host: host.to_string(),
             cores,
+            memory_kib: 0,
         }
     }
 }
@@ -251,9 +308,10 @@ impl Drop for Reservation {
             && error.kind() != std::io::ErrorKind::NotFound
         {
             note(format!(
-                "builds could not remove {}, which keeps {} cores of {} reserved until this process ends: {error}",
+                "builds could not remove {}, which keeps {} cores and {} of memory of {} reserved until this process ends: {error}",
                 self.path.display(),
                 self.cores,
+                crate::text::human(self.memory_kib),
                 self.host
             ));
         }
@@ -286,6 +344,7 @@ pub struct Held {
     pub pid: i32,
     pub host: String,
     pub cores: u32,
+    pub memory_kib: u64,
     pub what: String,
 }
 
@@ -319,12 +378,21 @@ pub struct Ledger {
     pub waiting: Vec<Waiter>,
 }
 
+/// What the reservations on one host hold together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Use {
+    pub cores: u32,
+    pub memory_kib: u64,
+}
+
 impl Ledger {
-    /// The cores reserved on each host.
-    pub fn reserved_on(&self) -> HashMap<String, u32> {
-        let mut reserved = HashMap::new();
+    /// The cores and memory reserved on each host that has a reservation.
+    pub fn reserved_on(&self) -> HashMap<String, Use> {
+        let mut reserved: HashMap<String, Use> = HashMap::new();
         for held in &self.reserved {
-            *reserved.entry(held.host.clone()).or_insert(0) += held.cores;
+            let used = reserved.entry(held.host.clone()).or_default();
+            used.cores += held.cores;
+            used.memory_kib += held.memory_kib;
         }
         reserved
     }
@@ -415,14 +483,15 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
         };
         let fields: Vec<&str> = text.trim_end_matches('\n').split('\t').collect();
         match (name, &fields[..]) {
-            (Name::Reserved, [host, cores, what]) => {
-                let Ok(cores) = cores.parse() else {
+            (Name::Reserved, [host, cores, memory_kib, what]) => {
+                let (Ok(cores), Ok(memory_kib)) = (cores.parse(), memory_kib.parse()) else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
                 ledger.reserved.push(Held {
                     pid,
                     host: host.to_string(),
                     cores,
+                    memory_kib,
                     what: what.to_string(),
                 });
             }
@@ -469,31 +538,80 @@ pub fn unreserved(places: &Places, hosts: &[Capacity]) -> Result<Vec<(String, u3
     Ok(hosts
         .iter()
         .map(|host| {
-            let used = reserved.get(&host.host).copied().unwrap_or(0);
+            let used = reserved.get(&host.host).map_or(0, |used| used.cores);
             (host.host.clone(), host.cores.saturating_sub(used))
         })
         .collect())
 }
 
-/// The host <ask> gets, with the cores reserved on it, given the cores
-/// <reserved> on each host and the hosts <taken> that jobs ahead in line wait
-/// for. A host has room when it has `Capacity::least` cores unreserved, and the
-/// job reserves what it asks for or the host's unreserved cores when they are
-/// fewer. The choice: the preferred host when it has room for the whole
-/// request, else the host with the most unreserved cores (the first of those
-/// in the order of the hosts on a tie). None when no host has room.
-fn place(ask: &Ask, reserved: &HashMap<String, u32>, taken: &[&str]) -> Option<(String, u32)> {
-    let mut fitting: Vec<(&Capacity, u32, u32)> = Vec::new();
-    for host in ask.hosts {
-        if taken.contains(&host.host.as_str()) {
-            continue;
-        }
-        let used = reserved.get(&host.host).copied().unwrap_or(0);
-        let free = host.cores.saturating_sub(used);
-        if free >= host.least(ask.job) {
-            fitting.push((host, host.request(ask.job).min(free), free));
-        }
+/// What one host of an ask has for its job, given what the reservations
+/// there hold and the memory the host can give without swapping.
+struct Room<'a> {
+    host: &'a Capacity,
+    /// The host's unreserved cores.
+    free: u32,
+    /// Whether the unreserved cores reach `Capacity::least`.
+    cores: bool,
+    /// Whether the host has the job's memory free (`has_memory`).
+    memory: bool,
+}
+
+/// Whether a host whose reservations hold <used>, None for a host with none,
+/// and whose kernel can give <available> KiB without swapping, has the
+/// memory of <job> free: the available memory less the memory of every
+/// reservation there covers the job's, or no job holds a reservation there.
+fn has_memory(used: Option<&Use>, available: u64, job: Job) -> bool {
+    match used {
+        None => true,
+        Some(used) => available.saturating_sub(used.memory_kib) >= job.memory_kib(),
     }
+}
+
+/// What each host of <ask> that no job ahead in line waits for (<taken>)
+/// has for the job, given what <reserved> holds on each host and the memory
+/// <available> says each can give without swapping.
+fn rooms<'a>(
+    ask: &'a Ask,
+    reserved: &HashMap<String, Use>,
+    available: &HashMap<String, u64>,
+    taken: &[&str],
+) -> Vec<Room<'a>> {
+    ask.hosts
+        .iter()
+        .filter(|host| !taken.contains(&host.host.as_str()))
+        .map(|host| {
+            let used = reserved.get(&host.host);
+            let free = host.cores.saturating_sub(used.map_or(0, |used| used.cores));
+            let memory = available.get(&host.host).copied().unwrap_or(0);
+            Room {
+                host,
+                free,
+                cores: free >= host.least(ask.job),
+                memory: has_memory(used, memory, ask.job),
+            }
+        })
+        .collect()
+}
+
+/// The host <ask> gets, with the cores reserved on it, out of <rooms>. A host
+/// has room when it has `Capacity::least` cores unreserved and the job's
+/// memory free, and the job reserves what it asks for or the host's
+/// unreserved cores when they are fewer. The choice: the preferred host when
+/// it has room for the whole request, else the host with the most unreserved
+/// cores (the first of those in the order of the hosts on a tie). None when
+/// no host has room.
+fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32)> {
+    let fitting: Vec<(&Capacity, u32, u32)> = rooms
+        .iter()
+        .filter(|room| room.cores && room.memory)
+        .map(|room| {
+            (
+                room.host,
+                room.host.request(ask.job).min(room.free),
+                room.free,
+            )
+        })
+        .collect();
     let chosen = fitting
         .iter()
         .find(|(host, got, _)| {
@@ -512,15 +630,48 @@ fn place(ask: &Ask, reserved: &HashMap<String, u32>, taken: &[&str]) -> Option<(
     Some((chosen.0.host.clone(), chosen.1))
 }
 
+/// The memory each host of <ask> can give without swapping now, read on all
+/// of them at once.
+fn read_available(ask: &Ask) -> Result<HashMap<String, u64>> {
+    crate::checkout::parallel_map(ask.hosts, |host| {
+        (ask.available)(&host.host).map(|kib| (host.host.clone(), kib))
+    })
+    .into_iter()
+    .collect()
+}
+
+/// How often a job that waits for a host's memory reads it again: memory
+/// that no job reserved frees with no change to the ledger.
+const MEMORY_POLL_SECONDS: u64 = 15;
+
 /// Joins the line, waits until a host of <ask> has room, and returns the
 /// reservation. <say> says that the job waits, at first and again each
 /// minute. Returns None when <stopped> says a takeover stopped this build
-/// while it waited. A stop signal fails the wait.
+/// while it waited. A stop signal fails the wait, and so does a host whose
+/// memory cannot be read.
 pub fn reserve(
     places: &Places,
     ask: &Ask,
     say: &dyn Fn(String),
     stopped: &dyn Fn() -> bool,
+) -> Result<Option<Reservation>> {
+    reserve_polling(
+        places,
+        ask,
+        say,
+        stopped,
+        std::time::Duration::from_secs(MEMORY_POLL_SECONDS),
+    )
+}
+
+/// `reserve`, reading the memory of a host that keeps the job waiting again
+/// every <poll>.
+fn reserve_polling(
+    places: &Places,
+    ask: &Ask,
+    say: &dyn Fn(String),
+    stopped: &dyn Fn() -> bool,
+    poll: std::time::Duration,
 ) -> Result<Option<Reservation>> {
     if ask.hosts.is_empty() {
         fail!("no host can take {}", ask.what);
@@ -550,7 +701,13 @@ pub fn reserve(
         // The watch starts before the ledger is read, so a change made after
         // the reading wakes the wait.
         let change = crate::lock_wake::Change::start(&dir)?;
+        // Read before the ledger: a reservation that ends in between leaves
+        // its job's memory in the reading and in no reservation, which
+        // counts the host's free memory short, never long, and one made in
+        // between counts in full.
+        let available = read_available(ask)?;
         let exits: Vec<i32>;
+        let for_memory: bool;
         {
             let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
             let ledger = read_locked(&dir, &lock)?;
@@ -564,17 +721,27 @@ pub fn reserve(
                 .iter()
                 .flat_map(|waiter| waiter.hosts.iter().map(String::as_str))
                 .collect();
-            if let Some((host, cores)) = place(ask, &ledger.reserved_on(), &taken) {
+            let rooms = rooms(ask, &ledger.reserved_on(), &available, &taken);
+            if let Some((host, cores)) = place(ask, &rooms) {
+                let memory_kib = ask.job.memory_kib();
                 let path = dir.join(format!("reserved.{pid}.{number}"));
-                crate::whole_file::write(&path, format!("{host}\t{cores}\t{}\n", field(ask.what)))?;
+                crate::whole_file::write(
+                    &path,
+                    format!("{host}\t{cores}\t{memory_kib}\t{}\n", field(ask.what)),
+                )?;
                 drop(pending);
-                return Ok(Some(Reservation { path, host, cores }));
+                return Ok(Some(Reservation {
+                    path,
+                    host,
+                    cores,
+                    memory_kib,
+                }));
             }
             let now = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
             if said.is_none_or(|at| now - at >= SAY_EVERY_SECONDS) {
                 said = Some(now);
                 say(format!(
-                    "{}: {} ahead in line, and no host has {} unreserved to take it ({})",
+                    "{}: {} ahead in line, and no host has {} unreserved and {} of memory free to take it ({})",
                     ask.what,
                     ahead.len(),
                     crate::text::counted(
@@ -586,20 +753,30 @@ pub fn reserve(
                         "core",
                         "cores"
                     ),
-                    describe(ask.hosts, &ledger)
+                    crate::text::human(ask.job.memory_kib()),
+                    describe(ask.hosts, &ledger, Some(&available))
                 ));
             }
             exits = ledger.reserved.iter().map(|held| held.pid).collect();
+            for_memory = rooms.iter().any(|room| room.cores && !room.memory);
         }
-        if !change.wait(&exits, ask.what, stopped)? {
+        let deadline = for_memory.then(|| std::time::Instant::now() + poll);
+        if !change.wait(&exits, ask.what, stopped, deadline)? {
             return Ok(None);
         }
     }
 }
 
-/// Each of <hosts> with its reserved and total cores, and what holds them:
-/// "m1 has 8 of 10 cores reserved (bae's mac-1, step test: 4)".
-fn describe(hosts: &[Capacity], ledger: &Ledger) -> String {
+/// Each of <hosts> with its reserved and total cores, its reserved memory,
+/// the memory <available> says it can give without swapping when the caller
+/// read it, and what holds them: "m1 has 8 of 10 cores and 14.0G of memory
+/// reserved, and can give 6.7G without swapping (bae's mac-1, step test: 4
+/// cores, 8.0G)".
+fn describe(
+    hosts: &[Capacity],
+    ledger: &Ledger,
+    available: Option<&HashMap<String, u64>>,
+) -> String {
     let reserved = ledger.reserved_on();
     hosts
         .iter()
@@ -608,13 +785,29 @@ fn describe(hosts: &[Capacity], ledger: &Ledger) -> String {
                 .reserved
                 .iter()
                 .filter(|held| held.host == host.host)
-                .map(|held| format!("{}: {}", held.what, held.cores))
+                .map(|held| {
+                    format!(
+                        "{}: {}, {}",
+                        held.what,
+                        crate::text::counted(held.cores as usize, "core", "cores"),
+                        crate::text::human(held.memory_kib)
+                    )
+                })
                 .collect();
+            let used = reserved.get(&host.host).copied().unwrap_or_default();
             format!(
-                "{} has {} of {} cores reserved{}",
+                "{} has {} of {} cores and {} of memory reserved{}{}",
                 host.host,
-                reserved.get(&host.host).copied().unwrap_or(0),
+                used.cores,
                 host.cores,
+                crate::text::human(used.memory_kib),
+                match available.and_then(|available| available.get(&host.host)) {
+                    Some(kib) => format!(
+                        ", and can give {} without swapping",
+                        crate::text::human(*kib)
+                    ),
+                    None => String::new(),
+                },
                 if holders.is_empty() {
                     String::new()
                 } else {
@@ -626,22 +819,27 @@ fn describe(hosts: &[Capacity], ledger: &Ledger) -> String {
         .join("; ")
 }
 
-/// The lines that say, for each of <hosts>, how many of its cores are
-/// reserved and by what, and which jobs wait for it: for `builds host list`
-/// and health.
+/// The lines that say, for each of <hosts>, how many of its cores and how
+/// much memory are reserved and by what, and which jobs wait for it: for
+/// `builds host list` and health.
 pub fn lines(places: &Places, hosts: &[Capacity]) -> Result<Vec<String>> {
     let dir = dir_of(places);
     if !dir.is_dir() {
         return Ok(hosts
             .iter()
-            .map(|host| format!("{} has 0 of {} cores reserved", host.host, host.cores))
+            .map(|host| {
+                format!(
+                    "{} has 0 of {} cores and 0M of memory reserved",
+                    host.host, host.cores
+                )
+            })
             .collect());
     }
     let ledger = read(places)?;
     let mut lines = Vec::new();
     for host in hosts {
         let capacity = std::slice::from_ref(host);
-        let mut line = describe(capacity, &ledger);
+        let mut line = describe(capacity, &ledger, None);
         let waiting: Vec<String> = ledger
             .waiting
             .iter()

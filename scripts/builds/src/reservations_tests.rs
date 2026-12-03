@@ -1,6 +1,15 @@
 use super::*;
 use crate::testing::Scratch;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{Receiver, Sender, channel};
+
+const GIB: u64 = 1024 * 1024;
+
+/// The memory of a host that has room for every job's.
+fn plenty(_host: &str) -> Result<u64> {
+    Ok(64 * GIB)
+}
 
 fn capacity(host: &str, cores: u32) -> Capacity {
     Capacity {
@@ -16,11 +25,15 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         what: "a test",
         hosts,
         preferred,
+        available: &plenty,
     }
 }
 
+/// How often a test's job that waits for memory reads it again.
+const POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
 fn take(places: &Places, ask: &Ask) -> Reservation {
-    reserve(places, ask, &|_| {}, &|| false)
+    reserve_polling(places, ask, &|_| {}, &|| false, POLL)
         .unwrap()
         .expect("nothing stopped the wait")
 }
@@ -34,7 +47,7 @@ fn two_jobs_that_fit_run_at_once_on_one_host() {
     let second = take(&places, &ask(Job::Xcodebuild, &hosts, None));
     assert_eq!((first.host.as_str(), first.cores), ("mac", 4));
     assert_eq!((second.host.as_str(), second.cores), ("mac", 4));
-    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"].cores, 8);
 }
 
 /// A job that asks on its own thread: the handle returns its reservation,
@@ -47,18 +60,39 @@ fn start_waiter(
     name: &'static str,
     got: &Sender<&'static str>,
 ) -> std::thread::JoinHandle<Reservation> {
-    let (places, hosts, got) = (places.clone(), hosts.to_vec(), got.clone());
+    let memory = Arc::new(AtomicU64::new(64 * GIB));
+    start_waiter_with(places, hosts, (job, priority, &memory), name, got)
+}
+
+/// `start_waiter` for hosts that can give the memory <memory> says, read
+/// each time the job looks for room.
+fn start_waiter_with(
+    places: &Places,
+    hosts: &[Capacity],
+    (job, priority, memory): (Job, Priority, &Arc<AtomicU64>),
+    name: &'static str,
+    got: &Sender<&'static str>,
+) -> std::thread::JoinHandle<Reservation> {
+    let (places, hosts, got, memory) = (
+        places.clone(),
+        hosts.to_vec(),
+        got.clone(),
+        Arc::clone(memory),
+    );
     let (said, waits): (Sender<()>, Receiver<()>) = channel();
     let handle = std::thread::spawn(move || {
+        let available = |_: &str| Ok(memory.load(Ordering::SeqCst));
         let mut asked = ask(job, &hosts, None);
         asked.priority = priority;
-        let reserved = reserve(
+        asked.available = &available;
+        let reserved = reserve_polling(
             &places,
             &asked,
             &|_| {
                 said.send(()).ok();
             },
             &|| false,
+            POLL,
         )
         .unwrap()
         .expect("nothing stopped the wait");
@@ -92,7 +126,7 @@ fn a_job_that_does_not_fit_waits_and_starts_when_a_reservation_ends() {
     drop(first);
     assert_eq!(received.recv(), Ok("third"));
     let third = waiter.join().unwrap();
-    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"].cores, 8);
     drop(third);
 }
 
@@ -195,7 +229,7 @@ fn the_reserved_cores_of_a_host_never_pass_its_cores_under_concurrent_placements
             let (places, hosts) = (places.clone(), hosts.clone());
             std::thread::spawn(move || {
                 let reserved = take(&places, &ask(Job::Cargo, &hosts, None));
-                let on = read(&places).unwrap().reserved_on()["mac"];
+                let on = read(&places).unwrap().reserved_on()["mac"].cores;
                 drop(reserved);
                 on
             })
@@ -219,7 +253,7 @@ fn a_reservation_of_a_process_that_ended_counts_for_nothing() {
     let dir = dir_of(&places);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join(format!("reserved.{pid}.0"));
-    std::fs::write(&file, "mac\t8\tcargo\ta run that ended\n").unwrap();
+    std::fs::write(&file, "mac\t8\t0\ta run that ended\n").unwrap();
     assert!(read(&places).unwrap().reserved.is_empty());
     assert!(!file.exists(), "the read deletes the record");
     let hosts = [capacity("mac", 8)];
@@ -227,17 +261,23 @@ fn a_reservation_of_a_process_that_ended_counts_for_nothing() {
 }
 
 #[test]
-fn the_lines_say_each_hosts_reserved_and_total_cores_and_who_waits() {
+fn the_lines_say_each_hosts_reserved_and_total_cores_its_reserved_memory_and_who_waits() {
     let scratch = Scratch::new("cores-lines");
     let places = scratch.places();
     let hosts = [capacity("mac", 8)];
     assert_eq!(
         lines(&places, &hosts).unwrap(),
-        ["mac has 0 of 8 cores reserved"]
+        ["mac has 0 of 8 cores and 0M of memory reserved"]
     );
     let held = take(&places, &ask(Job::Cargo, &hosts, None));
     let said = lines(&places, &hosts).unwrap();
-    assert_eq!(said, ["mac has 4 of 8 cores reserved (a test: 4)"]);
+    assert_eq!(
+        said,
+        [format!(
+            "mac has 4 of 8 cores and {memory} of memory reserved (a test: 4 cores, {memory})",
+            memory = crate::text::human(Job::Cargo.memory_kib())
+        )]
+    );
     drop(held);
 }
 
@@ -288,7 +328,7 @@ fn a_job_first_in_line_starts_with_the_cores_that_are_free_when_they_are_at_leas
         .collect();
     let fourth = take(&places, &ask(Job::Cargo, &hosts, None));
     assert_eq!(fourth.cores, 2);
-    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 14);
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"].cores, 14);
     drop(held);
     drop(fourth);
 }
@@ -314,7 +354,7 @@ fn a_job_waits_while_fewer_than_two_cores_are_free_and_takes_what_frees_up() {
     assert_eq!(received.recv(), Ok("third"));
     let third = waiter.join().unwrap();
     assert_eq!(third.cores, 4);
-    assert!(read(&places).unwrap().reserved_on()["mac"] <= 9);
+    assert!(read(&places).unwrap().reserved_on()["mac"].cores <= 9);
     drop((second, third));
 }
 
@@ -340,4 +380,113 @@ fn a_job_prefers_a_host_that_gives_its_full_request_over_a_preferred_host_with_t
     let _rest2 = take(&places, &ask(Job::Cargo, &[capacity("mac", 14)], None));
     let last = take(&places, &ask(Job::Cargo, &hosts, Some("m1")));
     assert_eq!(last.cores, 2);
+}
+
+#[test]
+fn a_job_waits_for_the_memory_a_running_job_reserved_and_starts_when_it_ends() {
+    let scratch = Scratch::new("memory-wait");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let memory = Arc::new(AtomicU64::new(10 * GIB));
+    let available = |_: &str| Ok(memory.load(Ordering::SeqCst));
+    let mut asked = ask(Job::Xcodebuild, &hosts, None);
+    asked.available = &available;
+    let first = take(&places, &asked);
+    assert_eq!(first.memory_kib, Job::Xcodebuild.memory_kib());
+    // 10G less the 8G the first job reserved leaves less than a Gradle
+    // step's memory, though 10 cores are free.
+    let (got, received) = channel();
+    let waiter = start_waiter_with(
+        &places,
+        &hosts,
+        (Job::Gradle, Priority::Normal, &memory),
+        "gradle",
+        &got,
+    );
+    assert_eq!(read(&places).unwrap().waiting.len(), 1);
+    drop(first);
+    assert_eq!(received.recv(), Ok("gradle"));
+    let used = read(&places).unwrap().reserved_on()["mac"];
+    assert_eq!(used.memory_kib, Job::Gradle.memory_kib());
+    drop(waiter.join().unwrap());
+}
+
+#[test]
+fn a_host_with_no_reservation_takes_a_job_whatever_its_free_memory() {
+    let scratch = Scratch::new("memory-empty-host");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let available = |_: &str| Ok(GIB);
+    let mut asked = ask(Job::Xcodebuild, &hosts, None);
+    asked.available = &available;
+    assert_eq!(take(&places, &asked).host, "mac");
+}
+
+#[test]
+fn a_job_that_waits_for_memory_starts_once_memory_no_job_reserved_frees() {
+    let scratch = Scratch::new("memory-frees");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let _holder = take(&places, &ask(Job::Simulator, &hosts, None));
+    // The kernel can give 8G, of which the running job reserved 6G.
+    let memory = Arc::new(AtomicU64::new(8 * GIB));
+    let (got, received) = channel();
+    let waiter = start_waiter_with(
+        &places,
+        &hosts,
+        (Job::Gradle, Priority::Normal, &memory),
+        "gradle",
+        &got,
+    );
+    assert_eq!(read(&places).unwrap().waiting.len(), 1);
+    // Memory no job reserved frees, and the ledger does not change.
+    memory.store(20 * GIB, Ordering::SeqCst);
+    assert_eq!(received.recv(), Ok("gradle"));
+    drop(waiter.join().unwrap());
+}
+
+#[test]
+fn a_job_behind_one_that_waits_for_memory_takes_none_of_that_hosts_memory() {
+    let scratch = Scratch::new("memory-order");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let memory = Arc::new(AtomicU64::new(14 * GIB));
+    let holder = take(&places, &ask(Job::Xcodebuild, &hosts, None));
+    let (got, received) = channel();
+    // 14G less the holder's 8G is too little for the Gradle step, and enough
+    // for the simulator step behind it, which still waits.
+    let first = start_waiter_with(
+        &places,
+        &hosts,
+        (Job::Gradle, Priority::Normal, &memory),
+        "gradle",
+        &got,
+    );
+    let second = start_waiter_with(
+        &places,
+        &hosts,
+        (Job::Simulator, Priority::Normal, &memory),
+        "simulator",
+        &got,
+    );
+    assert_eq!(read(&places).unwrap().waiting.len(), 2);
+    drop(holder);
+    assert_eq!(received.recv(), Ok("gradle"));
+    assert_eq!(received.recv(), Ok("simulator"));
+    drop((first.join().unwrap(), second.join().unwrap()));
+}
+
+#[test]
+fn a_host_whose_memory_cannot_be_read_fails_the_wait() {
+    let scratch = Scratch::new("memory-unread");
+    let places = scratch.places();
+    let hosts = [capacity("m1", 10)];
+    let unread = |_: &str| -> Result<u64> { fail!("m1 did not answer") };
+    let mut asked = ask(Job::Cargo, &hosts, None);
+    asked.available = &unread;
+    let said = reserve_polling(&places, &asked, &|_| {}, &|| false, POLL)
+        .unwrap_err()
+        .text();
+    assert!(said.contains("m1 did not answer"), "{said}");
+    assert!(read(&places).unwrap().waiting.is_empty());
 }

@@ -439,10 +439,11 @@ impl Held {
         })
     }
 
-    /// Reserves the cores of <job> on this checkout's host for <step>, waiting
-    /// in line while the host has too few unreserved (reservations.rs), and
-    /// records that wait beside the lock. None when a takeover or an install
-    /// stopped this build while it waited.
+    /// Reserves the cores and memory of <job> on this checkout's host for
+    /// <step>, waiting in line while the host has too few cores unreserved or
+    /// too little memory free (reservations.rs), and records that wait beside
+    /// the lock. None when a takeover or an install stopped this build while
+    /// it waited.
     pub fn take_cores(
         &self,
         step: &str,
@@ -469,6 +470,7 @@ impl Held {
                     cores: host.cores,
                 }],
                 preferred: None,
+                available: &|_| crate::host_memory::available_kib(&self.places, &self.ssh, &host),
             },
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),

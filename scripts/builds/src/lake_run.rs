@@ -51,7 +51,7 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
     let (choice, mut reservation) = match stays_here(args, checkout.as_ref()) {
         Some(why) => {
             cargo_place::note_runs_here(named.as_deref(), &why);
-            let held = crate::cargo_run::reserve_here(&places, priority, &what, &say)?;
+            let held = crate::cargo_run::reserve_here(&places, &ssh, priority, &what, &say)?;
             (Choice::Here(why), held)
         }
         None => cargo_place::choose(
@@ -89,7 +89,7 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
     // own cores in place of the host's.
     if job.is_none() && remote {
         drop(reservation);
-        reservation = crate::cargo_run::reserve_here(&places, priority, &what, &say)?;
+        reservation = crate::cargo_run::reserve_here(&places, &ssh, priority, &what, &say)?;
     }
     let _reserved = reservation;
     let code = match job {

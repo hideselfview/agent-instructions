@@ -477,9 +477,9 @@ pub struct Placing<'a> {
 }
 
 /// Chooses where the command, run by this process, runs, and reserves its
-/// cores there (reservations.rs): the host <wanted> names when it can take
-/// the command, else the warm host while it has room for the command, else
-/// the host with the most unreserved cores that can take it. A command that
+/// cores and memory there (reservations.rs): the host <wanted> names when it
+/// can take the command, else the warm host while it has room for the
+/// command, else the host with the most unreserved cores that can take it. A command that
 /// fits no host waits in line. A job that builds <macos>, a package part of
 /// whose code compiles only for macOS (cargo_needs.rs), goes only to a Mac.
 /// The caller has already found that the command may leave this Mac
@@ -511,6 +511,13 @@ pub fn choose(
             what: placing.what,
             hosts: &capacities,
             preferred,
+            available: &|name| {
+                let (host, _) = candidates
+                    .iter()
+                    .find(|(host, _)| host.name == name)
+                    .expect("the ledger asks only for the hosts it was given");
+                crate::host_memory::available_kib(places, ssh, host)
+            },
         },
         say,
         &crate::lock::takeover_stopped,
