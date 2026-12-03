@@ -15,7 +15,7 @@ internal object ShotRequest {
     /** Whether [board] is in the run's selection, the comma-separated entries of `builds.shotsSelect`. */
     fun selects(board: String): Boolean = isSelected(board, property("builds.shotsSelect"))
 
-    /** The file of the component boards' sizes. */
+    /** The file of the boards' sizes. */
     val boardSizes: File
         get() = File(checkNotNull(property("builds.shotsBoardSizes")) { "builds.shotsBoardSizes names no board sizes file" })
 

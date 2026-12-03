@@ -8,7 +8,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -70,18 +69,22 @@ abstract class BoardShot(
     }
 
     /**
-     * Draws [content] as [board]. A board whose frame is [height] dp tall instead of the phone's gets a window
+     * Draws [content] as [board]. A board whose frame, in [ShotBoardSizes], is taller than the phone's gets a window
      * as tall as the frame, which holds the page the board draws below the phone's fold.
      */
     protected fun shot(
         board: String,
-        height: Dp? = null,
         enterMillis: Long = 0L,
         content: @Composable () -> Unit,
     ) {
         requireSpelledByTest(board)
         val directory = assumeRequested(board)
-        height?.let { sizeWindowTo(DpSize(PHONE_WIDTH, it)) }
+        ShotBoardSizes(ShotRequest.boardSizes)
+            .sizeOrNull(board)
+            ?.height
+            ?.takeIf {
+                it > PHONE_HEIGHT
+            }?.let { sizeWindowTo(DpSize(PHONE_WIDTH, it)) }
         draw(board, directory, enterMillis, content)
     }
 
@@ -161,6 +164,7 @@ abstract class BoardShot(
  * match its board's.
  */
 private val PHONE_WIDTH = 412.dp
+private val PHONE_HEIGHT = 916.dp
 
 private const val PHONE_QUALIFIERS = "w412dp-h916dp-night-320dpi"
 private const val JSON_INDENT = 2
