@@ -935,11 +935,9 @@ pub fn schema_before_app_build_bases() -> String {
 /// the schema, and with a CPU time for every step.
 #[cfg(test)]
 pub fn schema_before_app_build_step_peaks() -> String {
-    with_kept_met(with_no_judge_agent(with_required_cpu(schema_with_design().replacen(
-        &format!("\n{APP_BUILD_STEP_PEAKS_PART}"),
-        "",
-        1,
-    ))))
+    with_kept_met(with_no_judge_agent(with_required_cpu(
+        schema_with_design().replacen(&format!("\n{APP_BUILD_STEP_PEAKS_PART}"), "", 1),
+    )))
 }
 
 /// <schema> as it was before `builds agent run` could start a judge: an agent
