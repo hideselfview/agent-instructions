@@ -798,7 +798,7 @@ exec "$OLD_BUILDS" "$@"
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(!ran.status.success(), "{said}");
     assert!(
-        said.contains("builds install ran before the app build lane started"),
+        said.contains("builds install ran while this command ran"),
         "{said}"
     );
     assert!(volume.log().is_empty(), "{said}");
