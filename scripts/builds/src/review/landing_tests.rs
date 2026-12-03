@@ -2,7 +2,7 @@ use super::*;
 use crate::lists::fixtures::NOON;
 use crate::lists::item_fixtures::{Demo, demo};
 use crate::review::fakes::{
-    Fake, Raised, commit_text_group, fake, group_file, style_group, style_site, ten_lines,
+    BAD, Fake, commit_text_group, fake, group_file, style_group, style_site, ten_lines,
 };
 use crate::review::files;
 use crate::review::{Inputs, review};
@@ -12,14 +12,6 @@ const WORK: Change = Change {
     repo: "demo",
     key: "branch:work",
 };
-
-const BAD: Raised = (
-    "Never do the bad thing here.",
-    "a.rs",
-    1,
-    "a.rs",
-    "The file does the bad thing.",
-);
 
 fn stamp() -> Stamp {
     Stamp {
@@ -34,18 +26,8 @@ fn review_of(demo: &Demo, fake: &Fake, side: &Path) -> super::super::Reported {
 
 fn review_past(demo: &Demo, fake: &Fake, side: &Path, base: &str) -> super::super::Reported {
     review(&Inputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: side,
         base,
-        head: None,
-        key: "branch:work",
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp(),
-        brief: None,
-        runner: None,
+        ..fake.inputs(demo, side, "branch:work", &stamp())
     })
     .unwrap()
 }
@@ -202,22 +184,9 @@ fn a_fix_commit_is_read_by_a_new_run_once_which_closes_the_finding_it_fixes() {
         prompts[0].1
     );
     assert!(reported.refusal.is_none(), "{:?}", reported.refusal);
-    let again = review(&Inputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: &side,
-        base: "main",
-        head: None,
-        key: "branch:work",
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp(),
-        brief: None,
-        runner: None,
-    })
-    .unwrap_err()
-    .text();
+    let again = review(&fake.inputs(&demo, &side, "branch:work", &stamp()))
+        .unwrap_err()
+        .text();
     assert!(again.contains(ONE_REVIEW), "{again}");
     assert!(fake.prompts().is_empty());
     let asked = verdict_of(&demo, &fake, &side, &[a, b]);

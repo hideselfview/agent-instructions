@@ -1,7 +1,7 @@
 use super::*;
 use crate::lists::fixtures::{NOON, make_store};
 use crate::lists::item_fixtures::{Demo, demo};
-use crate::review::fakes::fake;
+use crate::review::fakes::{BAD, fake};
 use crate::testing::{FakeInbox, Scratch, running_session};
 
 pub(in crate::review) const TOKEN: &str = "judge-token-7c1d";
@@ -225,35 +225,10 @@ pub(in crate::review) fn review_under(
     key: &str,
 ) -> (i64, i64) {
     let fake = fake(&demo.scratch.dir);
-    fake.answer(
-        "alpha",
-        &[(
-            "rule-a",
-            Some((
-                "Never do the bad thing here.",
-                "a.rs",
-                1,
-                "a.rs",
-                "The file does the bad thing.",
-            )),
-        )],
-    );
+    fake.answer("alpha", &[("rule-a", Some(BAD))]);
     let reported = crate::review::review(&crate::review::Inputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: side,
-        base: "main",
-        head: None,
-        key,
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &Stamp {
-            at: NOON,
-            by: "tester".to_string(),
-        },
-        brief: None,
         runner,
+        ..fake.inputs(demo, side, key, &stamp("tester"))
     })
     .unwrap();
     let landing = reported.landing.unwrap();

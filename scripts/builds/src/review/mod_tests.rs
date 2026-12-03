@@ -2,7 +2,7 @@ use super::*;
 use crate::lists::fixtures::NOON;
 use crate::lists::item_fixtures::{Demo, demo};
 use crate::review::fakes::{
-    Fake, Raised, capture_rule_file, commit_text_group, design_rule_file, fake, group_file,
+    BAD, Fake, capture_rule_file, commit_text_group, design_rule_file, fake, group_file,
     looks_group, rule_file, style_group, style_site, ten_lines,
 };
 
@@ -27,29 +27,8 @@ fn try_review(demo: &Demo, fake: &Fake, side: &Path, key: &str) -> Result<Report
 
 /// The review of <side> under <key>, stamped at <at>.
 fn review_at(demo: &Demo, fake: &Fake, side: &Path, key: &str, at: i64) -> Result<Reported> {
-    review(&Inputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: side,
-        base: "main",
-        head: None,
-        key,
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp_at(at),
-        brief: None,
-        runner: None,
-    })
+    review(&fake.inputs(demo, side, key, &stamp_at(at)))
 }
-
-const BAD: Raised = (
-    "Never do the bad thing here.",
-    "a.rs",
-    1,
-    "a.rs",
-    "The file does the bad thing.",
-);
 
 fn settle_as(demo: &Demo, finding: i64, how: &str, why: &str) {
     let stamp = stamp();
@@ -2295,18 +2274,8 @@ fn a_review_of_a_given_head_reads_a_copy_and_keeps_what_each_reviewer_was_sent_a
         .unwrap();
     let head = String::from_utf8(head.stdout).unwrap().trim().to_string();
     let reported = review(&Inputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: &side,
-        base: "main",
         head: Some(&head),
-        key: "k",
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp(),
-        brief: None,
-        runner: None,
+        ..fake.inputs(&demo, &side, "k", &stamp())
     })
     .unwrap();
     assert!(reported.refusal.is_none());

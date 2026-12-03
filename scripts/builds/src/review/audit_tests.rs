@@ -2,17 +2,9 @@ use super::*;
 use crate::db;
 use crate::lists::fixtures::NOON;
 use crate::lists::item_fixtures::demo;
-use crate::review::fakes::{Fake, Raised, fake};
+use crate::review::fakes::{BAD, Fake, fake};
 use crate::review::record::Finding;
-use crate::review::{Inputs as ReviewInputs, review};
-
-const BAD: Raised = (
-    "Never do the bad thing here.",
-    "a.rs",
-    1,
-    "a.rs",
-    "The file does the bad thing.",
-);
+use crate::review::review;
 
 fn finding(kind: &str, rule: &str, file: &str, check_failed: Option<&str>) -> Finding {
     Finding {
@@ -141,21 +133,7 @@ fn stamp() -> crate::lists::Stamp {
 /// A reviewed change of a.rs, landed with no finding; returns the landing.
 fn landed(demo: &crate::lists::item_fixtures::Demo, fake: &Fake, side: &Path) -> i64 {
     demo.commit(side, "a.rs");
-    let reviewed = review(&ReviewInputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: side,
-        base: "main",
-        head: None,
-        key: "k",
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp(),
-        brief: None,
-        runner: None,
-    })
-    .unwrap();
+    let reviewed = review(&fake.inputs(demo, side, "k", &stamp())).unwrap();
     assert!(reviewed.refusal.is_none());
     let landing = reviewed.landing.unwrap();
     land(demo, landing, &stamp());
@@ -351,21 +329,7 @@ fn a_landing_whose_change_has_not_landed_is_not_audited() {
         at: NOON,
         by: "tester".to_string(),
     };
-    let reviewed = review(&ReviewInputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: &side,
-        base: "main",
-        head: None,
-        key: "k",
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp,
-        brief: None,
-        runner: None,
-    })
-    .unwrap();
+    let reviewed = review(&fake.inputs(&demo, &side, "k", &stamp)).unwrap();
     assert!(reviewed.refusal.is_some());
     let refused = audit(&Inputs {
         store: &demo.store,
@@ -389,23 +353,10 @@ fn an_open_miss_is_checked_although_another_landing_raised_its_rule_and_file() {
     let first = demo.add_side(1, "agent", "first");
     demo.commit(&first, "a.rs");
     fake.answer("alpha", &[("rule-a", Some(BAD))]);
-    let raised = review(&ReviewInputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: &first,
-        base: "main",
-        head: None,
-        key: "first",
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp(),
-        brief: None,
-        runner: None,
-    })
-    .unwrap()
-    .landing
-    .unwrap();
+    let raised = review(&fake.inputs(&demo, &first, "first", &stamp()))
+        .unwrap()
+        .landing
+        .unwrap();
     land(&demo, raised, &stamp());
     fake.answer("alpha", &[("rule-a", None)]);
     let second = demo.add_side(2, "agent", "second");

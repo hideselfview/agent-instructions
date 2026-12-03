@@ -4,7 +4,7 @@ use super::*;
 use crate::lists::Stamp;
 use crate::lists::fixtures::NOON;
 use crate::lists::item_fixtures::{Demo, demo};
-use crate::review::fakes::fake;
+use crate::review::fakes::{Fake, fake};
 
 use crate::review::verdicts::{Reads, Worktree};
 use crate::side_git;
@@ -78,25 +78,12 @@ fn standing(reads: &Reads, demo: &Demo, side: &Path) -> Option<ItemWait> {
     .unwrap()
 }
 
-fn review(demo: &Demo, root: &Path, program: &crate::review::Program, side: &Path, key: &str) {
-    crate::review::review(&crate::review::Inputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: side,
-        base: "main",
-        head: None,
-        key,
-        root,
-        reviewer: program,
-        stamp: &Stamp {
-            at: NOON,
-            by: "tester".to_string(),
-        },
-        brief: None,
-        runner: None,
-    })
-    .unwrap();
+fn review(demo: &Demo, fake: &Fake, side: &Path, key: &str) {
+    let stamp = Stamp {
+        at: NOON,
+        by: "tester".to_string(),
+    };
+    crate::review::review(&fake.inputs(demo, side, key, &stamp)).unwrap();
 }
 
 #[test]
@@ -133,7 +120,7 @@ fn a_card_follows_the_review_from_none_to_findings_to_fixes_and_says_nothing_onc
             Some(("Never do the bad thing here.", "a.rs", 1, "a.rs", "p")),
         )],
     );
-    review(&demo, &fake.root, &fake.program, &side, "branch:work");
+    review(&demo, &fake, &side, "branch:work");
     assert_eq!(
         standing(&reads, &demo, &side),
         Some(ItemWait::RulesReview(ReviewWait::ToSettle(
@@ -165,7 +152,7 @@ fn a_card_follows_the_review_from_none_to_findings_to_fixes_and_says_nothing_onc
     let clean = demo.add_side(2, "agent", "clean");
     demo.commit(&clean, "b.rs");
     fake.answer("alpha", &[("rule-a", None)]);
-    review(&demo, &fake.root, &fake.program, &clean, "branch:clean");
+    review(&demo, &fake, &clean, "branch:clean");
     assert_eq!(standing(&reads, &demo, &clean), None);
     // A commit added after its review changes the branch's net change in one
     // file, which a new run of the review reads.
@@ -228,7 +215,7 @@ fn findings_to_settle_wait_on_the_judge_while_one_listens() {
             Some(("Never do the bad thing here.", "a.rs", 1, "a.rs", "p")),
         )],
     );
-    review(&demo, &fake.root, &fake.program, &side, "branch:work");
+    review(&demo, &fake, &side, "branch:work");
     let judge =
         crate::inbox::Messaging::new(demo.scratch.dir.join("j.sock").to_str().unwrap(), None)
             .unwrap();
@@ -358,7 +345,7 @@ fn a_duplicate_rule_in_another_project_invalidates_a_ready_card() {
     let reads = Reads::with_root(fake.root.clone());
     let side = demo.add_side(1, "agent", "work");
     demo.commit(&side, "a.rs");
-    review(&demo, &fake.root, &fake.program, &side, "branch:work");
+    review(&demo, &fake, &side, "branch:work");
     assert_eq!(standing(&reads, &demo, &side), None);
 
     copy_other_project_rule(&fake.root, "rule-a.md", &reads);

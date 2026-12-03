@@ -3,7 +3,7 @@ use std::path::Path;
 use super::*;
 use crate::inbox::Messaging;
 use crate::review::exchange_time;
-use crate::review::fakes::fake;
+use crate::review::fakes::{BAD, fake};
 use crate::review::judge::tests::{Reviewed, TOKEN, caller, confirmed, message, reviewed, stamp};
 use crate::testing::{FakeInbox, running_session};
 
@@ -132,33 +132,13 @@ fn another_review(r: &Reviewed, n: usize, branch: &str) -> i64 {
     let fake = fake(&r.demo.scratch.dir);
     let side = r.demo.add_side(n, "agent", branch);
     r.demo.commit(&side, "a.rs");
-    fake.answer(
-        "alpha",
-        &[(
-            "rule-a",
-            Some((
-                "Never do the bad thing here.",
-                "a.rs",
-                1,
-                "a.rs",
-                "The file does the bad thing.",
-            )),
-        )],
-    );
-    let reported = crate::review::review(&crate::review::Inputs {
-        store: &r.demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: &side,
-        base: "main",
-        head: None,
-        key: &format!("branch:{branch}"),
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp("tester"),
-        brief: None,
-        runner: None,
-    })
+    fake.answer("alpha", &[("rule-a", Some(BAD))]);
+    let reported = crate::review::review(&fake.inputs(
+        &r.demo,
+        &side,
+        &format!("branch:{branch}"),
+        &stamp("tester"),
+    ))
     .unwrap();
     let conn = r.demo.store.open_existing().unwrap();
     record::findings_of_landing(&conn, reported.landing.unwrap())

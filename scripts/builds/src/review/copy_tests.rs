@@ -76,21 +76,8 @@ fn a_review_asks_no_copy_group() {
     copy_group(&fake, serde_json::json!([site("a.rs")]));
     let side = demo.add_side(1, "agent", "work");
     demo.commit(&side, "a.rs");
-    let reported = crate::review::review(&crate::review::Inputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: &side,
-        base: "main",
-        head: None,
-        key: "branch:work",
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp(NOON),
-        brief: None,
-        runner: None,
-    })
-    .unwrap();
+    let reported =
+        crate::review::review(&fake.inputs(&demo, &side, "branch:work", &stamp(NOON))).unwrap();
     let groups: Vec<String> = fake.prompts().into_iter().map(|(group, _)| group).collect();
     assert_eq!(groups, ["alpha"], "{}", reported.text);
     assert!(reported.refusal.is_none(), "{:?}", reported.refusal);

@@ -3,8 +3,8 @@ use crate::db;
 use crate::lists::Stamp;
 use crate::lists::fixtures::NOON;
 use crate::lists::item_fixtures::demo;
-use crate::review::fakes::fake;
-use crate::review::{Inputs as ReviewInputs, audit, review};
+use crate::review::fakes::{BAD, fake};
+use crate::review::{audit, review};
 
 fn call(id: i64, run: i64, group: &str, rules: &[&str], cost: Option<i64>) -> Call {
     Call {
@@ -275,14 +275,7 @@ fn the_store_scores_each_setup_from_settled_findings_and_confirmed_audit_misses(
     for file in ["a.rs", "b.swift", "c.rs"] {
         demo.commit(&side, file);
     }
-    let bad = (
-        "Never do the bad thing here.",
-        "a.rs",
-        1,
-        "a.rs",
-        "The file does the bad thing.",
-    );
-    fake.answer("alpha", &[("rule-a", Some(bad)), ("rule-c", None)]);
+    fake.answer("alpha", &[("rule-a", Some(BAD)), ("rule-c", None)]);
     fake.answer(
         "beta",
         &[(
@@ -294,23 +287,10 @@ fn the_store_scores_each_setup_from_settled_findings_and_confirmed_audit_misses(
         at: NOON,
         by: "tester".to_string(),
     };
-    let landing = review(&ReviewInputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: &side,
-        base: "main",
-        head: None,
-        key: "k",
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp,
-        brief: None,
-        runner: None,
-    })
-    .unwrap()
-    .landing
-    .unwrap();
+    let landing = review(&fake.inputs(&demo, &side, "k", &stamp))
+        .unwrap()
+        .landing
+        .unwrap();
     let findings = {
         let conn = db::open_reader(&demo.store.database()).unwrap().unwrap();
         record::findings_of_landing(&conn, landing).unwrap()

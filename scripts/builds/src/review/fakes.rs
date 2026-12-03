@@ -3,6 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::lists::Stamp;
+use crate::lists::item_fixtures::Demo;
+
 /// A reviewer stand-in and the checkout of rules it reviews against, in the
 /// scratch folder of <demo>.
 pub struct Fake {
@@ -242,7 +245,41 @@ if [ -n "$next" ]; then rm "$next"; fi
 /// A finding as a reviewer words it: clause, file, line, code, problem.
 pub type Raised = (&'static str, &'static str, i64, &'static str, &'static str);
 
+/// A finding of rule-a on line 1 of a.rs, whose text is its path.
+pub const BAD: Raised = (
+    "Never do the bad thing here.",
+    "a.rs",
+    1,
+    "a.rs",
+    "The file does the bad thing.",
+);
+
 impl Fake {
+    /// The review by this reviewer, under these rules, of <side>'s commits
+    /// past main in repo demo of <demo>, as change <key>, stamped <stamp>.
+    pub fn inputs<'a>(
+        &'a self,
+        demo: &'a Demo,
+        side: &'a Path,
+        key: &'a str,
+        stamp: &'a Stamp,
+    ) -> super::Inputs<'a> {
+        super::Inputs {
+            store: &demo.store,
+            project: "demo",
+            repo: "demo",
+            worktree: side,
+            base: "main",
+            head: None,
+            key,
+            root: &self.root,
+            reviewer: &self.program,
+            stamp,
+            brief: None,
+            runner: None,
+        }
+    }
+
     /// The reviewer finds no new issues and closes these findings.
     pub fn closes(&self, group: &str, rule: &str, ids: &[i64]) {
         let follow_up: Vec<_> = ids

@@ -30,18 +30,10 @@ fn a_clean_case_with_an_unreadable_file_header_is_refused_before_writing() {
     assert!(error.contains("could not read a file path"), "{error}");
     assert!(!scratch.dir.join(DIR).join(name).exists());
 }
-use crate::review::fakes::{Raised, fake};
+use crate::review::fakes::{BAD, fake};
 use crate::testing::Scratch;
 
 const PATCH: &str = "From 1234 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] x\n\n---\n a.rs | 1 +\n\ndiff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1 @@\n+a.rs\n-- \n2.50\n";
-
-const BAD: Raised = (
-    "Never do the bad thing here.",
-    "a.rs",
-    1,
-    "a.rs",
-    "The file does the bad thing.",
-);
 
 #[test]
 fn adding_a_case_writes_its_patch_and_findings_and_refuses_another_change_under_the_name() {

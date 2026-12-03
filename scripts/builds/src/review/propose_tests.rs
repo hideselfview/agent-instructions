@@ -4,7 +4,7 @@ use crate::lists::fixtures::NOON;
 use crate::lists::item_fixtures::{Demo, demo};
 use crate::review::cases;
 use crate::review::fakes::{Fake, fake};
-use crate::review::{Inputs as ReviewInputs, review};
+use crate::review::review;
 use crate::testing::git as run_git;
 
 const CLEAN: &str = "let total = rows.iter().map(|row| row.bytes).sum();";
@@ -38,23 +38,10 @@ fn landed(demo: &Demo, fake: &Fake, side: &Path, rule_b_why: &str) -> i64 {
             Some(("Never do the other thing.", "b.swift", 1, "other()", "p")),
         )],
     );
-    let landing = review(&ReviewInputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: side,
-        base: "main",
-        head: None,
-        key: "k",
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp(),
-        brief: None,
-        runner: None,
-    })
-    .unwrap()
-    .landing
-    .unwrap();
+    let landing = review(&fake.inputs(demo, side, "k", &stamp()))
+        .unwrap()
+        .landing
+        .unwrap();
     demo.store
         .write(&stamp(), "settle and land", |db| {
             let findings = record::findings_of_landing(db, landing)?;

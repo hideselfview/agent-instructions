@@ -2,7 +2,7 @@ use super::*;
 use crate::lists::fixtures::NOON;
 use crate::lists::item_fixtures::{Demo, demo};
 use crate::review::fakes::{Fake, fake};
-use crate::review::{Inputs as ReviewInputs, review};
+use crate::review::review;
 
 fn stamp() -> Stamp {
     Stamp {
@@ -30,23 +30,10 @@ fn reviewed(demo: &Demo, fake: &Fake, side: &Path) -> i64 {
             Some(("Never do the other thing.", "b.swift", 1, "b.swift", "p")),
         )],
     );
-    let landing = review(&ReviewInputs {
-        store: &demo.store,
-        project: "demo",
-        repo: "demo",
-        worktree: side,
-        base: "main",
-        head: None,
-        key: "k",
-        root: &fake.root,
-        reviewer: &fake.program,
-        stamp: &stamp(),
-        brief: None,
-        runner: None,
-    })
-    .unwrap()
-    .landing
-    .unwrap();
+    let landing = review(&fake.inputs(demo, side, "k", &stamp()))
+        .unwrap()
+        .landing
+        .unwrap();
     let conn = demo.store.open_existing().unwrap();
     let findings = record::findings_of_landing(&conn, landing).unwrap();
     drop(conn);
