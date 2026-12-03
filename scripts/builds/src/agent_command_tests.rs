@@ -208,18 +208,7 @@ fn an_ending_that_meets_a_store_an_install_moved_goes_to_the_installed_program()
     let database = demo.store.database();
     let stamp = {
         let conn = db::open(&database, db::Make::Never).unwrap();
-        conn.execute(
-            "UPDATE agent SET context_tokens = NULL, context_window = NULL WHERE session = ?1",
-            [&session],
-        )
-        .sql()
-        .unwrap();
-        conn.execute(
-            "UPDATE agent_process SET ended_at = NULL, exit_status = NULL WHERE session = ?1",
-            [&session],
-        )
-        .sql()
-        .unwrap();
+        crate::agent_record::forget_run(&conn, &session).unwrap();
         db::stamp_of(&conn, &database).unwrap()
     };
     // An install moved the store to another schema.

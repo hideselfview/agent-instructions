@@ -250,6 +250,24 @@ pub fn set_window(db: &Connection, session: &str, window: u64) -> Result<()> {
     Ok(())
 }
 
+/// For tests: puts <session>'s agent back to the state before its first
+/// turn (no context, no window) and each of its processes back to running
+/// (no end time, no exit status), as an agent whose end was never recorded.
+#[cfg(test)]
+pub fn forget_run(db: &Connection, session: &str) -> Result<()> {
+    db.execute(
+        "UPDATE agent SET context_tokens = NULL, context_window = NULL WHERE session = ?1",
+        [session],
+    )
+    .sql()?;
+    db.execute(
+        "UPDATE agent_process SET ended_at = NULL, exit_status = NULL WHERE session = ?1",
+        [session],
+    )
+    .sql()?;
+    Ok(())
+}
+
 /// The columns of an `agent` row: the agent without its places and items.
 struct Row {
     agent: Agent,
