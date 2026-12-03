@@ -563,8 +563,11 @@ that builds hands to no agent, one or more per lane. A lane (mac, ios,
 android) is the part of a repo's app builds that shares no build output with
 the others, with its own app checkouts and queue, so a Mac build and an
 Android build never wait on each other. builds adds app checkouts while builds
-wait in a lane's queue and removes the ones it added once no build uses them,
-so nobody adds one by hand. Every side worktree builds host output only. A
+wait in a lane's queue, on the host with the most unreserved cores (CORES), and
+removes the ones it added once no build uses them, except the warmest checkout
+of a lane on a host that has run its builds. A build in a lane with no
+checkout adds one, so a build never fails for lack of one, and nobody adds one
+by hand. Every side worktree builds host output only. A
 worktree's name says what it is: side-N for a side worktree, any other name
 for an app checkout.
 

@@ -70,8 +70,6 @@ fn reads_what_a_host_prints() {
         }
     );
     assert!((probe.load_per_core() - 0.15).abs() < 1e-9);
-    // Memory pressure at warning leaves no core to run more work on.
-    assert_eq!(probe.free_cores(), 0.0);
     assert!(parse_probe("os=Linux\narch=x86_64\ncores=10\nload=1 1 1\nfree_kib=4\nmemory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\n").is_err());
     assert!(parse_probe("cores=10\n").is_err());
     assert!(parse_probe("cores=10\nload=1.50\nfree_kib=4\ncpu_idle_percent=100\n").is_err());

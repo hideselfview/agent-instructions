@@ -379,18 +379,6 @@ impl Probe {
     pub fn load_per_core(&self) -> f64 {
         self.load[0] / f64::from(self.cores.max(1))
     }
-
-    /// The cores the host can run more work on: its cores times the share of
-    /// its CPU that sat idle, and none while the kernel reports memory
-    /// pressure at warning or critical, since more builds would then swap.
-    /// App checkouts are placed by this (lane_size.rs), not by `room`, which
-    /// the lagging load average sets.
-    pub fn free_cores(&self) -> f64 {
-        if self.memory.under_pressure() {
-            return 0.0;
-        }
-        f64::from(self.cores) * self.cpu_idle_percent / 100.0
-    }
 }
 
 /// Runs on the host to print what `parse_probe` reads, after the lines that

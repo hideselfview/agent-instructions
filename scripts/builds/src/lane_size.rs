@@ -5,13 +5,15 @@
 //!
 //! App checkouts are one pool that the lanes share: the checkouts follow the
 //! waiting builds. A build that joins a lane's queue and has to wait adds a
-//! checkout (`grow`): on the host with the most free cores, of those that
-//! have a core free, disk free above the floor by one checkout of the lane,
-//! and fewer than `HOST_CAP` app checkouts, while the lane has fewer than
-//! `LANE_CAP`. A host's free cores are the cores its CPU left idle over the
-//! last seconds, and none while its memory is under pressure
-//! (`Probe::free_cores`), never its load average, which lags a burst of
-//! compiles: a Mac at load 37 on 14 cores had its CPU 64% idle. When only
+//! checkout (`grow`): on the host with the most unreserved cores, of those
+//! with room for the lane's build step, disk free above the floor by one
+//! checkout of the lane, and fewer than `HOST_CAP` app checkouts, while the
+//! lane has fewer than `LANE_CAP`. A host's unreserved cores are the ones no
+//! cargo run or app build step has reserved (reservations.rs), the same cores
+//! that admit the work, never the cores its CPU left idle a moment ago or its
+//! load average: a host can look idle while its cores are all reserved, and
+//! its checkout would then wait for cores. A host whose memory is under
+//! pressure takes no checkout. When only
 //! disk keeps every host from taking the checkout, builds first removes the
 //! idle checkouts of other lanes that have no build waiting
 //! (`yield_for_waiting`), the one unused longest first, and the ones an agent
@@ -29,11 +31,18 @@
 //! checkouts of other lanes yielded when only the disk is short. A build that may run only on this Mac, in a lane with no checkout here, makes one local
 //! checkout (worktree.rs `ensure_local_app_checkout`) that stays.
 //!
+//! A lane keeps a warm checkout. A build that finds its lane with no
+//! checkout adds one under the lane's guard (`grow_empty`) whatever the cores
+//! on the hosts, since the build's steps wait in line for cores
+//! (reservations.rs) and a lane with no checkout fails every build.
+//!
 //! A build that joins a lane's queue, and `builds prune`, remove each
 //! checkout builds added that no build has used for `IDLE_MINUTES`
 //! (`shrink`): its worktree and build folders on the host first, holding its
 //! lock so no build takes it meanwhile, then its line in the set, with a line
-//! in the lane's removal record that says why. A checkout a person added
+//! in the lane's removal record that says why. On a host that has run the
+//! lane's builds, `shrink` keeps the lane's warmest checkout, the one a build
+//! used last. A checkout a person added
 //! stays until a person removes it, or until the free-space floor takes it
 //! (`relieve_host`, floor.rs), the floor's last step.
 //!
@@ -59,6 +68,7 @@ use crate::output::note;
 use crate::places::Places;
 use crate::prune::Run;
 use crate::queue::{self, Queue};
+use crate::reservations::{self, Capacity, Job};
 use crate::text::{human, minutes_since};
 use boards::app_build::Platform;
 use std::path::PathBuf;
@@ -80,10 +90,37 @@ pub const HOST_CAP: usize = 6;
 /// ends of a day's work.
 pub const IDLE_MINUTES: i64 = 60;
 
-/// The cores a host must have free (`Probe::free_cores`: the cores its CPU
-/// leaves idle) to take a new checkout: a host with no core free would only
-/// slow the builds already there.
-pub const FREE_CORES: f64 = 1.0;
+/// Whether a host must have unreserved cores for the lane's build step
+/// (reservations.rs) to take a new checkout.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Room {
+    /// The host's unreserved cores cover the step: a host without them would
+    /// only make the checkout's builds wait.
+    Required,
+    /// Any host takes it: the lane has no checkout, and a build's steps wait
+    /// in line for cores whichever host the checkout is on.
+    Optional,
+}
+
+/// The job whose cores a build of <lane> reserves for its largest step: the
+/// cores a host needs unreserved to take a checkout of the lane
+/// (app_build.rs `job_of`).
+fn step_job(lane: Lane) -> Job {
+    if lane == Lane::ANDROID {
+        Job::Gradle
+    } else {
+        Job::Xcodebuild
+    }
+}
+
+/// A host that may take a checkout: what `fitting_hosts` returns for it.
+#[derive(Clone)]
+struct Fit {
+    host: Host,
+    probe: Probe,
+    /// The cores of the host that no reservation holds.
+    unreserved: u32,
+}
 
 /// How long the removal record keeps a removal.
 const REMOVED_KEPT_SECONDS: i64 = 12 * 3600;
@@ -192,7 +229,7 @@ fn demand(queue: &Queue, lane: Lane) -> Result<Demand> {
 }
 
 /// The hosts that may take a checkout, and what each other host lacks.
-type Fitting = (Vec<(Host, Probe)>, Vec<String>);
+type Fitting = (Vec<Fit>, Vec<String>);
 
 /// The hosts of <probes> that may take a checkout of <at>'s lane, and what
 /// each other lacks (`fitting_hosts`), judged with the hosts that have a
@@ -201,6 +238,7 @@ fn fitting(
     at: RepoLane,
     floor_kib: u64,
     probes: &[(Host, std::result::Result<Probe, String>)],
+    room: Room,
 ) -> Result<Fitting> {
     let refusing: Vec<String> = host::refusing_builds_of(at.places, at.lane)?
         .into_iter()
@@ -212,8 +250,26 @@ fn fitting(
             cloning.push(host.name.clone());
         }
     }
+    let capacities: Vec<Capacity> = probes
+        .iter()
+        .filter_map(|(host, probe)| {
+            probe.as_ref().ok().map(|probe| Capacity {
+                host: host.name.clone(),
+                cores: probe.cores,
+            })
+        })
+        .collect();
+    let unreserved = reservations::unreserved(at.places, &capacities)?;
     Ok(fitting_hosts(
-        at.lane, floor_kib, probes, &refusing, &cloning,
+        at.lane,
+        floor_kib,
+        probes,
+        Judged {
+            refusing: &refusing,
+            cloning: &cloning,
+            unreserved: &unreserved,
+            room,
+        },
     ))
 }
 
@@ -267,8 +323,13 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
             demand(queue, lane)
         }
     };
+    let room = if empty {
+        Room::Optional
+    } else {
+        Room::Required
+    };
     if let Demand::Waits(reason) = needed(&queue)?
-        && fitting(at, floor_kib, &probes)?.0.is_empty()
+        && fitting(at, floor_kib, &probes, room)?.0.is_empty()
     {
         let lines = yield_for_waiting(at, (floor_kib, now), &reason, &probes)?;
         for line in &lines {
@@ -291,9 +352,10 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
         }
         Demand::Waits(reason) => reason,
     };
-    let (fits, mut lacks) = fitting(at, floor_kib, &probes)?;
-    for (host, probe) in fits {
-        match add_on_host(at, &host, &probe, (&reason, now), &mut set)? {
+    let (fits, mut lacks) = fitting(at, floor_kib, &probes, room)?;
+    for fit in fits {
+        let host = fit.host.clone();
+        match add_on_host(at, &fit, (&reason, now), &mut set)? {
             Ok((entry, why)) => {
                 announce_added(at, lane_guard, (&entry, &why), &host.name)?;
                 return Ok(Grew::Added);
@@ -309,20 +371,24 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
     Ok(Grew::NoHost { reason })
 }
 
-/// Adds a checkout of <at>'s lane on <host>, which <probe> says can take one,
-/// to <set> and records the set, under the host's guard; the caller holds the
+/// Adds a checkout of <at>'s lane on <fit>'s host, which `fitting` says can
+/// take one, to <set> and records the set, under the host's guard; the caller holds the
 /// lane's queue guard. <reason> and the time are what the record says. Returns
 /// the new entry and why builds added it, or why the host takes no more.
 fn add_on_host(
     at: RepoLane,
-    host: &Host,
-    probe: &Probe,
+    fit: &Fit,
     (reason, now): (&str, i64),
     set: &mut Vec<AppCheckout>,
 ) -> Result<std::result::Result<(String, String), String>> {
     let RepoLane {
         places, repo, lane, ..
     } = at;
+    let Fit {
+        host,
+        probe,
+        unreserved,
+    } = fit;
     let _host_guard = queue::guard_at(&places.app_host_guard_file(&host.name))?;
     let held = checkouts_on(places, &host.name)?;
     if held >= HOST_CAP {
@@ -337,9 +403,9 @@ fn add_on_host(
         .find(|entry| !taken.contains(entry))
         .expect("some number names no checkout");
     let why = format!(
-        "{reason}, and host {} had {:.1} cores idle and {} of disk free",
+        "{reason}, and host {} had {unreserved} of {} cores unreserved and {} of disk free",
         host.name,
-        probe.free_cores(),
+        probe.cores,
         human(probe.free_kib)
     );
     let added_by = AddedBy::Builds {
@@ -403,16 +469,16 @@ pub fn ensure_on(at: RepoLane, floor_kib: u64, name: &str, now: i64) -> Result<(
         return Ok(());
     }
     let mut set = places.app_checkouts_recorded(repo, lane)?;
-    let (fits, lacks) = fitting(at, floor_kib, &probes)?;
+    let (fits, lacks) = fitting(at, floor_kib, &probes, Room::Required)?;
     let reason = format!("a build chose host {name}, which has none");
-    let Some((host, probe)) = fits.into_iter().next() else {
+    let Some(fit) = fits.into_iter().next() else {
         fail!(
             "host {name} cannot take a {} lane checkout of {repo}: {}",
             lane.word(),
             lacks.join("; ")
         );
     };
-    match add_on_host(at, &host, &probe, (&reason, now), &mut set)? {
+    match add_on_host(at, &fit, (&reason, now), &mut set)? {
         Ok((entry, why)) => announce_added(at, lane_guard, (&entry, &why), name),
         Err(lack) => fail!(
             "host {name} cannot take a {} lane checkout of {repo}: {lack}",
@@ -439,8 +505,8 @@ pub struct Here<'a> {
 /// Adds a checkout of <at>'s lane on this Mac for a build that joined the
 /// lane's queue and waits behind the builds that hold the lane's locks, when
 /// no host can take one (`grow` places a checkout on a
-/// host with room first) and this Mac has a core free (`FREE_CORES`): so one
-/// Mac never idles while every build of the lane waits on another. This Mac
+/// host with room first) and this Mac has unreserved cores for the lane's
+/// build step: so one Mac never idles while every build of the lane waits on another. This Mac
 /// takes one only with disk above <floor_kib> by one checkout of the lane;
 /// when it lacks that, `Here::make_room` deletes what the floor may delete
 /// first, once. The checkout is recorded as builds' own, so `shrink` removes
@@ -468,14 +534,25 @@ pub fn grow_here(
     let mut made_room = false;
     let (fits, lacks) = loop {
         let probes = [(local.clone(), probe.clone())];
-        let (fits, lacks) = fitting(at, floor_kib, &probes)?;
-        let short_of_disk = matches!(
-            &probe,
-            Ok(read) if read.free_cores() >= FREE_CORES
-                && read.free_kib
-                    < floor_kib
-                        + new_checkout_kib(lane, crate::app_clone::has_source(at, &local.name)?)
-        );
+        let (fits, lacks) = fitting(at, floor_kib, &probes, Room::Required)?;
+        // Short of disk and nothing else: the host fits when its disk is
+        // taken as free.
+        let short_of_disk = match &probe {
+            Ok(read) => {
+                let roomy = [(
+                    local.clone(),
+                    Ok(Probe {
+                        free_kib: u64::MAX,
+                        ..read.clone()
+                    }),
+                )];
+                !fitting(at, 0, &roomy, Room::Required)?.0.is_empty()
+                    && read.free_kib
+                        < floor_kib
+                            + new_checkout_kib(lane, crate::app_clone::has_source(at, &local.name)?)
+            }
+            Err(_) => false,
+        };
         if short_of_disk && !made_room {
             made_room = true;
             (here.make_room)()?;
@@ -495,12 +572,15 @@ pub fn grow_here(
         }
         break (fits, lacks);
     };
-    let Some((_, probe)) = fits.into_iter().next() else {
+    let Some(Fit {
+        probe, unreserved, ..
+    }) = fits.into_iter().next()
+    else {
         return Ok(Some(lacks));
     };
     let why = format!(
-        "{reason}, and this Mac had {:.1} cores idle and {} of disk free while no host could take one",
-        probe.free_cores(),
+        "{reason}, and this Mac had {unreserved} of {} cores unreserved and {} of disk free while no host could take one",
+        probe.cores,
         human(probe.free_kib)
     );
     let entry = (here.add)(AddedBy::Builds {
@@ -535,21 +615,39 @@ pub fn local_cap_lack(places: &Places, repo: &str, lane: Lane) -> Result<Option<
     Ok(None)
 }
 
-/// The hosts that may take a checkout of <lane>, the one with the most cores
-/// free first: of the hosts in <probes>, those that answer, take jobs, are
-/// Macs, are not in <refusing>, have `FREE_CORES` free and would keep their free disk
-/// above <floor_kib> with one more checkout of the lane, which takes only
-/// what its clone does not share (`new_checkout_kib`) on a host in <cloning>,
-/// the hosts with a checkout of the lane to clone. With them, what each
-/// other host lacks. The caller checks `HOST_CAP` under the host's guard.
+/// What `fitting_hosts` judges the hosts by besides their probes.
+struct Judged<'a> {
+    /// The hosts that refuse the lane's builds.
+    refusing: &'a [String],
+    /// The hosts with a checkout of the lane to clone.
+    cloning: &'a [String],
+    /// The cores of each host that no reservation holds
+    /// (`reservations::unreserved`).
+    unreserved: &'a [(String, u32)],
+    room: Room,
+}
+
+/// The hosts that may take a checkout of <lane>, the one with the most
+/// unreserved cores first: of the hosts in <probes>, those that answer, take
+/// jobs, are Macs, are not in `refusing`, have
+/// unreserved cores for the lane's build step (`step_job`) when `room`
+/// requires it, and would keep their free disk above <floor_kib> with one more
+/// checkout of the lane, which takes only what its clone does not share
+/// (`new_checkout_kib`) on a host in `cloning`. With them, what each other
+/// host lacks. The caller checks `HOST_CAP` under the host's guard.
 fn fitting_hosts(
     lane: Lane,
     floor_kib: u64,
     probes: &[(Host, std::result::Result<Probe, String>)],
-    refusing: &[String],
-    cloning: &[String],
-) -> (Vec<(Host, Probe)>, Vec<String>) {
-    let mut fits: Vec<(Host, Probe)> = Vec::new();
+    judged: Judged,
+) -> (Vec<Fit>, Vec<String>) {
+    let Judged {
+        refusing,
+        cloning,
+        unreserved,
+        room,
+    } = judged;
+    let mut fits: Vec<Fit> = Vec::new();
     let mut lacks = Vec::new();
     for (host, probe) in probes {
         if let Some(why) = host::passed_over(host, probe, floor_kib) {
@@ -560,6 +658,15 @@ fn fitting_hosts(
             unreachable!("passed_over passes over a host that does not answer");
         };
         let adds = new_checkout_kib(lane, cloning.contains(&host.name));
+        let free = unreserved
+            .iter()
+            .find(|(name, _)| *name == host.name)
+            .map_or(0, |(_, free)| *free);
+        let need = Capacity {
+            host: host.name.clone(),
+            cores: probe.cores,
+        }
+        .request(step_job(lane));
         if probe.platform.os != crate::host_platform::Os::Mac {
             lacks.push(format!(
                 "{} runs {}, and app builds run only on a Mac",
@@ -571,16 +678,12 @@ fn fitting_hosts(
                 "{} cannot build the mac lane (`builds health` says why)",
                 host.name
             ));
-        } else if probe.free_cores() < FREE_CORES {
+        } else if room == Room::Required && free < need {
             lacks.push(format!(
-                "{} has {:.1} cores idle, under {FREE_CORES:.0}{}",
+                "{} has {free} of {} cores unreserved, under the {need} that a {} lane build step reserves",
                 host.name,
-                probe.free_cores(),
-                if probe.memory.under_pressure() {
-                    " (its memory is under pressure)"
-                } else {
-                    ""
-                }
+                probe.cores,
+                lane.word()
             ));
         } else if probe.free_kib < floor_kib + adds {
             lacks.push(format!(
@@ -592,10 +695,14 @@ fn fitting_hosts(
                 human(floor_kib)
             ));
         } else {
-            fits.push((host.clone(), probe.clone()));
+            fits.push(Fit {
+                host: host.clone(),
+                probe: probe.clone(),
+                unreserved: free,
+            });
         }
     }
-    fits.sort_by(|a, b| b.1.free_cores().total_cmp(&a.1.free_cores()));
+    fits.sort_by_key(|fit| std::cmp::Reverse(fit.unreserved));
     (fits, lacks)
 }
 
@@ -643,7 +750,9 @@ pub fn last_use(at: RepoLane, entry: &str) -> Result<Option<i64>> {
 }
 
 /// Removes each checkout of <at>'s lane that builds added and no build has
-/// used for `IDLE_MINUTES`, or with <run> dry, says which it would remove. A
+/// used for `IDLE_MINUTES`, or with <run> dry, says which it would remove,
+/// except the lane's warmest checkout on a host that has run its builds
+/// (`warmest_per_host`). A
 /// checkout whose host does not answer, or whose removal there fails, stays
 /// in the set, builds prints why, and the next `shrink` removes it. <now> is
 /// the time it judges idleness by, in seconds since 1970.
@@ -651,11 +760,16 @@ pub fn shrink(at: RepoLane, run: Run, now: i64) -> Result<()> {
     let RepoLane {
         places, repo, lane, ..
     } = at;
-    for checkout in places.app_checkouts_recorded(repo, lane)? {
+    let recorded = places.app_checkouts_recorded(repo, lane)?;
+    let warmest = warmest_per_host(at, &recorded)?;
+    for checkout in recorded {
         let AddedBy::Builds { at: added_at, .. } = checkout.added_by else {
             continue;
         };
         let entry = checkout.into_entry();
+        if warmest.contains(&entry) {
+            continue;
+        }
         let Some(lock) = lock_checkout(places, repo, lane, &entry)? else {
             // A build holds it.
             continue;
@@ -669,6 +783,27 @@ pub fn shrink(at: RepoLane, run: Run, now: i64) -> Result<()> {
         remove_if_idle(at, &lock, Idle { added_at, now }, run)?;
     }
     Ok(())
+}
+
+/// The checkouts of <recorded>, the lane's set, that `shrink` keeps: on each
+/// host where a build has used a checkout of the lane, the one a build used
+/// last, so that the lane keeps a warm checkout there (a build in a lane with
+/// none starts on a cold one). A host where no build used any stays out.
+fn warmest_per_host(at: RepoLane, recorded: &[AppCheckout]) -> Result<Vec<String>> {
+    let mut warmest: Vec<(String, i64, String)> = Vec::new();
+    for checkout in recorded {
+        let entry = checkout.entry();
+        let Some(used) = last_use(at, entry)? else {
+            continue;
+        };
+        let host = crate::app_remote::host_of(entry).to_string();
+        match warmest.iter_mut().find(|(on, ..)| *on == host) {
+            Some(best) if (best.1, &best.2) >= (used, &entry.to_string()) => {}
+            Some(best) => *best = (host, used, entry.to_string()),
+            None => warmest.push((host, used, entry.to_string())),
+        }
+    }
+    Ok(warmest.into_iter().map(|(_, _, entry)| entry).collect())
 }
 
 /// The times `shrink` judges a checkout builds added by, in seconds since
@@ -1122,10 +1257,10 @@ pub fn yield_for_waiting(
             (host.clone(), probe)
         })
         .collect();
-    let (mut able, _) = fitting(at, 0, &roomy)?;
-    able.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    let (mut able, _) = fitting(at, 0, &roomy, Room::Required)?;
+    able.sort_by(|a, b| a.host.name.cmp(&b.host.name));
     let mut lines = Vec::new();
-    for (host, _) in able {
+    for Fit { host, .. } in able {
         let Some((_, Ok(probe))) = probes.iter().find(|(other, _)| other.name == host.name) else {
             unreachable!("`fitting` keeps only hosts of <probes> that answered");
         };
