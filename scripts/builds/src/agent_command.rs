@@ -1100,7 +1100,7 @@ fn record_told(
 }
 
 /// The Claude Code sessions that run now.
-fn running_sessions(places: &Places) -> Result<Vec<Running>> {
+pub fn running_sessions(places: &Places) -> Result<Vec<Running>> {
     crate::claude_sessions::running_now(&places.claude_sessions())
         .map_err(|why| Fail::Message(format!("reading the running Claude Code sessions: {why}")))
 }
