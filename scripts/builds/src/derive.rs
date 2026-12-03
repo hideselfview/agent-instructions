@@ -345,6 +345,7 @@ pub fn derive_and_run(
     places: &Places,
     args: &crate::args::Args,
     project: Option<&str>,
+    connections: Option<&crate::install_gate::PerConnection>,
 ) -> Result<()> {
     let [repo, git_ref] = args.positional() else {
         fail!("{}", args.command().usage_text());
@@ -507,8 +508,11 @@ pub fn derive_and_run(
         },
         &lanes,
         &picks,
-        &needs_only,
-        fresh,
+        app_build::LanesRun {
+            needs_only: &needs_only,
+            fresh,
+            connections,
+        },
     );
     crate::fail::with_cleanup(ran, picks.cached_result())
 }

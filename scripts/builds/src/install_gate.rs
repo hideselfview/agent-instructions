@@ -443,6 +443,18 @@ impl PerConnection {
         Ok(Some(ConnectionUse { held: taken }))
     }
 
+    /// Fails when this process has a store connection open. A command that
+    /// waits for builds commands it started, such as an app build waiting for
+    /// its lanes, holds none: install waits for every open connection, and
+    /// those commands may wait at the gate install closed.
+    pub fn require_no_connection(&self, waiting_for: &str) -> Result<()> {
+        let shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if shared.strong_count() > 0 {
+            fail!("this command holds a store connection open while it waits for {waiting_for}");
+        }
+        Ok(())
+    }
+
     /// Whether an install that closed the gates ran since this process
     /// started.
     fn install_ran(&self) -> Result<bool> {
@@ -491,24 +503,6 @@ impl ConnectionUse {
 /// sets it once, when the process starts.
 static PER_CONNECTION: OnceLock<PerConnection> = OnceLock::new();
 
-/// Fails when this process has a store connection open. A command that waits
-/// for builds commands it started, such as an app build waiting for its lanes,
-/// holds none: install waits for every open connection, and those commands may
-/// wait at the gate install closed.
-pub fn require_no_connection(waiting_for: &str) -> Result<()> {
-    let Some(per_connection) = PER_CONNECTION.get() else {
-        return Ok(());
-    };
-    let shared = per_connection
-        .shared
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    if shared.strong_count() > 0 {
-        fail!("this command holds a store connection open while it waits for {waiting_for}");
-    }
-    Ok(())
-}
-
 /// Gives a lane the install generation of the app build that starts it.
 /// A parent covered by another command's use needs no generation to compare.
 pub fn set_lane_generation(child: &mut std::process::Command) {
@@ -531,6 +525,12 @@ pub fn take_lane_generation() -> Result<Option<u64>> {
         .parse()
         .context(|| format!("Builds could not read the install generation in {LANE_GENERATION}"))?;
     Ok(Some(generation))
+}
+
+/// This process's connection uses (`use_per_connection`), None for a process
+/// that takes none. The command's start passes it down to what needs it.
+pub fn this_process() -> Option<&'static PerConnection> {
+    PER_CONNECTION.get()
 }
 
 /// Has this process take a use for each store connection it opens.

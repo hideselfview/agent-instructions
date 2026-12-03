@@ -488,16 +488,19 @@ fn an_app_build_lane_that_starts_during_an_install_waits_for_it_and_runs() {
 #[test]
 fn a_process_with_a_connection_open_cannot_wait_for_its_lanes() {
     let scratch = Scratch::new("install-lane-no-connection");
-    use_per_connection(PerConnection::new(scratch.places(), 41, "app-build", "10:00:00").unwrap());
-    require_no_connection("its lanes").unwrap();
-    let connection = for_connection().unwrap().unwrap();
-    let said = require_no_connection("its lanes").unwrap_err().text();
+    let per_connection = PerConnection::new(scratch.places(), 41, "app-build", "10:00:00").unwrap();
+    per_connection.require_no_connection("its lanes").unwrap();
+    let connection = per_connection.take().unwrap().unwrap();
+    let said = per_connection
+        .require_no_connection("its lanes")
+        .unwrap_err()
+        .text();
     assert!(
         said.contains("store connection open while it waits for its lanes"),
         "{said}"
     );
     drop(connection);
-    require_no_connection("its lanes").unwrap();
+    per_connection.require_no_connection("its lanes").unwrap();
 }
 
 #[test]

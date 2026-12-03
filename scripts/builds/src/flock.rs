@@ -74,7 +74,11 @@ pub fn lock(file: &File, how: libc::c_int, path: &Path) -> Result<()> {
     if try_lock(file, how, path)? {
         return Ok(());
     }
-    crate::lock_wake::lock_until_stopped(file, how, path)
+    #[cfg(target_os = "macos")]
+    return crate::lock_wake::lock_until_stopped(file, how, path);
+    // Off macOS no kqueue waits, so the lock waits in `flock`.
+    #[cfg(not(target_os = "macos"))]
+    lock_io(file, how).map_err(|error| failed(path, error))
 }
 
 /// Tries to take <how> (`LOCK_SH` or `LOCK_EX`) on <file>: returns false at
@@ -89,7 +93,7 @@ pub fn try_lock(file: &File, how: libc::c_int, path: &Path) -> Result<bool> {
 }
 
 /// The error that says locking the file at <path> failed with <error>.
-fn failed(path: &Path, error: std::io::Error) -> Fail {
+pub fn failed(path: &Path, error: std::io::Error) -> Fail {
     Fail::Message(format!("locking {}: {error}", path.display()))
 }
 

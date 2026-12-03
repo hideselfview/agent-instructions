@@ -39,6 +39,9 @@ pub struct Tool {
     /// The descriptor of the judge lock that the process which started this
     /// command holds and passed on (`judge_start::HELD_LOCK`).
     pub held_judge_lock: Option<i32>,
+    /// The command's connection uses of the stores, None for a command that
+    /// takes none (install_gate.rs).
+    pub connections: Option<&'static crate::install_gate::PerConnection>,
 }
 
 /// The descriptor that `judge_start::HELD_LOCK` names, None when it is unset.
@@ -82,6 +85,7 @@ impl Tool {
             measured: HashMap::new(),
             deleted: Default::default(),
             held_judge_lock: held_judge_lock()?,
+            connections: crate::install_gate::this_process(),
         })
     }
 

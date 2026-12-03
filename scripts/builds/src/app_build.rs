@@ -3925,6 +3925,18 @@ fn lane_words(
     words
 }
 
+/// How `run_lanes` runs the lanes.
+#[derive(Clone, Copy)]
+pub struct LanesRun<'a> {
+    /// The lanes that have only the steps their shots picks need
+    /// (`NEEDS_ONLY`).
+    pub needs_only: &'a [Lane],
+    pub fresh: bool,
+    /// The command's connection uses, which must have no connection open
+    /// while the lanes run.
+    pub connections: Option<&'a install_gate::PerConnection>,
+}
+
 /// Runs the lanes in <lanes> at the same time, each as a process of its own
 /// from the folder <pinned>; fails, naming the lanes, if any does. The lanes
 /// of <needs_only> have only the steps their shots picks need (`NEEDS_ONLY`).
@@ -3936,10 +3948,16 @@ pub fn run_lanes(
     of: BuildOf,
     lanes: &[(Lane, Vec<String>)],
     picks: &BuildPicks,
-    needs_only: &[Lane],
-    fresh: bool,
+    how: LanesRun,
 ) -> Result<()> {
-    install_gate::require_no_connection("its lanes")?;
+    let LanesRun {
+        needs_only,
+        fresh,
+        connections,
+    } = how;
+    if let Some(connections) = connections {
+        connections.require_no_connection("its lanes")?;
+    }
     let pids = lane_pid_slots(lanes.len());
     unsafe {
         for signal in lock::STOP_SIGNALS {
@@ -4250,7 +4268,7 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     }
     if names.is_empty() {
         // No step named: the diff chooses them (derive.rs).
-        return crate::derive::derive_and_run(places, args, project.as_deref());
+        return crate::derive::derive_and_run(places, args, project.as_deref(), tool.connections);
     }
     let host = args.value("host")?;
     let picks = picks_of(args, &config_at(places, repo, commit)?.lanes)?;
@@ -4267,8 +4285,11 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         },
         &plan.lanes,
         &BuildPicks::pending(plan.picks),
-        &[],
-        args.switch("fresh"),
+        LanesRun {
+            needs_only: &[],
+            fresh: args.switch("fresh"),
+            connections: tool.connections,
+        },
     )
 }
 

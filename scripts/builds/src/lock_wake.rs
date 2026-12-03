@@ -222,37 +222,13 @@ impl Wake {
 /// with a blocked system call.
 #[cfg(target_os = "macos")]
 pub fn lock_until_stopped(file: &File, how: libc::c_int, path: &std::path::Path) -> Result<()> {
-    let wake = Wake::new(libc::SIGUSR2)?;
-    let shared = Arc::new(Mutex::new(Shared {
-        current: std::iter::once(0).collect(),
-        open: true,
-    }));
-    wake.block_on_copy(file, 0, how, shared.clone())?;
-    let taken = (|| -> Result<()> {
-        loop {
-            crate::lock::refuse_when_stopped(&format!(
-                "waited for the lock on {}",
-                path.display()
-            ))?;
-            if wake.wait()?.ready
-                && let Some((_, locked)) = wake.message()
-            {
-                return match locked {
-                    Ok(_) => Ok(()),
-                    Err(error) => fail!("locking {}: {error}", path.display()),
-                };
-            }
-        }
-    })();
-    wake.end(&shared);
-    taken
-}
-
-/// Off macOS no kqueue waits: the lock waits in `flock`.
-#[cfg(not(target_os = "macos"))]
-pub fn lock_until_stopped(file: &File, how: libc::c_int, path: &std::path::Path) -> Result<()> {
-    crate::flock::lock_io(file, how)
-        .map_err(|error| crate::fail::Fail::Message(format!("locking {}: {error}", path.display())))
+    wait_with(
+        &[path.to_path_buf()],
+        &format!("the lock on {}", path.display()),
+        &|| false,
+        |wake, index, shared| wake.block_on_copy(file, index, how, shared),
+    )
+    .map(|_| ())
 }
 
 /// Waits for the exclusive lock on <file>, which exists, and returns the
@@ -292,14 +268,28 @@ pub fn wait_for_any_lock(
     stopped: &dyn Fn() -> bool,
     mode: libc::c_int,
 ) -> Result<Option<(usize, File)>> {
+    wait_with(files, waiting_for, stopped, |wake, index, shared| {
+        wake.block_on(files[index as usize].clone(), index, mode, shared)
+    })
+}
+
+/// The wait of `wait_for_any_lock` for the locks on <files>, which
+/// <start> blocks on, one thread for each index, with the shared state of the
+/// wait.
+fn wait_with(
+    files: &[PathBuf],
+    waiting_for: &str,
+    stopped: &dyn Fn() -> bool,
+    start: impl Fn(&Wake, u64, Arc<Mutex<Shared>>) -> Result<()>,
+) -> Result<Option<(usize, File)>> {
     let wake = Wake::new(libc::SIGUSR2)?;
     // Each file's wait is numbered by its index in <files>.
     let shared = Arc::new(Mutex::new(Shared {
         current: (0..files.len() as u64).collect(),
         open: true,
     }));
-    for (index, file) in files.iter().enumerate() {
-        wake.block_on(file.clone(), index as u64, mode, shared.clone())?;
+    for index in 0..files.len() as u64 {
+        start(&wake, index, shared.clone())?;
     }
     let taken = (|| -> Result<Option<(usize, File)>> {
         loop {
@@ -313,7 +303,7 @@ pub fn wait_for_any_lock(
                 let index = index as usize;
                 return match locked {
                     Ok(locked) => Ok(Some((index, locked))),
-                    Err(error) => fail!("locking {}: {error}", files[index].display()),
+                    Err(error) => Err(crate::flock::failed(&files[index], error)),
                 };
             }
         }
