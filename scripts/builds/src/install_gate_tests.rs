@@ -562,9 +562,9 @@ fn a_state_use_fails_on_a_state_of_another_format() {
     );
 }
 
-/// A host whose state has no stamp, which counts as the first format, cannot
-/// run a builds command that reads state, so `host setup-here`, which moves
-/// the host, reads none and stamps first.
+/// A host whose state has no stamp counts as the first format, and cannot run
+/// a builds command that reads state; `host setup-here` reads none and moves
+/// the host through `move_host_state` first.
 #[test]
 fn a_host_of_the_earlier_format_takes_the_new_builds_through_setup_here() {
     use crate::command::{Command, host};
@@ -574,7 +574,8 @@ fn a_host_of_the_earlier_format_takes_the_new_builds_through_setup_here() {
     let places = scratch.places();
     let say = &mut |line: &str| panic!("the gate is open: {line}");
     assert!(enter_state(&places, 5, "cargo test", "10:00:00", say).is_err());
-    std::fs::create_dir_all(places.install_dir()).unwrap();
-    stamp_this_format(&places).unwrap();
+    crate::install::move_host_state(&places, &mut |line| panic!("the host waits: {line}")).unwrap();
     drop(enter_state(&places, 5, "cargo test", "10:00:00", say).unwrap());
+    // A host in the new format moves again with no wait.
+    crate::install::move_host_state(&places, &mut |line| panic!("the host waits: {line}")).unwrap();
 }

@@ -1057,6 +1057,7 @@ impl crate::command::Command {
             | SccacheTmpdir
             | Toolchain
             | Agent(agent::Start)
+            | Host(host::SetupHere)
             | Dashboard(dashboard::Serve | dashboard::Stage)
             | Shots(shots::Checker)
             | Web(web::Picture) => Stores::Storeless,
@@ -1106,7 +1107,6 @@ impl crate::command::Command {
             | Host(
                 host::Add
                 | host::Setup
-                | host::SetupHere
                 | host::List
                 | host::Cache
                 | host::Remove

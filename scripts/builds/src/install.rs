@@ -395,6 +395,25 @@ pub fn run_sccache_server(places: &Places, system: &crate::system::System) -> Re
     Ok(())
 }
 
+/// Moves a host's stored state to this program's format
+/// (`install_gate::FORMAT`), as install does on this Mac: takes the install
+/// lock, closes the gates and waits for every use of the state that the
+/// earlier program holds, then stamps the format. A host keeps no store and none
+/// of the records that a format change has moved, so nothing else moves with
+/// the stamp. <say> gets each line for the person.
+pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(String)) -> Result<()> {
+    std::fs::create_dir_all(places.install_dir())
+        .context(|| format!("creating {}", places.install_dir().display()))?;
+    let installing = crate::install_gate::begin(places, say)?;
+    if crate::install_gate::has_this_format(places)? {
+        return Ok(());
+    }
+    let closed = installing.close(true, say)?;
+    crate::install_gate::stamp_this_format(places)?;
+    drop(closed);
+    Ok(())
+}
+
 /// The builds processes whose uses cover the install that runs under them.
 #[derive(Default)]
 struct Holders {
