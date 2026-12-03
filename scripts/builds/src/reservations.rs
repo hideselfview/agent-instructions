@@ -634,6 +634,8 @@ struct Room<'a> {
     /// The memory the host has free for the job (`free_kib`), None where no
     /// job holds a reservation.
     memory_kib: Option<u64>,
+    /// Whether that memory covers the job with its fewest devices.
+    memory: bool,
 }
 
 /// The memory a host can give the next job, of which <reading> says what
@@ -674,11 +676,13 @@ fn rooms<'a>(
                 .get(&host.host)
                 .expect("`read_memory` reads every host of the ask");
             let here = ledger.reserved.iter().filter(|held| held.host == host.host);
+            let memory_kib = used.map(|_| free_kib(here, reading));
             Room {
                 host,
                 free,
                 cores: free >= host.least(ask.cores(ask.fewest_devices())),
-                memory_kib: used.map(|_| free_kib(here, reading)),
+                memory_kib,
+                memory: memory_kib.is_none_or(|free| free >= ask.memory_kib(ask.fewest_devices())),
             }
         })
         .collect()
@@ -695,10 +699,9 @@ fn rooms<'a>(
 /// first of those in the order of the hosts on a tie). None when no host has
 /// room.
 fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32, usize)> {
-    let least_kib = ask.memory_kib(ask.fewest_devices());
     let fitting: Vec<(&Room, u32)> = rooms
         .iter()
-        .filter(|room| room.cores && room.memory_kib.is_none_or(|free| free >= least_kib))
+        .filter(|room| room.cores && room.memory)
         .map(|room| {
             (
                 room,
@@ -858,12 +861,7 @@ fn reserve_polling(
                 ));
             }
             exits = ledger.reserved.iter().map(|held| held.pid).collect();
-            for_memory = rooms.iter().any(|room| {
-                room.cores
-                    && room
-                        .memory_kib
-                        .is_some_and(|free| free < ask.memory_kib(ask.fewest_devices()))
-            });
+            for_memory = rooms.iter().any(|room| room.cores && !room.memory);
         }
         let deadline = for_memory.then(|| std::time::Instant::now() + poll);
         if !change.wait(&exits, ask.what, stopped, deadline)? {
