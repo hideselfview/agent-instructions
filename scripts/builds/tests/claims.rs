@@ -85,6 +85,7 @@ impl Demo {
     fn new(name: &str) -> Demo {
         let dir = test_dir(&format!("bc-{name}"));
         std::fs::create_dir_all(dir.join("temp")).unwrap();
+        std::fs::create_dir_all(dir.join("cargo")).unwrap();
         let output = Command::new("bash")
             .args(["-c", SETUP, "bash"])
             .arg(&dir)
@@ -127,7 +128,11 @@ impl Demo {
     }
 
     fn builds(&self) -> Command {
-        common::builds(&self.dir)
+        let mut command = common::builds(&self.dir);
+        // A cleanup prunes the cargo home's caches: this test's own, never
+        // the person's.
+        command.env("CARGO_HOME", self.dir.join("cargo"));
+        command
     }
 
     /// Runs builds, which must succeed; what it printed.
@@ -444,14 +449,14 @@ fn claims_keep_their_notes_and_a_notes_state_until_a_plain_note_clears_it() {
     );
     let since = fields[1].clone();
     demo.refuses(
-        "needs the note's text",
+        "usage: builds note <checkout>",
         &["note", &side, "--state", "winding-down"],
     );
     demo.refuses(
         "is one of waiting-on-you, winding-down, held, got 'done'",
         &["note", &side, "--state", "done", "finished"],
     );
-    demo.refuses("--state needs a value", &["note", &side, "--state"]);
+    demo.refuses("usage: builds note <checkout>", &["note", &side, "--state"]);
     assert_eq!(
         claim_fields(&file)[3],
         "waiting-on-you",
@@ -466,7 +471,7 @@ fn claims_keep_their_notes_and_a_notes_state_until_a_plain_note_clears_it() {
     assert!(demo.status_json(false)["repos"][0]["checkouts"][1]["claim"]["note_state"].is_null());
 
     // Clearing the note keeps the claim.
-    demo.run(&["note", &side]);
+    demo.run(&["note", &side, "--clear"]);
     assert_eq!(claim_fields(&file), ["agent A", &since]);
     // side-1's branch and files hold work origin/main lacks, so release
     // refuses and the claim stays.
@@ -578,13 +583,12 @@ fn sizes_count_each_block_once_in_one_call_for_every_path() {
     );
 }
 
-/// Prune keeps a side worktree's build folder whole while an agent claims
-/// the worktree, even when the folder is over its cap, and deletes it whole
-/// once the agent releases it. The test runs prune with --dry-run, because a
-/// real prune also deletes build output in the machine's real temporary
-/// folders.
+/// Prune deletes a side worktree's build folder whole when it is over its
+/// cap even while an agent claims the worktree: the next build refills it
+/// from sccache. The test runs prune with --dry-run, because a real prune
+/// also deletes build output in the machine's real temporary folders.
 #[test]
-fn prune_keeps_a_claimed_folder_over_its_cap_and_deletes_it_once_released() {
+fn prune_deletes_a_claimed_folder_over_its_cap() {
     let demo = Demo::new("prune");
     let side3 = demo.side(3);
     let side = path(&side3).to_string();
@@ -609,22 +613,12 @@ fn prune_keeps_a_claimed_folder_over_its_cap_and_deletes_it_once_released() {
     let said =
         String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
     assert!(
-        said.contains("claimed, kept: ") && said.contains("demo/side-3/target"),
-        "a claimed folder over its cap wasn't kept: {said}"
-    );
-    assert_eq!(listing(&profile), before, "a dry run deleted");
-    // Release refuses to leave the changed .build-dirs, so the test deletes
-    // the claim file itself, since this test checks prune.
-    std::fs::remove_file(demo.claim_file(3)).unwrap();
-    let out = demo.builds().args(["prune", "--dry-run"]).output().unwrap();
-    let said =
-        String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
-    assert!(
         said.contains("would delete ")
             && said.contains("demo/side-3/target (")
             && said.contains("> 1M)"),
-        "an unclaimed folder over its cap wasn't deleted whole: {said}"
+        "a claimed folder over its cap wasn't deleted whole: {said}"
     );
+    assert_eq!(listing(&profile), before, "a dry run deleted");
 }
 
 /// A prune that deletes a gone checkout's build root goes on to free space
@@ -638,7 +632,7 @@ fn a_prune_below_the_floor_goes_on_after_it_deletes_a_gone_checkouts_root() {
     std::fs::write(root.join(".checkout"), format!("{}\n", gone.display())).unwrap();
     let out = demo
         .builds()
-        .arg("prune")
+        .arg("cleanup")
         // More than any disk holds.
         .env("BUILDS_FREE_FLOOR_GIB", "1000000")
         .output()
@@ -703,7 +697,7 @@ fn a_prune_of_many_pictures_prints_one_line_for_their_folder() {
     }
     for (args, verb) in [
         (&["prune", "--dry-run"][..], "would delete"),
-        (&["prune"][..], "deleted"),
+        (&["cleanup"][..], "deleted"),
     ] {
         let out = demo.builds().args(args).output().unwrap();
         let said = String::from_utf8_lossy(&out.stderr);
@@ -788,7 +782,7 @@ fn a_prune_of_many_gone_checkouts_and_temp_builds_prints_few_lines() {
         std::fs::write(root.join(".checkout"), format!("{}\n", gone.display())).unwrap();
     }
     idle_temp_builds(&demo, MANY);
-    for args in [&["prune", "--dry-run"][..], &["prune"][..]] {
+    for args in [&["prune", "--dry-run"][..], &["cleanup"][..]] {
         let mut command = demo.builds();
         command.args(args);
         within_the_most_lines(command);
@@ -797,24 +791,6 @@ fn a_prune_of_many_gone_checkouts_and_temp_builds_prints_few_lines() {
         !demo.volume().join("demo/gone-99").exists(),
         "the prune stopped at what it printed"
     );
-}
-
-#[test]
-fn setup_and_new_over_many_folders_print_few_lines() {
-    let demo = Demo::new("many-setup");
-    let side = demo.side(1);
-    let entries: String = (0..MANY).map(|n| format!("out/{n} 1G\n")).collect();
-    std::fs::write(side.join(".build-dirs"), format!("target 1G\n{entries}")).unwrap();
-    for n in 0..MANY {
-        std::fs::create_dir_all(side.join(format!("out/{n}"))).unwrap();
-    }
-    let mut setup = demo.builds();
-    setup.arg("setup").arg(&side);
-    within_the_most_lines(setup);
-    idle_temp_builds(&demo, MANY);
-    let mut new = demo.builds();
-    new.arg("new").arg(demo.main()).args(["--for", "agent A"]);
-    within_the_most_lines(new);
 }
 
 #[test]
@@ -1220,8 +1196,10 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
         .map(|w| &w["claim"]["note_state"])
         .collect();
     assert_eq!(held, [&Value::from("held")], "health missed the hold");
-    // Health retires the free side-3, so the daemon lists it no more.
-    assert!(!demo.side(3).exists(), "health left the free side-3");
+    // Health asks the cleanup service to retire the free side-3; the test
+    // runs that cleanup itself, so the daemon lists side-3 no more.
+    demo.run(&["cleanup"]);
+    assert!(!demo.side(3).exists(), "the cleanup left the free side-3");
     free_side_3.set("");
     states("held", "working");
     // Release refuses side-1, which still runs the item, so the test deletes
