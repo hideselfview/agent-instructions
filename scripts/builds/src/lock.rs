@@ -1187,11 +1187,10 @@ fn acquire(
                 lane.word()
             ));
             if let Some(growth) = grows {
-                growth.fall_back(crate::lane_size::grow(
-                    at,
-                    growth.floor_kib,
-                    crate::app_timing::now(),
-                )?)?;
+                growth.fall_back(
+                    crate::lane_size::grow(at, growth.floor_kib, crate::app_timing::now())?,
+                    crate::lane_size::Room::Required,
+                )?;
             }
         }
         queue.wait_for_turn(&ticket.name)?;
@@ -1295,8 +1294,9 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
 }
 
 /// What a caller does when builds wait and no host can take a checkout: it
-/// is given why the build waits.
-pub type PlaceHere<'a> = &'a dyn Fn(&str) -> Result<()>;
+/// is given why the build waits and whether this Mac needs cores for the
+/// checkout, and returns what this Mac lacks, none when it added one.
+pub type PlaceHere<'a> = &'a dyn Fn(&str, crate::lane_size::Room) -> Result<Option<Vec<String>>>;
 
 /// How a build that has to wait asks for another app checkout: the free-disk
 /// floor a host keeps above (lane_size.rs `grow`), and, for a caller that can
@@ -1311,12 +1311,23 @@ pub struct Growth<'a> {
 impl Growth<'_> {
     /// What a build does with the result of growing the lane on a host: when
     /// no host could take a checkout, it asks this Mac to, if its caller can
-    /// make one here.
-    fn fall_back(&self, grew: crate::lane_size::Grew) -> Result<()> {
-        if let (crate::lane_size::Grew::NoHost { reason }, Some(here)) = (grew, self.here) {
-            here(&reason)?;
+    /// make one here, on the terms of <room>. Returns what every host lacked
+    /// when no checkout was added, and nothing otherwise.
+    fn fall_back(
+        &self,
+        grew: crate::lane_size::Grew,
+        room: crate::lane_size::Room,
+    ) -> Result<Vec<String>> {
+        let crate::lane_size::Grew::NoHost { reason, mut lacks } = grew else {
+            return Ok(Vec::new());
+        };
+        if let Some(here) = self.here {
+            match here(&reason, room)? {
+                None => return Ok(Vec::new()),
+                Some(more) => lacks.extend(more),
+            }
         }
-        Ok(())
+        Ok(lacks)
     }
 }
 
@@ -1457,18 +1468,29 @@ fn take_in(
     let (owner, now) = started;
     let allowed = takes.allowed.clone();
     let grows = growth_while_waiting(at, &allowed, grows, now)?;
+    let mut lacks = Vec::new();
     if allowed == Where::Anywhere
         && let Some(growth) = &grows
         && places.app_checkouts_of(repo, lane)?.is_empty()
     {
         // The lane lost its checkouts (builds removes an idle one), so the
-        // build adds one as a waiting build does.
-        growth.fall_back(crate::lane_size::grow_empty(at, growth.floor_kib, now)?)?;
+        // build adds one as a waiting build does, on any host with the disk.
+        lacks = growth.fall_back(
+            crate::lane_size::grow_empty(at, growth.floor_kib, now)?,
+            crate::lane_size::Room::Optional,
+        )?;
     }
     let has_one = places
         .app_checkouts_of(repo, lane)?
         .iter()
         .any(|entry| allowed.allows(entry));
+    if !has_one && !lacks.is_empty() {
+        fail!(
+            "no host can take a {} lane app checkout of {repo}: {}",
+            lane.word(),
+            lacks.join("; ")
+        );
+    }
     if !has_one {
         fail!(
             "{repo} has no {} app checkout {}recorded in {}; builds app-checkout records one",

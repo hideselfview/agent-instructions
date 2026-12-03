@@ -33,8 +33,10 @@
 //!
 //! A lane keeps a warm checkout. A build that finds its lane with no
 //! checkout adds one under the lane's guard (`grow_empty`) whatever the cores
-//! on the hosts, since the build's steps wait in line for cores
-//! (reservations.rs) and a lane with no checkout fails every build.
+//! on the hosts or on this Mac, since the build's steps wait in line for cores
+//! (reservations.rs) and a lane with no checkout fails every build. Only a
+//! lack of disk, or a cap, on every host stops it, and the build's failure
+//! says which host lacked what.
 //!
 //! A build that joins a lane's queue, and `builds prune`, remove each
 //! checkout builds added that no build has used for `IDLE_MINUTES`
@@ -93,7 +95,7 @@ pub const IDLE_MINUTES: i64 = 60;
 /// Whether a host must have unreserved cores for the lane's build step
 /// (reservations.rs) to take a new checkout.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Room {
+pub enum Room {
     /// The host's unreserved cores cover the step: a host without them would
     /// only make the checkout's builds wait.
     Required,
@@ -270,8 +272,8 @@ pub enum Grew {
     /// The lane's builds have a checkout each, or the lane has the most.
     Unneeded,
     /// Builds wait and no host can take a checkout: <reason> says how many
-    /// wait for how many checkouts.
-    NoHost { reason: String },
+    /// wait for how many checkouts, and <lacks> what each host lacks.
+    NoHost { reason: String, lacks: Vec<String> },
 }
 
 /// Adds a checkout of <at>'s lane on a host for a build that joined the queue
@@ -357,7 +359,7 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
         lane.word(),
         lacks.join("; ")
     ));
-    Ok(Grew::NoHost { reason })
+    Ok(Grew::NoHost { reason, lacks })
 }
 
 /// Adds a checkout of <at>'s lane on <fit>'s host, which `fitting` says can
@@ -495,7 +497,8 @@ pub struct Here<'a> {
 /// lane's queue and waits behind the builds that hold the lane's locks, when
 /// no host can take one (`grow` places a checkout on a
 /// host with room first) and this Mac has unreserved cores for the lane's
-/// build step: so one Mac never idles while every build of the lane waits on another. This Mac
+/// build step, unless <room> is `Room::Optional`, for a lane with no
+/// checkout: so one Mac never idles while every build of the lane waits on another. This Mac
 /// takes one only with disk above <floor_kib> by one checkout of the lane;
 /// when it lacks that, `Here::make_room` deletes what the floor may delete
 /// first, once. The checkout is recorded as builds' own, so `shrink` removes
@@ -507,6 +510,7 @@ pub fn grow_here(
     floor_kib: u64,
     now: i64,
     reason: &str,
+    room: Room,
     here: &Here,
 ) -> Result<Option<Vec<String>>> {
     let RepoLane {
@@ -523,7 +527,7 @@ pub fn grow_here(
     let mut made_room = false;
     let (fits, lacks) = loop {
         let probes = [(local.clone(), probe.clone())];
-        let (fits, lacks) = fitting(at, floor_kib, &probes, Room::Required)?;
+        let (fits, lacks) = fitting(at, floor_kib, &probes, room)?;
         // Short of disk and nothing else: the host fits when its disk is
         // taken as free.
         let short_of_disk = match &probe {
@@ -535,7 +539,7 @@ pub fn grow_here(
                         ..read.clone()
                     }),
                 )];
-                !fitting(at, 0, &roomy, Room::Required)?.0.is_empty()
+                !fitting(at, 0, &roomy, room)?.0.is_empty()
                     && read.free_kib
                         < floor_kib
                             + new_checkout_kib(lane, crate::app_clone::has_source(at, &local.name)?)
@@ -1425,17 +1429,18 @@ pub fn shrink_all(places: &Places, ssh: &Ssh, run: Run, now: i64) -> Result<()> 
 }
 
 /// Adds an app checkout on this Mac for a build of <lane> that would wait
-/// while this Mac has cores to spare and no host can take a checkout
-/// (lane_size.rs `grow_here`), deleting what the free-space floor may delete
-/// first when the disk is short.
+/// while this Mac has the cores <room> asks for and no host can take a
+/// checkout (lane_size.rs `grow_here`), deleting what the free-space floor may
+/// delete first when the disk is short. <why> is why the build waits and the
+/// room it needs. Returns what this Mac lacks when it adds none.
 pub fn place_on_this_mac(
     tool: &crate::tool::Tool,
     ssh: &crate::host::Ssh,
     repo: &str,
     lane: Lane,
     floor_kib: u64,
-    reason: &str,
-) -> Result<()> {
+    (reason, room): (&str, Room),
+) -> Result<Option<Vec<String>>> {
     let places = &tool.places;
     let at = crate::lane_size::RepoLane {
         places,
@@ -1451,16 +1456,16 @@ pub fn place_on_this_mac(
             crate::worktree::add_builds_local_app_checkout(tool, ssh, repo, lane, added_by)
         },
     };
-    if let Some(lacks) =
-        crate::lane_size::grow_here(at, floor_kib, crate::app_timing::now(), reason, &here)?
-    {
+    let lacks =
+        crate::lane_size::grow_here(at, floor_kib, crate::app_timing::now(), reason, room, &here)?;
+    if let Some(lacks) = &lacks {
         note(format!(
             "this Mac takes no {} lane checkout of {repo}: {}",
             lane.word(),
             lacks.join("; ")
         ));
     }
-    Ok(())
+    Ok(lacks)
 }
 
 #[cfg(test)]

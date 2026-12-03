@@ -2894,8 +2894,8 @@ fn build_lane(
         .iter()
         .any(|step| step.window.is_some() && takes_pictures(step));
     let owner = request.owner;
-    let here = |reason: &str| {
-        crate::lane_size::place_on_this_mac(tool, &ssh, repo, lane, floor_kib, reason)
+    let here = |reason: &str, room| {
+        crate::lane_size::place_on_this_mac(tool, &ssh, repo, lane, floor_kib, (reason, room))
     };
     let growth = lock::Growth {
         floor_kib,

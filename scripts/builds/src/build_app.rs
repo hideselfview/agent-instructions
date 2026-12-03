@@ -296,8 +296,15 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         crate::worktree::ensure_local_app_checkout(tool, &ssh, repo, platform.lane())?;
     }
     let floor_kib = tool.rules.floor_kib;
-    let here = |reason: &str| {
-        crate::lane_size::place_on_this_mac(tool, &ssh, repo, platform.lane(), floor_kib, reason)
+    let here = |reason: &str, room| {
+        crate::lane_size::place_on_this_mac(
+            tool,
+            &ssh,
+            repo,
+            platform.lane(),
+            floor_kib,
+            (reason, room),
+        )
     };
     let growth = lock::Growth {
         floor_kib,

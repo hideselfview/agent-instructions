@@ -757,6 +757,7 @@ fn grow_here_while_a_build_holds_the_lane(
         30 << 20,
         NOW,
         "1 build waited for the android lane's 1 checkout",
+        Room::Required,
         &here,
     )
     .unwrap();
@@ -813,7 +814,7 @@ fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
         .unwrap();
     // Every core of m1 is reserved.
     let busy = world.reserve("m1", 10);
-    let Grew::NoHost { reason } = super::grow(world.at(Lane::ANDROID), 0, NOW).unwrap() else {
+    let Grew::NoHost { reason, .. } = super::grow(world.at(Lane::ANDROID), 0, NOW).unwrap() else {
         panic!("no host has room");
     };
     assert_eq!(reason, "1 build waited for the android lane's 1 checkout");
@@ -1114,6 +1115,85 @@ fn a_build_that_finds_its_lane_with_no_checkout_adds_one_though_every_core_is_re
         Grew::Added
     );
     assert_eq!(world.entries(), ["m1:builds-android-1"]);
+}
+
+#[test]
+fn this_mac_takes_a_checkout_for_an_empty_lane_though_every_core_is_reserved() {
+    let world = World::new("size-empty-here", "");
+    let _busy = (world.reserve("m1", 10), world.reserve(host::LOCAL, 14));
+    let added = std::cell::RefCell::new(Vec::new());
+    let here = Here {
+        probe: &|| this_mac(14, 14.0, 900_000_000),
+        make_room: &|| Ok(()),
+        add: &|added_by| {
+            let entry = "builds-android-1".to_string();
+            world
+                .places
+                .write_app_checkouts(
+                    "demo",
+                    Lane::ANDROID,
+                    &[AppCheckout::new(&entry, added_by).unwrap()],
+                )
+                .unwrap();
+            added.borrow_mut().push(entry.clone());
+            Ok(entry)
+        },
+    };
+    let reason = "no app checkout of the android lane is recorded";
+    let required = grow_here(
+        world.at(Lane::ANDROID),
+        30 << 20,
+        NOW,
+        reason,
+        Room::Required,
+        &here,
+    )
+    .unwrap();
+    assert!(required.is_some(), "a waiting build needs cores here");
+    assert!(added.borrow().is_empty());
+    let optional = grow_here(
+        world.at(Lane::ANDROID),
+        30 << 20,
+        NOW,
+        reason,
+        Room::Optional,
+        &here,
+    )
+    .unwrap();
+    assert_eq!(optional, None);
+    assert_eq!(*added.borrow(), ["builds-android-1"]);
+}
+
+#[test]
+fn a_build_of_an_empty_lane_fails_naming_each_host_that_lacks_disk() {
+    let world = World::new("size-empty-nodisk", "");
+    // m1 has 10 GiB free under a 30 GiB floor; this Mac lacks disk too.
+    world.host_has(10, 2.0, 10 << 20);
+    let here = |_: &str, room: Room| -> Result<Option<Vec<String>>> {
+        assert!(room == Room::Optional);
+        Ok(Some(vec!["this Mac has 5 GiB free".to_string()]))
+    };
+    let growth = crate::lock::Growth {
+        floor_kib: 30 << 20,
+        here: Some(&here),
+    };
+    let Err(error) = take_where(
+        &world.places,
+        &world.ssh,
+        "demo",
+        Lane::ANDROID,
+        Where::Anywhere,
+        growth,
+    ) else {
+        panic!("no host has the disk");
+    };
+    let said = error.text();
+    assert!(
+        said.contains("no host can take a android lane app checkout of demo")
+            && said.contains("m1 has")
+            && said.contains("this Mac has 5 GiB free"),
+        "{said}"
+    );
 }
 
 #[test]
