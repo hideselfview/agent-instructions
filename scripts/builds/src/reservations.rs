@@ -11,7 +11,7 @@
 //! nowhere waits in line, and starts when a reservation ends or the host's
 //! memory frees. No load average decides anything.
 //!
-//! A host's free memory is the memory its kernel can give without swapping
+//! A host's free memory is the memory its kernel counts as free
 //! when the job is placed (host_memory.rs `Memory::available_kib`), less the
 //! part of each running job's reservation that its processes have yet to
 //! take (`free_kib`). The kernel's reading leaves out what the processes

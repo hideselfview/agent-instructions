@@ -970,9 +970,9 @@ simulator or takes shots, plus 11 GiB for each simulator device it takes,
 and 5 GiB for a cargo or lake run. builds took these figures from the peak
 memory that the hosts measured for their app build steps, a measured cargo
 run and a measured device. A step shuts down the devices it booted when it
-ends. A host's free memory is the memory its kernel can give without
-swapping (on macOS the free pages, the file contents it can drop and the
-memory apps marked as purgeable; MemAvailable on Linux), less the part of
+ends. A host's free memory is the free share that `memory_pressure` prints
+times the host's memory (MemAvailable on Linux), the figure macOS sets its
+own pressure levels by, less the part of
 each running job's memory that its processes have yet to take, so each job's
 memory counts once. builds finds a job's processes by its reservation, which
 the job's commands carry in `BUILDS_RESERVATION`, and counts the simulator

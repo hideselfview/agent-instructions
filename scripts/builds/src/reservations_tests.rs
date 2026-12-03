@@ -50,6 +50,23 @@ fn take(places: &Places, ask: &Ask) -> Reservation {
         .expect("nothing stopped the wait")
 }
 
+/// The reservation of <job>, which may boot <simulators> devices, on hosts
+/// that give <reading>, taken without a wait: a wait fails the test.
+fn take_at_once(
+    places: &Places,
+    hosts: &[Capacity],
+    (job, simulators): (Job, usize),
+    reading: Reading,
+) -> Reservation {
+    let reading = |_: &str| Ok(reading.clone());
+    let mut asked = ask(job, hosts, None);
+    asked.simulators = simulators;
+    asked.memory = &reading;
+    reserve_polling(places, &asked, &|said| panic!("{said}"), &|| false, POLL)
+        .unwrap()
+        .expect("nothing stopped the wait")
+}
+
 #[test]
 fn two_jobs_that_fit_run_at_once_on_one_host() {
     let scratch = Scratch::new("cores-fit");
@@ -529,13 +546,7 @@ fn a_simulator_step_starts_with_the_devices_whose_memory_is_free() {
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
     let _cargo = take(&places, &ask(Job::Cargo, &hosts, None));
-    let reading = |_: &str| Ok(free(40 * GIB));
-    let mut asked = ask(Job::Simulator, &hosts, None);
-    asked.simulators = 3;
-    asked.memory = &reading;
-    let held = reserve_polling(&places, &asked, &|said| panic!("{said}"), &|| false, POLL)
-        .unwrap()
-        .expect("nothing stopped the wait");
+    let held = take_at_once(&places, &hosts, (Job::Simulator, 3), free(40 * GIB));
     assert_eq!(
         (held.cores, held.memory_kib, held.devices),
         (
@@ -555,36 +566,8 @@ fn a_simulator_step_with_memory_for_one_device_starts_with_it() {
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
     let _cargo = take(&places, &ask(Job::Cargo, &hosts, None));
-    let reading = |_: &str| Ok(free(31 * GIB));
-    let mut asked = ask(Job::Simulator, &hosts, None);
-    asked.simulators = 3;
-    asked.memory = &reading;
-    let held = reserve_polling(&places, &asked, &|said| panic!("{said}"), &|| false, POLL)
-        .unwrap()
-        .expect("nothing stopped the wait");
+    let held = take_at_once(&places, &hosts, (Job::Simulator, 3), free(31 * GIB));
     assert_eq!((held.cores, held.devices), (DEVICE_CORES, 1));
-}
-
-/// A running xcodebuild step whose processes took all of its 8G, which the
-/// kernel's reading already leaves out, leaves room for a second one.
-#[test]
-fn a_host_whose_reading_leaves_out_a_running_jobs_memory_takes_a_second_job_that_fits() {
-    let scratch = Scratch::new("memory-taken");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let running = take(&places, &ask(Job::Xcodebuild, &hosts, None));
-    let reading = |_: &str| {
-        Ok(Reading {
-            available_kib: 11 * GIB + GIB / 10,
-            taken_kib: HashMap::from([(running.id(), 8 * GIB)]),
-        })
-    };
-    let mut asked = ask(Job::Xcodebuild, &hosts, None);
-    asked.memory = &reading;
-    let second = reserve_polling(&places, &asked, &|said| panic!("{said}"), &|| false, POLL)
-        .unwrap()
-        .expect("nothing stopped the wait");
-    assert_eq!((second.host.as_str(), second.cores), ("mac", 4));
 }
 
 /// A running job counts against a host's free memory for the part of its
@@ -708,4 +691,19 @@ fn a_job_holds_a_use_of_the_install_gate_until_its_reservation_ends() {
     assert_eq!(count(), 1, "the reservation holds a use");
     drop(held);
     assert_eq!(count(), 0, "the use ends with the reservation");
+}
+
+/// This Mac at 09:25 on 2026-12-03 in figures: 82% of its 48G free, as
+/// macOS counts it, with 25G reserved by jobs that have yet to take it,
+/// leaves room for a cargo run's 5G.
+#[test]
+fn a_host_with_its_free_share_past_the_reserved_memory_takes_a_cargo_run() {
+    let scratch = Scratch::new("memory-free-share");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 40)];
+    let _running: Vec<Reservation> = (0..5)
+        .map(|_| take(&places, &ask(Job::Cargo, &hosts, None)))
+        .collect();
+    let held = take_at_once(&places, &hosts, (Job::Cargo, 0), free(48 * GIB * 82 / 100));
+    assert_eq!(held.host, "mac");
 }

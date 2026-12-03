@@ -55,9 +55,9 @@ fails_to_parse! {
         "memory_free_percent=61\nswap_used_mib=\nmemory_available_kib=1\nmemory_pressure_level=1\n",
 }
 
-/// The script turns the unit of `vm.swapusage` into MiB, reads the free
-/// percentage `memory_pressure` prints and the kernel's pressure level, and
-/// counts the free, file-backed and purgeable pages as the memory available.
+/// The script turns the unit of `vm.swapusage` into MiB, reads the kernel's
+/// pressure level and the free percentage `memory_pressure` prints, and
+/// counts that share of the host's memory as the memory available.
 #[test]
 fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
     let scratch = Scratch::new("host-memory");
@@ -92,9 +92,7 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
     ] {
         program(
             "sysctl",
-            &format!(
-                "case \"$2\" in kern.*) echo 4;; hw.pagesize) printf '16384\\n100\\n200\\n50\\n';; *) echo '{swap}';; esac"
-            ),
+            &format!("case \"$2\" in kern.*) echo 4;; *) echo '{swap}';; esac"),
         );
         let output = std::process::Command::new("sh")
             .arg("-c")
@@ -106,7 +104,11 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
         assert_eq!(memory.free_percent, 37);
         assert_eq!(memory.pressure, Pressure::Critical);
         assert_eq!(memory.swap_used_mib, mib, "{swap}");
-        assert_eq!(memory.available_kib, 350 * 16, "350 pages of 16 KiB");
+        assert_eq!(
+            memory.available_kib,
+            16 * 1024 * 1024 * 37 / 100,
+            "37% of 16 GiB"
+        );
     }
 }
 

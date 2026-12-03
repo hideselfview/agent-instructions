@@ -155,13 +155,13 @@ The spec uses these words:
   device it takes, and 5 GiB for a cargo run. A step shuts down the devices it
   booted when it ends, and a step whose device stays booted fails the build,
   since the device keeps memory that no job reserves.
-- builds counts a host's free memory as the memory its kernel can give without
-  swapping when it places a job, never as the free share that `memory_pressure`
-  prints, less the part of each running job's memory that the job's processes
-  have yet to take. The kernel's count already leaves out what those processes
-  take, so builds counts each job's memory once, and a host starts every job its
-  memory can hold. A host where no job runs takes a job whatever its free
-  memory.
+- builds counts a host's free memory as the free share that `memory_pressure`
+  prints times the host's memory (on Linux, MemAvailable) when it places a job,
+  the figure macOS sets its own pressure levels by, less the part of each
+  running job's memory that the job's processes have yet to take. The count
+  already leaves out what those processes take, so builds counts each job's
+  memory once, and a host starts every job its memory can hold. A host where no
+  job runs takes a job whatever its free memory.
 - Each checkout builds into its own folders on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.
