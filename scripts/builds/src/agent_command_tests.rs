@@ -277,17 +277,18 @@ fn the_end_of_an_agent_stops_no_item_another_running_agent_has() {
     // A second agent, which runs now, was given item 2 in the same worktree.
     let conn = db::open(&demo.store.database(), db::Make::Never).unwrap();
     let other = "other-session";
-    let record = |sql: &str| conn.execute_batch(sql).unwrap();
-    record(&format!(
-        "INSERT INTO agent (session, role, model, tier, folder, brief, started_at, started_by) \
-         SELECT '{other}', role, model, tier, folder, brief, started_at, started_by FROM agent WHERE session = '{session}'"
-    ));
-    record(&format!(
-        "INSERT INTO agent_place (session, worktree, branch) SELECT '{other}', worktree, branch FROM agent_place WHERE session = '{session}'"
-    ));
-    record(&format!(
-        "INSERT INTO agent_item (session, item, given_at) SELECT '{other}', 2, given_at FROM agent_item WHERE session = '{session}' AND item = 2"
-    ));
+    let mut agent = crate::agent_record::read(&conn, &session)
+        .unwrap()
+        .expect("the ended agent is recorded");
+    agent.session = other.to_string();
+    agent.items = vec![2];
+    let process = crate::agent_record::Process {
+        pid: std::process::id() as i32,
+        pid_started: None,
+        started_at: agent.started_at,
+        message: "h".into(),
+    };
+    crate::agent_record::start(&conn, &agent, &process).unwrap();
     record_running(&demo, other, &demo.scratch.dir.join("other.sock"));
     let stamp = ending_stamp(&session, 1);
     let stops = plan_stops(&demo.tool.places, &demo.store, &session, &stamp).unwrap();
@@ -388,12 +389,24 @@ fn store_with_agent(name: &str) -> (Demo, String, i64) {
     let demo = demo(name);
     let database = demo.store.database();
     let conn = db::open(&database, db::Make::Allowed).unwrap();
-    conn.execute(
-        "INSERT INTO agent (session, role, model, tier, folder, started_at, started_by) \
-         VALUES ('s1', 'judge', 'claude-sonnet-5-5', 'strongest', '/f', 1, 'x')",
-        [],
-    )
-    .unwrap();
+    let agent = crate::agent_record::Agent {
+        session: "s1".into(),
+        work: crate::agent_record::Work::Judge,
+        model: "claude-sonnet-5-5".into(),
+        tier: crate::model_tier::Tier::Strongest,
+        folder: "/f".into(),
+        started_at: 1,
+        started_by: "x".into(),
+        items: Vec::new(),
+        context: None,
+    };
+    let process = crate::agent_record::Process {
+        pid: 1,
+        pid_started: None,
+        started_at: 1,
+        message: "h".into(),
+    };
+    crate::agent_record::start(&conn, &agent, &process).unwrap();
     let stamp = db::stamp_of(&conn, &database).unwrap();
     (demo, "s1".to_string(), stamp)
 }
@@ -417,9 +430,9 @@ fn a_turn_after_an_install_goes_to_the_installed_program_and_lands_under_the_new
     let program = demo.scratch.script(
         "installed-builds",
         &format!(
-            "echo \"$@\" > '{}'\nsqlite3 '{}' \"UPDATE agent SET context_tokens = $7 WHERE session = '$3'\"",
+            "echo \"$@\" > '{}'\n{}",
             log.display(),
-            database.display()
+            crate::agent_record::tests::installed_context_write(&database)
         ),
     );
     std::fs::rename(&program, bin.join("builds")).unwrap();

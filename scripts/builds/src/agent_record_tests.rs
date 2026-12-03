@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 fn agent(session: &str) -> Agent {
     Agent {
@@ -27,6 +28,16 @@ fn process(pid: i32) -> Process {
         started_at: 1000,
         message: "h".into(),
     }
+}
+
+/// The shell lines of a stand-in for the installed builds that records the
+/// context of the agent named by its third argument, taken from its seventh,
+/// in the store at <database>, as an installed builds of a newer schema does.
+pub(crate) fn installed_context_write(database: &Path) -> String {
+    format!(
+        "sqlite3 '{}' \"UPDATE agent SET context_tokens = $7 WHERE session = '$3'\"",
+        database.display()
+    )
 }
 
 /// A store with items 1 and 2, which the records of agents point at.

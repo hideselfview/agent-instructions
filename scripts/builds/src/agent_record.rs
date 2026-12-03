@@ -513,4 +513,4 @@ pub fn add_given_at(db: &Connection) -> Result<()> {
 
 #[cfg(test)]
 #[path = "agent_record_tests.rs"]
-mod tests;
+pub(crate) mod tests;
