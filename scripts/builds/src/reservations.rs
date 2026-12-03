@@ -583,7 +583,9 @@ fn rooms<'a>(
         .map(|host| {
             let used = reserved.get(&host.host);
             let free = host.cores.saturating_sub(used.map_or(0, |used| used.cores));
-            let memory = available.get(&host.host).copied().unwrap_or(0);
+            let memory = *available
+                .get(&host.host)
+                .expect("`read_available` reads every host of the ask");
             Room {
                 host,
                 free,
