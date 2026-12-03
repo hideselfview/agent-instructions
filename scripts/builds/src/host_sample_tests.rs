@@ -29,7 +29,6 @@ fn only_the_hosts_that_answered_have_a_sample() {
         cores: 8,
         load: [3.0, 2.0, 1.0],
         free_kib: 0,
-        cpu_idle_percent: 100.0,
         memory: crate::host_memory::Memory {
             free_percent: 40,
             swap_used_mib: 0.0,

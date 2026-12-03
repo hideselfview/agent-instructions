@@ -300,11 +300,6 @@ pub struct Probe {
     /// The 1, 5 and 15-minute load averages.
     pub load: [f64; 3],
     pub free_kib: u64,
-    /// The share of the CPU that sat idle over the last three
-    /// seconds, as a percentage (`PROBE_SCRIPT`): the cores the host can run
-    /// more work on now, which the load average lags behind (the 5-minute
-    /// load still shows a burst of compiles after it ends).
-    pub cpu_idle_percent: f64,
     pub memory: Memory,
     /// What git printed when it failed on the host, in the shell that a job's
     /// push reaches: every job runs git there, so the host refuses every job.
@@ -382,10 +377,6 @@ Darwin)
   ;;
 esac
 echo free_kib=$(df -Pk "$HOME" | awk 'NR==2{print $4}')
-case "$os" in
-Darwin) echo cpu_idle_percent=$(top -l 2 -n 0 -s 3 2>&1 | awk '/^CPU usage/{line=$0} END{if (match(line, /[0-9.]+% idle/)) printf "%s", substr(line, RSTART, RLENGTH - 6)}') ;;
-*) echo cpu_idle_percent=$( (head -n 1 /proc/stat; sleep 3; head -n 1 /proc/stat) | awk '{t = 0; for (i = 2; i <= 9; i++) t += $i; if (NR == 1) { t1 = t; i1 = $5 + $6 } else if (t > t1) printf "%.1f", ($5 + $6 - i1) * 100 / (t - t1)}') ;;
-esac
 if ! said=$(git --version 2>&1); then echo "git_fails=$(printf '%s' "$said" | tr '\n' ' ')"; fi
 "#;
 
@@ -435,9 +426,6 @@ pub fn parse_probe(text: &str) -> Result<Probe> {
     let free_kib: u64 = value("free_kib")?
         .parse()
         .context(|| "reading the host's free disk".to_string())?;
-    let cpu_idle_percent: f64 = value("cpu_idle_percent")?
-        .parse()
-        .context(|| "reading the host's idle CPU share".to_string())?;
     let git_fails = text
         .lines()
         .find_map(|line| line.strip_prefix("git_fails="))
@@ -447,7 +435,6 @@ pub fn parse_probe(text: &str) -> Result<Probe> {
         cores,
         load,
         free_kib,
-        cpu_idle_percent,
         memory: Memory::parse(text)?,
         git_fails,
         nextest: crate::cargo_program::NEXTEST.parse_has(text),

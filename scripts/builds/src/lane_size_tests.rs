@@ -60,10 +60,9 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
     /// Makes m1 say it has <cores>, a one-minute load of <load> and
     /// <free_kib> of disk free.
     fn host_has(&self, cores: u32, load: f64, free_kib: u64) {
-        let idle = (100.0 - 100.0 * load / f64::from(cores)).max(0.0);
         std::fs::write(
             self.scratch.dir.join("probe"),
-            format!("os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\ncpu_idle_percent={idle}\nmemory_free_percent=80\nmemory_available_kib=33554432\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"),
+            format!("os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\nmemory_free_percent=80\nmemory_available_kib=33554432\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"),
         )
         .unwrap();
     }
@@ -304,7 +303,6 @@ fn a_host_that_cannot_build_the_mac_lane_takes_no_mac_checkout() {
             cores: 10,
             load: [0.0; 3],
             free_kib: 900_000_000,
-            cpu_idle_percent: 100.0,
             git_fails: None,
             nextest: crate::cargo_program::Has::Nothing,
             mutants: crate::cargo_program::Has::Nothing,
@@ -575,9 +573,8 @@ fn the_floor_removes_a_checkout_an_agent_owns_after_the_others_and_only_while_no
 /// This Mac's answer to a probe: <cores>, a one-minute load of <load> and
 /// <free_kib> of disk free.
 fn this_mac(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe, String> {
-    let idle = (100.0 - 100.0 * load / f64::from(cores)).max(0.0);
     crate::host::parse_probe(&format!(
-        "os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\ncpu_idle_percent={idle}\nmemory_free_percent=80\nmemory_available_kib=33554432\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"
+        "os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\nmemory_free_percent=80\nmemory_available_kib=33554432\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"
     ))
     .map_err(|error| error.text())
 }
@@ -723,15 +720,14 @@ fn this_mac_deletes_what_the_floor_may_once_when_its_disk_is_short_for_a_checkou
 }
 
 /// A probe of a Mac with <cores>, a load average of <load> that counts
-/// processes that wait on the disk, and <idle> percent of its CPU idle.
-fn mac_probe(cores: u32, load: f64, idle: f64) -> Probe {
+/// processes that wait on the disk.
+fn mac_probe(cores: u32, load: f64) -> Probe {
     Probe {
         platform: crate::host_platform::Platform::here(),
         memory: crate::host_memory::Memory::at_rest(),
         cores,
         load: [load, load, load],
         free_kib: 900_000_000,
-        cpu_idle_percent: idle,
         git_fails: None,
         nextest: crate::cargo_program::Has::Nothing,
         mutants: crate::cargo_program::Has::Nothing,
@@ -751,30 +747,30 @@ fn host_named(name: &str) -> Host {
     }
 }
 
-/// Growth places a checkout by the cores no reservation holds: a Mac with
-/// its CPU idle and every core reserved takes none, and a Mac at load 37 on
-/// 14 cores with 10 unreserved takes one.
+/// Growth places a checkout by the cores no reservation holds: a Mac at load
+/// 0 with 3 cores unreserved takes none, and a Mac at load 37 on 14 cores with
+/// 10 unreserved takes one.
 #[test]
-fn a_hosts_room_is_its_unreserved_cores_never_its_idle_cpu_or_load_average() {
+fn a_hosts_room_is_its_unreserved_cores_never_its_load_average() {
     let host = host_named("this");
     let fits = |probe: Probe, unreserved: u32| {
         let free = [("this".to_string(), unreserved)];
         fitting_hosts(Lane::MAC, 0, &[(host.clone(), Ok(probe))], judged(&free)).0
     };
-    assert_eq!(fits(mac_probe(14, 37.0, 64.0), 10).len(), 1);
+    assert_eq!(fits(mac_probe(14, 37.0), 10).len(), 1);
     assert!(
-        fits(mac_probe(14, 0.0, 100.0), 3).is_empty(),
+        fits(mac_probe(14, 0.0), 3).is_empty(),
         "a step reserves 4 cores, and 3 are unreserved"
     );
-    assert_eq!(fits(mac_probe(14, 37.0, 5.0), 4).len(), 1);
+    assert_eq!(fits(mac_probe(14, 37.0), 4).len(), 1);
 }
 
 #[test]
 fn growth_picks_the_host_with_the_most_unreserved_cores() {
     let probes = [
-        (host_named("a"), Ok(mac_probe(14, 0.0, 100.0))),
-        (host_named("b"), Ok(mac_probe(14, 30.0, 0.0))),
-        (host_named("c"), Ok(mac_probe(14, 0.0, 100.0))),
+        (host_named("a"), Ok(mac_probe(14, 0.0))),
+        (host_named("b"), Ok(mac_probe(14, 30.0))),
+        (host_named("c"), Ok(mac_probe(14, 0.0))),
     ];
     let free = [
         ("a".to_string(), 6),
@@ -783,11 +779,7 @@ fn growth_picks_the_host_with_the_most_unreserved_cores() {
     ];
     let (fits, lacks) = fitting_hosts(Lane::MAC, 0, &probes, judged(&free));
     let names: Vec<&str> = fits.iter().map(|fit| fit.host.name.as_str()).collect();
-    assert_eq!(
-        names,
-        ["b", "a"],
-        "b's idle CPU does not count, its cores do"
-    );
+    assert_eq!(names, ["b", "a"], "b's load does not count, its cores do");
     assert!(
         lacks[0].contains("c has 2 of 14 cores unreserved"),
         "{lacks:?}"

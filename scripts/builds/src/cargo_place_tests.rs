@@ -205,7 +205,6 @@ fn probe(load: f64) -> std::result::Result<Probe, String> {
         cores: 10,
         load: [load, load, load],
         free_kib: 1 << 30,
-        cpu_idle_percent: 100.0,
         git_fails: None,
         nextest: crate::cargo_program::Has::Nothing,
         mutants: crate::cargo_program::Has::Nothing,
