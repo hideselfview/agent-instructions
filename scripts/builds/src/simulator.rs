@@ -46,6 +46,7 @@ use serde::Deserialize;
 use crate::fail;
 use crate::fail::Result;
 use crate::host::sh_quote;
+use crate::reservations::{DEVICE_CORES, DEVICE_MIB};
 
 /// The command that lists a host's simulator runtimes.
 pub const RUNTIMES: &str = "xcrun simctl list runtimes --json";
@@ -114,21 +115,6 @@ fn device_number(name: &str) -> Option<usize> {
 /// The command that prints a host's cores and memory in bytes, a line each.
 const HARDWARE: &str = "sysctl -n hw.ncpu hw.memsize";
 
-/// The memory one run in a device of its own takes, in GiB, with a share for
-/// the system and the other lanes' builds beside it. On 2026-11-29, booting
-/// one more iPhone 17 device on the M1 (16 GB, already running one) raised the
-/// memory its apps use (anonymous, wired and compressed pages) by 3.6 GiB,
-/// and the processes of a run of builds' iOS shots harness took 0.8 GiB
-/// (xcodebuild 0.5, the UI-test runner 0.14), so one run takes about 4.5
-/// GiB, and two runs leave the M1 half its memory.
-const GIB_PER_DEVICE: u64 = 8;
-
-/// The cores one run in a device of its own takes at its peak. On
-/// 2026-11-29 on a Mac of 14 cores and 48 GB, while a run of builds' iOS shots harness launched
-/// a scene, the device's processes took 3.4 cores and xcodebuild up to 0.65;
-/// between launches the device took under 0.2.
-const CORES_PER_DEVICE: u64 = 4;
-
 /// How many devices builds keeps on the host, read with <run>, which runs a
 /// script on the host and returns what it printed (`count_of`).
 pub fn device_count(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<usize> {
@@ -136,8 +122,8 @@ pub fn device_count(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result
 }
 
 /// How many devices builds keeps on a host with <said>, what `HARDWARE`
-/// printed: one for each `GIB_PER_DEVICE` of its memory and each
-/// `CORES_PER_DEVICE` of its cores, the fewer of the two, and at least one.
+/// printed: one for each `DEVICE_MIB` of its memory and each `DEVICE_CORES`
+/// of its cores, the fewer of the two, and at least one.
 fn count_of(said: &str) -> Result<usize> {
     let numbers: Vec<u64> = said
         .split_whitespace()
@@ -149,10 +135,11 @@ fn count_of(said: &str) -> Result<usize> {
     let [cores, bytes] = numbers[..] else {
         fail!("`{HARDWARE}` printed {said:?}, not two numbers");
     };
-    let by_memory = bytes / (GIB_PER_DEVICE << 30);
-    let by_cores = cores / CORES_PER_DEVICE;
+    let by_memory = bytes / (DEVICE_MIB << 20);
+    let by_cores = cores / u64::from(DEVICE_CORES);
     Ok(by_memory.min(by_cores).max(1) as usize)
 }
+
 /// The variable that gives a run the id of the booted device.
 pub const VARIABLE: &str = "BUILDS_SIMULATOR";
 /// The variable that gives a run that takes shots the ids of every booted

@@ -1023,8 +1023,8 @@ trait StepRunner {
 }
 
 /// The job a step is, which sets the cores it reserves: a step in the
-/// simulator or one that takes shots asks for a simulator's, one of the
-/// android lane for Gradle's, and any other for xcodebuild's.
+/// simulator or one that takes shots asks for a device's for each device, one
+/// of the android lane for Gradle's, and any other for xcodebuild's.
 fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
     use crate::reservations::Job;
     if step.simulator.is_some() || kind == StepKind::Shots {
@@ -1337,10 +1337,9 @@ fn run_steps_with(
             None => step.limit(),
         };
         // A run in the simulator leases one of the host's devices while it
-        // readies the device and runs. A run that takes shots leases each
-        // device that is free, up to one for each scene it takes, and the
-        // lane's capture command splits the scenes among them
-        // (`BUILDS_SIMULATORS`).
+        // readies the device and runs. A run that takes shots wants one for
+        // each scene it takes, and the lane's capture command splits the
+        // scenes among the ones it leases (`BUILDS_SIMULATORS`).
         let devices = match &step.simulator {
             Some(_) => runner.simulator_devices()?,
             None => 0,
@@ -1350,15 +1349,17 @@ fn run_steps_with(
             (Some(_), Some(count)) if takes_pictures(step) => count.clamp(1, devices),
             (Some(_), _) => 1,
         };
-        // The step's cores, and its memory with that of the devices it may
-        // boot, are reserved on the checkout's host for as long as the step
+        // The step's cores and memory, and a device's of each for every device
+        // it may boot, are reserved on the checkout's host while the step
         // runs, and its commands get the cores in `BUILDS_CORES`.
         let Some(cores) = held.take_cores(&step.name, job_of(step, kind), wanted)? else {
             return Ok(Ended::Stopped);
         };
         let mut simulators: Vec<(crate::simulator_lock::Lease, String)> = Vec::new();
         if let Some(device_type) = &step.simulator {
-            let Some(leases) = held.take_simulator(&step.name, devices, wanted)? else {
+            let covered = cores.cores / crate::reservations::DEVICE_CORES;
+            let booting = covered.clamp(1, wanted as u32) as usize;
+            let Some(leases) = held.take_simulator(&step.name, devices, booting)? else {
                 return Ok(Ended::Stopped);
             };
             for lease in leases {
@@ -1665,8 +1666,8 @@ struct StepsWith<'a> {
     programs: &'a Pinned,
     /// Whether each step's run watches for a line of `HOST_FAULTS`.
     watch: bool,
-    /// The project of the app build, which a step on a host carries so that
-    /// its `builds cargo` runs take a compile slot there.
+    /// The project of the app build, which a step on a host carries to its
+    /// `builds cargo` runs.
     project: Option<&'a str>,
     /// Where the project's store is, which records a step's `builds cargo`
     /// runs.
@@ -1740,8 +1741,6 @@ fn run_remote_step(
     if step.window.is_some() {
         held = remote.keeping_display_on(&held)?;
     }
-    // The step's `builds cargo` runs take a compile slot on the host, as a
-    // step on this Mac's do (compile_slots.rs).
     // Its `builds cargo` runs hand their rows back to this build, which
     // records them (cargo_run_return.rs).
     let variables: Vec<(&str, String)> = with

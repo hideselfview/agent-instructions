@@ -668,7 +668,7 @@ fn fitting_hosts(
             host: host.name.clone(),
             cores: probe.cores,
         }
-        .request(Job::of_lane(lane));
+        .request(Job::of_lane(lane).cores());
         if probe.platform.os != crate::host_platform::Os::Mac {
             lacks.push(format!(
                 "{} runs {}, and app builds run only on a Mac",

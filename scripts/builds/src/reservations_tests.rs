@@ -162,8 +162,7 @@ fn a_job_asks_for_at_most_the_cores_of_the_host() {
     let hosts = [capacity("tiny", 2)];
     let reserved = take(&places, &ask(Job::Cargo, &hosts, None));
     assert_eq!(reserved.cores, 2);
-    assert_eq!(Job::Simulator.cores(), 2);
-    assert_eq!(capacity("tiny", 1).request(Job::Simulator), 1);
+    assert_eq!(capacity("tiny", 1).request(Job::Simulator.cores()), 1);
 }
 
 #[test]
@@ -361,9 +360,9 @@ fn a_job_waits_while_fewer_than_two_cores_are_free_and_takes_what_frees_up() {
 
 #[test]
 fn a_host_with_one_core_gives_its_core_and_a_two_core_job_takes_two() {
-    assert_eq!(capacity("tiny", 1).least(Job::Cargo), 1);
-    assert_eq!(capacity("mac", 8).least(Job::Simulator), 2);
-    assert_eq!(capacity("mac", 8).least(Job::Cargo), 2);
+    assert_eq!(capacity("tiny", 1).least(Job::Cargo.cores()), 1);
+    assert_eq!(capacity("mac", 8).least(Job::Simulator.cores()), 2);
+    assert_eq!(capacity("mac", 8).least(Job::Cargo.cores()), 2);
 }
 
 #[test]
@@ -493,7 +492,7 @@ fn a_host_whose_memory_cannot_be_read_fails_the_wait() {
 }
 
 #[test]
-fn a_step_reserves_the_memory_of_each_simulator_device_it_may_boot() {
+fn a_step_reserves_the_memory_and_cores_of_each_simulator_device_it_may_boot() {
     let scratch = Scratch::new("memory-devices");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
@@ -504,4 +503,5 @@ fn a_step_reserves_the_memory_of_each_simulator_device_it_may_boot() {
         held.memory_kib,
         Job::Simulator.memory_kib() + 3 * DEVICE_MIB * 1024
     );
+    assert_eq!(held.cores, 3 * DEVICE_CORES);
 }

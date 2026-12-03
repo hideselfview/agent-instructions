@@ -64,8 +64,10 @@ pub const CARGO: u32 = 4;
 pub const XCODEBUILD: u32 = 4;
 /// Cores an app build's Gradle step asks for.
 pub const GRADLE: u32 = 4;
-/// Cores an app build's simulator or shots step asks for.
-pub const SIMULATOR: u32 = 2;
+/// Cores a step asks for each simulator device it boots. On 2026-11-29, while
+/// a run of builds' iOS shots harness launched a scene, a device's processes
+/// took 3.4 cores and xcodebuild up to 0.65.
+pub const DEVICE_CORES: u32 = 4;
 
 // The memory each kind of job takes, in MiB, rounded up to half a GiB. The
 // figures of the app build steps are the 90th percentile of the peak memory
@@ -123,7 +125,7 @@ impl Job {
             Job::Cargo => CARGO,
             Job::Xcodebuild => XCODEBUILD,
             Job::Gradle => GRADLE,
-            Job::Simulator => SIMULATOR,
+            Job::Simulator => DEVICE_CORES,
         }
     }
 
@@ -247,16 +249,16 @@ pub struct Capacity {
 }
 
 impl Capacity {
-    /// The most cores <job> reserves on this host: what it asks for, at most
-    /// the host's cores, and at least one.
-    pub fn request(&self, job: Job) -> u32 {
-        job.cores().min(self.cores).max(1)
+    /// The most cores a job that asks for <cores> reserves on this host: what
+    /// it asks for, at most the host's cores, and at least one.
+    pub fn request(&self, cores: u32) -> u32 {
+        cores.min(self.cores).max(1)
     }
 
-    /// The fewest cores <job> starts with on this host: `LEAST`, or the job's
-    /// request when that is fewer.
-    pub fn least(&self, job: Job) -> u32 {
-        self.request(job).min(LEAST)
+    /// The fewest cores a job that asks for <cores> starts with on this host:
+    /// `LEAST`, or the job's request when that is fewer.
+    pub fn least(&self, cores: u32) -> u32 {
+        self.request(cores).min(LEAST)
     }
 }
 
@@ -283,6 +285,15 @@ pub struct Ask<'a> {
 }
 
 impl Ask<'_> {
+    /// The cores the job asks for: a simulator job's are one device's for
+    /// each device it may boot, at least one.
+    fn cores(&self) -> u32 {
+        match self.job {
+            Job::Simulator => DEVICE_CORES * self.simulators.max(1) as u32,
+            job => job.cores(),
+        }
+    }
+
     /// The memory the job reserves, in KiB: its own and its devices'.
     fn memory_kib(&self) -> u64 {
         self.job.memory_kib() + self.simulators as u64 * DEVICE_MIB * 1024
@@ -601,7 +612,7 @@ fn rooms<'a>(
             Room {
                 host,
                 free,
-                cores: free >= host.least(ask.job),
+                cores: free >= host.least(ask.cores()),
                 memory: has_memory(used, memory, ask.memory_kib()),
             }
         })
@@ -622,7 +633,7 @@ fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32)> {
         .map(|room| {
             (
                 room.host,
-                room.host.request(ask.job).min(room.free),
+                room.host.request(ask.cores()).min(room.free),
                 room.free,
             )
         })
@@ -630,7 +641,7 @@ fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32)> {
     let chosen = fitting
         .iter()
         .find(|(host, got, _)| {
-            Some(host.host.as_str()) == ask.preferred && *got == host.request(ask.job)
+            Some(host.host.as_str()) == ask.preferred && *got == host.request(ask.cores())
         })
         .or_else(|| {
             // The first of the hosts with the most free cores.
@@ -762,7 +773,7 @@ fn reserve_polling(
                     crate::text::counted(
                         ask.hosts
                             .iter()
-                            .map(|host| host.least(ask.job))
+                            .map(|host| host.least(ask.cores()))
                             .min()
                             .unwrap_or(1) as usize,
                         "core",
