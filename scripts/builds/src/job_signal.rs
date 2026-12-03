@@ -52,7 +52,7 @@ impl Action {
 /// Where the processes of a job stop and continue: the host the job runs on.
 pub trait Stopper: Send + Sync {
     /// Tells the processes of job <id> on the host what <action> says. A
-    /// stop reaches the processes the job started while it signalled too.
+    /// stop leaves none of them running.
     fn signal(&self, id: &str, action: Action) -> Result<()>;
 }
 
@@ -68,21 +68,31 @@ fn pids_of(id: &str) -> Result<Vec<i32>> {
         .get(id)
         .map(|(pids, _)| pids.clone())
         .unwrap_or_default();
-    Ok(processes
-        .with_descendants(carriers.into_iter())
-        .into_iter()
-        .filter(|pid| *pid != own)
-        .collect())
+    // The carriers, then the processes below them, each after its parent.
+    let mut ordered: Vec<i32> = Vec::new();
+    let mut next: Vec<i32> = carriers;
+    while !next.is_empty() {
+        let level: Vec<i32> = next
+            .into_iter()
+            .filter(|pid| *pid != own && !ordered.contains(pid))
+            .collect();
+        next = level
+            .iter()
+            .flat_map(|pid| processes.children(*pid).map(|child| child.pid))
+            .collect();
+        ordered.extend(level);
+    }
+    Ok(ordered)
 }
 
 /// Sends <action>'s signal to the processes of job <id> on this host. A stop
-/// lists them again until a listing has none it has not stopped, since a
-/// process that ran while the first listing was read may have started more.
+/// goes to the root of the job's tree first, then lists the tree again and
+/// stops each process still running, until a listing has none: a stopped
+/// process starts no other, so each round finds only processes that a process
+/// started before it stopped.
 pub fn send(id: &str, action: Action) -> Result<()> {
     let mut signalled: std::collections::HashSet<i32> = std::collections::HashSet::new();
-    // A job starts processes only as fast as it runs them, so a few rounds
-    // reach each one the stops left.
-    for _ in 0..8 {
+    loop {
         let fresh: Vec<i32> = pids_of(id)?
             .into_iter()
             .filter(|pid| signalled.insert(*pid))
@@ -105,7 +115,6 @@ pub fn send(id: &str, action: Action) -> Result<()> {
             return Ok(());
         }
     }
-    fail!("job {id} kept starting processes while builds stopped it")
 }
 
 /// `builds __job-signal stop|continue <id>`: signals job <id>'s processes on

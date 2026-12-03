@@ -92,6 +92,7 @@ pub fn cmd_lake(
         )?,
     };
     let remote = matches!(choice, Choice::On(..));
+    reservation.suspended().wait_until_running()?;
     let job = match &checkout {
         Some(checkout) => cargo_place::start(
             &places,
@@ -111,6 +112,7 @@ pub fn cmd_lake(
         reservation =
             crate::cargo_run::reserve_here(&places, &ssh, standing, &what, &booking, &say)?;
     }
+    reservation.suspended().wait_until_running()?;
     let code = match job {
         Some(job) => cargo_place::finish_untimed(job)?,
         None => run_here(&places, checkout.as_ref(), &dir, args, &reservation, &env)?,

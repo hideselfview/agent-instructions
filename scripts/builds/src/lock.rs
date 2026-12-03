@@ -1822,6 +1822,9 @@ fn run_group(
     }
     // Taken back on every way out of here, a failed spawn included.
     let _terminal = TerminalReturn(foreground);
+    if let Some(suspended) = &keep.suspended {
+        suspended.wait_until_running()?;
+    }
     let mut child = start.spawn().context(|| format!("running {command}"))?;
     let group = child.id() as i32;
     GROUP.store(group, Ordering::SeqCst);

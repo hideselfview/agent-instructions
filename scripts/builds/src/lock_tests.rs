@@ -1059,18 +1059,25 @@ fn a_place_names_the_host_a_build_chose_and_this_mac_is_here() {
 }
 
 /// A command whose job stands still makes no progress and is not stuck: its
-/// quiet time stops while the job stands still.
+/// quiet time stops while the job stands still. The job stands still once the
+/// command has started, since a job that stands still starts no command.
 #[test]
 fn a_command_whose_job_stands_still_does_not_pass_its_limit() {
     let suspended = Arc::new(crate::reservations::Suspended::default());
-    suspended.stop();
     let mut start = Command::new("sh");
-    start.args(["-c", "sleep 0.6"]);
+    start.args(["-c", "echo started; sleep 0.6"]);
+    let stands_still = suspended.clone();
+    let each: EachLine = Arc::new(move |line: &str| {
+        if line == "started" {
+            stands_still.stop();
+        }
+    });
     let within = run_in_group_keeping(
         start,
         "sh",
         Some(Duration::from_millis(200)),
         Keep {
+            each_line: Some(&each),
             suspended: Some(suspended),
             ..Keep::default()
         },

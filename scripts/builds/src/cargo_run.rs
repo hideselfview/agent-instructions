@@ -407,6 +407,7 @@ pub fn cmd_cargo(
         }
         _ => args,
     };
+    reservation.wait_until_running()?;
     let job = match checkout.as_ref() {
         Some(checkout) => cargo_place::start(
             &places,
@@ -439,6 +440,7 @@ pub fn cmd_cargo(
         std::thread::spawn(move || crate::tree_state::read(&top))
     });
     let watch = crate::cargo_run_outcome::Watch::default();
+    reservation.wait_until_running()?;
     let exited = match job {
         None if tool == cargo_place::CargoTool::Mutants => {
             prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env)
@@ -857,6 +859,15 @@ enum Reserved {
 }
 
 impl Reserved {
+    /// Returns once the run's commands may start: not while a person's job
+    /// has the run's cores (reservations.rs `Suspended`).
+    fn wait_until_running(&self) -> Result<()> {
+        match self {
+            Reserved::Inherited(_) => Ok(()),
+            Reserved::Held(held) => held.suspended().wait_until_running(),
+        }
+    }
+
     fn cores(&self) -> u32 {
         match self {
             Reserved::Inherited(cores) => *cores,

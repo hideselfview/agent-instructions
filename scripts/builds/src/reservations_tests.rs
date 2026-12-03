@@ -1078,8 +1078,8 @@ fn a_person_job_runs_while_builds_is_paused() {
     assert_eq!(person.cores, JOB_CORES);
 }
 
-/// A job that does not stop leaves the person's job unstarted: the person's
-/// job fails, naming the job, and the reservation it made ends.
+/// A suspended job whose processes do not stop leaves the person's job
+/// unstarted: the person's job fails, and the reservation it made ends.
 #[test]
 fn a_person_job_fails_when_a_suspended_job_does_not_stop() {
     let scratch = Scratch::new("bump-stuck");
@@ -1113,7 +1113,7 @@ fn a_person_job_fails_when_a_suspended_job_does_not_stop() {
     )
     .unwrap_err()
     .text();
-    assert!(error.contains("a test did not stop"), "{error}");
+    assert!(error.contains("the host does not answer"), "{error}");
     // Only the running job is in the ledger, and it is not suspended.
     let ledger = read(&places).unwrap();
     assert_eq!(ledger.reserved.len(), 1);
@@ -1170,4 +1170,25 @@ fn a_build_is_the_persons_only_with_person_and_may_name_cores_only_then() {
     let args = build_args(&["demo", "HEAD", "macos", "--cores", "2"]);
     let error = Person::of_args(&args).unwrap_err().text();
     assert!(error.contains("add --person"), "{error}");
+}
+
+/// A job that stands still starts no command: its gate stays shut until it
+/// goes on.
+#[test]
+fn a_job_that_stands_still_starts_no_command_until_it_goes_on() {
+    let suspended = Arc::new(Suspended::default());
+    suspended.stop();
+    let (started, heard) = channel::<()>();
+    let waiting = {
+        let suspended = suspended.clone();
+        std::thread::spawn(move || {
+            suspended.wait_until_running().unwrap();
+            started.send(()).unwrap();
+        })
+    };
+    // The gate is shut while the job stands still.
+    assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
+    suspended.go_on();
+    heard.recv().unwrap();
+    waiting.join().unwrap();
 }

@@ -60,8 +60,10 @@
 //! of the host that needs the fewest other jobs stopped, and for the rest it
 //! marks as suspended the fewest running jobs of other priorities whose cores
 //! cover them, the lowest priority and newest first (`Suspension`). Each marked
-//! job's own process stops the job's commands (`Reservation::watch`, job_signal.rs)
-//! and says so in its record, and the person's job starts once every one has.
+//! job's own process says in its record that it starts no command from then on
+//! (`Suspended::wait_until_running`), and the person's job then stops the
+//! processes of each marked job once, on the job's host, the tree's root first
+//! (job_signal.rs), and starts once every one has stopped.
 //! A suspended job's cores stay counted as its own, and the person's job
 //! counts only the cores it took from the free ones (`Ledger::reserved_on`), so
 //! the reservations of a host never pass its cores. The job resumes when the
@@ -79,7 +81,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::fail;
@@ -573,6 +575,7 @@ fn dir_of_record(path: &Path) -> PathBuf {
 #[derive(Debug, Default)]
 pub struct Suspended {
     state: Mutex<Stillness>,
+    changed: Condvar,
 }
 
 #[derive(Debug, Default)]
@@ -589,11 +592,31 @@ impl Suspended {
         state.since.get_or_insert_with(Instant::now);
     }
 
+    /// Returns once the job's commands may start, which a job's own process
+    /// waits for before it starts one: a command that starts while the job
+    /// stands still would run on the cores a person's job took. Fails when a
+    /// stop signal comes meanwhile.
+    pub fn wait_until_running(&self) -> Result<()> {
+        let mut state = self.state.lock().expect("no thread panicked holding it");
+        while state.since.is_some() {
+            crate::lock::refuse_when_stopped("waited while a person's job has this job's cores")?;
+            // The wait ends with the continue; a stop signal that comes
+            // while it waits is read at the next turn of this loop.
+            state = self
+                .changed
+                .wait_timeout(state, Duration::from_secs(1))
+                .expect("no thread panicked holding it")
+                .0;
+        }
+        Ok(())
+    }
+
     fn go_on(&self) {
         let mut state = self.state.lock().expect("no thread panicked holding it");
         if let Some(since) = state.since.take() {
             state.spans.push((since, Instant::now()));
         }
+        self.changed.notify_all();
     }
 
     /// How long the job's commands have run since <at>: the time since then
@@ -639,7 +662,7 @@ pub enum Suspension {
     /// The person's job marked the job; its commands run until its own process
     /// stops them.
     Asked { by: String },
-    /// The job's own process stopped its commands.
+    /// The job's own process starts no command now.
     Stopped { by: String },
 }
 
@@ -1282,10 +1305,6 @@ fn suspender_runs(dir: &Path, by: &str) -> bool {
             .is_some_and(crate::procs::runs)
 }
 
-/// How often a job that stands still stops the commands that started since it
-/// stopped them.
-const RESTOP_EVERY: Duration = Duration::from_secs(2);
-
 /// What a job's own process needs to stop and continue its commands.
 struct Watch {
     dir: PathBuf,
@@ -1346,15 +1365,15 @@ impl Watch {
         self.rewrite(|current, runs| (current.is_some() && !runs).then_some(None))
     }
 
-    /// Stops the commands when a running job marked them, says so, and
-    /// continues them when no running job has: each time the ledger changes,
-    /// or a job that marked them exits. Ends when the job does.
+    /// Closes the job's gate (`Suspended`) when a running job marked it and
+    /// says so in the record, and continues the job's processes and opens the
+    /// gate when no running job has: each time the ledger changes, or a job
+    /// that marked this one exits. Ends when the job does, continuing what
+    /// it left stopped, and reports a failure after it has done so.
     fn run(&self) -> Result<()> {
-        let stopped = AtomicBool::new(false);
-        let ran = self.watch(&stopped);
-        // A failure leaves the commands as they are only when they run: the
-        // thread continues what it stopped before it reports the failure.
-        if stopped.load(Ordering::SeqCst) {
+        let closed = AtomicBool::new(false);
+        let ran = self.watch(&closed);
+        if closed.load(Ordering::SeqCst) {
             self.suspended.go_on();
             let continued = self.stopper.signal(&self.id, Action::Continue);
             return match (ran, continued) {
@@ -1371,72 +1390,38 @@ impl Watch {
         ran
     }
 
-    /// The loop of `run`, which says in <stopped_out> whether it left the
-    /// commands stopped.
-    fn watch(&self, stopped_out: &AtomicBool) -> Result<()> {
-        let mut stopped = false;
-        // When the stopped commands next get another stop.
-        let mut stop_again = Instant::now();
+    /// The loop of `run`, which says in <closed> whether it left the gate
+    /// closed.
+    fn watch(&self, closed: &AtomicBool) -> Result<()> {
         let ending = || self.ending.load(Ordering::SeqCst);
         loop {
             let change = crate::lock_wake::Change::start(&self.dir)?;
             let asked = self.marked()?;
             if ending() {
-                break Ok(());
+                return Ok(());
             }
-            match (&asked, stopped) {
+            let is_closed = closed.load(Ordering::SeqCst);
+            match (&asked, is_closed) {
                 (Some(suspension), false) => {
-                    match self.stopper.signal(&self.id, Action::Stop) {
-                        Ok(()) => {
-                            stopped = true;
-                            stopped_out.store(true, Ordering::SeqCst);
-                            stop_again = Instant::now() + RESTOP_EVERY;
-                            self.suspended.stop();
-                            self.say_stopped(suspension.by())?;
-                        }
-                        Err(error) => {
-                            // The job that marked this one fails when it
-                            // hears no word, and its end continues this one.
-                            note(format!(
-                                "builds could not stop {}: {}",
-                                self.what,
-                                error.text()
-                            ));
-                            if let Err(error) = self.stopper.signal(&self.id, Action::Continue) {
-                                fail!(
-                                    "builds could not continue the commands of {} that its failed stop reached: {}",
-                                    self.what,
-                                    error.text()
-                                );
-                            }
-                        }
-                    }
+                    closed.store(true, Ordering::SeqCst);
+                    self.suspended.stop();
+                    self.say_stopped(suspension.by())?;
                 }
                 (Some(Suspension::Asked { by }), true) => self.say_stopped(by)?,
                 (None, true) => {
                     self.stopper.signal(&self.id, Action::Continue)?;
-                    stopped = false;
-                    stopped_out.store(false, Ordering::SeqCst);
+                    closed.store(false, Ordering::SeqCst);
                     self.suspended.go_on();
                     self.clear()?;
                 }
                 (Some(Suspension::Stopped { .. }), true) | (None, false) => {}
             }
-            if asked.is_some() && stopped && Instant::now() >= stop_again {
-                self.stopper.signal(&self.id, Action::Stop)?;
-                stop_again = Instant::now() + RESTOP_EVERY;
-            }
             let exits: Vec<i32> = asked
                 .iter()
                 .filter_map(|suspension| suspension.by().split('.').next()?.parse().ok())
                 .collect();
-            // A job that stands still stops the commands that started since
-            // it stopped them, which the job's own process starts when the
-            // ledger says nothing (a command that a remote host starts only
-            // once its connection is up).
-            let deadline = stopped.then_some(stop_again);
-            if !change.wait(&exits, &self.what, &ending, deadline)? {
-                break Ok(());
+            if !change.wait(&exits, &self.what, &ending, None)? {
+                return Ok(());
             }
         }
     }
@@ -1676,6 +1661,15 @@ fn reserve_polling(
                 (stop_within, stopped),
             )? {
                 return Ok(None);
+            }
+            // Each marked job starts no command now, so one stop of its
+            // processes leaves none running. A failure ends the reservation,
+            // which lets the marked jobs go on.
+            for victim in victims
+                .iter()
+                .filter(|victim| crate::procs::runs(victim.pid))
+            {
+                (ask.stopper)(&victim.host).signal(&victim.id, Action::Stop)?;
             }
             return Ok(Some(reservation));
         }
