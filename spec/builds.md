@@ -145,15 +145,15 @@ The spec uses these words:
   list; builds refuses a job with neither and books no default. A cargo run that
   a step started runs inside the step's booking, and fails when it finds that
   booking without `BUILDS_CORES`. `builds host list` shows each booking's number
-  and the line or flag that gave it. A job reserves the memory its kind of step
-  takes, as it reserves cores. A step starts once its host has 2 cores free and
-  the memory the step takes. No host leaves 2 or more cores free while a job
-  that can run there waits, and a job can run there only when the host also has
-  its memory free. Jobs that wait start in line order, and no job takes the
-  memory of a host that a job ahead of it waits for. A simulator or shots step
-  starts once its host has the cores and memory of one device free, and takes
-  each other device it may boot whose cores and memory the host has free when
-  builds places it, so it never waits in line for devices it can run without.
+  and the line or flag that gave it. A step starts once its host has 2 cores
+  free and macOS's memory pressure level on the host reads normal. No host
+  leaves 2 or more cores free while a job that can run there waits, and a job
+  can run there only while the host's pressure level reads normal. Jobs that
+  wait start in line order, and no job takes a host that a job ahead of it waits
+  for. A simulator or shots step starts once its host has the cores of one
+  device free, and takes each other device it may boot whose cores the host has
+  free when builds places it, so it never waits in line for devices it can run
+  without.
 - `builds pause --why TEXT` holds every new job and `builds resume` ends the
   hold. While builds is paused, each cargo run, app build step and other job
   that asks for cores, except the person's own job (below), waits on its host
@@ -174,27 +174,23 @@ The spec uses these words:
   own. The person's job starts once each of them stands still, and fails, naming
   the job, when one has not stopped starting commands within 30 seconds or its
   processes cannot be stopped. It waits in line as any job does when the jobs it
-  may suspend do not cover its cores, and it waits for memory. When it ends,
-  builds continues them where they stopped; the time a job stood still does not
-  count against its step's time limit, and no agent sees a failure or retries. A
-  simulator or app under test that launchd started is outside the step's tree
-  and keeps running. A person's job runs while builds is paused, since the pause
-  holds the agents' work and never the person's live build. `builds host list`
-  and the dashboard show each suspended job and the job it waits for.
-- builds takes each kind of step's memory from the peak memory that the hosts
-  measured for their app build steps, a measured cargo run and a measured
-  simulator device: 8 GiB for an xcodebuild step, 6.5 GiB for a Gradle step, 6
-  GiB for a step that runs in the simulator or takes shots plus 11 GiB for each
-  device it takes, and 5 GiB for a cargo run. A step shuts down the devices it
-  booted when it ends, and a step whose device stays booted fails the build,
-  since the device keeps memory that no job reserves.
-- builds counts a host's free memory as the free share that `memory_pressure`
-  prints times the host's memory (on Linux, MemAvailable) when it places a job,
-  the figure macOS sets its own pressure levels by, less the part of each
-  running job's memory that the job's processes have yet to take. The count
-  already leaves out what those processes take, so builds counts each job's
-  memory once, and a host starts every job its memory can hold. A host where no
-  job runs takes a job whatever its free memory.
+  may suspend do not cover its cores. When it ends, builds continues them where
+  they stopped; the time a job stood still does not count against its step's
+  time limit, and no agent sees a failure or retries. A simulator or app under
+  test that launchd started is outside the step's tree and keeps running. A
+  person's job runs while builds is paused, since the pause holds the agents'
+  work and never the person's live build. `builds host list` and the dashboard
+  show each suspended job and the job it waits for.
+- builds books no memory for a job. A host admits a new job while macOS's memory
+  pressure level on it reads normal, and holds new jobs while it reads warning
+  or critical, since that level counts the compressed and swappable memory that
+  macOS itself goes by; the host swaps rather than leave cores idle while memory
+  is available. A job's memory shows in the level only as the job grows, so a
+  host admits at most one new job in each 30 seconds. A host where no job runs,
+  and the person's own job, start whatever the level. `builds host list` shows
+  each host's pressure level with its free share and swap.
+- A step shuts down the devices it booted when it ends, and a step whose device
+  stays booted fails the build.
 - Each checkout builds into its own folders on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.

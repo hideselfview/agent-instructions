@@ -339,7 +339,7 @@ impl Before {
 
 /// The words a host runs for <args>: `builds cargo` with the forwarded
 /// environment, the variables of the run's <reservation> (its cores and the
-/// mark of its processes, job_memory.rs) and `BUILDS_CARGO_HOST=local`, so
+/// mark of its processes, job_signal.rs) and `BUILDS_CARGO_HOST=local`, so
 /// the host's own `builds` runs it there, in the folder of the host's
 /// worktree that matches <dir>, the caller's working directory in
 /// <checkout>: cargo picks the package of the folder it runs in, so a command
@@ -571,7 +571,7 @@ pub fn reserve_among(
             hosts: &capacities,
             preferred,
             simulators: 0,
-            memory: &|name| crate::host_memory::read(ssh, asked_host(name)),
+            pressure: &|name| crate::host_memory::read(ssh, asked_host(name)),
             stopper: &|name| crate::job_signal::Over::on(places, ssh, asked_host(name)),
         },
         say,

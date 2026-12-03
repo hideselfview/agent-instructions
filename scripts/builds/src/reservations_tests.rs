@@ -1,12 +1,9 @@
 use super::*;
-use crate::host_memory::Reading;
 use crate::job_signal::Recording;
 use crate::testing::Scratch;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender, channel};
-
-const GIB: u64 = 1024 * 1024;
 
 /// The cores the jobs of these tests book.
 const JOB_CORES: u32 = 4;
@@ -14,18 +11,9 @@ const JOB_CORES: u32 = 4;
 static BOOKING: std::sync::LazyLock<Booking> =
     std::sync::LazyLock::new(|| Booking::flagged(JOB_CORES).unwrap());
 
-/// A host whose kernel can give <kib> without swapping, where no job's
-/// processes take any memory.
-fn free(kib: u64) -> Reading {
-    Reading {
-        available_kib: kib,
-        taken_kib: HashMap::new(),
-    }
-}
-
-/// The memory of a host that has room for every job's.
-fn plenty(_host: &str) -> Result<Reading> {
-    Ok(free(64 * GIB))
+/// The memory pressure of a host at rest.
+fn calm(_host: &str) -> Result<Pressure> {
+    Ok(Pressure::Normal)
 }
 
 fn capacity(host: &str, cores: u32) -> Capacity {
@@ -44,41 +32,42 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         hosts,
         preferred,
         simulators: 0,
-        memory: &plenty,
+        pressure: &calm,
         stopper: &|_| Recording::standing_by(),
     }
 }
 
-/// How often a test's job that waits for memory reads it again.
+/// How often a test's job that waits for memory pressure reads it again.
 const POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
+/// The times of a test's wait: a host admits a job at once after another.
+const TIMES: (
+    std::time::Duration,
+    std::time::Duration,
+    std::time::Duration,
+) = (POLL, STOP_WITHIN, std::time::Duration::ZERO);
+
 fn take(places: &Places, ask: &Ask) -> Reservation {
-    reserve_polling(places, ask, &|_| {}, &|| false, (POLL, STOP_WITHIN))
+    reserve_polling(places, ask, &|_| {}, &|| false, TIMES)
         .unwrap()
         .expect("nothing stopped the wait")
 }
 
 /// The reservation of <job>, which may boot <simulators> devices, on hosts
-/// that give <reading>, taken without a wait: a wait fails the test.
+/// under <pressure>, taken without a wait: a wait fails the test.
 fn take_at_once(
     places: &Places,
     hosts: &[Capacity],
     (job, simulators): (Job, usize),
-    reading: Reading,
+    pressure: Pressure,
 ) -> Reservation {
-    let reading = |_: &str| Ok(reading.clone());
+    let pressure = |_: &str| Ok(pressure);
     let mut asked = ask(job, hosts, None);
     asked.simulators = simulators;
-    asked.memory = &reading;
-    reserve_polling(
-        places,
-        &asked,
-        &|said| panic!("{said}"),
-        &|| false,
-        (POLL, STOP_WITHIN),
-    )
-    .unwrap()
-    .expect("nothing stopped the wait")
+    asked.pressure = &pressure;
+    reserve_polling(places, &asked, &|said| panic!("{said}"), &|| false, TIMES)
+        .unwrap()
+        .expect("nothing stopped the wait")
 }
 
 #[test]
@@ -90,7 +79,7 @@ fn two_jobs_that_fit_run_at_once_on_one_host() {
     let second = take(&places, &ask(Job::Xcodebuild, &hosts, None));
     assert_eq!((first.host.as_str(), first.cores), ("mac", 4));
     assert_eq!((second.host.as_str(), second.cores), ("mac", 4));
-    assert_eq!(read(&places).unwrap().reserved_on()["mac"].cores, 8);
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
 }
 
 /// A job that asks on its own thread: the handle returns its reservation,
@@ -103,31 +92,37 @@ fn start_waiter(
     name: &'static str,
     got: &Sender<&'static str>,
 ) -> std::thread::JoinHandle<Reservation> {
-    let memory = Arc::new(AtomicU64::new(64 * GIB));
-    start_waiter_with(places, hosts, (job, priority, &memory), name, got)
+    let pressed = Arc::new(AtomicBool::new(false));
+    start_waiter_with(places, hosts, (job, priority, &pressed), name, got)
 }
 
-/// `start_waiter` for hosts that can give the memory <memory> says, read
-/// each time the job looks for room.
+/// `start_waiter` for hosts whose memory pressure is warning while <pressed>
+/// is set and normal otherwise, read each time the job looks for room.
 fn start_waiter_with(
     places: &Places,
     hosts: &[Capacity],
-    (job, priority, memory): (Job, Priority, &Arc<AtomicU64>),
+    (job, priority, pressed): (Job, Priority, &Arc<AtomicBool>),
     name: &'static str,
     got: &Sender<&'static str>,
 ) -> std::thread::JoinHandle<Reservation> {
-    let (places, hosts, got, memory) = (
+    let (places, hosts, got, pressed) = (
         places.clone(),
         hosts.to_vec(),
         got.clone(),
-        Arc::clone(memory),
+        Arc::clone(pressed),
     );
     let (said, waits): (Sender<()>, Receiver<()>) = channel();
     let handle = std::thread::spawn(move || {
-        let available = |_: &str| Ok(free(memory.load(Ordering::SeqCst)));
+        let pressure = |_: &str| {
+            Ok(if pressed.load(Ordering::SeqCst) {
+                Pressure::Warning
+            } else {
+                Pressure::Normal
+            })
+        };
         let mut asked = ask(job, &hosts, None);
         asked.standing = Standing::waits(priority);
-        asked.memory = &available;
+        asked.pressure = &pressure;
         let reserved = reserve_polling(
             &places,
             &asked,
@@ -135,7 +130,7 @@ fn start_waiter_with(
                 said.send(()).ok();
             },
             &|| false,
-            (POLL, STOP_WITHIN),
+            TIMES,
         )
         .unwrap()
         .expect("nothing stopped the wait");
@@ -169,7 +164,7 @@ fn a_job_that_does_not_fit_waits_and_starts_when_a_reservation_ends() {
     drop(first);
     assert_eq!(received.recv(), Ok("third"));
     let third = waiter.join().unwrap();
-    assert_eq!(read(&places).unwrap().reserved_on()["mac"].cores, 8);
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
     drop(third);
 }
 
@@ -271,7 +266,7 @@ fn the_reserved_cores_of_a_host_never_pass_its_cores_under_concurrent_placements
             let (places, hosts) = (places.clone(), hosts.clone());
             std::thread::spawn(move || {
                 let reserved = take(&places, &ask(Job::Cargo, &hosts, None));
-                let on = read(&places).unwrap().reserved_on()["mac"].cores;
+                let on = read(&places).unwrap().reserved_on()["mac"];
                 drop(reserved);
                 on
             })
@@ -295,7 +290,7 @@ fn a_reservation_of_a_process_that_ended_counts_for_nothing() {
     let dir = dir_of(&places);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join(format!("reserved.{pid}.0"));
-    std::fs::write(&file, "mac\t8\t0\ta run that ended\ta test\n").unwrap();
+    std::fs::write(&file, "mac\t8\ta run that ended\ta test\n").unwrap();
     assert!(read(&places).unwrap().reserved.is_empty());
     assert!(!file.exists(), "the read deletes the record");
     let hosts = [capacity("mac", 8)];
@@ -303,7 +298,7 @@ fn a_reservation_of_a_process_that_ended_counts_for_nothing() {
 }
 
 #[test]
-fn the_lines_say_each_hosts_reserved_and_total_cores_its_reserved_memory_and_who_waits() {
+fn the_lines_say_each_hosts_reserved_and_total_cores_and_who_waits() {
     let scratch = Scratch::new("cores-lines");
     let places = scratch.places();
     let hosts = [capacity("mac", 8)];
@@ -311,16 +306,13 @@ fn the_lines_say_each_hosts_reserved_and_total_cores_its_reserved_memory_and_who
     crate::install_gate::stamp_this_format(&places).unwrap();
     assert_eq!(
         lines(&places, &hosts).unwrap(),
-        ["mac has 0 of 8 cores and 0M of memory reserved"]
+        ["mac has 0 of 8 cores reserved"]
     );
     let held = take(&places, &ask(Job::Cargo, &hosts, None));
     let said = lines(&places, &hosts).unwrap();
     assert_eq!(
         said,
-        [format!(
-            "mac has 4 of 8 cores and {memory} of memory reserved (a test: 4 cores from `--cores 4`, {memory})",
-            memory = crate::text::human(Job::Cargo.memory_kib())
-        )]
+        ["mac has 4 of 8 cores reserved (a test: 4 cores from `--cores 4`)"]
     );
     drop(held);
 }
@@ -372,7 +364,7 @@ fn a_job_first_in_line_starts_with_the_cores_that_are_free_when_they_are_at_leas
         .collect();
     let fourth = take(&places, &ask(Job::Cargo, &hosts, None));
     assert_eq!(fourth.cores, 2);
-    assert_eq!(read(&places).unwrap().reserved_on()["mac"].cores, 14);
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 14);
     drop(held);
     drop(fourth);
 }
@@ -398,7 +390,7 @@ fn a_job_waits_while_fewer_than_two_cores_are_free_and_takes_what_frees_up() {
     assert_eq!(received.recv(), Ok("third"));
     let third = waiter.join().unwrap();
     assert_eq!(third.cores, 4);
-    assert!(read(&places).unwrap().reserved_on()["mac"].cores <= 9);
+    assert!(read(&places).unwrap().reserved_on()["mac"] <= 9);
     drop((second, third));
 }
 
@@ -427,94 +419,111 @@ fn a_job_prefers_a_host_that_gives_its_full_request_over_a_preferred_host_with_t
 }
 
 #[test]
-fn a_job_waits_for_the_memory_a_running_job_reserved_and_starts_when_it_ends() {
-    let scratch = Scratch::new("memory-wait");
+fn a_host_under_pressure_holds_a_job_until_the_pressure_falls_with_no_change_to_the_ledger() {
+    let scratch = Scratch::new("pressure-frees");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
-    let memory = Arc::new(AtomicU64::new(10 * GIB));
-    let available = |_: &str| Ok(free(memory.load(Ordering::SeqCst)));
-    let mut asked = ask(Job::Xcodebuild, &hosts, None);
-    asked.memory = &available;
-    let first = take(&places, &asked);
-    assert_eq!(first.memory_kib, Job::Xcodebuild.memory_kib());
-    // 10G less the 8G the first job reserved leaves less than a Gradle
-    // step's memory, though 10 cores are free.
+    let _holder = take(&places, &ask(Job::Xcodebuild, &hosts, None));
+    let pressed = Arc::new(AtomicBool::new(true));
     let (got, received) = channel();
     let waiter = start_waiter_with(
         &places,
         &hosts,
-        (Job::Gradle, Priority::Normal, &memory),
+        (Job::Gradle, Priority::Normal, &pressed),
         "gradle",
         &got,
     );
     assert_eq!(read(&places).unwrap().waiting.len(), 1);
-    drop(first);
-    assert_eq!(received.recv(), Ok("gradle"));
-    let used = read(&places).unwrap().reserved_on()["mac"];
-    assert_eq!(used.memory_kib, Job::Gradle.memory_kib());
-    drop(waiter.join().unwrap());
-}
-
-#[test]
-fn a_host_with_no_reservation_takes_a_job_whatever_its_free_memory() {
-    let scratch = Scratch::new("memory-empty-host");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let available = |_: &str| Ok(free(GIB));
-    let mut asked = ask(Job::Xcodebuild, &hosts, None);
-    asked.memory = &available;
-    assert_eq!(take(&places, &asked).host, "mac");
-}
-
-#[test]
-fn a_job_that_waits_for_memory_starts_once_memory_no_job_reserved_frees() {
-    let scratch = Scratch::new("memory-frees");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let _holder = take(&places, &ask(Job::Simulator, &hosts, None));
-    // The kernel can give 8G, of which the running job reserved 6G.
-    let memory = Arc::new(AtomicU64::new(8 * GIB));
-    let (got, received) = channel();
-    let waiter = start_waiter_with(
-        &places,
-        &hosts,
-        (Job::Gradle, Priority::Normal, &memory),
-        "gradle",
-        &got,
-    );
-    assert_eq!(read(&places).unwrap().waiting.len(), 1);
-    // Memory no job reserved frees, and the ledger does not change.
-    memory.store(20 * GIB, Ordering::SeqCst);
+    pressed.store(false, Ordering::SeqCst);
     assert_eq!(received.recv(), Ok("gradle"));
     drop(waiter.join().unwrap());
 }
 
 #[test]
-fn a_job_behind_one_that_waits_for_memory_takes_none_of_that_hosts_memory() {
-    let scratch = Scratch::new("memory-order");
+fn a_host_with_no_reservation_takes_a_job_at_any_pressure() {
+    let scratch = Scratch::new("pressure-empty-host");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
-    let memory = Arc::new(AtomicU64::new(14 * GIB));
+    let held = take_at_once(&places, &hosts, (Job::Xcodebuild, 0), Pressure::Critical);
+    assert_eq!(held.host, "mac");
+}
+
+#[test]
+fn a_person_job_runs_on_a_host_under_pressure() {
+    let scratch = Scratch::new("pressure-person");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let _holder = take(&places, &ask(Job::Xcodebuild, &hosts, None));
+    let held = take_with(
+        &places,
+        &hosts,
+        &|_| Recording::standing_by(),
+        Standing::of(Priority::Normal, true),
+        0,
+        Pressure::Critical,
+    );
+    assert_eq!(held.host, "mac");
+}
+
+/// A host admits a job while its pressure is normal and it admitted no other
+/// within the settling time, and a host with no reservation admits at any
+/// pressure.
+#[test]
+fn a_host_admits_a_job_only_at_normal_pressure_and_once_the_last_one_settled() {
+    let hosts = [capacity("mac", 14)];
+    let asked = ask(Job::Cargo, &hosts, None);
+    let held = Held {
+        pid: 1,
+        id: "1.0".to_string(),
+        host: "mac".to_string(),
+        cores: 4,
+        what: "a test".to_string(),
+        from: String::new(),
+        priority: Priority::Normal,
+        started: 100,
+        suspension: None,
+    };
+    let running = Ledger {
+        reserved: vec![held],
+        waiting: Vec::new(),
+    };
+    let settle = Duration::from_nanos(50);
+    let admits = |ledger: &Ledger, pressure: Pressure, now: u128| {
+        let pressures = HashMap::from([("mac".to_string(), pressure)]);
+        rooms(&asked, ledger, &pressures, (&[], now, settle))[0].admits
+    };
+    assert!(admits(&running, Pressure::Normal, 150));
+    assert!(!admits(&running, Pressure::Normal, 149), "not yet settled");
+    assert!(!admits(&running, Pressure::Warning, 150));
+    assert!(!admits(&running, Pressure::Critical, 150));
+    assert!(admits(&Ledger::default(), Pressure::Critical, 0));
+}
+
+#[test]
+fn a_job_behind_one_that_waits_for_a_host_keeps_off_it() {
+    let scratch = Scratch::new("pressure-order");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let pressed = Arc::new(AtomicBool::new(true));
     let holder = take(&places, &ask(Job::Xcodebuild, &hosts, None));
     let (got, received) = channel();
-    // 14G less the holder's 8G is too little for the Gradle step, and enough
-    // for the simulator step behind it, which still waits.
     let first = start_waiter_with(
         &places,
         &hosts,
-        (Job::Gradle, Priority::Normal, &memory),
+        (Job::Gradle, Priority::Normal, &pressed),
         "gradle",
         &got,
     );
     let second = start_waiter_with(
         &places,
         &hosts,
-        (Job::Simulator, Priority::Normal, &memory),
+        (Job::Simulator, Priority::Normal, &pressed),
         "simulator",
         &got,
     );
     assert_eq!(read(&places).unwrap().waiting.len(), 2);
     drop(holder);
+    pressed.store(false, Ordering::SeqCst);
     assert_eq!(received.recv(), Ok("gradle"));
     assert_eq!(received.recv(), Ok("simulator"));
     drop((first.join().unwrap(), second.join().unwrap()));
@@ -525,10 +534,10 @@ fn a_host_whose_memory_cannot_be_read_fails_the_wait() {
     let scratch = Scratch::new("memory-unread");
     let places = scratch.places();
     let hosts = [capacity("m1", 10)];
-    let unread = |_: &str| -> Result<Reading> { fail!("m1 did not answer") };
+    let unread = |_: &str| -> Result<Pressure> { fail!("m1 did not answer") };
     let mut asked = ask(Job::Cargo, &hosts, None);
-    asked.memory = &unread;
-    let said = reserve_polling(&places, &asked, &|_| {}, &|| false, (POLL, STOP_WITHIN))
+    asked.pressure = &unread;
+    let said = reserve_polling(&places, &asked, &|_| {}, &|| false, TIMES)
         .unwrap_err()
         .text();
     assert!(said.contains("m1 did not answer"), "{said}");
@@ -536,97 +545,24 @@ fn a_host_whose_memory_cannot_be_read_fails_the_wait() {
 }
 
 #[test]
-fn a_step_reserves_the_memory_and_cores_of_each_simulator_device_it_may_boot() {
-    let scratch = Scratch::new("memory-devices");
+fn a_step_reserves_the_cores_of_each_simulator_device_it_may_boot() {
+    let scratch = Scratch::new("cores-devices");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
-    let mut asked = ask(Job::Simulator, &hosts, None);
-    asked.simulators = 3;
-    let held = take(&places, &asked);
-    assert_eq!(
-        (held.cores, held.memory_kib, held.devices),
-        (
-            3 * JOB_CORES,
-            Job::Simulator.memory_kib() + 3 * DEVICE_MIB * 1024,
-            3
-        )
-    );
+    let held = take_at_once(&places, &hosts, (Job::Simulator, 3), Pressure::Normal);
+    assert_eq!((held.cores, held.devices), (3 * JOB_CORES, 3));
 }
 
-/// A shots step that may boot three devices, on a host that can give 40G
-/// beside a cargo run's 5G, starts with the two whose memory is free, and
-/// holds the cores and memory of those two.
+/// A shots step that may boot three devices, on a host whose other cores
+/// beside a cargo run's 4 cover two, starts with those two.
 #[test]
-fn a_simulator_step_starts_with_the_devices_whose_memory_is_free() {
-    let scratch = Scratch::new("memory-some-devices");
+fn a_simulator_step_starts_with_the_devices_its_free_cores_cover() {
+    let scratch = Scratch::new("cores-some-devices");
     let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
+    let hosts = [capacity("mac", 12)];
     let _cargo = take(&places, &ask(Job::Cargo, &hosts, None));
-    let held = take_at_once(&places, &hosts, (Job::Simulator, 3), free(40 * GIB));
-    assert_eq!(
-        (held.cores, held.memory_kib, held.devices),
-        (
-            2 * JOB_CORES,
-            Job::Simulator.memory_kib() + 2 * DEVICE_MIB * 1024,
-            2
-        )
-    );
-}
-
-/// A shots step that may boot three devices, on a host that can give 31G
-/// beside a cargo run's 5G, starts with the one device whose memory is free
-/// rather than wait for the others'.
-#[test]
-fn a_simulator_step_with_memory_for_one_device_starts_with_it() {
-    let scratch = Scratch::new("memory-one-device");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let _cargo = take(&places, &ask(Job::Cargo, &hosts, None));
-    let held = take_at_once(&places, &hosts, (Job::Simulator, 3), free(31 * GIB));
-    assert_eq!((held.cores, held.devices), (JOB_CORES, 1));
-}
-
-/// A running job counts against a host's free memory for the part of its
-/// reservation its processes have yet to take, and a job past its
-/// reservation counts for none.
-#[test]
-fn a_running_job_counts_for_the_memory_it_has_yet_to_take() {
-    let held = |id: &str, memory_kib: u64| Held {
-        pid: 1,
-        id: id.to_string(),
-        host: "mac".to_string(),
-        cores: 4,
-        memory_kib,
-        what: "a test".to_string(),
-        from: String::new(),
-        priority: Priority::Normal,
-        started: 0,
-        suspension: None,
-    };
-    let reserved = [
-        held("1.0", 8 * GIB),
-        held("1.1", 5 * GIB),
-        held("1.2", 6 * GIB),
-    ];
-    let reading = Reading {
-        available_kib: 20 * GIB,
-        taken_kib: HashMap::from([("1.0".to_string(), 3 * GIB), ("1.1".to_string(), 7 * GIB)]),
-    };
-    // 5G of the first and all 6G of the third, which has taken none.
-    assert_eq!(free_kib(reserved.iter(), &reading), 9 * GIB);
-}
-/// A host with 82% of its 48G free, as macOS counts it, and 25G reserved by
-/// jobs that have yet to take it, has room for a cargo run's 5G.
-#[test]
-fn a_host_with_its_free_share_past_the_reserved_memory_takes_a_cargo_run() {
-    let scratch = Scratch::new("memory-free-share");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 40)];
-    let _running: Vec<Reservation> = (0..5)
-        .map(|_| take(&places, &ask(Job::Cargo, &hosts, None)))
-        .collect();
-    let held = take_at_once(&places, &hosts, (Job::Cargo, 0), free(48 * GIB * 82 / 100));
-    assert_eq!(held.host, "mac");
+    let held = take_at_once(&places, &hosts, (Job::Simulator, 3), Pressure::Normal);
+    assert_eq!((held.cores, held.devices), (2 * JOB_CORES, 2));
 }
 
 /// A job books its number of cores, and a simulator job books it for each
@@ -680,7 +616,7 @@ fn a_job_asked_while_builds_is_paused_waits_and_starts_after_resume() {
                     said.send(words).ok();
                 },
                 &|| false,
-                (POLL, STOP_WITHIN),
+                TIMES,
             );
             reserved.unwrap().expect("nothing stopped the wait").cores
         })
@@ -720,7 +656,7 @@ fn a_job_waiting_in_line_when_builds_is_paused_books_nothing_until_resume() {
                     said.send(words).ok();
                 },
                 &|| false,
-                (POLL, STOP_WITHIN),
+                TIMES,
             )
             .unwrap()
             .expect("nothing stopped the wait")
@@ -859,7 +795,7 @@ fn a_person_job_on_a_full_host_suspends_the_newest_job_and_resumes_it_at_its_end
         suspended,
         [(victim.clone(), Suspension::Stopped { by: me.clone() })]
     );
-    assert_eq!(ledger.reserved_on()["mac"].cores, 8);
+    assert_eq!(ledger.reserved_on()["mac"], 8);
     assert!(rec.sent().contains(&(victim.clone(), Action::Stop)));
     assert!(!rec.sent().iter().any(|(id, _)| *id == spared));
     // `host list` says what the suspended job waits for.
@@ -874,7 +810,7 @@ fn a_person_job_on_a_full_host_suspends_the_newest_job_and_resumes_it_at_its_end
             .iter()
             .all(|held| held.suspension.is_none())
     );
-    assert_eq!(read(&places).unwrap().reserved_on()["mac"].cores, 8);
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
 }
 
 /// The fewest jobs that free the cores go, even when the newest jobs are
@@ -1031,33 +967,30 @@ fn a_person_simulator_step_books_one_core_for_each_device() {
         &stopper,
         Standing::of(Priority::Normal, true),
         2,
+        Pressure::Normal,
     );
     assert_eq!((held.cores, held.devices), (2, 2));
 }
 
-/// A simulator job of <simulators> devices at <standing>, with 31 GiB free.
+/// A simulator job of <simulators> devices at <standing>, on hosts under
+/// <pressure>.
 fn take_with(
     places: &Places,
     hosts: &[Capacity],
     stopper: &(dyn Fn(&str) -> Arc<dyn crate::job_signal::Stopper> + Sync),
     standing: Standing,
     simulators: usize,
+    pressure: Pressure,
 ) -> Reservation {
-    let reading = |_: &str| Ok(free(64 * GIB));
+    let pressure = |_: &str| Ok(pressure);
     let mut asked = ask(Job::Simulator, hosts, None);
     asked.simulators = simulators;
-    asked.memory = &reading;
+    asked.pressure = &pressure;
     asked.standing = standing;
     asked.stopper = stopper;
-    reserve_polling(
-        places,
-        &asked,
-        &|said| panic!("{said}"),
-        &|| false,
-        (POLL, STOP_WITHIN),
-    )
-    .unwrap()
-    .expect("nothing stopped the wait")
+    reserve_polling(places, &asked, &|said| panic!("{said}"), &|| false, TIMES)
+        .unwrap()
+        .expect("nothing stopped the wait")
 }
 
 /// A person's job runs while builds is paused, and a job of anyone else
@@ -1109,7 +1042,11 @@ fn a_person_job_fails_when_a_suspended_job_does_not_stop() {
         &asked,
         &|_| {},
         &|| false,
-        (POLL, std::time::Duration::from_millis(300)),
+        (
+            POLL,
+            std::time::Duration::from_millis(300),
+            std::time::Duration::ZERO,
+        ),
     )
     .unwrap_err()
     .text();

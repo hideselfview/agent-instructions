@@ -430,11 +430,11 @@ impl Held {
         }
     }
 
-    /// Reserves the cores of <booking> and the memory of <job> on this
-    /// checkout's host for <step>, with those of one device and of each other one of the
+    /// Reserves the cores of <booking> for <job> on this checkout's host for
+    /// <step>, with those of one device and of each other one of the
     /// <simulators> it may boot that the host has free, waiting in line while
-    /// the host has too few cores unreserved or too little memory free
-    /// (reservations.rs). None when a takeover or an install stopped this
+    /// the host has too few cores unreserved or its memory pressure is not
+    /// normal (reservations.rs). None when a takeover or an install stopped this
     /// build while it waited.
     pub fn take_cores(
         &self,
@@ -477,7 +477,7 @@ impl Held {
                 }],
                 preferred: None,
                 simulators,
-                memory: &|_| crate::host_memory::read(&self.ssh, &host),
+                pressure: &|_| crate::host_memory::read(&self.ssh, &host),
                 stopper: &|_| stopper.clone(),
             },
             &|words| note(words),
@@ -491,21 +491,19 @@ impl Held {
         crate::simulator::BuildsRoot::here(&self.places.root)
     }
 
-    /// Leases up to <wanted> of the <devices> simulator devices of this
-    /// checkout's host for <step>: one, waiting while other runs lease every
-    /// one, and each other that is free (simulator_lock.rs `take_up_to`).
-    /// None when a takeover or an install stopped this
-    /// build while it waited.
+    /// Leases up to <wanted> of the simulator devices of this checkout's host
+    /// for <step>: one, waiting while other runs lease every one, and each
+    /// other that is free (simulator_lock.rs `take_up_to`). None when a
+    /// takeover or an install stopped this build while it waited.
     pub fn take_simulator(
         &self,
         step: &str,
-        devices: usize,
         wanted: usize,
     ) -> Result<Option<Vec<crate::simulator_lock::Lease>>> {
         crate::simulator_lock::take_up_to(
             &self.places,
             host_of(&self.checkout),
-            devices,
+            crate::simulator::device_count(self.host()?.cores),
             wanted,
             &format!("{}'s {}, step {step}", self.repo, self.checkout),
             &|words| note(words),

@@ -4,16 +4,14 @@ use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn reads_the_lines_the_script_prints() {
-    let memory = Memory::parse(
-        "memory_free_percent=61\nswap_used_mib=12.50\nmemory_available_kib=5600\nmemory_pressure_level=2\n",
-    )
-    .unwrap();
+    let memory =
+        Memory::parse("memory_free_percent=61\nswap_used_mib=12.50\nmemory_pressure_level=2\n")
+            .unwrap();
     assert_eq!(
         memory,
         Memory {
             free_percent: 61,
             swap_used_mib: 12.5,
-            available_kib: 5600,
             pressure: Pressure::Warning,
         }
     );
@@ -38,26 +36,21 @@ macro_rules! fails_to_parse {
 
 fails_to_parse! {
     an_answer_with_no_free_share_fails:
-        "swap_used_mib=0\nmemory_available_kib=1\nmemory_pressure_level=1\n",
+        "swap_used_mib=0\nmemory_pressure_level=1\n",
     an_answer_with_no_swap_fails:
-        "memory_free_percent=61\nmemory_available_kib=1\nmemory_pressure_level=1\n",
+        "memory_free_percent=61\nmemory_pressure_level=1\n",
     an_answer_with_no_pressure_level_fails:
-        "memory_free_percent=61\nswap_used_mib=0\nmemory_available_kib=1\n",
-    an_answer_with_no_memory_available_fails:
-        "memory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=1\n",
-    an_empty_memory_available_fails:
-        "memory_free_percent=61\nswap_used_mib=0\nmemory_available_kib=\nmemory_pressure_level=1\n",
+        "memory_free_percent=61\nswap_used_mib=0\n",
     an_empty_pressure_level_fails:
-        "memory_free_percent=61\nswap_used_mib=0\nmemory_available_kib=1\nmemory_pressure_level=\n",
+        "memory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=\n",
     an_empty_free_share_fails:
-        "memory_free_percent=\nswap_used_mib=0\nmemory_available_kib=1\nmemory_pressure_level=1\n",
+        "memory_free_percent=\nswap_used_mib=0\nmemory_pressure_level=1\n",
     an_empty_swap_fails:
-        "memory_free_percent=61\nswap_used_mib=\nmemory_available_kib=1\nmemory_pressure_level=1\n",
+        "memory_free_percent=61\nswap_used_mib=\nmemory_pressure_level=1\n",
 }
 
-/// The script turns the unit of `vm.swapusage` into MiB, reads the kernel's
-/// pressure level and the free percentage `memory_pressure` prints, and
-/// counts that share of the host's memory as the memory available.
+/// The script turns the unit of `vm.swapusage` into MiB, and reads the
+/// kernel's pressure level and the free percentage `memory_pressure` prints.
 #[test]
 fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
     let scratch = Scratch::new("host-memory");
@@ -70,7 +63,7 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
     };
     program(
         "memory_pressure",
-        "echo 'The system has 17179869184 (1048576 pages)'; echo 'System-wide memory free percentage: 37%'",
+        "echo 'System-wide memory free percentage: 37%'",
     );
     let run = || {
         let output = std::process::Command::new("sh")
@@ -107,23 +100,14 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
         assert_eq!(memory.free_percent, 37);
         assert_eq!(memory.pressure, Pressure::Critical);
         assert_eq!(memory.swap_used_mib, mib, "{swap}");
-        assert_eq!(
-            memory.available_kib,
-            16 * 1024 * 1024 * 37 / 100,
-            "37% of 16 GiB"
-        );
     }
-    program("memory_pressure", "echo 'free percentage: 37%'");
-    assert!(Memory::parse(&run()).is_err());
 }
 
 /// A pressure level the kernel does not define fails the probe and names the
 /// value, so health says the host's answer cannot be read.
 #[test]
 fn an_unknown_pressure_level_fails_naming_the_value() {
-    let fault = Memory::parse(
-        "memory_free_percent=61\nswap_used_mib=0\nmemory_available_kib=1\nmemory_pressure_level=3\n",
-    )
+    let fault = Memory::parse("memory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=3\n")
         .unwrap_err()
         .text();
     assert!(fault.contains("\"3\""), "{fault}");

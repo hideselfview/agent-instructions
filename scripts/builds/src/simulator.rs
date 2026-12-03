@@ -46,7 +46,6 @@ use serde::Deserialize;
 use crate::fail;
 use crate::fail::Result;
 use crate::host::sh_quote;
-use crate::reservations::DEVICE_MIB;
 
 /// The cores a host needs for each device builds keeps on it: a device used
 /// 3.4 cores at a scene's launch on 2026-11-29. A job books fewer.
@@ -116,32 +115,10 @@ fn device_number(name: &str) -> Option<usize> {
         .filter(|number| *number > 0)
 }
 
-/// The command that prints a host's cores and memory in bytes, a line each.
-const HARDWARE: &str = "sysctl -n hw.ncpu hw.memsize";
-
-/// How many devices builds keeps on the host, read with <run>, which runs a
-/// script on the host and returns what it printed (`count_of`).
-pub fn device_count(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<usize> {
-    count_of(&run(HARDWARE, "reading the host's cores and memory")?)
-}
-
-/// How many devices builds keeps on a host with <said>, what `HARDWARE`
-/// printed: one for each `DEVICE_MIB` of its memory and each `DEVICE_CORES`
-/// of its cores, the fewer of the two, and at least one.
-fn count_of(said: &str) -> Result<usize> {
-    let numbers: Vec<u64> = said
-        .split_whitespace()
-        .map(|word| word.parse::<u64>())
-        .collect::<std::result::Result<_, _>>()
-        .map_err(|_| {
-            crate::fail::Fail::Message(format!("`{HARDWARE}` printed {said:?}, not two numbers"))
-        })?;
-    let [cores, bytes] = numbers[..] else {
-        fail!("`{HARDWARE}` printed {said:?}, not two numbers");
-    };
-    let by_memory = bytes / (DEVICE_MIB << 20);
-    let by_cores = cores / DEVICE_CORES;
-    Ok(by_memory.min(by_cores).max(1) as usize)
+/// How many devices builds keeps on a host with <cores> cores: one for each
+/// `DEVICE_CORES` of them, and at least one.
+pub fn device_count(cores: u32) -> usize {
+    (u64::from(cores) / DEVICE_CORES).max(1) as usize
 }
 
 /// The variable that gives a run the id of the booted device.
@@ -777,6 +754,7 @@ pub fn setup_plan(images: &[Image], devices: &[Device], build: &str, count: usiz
 pub fn set_up(
     places: &crate::places::Places,
     name: &str,
+    cores: u32,
     at_terminal: bool,
     root: &BuildsRoot,
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
@@ -787,7 +765,7 @@ pub fn set_up(
         &run(INDEX, "reading Apple's index of simulator runtimes")?,
         &choice.sdk_build,
     )?;
-    let count = device_count(run)?;
+    let count = device_count(cores);
     let devices = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
     let plan = setup_plan(
         &images(&run(IMAGES, "reading the host's simulator runtime images")?)?,

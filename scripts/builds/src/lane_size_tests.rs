@@ -62,7 +62,7 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
     fn host_has(&self, cores: u32, load: f64, free_kib: u64) {
         std::fs::write(
             self.scratch.dir.join("probe"),
-            format!("os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\nmemory_free_percent=80\nmemory_available_kib=33554432\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"),
+            format!("os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\nmemory_free_percent=80\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"),
         )
         .unwrap();
     }
@@ -75,7 +75,7 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
         let path = dir.join(format!("reserved.{}.{}", std::process::id(), cores));
         std::fs::write(
             &path,
-            format!("{host}\t{cores}\t0\ta test's step\ta test\tnormal\t0\t\n"),
+            format!("{host}\t{cores}\ta test's step\ta test\tnormal\t0\t\n"),
         )
         .unwrap();
         Reserved(path)
@@ -578,7 +578,7 @@ fn the_floor_removes_a_checkout_an_agent_owns_after_the_others_and_only_while_no
 /// <free_kib> of disk free.
 fn this_mac(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe, String> {
     crate::host::parse_probe(&format!(
-        "os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\nmemory_free_percent=80\nmemory_available_kib=33554432\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"
+        "os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\nmemory_free_percent=80\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"
     ))
     .map_err(|error| error.text())
 }

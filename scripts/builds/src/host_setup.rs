@@ -237,6 +237,7 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, name: &str) -> Result<()> {
         let said = crate::simulator::set_up(
             &tool.places,
             name,
+            host.cores,
             at_terminal,
             &crate::simulator::BuildsRoot::of(&tool.places, &host),
             &mut |script, what| transport.capture(script, what),

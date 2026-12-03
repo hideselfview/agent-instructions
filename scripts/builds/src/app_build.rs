@@ -991,10 +991,6 @@ trait StepRunner {
     /// The number of scenes <count> prints when it runs in the checkout.
     fn scenes(&mut self, count: &[String]) -> Result<usize>;
 
-    /// How many simulator devices builds keeps on the checkout's host
-    /// (simulator.rs `device_count`).
-    fn simulator_devices(&mut self) -> Result<usize>;
-
     /// Makes the checkout's host's simulator device <device>, the one the
     /// run leased, of <device_type> and boots it (simulator.rs `ready`): its
     /// id, or why the host cannot run it.
@@ -1013,7 +1009,7 @@ trait StepRunner {
     /// given where to keep it, and giving each line of its output to the
     /// reader. The step runs under `builds __measure` on the host that runs
     /// it, with the cores of its <reservation> in `BUILDS_CORES` and the
-    /// reservation's id, which marks its processes (job_memory.rs).
+    /// reservation's id, which marks its processes (job_signal.rs).
     #[allow(clippy::too_many_arguments)]
     fn run(
         &mut self,
@@ -1047,8 +1043,8 @@ fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
 /// within which the step's `builds cargo` runs compile. The first device goes
 /// in `BUILDS_SIMULATOR` and all of them, comma separated, in
 /// `BUILDS_SIMULATORS`; a command that splits its work takes a part of it in
-/// each. With the reservation's id, they tell the host which processes and
-/// devices are the step's (job_memory.rs), so they go on the step's `builds
+/// each. With the reservation's id, they tell the host which processes are
+/// the step's (job_signal.rs), so they go on the step's `builds
 /// __measure`, whose environment the host can read, unlike that of the Apple
 /// programs the step runs.
 fn step_variables(
@@ -1095,13 +1091,6 @@ impl StepRunner for LocalSteps<'_> {
 
     fn scenes(&mut self, count: &[String]) -> Result<usize> {
         count_scenes(self.top, count, self.checkout)
-    }
-
-    fn simulator_devices(&mut self) -> Result<usize> {
-        let system = self.system;
-        crate::simulator::device_count(&mut |script, what| {
-            crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
-        })
     }
 
     fn ready_simulator(
@@ -1234,11 +1223,6 @@ impl StepRunner for RemoteSteps<'_, '_> {
         parse_scene_count(&said)
     }
 
-    fn simulator_devices(&mut self) -> Result<usize> {
-        let remote = &mut *self.remote;
-        crate::simulator::device_count(&mut |script, what| remote.on_host(script, what))
-    }
-
     fn ready_simulator(
         &mut self,
         device: &str,
@@ -1346,20 +1330,16 @@ fn run_steps_with(
         // readies the device and runs. A run that takes shots wants one for
         // each scene it takes, and the lane's capture command splits the
         // scenes among the ones it leases (`BUILDS_SIMULATORS`).
-        let devices = match &step.simulator {
-            Some(_) => runner.simulator_devices()?,
-            None => 0,
-        };
         let wanted = match (&step.simulator, scene_count) {
             (None, _) => 0,
-            (Some(_), Some(count)) if takes_pictures(step) => count.clamp(1, devices),
+            (Some(_), Some(count)) if takes_pictures(step) => count.max(1),
             (Some(_), _) => 1,
         };
-        // The step's cores and memory, and a device's of each for one device
-        // and for each other one up to <wanted> that the host has them free
-        // for, are reserved on the checkout's host while the step runs, and
-        // its commands get the cores in `BUILDS_CORES` and the reservation's
-        // id, by which the host finds the step's processes.
+        // The step's cores, and a device's for one device and for each other
+        // one up to <wanted> that the host has free, are reserved on the
+        // checkout's host while the step runs, and its commands get the cores
+        // in `BUILDS_CORES` and the reservation's id, by which the host finds
+        // the step's processes.
         let Some(reservation) =
             held.take_cores(&step.name, job_of(step, kind), &step.booking, wanted)?
         else {
@@ -1367,8 +1347,7 @@ fn run_steps_with(
         };
         let mut simulators: Vec<(crate::simulator_lock::Lease, String)> = Vec::new();
         if let Some(device_type) = &step.simulator {
-            let Some(leases) = held.take_simulator(&step.name, devices, reservation.devices)?
-            else {
+            let Some(leases) = held.take_simulator(&step.name, reservation.devices)? else {
                 return Ok(Ended::Stopped);
             };
             for lease in leases {

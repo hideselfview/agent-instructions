@@ -32,7 +32,6 @@ fn only_the_hosts_that_answered_have_a_sample() {
         memory: crate::host_memory::Memory {
             free_percent: 40,
             swap_used_mib: 0.0,
-            available_kib: 33_554_432,
             pressure: Pressure::Warning,
         },
         git_fails: None,

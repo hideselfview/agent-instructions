@@ -343,7 +343,7 @@ fn fill(places: &Places, host: &str, cores: u32) -> crate::reservations::Reserva
     ));
     std::fs::write(
         &path,
-        format!("{host}\t{cores}\t0\ta full host\ta test\tnormal\t0\t\n"),
+        format!("{host}\t{cores}\ta full host\ta test\tnormal\t0\t\n"),
     )
     .unwrap();
     crate::reservations::Reservation::for_test(path, host, cores)

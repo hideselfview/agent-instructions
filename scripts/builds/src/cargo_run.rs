@@ -877,7 +877,7 @@ impl Reserved {
 
     /// The variables of a run: the cores in `BUILDS_CORES`, and for a run
     /// that holds its reservation the mark of its processes as the job's
-    /// (job_memory.rs). A run that inherited its cores has no mark of its
+    /// (job_signal.rs). A run that inherited its cores has no mark of its
     /// own: its processes carry the mark of the job that reserved them.
     fn variables(&self) -> Vec<(&'static str, String)> {
         match self {
@@ -887,8 +887,8 @@ impl Reserved {
     }
 }
 
-/// Reserves the cores and memory of a cargo run on this Mac, waiting in line
-/// while it has too few cores unreserved or too little memory free.
+/// Reserves the cores of a cargo run on this Mac, waiting in line while it has
+/// too few cores unreserved or its memory pressure is not normal.
 pub fn reserve_here(
     places: &Places,
     ssh: &crate::host::Ssh,
@@ -912,7 +912,7 @@ pub fn reserve_here(
             hosts: &hosts,
             preferred: None,
             simulators: 0,
-            memory: &|_| crate::host_memory::read(ssh, &local),
+            pressure: &|_| crate::host_memory::read(ssh, &local),
             stopper: &|_| crate::job_signal::Over::on(places, ssh, &local),
         },
         say,
@@ -1082,12 +1082,7 @@ mod tests {
             host: "mac".to_string(),
             cores: 8,
         }];
-        let memory = |_: &str| {
-            Ok(crate::host_memory::Reading {
-                available_kib: 1 << 36,
-                taken_kib: HashMap::new(),
-            })
-        };
+        let pressure = |_: &str| Ok(crate::host_memory::Pressure::Normal);
         let booking = crate::reservations::Booking::flagged(4).unwrap();
         let held = crate::reservations::reserve(
             &places,
@@ -1101,7 +1096,7 @@ mod tests {
                 hosts: &hosts,
                 preferred: None,
                 simulators: 0,
-                memory: &memory,
+                pressure: &pressure,
                 stopper: &|_| crate::job_signal::Recording::standing_by(),
             },
             &|_| {},

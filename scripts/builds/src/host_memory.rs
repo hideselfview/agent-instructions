@@ -1,10 +1,7 @@
 //! A host's memory, which the probe script (host.rs) reads: the kernel's
-//! memory pressure level, the free share and swap in use, which health and
-//! the host samples only report, and the memory the kernel counts as free,
-//! which `read` reads with the memory of the host's jobs to decide whether a
-//! host has the memory a job reserves (reservations.rs).
-
-use std::collections::HashMap;
+//! memory pressure level, which `read` reads to decide whether a host admits
+//! a new job (reservations.rs), and the free share and swap in use, which
+//! health and the host samples only report.
 
 use crate::fail;
 use crate::fail::Result;
@@ -51,10 +48,6 @@ pub struct Memory {
     pub free_percent: u32,
     /// The swap in use, in MiB.
     pub swap_used_mib: f64,
-    /// The memory the kernel counts as free, in KiB: on macOS the free share
-    /// of the host's memory, the figure macOS sets its own pressure levels
-    /// by, and MemAvailable on Linux.
-    pub available_kib: u64,
     pub pressure: Pressure,
 }
 
@@ -62,22 +55,20 @@ pub struct Memory {
 /// `os`, host_platform.rs) to print the lines `Memory::parse` reads.
 ///
 /// On macOS the kernel reports its own pressure level, `memory_pressure` the
-/// host's memory and its free share, whose product in KiB is the memory
-/// available, and awk turns the unit of `vm.swapusage`'s used amount (K, M or
-/// G) into MiB.
+/// free share, and awk turns the unit of `vm.swapusage`'s used amount (K, M
+/// or G) into MiB.
 /// Linux reports no level of its own, so the script judges one from
 /// /proc/meminfo's MemAvailable, the memory the kernel can give without
 /// swapping: warning under 10% of MemTotal and critical under 5%, with that
-/// share as the free share, MemAvailable as the memory available, and
-/// SwapTotal less SwapFree as the swap in use.
+/// share as the free share, and SwapTotal less SwapFree as the swap in use.
 pub const SCRIPT: &str = r#"case "$os" in
 Darwin)
-  memory_pressure | awk '/^The system has/{t=$4} /free percentage/{gsub("%","",$NF); p=$NF} END{print "memory_free_percent=" p; printf "memory_available_kib=%s\n", (t==""||p=="")?"":sprintf("%d", t/1024*p/100)}'
+  echo memory_free_percent=$(memory_pressure | awk '/free percentage/{gsub("%","",$NF); print $NF}')
   echo memory_pressure_level=$(sysctl -n kern.memorystatus_vm_pressure_level)
   echo swap_used_mib=$(sysctl -n vm.swapusage | awk '{for(i=1;i<=NF;i++) if($i=="used"){v=$(i+2); u=substr(v,length(v)); n=substr(v,1,length(v)-1)+0; if(u=="G")n*=1024; else if(u=="K")n/=1024; printf "%.2f", n}}')
   ;;
 *)
-  awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{st=$2} /^SwapFree:/{sf=$2} END{p=int(a*100/t); l=1; if(p<10)l=2; if(p<5)l=4; print "memory_free_percent=" p; print "memory_available_kib=" a; print "memory_pressure_level=" l; printf "swap_used_mib=%.2f\n", (st-sf)/1024}' /proc/meminfo
+  awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{st=$2} /^SwapFree:/{sf=$2} END{p=int(a*100/t); l=1; if(p<10)l=2; if(p<5)l=4; print "memory_free_percent=" p; print "memory_pressure_level=" l; printf "swap_used_mib=%.2f\n", (st-sf)/1024}' /proc/meminfo
   ;;
 esac"#;
 
@@ -98,16 +89,11 @@ impl Memory {
         let Ok(swap_used_mib) = swap.parse::<f64>() else {
             fail!("the host's swap in use is not a number of MiB: {swap:?}");
         };
-        let available = value("memory_available_kib")?;
-        let Ok(available_kib) = available.parse::<u64>() else {
-            fail!("the host's memory available is not a number of KiB: {available:?}");
-        };
         let level = value("memory_pressure_level")?;
         let pressure = Pressure::parse(level)?;
         Ok(Memory {
             free_percent,
             swap_used_mib,
-            available_kib,
             pressure,
         })
     }
@@ -128,63 +114,28 @@ impl Memory {
         Memory {
             free_percent: 80,
             swap_used_mib: 0.0,
-            available_kib: 32 * 1024 * 1024,
             pressure: Pressure::Normal,
         }
     }
 }
 
-/// What a host's memory has for the jobs builds places there
-/// (reservations.rs).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Reading {
-    /// The memory the kernel can give without swapping, in KiB
-    /// (`Memory::available_kib`), which leaves out what every running job's
-    /// processes take.
-    pub available_kib: u64,
-    /// The memory each running job's processes take, in KiB, by the id of
-    /// the job's reservation (job_memory.rs). A job whose processes take none
-    /// yet has no entry.
-    pub taken_kib: HashMap<String, u64>,
-}
-
-/// The memory <host> can give without swapping now and the memory its jobs
-/// take, read in one call to the host, whose `builds` reads its jobs'
-/// (job_memory.rs); this Mac reads its own jobs' itself. A test's stand-in
-/// system has no memory of its own, so this Mac has room there for every
-/// job's memory.
-pub fn read(ssh: &Ssh, host: &Host) -> Result<Reading> {
+/// The memory pressure level of <host> now, which a host that admits a new
+/// job reads (reservations.rs). A test's stand-in system has no memory of its
+/// own, so this Mac reads normal there.
+pub fn read(ssh: &Ssh, host: &Host) -> Result<Pressure> {
     if host.target.is_none() && ssh.system().is_stand_in() {
-        return Ok(Reading {
-            available_kib: u64::MAX,
-            taken_kib: HashMap::new(),
-        });
+        return Ok(Pressure::Normal);
     }
-    let jobs = match host.target {
-        None => String::new(),
-        Some(_) => format!(
-            "\n\"$HOME/.local/bin/builds\" {} || exit $?",
-            crate::job_memory::COMMAND
-        ),
-    };
-    let script = format!("{}\n{SCRIPT}{jobs}", crate::host_platform::SCRIPT);
+    let script = format!("{}\n{SCRIPT}", crate::host_platform::SCRIPT);
     let what = format!("reading the memory of {}", crate::host::place(&host.name));
     let said = match crate::host::output_at(ssh, host, &script, &what) {
         Ok(said) => said,
         Err(error) => fail!("{error}"),
     };
-    let memory = match Memory::parse(&said) {
-        Ok(memory) => memory,
+    match Memory::parse(&said) {
+        Ok(memory) => Ok(memory.pressure),
         Err(error) => fail!("{what}: {}", error.text()),
-    };
-    let taken_kib = match host.target {
-        None => crate::job_memory::read()?,
-        Some(_) => crate::job_memory::parse(&said)?,
-    };
-    Ok(Reading {
-        available_kib: memory.available_kib,
-        taken_kib,
-    })
+    }
 }
 
 #[cfg(test)]

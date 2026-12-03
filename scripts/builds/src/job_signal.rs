@@ -1,7 +1,7 @@
 //! Stops and continues the processes of one job that builds placed on a host
 //! (reservations.rs, a person's job that takes the cores of other jobs). A job's
 //! processes are those whose environment carries its reservation's id
-//! (`job_memory::VARIABLE`) and every process below them, so a simulator
+//! (`VARIABLE`) and every process below them, so a simulator
 //! device or an app under test that launchd started, which descends from
 //! neither, keeps running. This Mac signals its own jobs here, and a host runs
 //! `builds __job-signal`, which signals its jobs.
@@ -13,6 +13,10 @@ use crate::fail::Result;
 use crate::host::{Host, Ssh};
 use crate::places::Places;
 use crate::procs::Processes;
+
+/// The variable that names a job's reservation to the job's commands, which
+/// pass it on to each process they start.
+pub const VARIABLE: &str = "BUILDS_RESERVATION";
 
 /// The command line word that makes builds signal a job's processes
 /// (`cmd_signal`).
@@ -61,13 +65,31 @@ pub trait Stopper: Send + Sync {
 fn pids_of(id: &str) -> Result<Vec<i32>> {
     let processes = Processes::read()?;
     let own = std::process::id() as i32;
-    let scan = crate::job_memory::scan(&processes);
-    scan.note_unread("so they stay as they are");
-    let carriers = scan
-        .jobs
-        .get(id)
-        .map(|(pids, _)| pids.clone())
-        .unwrap_or_default();
+    // SAFETY: getuid reads this process's user and cannot fail.
+    let me = unsafe { libc::getuid() };
+    let mut carriers = Vec::new();
+    let mut unread: Vec<String> = Vec::new();
+    // A process of another user keeps its environment from this one, and a
+    // process that ended since the listing has none to read.
+    for process in processes.list.iter().filter(|process| process.uid == me) {
+        let Some(environment) = crate::procs::environment(process.pid) else {
+            if crate::procs::runs(process.pid) {
+                unread.push(process.pid.to_string());
+            }
+            continue;
+        };
+        if crate::procs::environment_value(&environment, VARIABLE)
+            .is_some_and(|value| value.to_string_lossy() == id)
+        {
+            carriers.push(process.pid);
+        }
+    }
+    if !unread.is_empty() {
+        crate::output::note(format!(
+            "builds could not read the environment of the running processes {}, so they stay as they are",
+            unread.join(", ")
+        ));
+    }
     Ok(processes
         .descendants_parents_first(carriers.into_iter())
         .into_iter()

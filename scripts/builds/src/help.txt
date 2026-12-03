@@ -967,44 +967,38 @@ number for each device that a simulator or shots step may boot (at most the
 host's cores). builds refuses a job that has neither, before it reserves
 anything, and says to add the line or pass the flag; it books no default.
 builds runs the job on a host with at least 2 unreserved cores (or all the
-cores of a host that has fewer) and the job's memory free, reserving as many
-cores as the job asks for or the host has free, whichever is fewer, so no host
-keeps 2 cores idle while a job that fits its memory waits for it. The job runs capped to the cores it reserved: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
+cores of a host that has fewer) and macOS's memory pressure level on the host
+at normal, reserving as many cores as the job asks for or the host has free,
+whichever is fewer, so no host keeps 2 cores idle while a job that can run
+there waits for it. The job runs capped to the cores it reserved: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
 commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
 the test threads. A `builds cargo` run inside a step reserves nothing more:
 it finds the step's reservation by the process it descends from, and fails,
 naming the reservation and `BUILDS_CORES`, when a script between them dropped
 or changed the variable.
-A simulator or shots step starts once a host has the cores and memory of one
-device free, and takes each other device it may boot whose cores and memory
-the host has free when builds places it.
+A simulator or shots step starts once a host has the cores of one device free,
+and takes each other device it may boot whose cores the host has free when
+builds places it. A step shuts down the devices it booted when it ends.
 
-Each job also reserves the memory that its kind of job takes: 8 GiB for an
-xcodebuild step, 6.5 GiB for a Gradle step, 6 GiB for a step that runs in the
-simulator or takes shots, plus 11 GiB for each simulator device it takes,
-and 5 GiB for a cargo or lake run. builds took these figures from the peak
-memory that the hosts measured for their app build steps, a measured cargo
-run and a measured device. A step shuts down the devices it booted when it
-ends. A host's free memory is the free share that `memory_pressure` prints
-times the host's memory (MemAvailable on Linux), the figure macOS sets its
-own pressure levels by, less the part of
-each running job's memory that its processes have yet to take, so each job's
-memory counts once. builds finds a job's processes by its reservation, which
-the job's commands carry in `BUILDS_RESERVATION`, and counts the simulator
-devices they run in among them. A host where no job runs takes a job whatever
-its free memory.
+builds books no memory for a job. A host admits a new job only while macOS's
+memory pressure level on it reads normal, the level that counts compressed and
+swappable memory, and holds new jobs while it reads warning or critical. A
+job's memory shows in the level only as the job grows, so a host admits at most
+one new job in each 30 seconds. A host where no job runs, and the person's
+job, start whatever the level. builds finds a job's processes by its
+reservation, which the job's commands carry in `BUILDS_RESERVATION`.
 
-A job for which no host has 2 unreserved cores and its memory free waits, says so each minute (the wait does not count
-against a step's time limit), and starts when a reservation ends or the
-host's memory frees: a job that waits for memory reads it again every 15
-seconds. Waiting jobs
-take freed cores and memory in this order, then by when they began to wait: the person's
+A job for which no host has 2 unreserved cores and a normal memory pressure
+waits, says so each minute (the wait does not count against a step's time
+limit), and starts when a reservation ends or the host's pressure falls: a job
+that waits for the pressure reads it again every 15 seconds. Waiting jobs take
+freed cores in this order, then by when they began to wait: the person's
 own builds (run from a main checkout), then the builds of items placed first
-in the queue, then every other job, and no job takes the memory of a host
-that a job ahead of it waits for. builds stops a running job only for the
-person's job (below). `builds host list` and `builds health` show each host's reserved and
-total cores, its reserved memory, what holds them (each with the line or flag
-that gave its cores) and what waits.
+in the queue, then every other job, and no job takes a host that a job ahead
+of it waits for. builds stops a running job only for the
+person's job (below). `builds host list` and `builds health` show each host's
+reserved and total cores, what holds them (each with the line or flag that
+gave its cores) and what waits.
 
 `builds app-build ... --person` and `builds cargo --person ...` mark one command
 as the person's, for each step it runs, until it ends; the dashboard's shots
@@ -1017,9 +1011,8 @@ lowest priority and the newest first, never a job of the person's own. The job
 starts once each of them stands still. When it ends, builds continues them where they stopped; the time
 a job stood still does not count against its step's time limit, and no agent
 sees a failure or retries. A simulator or app under test that launchd started
-is outside the step's tree and keeps running. The person's job still waits for
-memory, since a suspended job keeps its memory, and runs while builds is paused
-(below). `builds host list`, `builds health` and the dashboard show each
+is outside the step's tree and keeps running. The person's job runs while
+builds is paused (below). `builds host list`, `builds health` and the dashboard show each
 suspended job and the job it waits for.
 
 While builds is paused, no job starts and none fails: each job that asks for
@@ -1137,7 +1130,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       keeps its build output between jobs. A stop signal stops the command on
       the host. Without --host, builds picks the host that answers, has disk
       above the floor and takes jobs, and has the most unreserved cores, and
-      says which and why. The job reserves cores and memory on that host as a
+      says which and why. The job reserves cores on that host as a
       `builds cargo` run does, and waits in line while no host has room.
   {remote step}
       `app-build` runs each step of a checkout on a host this way; no one

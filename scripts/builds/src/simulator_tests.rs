@@ -313,16 +313,8 @@ fn setup_deletes_the_devices_numbered_past_the_hosts_count_and_leaves_the_others
 }
 
 #[test]
-fn a_host_keeps_a_device_for_each_share_of_its_memory_and_cores_and_at_least_one() {
-    let gib = 1u64 << 30;
-    // The M1: 10 cores, and memory for two devices.
-    assert_eq!(count_of(&format!("10\n{}\n", 24 * gib)).unwrap(), 2);
-    // This Mac: 14 cores, 48 GB.
-    assert_eq!(count_of(&format!("14\n{}\n", 48 * gib)).unwrap(), 3);
-    assert_eq!(count_of(&format!("4\n{}\n", 8 * gib)).unwrap(), 1);
-    assert_eq!(count_of(&format!("2\n{}\n", 4 * gib)).unwrap(), 1);
-    assert!(count_of("10\n").is_err());
-    assert!(count_of("ten 16").is_err());
+fn a_host_keeps_a_device_for_each_share_of_its_cores_and_at_least_one() {
+    assert_eq!([14, 10, 4, 2].map(device_count), [3, 2, 1, 1]);
 }
 
 /// A host whose Xcode has the iOS SDK 24B8118 and chose the runtime build
@@ -348,7 +340,6 @@ fn set_up_host(
             IMAGES => "{}".to_string(),
             DEVICES => r#"{"devices": {}}"#.to_string(),
             RUNTIMES => runtimes_after.to_string(),
-            HARDWARE => format!("10\n{}\n", 24u64 << 30),
             "xcrun simctl runtime match set 'iphoneos27.2' '24B8117'" => {
                 *chosen.borrow_mut() = "24B8117".to_string();
                 String::new()
@@ -359,6 +350,7 @@ fn set_up_host(
     let said = set_up(
         places,
         crate::host::LOCAL,
+        10,
         at_terminal,
         &BuildsRoot::here(std::path::Path::new("/V")),
         &mut run,
@@ -464,7 +456,6 @@ esac
             RUNTIMES => runtimes(&[("iOS", "27.2", "24B8117")]),
             MATCHES => matches("24B8117"),
             DEVICES => devices.clone(),
-            HARDWARE => format!("10\n{}\n", 24u64 << 30),
             INDEX => INDEX_SAID.to_string(),
             IMAGES => format!(
                 r#"{{"NEW": {{"identifier": "NEW", "build": "24B8117", "runtimeIdentifier": "{RUNTIME}", "platformIdentifier": "{PHONES}"}}}}"#
@@ -640,6 +631,7 @@ fn setup_moves_the_data_of_each_device_no_run_holds_and_fails_naming_a_leased_on
     let error = set_up(
         &places,
         crate::host::LOCAL,
+        10,
         true,
         &root,
         &mut run,

@@ -333,7 +333,7 @@ fn ssh_with_load(dir: &std::path::Path, load: &str) -> Ssh {
     let program = dir.join("ssh");
     std::fs::write(
         &program,
-        format!("#!/bin/sh\nprintf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_available_kib=33554432\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n'\n"),
+        format!("#!/bin/sh\nprintf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n'\n"),
     )
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -403,7 +403,7 @@ fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
     std::fs::write(
         dir.join(format!("reserved.{}.0", std::process::id())),
         format!(
-            "local\t{}\t0\ta full Mac\ta test\tnormal\t0\t\n",
+            "local\t{}\ta full Mac\ta test\tnormal\t0\t\n",
             crate::host::Host::local().cores
         ),
     )
@@ -492,7 +492,7 @@ fn ssh_with_lids(dir: &std::path::Path, lids: &[(&str, &str)]) -> Ssh {
     std::fs::write(
         &program,
         format!(
-            "#!/bin/sh\nlid='lid=open\\n'\ncase \" $* \" in\n{arms}esac\nprintf \"os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_available_kib=33554432\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n$lid\"\nprintf '%s\\n' 'screen_locked=\"IOConsoleLocked\" = No' 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\nprintf 'login_dialogs=\\n'\nprintf 'alerts=\\n'\n"
+            "#!/bin/sh\nlid='lid=open\\n'\ncase \" $* \" in\n{arms}esac\nprintf \"os=Darwin\\narch=arm64\\ncores=1\\nload=0.00 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n$lid\"\nprintf '%s\\n' 'screen_locked=\"IOConsoleLocked\" = No' 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\nprintf 'login_dialogs=\\n'\nprintf 'alerts=\\n'\n"
         ),
     )
     .unwrap();

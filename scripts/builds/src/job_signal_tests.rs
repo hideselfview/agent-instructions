@@ -9,22 +9,34 @@ fn stopped(pid: u32) -> bool {
     String::from_utf8_lossy(&out.stdout).trim().starts_with('T')
 }
 
-/// A process that waits for its input to end, as a process whose environment
-/// the kernel shows, unlike Apple's own programs'
-/// (job_memory_tests.rs `waits_for_its_input_to_end`), with <id> as its job.
+/// The variable that makes `waits_for_its_input_to_end` wait.
+const WAITER: &str = "BUILDS_TEST_JOB_WAITER";
+
+/// Waits for its input to end when a test starts it with `WAITER` set, as a
+/// process whose environment the kernel shows, unlike Apple's own programs';
+/// passes at once otherwise.
+#[test]
+fn waits_for_its_input_to_end() {
+    if std::env::var_os(WAITER).is_none() {
+        return;
+    }
+    std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
+}
+
+/// A process that runs `waits_for_its_input_to_end`, with <id> as its job.
 fn job_process(id: Option<&str>) -> std::process::Child {
     let mut start = std::process::Command::new(std::env::current_exe().unwrap());
     start
         .args([
             "--exact",
-            "job_memory::tests::waits_for_its_input_to_end",
+            "job_signal::tests::waits_for_its_input_to_end",
             "--test-threads=1",
         ])
-        .env("BUILDS_TEST_JOB_MEMORY_WAITER", "1")
+        .env(WAITER, "1")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null());
     if let Some(id) = id {
-        start.env(crate::job_memory::VARIABLE, id);
+        start.env(VARIABLE, id);
     }
     start.spawn().unwrap()
 }
@@ -101,7 +113,7 @@ fn a_job_that_spawns_children_in_a_loop_stops_with_none_running_and_none_after()
             "--nocapture",
         ])
         .env(SPAWNER, "1")
-        .env(crate::job_memory::VARIABLE, &id)
+        .env(VARIABLE, &id)
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();

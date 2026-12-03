@@ -191,7 +191,7 @@ impl Lake {
 }
 
 /// Runs `lake <args>` on this Mac in <dir> (`Lake::prepare`), its processes
-/// marked as the job of <reservation> (job_memory.rs), and returns its exit
+/// marked as the job of <reservation> (job_signal.rs), and returns its exit
 /// status.
 pub fn run_here(
     places: &Places,
