@@ -783,7 +783,6 @@ pub fn clean(tool: &Tool, run: Run, idle: u64, warm: bool, options: &[String]) -
         days: tool.rules.unused_days,
     };
     crate::remote_worktrees::prune(&tool.places, &ssh, run, job_idle)?;
-    crate::lane_size::shrink_all(&tool.places, &ssh, run, crate::app_timing::now())?;
     prune_hosts(&tool.places, &ssh, options)?;
     crate::lane_size::relieve_hosts(&tool.places, &ssh, tool.rules.floor_kib, run, tool.now)?;
     let roots = tool.roots()?;

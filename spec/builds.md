@@ -175,12 +175,12 @@ The spec uses these words:
   explicit full run, and a step that only CI runs.
 - App builds run in app checkouts that builds hands to no agent. builds adds app
   checkouts while builds wait, on the host with the most unreserved cores, and
-  removes the ones it added once nothing uses them, except a lane's warmest
-  checkout on a host that has run its builds. A build in a lane with no checkout
-  adds one. Each agent keeps one app checkout per lane, so its later builds are
-  incremental and wait in no queue. A new app checkout starts at once from a
-  clone of the lane's warmest checkout on its host that no build uses, or cold
-  when every one is building.
+  removes a checkout only when its host's disk is under the floor, the one no
+  build used for longest first, keeping each lane's last. A build in a lane with
+  no checkout adds one. Each agent keeps one app checkout per lane, so its later
+  builds are incremental and wait in no queue. A new app checkout starts at once
+  from a clone of the lane's warmest checkout on its host that no build uses, or
+  cold when every one is building.
 - Nobody edits in an app checkout. A build of a dirty app checkout fails, and so
   does a build whose steps change a file of the commit it builds.
 - A test or step that runs past the time the repo's `.app-build` gives it fails

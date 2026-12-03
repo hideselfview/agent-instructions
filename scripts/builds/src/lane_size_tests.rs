@@ -343,93 +343,6 @@ fn a_host_that_cannot_build_the_mac_lane_takes_no_mac_checkout() {
 }
 
 #[test]
-fn an_idle_checkout_builds_added_goes_and_a_persons_and_a_used_one_stay() {
-    let idle_since = hours_ago(3);
-    let world = World::new(
-        "size-shrink",
-        &format!(
-            "m1:app-1\nm1:builds-android-1 builds {idle_since} 2 builds waited\nm1:builds-android-2 builds {idle_since} 3 builds waited\n"
-        ),
-    );
-    let places = &world.places;
-    // builds-android-2 had a build that ended a minute ago.
-    std::fs::create_dir_all(places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
-    std::fs::write(
-        places.app_lock_ended_file("demo", Lane::ANDROID, "m1:builds-android-2"),
-        (NOW - 60).to_string(),
-    )
-    .unwrap();
-    std::fs::write(
-        places.app_lock_ended_file("demo", Lane::ANDROID, "m1:builds-android-1"),
-        hours_ago(2).to_string(),
-    )
-    .unwrap();
-    let host_home = world.scratch.dir.join("host-home");
-    let worktree = host_home.join("dev/demo-worktrees/builds-android-1");
-    let built = host_home.join("builds-root.noindex/demo/builds-android-1/target");
-    for dir in [&worktree, &built] {
-        std::fs::create_dir_all(dir).unwrap();
-    }
-    std::fs::create_dir_all(places.root.join("demo/m1:builds-android-1/out")).unwrap();
-
-    shrink(world.at(Lane::ANDROID), Run::Dry, NOW).unwrap();
-    assert_eq!(world.entries().len(), 3, "a dry run removes nothing");
-
-    shrink(world.at(Lane::ANDROID), Run::Real, NOW).unwrap();
-    assert_eq!(
-        world.entries(),
-        ["m1:app-1", "m1:builds-android-2"],
-        "the person's checkout and the one used a minute ago stay"
-    );
-    assert!(!worktree.exists() && !built.parent().unwrap().exists());
-    assert!(!places.root.join("demo/m1:builds-android-1").exists());
-    assert!(
-        !places
-            .app_lock_file("demo", Lane::ANDROID, "m1:builds-android-1")
-            .exists()
-    );
-    let removed = places.app_checkouts_removed("demo", Lane::ANDROID).unwrap();
-    assert_eq!(removed.len(), 1);
-    assert_eq!(removed[0].entry, "m1:builds-android-1");
-    assert_eq!(removed[0].why, "no build used it for 120 minutes");
-}
-
-#[test]
-fn shrink_keeps_the_warmest_checkout_of_a_host_that_has_run_the_lanes_builds() {
-    let idle_since = hours_ago(5);
-    let world = World::new(
-        "size-shrink-warmest",
-        &format!(
-            "m1:builds-android-1 builds {idle_since} 2 builds waited\nm1:builds-android-2 builds {idle_since} 2 builds waited\nm1:builds-android-3 builds {idle_since} 2 builds waited\n"
-        ),
-    );
-    std::fs::create_dir_all(world.places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
-    for (n, hours) in [(1, 3), (2, 2)] {
-        std::fs::write(
-            world.places.app_lock_ended_file(
-                "demo",
-                Lane::ANDROID,
-                &format!("m1:builds-android-{n}"),
-            ),
-            hours_ago(hours).to_string(),
-        )
-        .unwrap();
-    }
-    shrink(world.at(Lane::ANDROID), Run::Real, NOW).unwrap();
-    assert_eq!(
-        world.entries(),
-        ["m1:builds-android-2"],
-        "the checkout a build used last stays, and the one no build used goes"
-    );
-    shrink(world.at(Lane::ANDROID), Run::Real, NOW + 24 * 3600).unwrap();
-    assert_eq!(
-        world.entries(),
-        ["m1:builds-android-2"],
-        "however long it idles"
-    );
-}
-
-#[test]
 fn a_checkout_whose_host_removal_fails_stays_in_the_set() {
     let world = World::new(
         "size-kept",
@@ -441,7 +354,16 @@ fn a_checkout_whose_host_removal_fails_stays_in_the_set() {
     // The host has no clone of demo, so git cannot remove the worktree there.
     let host_home = world.scratch.dir.join("host-home");
     std::fs::create_dir_all(host_home.join("dev/demo-worktrees/builds-android-1/.git")).unwrap();
-    shrink(world.at(Lane::ANDROID), Run::Real, NOW).unwrap();
+    world.host_has(10, 2.0, 10 * 1024 * 1024);
+    let host = crate::host::read_remote(&world.places).unwrap().remove(0);
+    relieve_host(
+        &world.places,
+        &world.ssh,
+        &host,
+        (30 * 1024 * 1024, NOW),
+        Run::Real,
+    )
+    .unwrap();
     assert_eq!(world.entries(), ["m1:builds-android-1"]);
     assert!(
         world
@@ -567,34 +489,6 @@ fn this_mac_takes_no_checkout_past_the_lane_cap_or_its_own_cap() {
         local_cap_lack(&world.places, "demo", Lane::ANDROID).unwrap(),
         None
     );
-}
-
-#[test]
-fn an_idle_checkout_an_agent_owns_stays_until_its_claim_ends() {
-    let idle_since = hours_ago(3);
-    let world = World::new(
-        "size-shrink-owned",
-        &format!("m1:app-1\nm1:builds-android-1 builds {idle_since} 2 builds waited\n"),
-    );
-    let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
-    {
-        let _guard = Queue::of(&world.places, "demo", Lane::ANDROID)
-            .guard()
-            .unwrap();
-        crate::app_owner::give(
-            &world.places,
-            "demo",
-            Lane::ANDROID,
-            &agent,
-            "m1:builds-android-1",
-        )
-        .unwrap();
-    }
-    shrink(world.at(Lane::ANDROID), Run::Real, NOW).unwrap();
-    assert_eq!(world.entries().len(), 2, "its agent's session still runs");
-    crate::app_owner::tests::end_session(&world.scratch, "agent");
-    shrink(world.at(Lane::ANDROID), Run::Real, NOW).unwrap();
-    assert_eq!(world.entries(), ["m1:app-1"]);
 }
 
 #[test]
@@ -902,113 +796,6 @@ fn growth_picks_the_host_with_the_most_unreserved_cores() {
         lacks[0].contains("c has 2 of 14 cores unreserved"),
         "{lacks:?}"
     );
-}
-
-/// <world>'s mac lane, which has one checkout on m1 and two builds waiting
-/// for it; returns the tickets of the waiting builds.
-fn mac_lane_with_waiting_builds(world: &World) -> Vec<crate::queue::Ticket> {
-    std::fs::write(
-        world.places.app_checkouts_file("demo", Lane::MAC),
-        "m1:mac-1\n",
-    )
-    .unwrap();
-    std::fs::create_dir_all(world.places.app_locks_dir("demo", Lane::MAC)).unwrap();
-    std::fs::write(
-        world.places.app_lock_file("demo", Lane::MAC, "m1:mac-1"),
-        "",
-    )
-    .unwrap();
-    (0..2)
-        .map(|_| {
-            Queue::of(&world.places, "demo", Lane::MAC)
-                .join(Where::Anywhere)
-                .unwrap()
-                .0
-        })
-        .collect()
-}
-
-#[test]
-fn a_waiting_lane_takes_the_disk_of_idle_checkouts_of_other_lanes_even_an_owners() {
-    const GIB: u64 = 1024 * 1024;
-    let world = World::new("size-yield", "m1:app-1\nm1:app-2\n");
-    let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
-    {
-        let _guard = Queue::of(&world.places, "demo", Lane::ANDROID)
-            .guard()
-            .unwrap();
-        crate::app_owner::give(&world.places, "demo", Lane::ANDROID, &agent, "m1:app-1").unwrap();
-    }
-    std::fs::create_dir_all(world.places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
-    for (entry, ago) in [("m1:app-1", 9), ("m1:app-2", 1)] {
-        std::fs::write(
-            world
-                .places
-                .app_lock_ended_file("demo", Lane::ANDROID, entry),
-            hours_ago(ago).to_string(),
-        )
-        .unwrap();
-    }
-    let _waiting = mac_lane_with_waiting_builds(&world);
-    // m1 has CPU idle and 40 GiB free: under the 30 GiB floor plus the mac
-    // lane's 22 GiB checkout.
-    world.host_has(10, 2.0, 40 * GIB);
-    let probes = host::probe_all(
-        &world.places,
-        &world.ssh,
-        host::read_remote(&world.places).unwrap(),
-    );
-    let lines = yield_for_waiting(
-        world.at(Lane::MAC),
-        (30 * GIB, NOW),
-        "2 builds waited for the mac lane's 1 checkout",
-        &probes,
-    )
-    .unwrap();
-    // The owner's checkout, unused for longest, goes; the lane keeps its last.
-    assert!(
-        lines[0].starts_with("removed m1:app-1 from demo's android app checkouts"),
-        "{lines:?}"
-    );
-    assert!(
-        lines[0].contains("2 builds waited for the mac lane's 1 checkout"),
-        "{lines:?}"
-    );
-    assert_eq!(world.entries(), ["m1:app-2"]);
-    let said = crate::app_owner::take_notice(&world.places, "demo", Lane::ANDROID, &agent)
-        .unwrap()
-        .unwrap();
-    assert!(said.contains("m1:app-1"), "{said}");
-}
-
-#[test]
-fn a_lane_with_builds_waiting_yields_nothing_and_a_host_with_the_disk_loses_nothing() {
-    const GIB: u64 = 1024 * 1024;
-    let world = World::new("size-yield-none", "m1:app-1\nm1:app-2\n");
-    let _waiting = mac_lane_with_waiting_builds(&world);
-    let ask = |free| {
-        world.host_has(10, 2.0, free);
-        host::probe_all(
-            &world.places,
-            &world.ssh,
-            host::read_remote(&world.places).unwrap(),
-        )
-    };
-    let yield_ = |probes: &[_]| {
-        yield_for_waiting(world.at(Lane::MAC), (30 * GIB, NOW), "waiting", probes).unwrap()
-    };
-    // The disk is enough.
-    assert!(yield_(&ask(90 * GIB)).is_empty());
-    assert_eq!(world.entries(), ["m1:app-1", "m1:app-2"]);
-    // The android lane has a build waiting for its two checkouts.
-    let _android = [(); 3].map(|()| {
-        Queue::of(&world.places, "demo", Lane::ANDROID)
-            .join(Where::Anywhere)
-            .unwrap()
-            .0
-    });
-    assert!(yield_(&ask(40 * GIB)).is_empty());
-    assert_eq!(world.entries(), ["m1:app-1", "m1:app-2"]);
 }
 
 #[test]

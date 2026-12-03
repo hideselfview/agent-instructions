@@ -177,53 +177,42 @@ fn shrink_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
     Ok(())
 }
 
-/// Removes the app checkouts on this Mac that no build holds, those no agent
-/// owns first and then the owned ones, the one no
-/// build used for longest first, until the volume has <target> free: takes
-/// each out of its lane, removes its worktree and deletes its build root
-/// (`lane_size::remove_for_floor`, which keeps each lane's last checkout).
-/// Returns why it kept the first checkout it kept while the volume was still
-/// under the target, which the warning names.
+/// Removes the app checkouts on this Mac that no build holds until the volume
+/// has <target> free (`lane_size::relieve`, which keeps each lane's last
+/// checkout). Returns why it kept the first checkout it kept while the volume
+/// was still under the target, which the warning names.
 fn remove_app_checkouts(tool: &Tool, free: &mut Free, target: u64) -> Result<Option<String>> {
-    let ssh = tool.ssh();
     let here = |entry: &str| crate::app_remote::split(entry).is_none();
-    let found = crate::lane_size::removable(&tool.places, &ssh, &here)?;
-    let roots: Vec<PathBuf> = found
-        .iter()
-        .map(|checkout| tool.places.checkout_root(&checkout.repo, &checkout.entry))
-        .collect();
-    let measured = tool.measure_all(&roots)?;
+    let disk = crate::lane_size::Disk {
+        place: "the build volume",
+        target_kib: target,
+        read: &|| tool.free_kib().map_err(|fault| fault.text()),
+    };
     let mut kept: Option<String> = None;
-    for (checkout, measured) in found.into_iter().zip(measured) {
-        if free.kib >= target {
-            break;
-        }
-        let why = format!(
-            "{}; the build volume had {} free, under the target of {}, and {}{}",
-            human(measured.kib),
-            human(free.kib),
-            human(target),
-            checkout.unused(tool.now),
-            checkout.owner_note()
-        );
-        let removed = crate::lane_size::remove_for_floor(
-            &tool.places,
-            &checkout,
-            (&why, tool.now),
-            free.run,
-            &|_| remove_worktree(&tool.places, &checkout.repo, &checkout.entry),
-        )?;
-        match removed {
-            Ok(line) => {
-                note(line);
-                free.freed(measured.kib)?;
-            }
+    let removed = crate::lane_size::relieve(
+        (&tool.places, &tool.ssh()),
+        &here,
+        &disk,
+        (tool.now, free.run),
+        &mut |line| match line {
+            Ok(line) => note(line),
             Err(line) => {
                 note(&line);
                 kept.get_or_insert(line);
             }
-        }
-    }
+        },
+    )?;
+    // A dry run deleted nothing: it counts what the removals would free.
+    let roots: Vec<PathBuf> = removed
+        .iter()
+        .map(|checkout| tool.places.checkout_root(&checkout.repo, &checkout.entry))
+        .collect();
+    let would_free = if free.run.dry() {
+        tool.measure_all(&roots)?.iter().map(|m| m.kib).sum()
+    } else {
+        0
+    };
+    free.freed(would_free)?;
     Ok(kept)
 }
 

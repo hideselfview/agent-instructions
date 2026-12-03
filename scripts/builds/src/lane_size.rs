@@ -12,22 +12,15 @@
 //! cargo run or app build step has reserved (reservations.rs), the same cores
 //! that admit the work, never the cores its CPU left idle a moment ago or its
 //! load average: a host can look idle while its cores are all reserved, and
-//! its checkout would then wait for cores. When only
-//! disk keeps every host from taking the checkout, builds first removes the
-//! idle checkouts of other lanes that have no build waiting
-//! (`yield_for_waiting`), the one unused longest first, and the ones an agent
-//! owns too: an owner that is not building yields its checkout, and takes
-//! another by the usual rules when it next builds (app_owner.rs
-//! `take_from_owner`). builds names the new checkout `builds-<lane>-<n>`
-//! (`builds_name`) and
+//! its checkout would then wait for cores. builds names the new checkout
+//! `builds-<lane>-<n>` (`builds_name`) and
 //! records it in the lane's set as its own, with when and why (lane.rs `AppCheckout`). Its first
 //! build makes it on the host, as for a checkout `builds app-checkout --host`
 //! records, and starts its cargo build folders from clones of the lane's
 //! warmest checkout on that host (app_clone.rs), which is why a host with such
 //! a checkout needs less free disk (`new_checkout_kib`). When no host can take one,
 //! a waiting build adds a checkout on this Mac on the same terms
-//! (`grow_here`), after the free-space floor deleted what it may and idle
-//! checkouts of other lanes yielded when only the disk is short. A build that may run only on this Mac, in a lane with no checkout here, makes one local
+//! (`grow_here`), after the free-space floor deleted what it may. A build that may run only on this Mac, in a lane with no checkout here, makes one local
 //! checkout (worktree.rs `ensure_local_app_checkout`) that stays.
 //!
 //! A lane keeps a warm checkout. A build that finds its lane with no
@@ -37,20 +30,17 @@
 //! lack of disk, or a cap, on every host stops it, and the build's failure
 //! says which host lacked what.
 //!
-//! A build that joins a lane's queue, and `builds prune`, remove each
-//! checkout builds added that no build has used for `IDLE_MINUTES`
-//! (`shrink`): its worktree and build folders on the host first, holding its
-//! lock so no build takes it meanwhile, then its line in the set, with a line
-//! in the lane's removal record that says why. On a host that has run the
-//! lane's builds, `shrink` keeps the lane's warmest checkout, the one a build
-//! used last. A checkout a person added
-//! stays until a person removes it, or until the free-space floor takes it
-//! (`relieve_host`, floor.rs), the floor's last step.
+//! builds removes a checkout only when its host's disk is under the floor
+//! (`relieve`), for this Mac and for each host: the one no build used for
+//! longest first, those no agent owns before those an agent owns, and each
+//! lane's last stays. It removes the worktree and build folders on the host
+//! first, holding the checkout's lock so no build takes it meanwhile, then its
+//! line in the set, with a line in the lane's removal record that says why.
 //!
 //! Every read and change of the set that decides which checkouts there are
 //! happens under the lane's queue guard (queue.rs `Queue::guard`), as does
 //! every build's take of a lock (lock.rs), so two builds never add the same
-//! checkout and no build takes one that `shrink` is removing. An addition on a
+//! checkout and no build takes one that `relieve` is removing. An addition on a
 //! host also holds the host's guard (`Places::app_host_guard_file`) while it
 //! counts the host's checkouts across repos and lanes and writes its own, so
 //! builds of two lanes never pass `HOST_CAP` together. A build takes the
@@ -84,12 +74,6 @@ pub const LANE_CAP: usize = 4;
 /// day, with each lane held to `LANE_CAP`, 6 builds at once covered 89% of
 /// the minutes either lane had any.
 pub const HOST_CAP: usize = 6;
-
-/// How long a checkout builds added may go without a build before builds
-/// removes it. On 2026-11-16, 96% of the gaps between two builds in one
-/// checkout were under 30 minutes and 98% under 60; the longer ones were the
-/// ends of a day's work.
-pub const IDLE_MINUTES: i64 = 60;
 
 /// Whether a host must have unreserved cores for the lane's build step
 /// (reservations.rs) to take a new checkout.
@@ -306,7 +290,7 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
         repo,
         lane,
     } = at;
-    let mut probes = host::probe_all(places, ssh, host::read_remote(places)?);
+    let probes = host::probe_all(places, ssh, host::read_remote(places)?);
     let queue = Queue::of(places, repo, lane);
     let needed = |queue: &Queue| -> Result<Demand> {
         if empty {
@@ -323,17 +307,6 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
     } else {
         Room::Required
     };
-    if let Demand::Waits(reason) = needed(&queue)?
-        && fitting(at, floor_kib, &probes, room)?.0.is_empty()
-    {
-        let lines = yield_for_waiting(at, (floor_kib, now), &reason, &probes)?;
-        for line in &lines {
-            note(line);
-        }
-        if !lines.is_empty() {
-            probes = host::probe_all(places, ssh, host::read_remote(places)?);
-        }
-    }
     let lane_guard = queue.guard()?;
     let mut set = places.app_checkouts_recorded(repo, lane)?;
     if empty && !set.is_empty() {
@@ -509,8 +482,7 @@ pub struct Here<'a> {
 /// checkout: so one Mac never idles while every build of the lane waits on another. This Mac
 /// takes one only with disk above <floor_kib> by one checkout of the lane;
 /// when it lacks that, `Here::make_room` deletes what the floor may delete
-/// first, once. The checkout is recorded as builds' own, so `shrink` removes
-/// it once no build has used it. <now> is the time the record gives, in
+/// first, once. The checkout is recorded as builds' own, <now> is the time the record gives, in
 /// seconds since 1970. Returns why this Mac takes none when it should have
 /// taken one, and None when it added one or none was needed.
 pub fn grow_here(
@@ -558,17 +530,6 @@ pub fn grow_here(
             made_room = true;
             (here.make_room)()?;
             probe = (here.probe)();
-            if let Ok(read) = &probe {
-                for line in yield_for_waiting(
-                    at,
-                    (floor_kib, now),
-                    reason,
-                    &[(local.clone(), Ok(read.clone()))],
-                )? {
-                    note(line);
-                }
-                probe = (here.probe)();
-            }
             continue;
         }
         break (fits, lacks);
@@ -751,111 +712,6 @@ pub fn last_use(at: RepoLane, entry: &str) -> Result<Option<i64>> {
     Ok(last)
 }
 
-/// Removes each checkout of <at>'s lane that builds added and no build has
-/// used for `IDLE_MINUTES`, or with <run> dry, says which it would remove,
-/// except the lane's warmest checkout on a host that has run its builds
-/// (`warmest_per_host`). A
-/// checkout whose host does not answer, or whose removal there fails, stays
-/// in the set, builds prints why, and the next `shrink` removes it. <now> is
-/// the time it judges idleness by, in seconds since 1970.
-pub fn shrink(at: RepoLane, run: Run, now: i64) -> Result<()> {
-    let RepoLane {
-        places, repo, lane, ..
-    } = at;
-    let recorded = places.app_checkouts_recorded(repo, lane)?;
-    let warmest = warmest_per_host(at, &recorded)?;
-    for checkout in recorded {
-        let AddedBy::Builds { at: added_at, .. } = checkout.added_by else {
-            continue;
-        };
-        let entry = checkout.into_entry();
-        if warmest.contains(&entry) {
-            continue;
-        }
-        let Some(lock) = lock_checkout(places, repo, lane, &entry)? else {
-            // A build holds it.
-            continue;
-        };
-        // An agent that owns it builds in it again, however long it sits idle.
-        // An owner records its checkout while it holds the lock, so an owner
-        // cannot appear while this holds it.
-        if crate::app_owner::read(places, repo, lane)?.reserves(&entry) {
-            continue;
-        }
-        remove_if_idle(at, &lock, Idle { added_at, now }, run)?;
-    }
-    Ok(())
-}
-
-/// The checkouts of <recorded>, the lane's set, that `shrink` keeps: on each
-/// host where a build has used a checkout of the lane, the one a build used
-/// last, so that the lane keeps a warm checkout there (a build in a lane with
-/// none starts on a cold one). A host where no build used any stays out.
-fn warmest_per_host(at: RepoLane, recorded: &[AppCheckout]) -> Result<Vec<String>> {
-    let mut warmest: Vec<(String, i64, String)> = Vec::new();
-    for checkout in recorded {
-        let entry = checkout.entry();
-        let Some(used) = last_use(at, entry)? else {
-            continue;
-        };
-        let host = crate::app_remote::host_of(entry).to_string();
-        match warmest.iter_mut().find(|(on, ..)| *on == host) {
-            Some(best) if (best.1, &best.2) >= (used, &entry.to_string()) => {}
-            Some(best) => *best = (host, used, entry.to_string()),
-            None => warmest.push((host, used, entry.to_string())),
-        }
-    }
-    Ok(warmest.into_iter().map(|(_, _, entry)| entry).collect())
-}
-
-/// The times `shrink` judges a checkout builds added by, in seconds since
-/// 1970: when builds added it, and now.
-#[derive(Clone, Copy)]
-struct Idle {
-    added_at: i64,
-    now: i64,
-}
-
-/// `shrink` for the checkout of <at>'s lane whose lock <lock> the caller
-/// holds.
-fn remove_if_idle(at: RepoLane, lock: &CheckoutLock, times: Idle, run: Run) -> Result<()> {
-    let entry = lock.entry.as_str();
-    let RepoLane {
-        places,
-        ssh,
-        repo,
-        lane,
-    } = at;
-    let Idle { added_at, now } = times;
-    let idle = minutes_since(
-        now,
-        last_use(at, entry)?.map_or(added_at, |used| used.max(added_at)),
-    );
-    if idle < IDLE_MINUTES {
-        return Ok(());
-    }
-    let why = format!("no build used it for {idle} minutes");
-    let shown = format!("{entry} from {repo}'s {} app checkouts", lane.word());
-    if run.dry() {
-        note(format!("would remove {shown} ({why})"));
-        return Ok(());
-    }
-    if let Err(said) = remove_on_host(places, ssh, (repo, lane, entry), lock) {
-        note(format!("kept {shown}, though {why}: {said}"));
-        return Ok(());
-    }
-    let removal = Removed {
-        at: now,
-        entry: entry.to_string(),
-        why: why.clone(),
-    };
-    take_out(places, repo, lane, lock, Some(removal))?;
-    note(format!(
-        "removed {shown} and its worktree and build folders on the host: {why}"
-    ));
-    Ok(())
-}
-
 /// The lock of one app checkout, which this process holds until the value
 /// is dropped.
 pub struct CheckoutLock {
@@ -1001,7 +857,7 @@ fn write_out(
 
 /// An app checkout the free-space floor may remove (floor.rs): its lane and
 /// entry, and when a build last used it or, if later, builds added it, in
-/// seconds since 1970, as `shrink` judges idleness (None for a checkout a
+/// seconds since 1970, as `relieve` judges its order (None for a checkout a
 /// person added that no build has used).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Removable {
@@ -1056,27 +912,9 @@ pub fn removable(
     ssh: &Ssh,
     pick: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<Removable>> {
-    let mut found = walk_checkouts(places, ssh, &|_, _| Ok(true), pick)?;
-    // Stable: the order each kind keeps is least recently used first.
-    found.sort_by_key(|checkout| checkout.owned);
-    Ok(found)
-}
-
-/// Every checkout of the lanes of every repo on the volume whose entry <pick>
-/// picks, in the lanes <take> says to take, the
-/// one no build used for longest first and one no build has used before any.
-fn walk_checkouts(
-    places: &Places,
-    ssh: &Ssh,
-    take: &dyn Fn(&str, Lane) -> Result<bool>,
-    pick: &dyn Fn(&str) -> bool,
-) -> Result<Vec<Removable>> {
     let mut found = Vec::new();
     for repo in places.repo_folder_names()? {
         for lane in crate::repo_lanes::with_files(places, &repo)? {
-            if !take(&repo, lane)? {
-                continue;
-            }
             let owners = crate::app_owner::read(places, &repo, lane)?;
             for checkout in places.app_checkouts_recorded(&repo, lane)? {
                 let added = match checkout.added_by {
@@ -1105,10 +943,13 @@ fn walk_checkouts(
             }
         }
     }
+    // Each kind keeps the order of least recently used first.
     found.sort_by(|a, b| {
-        a.used
-            .cmp(&b.used)
-            .then_with(|| (&a.repo, &a.entry).cmp(&(&b.repo, &b.entry)))
+        a.owned.cmp(&b.owned).then_with(|| {
+            a.used
+                .cmp(&b.used)
+                .then_with(|| (&a.repo, &a.entry).cmp(&(&b.repo, &b.entry)))
+        })
     });
     Ok(found)
 }
@@ -1116,18 +957,17 @@ fn walk_checkouts(
 /// Removes <checkout> for the free-space floor, for <why>, at <now>: under
 /// its lane's queue guard, so that two removals at once never leave a lane
 /// with no checkout, it keeps the lane's last checkout and one a build holds,
-/// and otherwise runs <remove_there>, which removes the checkout's worktree
-/// and build folders, and takes it out of its lane with a line in the lane's
-/// removal record. The guard stays held while <remove_there> runs, so a
-/// build waits for the lane's set meanwhile. With <run> dry it removes
+/// and otherwise removes the checkout's worktree and build folders on its host
+/// (`remove_on_host`), and takes it out of its lane with a line in the lane's
+/// removal record. The guard stays held meanwhile, so a build waits for the
+/// lane's set. With <run> dry it removes
 /// nothing. Returns the line that says what it removed or would remove, or
 /// why it kept the checkout.
-pub fn remove_for_floor(
-    places: &Places,
+fn remove_for_floor(
+    (places, ssh): (&Places, &Ssh),
     checkout: &Removable,
     (why, now): (&str, i64),
     run: Run,
-    remove_there: &dyn Fn(&CheckoutLock) -> std::result::Result<(), String>,
 ) -> Result<std::result::Result<String, String>> {
     let Removable {
         repo, lane, entry, ..
@@ -1149,7 +989,7 @@ pub fn remove_for_floor(
     if run.dry() {
         return Ok(Ok(format!("would remove {shown} ({why})")));
     }
-    if let Err(said) = remove_there(&lock) {
+    if let Err(said) = remove_on_host(places, ssh, (repo, *lane, entry), &lock) {
         return Ok(Err(format!("kept {shown}: {said}")));
     }
     let removal = Removed {
@@ -1163,114 +1003,6 @@ pub fn remove_for_floor(
     Ok(Ok(format!(
         "removed {shown} and its worktree and build folders ({why})"
     )))
-}
-
-/// The idle checkouts of other lanes that a waiting lane may take disk from:
-/// every checkout of the lanes of every repo on the volume but <except>'s that
-/// <pick> picks, in a lane with no build waiting for its pool, the one no
-/// build used for longest first. An agent's owned checkout counts too: an
-/// owner whose build holds the lock is kept by its lock (`remove_for_floor`).
-fn idle_elsewhere(
-    places: &Places,
-    ssh: &Ssh,
-    except: (&str, Lane),
-    pick: &dyn Fn(&str) -> bool,
-) -> Result<Vec<Removable>> {
-    let take = |repo: &str, lane: Lane| -> Result<bool> {
-        if (repo, lane) == except {
-            return Ok(false);
-        }
-        let queue = Queue::of(places, repo, lane);
-        Ok(queue.pool_tickets()? <= queue.pool_size()?)
-    };
-    walk_checkouts(places, ssh, &take, pick)
-}
-
-/// Frees disk for a checkout of <at>'s lane, whose builds wait, on a host of
-/// <probes> that lacks only disk for it: removes the idle checkouts of other
-/// lanes on that host (`idle_elsewhere`) until the host has the floor plus
-/// what the checkout adds free, asking the host again after each removal.
-/// Takes the other lanes' queue guards one at a time, so the caller holds no
-/// lane's guard. Returns a line for each checkout it removed or kept; empty
-/// when no host lacks only disk.
-pub fn yield_for_waiting(
-    at: RepoLane,
-    (floor_kib, now): (u64, i64),
-    reason: &str,
-    probes: &[(Host, std::result::Result<Probe, String>)],
-) -> Result<Vec<String>> {
-    let RepoLane {
-        places, ssh, lane, ..
-    } = at;
-    // Every need but the disk, judged as if each host had the disk.
-    let roomy: Vec<(Host, std::result::Result<Probe, String>)> = probes
-        .iter()
-        .map(|(host, probe)| {
-            let probe = probe.clone().map(|mut probe| {
-                probe.free_kib = u64::MAX;
-                probe
-            });
-            (host.clone(), probe)
-        })
-        .collect();
-    let (mut able, _) = fitting(at, 0, &roomy, Room::Required)?;
-    able.sort_by(|a, b| a.host.name.cmp(&b.host.name));
-    let mut lines = Vec::new();
-    for Fit { host, .. } in able {
-        let Some((_, Ok(probe))) = probes.iter().find(|(other, _)| other.name == host.name) else {
-            unreachable!("`fitting` keeps only hosts of <probes> that answered");
-        };
-        let needs =
-            floor_kib + new_checkout_kib(lane, crate::app_clone::has_source(at, &host.name)?);
-        let mut free_kib = probe.free_kib;
-        if free_kib >= needs {
-            continue;
-        }
-        let on_host = |entry: &str| crate::app_remote::host_of(entry) == host.name;
-        for checkout in idle_elsewhere(places, ssh, (at.repo, lane), &on_host)? {
-            if free_kib >= needs {
-                break;
-            }
-            let why = format!(
-                "{reason}, and host {} had {} free, under the floor of {} plus the {} that a {} lane checkout adds, while {}",
-                host.name,
-                human(free_kib),
-                human(floor_kib),
-                human(needs - floor_kib),
-                lane.word(),
-                checkout.unused(now)
-            );
-            let removed = remove_for_floor(places, &checkout, (&why, now), Run::Real, &|lock| {
-                remove_on_host(
-                    places,
-                    ssh,
-                    (&checkout.repo, checkout.lane, &checkout.entry),
-                    lock,
-                )
-            })?;
-            match removed {
-                Ok(line) => lines.push(line),
-                Err(kept) => {
-                    lines.push(kept);
-                    continue;
-                }
-            }
-            match host::probe(places, ssh, &host) {
-                Ok(probe) => free_kib = probe.free_kib,
-                Err(said) => {
-                    lines.push(format!(
-                        "host {} did not answer after the removal: {said}",
-                        host.name
-                    ));
-                    break;
-                }
-            }
-        }
-        if free_kib >= needs {
-            break;
-        }
-    }
-    Ok(lines)
 }
 
 /// Removes the worktree and build folders on its host of <repo>'s <lane>
@@ -1290,15 +1022,86 @@ fn remove_on_host(
     }
 }
 
-/// Removes the app checkouts on <host> that no build holds, the one no build
-/// used for longest first, while the host's build volume has less free than
-/// <floor_kib>, after its own prune deleted everything else it may: the
-/// floor's last step (floor.rs), which only this Mac can take for a host,
-/// since the lanes' sets are here. Each lane keeps its last checkout
-/// (`remove_for_floor`). After each removal it asks the host for its free
-/// space again. With <run> dry, it says which checkout it would remove
-/// first. <now> is the time it judges by, in seconds since 1970. Returns one
-/// line for each checkout it removed or kept, for `builds health` to show.
+/// A volume whose free disk `relieve` raises to a target.
+pub struct Disk<'a> {
+    /// How the volume is named in the removal's reason ("host m1").
+    pub place: &'a str,
+    /// The free disk to reach, in KiB.
+    pub target_kib: u64,
+    /// The volume's free disk now, read again after each removal.
+    pub read: &'a dyn Fn() -> std::result::Result<u64, String>,
+}
+
+/// Removes the app checkouts that <pick> picks and no build holds, those no
+/// agent owns first and the one no build used for longest first, while <disk>
+/// has less free than its target, after the floor deleted everything else it
+/// may: the floor's last step, for this Mac and for each host, which only this
+/// Mac can take, since the lanes' sets are here. Each lane keeps its last
+/// checkout (`remove_for_floor`). With <run> dry, it says which checkout it
+/// would remove first. <now> is the time it judges by, in seconds since 1970.
+/// Gives <report> each line that says what it removed (Ok) or kept (Err), and
+/// returns the checkouts it removed or would remove.
+pub fn relieve(
+    at: (&Places, &Ssh),
+    pick: &dyn Fn(&str) -> bool,
+    disk: &Disk,
+    (now, run): (i64, Run),
+    report: &mut dyn FnMut(std::result::Result<String, String>),
+) -> Result<Vec<Removable>> {
+    let (places, ssh) = at;
+    let mut removed = Vec::new();
+    let Disk {
+        place,
+        target_kib,
+        read,
+    } = *disk;
+    let mut free_kib = match read() {
+        Ok(free) => free,
+        Err(said) => {
+            report(Err(format!("kept {place}'s app checkouts: {said}")));
+            return Ok(removed);
+        }
+    };
+    if free_kib >= target_kib {
+        return Ok(removed);
+    }
+    for checkout in removable(places, ssh, pick)? {
+        if free_kib >= target_kib {
+            break;
+        }
+        let why = format!(
+            "{place} had {} free, under the target of {}, after its own prune, and {}{}",
+            human(free_kib),
+            human(target_kib),
+            checkout.unused(now),
+            checkout.owner_note()
+        );
+        match remove_for_floor((places, ssh), &checkout, (&why, now), run)? {
+            Ok(line) => report(Ok(line)),
+            Err(kept) => {
+                report(Err(kept));
+                continue;
+            }
+        }
+        removed.push(checkout);
+        if run.dry() {
+            break;
+        }
+        match read() {
+            Ok(free) => free_kib = free,
+            Err(said) => {
+                report(Err(format!(
+                    "{place} did not answer after the removal: {said}"
+                )));
+                break;
+            }
+        }
+    }
+    Ok(removed)
+}
+
+/// `relieve` to <floor_kib> on <host>: the line for each checkout it removed
+/// or kept.
 pub fn relieve_host(
     places: &Places,
     ssh: &Ssh,
@@ -1306,60 +1109,17 @@ pub fn relieve_host(
     (floor_kib, now): (u64, i64),
     run: Run,
 ) -> Result<Vec<String>> {
-    let mut lines = Vec::new();
-    let mut free_kib = match host::probe(places, ssh, host) {
-        Ok(probe) => probe.free_kib,
-        Err(said) => {
-            lines.push(format!("kept host {}'s app checkouts: {said}", host.name));
-            return Ok(lines);
-        }
-    };
-    if free_kib >= floor_kib {
-        return Ok(lines);
-    }
     let on_host = |entry: &str| split(entry).is_some_and(|(on, _)| on == host.name);
-    let found = removable(places, ssh, &on_host)?;
-    for checkout in found {
-        if free_kib >= floor_kib {
-            break;
-        }
-        let why = format!(
-            "host {} had {} free, under the floor of {}, after its own prune, and {}{}",
-            host.name,
-            human(free_kib),
-            human(floor_kib),
-            checkout.unused(now),
-            checkout.owner_note()
-        );
-        let removed = remove_for_floor(places, &checkout, (&why, now), run, &|lock| {
-            remove_on_host(
-                places,
-                ssh,
-                (&checkout.repo, checkout.lane, &checkout.entry),
-                lock,
-            )
-        })?;
-        match removed {
-            Ok(line) => lines.push(line),
-            Err(kept) => {
-                lines.push(kept);
-                continue;
-            }
-        }
-        if run.dry() {
-            break;
-        }
-        match host::probe(places, ssh, host) {
-            Ok(probe) => free_kib = probe.free_kib,
-            Err(said) => {
-                lines.push(format!(
-                    "host {} did not answer after the removal: {said}",
-                    host.name
-                ));
-                break;
-            }
-        }
-    }
+    let place = format!("host {}", host.name);
+    let disk = Disk {
+        place: &place,
+        target_kib: floor_kib,
+        read: &|| host::probe(places, ssh, host).map(|probe| probe.free_kib),
+    };
+    let mut lines = Vec::new();
+    relieve((places, ssh), &on_host, &disk, (now, run), &mut |line| {
+        lines.push(line.unwrap_or_else(|kept| kept))
+    })?;
     Ok(lines)
 }
 
@@ -1369,22 +1129,6 @@ pub fn relieve_hosts(places: &Places, ssh: &Ssh, floor_kib: u64, run: Run, now: 
     for host in host::read_remote(places)? {
         for line in relieve_host(places, ssh, &host, (floor_kib, now), run)? {
             note(line);
-        }
-    }
-    Ok(())
-}
-
-/// `shrink` for every lane of every repo on the volume, for `builds prune`.
-pub fn shrink_all(places: &Places, ssh: &Ssh, run: Run, now: i64) -> Result<()> {
-    for repo in places.repo_folder_names()? {
-        for lane in crate::repo_lanes::with_files(places, &repo)? {
-            let at = RepoLane {
-                places,
-                ssh,
-                repo: &repo,
-                lane,
-            };
-            shrink(at, run, now)?;
         }
     }
     Ok(())

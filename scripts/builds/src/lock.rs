@@ -1501,7 +1501,6 @@ fn take_in(
     STOPPED.store(false, Ordering::SeqCst);
     QUEUED.store(true, Ordering::SeqCst);
     let queue = Queue::of(places, repo, lane);
-    crate::lane_size::shrink(at, crate::prune::Run::Real, now)?;
     let waiting = Moment::now();
     let mut hosts = Hosts::new(at);
     let (ticket, lock, checkout) = acquire(at, &takes, grows, owner, &mut hosts)?;
