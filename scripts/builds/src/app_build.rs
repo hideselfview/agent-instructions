@@ -1403,14 +1403,14 @@ fn run_steps_with(
             &each,
         );
         // The devices end with the step that booted them, so their memory
-        // frees with its reservation.
+        // frees with its reservation. A device that stays booted keeps its
+        // memory from every later job on the host, so the step fails.
+        let mut booted = Vec::new();
         for udid in &udids {
             if let Err(fault) = runner.shut_down_simulator(udid) {
-                note(format!(
-                    "step {}: the simulator device {udid} stays booted: {}",
-                    step.name,
-                    fault.text()
-                ));
+                let said = format!("the simulator device {udid} stays booted: {}", fault.text());
+                note(format!("step {}: {said}", step.name));
+                booted.push(said);
             }
         }
         // How well a test run ran, which its reader then says, and the limits
@@ -1440,6 +1440,7 @@ fn run_steps_with(
         // check, so a step that ran to its end fails.
         if matches!(&outcome, Ok(Within::Ran(Ran::Finished))) {
             breaches.extend(unread);
+            breaches.extend(booted);
         }
         // A step that ran to its end, passed or failed, leaves its measures
         // (step_measure.rs): none means the measure did not run or could not

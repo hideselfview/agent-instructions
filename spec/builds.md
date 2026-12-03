@@ -147,7 +147,8 @@ The spec uses these words:
   simulator device: 8 GiB for an xcodebuild step, 6.5 GiB for a Gradle step, 6
   GiB for a step that runs in the simulator or takes shots plus 11 GiB for each
   device it may boot, and 5 GiB for a cargo run. A step shuts down the devices
-  it booted when it ends.
+  it booted when it ends, and a step whose device stays booted fails the build,
+  since the device keeps memory that no job reserves.
 - builds counts a host's free memory as the memory its kernel can give without
   swapping when it places a job, never as the free share that `memory_pressure`
   prints, less the memory of every job that runs there. A host where no job runs
