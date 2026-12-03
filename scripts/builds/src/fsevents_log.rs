@@ -46,37 +46,6 @@ fn remount_commands(places: &Places) -> Vec<String> {
     ]
 }
 
-/// The finding `builds health` makes of <recorded>, what `records_events`
-/// found for the build volume: a line while macOS keeps a history of its
-/// events, none while it keeps none.
-pub fn finding_of(places: &Places, recorded: Result<bool>) -> Option<crate::health::Finding> {
-    let text = match recorded {
-        Ok(false) => return None,
-        Ok(true) => format!(
-            "fsevents: macOS keeps a history of file events for the build volume {}, which fseventsd writes on every file change while agents build. In a terminal, run `{}`, stop the dashboard and every build, run `{}`, then run builds health again",
-            places.root.display(),
-            touch_command(places),
-            remount_commands(places).join("` and `")
-        ),
-        Err(error) => format!(
-            "fsevents: builds could not check whether macOS keeps a history of file events for the build volume: {}",
-            error.text()
-        ),
-    };
-    Some(crate::health::Finding::new(
-        crate::health::FindingKind::EventLog,
-        crate::health::Advice::said(text),
-    ))
-}
-
-/// The finding `builds health` adds for this Mac's build volume.
-pub fn finding(places: &Places) -> Option<crate::health::Finding> {
-    if !cfg!(target_os = "macos") || !places.root.is_dir() {
-        return None;
-    }
-    finding_of(places, records_events(places))
-}
-
 /// `builds host setup`'s step for the build volume's events: when fseventsd
 /// keeps a history of them, creates the `no_log` file through sudo (`host::sudo_step`),
 /// which fails with no one at this terminal to type the password. The volume

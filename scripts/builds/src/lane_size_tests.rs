@@ -932,18 +932,6 @@ fn a_lane_with_builds_waiting_yields_nothing_and_a_host_with_the_disk_loses_noth
 }
 
 #[test]
-fn health_names_a_lane_with_waiting_builds_beside_idle_checkouts_of_other_lanes() {
-    let world = World::new("size-idle-beside", "m1:app-1\nm1:app-2\n");
-    assert_eq!(idle_beside_waiting(world.at(Lane::MAC)).unwrap(), None);
-    let _waiting = mac_lane_with_waiting_builds(&world);
-    let said = idle_beside_waiting(world.at(Lane::MAC)).unwrap().unwrap();
-    assert!(
-        said.starts_with("demo's mac lane has 1 build waiting for its 1 checkout, while 2 other checkouts sit idle: m1:app-1 from demo's android app checkouts"),
-        "{said}"
-    );
-}
-
-#[test]
 fn a_build_that_chose_a_host_with_no_checkout_adds_one_there_and_a_host_with_one_gets_none() {
     let world = World::new("size-ensure", "app-1\n");
     super::ensure_on(world.at(Lane::ANDROID), 0, "m1", NOW).unwrap();

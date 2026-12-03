@@ -75,20 +75,12 @@ pub enum FindingKind {
     /// A project's main checkout whose main lacks commits that origin/main
     /// has (main_checkout.rs).
     MainCheckout,
-    /// A host whose cores sit idle while the queue holds open work, or whose
-    /// load is over its band (host_load.rs).
-    Load,
     /// A host near its limit of processes per user (proc_limit.rs).
     ProcessLimit,
     /// No cleanup finished lately (cleanup.rs).
     Prune,
     /// A process whose caller is gone (orphans.rs).
     Orphan,
-    /// The build volume keeps a history of its file events (fsevents_log.rs).
-    EventLog,
-    /// A repo's cached shots runs that branches waiting to land need take
-    /// more than the cache's cap (shots_cache.rs).
-    ShotsCache,
     /// An implementing agent that runs another model than the implementation
     /// tier's (model_tier.rs).
     Model,
@@ -99,6 +91,8 @@ pub enum FindingKind {
     Lock,
     /// A lane whose app origin/main failed to build (main_broken.rs).
     MainBuild,
+    /// An outcome measure far from its usual value (health_outcomes.rs).
+    Outcome,
 }
 
 /// What a finding says, and the command it suggests running, if any. The
@@ -1261,34 +1255,6 @@ pub fn assess(
     }
 }
 
-/// What health says of each repo whose cached shots runs that branches
-/// waiting to land name take more than the cap, or of the failure to read
-/// them.
-fn shots_cache_findings(tool: &Tool) -> Vec<Finding> {
-    let advice = match crate::shots_cache::over_cap_in_use(tool) {
-        Ok(over) => over
-            .into_iter()
-            .map(|over| {
-                Advice::said(format!(
-                    "shots cache: the runs that {} still need take {} of {}'s folder in shots, over its {} cap; prune keeps them until those branches land",
-                    over.branches.join(", "),
-                    human(over.kib),
-                    over.repo,
-                    human(crate::shots_cache::CAP_KIB)
-                ))
-            })
-            .collect(),
-        Err(error) => vec![Advice::said(format!(
-            "shots cache: builds cannot tell which runs branches need: {}",
-            error.text()
-        ))],
-    };
-    advice
-        .into_iter()
-        .map(|advice| Finding::new(FindingKind::ShotsCache, advice))
-        .collect()
-}
-
 /// What health says of <branch>: the commits that no worktree or item holds.
 fn loose_advice(branch: &crate::unlanded::LooseBranch) -> Advice {
     Advice::said(format!(
@@ -1943,7 +1909,8 @@ pub struct Scanned {
     pub orphans: Vec<crate::orphans::Orphan>,
     /// Each host's sccache server (sccache_queue.rs), or why health could
     /// not judge them.
-    pub caches: std::result::Result<Vec<crate::sccache_queue::Cache>, String>,
+    /// Why health could not add this run's readings to the sccache history.
+    pub sccache_record: std::result::Result<(), String>,
     /// The coordinator's clock when it asked the hosts.
     pub at: i64,
 }
@@ -1963,7 +1930,7 @@ impl Scanned {
             install: crate::install_gate::waiting(places).map_err(|fault| fault.text()),
             holders: holders.clone(),
             orphans: crate::orphans::find(&scans, holders),
-            caches: crate::sccache_queue::judge(&places.home, &scans, now)
+            sccache_record: crate::sccache_queue::record(&places.home, &scans, now)
                 .map_err(|fault| fault.text()),
             scans,
             at: now,
@@ -2016,21 +1983,19 @@ pub fn host_findings(
     installed: &[crate::host_installed::HostInstalled],
     locks: &[LockHealth],
 ) -> Vec<Finding> {
-    let caches = match &scanned.caches {
-        Ok(caches) => crate::sccache_queue::findings(caches),
-        Err(error) => vec![Advice::said(format!(
-            "sccache: health could not judge the hosts' compile caches: {error}"
-        ))],
-    };
+    let recorded = scanned.sccache_record.as_ref().err().map(|error| {
+        Finding::new(
+            FindingKind::Sccache,
+            Advice::said(format!(
+                "sccache: health could not record the hosts' compile cache readings: {error}"
+            )),
+        )
+    });
     scanned
         .orphans
         .iter()
         .map(|orphan| Finding::new(FindingKind::Orphan, orphan.finding()))
-        .chain(
-            caches
-                .into_iter()
-                .map(|advice| Finding::new(FindingKind::Sccache, advice)),
-        )
+        .chain(recorded)
         .chain(
             crate::stuck::findings(busy)
                 .into_iter()
@@ -2266,7 +2231,7 @@ pub fn cmd_health(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         match crate::health_fix::release_idle_claims(tool) {
             Ok((released, failed)) => {
                 for line in &released {
-                    crate::output::note(line);
+                    crate::health_log::routine(&tool.places.home, tool.now, line);
                 }
                 release_failures = failed;
             }
@@ -2330,6 +2295,14 @@ fn claim_findings(failures: Vec<Advice>) -> Vec<Finding> {
         .collect()
 }
 
+/// What a host's probe said and the share of its CPU that sat idle, as a
+/// percentage (host_scan.rs), or why health could not read either.
+struct HostReading {
+    host: Host,
+    probe: std::result::Result<crate::host::Probe, String>,
+    idle: std::result::Result<f64, String>,
+}
+
 /// What `builds health` prints once the claims it may release are released:
 /// <release_failures> are the claims it could not check, which the report
 /// lists as findings.
@@ -2346,7 +2319,7 @@ fn report(
         match crate::health_fix::forward_main_checkouts(tool) {
             Ok(lines) => {
                 for line in &lines {
-                    crate::output::note(line);
+                    crate::health_log::routine(&tool.places.home, tool.now, line);
                 }
             }
             Err(error) => crate::output::note(format!(
@@ -2359,7 +2332,7 @@ fn report(
         match crate::health_fix::close_dead_reviews(tool) {
             Ok(lines) => {
                 for line in &lines {
-                    crate::output::note(line);
+                    crate::health_log::routine(&tool.places.home, tool.now, line);
                 }
             }
             Err(error) => crate::output::note(format!(
@@ -2392,7 +2365,7 @@ fn report(
     match &projects {
         Ok(stores) => {
             for line in &crate::health_fix::tell_judges(tool, stores, &running) {
-                crate::output::note(line);
+                crate::health_log::routine(&tool.places.home, tool.now, line);
             }
         }
         Err(error) => crate::output::note(judge_discovery_failure(error).advice.line()),
@@ -2463,7 +2436,7 @@ fn report(
         },
     );
     for line in &fixed {
-        crate::output::note(line);
+        crate::health_log::routine(&tool.places.home, tool.now, line);
     }
     timing.done("fix hosts");
     let mut scans = Vec::new();
@@ -2477,23 +2450,31 @@ fn report(
             match crate::run_tmp::sweep(&tool.places, &ssh, host, &holders) {
                 Ok(swept) => {
                     for folder in swept.deleted {
-                        crate::output::note(format!(
-                            "deleted the temporary folder {folder} on {place}: the run that made it ended"
-                        ));
+                        crate::health_log::routine(
+                            &tool.places.home,
+                            tool.now,
+                            format!(
+                                "deleted the temporary folder {folder} on {place}: the run that made it ended"
+                            ),
+                        );
                     }
                     for error in swept.undeleted {
-                        crate::output::note(error);
+                        crate::health_log::routine(&tool.places.home, tool.now, error);
                     }
                     for entry in swept.unexpected {
-                        crate::output::note(format!(
-                            "{place} has an entry in its run folders that no run of builds made: {entry}"
-                        ));
+                        crate::health_log::routine(
+                            &tool.places.home,
+                            tool.now,
+                            format!(
+                                "{place} has an entry in its run folders that no run of builds made: {entry}"
+                            ),
+                        );
                     }
                 }
                 Err(fault) => crate::output::note(fault.text()),
             }
         }
-        measured.push(crate::host_load::Measured {
+        measured.push(HostReading {
             host: host.clone(),
             probe,
             idle: processes
@@ -2517,7 +2498,7 @@ fn report(
             )
         });
     for line in &stops.lines {
-        crate::output::note(line);
+        crate::health_log::routine(&tool.places.home, tool.now, line);
     }
     scanned.orphans = stops.remaining;
     scanned.forget_stopped(&stops.stopped);
@@ -2532,7 +2513,7 @@ fn report(
         prepared,
     )?;
     for line in &releases {
-        crate::output::note(line);
+        crate::health_log::routine(&tool.places.home, tool.now, line);
     }
     timing.done("finish health");
     health.findings.extend(claim_findings(release_failures));
@@ -2543,8 +2524,6 @@ fn report(
             .into_iter()
             .map(|advice| Finding::new(FindingKind::Prune, advice)),
     );
-    health.findings.extend(shots_cache_findings(tool));
-    timing.done("shots cache findings");
     match crate::main_broken::findings(&tool.places, tool.now) {
         Ok(broken) => health.findings.extend(
             broken
@@ -2560,69 +2539,21 @@ fn report(
         )),
     }
     timing.done("main broken findings");
-    let shots_hits = crate::shots_hits::read(&tool.places, tool.now).map_err(Fail::text);
-    match &shots_hits {
-        Ok(rows) => health.findings.extend(
-            crate::shots_hits::findings(rows, tool.now)
-                .into_iter()
-                .map(|advice| Finding::new(FindingKind::ShotsCache, advice)),
-        ),
-        Err(error) => health.findings.push(Finding::new(
-            FindingKind::ShotsCache,
-            Advice::said(format!(
-                "shots cache: builds cannot read how often builds found saved runs and pictures: {error}"
-            )),
-        )),
+    let mut host_cores = Vec::new();
+    for measured in &measured {
+        host_cores.push(match (&measured.probe, &measured.idle) {
+            (Ok(probe), Ok(idle)) => format!(
+                "{}: {:.1} of {} cores in use",
+                measured.host.name,
+                f64::from(probe.cores) * (100.0 - idle) / 100.0,
+                probe.cores
+            ),
+            (Err(error), _) | (_, Err(error)) => {
+                format!("{}: cores not read: {error}", measured.host.name)
+            }
+        });
     }
-    timing.done("shots hits findings");
-    health
-        .findings
-        .extend(crate::fsevents_log::finding(&tool.places));
-    timing.done("fsevents findings");
-    let queue = crate::host_load::queue(&loaded);
-    health.findings.extend(
-        crate::host_load::findings(&measured, queue, tool.rules.floor_kib)
-            .into_iter()
-            .map(|advice| Finding::new(FindingKind::Load, advice)),
-    );
-    let waiting: Vec<crate::host_load::LaneWait> = health
-        .queues
-        .iter()
-        .filter(|lane| !lane.queue.is_empty())
-        .map(|lane| {
-            Ok(crate::host_load::LaneWait {
-                repo: lane.repo.clone(),
-                lane: lane.lane,
-                waiting: lane.queue.len(),
-                on_this_mac: tool
-                    .places
-                    .app_checkouts_of(&lane.repo, lane.lane)?
-                    .iter()
-                    .filter(|entry| crate::app_remote::split(entry).is_none())
-                    .count(),
-            })
-        })
-        .collect::<Result<_>>()?;
-    health.findings.extend(
-        crate::host_load::app_imbalance(&measured, &waiting, tool.rules.floor_kib)
-            .into_iter()
-            .map(|advice| Finding::new(FindingKind::Load, advice)),
-    );
-    for lane in health.queues.iter().filter(|lane| !lane.queue.is_empty()) {
-        let at = crate::lane_size::RepoLane {
-            places: &tool.places,
-            ssh: &ssh,
-            repo: &lane.repo,
-            lane: lane.lane,
-        };
-        if let Some(said) = crate::lane_size::idle_beside_waiting(at)? {
-            health.findings.push(Finding::new(
-                FindingKind::Load,
-                Advice::said(format!("app builds: {said}")),
-            ));
-        }
-    }
-    timing.done("lane sizes");
+    timing.done("host cores");
     health.findings.extend(process_limits);
     // Read now: a probe in another command, or this one, may have just
     // written or removed one.
@@ -2637,6 +2568,33 @@ fn report(
         &health.locks,
     ));
     timing.done("read installed builds");
+    let outcomes = match &projects {
+        Ok(stores) => crate::health_outcomes_read::read(
+            &tool.places,
+            &loaded,
+            stores,
+            &health,
+            host_cores,
+            tool.now,
+        )
+        .map_err(Fail::text),
+        Err(error) => Err(error.to_string()),
+    };
+    match &outcomes {
+        Ok(outcomes) => health.findings.extend(
+            outcomes
+                .far
+                .iter()
+                .map(|line| Finding::new(FindingKind::Outcome, Advice::said(line.clone()))),
+        ),
+        Err(error) => health.findings.push(Finding::new(
+            FindingKind::Outcome,
+            Advice::said(format!(
+                "outcomes: builds cannot read the measures of how work flows: {}",
+                error
+            )),
+        )),
+    }
     let caller = crate::health_new::caller_name(&tool.session)?;
     // Read before this run writes its own. A record that cannot be read is a
     // finding, and every line counts as new, since none can be compared.
@@ -2651,16 +2609,19 @@ fn report(
         Vec::new()
     });
     if json {
-        crate::output::answer_line(health_json(&health, &busy));
+        let mut value = health_json(&health, &busy);
+        value["outcomes"] =
+            serde_json::to_value(outcomes.as_ref().ok()).expect("outcomes serialize");
+        crate::output::answer_line(value);
     } else {
-        // The dashboard, prune and the busy processes come before "needs
-        // action", which is last.
-        let mut out = lines(&health);
-        crate::health_new::mark(&mut out, &health.findings, &earlier);
-        let at = out
+        // The outcome measures come first, the findings last.
+        let mut out = outcomes.as_ref().map(|o| o.lines()).unwrap_or_default();
+        let mut rest = lines(&health);
+        crate::health_new::mark(&mut rest, &health.findings, &earlier);
+        let at = rest
             .iter()
             .position(|line| line.starts_with("needs action"))
-            .unwrap_or(out.len());
+            .unwrap_or(rest.len());
         let mut before = vec![
             match dashboard {
                 Some(pid) => format!("dashboard: up (pid {pid})"),
@@ -2669,13 +2630,8 @@ fn report(
             prune_line,
         ];
         before.extend(crate::stuck::lines(&busy));
-        if let Ok(caches) = &scanned.caches {
-            before.extend(crate::sccache_queue::lines(caches));
-        }
-        if let Ok(rows) = &shots_hits {
-            before.extend(crate::shots_hits::lines(rows, tool.now));
-        }
-        out.splice(at..at, before);
+        rest.splice(at..at, before);
+        out.extend(rest);
         for line in out {
             crate::output::answer_line(line);
         }
@@ -3011,72 +2967,6 @@ mod tests {
             [
                 "host m1 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of bae has waited 5 minutes on checkout m1:mac-1 to run step shots. builds holds each step that needs windows on host m1 until it ends. Open the lid of host m1, or attach a display to it."
             ]
-        );
-    }
-
-    /// A build volume whose events macOS keeps a history of is a line under
-    /// "needs action", and one it keeps none of adds none.
-    #[test]
-    fn a_volume_with_an_event_history_is_listed_under_needs_action() {
-        let now = 1_800_000_000;
-        let places = crate::testing::Scratch::new("health-event-log").places();
-        let printed = |recorded: crate::fail::Result<bool>| {
-            let mut health = assess(
-                now,
-                DiskSpace {
-                    free_kib: 100 << 20,
-                    floor_kib: 30 << 20,
-                    hard_floor_kib: 10 << 20,
-                },
-                Machine {
-                    at: now,
-                    load: [1.0; 3],
-                    cores: 8,
-                    builds: Vec::new(),
-                    remote_runs: Vec::new(),
-                    app_builds: Vec::new(),
-                    landings: Vec::new(),
-                    design_runs: Vec::new(),
-                    unread: Vec::new(),
-                    commits: Default::default(),
-                    sccache: SccacheHealth {
-                        server: SccacheServer::Read {
-                            executed: 1,
-                            compared: None,
-                        },
-                        waiting: Vec::new(),
-                    },
-                    shells: Shells::default(),
-                    agents: Vec::new(),
-                    claude_sessions: Vec::new(),
-                    reserved_cores: Vec::new(),
-                    locks: Vec::new(),
-                    queues: Vec::new(),
-                },
-                &[],
-                Vec::new(),
-                LeftBehind::default(),
-                Vec::new(),
-            );
-            health
-                .findings
-                .extend(crate::fsevents_log::finding_of(&places, recorded));
-            lines(&health)
-        };
-        let listed = printed(Ok(true));
-        let at = listed
-            .iter()
-            .position(|line| line == "needs action:")
-            .expect("health lists what needs action");
-        assert!(
-            listed[at + 1].contains("fsevents: macOS keeps a history of file events")
-                && listed[at + 1].contains("sudo touch"),
-            "{listed:?}"
-        );
-        assert!(
-            printed(Ok(false))
-                .iter()
-                .any(|line| line == "needs action: nothing")
         );
     }
 
@@ -3835,7 +3725,7 @@ mod tests {
             install: Ok(crate::install_gate::InstallRead::Idle),
             holders: crate::job_claim::Holders::read().unwrap(),
             orphans: Vec::new(),
-            caches: Ok(Vec::new()),
+            sccache_record: Ok(()),
             at: 0,
         }
     }

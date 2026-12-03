@@ -1182,36 +1182,6 @@ pub fn yield_for_waiting(
     Ok(lines)
 }
 
-/// The lines for `builds health` about <at>'s lane, whose builds wait for
-/// more checkouts than its pool has while other lanes have idle checkouts
-/// (no build holds their lock) that builds has not yet moved: empty when no
-/// build waits or no other lane has one.
-pub fn idle_beside_waiting(at: RepoLane) -> Result<Option<String>> {
-    let queue = Queue::of(at.places, at.repo, at.lane);
-    let (slots, waiting) = (queue.pool_size()?, queue.pool_tickets()?);
-    if waiting <= slots {
-        return Ok(None);
-    }
-    let mut idle = Vec::new();
-    for checkout in idle_elsewhere(at.places, at.ssh, (at.repo, at.lane), &|_| true)? {
-        if lock_checkout(at.places, &checkout.repo, checkout.lane, &checkout.entry)?.is_some() {
-            idle.push(checkout.shown());
-        }
-    }
-    if idle.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(format!(
-        "{}'s {} lane has {} for its {}, while {} idle: {}",
-        at.repo,
-        at.lane.word(),
-        crate::text::counted(waiting - slots, "build waiting", "builds waiting"),
-        crate::text::counted(slots, "checkout", "checkouts"),
-        crate::text::counted(idle.len(), "other checkout sits", "other checkouts sit"),
-        idle.join(", ")
-    )))
-}
-
 /// Removes the worktree and build folders on its host of <repo>'s <lane>
 /// checkout <entry>, whose lock <lock> the caller holds.
 fn remove_on_host(

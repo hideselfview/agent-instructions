@@ -381,15 +381,15 @@ HANDOFF, AUDITS AND FLAKY TESTS
 
 DISPATCH
 
-The coordinator's job is that work lands. While the queue holds work, every
-build host is busy: a host with unreserved cores while items wait means
-something holds the work back. Each host's cores are its capacity, and every
-cargo run and app build step reserves some of them (`builds help`, CORES), so
-`builds host list` shows how many are reserved and what waits; waiting jobs
-take freed cores by priority (the person's builds, then items placed first,
-then the rest) and then by arrival, and no running job stops for another, and the coordinator finds it and fixes it in
-the same turn. Health shows some of what holds work back, never all of it
-(HEALTH CHECK).
+The coordinator's job is to keep work moving: while the queue holds work, every
+build host is busy, and each item goes from its start to its landing in
+its usual time. Each host's cores are its capacity, and every cargo run and
+app build step reserves some of them (`builds help`, CORES), so `builds host
+list` shows how many are reserved and what waits; waiting jobs take freed
+cores by priority (the person's builds, then items placed first, then the
+rest) and then by arrival, and no running job stops for another. When work
+does not move, the coordinator finds the cause from the whole picture and
+acts on it in the same turn (HEALTH CHECK).
 
 Each health check, and each time an agent ends:
   - See what runs: `builds agent list` (each agent, its item, its context),
@@ -397,17 +397,8 @@ Each health check, and each time an agent ends:
     `builds item list --running` shows each running item and its worktree.
   - See what waits: `builds item list` (each item and what it waits on) and
     `builds next` (what is ready).
-  - See what is slow: each running app build, how long it has run and what
-    it waits on (its lane's queue, a simulator, a review), and when each
-    project last landed. `builds queue` shows each lane's checkouts and who
-    waits, and `builds item times N` shows where an item's time went.
-  - For each queued item that is not running, know why, and start it or
-    remove what holds it. A wait that two items only share a file for, a
-    lane that has one host, a lane that runs its builds one at a time, an
-    agent waiting on a review nobody settles: each is a bottleneck to fix,
-    by batching items, adding a checkout or a host, loosening a wait,
-    unsticking an agent, or whatever else lands the work. These are
-    examples, not the options.
+  - For each queued item that is not running, start it or remove what holds
+    it, in the same turn.
 
 Starting agents:
   - Give each agent one task, or several to do one after another, one commit
@@ -785,100 +776,34 @@ HEALTH CHECK
 
 The coordinator runs `builds health` every 5 minutes while health has work to
 watch, from a schedule whose prompt says "Coordinator check: do what `builds
-help workflow` DISPATCH and HEALTH CHECK say." Each check does what DISPATCH
-says. Health shows some problems, never all of them, so the coordinator acts
-beyond its rows: on a host under its band, a slow lane, an agent that waits,
-or any other thing that holds work back.
+help workflow` DISPATCH and HEALTH CHECK say." When the last line says "health
+schedule: can stop", delete the schedule, and create it again when new work
+opens or a hold clears. A check that finds nothing the person must act on
+needs no message to them.
 
-Health lists one row for each record that has stopped moving: an open item,
-claimed worktree, review, landing or install that has not moved for 30 minutes
-(BUILDS_STILL_MINUTES sets the threshold) and waits on no other record that
-health lists, with the time since it last moved. An item that waits on the
-person (a question or a design change), or on work that moved within the
-threshold, or on a record that has its own row, gets no row; the row of that
-record says how many items wait on it. A row names an agent, worktree and item,
-never the shells and cargo runs under them. Each orphan gets one row that says
-what it holds, with no command: a branch with commits origin/main lacks that no
-worktree or item names, a worktree with no claim and unlanded commits, a review
-of commits on no worktree's branch, and commits with an unrecorded design edit.
-Find out why each has stopped moving, then start it, unblock it or ask whoever
-can act on it. When the last line says "health schedule: can stop", delete the
-schedule, and create it again when new work opens or a hold clears. A check that
-finds nothing the person must act on needs no message to them.
+The coordinator's job at a check is to keep work moving. Health prints the
+measures of how work moves, first the ones far from their usual value, each
+beside its usual value, then, for each project, how long items take from
+start to landing, how many land each day, each item in flight with its age and
+the time since its worktree's last write and last commit, and each lane's
+builds waiting, oldest wait and run time, then each host's cores in use. Then
+health lists what else is stuck or needs the coordinator.
+
+At each check the coordinator reads the whole report and takes every line far
+from usual, and anything else that a person who must keep work moving would
+question: a wait longer than the work it waits for, a worktree with no write
+for hours, a branch with many commits and no landing, a lane with many builds
+waiting. It finds the cause from the whole picture, then acts on it in the
+same turn: it starts work, unblocks it, batches it, resumes an agent, stops
+one, or adds capacity. An explanation of why something waits is not an action.
 
 Health puts `new:` before each needs-action line that the same caller's last
 `builds health` run did not print, ignoring the times, process ids, loads,
 CPU shares and sizes in the lines. A caller with no earlier run gets every
 line marked.
 
-Before it lists anything, health makes each fix that needs no judgment call and
-prints a line for each (`builds help`, STATUS, HEALTH AND THE DASHBOARD). It
-prunes hosts under the free-disk floor, stops idle build daemons and simulators
-on hosts under memory pressure, releases claims that nothing holds, releases a
-claim whose worktree holds nothing origin/main lacks and has had no change and
-no build for 2 hours (BUILDS_IDLE_CLAIM_HOURS) and stops an item marked running
-there, ends reviews whose branch has nothing left to land, retires free side
-worktrees, sends the judge again each finding that waits for a settle, starts
-a judge for a project that has findings that wait and none, forgets a judge
-whose session can judge no more, and stops each process whose caller is gone and
-whose only work is what it prints. It never runs sudo, and stops other
-processes only with `--stop-junk`. The lines below are the rows that health
-leaves to the coordinator.
-
-  - sccache finished no compiles while clients wait: restart it (`launchctl
-    kickstart -k gui/$(id -u)/local.sccache-server`).
-  - A host whose sccache server has more than 2 clients waiting for each of
-    its cores has more compile work than it can run: start nothing new for
-    it. When its cache answers a low share of its Rust compiles, builds
-    compile what the cache should hold (BUILDS says what changes sccache's
-    key).
-  - Junk shells: run `builds health --stop-junk`. When one agent keeps
-    leaving polling shells, tell it to wait for notifications instead.
-  - Commits that change design files with no design change: whoever made the
-    commits records one (`builds design record`), the design session or, for
-    a board edit of a change the person decided, the implementing agent.
-  - A running item whose worktree is gone or unclaimed: land it, stop it
-    (`builds item stop`) or hand it on.
-  - A project whose findings wait for a settle while no judge answers, with
-    how long the oldest has waited: health starts the judge (`builds agent
-    run --role judge`) itself, so a row that stays means the judge did not
-    start: read its log (`builds agent list`, `builds agent show`).
-  - A branch with commits origin/main lacks that no worktree checks out and
-    no item names: check it out in a worktree (`builds new <repo> --resume
-    <branch>`) and land it or take an item there, or throw it away
-    (`builds discard <repo> --branch <branch> --why TEXT`), as the
-    coordinator judges, without asking the person.
-  - An agent that runs another model than its item's tier takes (PLAN,
-    BRIEF, EXECUTE), with its worktree, its items and both models: stop the
-    agent at its next clean point and continue the item with an agent of
-    that tier.
-  - Disk under the floor: hold the queue.
-  - A host under its band while the queue holds open work, with how many
-    items run, are ready and wait: find what holds the work back and fix it
-    (DISPATCH).
-  - Every host that takes cargo work over its band, under memory pressure, or
-    with no room on its CPU: start nothing new until one host is back under
-    the high end of its band, with normal memory pressure and its CPU 5% idle
-    or more (DISPATCH).
-  - A process whose caller is gone that health leaves to run, such as a
-    landing whose shell ended, does its work to its end: check what it did
-    once it ends. Stop one whose stop failed with the command the line gives.
-  - A Mac that cannot run steps that open windows: its screen is locked, a
-    system alert (UserNotificationCenter, SecurityAgent or
-    CoreServicesUIAgent) is in front of every app and keeps the focus, loginwindow
-    shows a dialog over the apps, its lid is closed with no display while no other host can draw a build's
-    window scenes, or Chrome cannot start there because its window server
-    does not answer. builds holds each such step there until the reason
-    ends. For a system alert or a loginwindow dialog, builds also posts a
-    notification with a sound on this Mac every 5 minutes and puts a your-step
-    question first on the stack that closes itself when the dialog ends; the
-    person answers or closes the dialog at that Mac. A host under memory
-    pressure at warning, or whose swap grew over the last minutes, takes no
-    new app build step and no cargo run. The line names the host and the reason, and for a held step its
-    build, its checkout, the step and how long it has waited; for an alert,
-    it names the alert in front and each other alert that runs, with their
-    pids, and the command that ends them all and looks again until none
-    runs (`builds host alerts end <host>`), since alerts come in waves.
-    Unlock the screen, answer or close the alerts, or open the lid or attach a display,
-    on that Mac. A build that Chrome holds goes on once the window server
-    answers (`builds help`, APP BUILDS).
+Health makes each fix that needs no judgment call before it prints, and
+writes one line for each to its log (`builds help`, STATUS, HEALTH AND THE
+DASHBOARD), so the report names none of them. Two lines stay for a person:
+junk shells, which `builds health --stop-junk` stops, and a host that cannot
+run steps that open windows, which needs the person at that Mac.

@@ -56,7 +56,7 @@
 //! run that covers one of the branch's app builds or as the run that build
 //! compared with (shots_in_use.rs), however long ago the run was used. When
 //! those runs alone pass `CAP_KIB`, the prune keeps them all and `builds
-//! health` names the branches (`over_cap_in_use`).
+//! health` names no branch.
 //!
 //! The folder `shots` is a capped store (capped_store.rs): its lock on
 //! `shots/.writing` is held by each run that caches its output, and by
@@ -69,7 +69,6 @@
 //! marks through its last comparison of that tree (`AppPictures`), so
 //! pruning other pictures between its steps leaves the ones it needs.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -723,17 +722,6 @@ impl MissCause {
             other => fail!("a shots step's base run miss is {other:?}"),
         })
     }
-
-    /// The cause as `builds health` says it.
-    pub fn text(self) -> &'static str {
-        match self {
-            MissCause::ProgramChanged => "the shots program changed",
-            MissCause::EnvironmentChanged => "the environment changed",
-            MissCause::BoardChanged => "the merge base's runs cover other boards",
-            MissCause::NoneSaved => "no run was saved",
-            MissCause::Unrecorded => "the build kept no cause",
-        }
-    }
 }
 
 /// Why the cache holds no run of <repo>'s <commit> on <lane> that a build in
@@ -1091,42 +1079,6 @@ fn prune_naming(
             .collect::<Result<Vec<_>>>()
             .map(Some)
     })
-}
-
-/// A repo whose runs that branches waiting to land name take more than
-/// `CAP_KIB`, so the prune keeps all of them and the folder stays over its
-/// cap.
-#[derive(Debug, PartialEq, Eq)]
-pub struct OverCap {
-    pub repo: String,
-    pub kib: u64,
-    /// The branches that name a run, sorted.
-    pub branches: Vec<String>,
-}
-
-/// The repos whose runs in use alone pass `CAP_KIB`, for `builds health`.
-pub fn over_cap_in_use(tool: &Tool) -> Result<Vec<OverCap>> {
-    let shots = root(&tool.places);
-    let mut over = Vec::new();
-    for (repo, folder) in capped_store::tops_in(&shots)? {
-        // The runs in use are part of the folder: a folder under its cap
-        // holds no more than the cap of them.
-        if tool.measure(&folder)?.kib <= CAP_KIB {
-            continue;
-        }
-        let named = shots_in_use::named(&tool.places, &repo)?;
-        let folders: Vec<PathBuf> = named.keys().cloned().collect();
-        let kib: u64 = tool.measure_all(&folders)?.iter().map(|m| m.kib).sum();
-        if kib > CAP_KIB {
-            let branches: BTreeSet<&String> = named.values().flatten().collect();
-            over.push(OverCap {
-                repo,
-                kib,
-                branches: branches.into_iter().cloned().collect(),
-            });
-        }
-    }
-    Ok(over)
 }
 
 #[cfg(test)]

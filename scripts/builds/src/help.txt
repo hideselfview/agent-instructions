@@ -1028,8 +1028,7 @@ terminal to type the password, and otherwise fails and names the commands.
 `builds health` lists each host that lacks one, with the commands. In the same
 way, setup turns off Spotlight's indexing of a Mac's build volume (`sudo
 mdutil -i off /Volumes/Builds`), stops macOS's history of the build volume's
-file changes (a no_log file in /Volumes/Builds/.fseventsd, which health names
-with the commands while it is missing), and leaves the Mac with the one iOS
+file changes (a no_log file in /Volumes/Builds/.fseventsd), and leaves the Mac with the one iOS
 simulator runtime its Xcode builds for, so every host draws ios shots alike.
 
   {host add}
@@ -1153,30 +1152,34 @@ STATUS, HEALTH AND THE DASHBOARD
       both floors, as JSON. --no-folders leaves out the build folders, whose
       sizes take nearly all its time.
   {health}
-      What is stuck or needs acting on, within a minute. Before it lists
-      anything, health makes each fix that needs no judgment call and prints
-      one line for each (`builds help workflow`, HEALTH CHECK). It exits 1
-      when something needs acting on, never runs sudo, and stops an agent's
-      junk shells only with --stop-junk. It shows: each host's load, band,
-      reserved and total cores (CORES), memory, CPU idle share and free
-      space against the floors; each sccache
-      server that stalls or has more waiting clients than its host can serve;
-      the agent shells running and which are junk (a wait loop, a search of
-      the whole disk, a copy of an older shell's command); each claimed
-      worktree with its claim, branch, uncommitted files, commits waiting to
-      land, minutes since a change and the builds, landings and design
-      commands that run for it; each lane's checkouts and their holders; each
-      host's compile cache hit rates; each lane whose saved base runs or
-      cached shots serve few builds; each lane whose app origin/main did not
-      build ("origin/main is broken for <lane>", which an app build of a
-      branch also says, since the branch did not cause it); the busy
-      processes on every host and what each belongs to; whether the
-      dashboard runs; and last, whether the coordinator's health schedule has
-      work to watch. Under "needs action" it lists each open item, claimed
-      worktree, agent process, app build, review, landing and install that
-      has not moved for 30 minutes (BUILDS_STILL_MINUTES), following its
-      waits to the work at the end, and each other finding with what to run.
-      --json prints the same as JSON.
+      How work is moving, and what is stuck, within a minute. It exits 1
+      when a measure is far from its usual value or something else needs
+      acting on, and never runs sudo. It prints first each measure far from
+      its usual value, one line with the usual value beside it; then, for each
+      project, the time from start to landing against the last days, items
+      landed per day with the trend, each item in flight with its age and the
+      time since its worktree's last write and last commit against the usual
+      gap, and the commits waiting to land; for each app lane, the builds
+      waiting, the oldest wait and each running build against the lane's usual
+      wait and build time; and each host's cores in use of its total. Every
+      usual value is the median of the last 14 days of the runs, landings,
+      commit hook runs and app builds that builds records (`builds waits`
+      shows the same records). A measure is far from its usual value when it
+      is at least twice the usual and, for a time, 5 minutes over it, or, for
+      a count, 3 over it. Under "needs action" it lists each other finding
+      with what to run: a host that does not answer or refuses jobs, low free
+      disk, an sccache server that stalls, junk agent shells (--stop-junk
+      stops them), busy processes that look stuck, each lane whose app
+      origin/main did not build ("origin/main is broken for <lane>", which an
+      app build of a branch also says, since the branch did not cause it),
+      whether the dashboard runs, and each open item, claimed worktree, agent
+      process, app build, review, landing and install that has not moved for
+      30 minutes (BUILDS_STILL_MINUTES), following its waits to the work at
+      the end. Before it prints, health makes each fix that needs no judgment
+      call and writes one line for each to ~/Library/Caches/builds/health.log
+      (`builds help workflow`, HEALTH CHECK). Last it says whether the
+      coordinator's health schedule has work to watch. --json prints the same
+      as JSON, with the measures under `outcomes`.
   {dashboard stage}
       Serves the dashboard's page for one shot of agent-instructions' web
       app from the fixture <folder>/<shot>.json, on a port it prints, until

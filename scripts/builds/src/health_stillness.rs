@@ -1321,7 +1321,7 @@ mod tests {
             })),
             holders: crate::job_claim::Holders::read().unwrap(),
             orphans: Vec::new(),
-            caches: Ok(Vec::new()),
+            sccache_record: Ok(()),
             at: tool.now,
         };
         append(
@@ -1389,7 +1389,7 @@ mod tests {
             install: Ok(InstallRead::Idle),
             holders: crate::job_claim::Holders::read().unwrap(),
             orphans: Vec::new(),
-            caches: Ok(Vec::new()),
+            sccache_record: Ok(()),
             at: tool.now,
         };
         append(
@@ -1473,7 +1473,7 @@ mod tests {
                 install: Ok(InstallRead::Idle),
                 holders: crate::job_claim::Holders::read().unwrap(),
                 orphans: Vec::new(),
-                caches: Ok(Vec::new()),
+                sccache_record: Ok(()),
                 at: tool.now,
             };
             let loaded = crate::lists::store::load_all(&tool.places);
