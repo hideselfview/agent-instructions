@@ -654,7 +654,17 @@ fn split_to_fit<'a>(
         return vec![unit];
     }
     let (diff, view) = (&diffs[unit.diff], &views[unit.diff]);
-    let prompt_of = |text: &str| prompt_for(&unit, diff, view, project_text, brief, text, "");
+    let prompt_of = |text: &str| {
+        prompt_for(
+            &unit,
+            diff,
+            view.open(&view.held),
+            project_text,
+            brief,
+            text,
+            "",
+        )
+    };
     let whole = prompt_of(&diff.text_for(unit.group));
     if whole.system.len() + whole.message.len() <= split::INPUT_LIMIT {
         return vec![unit];
@@ -682,7 +692,7 @@ fn split_to_fit<'a>(
 fn prompt_for(
     unit: &Unit,
     diff: &Diff,
-    view: &GroupView<'_>,
+    open: OpenFindings<'_>,
     project_text: &str,
     brief: Option<&crate::lists::spec_check::Brief>,
     text: &str,
@@ -695,10 +705,28 @@ fn prompt_for(
         brief,
         diff: text,
         context,
-        open: &view.held,
+        open: open.findings,
         commits: diff.commits.as_deref(),
-        capture_evidence: &view.capture_evidence,
+        capture_evidence: open.capture_evidence,
     })
+}
+
+/// The open findings a prompt lists, with the capture changes that show
+/// whether they are fixed.
+#[derive(Clone, Copy)]
+struct OpenFindings<'a> {
+    findings: &'a [&'a Finding],
+    capture_evidence: &'a str,
+}
+
+impl GroupView<'_> {
+    /// <findings> of the group, with the group's capture evidence.
+    fn open<'b>(&'b self, findings: &'b [&'b Finding]) -> OpenFindings<'b> {
+        OpenFindings {
+            findings,
+            capture_evidence: &self.capture_evidence,
+        }
+    }
 }
 
 struct GroupView<'a> {
@@ -974,7 +1002,7 @@ pub fn ask_groups(
         let parts = prompt_for(
             unit,
             read,
-            view,
+            view.open(&view.held),
             &material.project_text,
             brief,
             &text_diff,
@@ -983,24 +1011,10 @@ pub fn ask_groups(
         let selected = reviewer.select(&group.model);
         let setup = prompt::setup(group, unit.members, &selected);
         let given_ids: Vec<i64> = view.held.iter().map(|f| f.id).collect();
-        let started_at = crate::app_timing::now();
-        let began = crate::clock::Moment::now();
-        let output = call::run(
-            &selected,
-            &names,
-            &given_ids,
-            group.enumerate,
-            &parts,
-            checkout.as_ref().map(|c| c.path.as_path()),
-        );
-        if !output.diagnostics.is_empty() {
-            let label = match unit.reads.file() {
-                Some(file) => format!("{} reviewing {}", group.name, file.path),
-                None => group.name.clone(),
-            };
-            call::note_diagnostics(label, &output.diagnostics);
-        }
-        let exchange = NewExchange {
+        let exchange_of = |parts: &prompt::Parts,
+                           output: &call::Output,
+                           started_at,
+                           began: crate::clock::Moment| NewExchange {
             model: output.model.clone(),
             unit: unit
                 .reads
@@ -1015,6 +1029,53 @@ pub fn ask_groups(
             started_at,
             ms: began.elapsed().as_millis() as i64,
         };
+        let checkout = checkout.as_ref().map(|c| c.path.as_path());
+        let started_at = crate::app_timing::now();
+        let began = crate::clock::Moment::now();
+        let mut output = call::run(
+            &selected,
+            &names,
+            &given_ids,
+            group.enumerate,
+            &parts,
+            checkout,
+        );
+        let mut exchanges = vec![exchange_of(&parts, &output, started_at, began)];
+        // The reviewer may give a finding no verdict or two: ask again about
+        // only those findings, and keep the verdicts it gave right.
+        let unanswered = match &output.answer {
+            Ok(answer) => answer.unanswered.clone(),
+            Err(_) => Vec::new(),
+        };
+        if !unanswered.is_empty() {
+            let held: Vec<&Finding> = view
+                .held
+                .iter()
+                .filter(|finding| unanswered.contains(&finding.id))
+                .copied()
+                .collect();
+            let again_parts = prompt_for(
+                unit,
+                read,
+                view.open(&held),
+                &material.project_text,
+                brief,
+                &text_diff,
+                &context,
+            );
+            let started_at = crate::app_timing::now();
+            let began = crate::clock::Moment::now();
+            let again = call::run_again(&selected, &unanswered, &again_parts, checkout);
+            exchanges.push(exchange_of(&again_parts, &again, started_at, began));
+            output = call::with_again(output, again);
+        }
+        if !output.diagnostics.is_empty() {
+            let label = match unit.reads.file() {
+                Some(file) => format!("{} reviewing {}", group.name, file.path),
+                None => group.name.clone(),
+            };
+            call::note_diagnostics(label, &output.diagnostics);
+        }
         let mut call = checked(
             scope,
             group,
@@ -1023,7 +1084,7 @@ pub fn ask_groups(
             setup,
             output,
         );
-        call.exchanges.push(exchange);
+        call.exchanges.extend(exchanges);
         call
     };
     // The first call of each group runs alone with the others of its group

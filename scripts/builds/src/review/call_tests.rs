@@ -55,8 +55,9 @@ fn follow_up_requires_one_verdict_per_given_finding_and_a_reason_to_keep_it_open
     let kept = json!({"id": 8, "verdict": {"still_open": "The test never calls the command."}});
     let answer = json!({"follow_up": [fixed, kept]});
     let verdicts = follow_up_of(&answer, &[7, 8]).unwrap();
+    assert!(verdicts.unanswered.is_empty());
     assert_eq!(
-        verdicts,
+        verdicts.verdicts,
         [
             (7, FollowUp::Fixed),
             (
@@ -67,8 +68,6 @@ fn follow_up_requires_one_verdict_per_given_finding_and_a_reason_to_keep_it_open
         .into()
     );
     for (fields, why) in [
-        (json!([fixed, fixed]), "two verdicts for open finding 7"),
-        (json!([fixed]), "no verdict for open finding 8"),
         (
             json!([fixed, {"id": 8, "verdict": {"still_open": "  "}}]),
             "no reason for keeping finding 8 open",
@@ -81,6 +80,15 @@ fn follow_up_requires_one_verdict_per_given_finding_and_a_reason_to_keep_it_open
         let error = follow_up_of(&json!({"follow_up": fields}), &[7, 8]).unwrap_err();
         assert!(error.contains(why), "{error}");
     }
+}
+
+#[test]
+fn a_repeated_or_missing_verdict_is_asked_again_and_the_good_ones_stay() {
+    let fixed = |id: i64| json!({"id": id, "verdict": "fixed"});
+    let body = json!({"follow_up": [fixed(7), fixed(8), fixed(8)]});
+    let read = follow_up_of(&body, &[7, 8, 9]).unwrap();
+    assert_eq!(read.verdicts, [(7, FollowUp::Fixed)].into());
+    assert_eq!(read.unanswered, [8, 9]);
 }
 
 #[test]

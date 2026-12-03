@@ -216,7 +216,10 @@ done
 file=$(sed -n 's|^diff --git a/[^ ]* b/||p' "$D/calls/$$.prompt" | head -1)
 answer="$D/answer-$group.json"
 if [ -f "$D/answer-$group-$file.json" ]; then answer="$D/answer-$group-$file.json"; fi
+next=$(ls "$D"/next-"$group"-* 2>/dev/null | head -1)
+if [ -n "$next" ]; then answer="$next"; fi
 sed "s/^{{/{{\"modelUsage\":{{\"$model\":{{}}}},/" "$answer"
+if [ -n "$next" ]; then rm "$next"; fi
 "#,
         d = dir.display()
     );
@@ -291,6 +294,29 @@ impl Fake {
         });
         std::fs::write(
             self.dir.join(format!("answer-{task}.json")),
+            envelope.to_string(),
+        )
+        .unwrap();
+    }
+
+    /// The answer to the next call of <task> only, after the answers queued
+    /// before it. Later calls get the answer `answer_task` set.
+    pub fn answer_next(&self, task: &str, body: serde_json::Value) {
+        let queued = std::fs::read_dir(&self.dir)
+            .unwrap()
+            .filter(|entry| {
+                let name = entry.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with(&format!("next-{task}-"))
+            })
+            .count();
+        let envelope = serde_json::json!({
+            "is_error": false,
+            "total_cost_usd": 0.005,
+            "usage": {"input_tokens": 50, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 5},
+            "structured_output": body
+        });
+        std::fs::write(
+            self.dir.join(format!("next-{task}-{queued:03}")),
             envelope.to_string(),
         )
         .unwrap();

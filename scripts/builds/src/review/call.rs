@@ -29,6 +29,9 @@ pub struct Answer {
     pub sites: Option<String>,
     /// The verdict for every open finding the prompt listed, by finding ID.
     pub follow_up: BTreeMap<i64, FollowUp>,
+    /// The open findings the answer gave no verdict or two verdicts for, which
+    /// builds asks the reviewer about again (`run_again`).
+    pub unanswered: Vec<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -286,7 +289,12 @@ fn output_of(invoked: Invoked, names: &[String], given: &[i64], enumerate: bool)
             } else {
                 answer_of(&body, names)?
             };
-            answer.follow_up = follow_up_of(&body, given)?;
+            let FollowUps {
+                verdicts,
+                unanswered,
+            } = follow_up_of(&body, given)?;
+            answer.follow_up = verdicts;
+            answer.unanswered = unanswered;
             Ok(answer)
         }),
     }
@@ -303,8 +311,18 @@ pub fn parse(text: &str, names: &[String]) -> Output {
     )
 }
 
-/// Accept exactly one verdict for each finding the prompt listed.
-fn follow_up_of(body: &Value, given: &[i64]) -> Result<BTreeMap<i64, FollowUp>, String> {
+/// The verdicts of an answer that are usable, and the listed findings it gave
+/// no verdict or two verdicts for.
+#[derive(Debug)]
+struct FollowUps {
+    verdicts: BTreeMap<i64, FollowUp>,
+    unanswered: Vec<i64>,
+}
+
+/// Accept one verdict for each finding the prompt listed. A finding the
+/// prompt did not list, or kept open with no reason, is an error. A finding
+/// with no verdict or two is unanswered, and both verdicts of two are dropped.
+fn follow_up_of(body: &Value, given: &[i64]) -> Result<FollowUps, String> {
     let listed = match body.get("follow_up") {
         Some(listed) => listed
             .as_array()
@@ -313,6 +331,7 @@ fn follow_up_of(body: &Value, given: &[i64]) -> Result<BTreeMap<i64, FollowUp>, 
         None => &[],
     };
     let mut verdicts = BTreeMap::new();
+    let mut twice = Vec::new();
     for entry in listed {
         let FollowUpEntry { id, verdict } =
             serde_json::from_value(entry.clone()).map_err(|error| {
@@ -331,17 +350,69 @@ fn follow_up_of(body: &Value, given: &[i64]) -> Result<BTreeMap<i64, FollowUp>, 
             ));
         }
         if verdicts.insert(id, verdict).is_some() {
-            return Err(format!(
-                "The reviewer gave two verdicts for open finding {id}."
-            ));
+            twice.push(id);
         }
     }
-    if let Some(id) = given.iter().find(|id| !verdicts.contains_key(id)) {
-        return Err(format!(
-            "The reviewer gave no verdict for open finding {id}."
-        ));
+    verdicts.retain(|id, _| !twice.contains(id));
+    let unanswered = given
+        .iter()
+        .copied()
+        .filter(|id| !verdicts.contains_key(id))
+        .collect();
+    Ok(FollowUps {
+        verdicts,
+        unanswered,
+    })
+}
+
+/// Asks the reviewer again, with a prompt that lists only the findings of
+/// <given> the first answer got wrong. Its answer is only `follow_up`, with
+/// exactly one verdict for each of them.
+pub(super) fn run_again(
+    reviewer: &Selected,
+    given: &[i64],
+    parts: &prompt::Parts,
+    checkout: Option<&Path>,
+) -> Output {
+    let invoked = reviewer.invoke(&prompt::schema(), &parts.system, &parts.message, checkout);
+    let output = invoked.answer_text();
+    Output {
+        model: invoked.model,
+        output,
+        usage: invoked.usage,
+        diagnostics: invoked.diagnostics,
+        answer: invoked.body.and_then(|body| {
+            let FollowUps { verdicts, unanswered } = follow_up_of(&body, given)?;
+            if let Some(id) = unanswered.first() {
+                return Err(format!(
+                    "The reviewer gave no single verdict for open finding {id}, even when asked again."
+                ));
+            }
+            Ok(Answer {
+                verdicts: Vec::new(),
+                findings: Vec::new(),
+                sites: None,
+                follow_up: verdicts,
+                unanswered,
+            })
+        }),
     }
-    Ok(verdicts)
+}
+
+/// <first> with the verdicts of <again>, its second answer, added; both
+/// calls' usage counts.
+pub(super) fn with_again(mut first: Output, again: Output) -> Output {
+    let usage = first.usage.merge(again.usage);
+    first.diagnostics.extend(again.diagnostics);
+    first.answer = match (first.answer, again.answer, usage) {
+        (Ok(mut answer), Ok(again), Ok(())) => {
+            answer.follow_up.extend(again.follow_up);
+            answer.unanswered.clear();
+            Ok(answer)
+        }
+        (Err(why), ..) | (_, Err(why), _) | (_, _, Err(why)) => Err(why),
+    };
+    first
 }
 
 fn answer_of(body: &Value, names: &[String]) -> Result<Answer, String> {
@@ -402,6 +473,7 @@ fn answer_of(body: &Value, names: &[String]) -> Result<Answer, String> {
         findings,
         sites: None,
         follow_up: BTreeMap::new(),
+        unanswered: Vec::new(),
     })
 }
 
@@ -464,6 +536,7 @@ fn sites_of(body: &Value, names: &[String]) -> Result<Answer, String> {
         findings,
         sites: Some(json!({"summary": summary, "sites": sites}).to_string()),
         follow_up: BTreeMap::new(),
+        unanswered: Vec::new(),
     })
 }
 

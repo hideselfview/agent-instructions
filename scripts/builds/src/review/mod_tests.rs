@@ -1116,14 +1116,14 @@ fn a_review_requires_an_answer_for_a_confirmed_finding_whose_fix_changes_another
     assert!(
         omitted
             .text
-            .contains(&format!("no verdict for open finding {finding}")),
+            .contains(&format!("no single verdict for open finding {finding}")),
         "{}",
         omitted.text
     );
     assert!(omitted.refusal.is_some());
     assert!(findings_of(&demo, landing)[0].closed_by.is_none());
     let prompts = fake.prompts();
-    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
     let text = &prompts[0].1;
     assert!(text.contains("+fix.rs"), "{text}");
     assert!(!text.contains("+a.rs"), "{text}");
@@ -1263,7 +1263,7 @@ fn a_retry_of_an_older_head_reviews_its_diff_without_judging_open_findings() {
     review_at(&demo, &fake, &side, "k", NOON + 30).unwrap();
 
     let prompts = fake.prompts();
-    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert_eq!(prompts.len(), 3, "{prompts:?}");
     let old = &prompts
         .iter()
         .find(|(_, prompt)| !prompt.contains("+c.rs"))
@@ -1424,6 +1424,98 @@ fn a_stored_removal_cannot_act_as_a_verified_position_in_the_head() {
     assert_eq!(findings.len(), 2, "{}", reported.text);
     assert!(findings[0].closed_by.is_some(), "{}", reported.text);
     assert!(findings[1].is_unsettled(), "{}", reported.text);
+}
+
+/// Three confirmed findings in a.rs, one on each line, and the ids of the
+/// findings, for a review of a later commit that checks them again.
+fn three_open_findings(demo: &Demo, fake: &Fake, side: &Path) -> (i64, Vec<i64>) {
+    std::fs::write(side.join("a.rs"), "one\ntwo\nthree\n").unwrap();
+    crate::testing::git(side, &["add", "a.rs"]);
+    crate::testing::git(side, &["commit", "-qm", "Add a.rs"]);
+    let found: Vec<_> = ["one", "two", "three"]
+        .iter()
+        .enumerate()
+        .map(|(at, code)| {
+            serde_json::json!({"clause": BAD.0, "file": BAD.1, "line": at + 1, "code": code, "problem": BAD.4})
+        })
+        .collect();
+    fake.answer_task(
+        "alpha",
+        serde_json::json!({"rules": [{"rule": "rule-a", "verdict": "finding", "findings": found}]}),
+    );
+    let landing = run_review(demo, fake, side, "k").landing.unwrap();
+    let ids: Vec<i64> = findings_of(demo, landing).iter().map(|f| f.id).collect();
+    assert_eq!(ids.len(), 3);
+    for id in &ids {
+        settle_as(demo, *id, "confirmed", "real");
+    }
+    std::fs::write(side.join("a.rs"), "one\ntwo\nthree\nfour\n").unwrap();
+    crate::testing::git(side, &["commit", "-qam", "Add a line"]);
+    (landing, ids)
+}
+
+fn fixed_verdicts(ids: &[i64]) -> serde_json::Value {
+    let verdicts: Vec<_> = ids
+        .iter()
+        .map(|id| serde_json::json!({"id": id, "verdict": "fixed"}))
+        .collect();
+    serde_json::json!({
+        "rules": [{"rule": "rule-a", "verdict": "none", "findings": []}],
+        "follow_up": verdicts,
+    })
+}
+
+#[test]
+fn a_repeated_and_a_missed_verdict_are_asked_again_for_those_findings_only() {
+    let demo = demo("review-ask-again");
+    let fake = fake(&demo.scratch.dir);
+    let side = demo.add_side(1, "agent", "work");
+    let (landing, ids) = three_open_findings(&demo, &fake, &side);
+    fake.prompts();
+    // The first answer gives the first finding one verdict, the second two and
+    // the third none.
+    fake.answer_next("alpha", fixed_verdicts(&[ids[0], ids[1], ids[1]]));
+    fake.answer_task("alpha", fixed_verdicts(&[ids[1], ids[2]]));
+    let reported = run_review(&demo, &fake, &side, "k");
+    let prompts = fake.prompts();
+    assert_eq!(prompts.len(), 2, "{}", reported.text);
+    let again = &prompts[1].1;
+    for id in &ids[1..] {
+        assert!(again.contains(&format!("- Finding {id} ")), "{again}");
+    }
+    assert!(
+        !again.contains(&format!("- Finding {} ", ids[0])),
+        "{again}"
+    );
+    let findings = findings_of(&demo, landing);
+    assert!(
+        findings.iter().all(|f| f.closed_by.is_some()),
+        "{}",
+        reported.text
+    );
+}
+
+#[test]
+fn a_second_answer_that_misses_a_verdict_again_fails_the_group() {
+    let demo = demo("review-ask-again-fails");
+    let fake = fake(&demo.scratch.dir);
+    let side = demo.add_side(1, "agent", "work");
+    let (landing, ids) = three_open_findings(&demo, &fake, &side);
+    fake.answer_next("alpha", fixed_verdicts(&[ids[0], ids[1]]));
+    // The second answer does not cover the third finding either.
+    fake.answer_task("alpha", fixed_verdicts(&[]));
+    let reported = run_review(&demo, &fake, &side, "k");
+    assert!(
+        reported.text.contains("no single verdict for open finding"),
+        "{}",
+        reported.text
+    );
+    let findings = findings_of(&demo, landing);
+    assert!(
+        findings.iter().all(|f| f.closed_by.is_none()),
+        "{}",
+        reported.text
+    );
 }
 
 #[test]
@@ -1843,7 +1935,7 @@ fn a_group_closes_a_finding_only_after_its_exchanges_answer_and_agree() {
     );
     let missing = run_review(&demo, &fake, &side, "k");
     assert!(
-        missing.text.contains("no verdict for open finding"),
+        missing.text.contains("no single verdict for open finding"),
         "{}",
         missing.text
     );

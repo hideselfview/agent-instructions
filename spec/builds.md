@@ -232,6 +232,12 @@ The spec uses these words:
 - A change that only moves or renames code, regenerates files or applies a
   codemod lands with no reviewer once its agent names the check that covers it,
   while its net change stays the same.
+- A reviewer must give each open finding it holds exactly one verdict. When its
+  answer gives a finding none or two, builds keeps the verdicts that are right
+  and asks the same reviewer once more about only those findings, dropping both
+  verdicts of a finding given two. The group fails only when that second answer
+  is wrong too, or when the first names a finding builds did not list or keeps
+  one open with no reason.
 - builds drops a finding whose quoted rule clause or code it cannot find in the
   rule or on a changed line, and records why.
 - Only the project's judge and the person settle a finding, never the agent
