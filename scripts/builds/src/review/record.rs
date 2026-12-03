@@ -361,6 +361,36 @@ pub fn open_landing(db: &Connection, change: Change) -> Result<Option<i64>> {
     .sql()
 }
 
+/// What the verdict on <change> reads from the store, as one text that
+/// differs after each write to the review of <change> and after a change to
+/// the repo's design globs: the landing's state, and the count of each record
+/// kind that the review only adds to (a settle is the finding's settled
+/// count). The test that lists the review tables keeps this list whole.
+pub fn review_state(db: &Connection, change: Change) -> Result<String> {
+    db.query_row(
+        "WITH l AS (SELECT id, reviewed_run FROM review_landing WHERE repo = ?1 AND key = ?2 AND landed_at IS NULL AND abandoned_at IS NULL),
+         r AS (SELECT id FROM review_run WHERE landing_id IN (SELECT id FROM l)),
+         c AS (SELECT id FROM review_call WHERE run_id IN (SELECT id FROM r)),
+         f AS (SELECT id, settled FROM review_finding WHERE call_id IN (SELECT id FROM c))
+         SELECT json_array(
+            (SELECT id FROM l), (SELECT reviewed_run FROM l),
+            (SELECT COUNT(*) FROM r), (SELECT COUNT(*) FROM c),
+            (SELECT COUNT(*) FROM f), (SELECT COUNT(settled) FROM f),
+            (SELECT COUNT(*) FROM review_closed WHERE run_id IN (SELECT id FROM r)),
+            (SELECT COUNT(*) FROM review_kept_open WHERE call_id IN (SELECT id FROM c)),
+            (SELECT COUNT(*) FROM review_settle_again WHERE finding_id IN (SELECT id FROM f)),
+            (SELECT COUNT(*) FROM review_allowed WHERE finding_id IN (SELECT id FROM f)),
+            (SELECT COUNT(*) FROM review_dispute WHERE finding_id IN (SELECT id FROM f)),
+            (SELECT COUNT(*) FROM review_kept WHERE finding_id IN (SELECT id FROM f)),
+            (SELECT COUNT(*) FROM review_kept_correction WHERE finding_id IN (SELECT id FROM f)),
+            (SELECT COUNT(*) FROM review_marked_mechanical WHERE repo = ?1 AND key = ?2),
+            (SELECT group_concat(kind || repo || glob) FROM design_glob))",
+        params![change.repo, change.key],
+        |row| row.get(0),
+    )
+    .sql()
+}
+
 /// Opens the landing of <change> at <now>. The database refuses a second
 /// open landing of one change.
 pub fn add_landing(db: &Connection, change: Change, now: i64) -> Result<i64> {

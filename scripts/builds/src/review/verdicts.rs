@@ -3,8 +3,8 @@
 //! dashboard's cards and health's findings read one judgment.
 //!
 //! Judging asks git for the branch's net change, so `Reads` judges a worktree
-//! once for each tip: its branch, HEAD and origin/main's commit, the version
-//! of its project's store, and the rules. It judges again only when one of
+//! once for each tip: its branch, HEAD and origin/main's commit, the review
+//! records of its branch, and the rules. It judges again only when one of
 //! those differs.
 
 use std::collections::{HashMap, VecDeque};
@@ -48,25 +48,45 @@ pub struct Worktree<'a> {
 
 /// What a worktree's standing is judged from besides the rules. HEAD and
 /// origin/main's commit fix the commits waiting to land and the branch's net
-/// change; the branch names the review's change; the store's version moves
-/// with every write to the review's records.
+/// change; the branch names the review's change; the review state moves
+/// with every write to the branch's review records (`record::review_state`).
 #[derive(Clone, PartialEq, Eq)]
 struct Tip {
     branch: Option<String>,
     head: Option<String>,
     main: String,
-    store: u64,
+    review: String,
 }
 
 impl Tip {
-    /// <worktree>'s tip against a store at <version>.
-    fn of(worktree: &Worktree, version: u64) -> Tip {
+    /// <worktree>'s tip, with the review records <review> says.
+    fn of(worktree: &Worktree, review: String) -> Tip {
         Tip {
             branch: worktree.branch.map(str::to_string),
             head: worktree.git.head.as_ref().map(|head| head.full.clone()),
             main: worktree.git.main.clone(),
-            store: version,
+            review,
         }
+    }
+}
+
+impl Tip {
+    /// <worktree>'s tip, reading its branch's review records from <store>.
+    fn read(store: &Store, worktree: &Worktree) -> Result<Tip, String> {
+        let conn = store.open_existing().map_err(Fail::text)?;
+        // A branch names its change with no git read; only a detached HEAD
+        // needs git to find the review that read its commits.
+        let key = match worktree.branch {
+            Some(branch) => format!("branch:{branch}"),
+            None => crate::review::landing_key(&conn, worktree.repo, worktree.top)
+                .map_err(Fail::text)?,
+        };
+        let change = Change {
+            repo: worktree.repo,
+            key: &key,
+        };
+        let review = crate::review::record::review_state(&conn, change).map_err(Fail::text)?;
+        Ok(Tip::of(worktree, review))
     }
 }
 
@@ -199,7 +219,7 @@ impl Reads {
     }
 
     /// The verdict on the commits of <worktree>, a worktree of <lists>'
-    /// project, whose store is at the version <lists> says.
+    /// project.
     pub fn verdict_of(
         &self,
         places: &Places,
@@ -207,19 +227,14 @@ impl Reads {
         worktree: &Worktree,
     ) -> Result<Arc<Verdict>, String> {
         let store = Store::named(places, &lists.project).map_err(Fail::text)?;
-        self.verdict_at(&store, lists.version, worktree)
+        self.verdict_at(&store, worktree)
     }
 
     /// The verdict on the commits of <worktree>, a worktree of <store>'s
-    /// project, with the store at <version>.
-    pub fn verdict_at(
-        &self,
-        store: &Store,
-        version: u64,
-        worktree: &Worktree,
-    ) -> Result<Arc<Verdict>, String> {
+    /// project.
+    pub fn verdict_at(&self, store: &Store, worktree: &Worktree) -> Result<Arc<Verdict>, String> {
         let rules = self.rules(&store.project)?;
-        self.verdict(store, worktree, Tip::of(worktree, version), rules)
+        self.verdict(store, worktree, Tip::read(store, worktree)?, rules)
     }
 
     /// Judges <worktree>'s commits the way `builds land` does, against the
@@ -234,7 +249,7 @@ impl Reads {
         let unread = material.unread(worktree.repo);
         let paths = self.commits(worktree.top, &shas, &unread)?;
         let conn = store.open_existing().map_err(Fail::text)?;
-        // The store's version is part of the tip a verdict is kept for, so a
+        // The design globs are part of the review state a verdict is kept for, so a
         // change to the repo's design globs judges the worktree again.
         let design = Globs::read(&conn, worktree.repo)
             .and_then(|files| files.with_capture_folders(worktree.top))
@@ -296,7 +311,7 @@ impl Judging<'_> {
             Judging::Worker(reads, queries) => {
                 let store = Store::named(places, &lists.project).map_err(Fail::text)?;
                 queries
-                    .request(reads, &store, lists.version, worktree)
+                    .request(reads, &store, worktree)
                     .unwrap_or_else(|| {
                         Err("the dashboard is still reading the review records of its branch; run builds health again in a minute".to_string())
                     })
@@ -348,7 +363,7 @@ impl Query {
             branch: self.tip.git_and_store.branch.as_deref(),
             git: &self.git,
         };
-        reads.verdict_at(&self.store, self.tip.git_and_store.store, &worktree)
+        reads.verdict_at(&self.store, &worktree)
     }
 }
 
@@ -395,16 +410,13 @@ const REVIEW_RETRY: Duration = Duration::from_secs(2);
 impl Queries {
     /// Requests a verdict without waiting for Git. None means the worker
     /// has the request and has yet to give an answer.
-    pub fn request(
-        &self,
-        reads: &Reads,
-        store: &Store,
-        version: u64,
-        worktree: &Worktree,
-    ) -> Option<Outcome> {
+    pub fn request(&self, reads: &Reads, store: &Store, worktree: &Worktree) -> Option<Outcome> {
         let place = (worktree.top.to_path_buf(), store.project.clone());
         let tip = QueryTip {
-            git_and_store: Tip::of(worktree, version),
+            git_and_store: match Tip::read(store, worktree) {
+                Ok(tip) => tip,
+                Err(why) => return Some(Err(why)),
+            },
             rules: reads.rules_version(),
         };
         let mut work = self.work.lock().expect("no panic holding it");

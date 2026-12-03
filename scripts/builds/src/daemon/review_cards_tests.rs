@@ -46,14 +46,13 @@ fn read_git(side: &Path, ahead: Vec<side_git::Commit>) -> SideRead {
 }
 
 /// The standing of <side> on <branch>, whose commits waiting to land git
-/// reads as <git>, with <demo>'s store at <version>.
+/// reads as <git>.
 fn standing_at(
     reads: &Reads,
     demo: &Demo,
     side: &Path,
     branch: &str,
     git: &SideRead,
-    version: u64,
 ) -> Result<Option<ItemWait>, String> {
     let worktree = Worktree {
         repo: "demo",
@@ -61,7 +60,7 @@ fn standing_at(
         branch: Some(branch),
         git,
     };
-    let verdict = reads.verdict_at(&demo.store, version, &worktree)?;
+    let verdict = reads.verdict_at(&demo.store, &worktree)?;
     super::standing(&demo.store, &git.ahead.first().unwrap().full, &verdict)
 }
 
@@ -73,7 +72,6 @@ fn standing(reads: &Reads, demo: &Demo, side: &Path) -> Option<ItemWait> {
         side,
         &git(side, &["branch", "--show-current"]),
         &read_git(side, ahead(side)),
-        demo.store.revision().unwrap(),
     )
     .unwrap()
 }
@@ -179,7 +177,7 @@ fn a_card_whose_project_has_no_store_says_so_and_never_that_land_takes_its_commi
         git: &git,
     };
     assert_eq!(
-        reads.verdict_at(&ghost, 1, &worktree).unwrap_err(),
+        reads.verdict_at(&ghost, &worktree).unwrap_err(),
         "there is no store for project ghost"
     );
 }
@@ -194,9 +192,8 @@ fn a_card_whose_commits_git_cannot_read_says_why_and_asks_git_again_next_time() 
     let mut missing = ahead(&side);
     missing[0].full = "0".repeat(40);
     let git = read_git(&side, missing);
-    let version = demo.store.revision().unwrap();
     for _ in 0..2 {
-        let said = standing_at(&reads, &demo, &side, "work", &git, version).unwrap_err();
+        let said = standing_at(&reads, &demo, &side, "work", &git).unwrap_err();
         assert!(said.contains("reading the paths the commits of"), "{said}");
     }
 }
@@ -243,17 +240,16 @@ fn findings_to_settle_wait_on_the_judge_while_one_listens() {
 }
 
 #[test]
-fn a_worktree_is_judged_once_per_tip_and_again_when_its_branch_main_or_store_moves() {
+fn a_worktree_is_judged_once_per_tip_and_again_when_its_branch_or_main_moves() {
     let demo = demo("review-cards-per-tip");
     let fake = fake(&demo.scratch.dir);
     let reads = Reads::with_root(fake.root.clone());
     let side = demo.add_side(1, "agent", "work");
     demo.commit(&side, "a.rs");
     let git = read_git(&side, ahead(&side));
-    let version = demo.store.revision().unwrap();
     let not_run = Some(ItemWait::RulesReview(ReviewWait::NotRun));
     assert_eq!(
-        standing_at(&reads, &demo, &side, "work", &git, version),
+        standing_at(&reads, &demo, &side, "work", &git),
         Ok(not_run.clone())
     );
     // With its git folder gone, git can read nothing in the worktree, so
@@ -262,22 +258,58 @@ fn a_worktree_is_judged_once_per_tip_and_again_when_its_branch_main_or_store_mov
     let away = demo.scratch.dir.join("dot-git");
     std::fs::rename(&dot_git, &away).unwrap();
     assert_eq!(
-        standing_at(&reads, &demo, &side, "work", &git, version),
+        standing_at(&reads, &demo, &side, "work", &git),
         Ok(not_run.clone()),
         "the same tip is judged once"
     );
     let mut moved_main = git.clone();
     moved_main.main = "1".repeat(40);
     let tips = [
-        ("another branch", "other", &git, version),
-        ("a moved origin/main", "work", &moved_main, version),
-        ("a write to the store", "work", &git, version + 1),
+        ("another branch", "other", &git),
+        ("a moved origin/main", "work", &moved_main),
     ];
-    for (what, branch, git, version) in tips {
-        let said = standing_at(&reads, &demo, &side, branch, git, version);
+    for (what, branch, git) in tips {
+        let said = standing_at(&reads, &demo, &side, branch, git);
         assert!(said.is_err(), "{what} is judged again, from git: {said:?}");
     }
     std::fs::rename(&away, &dot_git).unwrap();
+}
+
+#[test]
+fn a_write_that_touches_no_review_record_of_the_branch_leaves_its_verdict_judged_once() {
+    let demo = demo("review-cards-unrelated-write");
+    let fake = fake(&demo.scratch.dir);
+    let reads = Reads::with_root(fake.root.clone());
+    let side = demo.add_side(1, "agent", "work");
+    demo.commit(&side, "a.rs");
+    let git = read_git(&side, ahead(&side));
+    let worktree = Worktree {
+        repo: "demo",
+        top: &side,
+        branch: Some("work"),
+        git: &git,
+    };
+    let judged = || reads.verdict_at(&demo.store, &worktree).unwrap();
+    let first = judged();
+    let stamp = Stamp {
+        at: NOON,
+        by: "agent".to_string(),
+    };
+    demo.store
+        .write(&stamp, "an item note", |_| Ok(()))
+        .unwrap();
+    let again = judged();
+    assert!(
+        Arc::ptr_eq(&first, &again),
+        "an unrelated write judged it again"
+    );
+    fake.answer("alpha", &[]);
+    review(&demo, &fake, &side, "branch:work");
+    let reviewed = judged();
+    assert!(
+        !Arc::ptr_eq(&first, &reviewed),
+        "its own review was not judged"
+    );
 }
 
 #[test]
@@ -286,15 +318,8 @@ fn a_card_whose_rules_cannot_be_read_says_why_and_never_that_land_takes_its_comm
     let reads = Reads::with_root(demo.scratch.dir.join("no-rules"));
     let side = demo.add_side(1, "agent", "work");
     demo.commit(&side, "a.rs");
-    let said = standing_at(
-        &reads,
-        &demo,
-        &side,
-        "work",
-        &read_git(&side, ahead(&side)),
-        demo.store.revision().unwrap(),
-    )
-    .unwrap_err();
+    let said =
+        standing_at(&reads, &demo, &side, "work", &read_git(&side, ahead(&side))).unwrap_err();
     assert!(
         said.starts_with("reading the rules of demo from "),
         "{said}"
@@ -314,15 +339,8 @@ fn the_rules_are_read_once_and_again_only_after_their_files_change() {
     std::fs::rename(fake.root.join("rules"), demo.scratch.dir.join("rules-away")).unwrap();
     assert_eq!(standing(&reads, &demo, &side), not_run);
     reads.rules_changed();
-    let said = standing_at(
-        &reads,
-        &demo,
-        &side,
-        "work",
-        &read_git(&side, ahead(&side)),
-        demo.store.revision().unwrap(),
-    )
-    .unwrap_err();
+    let said =
+        standing_at(&reads, &demo, &side, "work", &read_git(&side, ahead(&side))).unwrap_err();
     assert!(
         said.starts_with("reading the rules of demo from "),
         "{said}"
@@ -351,8 +369,7 @@ fn a_duplicate_rule_in_another_project_invalidates_a_ready_card() {
     copy_other_project_rule(&fake.root, "rule-a.md", &reads);
 
     let git = read_git(&side, ahead(&side));
-    let version = demo.store.revision().unwrap();
-    let said = standing_at(&reads, &demo, &side, "work", &git, version).unwrap_err();
+    let said = standing_at(&reads, &demo, &side, "work", &git).unwrap_err();
     assert!(said.contains("two rules are named rule-a"), "{said}");
 }
 
