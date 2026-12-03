@@ -157,10 +157,7 @@ impl Agent {
             return Ok(None);
         };
         let repo = checkout.repo();
-        for store in stores(places)? {
-            if !store.repos()?.contains(&repo) {
-                continue;
-            }
+        for store in crate::lists::store::stores_holding_any(places, &[repo.as_str()])? {
             if let Some(db) = db::open_reader(&store.database())?
                 && record::last(&db, &caller.session, &caller.id)?.is_some()
             {
@@ -636,11 +633,11 @@ fn forget_compacted(places: &Places, session: &str, thread: &str) -> Result<()> 
 
 impl Args {
     /// Whether the command takes no project, so that a repo two projects hold
-    /// needs no `--project` for it: the commands about hosts and the
-    /// installed builds, which belong to no project.
+    /// needs no `--project` for it: the commands about hosts, health and
+    /// the build volume, which belong to no project.
     pub fn takes_no_project(&self) -> bool {
         use crate::command::Command::*;
-        matches!(self.command(), Host(_) | Install | Health | Prune)
+        matches!(self.command(), Host(_) | Health | Prune)
     }
 
     /// Whether the acknowledgement check (ack/mod.rs `gate`) covers the

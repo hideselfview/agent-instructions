@@ -619,14 +619,11 @@ pub fn parse_line(group: &str, words: &[String]) -> Result<(Command, crate::args
 /// takes, as `main` reads them before the command runs.
 #[cfg(test)]
 pub fn assert_runs_as_written(line: &str) {
-    let words: Vec<String> = line
-        .split_whitespace()
-        .skip(1)
-        .map(str::to_string)
-        .collect();
-    assert_eq!(line.split_whitespace().next(), Some("builds"), "{line}");
-    let parsed = Command::parse(&words).unwrap_or_else(|fault| panic!("{line}: {}", fault.text()));
-    if let Err(fault) = crate::args::Args::of(parsed.command, parsed.rest) {
+    let mut words = line.split_whitespace();
+    assert_eq!(words.next(), Some("builds"), "{line}");
+    let group = words.next().unwrap_or_else(|| panic!("{line}"));
+    let rest: Vec<String> = words.map(str::to_string).collect();
+    if let Err(fault) = parse_line(group, &rest) {
         panic!("{line}: {}", fault.text());
     }
 }
