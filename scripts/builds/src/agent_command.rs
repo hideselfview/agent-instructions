@@ -818,10 +818,7 @@ pub fn record(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
                 context,
                 window: None,
             }),
-        ) => {
-            let conn = db::open(&store.database(), db::Make::Never)?;
-            agent_record::set_tokens(&conn, session, context)
-        }
+        ) => write_context(&store, session, context),
         ((None, None, None), Some(_)) => {
             fail!("--window goes with the end of a process (--number, --at, --status)")
         }
