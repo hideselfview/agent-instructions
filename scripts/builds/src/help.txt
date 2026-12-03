@@ -1167,7 +1167,7 @@ STATUS, HEALTH AND THE DASHBOARD
       landed, how many landings, app builds and test runs failed, and each
       agent that ended without landing). The far measures cover each item
       in flight and its worktree's time since the last write and last commit
-      and its commits waiting, the findings and disputes that wait for the
+      and its commits waiting (items that share a worktree are one line), the findings and disputes that wait for the
       judge, the questions that wait on you, each app lane's builds waiting
       and running, each host's memory pressure, and the rates of landings,
       the time from start to landing, reviews, app builds, test and hook
@@ -1176,19 +1176,25 @@ STATUS, HEALTH AND THE DASHBOARD
       last 14 days of what builds records (`builds waits` shows part of it). A
       measure is far from its usual value when it is at least twice the usual
       and, for a time, 5 minutes over it, or, for a count, 3 over it. Under
-      "needs action" it lists each other finding with what to run: a host that
+      "needs action" it lists each other finding with what to run, and one
+      line for each kind of step that many items ask for (branches ready to
+      land, branches whose agent must fix confirmed findings, findings that
+      wait for the judge, items ready with no agent, items that block
+      others), with the count and the names to act on: a host that
       does not answer or refuses jobs, low free disk, an sccache server that
       stalls, junk agent shells (--stop-junk stops them), busy processes that
       look stuck, each lane whose app origin/main did not build ("origin/main
       is broken for <lane>", which an app build of a branch also says, since
       the branch did not cause it), whether the dashboard runs, and each open
-      item, claimed worktree, agent process, app build, review, landing and
+      item (not the design session's), claimed worktree, agent process, app build, review, landing and
       install that has not moved for 30 minutes (BUILDS_STILL_MINUTES),
-      following its waits to the work at the end. Before it prints, health
+      following its waits to the work at the end. A status that is as usual
+      (shells, the dashboard, cleanup, busy processes) prints no row. Before it prints, health
       makes each fix that needs no judgment call and writes one line for each
       to ~/Library/Caches/builds/health.log (`builds help workflow`, HEALTH
-      CHECK). Last it says whether the coordinator's health schedule has work
-      to watch. --json prints the same as JSON, with the far measures and the
+      CHECK). Last, when the coordinator's health schedule has no work to
+      watch, it says "health schedule: can stop". --json prints every finding
+      whole as JSON, with the far measures and the
       lines about now and since the last check under `outcomes`. The
       dashboard draws none of it.
   {dashboard stage}

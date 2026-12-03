@@ -249,14 +249,15 @@ The spec uses these words:
   `builds health` prints a report that reads whole, in this order:
   1. Far from usual: one line for each measure far from its usual value, with
      the measure beside its usual value. A measure at its usual value prints
-     nothing. The measures are each item in flight (its age, its worktree's time
-     since the last write and the last commit, its commits waiting), the
-     findings and disputes that wait for the judge, the questions that wait on
-     the person, each app lane's builds waiting and running, each host's memory
-     pressure, and the rates of landings, start to landing, review turnaround
-     and rounds, the share of findings confirmed, app builds and their failure
-     rate and queue wait, test and hook failures, the share of in-flight time in
-     each card state, and the load on each host's cores.
+     nothing. Items that share a worktree are one line that names the worktree
+     and its items. The measures are each item in flight (its age, its
+     worktree's time since the last write and the last commit, its commits
+     waiting), the findings and disputes that wait for the judge, the questions
+     that wait on the person, each app lane's builds waiting and running, each
+     host's memory pressure, and the rates of landings, start to landing, review
+     turnaround and rounds, the share of findings confirmed, app builds and
+     their failure rate and queue wait, test and hook failures, the share of
+     in-flight time in each card state, and the load on each host's cores.
   2. Now: one line for each project: its items in flight, its builds waiting,
      the questions that wait on the person, and the items landed this hour
      against the usual hour.
@@ -270,12 +271,22 @@ The spec uses these words:
   usual value by its own norms, never by a cause someone named, and
   `builds health` marks it.
 - After those lines, `builds health` lists what else is stuck or needs acting
-  on: work that has not moved for 30 minutes, disk under the floor, junk shells,
-  unlanded work no one holds, findings that wait for a judge. It lists no cause
-  that an outcome measure already shows, such as a host under its load band.
-  Before it prints, it makes each fix that needs no judgment, such as releasing
-  claims nothing holds, and writes what each fix did to its log, never to the
-  report.
+  on: work that has not moved for 30 minutes (not the design session's items,
+  which the coordinator never takes), disk under the floor, junk shells,
+  unlanded work in a worktree no one claims, findings that wait for a judge. It
+  lists no cause that an outcome measure already shows, such as a host under its
+  load band, and no branch that no worktree or item holds (the dashboard's
+  Leftover work list shows it). Before it prints, it makes each fix that needs
+  no judgment, such as releasing claims nothing holds, and writes what each fix
+  did to its log, never to the report.
+- The report is short enough to read whole in about 20 lines. A step that many
+  items ask for is one line with the count and the names to act on: branches
+  reviewed and ready to land (worktree names), branches whose agent must fix
+  confirmed findings (worktree and count), findings that wait for the judge,
+  items ready with no agent (count and the first three in queue order), and
+  items that block others (how many each blocks). A status row (shells,
+  dashboard, cleanup, busy processes) prints only when something is wrong, and
+  the schedule line prints only when the schedule can stop.
 - At each check the coordinator reads the report, takes every line far from
   usual and anything else that a person who must keep work moving would question
   (a wait longer than the work it waits for, a worktree with no write for hours,
@@ -284,7 +295,7 @@ The spec uses these words:
   starts work, unblocks it, batches it, resumes an agent, stops one, or adds
   capacity. An explanation of why something waits is not an action.
 - The dashboard draws none of the far, now and since lines.
-  `builds health --json` carries them under `outcomes`.
+  `builds health --json` carries them under `outcomes`, and every finding whole.
 - The dashboard, at http://127.0.0.1:7787/, shows the hosts' load and disk, each
   repo's lanes and worktrees, and the lists. Its buttons that change state work
   only from this Mac.

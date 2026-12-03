@@ -13,6 +13,7 @@ use crate::fail::{Fail, Result};
 use crate::places::Places;
 
 use crate::health::{Advice, Finding, FindingKind, Health, LandingWait, Scanned, WorktreeHealth};
+use crate::health_actions::Cause;
 use crate::host_scan::{Row, arguments, program};
 use crate::install_gate::{InstallRead, Stores};
 use crate::lists::derive::{ItemState, item_state, unmet_waits, wait_met};
@@ -67,6 +68,9 @@ struct Work {
     wait_join: &'static str,
     otherwise: Advice,
     report: bool,
+    /// What the record's row asks of the coordinator, when its row has no
+    /// wait to trace and other rows ask the same.
+    cause: Option<Cause>,
     /// Whether the record is a work item, which a row counts among the items
     /// it blocks.
     item: bool,
@@ -82,6 +86,7 @@ impl Work {
             wait_join: " and ",
             otherwise: Advice::said(otherwise.into()),
             report: true,
+            cause: None,
             item: false,
         }
     }
@@ -306,7 +311,17 @@ impl WorkGraph {
                     1 => text.push_str(" It blocks 1 item."),
                     items => text.push_str(&format!(" It blocks {items} items.")),
                 }
-                Some(Finding::new(FindingKind::Still, Advice { text, command }))
+                let advice = Advice { text, command };
+                Some(match (&work.cause, trace.is_empty()) {
+                    (Some(cause), true) => {
+                        let mut cause = cause.clone();
+                        if let Cause::Unstarted { blocks, .. } = &mut cause {
+                            *blocks = blocked[key];
+                        }
+                        Finding::because(FindingKind::Still, advice, cause)
+                    }
+                    _ => Finding::new(FindingKind::Still, advice),
+                })
             })
             .collect()
     }
@@ -372,6 +387,12 @@ fn records(graph: &mut WorkGraph, loaded: &[Loaded], progress: Option<&Progress>
         let Ok(lists) = &project.lists else { continue };
         let name = &lists.project;
         let progress = progress.and_then(|progress| progress.project(name));
+        let mut ready: Vec<&Item> = lists
+            .items
+            .iter()
+            .filter(|item| item_state(lists, item) == ItemState::Ready && item.kept.is_empty())
+            .collect();
+        crate::lists::derive::queue_order(lists, &mut ready);
         for item in &lists.items {
             let state = item_state(lists, item);
             let otherwise = match state {
@@ -400,6 +421,18 @@ fn records(graph: &mut WorkGraph, loaded: &[Loaded], progress: Option<&Progress>
                 otherwise,
             );
             work.item = true;
+            // The coordinator never takes or starts the design session's
+            // items, so their rows ask nothing of it.
+            work.report = state != ItemState::DesignSession;
+            work.cause = ready
+                .iter()
+                .position(|candidate| candidate.id == item.id)
+                .map(|rank| Cause::Unstarted {
+                    project: name.clone(),
+                    item: format!("#{}", item.id),
+                    rank,
+                    blocks: 0,
+                });
             work.waits = blockers(lists, item);
             work.doing.extend(
                 item.running
@@ -433,41 +466,54 @@ fn records(graph: &mut WorkGraph, loaded: &[Loaded], progress: Option<&Progress>
         }
         for review in progress.into_iter().flat_map(|progress| &progress.reviews) {
             let landing = &review.landing;
-            let numbers = |ids: &[i64]| {
-                ids.iter()
-                    .map(i64::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            let otherwise = if !review.unsettled.is_empty() {
-                format!(
-                    "The judge or coordinator must settle findings {}.",
-                    numbers(&review.unsettled)
-                )
-            } else if !review.disputed.is_empty() {
-                format!(
-                    "The judge or coordinator must answer the disputes of findings {}.",
-                    numbers(&review.disputed)
+            let branch = format!(
+                "{} {}",
+                landing.repo,
+                landing
+                    .key
+                    .split_once(':')
+                    .map_or(&*landing.key, |(_, rest)| rest)
+            );
+            let (otherwise, cause) = if !review.unsettled.is_empty() || !review.disputed.is_empty()
+            {
+                let findings = review.unsettled.len() + review.disputed.len();
+                (
+                    format!(
+                        "The judge or coordinator must settle {} of this review.",
+                        crate::text::counted(findings, "finding", "findings")
+                    ),
+                    Some(Cause::JudgeWaits { findings }),
                 )
             } else if !review.confirmed.is_empty() {
-                format!(
-                    "The agent must fix confirmed findings {}.",
-                    numbers(&review.confirmed)
+                let confirmed = review.confirmed.len();
+                (
+                    format!(
+                        "The agent must fix {}.",
+                        crate::text::counted(confirmed, "confirmed finding", "confirmed findings")
+                    ),
+                    Some(Cause::MustFix {
+                        worktree: branch.clone(),
+                        confirmed,
+                    }),
                 )
             } else {
-                "The branch waits to land.".to_string()
+                (
+                    "The branch waits to land.".to_string(),
+                    Some(Cause::ReadyToLand {
+                        worktree: branch.clone(),
+                    }),
+                )
             };
-            graph.0.insert(
-                Key::Review(name.clone(), landing.id),
-                Work::new(
-                    format!(
-                        "review {} of {name} ({}, {})",
-                        landing.id, landing.repo, landing.key
-                    ),
-                    Some(review.at),
-                    otherwise,
+            let mut work = Work::new(
+                format!(
+                    "review {} of {name} ({}, {})",
+                    landing.id, landing.repo, landing.key
                 ),
+                Some(review.at),
+                otherwise,
             );
+            work.cause = cause;
+            graph.0.insert(Key::Review(name.clone(), landing.id), work);
         }
     }
     Ok(())
@@ -575,6 +621,11 @@ fn worktrees(
     for (key, checkout) in &held_reviews {
         if let Some(review) = graph.0.get_mut(key) {
             review.name.push_str(&format!(" in worktree {checkout}"));
+            if let Some(Cause::ReadyToLand { worktree } | Cause::MustFix { worktree, .. }) =
+                &mut review.cause
+            {
+                *worktree = checkout.clone();
+            }
         }
     }
     for project in loaded {
@@ -594,6 +645,7 @@ fn worktrees(
                     "The reviewed commits are on no worktree's branch, and no item names them."
                         .to_string(),
                 );
+                work.cause = None;
             }
         }
     }
@@ -1175,6 +1227,96 @@ mod tests {
         work.item = true;
         work.waits = waits;
         work
+    }
+
+    /// The report of a project with five items on one branch, 11 open
+    /// reviews and 24 items that wait for an agent reads whole in about 20
+    /// lines: one far line for the branch, one needs-action line for each kind
+    /// of step.
+    #[test]
+    fn five_items_on_a_branch_eleven_reviews_and_24_waiting_items_print_in_about_20_lines() {
+        use crate::health_outcomes::{Commits, Flow, InFlight, Worktree, in_flight_measures};
+        use crate::health_outcomes_read::Outcomes;
+        let now = 1_800_000_000;
+        let hour = 3600;
+        let tree = |commits| Worktree {
+            label: "bae/side-8".to_string(),
+            moved_at: now - 5 * hour,
+            commits: Ok(Commits {
+                last: Some(now - 5 * hour),
+                waiting: commits,
+            }),
+        };
+        let flying: Vec<InFlight> = (1..=5)
+            .map(|id| InFlight {
+                id: format!("#{id}"),
+                title: format!("Item {id}"),
+                first: now - 48 * hour,
+                worktrees: vec![tree(69)],
+            })
+            .collect();
+        let flow = Flow {
+            landed: vec![(now - hour, 54 * 60)],
+            commits: vec![2, 3, 3],
+        };
+        let far: Vec<String> = in_flight_measures(&flying, &flow, Some(12 * 60), now)
+            .into_iter()
+            .filter(|measure| measure.far)
+            .map(|measure| format!("bae: {}", measure.text))
+            .collect();
+        let outcomes = Outcomes {
+            far,
+            now: vec!["bae: 5 in flight, 0 builds waiting".to_string()],
+            since_from: now - hour,
+            since: vec!["bae: 0 landed".to_string()],
+        };
+        let mut works = Vec::new();
+        for id in 1..=24 {
+            let mut work = item_work(&format!("#{id}"), 0, Vec::new());
+            work.cause = Some(Cause::Unstarted {
+                project: "bae".to_string(),
+                item: format!("#{id}"),
+                rank: id as usize,
+                blocks: 0,
+            });
+            works.push((Key::Record("bae".to_string(), Id(id)), work));
+        }
+        for id in 100..111 {
+            let mut work = Work::new(format!("review {id}"), Some(0), "The branch waits.");
+            work.cause = Some(match id % 3 {
+                0 => Cause::ReadyToLand {
+                    worktree: format!("bae/side-{id}"),
+                },
+                1 => Cause::MustFix {
+                    worktree: format!("bae/side-{id}"),
+                    confirmed: 70,
+                },
+                _ => Cause::JudgeWaits { findings: 13 },
+            });
+            works.push((Key::Review("bae".to_string(), id), work));
+        }
+        let graph = graph_of(works);
+        let findings = graph.findings(&graph.times(), now, 30);
+        assert_eq!(findings.len(), 35);
+        let mut printed = outcomes.lines();
+        printed.push("needs action:".to_string());
+        printed.extend(crate::health_actions::lines(&findings));
+        assert!(
+            printed.len() <= 20,
+            "{} lines:\n{}",
+            printed.len(),
+            printed.join("\n")
+        );
+        assert!(
+            printed
+                .iter()
+                .any(|line| line.contains("bae/side-8 (#1, #2, #3, #4, #5)")),
+            "{printed:?}"
+        );
+        assert!(
+            printed.iter().all(|line| !line.contains("70, ")),
+            "{printed:?}"
+        );
     }
 
     #[test]

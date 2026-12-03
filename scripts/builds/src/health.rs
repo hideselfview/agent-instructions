@@ -21,6 +21,7 @@ use crate::claim::Claim;
 use crate::design_run::{DesignCommand, DesignRun};
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
+use crate::health_actions::Cause;
 use crate::holder_run::{HolderRun, RunTimes};
 use crate::host::Host;
 use crate::lane::Lane;
@@ -53,8 +54,11 @@ pub enum FindingKind {
     /// A worktree with commits waiting to land and no claim.
     Unclaimed,
     /// A local branch with commits waiting to land that no worktree checks
-    /// out and no open item names.
+    /// out and no open item names. A text run leaves it out, and the
+    /// dashboard's Leftover work list shows it.
     Branch,
+    /// The branches of a repo could not be read.
+    BranchUnread,
     /// Work that has made no progress for the configured interval.
     Still,
     /// A project's findings wait for a settle and builds reaches no judge.
@@ -138,11 +142,28 @@ pub struct Finding {
     pub kind: FindingKind,
     #[serde(flatten)]
     pub advice: Advice,
+    /// What the finding asks of the coordinator, when other findings ask the
+    /// same: a text run prints one line for each kind of cause.
+    #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Cause>,
 }
 
 impl Finding {
     pub fn new(kind: FindingKind, advice: Advice) -> Finding {
-        Finding { kind, advice }
+        Finding {
+            kind,
+            advice,
+            cause: None,
+        }
+    }
+
+    /// A finding that asks <cause> of the coordinator.
+    pub fn because(kind: FindingKind, advice: Advice, cause: Cause) -> Finding {
+        Finding {
+            kind,
+            advice,
+            cause: Some(cause),
+        }
     }
 }
 
@@ -1269,7 +1290,7 @@ fn loose_advice(branch: &crate::unlanded::LooseBranch) -> Advice {
 /// main checkout is <main>.
 pub fn branches_unread(main: &Path, error: &str) -> Finding {
     Finding::new(
-        FindingKind::Branch,
+        FindingKind::BranchUnread,
         Advice::said(format!(
             "branch: health could not read the branches of {}: {error}",
             main.display()
@@ -1624,33 +1645,37 @@ fn root_repo(root: &Root) -> String {
 }
 
 /// The findings a text run lists under "needs action": every finding but the
-/// far measures, which the report's far lines print.
+/// far measures, which the report's far lines print, and the branches no
+/// worktree or item holds, which the dashboard lists as leftover work.
 pub fn listed(findings: &[Finding]) -> Vec<Finding> {
     findings
         .iter()
-        .filter(|finding| finding.kind != FindingKind::Far)
+        .filter(|finding| !matches!(finding.kind, FindingKind::Far | FindingKind::Branch))
         .cloned()
         .collect()
 }
 
-/// The lines `builds health` prints after the report of how work moves.
+/// The lines `builds health` prints after the report of how work moves: the
+/// shells when some are junk, "needs action" with one line for each kind of
+/// finding, and the schedule when it can stop. A status that is as usual
+/// prints nothing.
 pub fn lines(health: &Health) -> Vec<String> {
     let mut out = Vec::new();
-    out.extend(crate::shells::lines(&health.shells));
+    if !health.shells.junk.is_empty() {
+        out.extend(crate::shells::lines(&health.shells));
+    }
     let findings = listed(&health.findings);
     if findings.is_empty() {
         out.push("needs action: nothing".to_string());
     } else {
         out.push("needs action:".to_string());
-        for finding in &findings {
-            out.push(format!("    {}", finding.advice.line()));
+        for line in crate::health_actions::lines(&findings) {
+            out.push(format!("    {line}"));
         }
     }
-    out.push(if health.schedule_needed {
-        "health schedule: needed".to_string()
-    } else {
-        "health schedule: can stop".to_string()
-    });
+    if !health.schedule_needed {
+        out.push("health schedule: can stop".to_string());
+    }
     out
 }
 
@@ -2288,10 +2313,8 @@ fn report(
     timing.done("finish health");
     health.findings.extend(claim_findings(release_failures));
     health.findings.extend(dashboard_finding(dashboard));
-    let (prune_line, prune_late) = crate::cleanup::health(&tool.places, tool.now);
     health.findings.extend(
-        prune_late
-            .into_iter()
+        crate::cleanup::health(&tool.places, tool.now)
             .map(|advice| Finding::new(FindingKind::Prune, advice)),
     );
     match crate::main_broken::findings(&tool.places, tool.now) {
@@ -2358,25 +2381,13 @@ fn report(
             .unwrap_or_default();
         let mut rest = lines(&health);
         let listed = listed(&health.findings);
-        crate::health_new::mark(&mut rest, &listed, &earlier);
-        let at = rest
-            .iter()
-            .position(|line| line.starts_with("needs action"))
-            .unwrap_or(rest.len());
-        let mut before = vec![
-            match dashboard {
-                Some(pid) => format!("dashboard: up (pid {pid})"),
-                None => "dashboard: not running".to_string(),
-            },
-            prune_line,
-        ];
-        before.extend(crate::stuck::lines(&busy));
-        rest.splice(at..at, before);
+        let printed = crate::health_actions::lines(&listed);
+        crate::health_new::mark(&mut rest, &printed, &earlier);
         out.extend(rest);
         for line in out {
             crate::output::answer_line(line);
         }
-        crate::health_new::write(&tool.places.home, &caller, &listed)?;
+        crate::health_new::write(&tool.places.home, &caller, &printed)?;
         crate::health_new::write_run_at(&tool.places.home, &caller, tool.now)?;
     }
     if health.findings.is_empty() {
@@ -2814,8 +2825,10 @@ mod tests {
                 Vec::new(),
             );
             let printed = lines(&health);
-            let last = printed.last().expect("health prints lines").clone();
-            assert_eq!(health.schedule_needed, last == "health schedule: needed");
+            assert_eq!(
+                health.schedule_needed,
+                !printed.contains(&"health schedule: can stop".to_string())
+            );
             health.schedule_needed
         };
         let needed = |states: &[Option<&str>], ahead, unclaimed_ahead| {

@@ -345,32 +345,26 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     Ok(())
 }
 
-/// What `builds health` says about the cleanup: its line, and the advice of
-/// a finding when no cleanup has finished in twice CLEANUP_HOURS.
-pub fn health(places: &Places, now: i64) -> (String, Option<Advice>) {
+/// The advice of the finding `builds health` makes when no cleanup has
+/// finished in twice CLEANUP_HOURS.
+pub fn health(places: &Places, now: i64) -> Option<Advice> {
     let every = format!("the service manager runs it every {CLEANUP_HOURS}h");
     match last(places) {
-        Ok(Some(last)) => {
-            let line = format!("cleanup: {}; {every}", last.text(now));
-            let late = (now - last.at > 2 * CLEANUP_HOURS as i64 * 3600).then(|| {
-                Advice::run(
-                    format!("{line}; no cleanup has finished in {}h", 2 * CLEANUP_HOURS),
-                    "builds prune".to_string(),
-                )
-            });
-            (line, late)
-        }
-        Ok(None) => {
-            let line = format!("cleanup: no cleanup has finished; {every}");
-            (
-                line.clone(),
-                Some(Advice::run(line, "builds prune".to_string())),
+        Ok(Some(last)) => (now - last.at > 2 * CLEANUP_HOURS as i64 * 3600).then(|| {
+            Advice::run(
+                format!(
+                    "cleanup: {}; {every}; no cleanup has finished in {}h",
+                    last.text(now),
+                    2 * CLEANUP_HOURS
+                ),
+                "builds prune".to_string(),
             )
-        }
-        Err(error) => {
-            let line = format!("cleanup: {}", error.text());
-            (line.clone(), Some(Advice::said(line)))
-        }
+        }),
+        Ok(None) => Some(Advice::run(
+            format!("cleanup: no cleanup has finished; {every}"),
+            "builds prune".to_string(),
+        )),
+        Err(error) => Some(Advice::said(format!("cleanup: {}", error.text()))),
     }
 }
 

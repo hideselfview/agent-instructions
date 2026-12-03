@@ -107,6 +107,7 @@ mod git;
 mod glob;
 mod handed_runs;
 mod health;
+mod health_actions;
 mod health_fix;
 mod health_log;
 mod health_new;

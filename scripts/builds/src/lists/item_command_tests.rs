@@ -50,19 +50,14 @@ fn health_lists_an_old_wait_through_to_the_item_at_its_end() {
         demo.tool.rules.still_minutes,
     );
     let lines = crate::health::lines(&health);
-    let rows: Vec<_> = lines
-        .iter()
-        .filter(|line| line.contains("item #"))
-        .collect();
-    assert_eq!(
-        rows.len(),
-        1,
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("ready with no agent: 1 item;") && line.ends_with("#1")),
         "only the item at the end of the waits: {lines:?}"
     );
     assert!(
-        rows[0].contains("item #1")
-            && rows[0].contains("40m")
-            && rows[0].contains("It blocks 2 items."),
+        lines.iter().any(|line| line.contains("#1 blocks 2 items")),
         "{lines:?}"
     );
     assert!(health.schedule_needed);

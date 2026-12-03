@@ -8,7 +8,6 @@
 use std::path::{Path, PathBuf};
 
 use crate::fail::Result;
-use crate::health::Finding;
 
 /// The file of the keys that <caller>'s last run printed, under <home>.
 fn file(home: &Path, caller: &str) -> PathBuf {
@@ -30,12 +29,10 @@ pub fn read(home: &Path, caller: &str) -> Result<Vec<String>> {
     crate::readings_file::read_value(&file(home, caller))
 }
 
-/// Records <findings>' keys as what <caller>'s last run printed.
-pub fn write(home: &Path, caller: &str, findings: &[Finding]) -> Result<()> {
-    let keys: Vec<String> = findings
-        .iter()
-        .map(|finding| key(&finding.advice.line()))
-        .collect();
+/// Records the keys of <printed>, the needs-action lines, as what <caller>'s
+/// last run printed.
+pub fn write(home: &Path, caller: &str, printed: &[String]) -> Result<()> {
+    let keys: Vec<String> = printed.iter().map(|line| key(line)).collect();
     crate::readings_file::write_value(&file(home, caller), &keys)
 }
 
@@ -58,15 +55,15 @@ pub fn write_run_at(home: &Path, caller: &str, now: i64) -> Result<()> {
     crate::readings_file::write_value(&run_file(home, caller), &now)
 }
 
-/// Marks in <out>, the lines of the report, each line of <findings> whose key
-/// is not among <earlier>, the keys of the caller's last run. A caller with
-/// no earlier run has every line marked.
-pub fn mark(out: &mut [String], findings: &[Finding], earlier: &[String]) {
+/// Marks in <out>, the lines of the report, each of the needs-action lines
+/// <printed> whose key is not among <earlier>, the keys of the caller's last
+/// run. A caller with no earlier run has every line marked.
+pub fn mark(out: &mut [String], printed: &[String], earlier: &[String]) {
     let Some(header) = out.iter().position(|line| line == "needs action:") else {
         return;
     };
-    for (finding, line) in findings.iter().zip(&mut out[header + 1..]) {
-        if !earlier.contains(&key(&finding.advice.line())) {
+    for (text, line) in printed.iter().zip(&mut out[header + 1..]) {
+        if !earlier.contains(&key(text)) {
             *line = format!("    new: {}", line.trim_start());
         }
     }

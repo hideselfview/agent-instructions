@@ -61,11 +61,6 @@ fn lists_a_pegged_system_daemon_with_the_sudo_command() {
     let sample = action.command.as_deref().unwrap();
     assert!(sample.contains("sudo sample 17 5 -file"), "{sample}");
     assert!(!action.line().contains("killall"), "{action:?}");
-    assert!(
-        busy[0].line().contains("local pid 17: 140% now, 1d19h CPU"),
-        "{}",
-        busy[0].line()
-    );
 }
 
 const WINDOW_SERVER: &str =
@@ -350,8 +345,6 @@ fn a_host_that_was_not_read_gives_the_reason_and_no_process_findings() {
     let found = findings(&hosts);
     assert_eq!(found.len(), 2, "{found:?}");
     assert_eq!(found[0].text, "busy processes on m1: not read: ssh failed");
-    let printed = lines(&hosts).join("\n");
-    assert!(printed.contains("m1: not read: ssh failed"), "{printed}");
 }
 
 #[test]

@@ -16,7 +16,7 @@ use serde::Serialize;
 use crate::health::Advice;
 use crate::host::{Host, Ssh, command_at, command_output};
 use crate::host_scan::{Row, Sustained};
-use crate::shells::{basename, command_of, is_agent_argv, shown};
+use crate::shells::{basename, is_agent_argv, shown};
 use crate::text::duration;
 
 /// Busy now: over this share of a core, over the host scan's window, and over
@@ -66,43 +66,6 @@ pub enum Owner {
         span: Sustained,
     },
     Other,
-}
-
-impl Owner {
-    fn describe(&self) -> String {
-        match self {
-            Owner::Builds {
-                pid,
-                command,
-                checkout,
-                minutes,
-            } => format!(
-                "build started by builds pid {pid} ({}m): builds {}{}",
-                minutes,
-                shown(command),
-                checkout
-                    .as_ref()
-                    .map(|c| format!(", in {c}"))
-                    .unwrap_or_default()
-            ),
-            Owner::Agent { shell, checkout } => format!(
-                "under agent shell pid {shell}{}",
-                checkout
-                    .as_ref()
-                    .map(|c| format!(" in {c}"))
-                    .unwrap_or_default()
-            ),
-            Owner::Test { checkout } => format!(
-                "test binary{}",
-                checkout
-                    .as_ref()
-                    .map(|c| format!(" in {c}"))
-                    .unwrap_or_default()
-            ),
-            Owner::System { name, .. } => format!("system daemon {name}"),
-            Owner::Other => "no builds or agent parent".to_string(),
-        }
-    }
 }
 
 /// One process that has used a lot of CPU for a long time.
@@ -352,25 +315,6 @@ pub fn judge(
 }
 
 impl Busy {
-    pub fn line(&self) -> String {
-        format!(
-            "    {} pid {}: {:.0}% now, {} CPU, {} old; {}; {}",
-            self.host,
-            self.pid,
-            self.cpu_percent,
-            duration(self.cpu_seconds as i64),
-            duration(self.age_seconds),
-            self.owner.describe(),
-            shown(&command_of(
-                &self
-                    .command
-                    .split_whitespace()
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            ))
-        )
-    }
-
     /// The line under "needs action", when the process looks stuck.
     pub fn finding(&self) -> Option<Advice> {
         self.action.as_ref().map(|action| Advice {
@@ -659,25 +603,6 @@ fn read_activity(
         placement_diagnostic,
         wedged,
     })
-}
-
-/// The lines `builds health` prints for <hosts>.
-pub fn lines(hosts: &[HostBusy]) -> Vec<String> {
-    let mut out = vec![format!(
-        "busy processes (over {BUSY_PERCENT:.0}% CPU now and {}m CPU, or {PEGGED_PERCENT:.0}%+ for {}m):",
-        minutes(BUSY_CPU_SECONDS as i64),
-        minutes(PEGGED_SECONDS)
-    )];
-    for host in hosts {
-        match host.activity() {
-            Ok(activity) if !activity.busy.is_empty() => {
-                out.extend(activity.busy.iter().map(Busy::line));
-            }
-            Ok(_) => out.push(format!("    {}: none", host.host)),
-            Err(error) => out.push(format!("    {}: not read: {error}", host.host)),
-        }
-    }
-    out
 }
 
 /// The "needs action" lines for <hosts>.

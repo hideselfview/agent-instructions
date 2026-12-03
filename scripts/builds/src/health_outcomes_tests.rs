@@ -92,24 +92,16 @@ fn flying(waiting: i64, moved_at: i64) -> Vec<InFlight> {
 }
 
 #[test]
-fn an_item_in_flight_shows_its_age_and_its_worktree_against_the_usual() {
+fn an_item_in_flight_is_one_line_that_names_what_is_far_from_usual() {
     let usual = flow(&[(NOW - DAY, HOUR), (NOW - 2 * DAY, HOUR)]);
     let measures = in_flight_measures(&flying(13, NOW - 3 * HOUR), &usual, Some(12 * 60), NOW);
     let texts: Vec<_> = measures.iter().map(|m| (m.text.as_str(), m.far)).collect();
     assert_eq!(
         texts,
-        [
-            (
-                "in flight: #7 \"Fix it\" is 6h00m old; usual start to landing 1h00m",
-                true
-            ),
-            ("    bae/side-3: no write for 3h00m; usual gap 12m", true),
-            ("    bae/side-3: no commit for 3h00m; usual gap 12m", true),
-            (
-                "    bae/side-3: 13 commits waiting to land; usual 3 for a branch that lands",
-                true
-            ),
-        ]
+        [(
+            "in flight: bae/side-3 (#7 \"Fix it\"): 6h00m old; usual start to landing 1h00m; no write for 3h00m; usual gap 12m; no commit for 3h00m; usual gap 12m; 13 commits waiting to land; usual 3 for a branch that lands",
+            true
+        )]
     );
 }
 
@@ -117,42 +109,42 @@ fn an_item_in_flight_shows_its_age_and_its_worktree_against_the_usual() {
 fn a_worktree_that_wrote_lately_with_few_commits_is_not_marked() {
     let usual = flow(&[(NOW - DAY, 6 * HOUR)]);
     let measures = in_flight_measures(&flying(3, NOW - 60), &usual, Some(12 * 60), NOW);
-    let write = measures
-        .iter()
-        .find(|m| m.text.contains("no write"))
-        .unwrap();
-    let commits = measures
-        .iter()
-        .find(|m| m.text.contains("waiting"))
-        .unwrap();
-    assert!(!write.far && !commits.far, "{measures:?}");
+    // Only the commit gap is far, so only it is named.
+    assert!(measures[0].far, "{measures:?}");
+    assert!(
+        !measures[0].text.contains("no write") && !measures[0].text.contains("waiting"),
+        "{measures:?}"
+    );
 }
 
 #[test]
 fn a_worktree_whose_git_cannot_be_read_is_marked_with_the_reason() {
     let mut flying = flying(0, NOW - 60);
     flying[0].worktrees[0].commits = Err("not a git repository".to_string());
-    let measures = in_flight_measures(&flying, &flow(&[(NOW - DAY, HOUR)]), None, NOW);
-    let last = measures.last().unwrap();
+    let measures = in_flight_measures(&flying, &flow(&[(NOW - DAY, 7 * HOUR)]), None, NOW);
     assert_eq!(
-        last.text,
-        "    bae/side-3: git could not be read: not a git repository"
+        measures[0].text,
+        "in flight: bae/side-3 (#7 \"Fix it\"): git could not be read: not a git repository"
     );
-    assert!(last.far);
-    assert!(measures.iter().all(|m| !m.text.contains("waiting to land")));
+    assert!(measures[0].far);
 }
 
 #[test]
-fn items_that_share_a_worktree_show_it_once() {
-    let mut two = flying(1, NOW - 60);
-    two.extend(flying(1, NOW - 60));
-    let measures = in_flight_measures(&two, &flow(&[]), None, NOW);
-    assert_eq!(
-        measures
-            .iter()
-            .filter(|m| m.text.contains("no write"))
-            .count(),
-        1
+fn items_that_share_a_worktree_are_one_line_naming_the_worktree_and_its_items() {
+    let mut five = Vec::new();
+    for id in 1..=5 {
+        let mut item = flying(69, NOW - 60).remove(0);
+        item.id = format!("#{id}");
+        five.push(item);
+    }
+    let measures = in_flight_measures(&five, &flow(&[]), None, NOW);
+    assert_eq!(measures.len(), 1);
+    assert!(
+        measures[0]
+            .text
+            .starts_with("in flight: bae/side-3 (#1, #2, #3, #4, #5): "),
+        "{}",
+        measures[0].text
     );
 }
 

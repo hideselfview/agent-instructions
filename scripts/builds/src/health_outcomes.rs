@@ -196,9 +196,12 @@ pub struct Commits {
     pub waiting: i64,
 }
 
-/// The age of each item in flight against the usual start to landing, and for
-/// each of its worktrees the time since a write and since a commit against
-/// <usual_gap>, and the commits waiting against the usual of a landed branch.
+/// One line for each cause among the items in flight. Items that share their
+/// worktrees are one cause: the line names the worktrees and the items, the
+/// age of the oldest, and for each worktree the time since a write and since a
+/// commit against <usual_gap>, and the commits waiting against the usual of a
+/// landed branch. A line names the readings that are far from usual, or all of
+/// them when none is.
 pub fn in_flight_measures(
     flying: &[InFlight],
     flow: &Flow,
@@ -213,31 +216,48 @@ pub fn in_flight_measures(
             .collect::<Vec<_>>(),
     );
     let usual_waiting = usual_commits(flow);
-    let mut out = Vec::new();
-    // Items that share a worktree show it once.
-    let mut shown = std::collections::BTreeSet::new();
+    // The items of each set of worktrees; an item with no worktree is a set
+    // of its own.
+    let mut groups: Vec<(Vec<&Worktree>, Vec<&InFlight>)> = Vec::new();
     for item in flying {
-        let age = now - item.first;
-        out.push(Measure::new(
+        let mut trees: Vec<&Worktree> = item.worktrees.iter().collect();
+        trees.sort_by(|a, b| a.label.cmp(&b.label));
+        trees.dedup_by(|a, b| a.label == b.label);
+        let labels =
+            |trees: &[&Worktree]| trees.iter().map(|t| t.label.clone()).collect::<Vec<_>>();
+        match groups
+            .iter_mut()
+            .find(|(known, _)| !trees.is_empty() && labels(known) == labels(&trees))
+        {
+            Some((_, items)) => items.push(item),
+            None => groups.push((trees, vec![item])),
+        }
+    }
+    let mut out = Vec::new();
+    for (trees, items) in groups {
+        let first = items.iter().map(|item| item.first).min().expect("an item");
+        let age = now - first;
+        let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        let name = match (&items[..], trees.is_empty()) {
+            ([item], true) => format!("{} {:?}", item.id, item.title),
+            (_, true) => ids.join(", "),
+            ([item], false) => format!("{} ({} {:?})", labels_of(&trees), item.id, item.title),
+            (_, false) => format!("{} ({})", labels_of(&trees), ids.join(", ")),
+        };
+        let mut parts = vec![(
             format!(
-                "in flight: {} {:?} is {} old; usual start to landing {}",
-                item.id,
-                item.title,
+                "{} old; usual start to landing {}",
                 duration(age),
                 usual_time(usual_cycle)
             ),
             far_time(age, usual_cycle),
-        ));
-        for tree in item
-            .worktrees
-            .iter()
-            .filter(|tree| shown.insert(&tree.label))
-        {
+        )];
+        for tree in &trees {
             let quiet = now - tree.moved_at;
-            out.push(Measure::new(
+            parts.push((
                 format!(
-                    "    {}: no write for {}; usual gap {}",
-                    tree.label,
+                    "{}no write for {}; usual gap {}",
+                    prefix(&trees, tree),
                     duration(quiet),
                     usual_time(usual_gap)
                 ),
@@ -246,8 +266,8 @@ pub fn in_flight_measures(
             let commits = match &tree.commits {
                 Ok(commits) => commits,
                 Err(error) => {
-                    out.push(Measure::new(
-                        format!("    {}: git could not be read: {error}", tree.label),
+                    parts.push((
+                        format!("{}git could not be read: {error}", prefix(&trees, tree)),
                         true,
                     ));
                     continue;
@@ -255,28 +275,55 @@ pub fn in_flight_measures(
             };
             if let Some(commit) = commits.last {
                 let since = now - commit;
-                out.push(Measure::new(
+                parts.push((
                     format!(
-                        "    {}: no commit for {}; usual gap {}",
-                        tree.label,
+                        "{}no commit for {}; usual gap {}",
+                        prefix(&trees, tree),
                         duration(since),
                         usual_time(usual_gap)
                     ),
                     far_time(since, usual_gap),
                 ));
             }
-            out.push(Measure::new(
+            parts.push((
                 format!(
-                    "    {}: {} waiting to land; usual {} for a branch that lands",
-                    tree.label,
+                    "{}{} waiting to land; usual {} for a branch that lands",
+                    prefix(&trees, tree),
                     crate::text::counted(commits.waiting as usize, "commit", "commits"),
                     usual_count(usual_waiting)
                 ),
                 far_count(commits.waiting, usual_waiting),
             ));
         }
+        let far = parts.iter().any(|(_, far)| *far);
+        let shown: Vec<&str> = parts
+            .iter()
+            .filter(|(_, part_far)| *part_far || !far)
+            .map(|(text, _)| text.as_str())
+            .collect();
+        out.push(Measure::new(
+            format!("in flight: {name}: {}", shown.join("; ")),
+            far,
+        ));
     }
     out
+}
+
+fn labels_of(trees: &[&Worktree]) -> String {
+    trees
+        .iter()
+        .map(|tree| tree.label.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The words that tell which of <trees> a reading is about; none for one.
+fn prefix(trees: &[&Worktree], tree: &Worktree) -> String {
+    if trees.len() > 1 {
+        format!("{}: ", tree.label)
+    } else {
+        String::new()
+    }
 }
 
 /// One app build of the lane's runs that ended, from the store.

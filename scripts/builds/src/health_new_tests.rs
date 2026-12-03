@@ -1,8 +1,6 @@
 use super::*;
-use crate::health::{Advice, FindingKind};
-
-fn finding(text: &str) -> Finding {
-    Finding::new(FindingKind::Still, Advice::said(text.to_string()))
+fn finding(text: &str) -> String {
+    text.to_string()
 }
 
 /// Two runs of the same wait differ in times, process ids, loads and CPU

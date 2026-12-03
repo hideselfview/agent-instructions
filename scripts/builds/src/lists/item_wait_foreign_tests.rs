@@ -170,12 +170,16 @@ fn health_lists_the_item_of_the_other_project_not_the_item_that_waits_on_it() {
         demo.tool.rules.still_minutes,
     );
     let lines = crate::health::lines(&health);
-    let rows: Vec<_> = lines
-        .iter()
-        .filter(|line| line.contains("item #"))
-        .collect();
-    assert_eq!(rows.len(), 1, "{lines:?}");
-    assert!(rows[0].contains("It blocks 1 item."), "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("ready with no agent: 1 item;")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line.contains("blocks 1 item")),
+        "{lines:?}"
+    );
 }
 
 /// The lists a write reads inside its transaction hold the other project's
