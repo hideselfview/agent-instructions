@@ -425,13 +425,11 @@ struct Holders {
 
 /// Moves the stores to this program's schema and the stored state to its
 /// format (`install_gate::FORMAT`), and puts this program on PATH with <put>,
-/// which also restarts the dashboards. Each store begins to record spans at
-/// <now>, the moment of the move. <holders> name the builds processes whose uses
+/// which also restarts the dashboards. <holders> name the builds processes whose uses
 /// cover this one, if any. Gives
 /// <say> each line it has for the person.
 fn replace_program(
     places: &crate::places::Places,
-    now: i64,
     holders: Holders,
     put: impl FnOnce() -> Result<()>,
     say: &mut dyn FnMut(String),
@@ -466,7 +464,7 @@ fn replace_program(
     // waits for each app build lane and job only when it changes the format
     // of the stored state.
     let closed = installing.close(!keeps_format, say)?;
-    crate::migrate::migrate_stores(places, now)?;
+    crate::migrate::migrate_stores(places)?;
     crate::install_gate::stamp_this_format(places)?;
     put()?;
     drop(closed);
@@ -478,7 +476,6 @@ pub fn cmd_install(tool: &Tool) -> Result<()> {
     let home = &tool.places.home;
     replace_program(
         &tool.places,
-        tool.now,
         Holders {
             use_holder: std::env::var_os(crate::install_gate::VARIABLE),
             state_holder: std::env::var_os(crate::install_gate::STATE_VARIABLE),
@@ -718,7 +715,6 @@ mod tests {
             let put = events.clone();
             replace_program(
                 &places,
-                0,
                 Holders::default(),
                 move || {
                     put.send(Event::Put).unwrap();
@@ -797,7 +793,8 @@ mod tests {
     fn an_install_that_changes_a_schema_waits_for_the_commands_that_use_the_stores() {
         let scratch = crate::testing::Scratch::new("install-older-schema");
         let places = scratch.places();
-        let store = crate::migrate::tests::store_before_judge(&places.lists.join("bae"));
+        let store =
+            crate::migrate::tests::store_before_kept_open_finding(&places.lists.join("bae"));
         let held = hook_run(&places, 11);
         let (install, events) = installing(&places);
         assert_eq!(

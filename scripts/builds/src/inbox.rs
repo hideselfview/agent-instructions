@@ -25,7 +25,6 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use crate::ack::agent::ThreadId;
-use crate::db::Sql;
 use crate::fail;
 use crate::fail::Result;
 
@@ -143,26 +142,6 @@ impl StoredEndpoint {
     pub fn restore(self) -> Result<Messaging> {
         Messaging::restore(&self.0, &self.1, self.2.as_deref())
     }
-}
-
-/// Carries the original Claude destination into the registering domain's
-/// new table. The domain names its key and the rest of the fields it owns.
-pub fn move_legacy_destination(
-    db: &rusqlite::Connection,
-    table: &str,
-    create: &str,
-    key: &str,
-    tail: &str,
-) -> Result<()> {
-    crate::db::remake_table(
-        db,
-        table,
-        create,
-        |db| {
-            db.execute_batch(&format!("INSERT INTO {table} ({key}, runtime, address, token{tail}) SELECT {key}, 'claude', socket, token{tail} FROM {table}_old;")).sql()
-        },
-        &[],
-    )
 }
 
 /// Whether a message reached the inbox.

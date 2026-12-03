@@ -467,50 +467,6 @@ pub fn sessions_done_with(db: &Connection) -> Result<Vec<String>> {
         .sql()
 }
 
-/// Makes `agent` again as agent_record.sql writes it, with the judge role and
-/// a brief that a judge lacks: each agent keeps its row.
-pub fn allow_judge(db: &Connection) -> Result<()> {
-    use crate::db::{remake_table, statement};
-    remake_table(
-        db,
-        "agent",
-        statement(
-            include_str!("agent_record.sql"),
-            "CREATE TABLE agent (",
-            ") STRICT, WITHOUT ROWID;",
-        ),
-        |db| {
-            db.execute_batch("INSERT INTO agent SELECT * FROM agent_old")
-                .sql()
-        },
-        &[],
-    )
-}
-
-/// Makes `agent_item` again as agent_record.sql writes it, with the time each
-/// agent was given each item: a store from before kept none, and each item
-/// takes the time its agent started.
-pub fn add_given_at(db: &Connection) -> Result<()> {
-    use crate::db::{remake_table, statement};
-    let schema = include_str!("agent_record.sql");
-    remake_table(
-        db,
-        "agent_item",
-        statement(
-            schema,
-            "CREATE TABLE agent_item (",
-            ") STRICT, WITHOUT ROWID;",
-        ),
-        |db| {
-            db.execute_batch(
-                "INSERT INTO agent_item (session, item, given_at) SELECT i.session, i.item, a.started_at FROM agent_item_old i JOIN agent a ON a.session = i.session",
-            )
-            .sql()
-        },
-        &[],
-    )
-}
-
 #[cfg(test)]
 #[path = "agent_record_tests.rs"]
 pub(crate) mod tests;

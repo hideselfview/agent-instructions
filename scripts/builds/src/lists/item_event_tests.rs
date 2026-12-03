@@ -1,5 +1,5 @@
 use super::*;
-use crate::lists::fixtures::{NOON, db, item, item_opened, question, read, stamp};
+use crate::lists::fixtures::{NOON, db, item, question, read, stamp};
 use crate::lists::record::close;
 use crate::lists::{How, Running, Wait};
 
@@ -116,18 +116,6 @@ fn an_item_placed_last_behind_others_is_blocked_and_says_why() {
         vec![(NOON + 1, Kind::Blocked, Some("placed last".into()))]
     );
     assert_eq!(kinds(&db, other), vec![(NOON + 1, Kind::Ready, None)]);
-}
-
-#[test]
-fn an_item_opened_before_the_store_recorded_events_has_none() {
-    let db = db();
-    let old = item_opened(&db, vec![], stamp(NOON));
-    start_recording(&db, NOON + 100).unwrap();
-    let new = item_opened(&db, vec![], stamp(NOON + 200));
-    follow_at(&db, NOON + 200);
-    assert_eq!(kinds(&db, old), vec![]);
-    assert_eq!(kinds(&db, new), vec![(NOON + 200, Kind::Ready, None)]);
-    assert_eq!(read_from(&db).unwrap(), Some(NOON + 100));
 }
 
 #[test]

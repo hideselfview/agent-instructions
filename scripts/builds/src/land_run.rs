@@ -179,25 +179,6 @@ pub fn branch_ends(db: &Connection) -> Result<Vec<BranchEnd>> {
     rows.map(|row| row.sql()).collect()
 }
 
-/// Makes `land_step` again as land_run.sql writes it, with the kinds of the
-/// wait for the turn of a landing that changes the apps and of the app build
-/// of the result, which a store from before allowed neither; each step keeps
-/// its row.
-pub fn allow_app_steps(db: &Connection) -> Result<()> {
-    crate::db::remake_table(
-        db,
-        "land_step",
-        crate::db::statement(include_str!("land_run.sql"), "CREATE TABLE land_step", ";"),
-        |db| {
-            db.execute_batch(
-                "INSERT INTO land_step (land_id, position, kind, started_at, ms) SELECT land_id, position, kind, started_at, ms FROM land_step_old",
-            )
-            .sql()
-        },
-        &[],
-    )
-}
-
 /// How many landing runs that started at or after <since> did not land.
 pub fn failed_since(db: &Connection, since: i64) -> Result<usize> {
     db.query_row(

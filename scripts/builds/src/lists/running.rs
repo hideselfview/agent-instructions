@@ -232,26 +232,6 @@ pub fn start(db: &Connection, ids: &[Id], places: &[Running]) -> Result<()> {
     Ok(())
 }
 
-/// Makes `running` again as running.sql writes it, with the tier of model the
-/// item takes: a store from before kept none, and each running item takes the
-/// implementation tier, as every item did.
-pub fn add_tier(db: &Connection) -> Result<()> {
-    use crate::db::{remake_table, statement};
-    let schema = include_str!("running.sql");
-    remake_table(
-        db,
-        "running",
-        statement(schema, "CREATE TABLE running (", ") STRICT;"),
-        |db| {
-            db.execute_batch(
-                "INSERT INTO running (item_id, brief, since_at, since_by, tier) SELECT item_id, brief, since_at, since_by, 'implementation' FROM running_old",
-            )
-            .sql()
-        },
-        &[],
-    )
-}
-
 /// Gives every place open item <id> runs in <brief>. Refused when it does
 /// not run.
 pub fn handoff(db: &Connection, id: Id, brief: &str) -> Result<()> {

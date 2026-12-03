@@ -374,33 +374,6 @@ pub fn failed(db: &Connection, id: i64, why: &str, at: i64) -> Result<()> {
     end(db, id, at, Some(why))
 }
 
-pub fn move_legacy_destination(db: &Connection) -> Result<()> {
-    use crate::db::{self, SCHEMA};
-    crate::inbox::move_legacy_destination(
-        db,
-        "design_listener",
-        db::statement(SCHEMA, "CREATE TABLE design_listener (", ") STRICT;"),
-        "singleton",
-        ", at, by",
-    )?;
-    db::remake_table(
-        db,
-        "publish_request",
-        db::statement(SCHEMA, "CREATE TABLE publish_request (", ") STRICT;"),
-        |db| {
-            db.execute_batch(&format!("INSERT INTO publish_request ({COLUMNS}) SELECT id, commit_id, asked_at, asked_by, taken_at, taken_by, ended_at, outcome, error, CASE WHEN taken_at IS NULL AND ended_at IS NULL THEN 'unconfirmed' ELSE NULL END FROM publish_request_old;")).sql()
-        },
-        &[db::statement(
-            SCHEMA,
-            "CREATE UNIQUE INDEX publish_request_one_open",
-            ";",
-        )],
-    )
-}
-
-#[cfg(test)]
-pub(crate) use tests::PUBLISH_REQUEST;
-
 #[cfg(test)]
 #[path = "publish_tests.rs"]
 pub(crate) mod tests;

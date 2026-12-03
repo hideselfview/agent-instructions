@@ -1023,31 +1023,6 @@ impl Lists {
     }
 }
 
-/// Makes `item_wait_condition` again with `until`, the ender of each
-/// condition, as item.sql writes it. A store from before conditions named an
-/// ender kept the conditions someone removed by hand, and the move gives each
-/// one the coordinator, who removed them.
-pub fn move_to_condition_enders(db: &Connection) -> Result<()> {
-    const SQL: &str = include_str!("item.sql");
-    crate::db::remake_table(
-        db,
-        "item_wait_condition",
-        crate::db::statement(
-            SQL,
-            "CREATE TABLE item_wait_condition (",
-            "STRICT, WITHOUT ROWID;",
-        ),
-        |db| {
-            db.execute_batch(
-                "INSERT INTO item_wait_condition (item_id, condition, until)
-    SELECT item_id, condition, 'coordinator' FROM item_wait_condition_old;",
-            )
-            .sql()
-        },
-        &[],
-    )
-}
-
 /// The tables item.rs owns.
 #[cfg(test)]
 const TABLES: [&str; 8] = [

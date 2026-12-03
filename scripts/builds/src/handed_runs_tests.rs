@@ -163,7 +163,7 @@ fn the_installed_builds_records_the_run_of_a_handed_store() {
     std::fs::create_dir_all(handed.parent().unwrap()).unwrap();
     drop(crate::db::open(&handed, crate::db::Make::Allowed).unwrap());
     crate::app_timing::record(&handed, &run()).unwrap();
-    receive(&places, "bae", &handed, None, 1_000_100).unwrap();
+    receive(&places, "bae", &handed, None).unwrap();
     assert_eq!(
         crate::app_timing::read_named_run(&project.dir.join(DATABASE)).unwrap(),
         run()
@@ -179,9 +179,7 @@ fn the_installed_builds_refuses_a_handoff_that_names_another_repo() {
     drop(crate::db::open(&handed, crate::db::Make::Allowed).unwrap());
     crate::app_timing::record(&handed, &run()).unwrap();
 
-    let said = receive(&places, "other", &handed, None, 1_000_100)
-        .unwrap_err()
-        .text();
+    let said = receive(&places, "other", &handed, None).unwrap_err().text();
     assert!(
         said.contains("repo bae") && said.contains("other"),
         "{said}"
@@ -212,10 +210,8 @@ fn a_two_project_repos_run_goes_to_the_store_of_its_project() {
     let handed = scratch.dir.join(DATABASE);
     drop(crate::db::open(&handed, crate::db::Make::Allowed).unwrap());
     crate::app_timing::record(&handed, &run()).unwrap();
-    let refused = receive(&places, "bae", &handed, None, 1_000_100)
-        .unwrap_err()
-        .text();
+    let refused = receive(&places, "bae", &handed, None).unwrap_err().text();
     assert!(refused.contains("two projects"), "{refused}");
-    receive(&places, "bae", &handed, Some("first"), 1_000_100).unwrap();
+    receive(&places, "bae", &handed, Some("first")).unwrap();
     assert_eq!((runs(&first), runs(&second)), (1, 1));
 }

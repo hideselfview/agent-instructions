@@ -6,20 +6,6 @@ use crate::testing::{FakeInbox, Scratch, running_session};
 
 pub(in crate::review) const TOKEN: &str = "judge-token-7c1d";
 
-/// Registers a judge in a store that has the schema from before a destination
-/// could name a Codex thread, as a Claude Code session did then.
-pub(crate) fn plant_legacy_judge(
-    db: &rusqlite::Connection,
-    (socket, token): (&str, &str),
-    (session, at, by): (&str, i64, &str),
-) {
-    db.execute(
-        "INSERT INTO review_judge (singleton, socket, token, session, at, by) VALUES (1, ?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![socket, token, session, at, by],
-    )
-    .unwrap();
-}
-
 /// A store of project demo, in a scratch folder with a short path for
 /// sockets.
 struct Held {
@@ -981,13 +967,6 @@ fn the_judge_does_not_receive_findings_from_its_own_review() {
         .is_empty()
     );
 }
-
-pub(crate) const REVIEW_BRANCH_AGENT: &str = r#"CREATE TABLE review_branch_agent (
-    run_id INTEGER PRIMARY KEY REFERENCES review_run (id),
-    session TEXT NOT NULL CONSTRAINT review_branch_agent_session_is_named CHECK (session <> ''),
-    agent TEXT NOT NULL CONSTRAINT review_branch_agent_agent_is_named CHECK (agent <> ''),
-    CONSTRAINT review_branch_agent_is_dispatched CHECK (agent <> session)
-) STRICT;"#;
 
 #[test]
 fn a_dispute_records_the_agent_that_made_it_not_the_claim_of_the_worktree() {

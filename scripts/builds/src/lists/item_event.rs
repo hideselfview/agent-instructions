@@ -169,17 +169,6 @@ pub fn read_from(db: &Connection) -> Result<Option<i64>> {
     .sql()
 }
 
-/// Marks the store as recording events from <at> on: the store move that made
-/// the table calls this once.
-pub fn start_recording(db: &Connection, at: i64) -> Result<()> {
-    db.execute(
-        "INSERT INTO item_events_recorded (singleton, from_at) VALUES (1, ?1)",
-        [at],
-    )
-    .sql()?;
-    Ok(())
-}
-
 /// The waits of an item that its events say are unmet: those gained and not
 /// lost since.
 fn noted_waits(events: &[Event]) -> BTreeSet<String> {

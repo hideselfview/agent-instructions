@@ -4,20 +4,6 @@ use crate::lists::fixtures::{NOON, stamp};
 use crate::testing::{FakeInbox, Scratch, stale_socket};
 
 const TOKEN: &str = "s3cret-token-9a8b";
-
-/// Registers a design listener in a store that has the schema from before a
-/// destination could name a Codex thread, as a Claude Code session did then.
-pub(crate) fn plant_legacy_listener(
-    db: &rusqlite::Connection,
-    (socket, token): (&str, &str),
-    (at, by): (i64, &str),
-) {
-    db.execute(
-        "INSERT INTO design_listener (singleton, socket, token, at, by) VALUES (1, ?1, ?2, ?3, ?4)",
-        rusqlite::params![socket, token, at, by],
-    )
-    .unwrap();
-}
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// A store of project demo, in a scratch folder with a short path for
@@ -322,23 +308,3 @@ fn a_notify_write_failure_preserves_an_open_request_the_session_can_take() {
     assert!(taken.taken.is_some());
     assert_eq!(taken.delivery, None);
 }
-
-pub(crate) const PUBLISH_REQUEST: &str = r#"CREATE TABLE publish_request (
-    id INTEGER PRIMARY KEY,
-    -- The full id of the commit to publish.
-    commit_id TEXT NOT NULL CONSTRAINT publish_request_commit_is_full CHECK (length(commit_id) = 40 AND commit_id NOT GLOB '*[^0-9a-f]*'),
-    asked_at INTEGER NOT NULL,
-    asked_by TEXT NOT NULL CONSTRAINT publish_request_asked_by_is_named CHECK (trim(asked_by) <> ''),
-    taken_at INTEGER,
-    taken_by TEXT CONSTRAINT publish_request_taken_by_is_named CHECK (taken_by IS NULL OR trim(taken_by) <> ''),
-    ended_at INTEGER,
-    outcome TEXT CONSTRAINT publish_request_outcome_known CHECK (outcome IS NULL OR outcome IN ('published', 'failed')),
-    -- What stopped a failed request.
-    error TEXT CONSTRAINT publish_request_error_says_something CHECK (error IS NULL OR trim(error) <> ''),
-    CONSTRAINT publish_request_taken_whole CHECK ((taken_at IS NULL) = (taken_by IS NULL)),
-    CONSTRAINT publish_request_ended_whole CHECK ((ended_at IS NULL) = (outcome IS NULL)),
-    CONSTRAINT publish_request_failed_says_why CHECK ((outcome IS 'failed') = (error IS NOT NULL)),
-    CONSTRAINT publish_request_published_was_taken CHECK (outcome IS NOT 'published' OR taken_at IS NOT NULL),
-    -- Lets a link name the outcome it needs its request to have.
-    CONSTRAINT publish_request_outcome_is_named UNIQUE (id, outcome)
-) STRICT;"#;

@@ -945,26 +945,6 @@ pub fn listen(db: &Connection, inbox: &Messaging, caller: &Caller, stamp: &Stamp
     Ok(())
 }
 
-pub fn move_legacy_judge(db: &Connection) -> Result<()> {
-    use crate::db::{self, SCHEMA};
-    crate::inbox::move_legacy_destination(
-        db,
-        "review_judge",
-        db::statement(SCHEMA, "CREATE TABLE review_judge (", ") STRICT;"),
-        "singleton",
-        ", session, at, by",
-    )?;
-    db::remake_table(
-        db,
-        "review_branch_agent",
-        db::statement(SCHEMA, "CREATE TABLE review_branch_agent (", ") STRICT;"),
-        |db| {
-            db.execute_batch("INSERT INTO review_branch_agent (run_id, session, agent) SELECT run_id, session, agent FROM review_branch_agent_old;").sql()
-        },
-        &[],
-    )
-}
-
 /// `builds judge <command>`.
 /// `builds judge listen`.
 pub fn cmd_listen(tool: &Tool, args: &Args) -> Result<()> {
@@ -1043,9 +1023,6 @@ pub(super) fn ended(
     };
     Ok(ended.then_some(judge))
 }
-
-#[cfg(test)]
-pub(crate) use tests::REVIEW_BRANCH_AGENT;
 
 #[cfg(test)]
 #[path = "judge_tests.rs"]

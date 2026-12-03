@@ -98,10 +98,6 @@ impl Texts {
         capped_store::mark_used(&folder.join(USED))?;
         Ok(text)
     }
-
-    pub(super) fn kept(&self, run: i64, hash: &str) -> Result<Option<String>> {
-        read_kept_text(&self.run_folder(run).join(hash))
-    }
 }
 
 fn read_kept_text(file: &Path) -> Result<Option<String>> {

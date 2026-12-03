@@ -86,16 +86,10 @@ fn hand_to(
 
 /// `builds app-build --record-handed <repo> <store> [<project>]`: moves the
 /// handed store <store> to this program's schema and records the run it holds
-/// in the store of <repo>'s project, at <now>.
-fn receive(
-    places: &Places,
-    repo: &str,
-    store: &Path,
-    project: Option<&str>,
-    now: i64,
-) -> Result<()> {
+/// in the store of <repo>'s project.
+fn receive(places: &Places, repo: &str, store: &Path, project: Option<&str>) -> Result<()> {
     let _using_stores = install_gate::for_connection()?;
-    crate::migrate::move_store(places, store, now)?;
+    crate::migrate::move_store(store)?;
     let run = app_timing::read_run(store, |repo, word| {
         crate::repo_lanes::parse(places, repo, word)
     })?;
@@ -127,7 +121,7 @@ pub fn cmd_record_handed(places: &Places, args: &crate::args::Args) -> Result<()
     };
     let path =
         std::path::absolute(store).context(|| format!("resolving the handed store at {store}"))?;
-    receive(places, repo, &path, project, app_timing::now())
+    receive(places, repo, &path, project)
 }
 
 #[cfg(test)]

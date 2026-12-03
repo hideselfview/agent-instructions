@@ -67,64 +67,9 @@ fn a_token_is_not_empty() {
     assert!(start_reading(&db, "s1", "agent", "v1", 8, &tokens(&[""])).is_err());
 }
 
-/// Writes two acknowledgements, one keyed by repo and one with no repo, into
-/// the schema from before `ack` left the repo: the state migrate.rs's move of
-/// that table starts from. The current schema has no `repo` column, so no
-/// write of this file's can build them.
-pub fn plant_acks_keyed_by_repo(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch(
-        "INSERT INTO ack (session, agent, repo, version, at) VALUES ('s', 'a', 'bae', 'v1', 5), ('s', 'a', NULL, 'v2', 6)",
-    )
-}
-
-/// Writes an acknowledgement, a reading with a section and a made-up word into
-/// the schema from before the readings were chained by tokens: the state
-/// migrate.rs's move of that table starts from.
-pub fn plant_before_tokens(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch(
-        "INSERT INTO ack_version (version, acknowledged_at) VALUES ('v1', 5);
-         INSERT INTO ack (session, agent, version, at) VALUES ('s', 'a', 'v1', 5);
-         INSERT INTO ack_reading (session, agent, version, started_at) VALUES ('s', 'a', 'v1', 6);
-         INSERT INTO ack_reading_section (session, agent, position, name) VALUES ('s', 'a', 1, 'help');
-         INSERT INTO ack_word (session, agent, part, position, word) VALUES ('s', 'a', 1, 1, 'kodamir');",
-    )
-}
-
-/// Writes an acknowledgement with its time, and a reading with a section and
-/// a token, into the schema from before nothing read the time or the
-/// sections: the state migrate.rs's move of those tables starts from.
-pub fn plant_before_unread(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch(
-        "INSERT INTO ack_version (version, acknowledged_at) VALUES ('v1', 5);
-         INSERT INTO ack (session, agent, version, at) VALUES ('s', 'a', 'v1', 5);
-         INSERT INTO ack_reading (session, agent, version, started_at) VALUES ('s', 'a', 'v2', 6);
-         INSERT INTO ack_reading_section (session, agent, position, name) VALUES ('s', 'a', 1, 'help');
-         INSERT INTO ack_token (session, agent, part, token) VALUES ('s', 'a', 0, 't0');",
-    )
-}
-
-/// The acknowledged versions' table with the time that builds kept of each
-/// version until it kept only the versions that agents' acknowledgements name.
-pub const ACK_VERSION_WITH_TIME: &str = "CREATE TABLE ack_version (
-    version TEXT PRIMARY KEY CONSTRAINT ack_version_version_is_named CHECK (version <> ''),
-    acknowledged_at INTEGER NOT NULL
-) STRICT, WITHOUT ROWID;";
-
 /// Deletes every kept version, which no write of this file's does: the state
 /// that a store from before builds kept every version an acknowledgement
 /// names starts from.
 pub fn forget_every_version(db: &Connection) {
     db.execute("DELETE FROM ack_version", []).unwrap();
-}
-
-/// Writes two acknowledgements, one of a kept version with its time and one of
-/// a version builds kept nothing of, into the schema from before builds
-/// stopped keeping the time of each version: the state migrate.rs's move of
-/// that table starts from.
-pub fn plant_before_version_time(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch(
-        "INSERT INTO ack_version (version, acknowledged_at) VALUES ('v1', 5);
-         INSERT INTO ack_version_section (version, name, hash) VALUES ('v1', 'help', 'h1');
-         INSERT INTO ack (session, agent, version) VALUES ('s', 'kept', 'v1'), ('s', 'lost', 'v0');",
-    )
 }

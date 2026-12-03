@@ -18,13 +18,3 @@ pub fn record(tx: &Transaction, run_id: i64, position: i64, cause: MissCause) ->
     .sql()?;
     Ok(())
 }
-
-/// Gives each built step a store holds from before builds kept the cause the
-/// cause `unrecorded`: the store move that adds the table runs it.
-pub fn mark_old_steps_unrecorded(tx: &Transaction) -> Result<()> {
-    tx.execute_batch(
-        "INSERT INTO app_build_base_misses (run_id, position, cause)
-         SELECT run_id, position, 'unrecorded' FROM app_build_step_shots WHERE base_run = 'built'",
-    )
-    .sql()
-}

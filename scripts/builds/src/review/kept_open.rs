@@ -53,37 +53,6 @@ pub fn text(group: &str, finding: i64, reason: &str) -> String {
     )
 }
 
-/// The reason a store move gives each verdict recorded before builds kept
-/// reasons.
-pub const UNRECORDED_REASON: &str =
-    "builds recorded no reason, since it recorded this verdict before it kept reasons.";
-
-/// Makes `review_kept_open` again as kept_open.sql writes it, with the reason
-/// of each verdict: a store from before kept none, and each of its rows gets
-/// `UNRECORDED_REASON`.
-pub fn add_reason(db: &Connection) -> Result<()> {
-    use crate::db::{remake_table, statement};
-    let schema = include_str!("kept_open.sql");
-    remake_table(
-        db,
-        "review_kept_open",
-        statement(
-            schema,
-            "CREATE TABLE review_kept_open (",
-            ") STRICT, WITHOUT ROWID;",
-        ),
-        |db| {
-            db.execute(
-                "INSERT INTO review_kept_open (call_id, finding_id, reason) SELECT call_id, finding_id, ?1 FROM review_kept_open_old",
-                params![UNRECORDED_REASON],
-            )
-            .sql()
-            .map(|_| ())
-        },
-        &[],
-    )
-}
-
 #[cfg(test)]
 #[path = "kept_open_tests.rs"]
 pub mod tests;

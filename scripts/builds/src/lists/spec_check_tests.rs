@@ -587,32 +587,6 @@ fn recording_keeps_unknown_cost_distinct_from_zero() {
     );
 }
 
-/// Plants a check in the schema before the token counters could be unknown.
-pub fn plant_before_unreported_usage(
-    db: &Connection,
-    item: Id,
-    model: &str,
-    failure: Option<&str>,
-) {
-    let output = failure.map_or_else(|| "{}".to_string(), |why| format!("no answer: {why}"));
-    db.execute(
-        r#"INSERT INTO spec_check (at, by, brief, brief_text, repo, worktree, head, spec_files, model, rules_version, system, message, output, tokens_in, tokens_out, tokens_cached, tokens_written, cost_microdollars, failure)
-         VALUES (?1, 'tester', 'plans/briefs/b.md', ?2, 'bae', '/d/wt', ?3, '["spec/demo.md"]', ?4, '', 's', 'm', ?5, 0, 0, 0, 0, 0, ?6)"#,
-        rusqlite::params![NOON, BRIEF, "a".repeat(40), model, output, failure],
-    ).unwrap();
-    let check = db.last_insert_rowid();
-    db.execute(
-        "INSERT INTO spec_check_item (check_id, item_id) VALUES (?1, ?2)",
-        rusqlite::params![check, item],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO spec_check_finding (check_id, kind, brief_quote, spec_file, spec_line, spec_quote, why)
-         VALUES (?1, 'conflict', ?2, 'spec/demo.md', 5, ?3, 'w'), (?1, 'unstated', ?4, NULL, NULL, NULL, 'w')",
-        rusqlite::params![check, CONFLICT, SPEC_TEXT, UNSTATED],
-    ).unwrap();
-}
-
 pub fn recorded_usage(db: &Connection) -> Vec<(Option<i64>, Option<i64>)> {
     db.prepare("SELECT tokens_in, cost_microdollars FROM spec_check ORDER BY id")
         .unwrap()

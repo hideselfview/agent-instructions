@@ -1,50 +1,6 @@
 use super::*;
 use crate::lists::fixtures::db;
 
-pub fn plant_finding_before_head_sites(db: &Connection) {
-    db.execute_batch(
-        "INSERT INTO review_run (id, kind, at, base, head, rules_version)
-            VALUES (1, 'replay', 1, 'base', 'head', 'rules');
-         INSERT INTO review_call (id, run_id, group_name, model, prompt, rules)
-            VALUES (1, 1, 'group', 'model', 'prompt', '[]');
-         INSERT INTO review_finding (call_id, rule, clause, file, line, code, problem, blocking)
-            VALUES (1, 'rule', 'clause', 'file.rs', 7, 'code', 'problem', 1);",
-    )
-    .unwrap();
-}
-
-/// Writes a close of the finding that `plant_finding_before_head_sites` wrote,
-/// by a second run, into a store from before a finding could close again.
-pub(crate) fn plant_close_before_reopen(db: &Connection) {
-    db.execute_batch(
-        "INSERT INTO review_run (id, kind, at, base, head, rules_version)
-            VALUES (2, 'replay', 2, 'base', 'head', 'rules');
-         INSERT INTO review_closed (finding_id, run_id) VALUES (1, 2);",
-    )
-    .unwrap();
-}
-
-/// Writes a second close of finding 1, by run 1, and says whether the store
-/// took it.
-pub(crate) fn close_again(db: &Connection) -> bool {
-    db.execute(
-        "INSERT INTO review_closed (finding_id, run_id) VALUES (1, 1)",
-        [],
-    )
-    .is_ok()
-}
-
-/// Writes two landings of repo `demo` into a store from before a landing
-/// could end abandoned: landing 1 open and landing 2 landed with run 7.
-pub(crate) fn plant_landings_before_abandoned(db: &Connection) {
-    db.execute_batch(
-        "INSERT INTO review_landing (id, key, repo, opened_at) VALUES (1, 'branch:a', 'demo', 5);
-         INSERT INTO review_run (id, landing_id, kind, at, base, head, rules_version) VALUES (7, 1, 'review', 6, 'b', 'h', '');
-         INSERT INTO review_landing (id, key, repo, opened_at, landed_at, landed_run) VALUES (2, 'branch:b', 'demo', 5, 9, 7);",
-    )
-    .unwrap();
-}
-
 pub fn mark_finding_as_legacy(db: &Connection, finding: i64, line: i64) -> Result<()> {
     db.execute(
         "UPDATE review_finding SET site_kind = NULL, site_path = NULL, line = ?2 WHERE id = ?1",
@@ -512,24 +468,6 @@ fn branches_of_one_name_in_two_repos_are_two_changes_and_a_change_opens_one_land
     assert!(add_landing(&db, bae, 7).is_err());
 }
 
-/// Writes, in the schema from before the review texts left the store, a replay
-/// run 4 with call 9 and exchange 6, whose prompt, system and message texts
-/// the store holds as rows of review_text under the hashes <prompt>,
-/// <system> and <message>: the state migrate.rs's move of the review texts
-/// to the build volume starts from. The current schema holds no such rows,
-/// so no write of this file's can build them.
-pub fn plant_run_with_texts_in_the_store(
-    db: &Connection,
-    (prompt, system, message): (&str, &str, &str),
-) -> rusqlite::Result<()> {
-    db.execute_batch(&format!(
-        "INSERT INTO review_run (id, kind, at, base, head, rules_version) VALUES (4, 'replay', 5, 'b', 'h', '');
-INSERT INTO review_text (hash, text) VALUES ('{prompt}', 'the prompt'), ('{system}', 'the system'), ('{message}', 'the message');
-INSERT INTO review_call (id, run_id, group_name, model, prompt, rules, tokens_in, tokens_out, tokens_cached, tokens_written) VALUES (9, 4, 'g', 'm', '{prompt}', '[]', 1, 1, 0, 0);
-INSERT INTO review_exchange (id, call_id, model, unit, pass, system_hash, message_hash, output, tokens_in, tokens_out, tokens_cached, tokens_written) VALUES (6, 9, 'm', 'f', 0, '{system}', '{message}', 'the answer', 1, 1, 0, 0);"
-    ))
-}
-
 #[test]
 fn a_review_records_each_reported_counter_and_distinguishes_zero_from_unknown() {
     use crate::review::call::{Tokens, Usage};
@@ -574,95 +512,6 @@ fn a_review_records_each_reported_counter_and_distinguishes_zero_from_unknown() 
     assert!(crate::review::render::totals(&calls, &[]).contains(
         "18 tokens in (unknown uncached, 0 read from the cache, unknown written to it), unknown out"
     ));
-}
-
-#[test]
-fn migrating_failed_review_exchanges_preserves_measured_zero_and_removes_unknown_zero() {
-    use crate::review::call::{Tokens, Usage};
-    let db = db();
-    let scratch = crate::testing::Scratch::new("migrate-review-usage");
-    let places = scratch.places();
-    let texts = crate::review::texts::Texts::of(&places, "demo");
-    let repo = first_repo(&db);
-    let landing = add_landing(
-        &db,
-        Change {
-            repo: &repo,
-            key: "k",
-        },
-        5,
-    )
-    .unwrap();
-    let old = |group, failure: &str, output: &str| {
-        let mut call = call(group, None);
-        call.usage = Usage::ZERO;
-        call.failure = Some(failure.to_string());
-        call.exchanges[0].output = output.to_string();
-        call.exchanges[0].tokens = Tokens::ZERO;
-        call
-    };
-    let legacy = old(
-        "failed",
-        "./claude exited with exit status: 1: limit",
-        "no answer: ./claude exited with exit status: 1: limit",
-    );
-    let measured = old(
-        "measured",
-        "the reviewer reported an error: subprocess exited with exit status: 1",
-        "no answer: the reviewer reported an error: subprocess exited with exit status: 1",
-    );
-    let mut ambiguous = old(
-        "ambiguous",
-        "two different failures",
-        "no answer: the reviewer printed no JSON",
-    );
-    let mut reported = measured.exchanges[0].clone();
-    reported.output = "{}".to_string();
-    reported.tokens = Tokens {
-        input: Some(9),
-        ..Tokens::ZERO
-    };
-    ambiguous.usage.tokens = reported.tokens;
-    ambiguous.exchanges.push(reported);
-    add_run(
-        &db,
-        &texts,
-        &run(Some(landing), 6, "base", "head"),
-        &[legacy, measured.clone(), ambiguous.clone()],
-    )
-    .unwrap();
-    let run_id = db
-        .query_row("SELECT MAX(id) FROM review_run", [], |row| {
-            row.get::<_, i64>(0)
-        })
-        .unwrap();
-    let answers = crate::review::texts::root(&places)
-        .join("demo")
-        .join(run_id.to_string());
-    for call in [measured, ambiguous] {
-        let hash = crate::review::texts::hash(&call.exchanges[0].output);
-        std::fs::remove_file(answers.join(hash)).unwrap();
-    }
-    db.pragma_update(None, "foreign_keys", false).unwrap();
-    allow_unreported_tokens(&db, &texts).unwrap();
-    let calls = calls_of_landing(&db, landing).unwrap();
-    assert_eq!(calls[0].usage.tokens, Tokens::default());
-    assert_eq!(
-        calls[1].usage.tokens,
-        Tokens {
-            reasoning: None,
-            ..Tokens::ZERO
-        }
-    );
-    assert_eq!(calls[2].usage.tokens, Tokens::default());
-    let results = db
-        .prepare("SELECT tokens_in FROM review_exchange ORDER BY id")
-        .unwrap()
-        .query_map([], |row| row.get::<_, Option<i64>>(0))
-        .unwrap()
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .unwrap();
-    assert_eq!(results, [None, Some(0), None, Some(9)]);
 }
 
 /// The closed-finding lookup of a finding's columns finds the calls that kept
