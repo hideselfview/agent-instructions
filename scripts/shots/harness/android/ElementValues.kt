@@ -1,5 +1,6 @@
 package builds.shots
 
+import androidx.compose.ui.geometry.Rect
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
@@ -27,7 +28,7 @@ internal fun hex(argb: Int): String {
 
 /**
  * An element of an element list: its [role] and the platform's own name for it, its words and value, its box in
- * pixels ([left], [top], [width], [height]) from the shot's top-left, which the list gives in dp, and its state.
+ * pixels from the shot's top-left, which the list gives in dp, and its state.
  * Every writer of an element goes through this one.
  */
 @Suppress("LongParameterList")
@@ -36,7 +37,7 @@ internal fun elementJson(
     native: String,
     label: String?,
     value: String?,
-    box: List<Float>,
+    box: Rect,
     density: Float,
     enabled: Boolean,
     selected: Boolean?,
@@ -49,9 +50,9 @@ internal fun elementJson(
         .put(
             "bounds",
             JSONObject()
-                .put("x", dp(box[0], density))
-                .put("y", dp(box[1], density))
-                .put("width", dp(box[2], density))
-                .put("height", dp(box[3], density)),
+                .put("x", dp(box.left, density))
+                .put("y", dp(box.top, density))
+                .put("width", dp(box.width, density))
+                .put("height", dp(box.height, density)),
         ).put("enabled", enabled)
         .put("selected", selected ?: JSONObject.NULL)

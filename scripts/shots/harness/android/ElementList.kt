@@ -189,8 +189,6 @@ internal object ElementList {
             inner.right - right <= slack &&
             inner.bottom - bottom <= slack
 
-    private fun Rect.toBox() = listOf(left, top, width, height)
-
     /** The box of a listed element, in dp. */
     private fun box(element: JSONObject): Rect {
         val bounds = element.getJSONObject("bounds")
@@ -262,7 +260,7 @@ internal object ElementList {
                 description?.joinToString(" ") ?: pane
                     ?: texts?.takeIf { named }?.joinToString(" ") { it.text.replace(ZERO_WIDTH_SPACE, "") },
                 value(config, editable?.text),
-                bounds.toBox(),
+                bounds,
                 density,
                 !config.contains(SemanticsProperties.Disabled),
                 config.getOrNull(SemanticsProperties.Selected),
@@ -338,7 +336,7 @@ internal object ElementList {
             val rows = textRows(box, layout, layout.getLineForOffset(span.start), layout.getLineForOffset(span.end - 1))
             val bounds = Rect(box.left + room.left, rows.first, box.left + room.right, rows.second)
             val label = words.substring(span.start, span.end).replace(ZERO_WIDTH_SPACE, "")
-            listed.add(Listed(elementJson("link", "Link", label, null, bounds.toBox(), density, true, null), text.parent))
+            listed.add(Listed(elementJson("link", "Link", label, null, bounds, density, true, null), text.parent))
         }
     }
 

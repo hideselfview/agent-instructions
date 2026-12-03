@@ -8,6 +8,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import org.json.JSONObject
 import kotlin.math.roundToInt
+import androidx.compose.ui.geometry.Rect as ElementBox
 
 /**
  * The elements of the native views a screen embeds with `AndroidView` (such as a seek bar or a progress bar),
@@ -84,11 +85,11 @@ internal object EmbeddedViews {
                 native,
                 words,
                 percent(view),
-                listOf(
+                ElementBox(
                     (at[0] - origin[0] + box.left).toFloat(),
                     (at[1] - origin[1] + box.top).toFloat(),
-                    box.width().toFloat(),
-                    box.height().toFloat(),
+                    (at[0] - origin[0] + box.right).toFloat(),
+                    (at[1] - origin[1] + box.bottom).toFloat(),
                 ),
                 density,
                 view.isEnabled,
