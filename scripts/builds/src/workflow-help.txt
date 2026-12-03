@@ -483,10 +483,10 @@ with no --kind.
      which gives the reviewers the item's brief. builds tells the judge of the
      findings nobody has settled. When the project has no judge, builds starts
      one, says so, and the judge finds the findings when it starts.
-  2. The agent runs `builds review wait <landing>` as a background task. No
-     message reaches an agent that a session dispatched, so the wait's end
-     tells it: the wait ends once no finding waits for a settle, and prints
-     each settle with its reason.
+  2. The agent runs `builds review wait <landing>` as a background task, and
+     the wait's end tells it, so no session has to find the agent to message
+     it: the wait ends once no finding waits for a settle, and prints each
+     settle with its reason.
   3. The judge settles each finding as confirmed or dropped, with why
      (JUDGING).
   4. The agent fixes each confirmed finding in a new commit and runs `builds
