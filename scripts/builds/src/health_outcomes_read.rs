@@ -30,7 +30,7 @@ pub struct Outcomes {
     /// Each far measure, with the section it belongs to.
     pub far: Vec<String>,
     pub sections: Vec<Section>,
-    /// Each host's cores in use of its total, or why health cannot say.
+    /// Each host's reserved and total cores and its idle CPU share.
     pub hosts: Vec<String>,
 }
 

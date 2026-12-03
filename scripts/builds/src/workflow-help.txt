@@ -786,8 +786,9 @@ measures of how work moves, first the ones far from their usual value, each
 beside its usual value, then, for each project, how long items take from
 start to landing, how many land each day, each item in flight with its age and
 the time since its worktree's last write and last commit, and each lane's
-builds waiting, oldest wait and run time, then each host's cores in use. Then
-health lists what else is stuck or needs the coordinator.
+builds waiting, oldest wait and run time, then each host's reserved and total
+cores and idle CPU. Then health lists what else is stuck or needs the
+coordinator.
 
 At each check the coordinator reads the whole report and takes every line far
 from usual, and anything else that a person who must keep work moving would

@@ -1161,7 +1161,7 @@ STATUS, HEALTH AND THE DASHBOARD
       time since its worktree's last write and last commit against the usual
       gap, and the commits waiting to land; for each app lane, the builds
       waiting, the oldest wait and each running build against the lane's usual
-      wait and build time; and each host's cores in use of its total. Every
+      wait and build time; and each host's reserved and total cores and idle CPU share. Every
       usual value is the median of the last 14 days of the runs, landings,
       commit hook runs and app builds that builds records (`builds waits`
       shows the same records). A measure is far from its usual value when it

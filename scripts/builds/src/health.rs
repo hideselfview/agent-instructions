@@ -1880,9 +1880,6 @@ pub fn lines(health: &Health) -> Vec<String> {
             q.queue.len()
         ));
     }
-    for line in &health.reserved_cores {
-        out.push(format!("cores: {line}"));
-    }
     if health.findings.is_empty() {
         out.push("needs action: nothing".to_string());
     } else {
@@ -2297,14 +2294,6 @@ fn claim_findings(failures: Vec<Advice>) -> Vec<Finding> {
         .collect()
 }
 
-/// What a host's probe said and the share of its CPU that sat idle, as a
-/// percentage (host_scan.rs), or why health could not read either.
-struct HostReading {
-    host: Host,
-    probe: std::result::Result<crate::host::Probe, String>,
-    idle: std::result::Result<f64, String>,
-}
-
 /// What `builds health` prints once the claims it may release are released:
 /// <release_failures> are the claims it could not check, which the report
 /// lists as findings.
@@ -2443,7 +2432,6 @@ fn report(
     timing.done("fix hosts");
     let mut scans = Vec::new();
     let mut busy = Vec::new();
-    let mut measured = Vec::new();
     let mut process_limits = Vec::new();
     for ((host, probe), processes) in hosts.iter().zip(probes).zip(processes) {
         if let Ok(probe) = &probe {
@@ -2476,15 +2464,6 @@ fn report(
                 Err(fault) => crate::output::note(fault.text()),
             }
         }
-        measured.push(HostReading {
-            host: host.clone(),
-            probe,
-            idle: processes
-                .scan
-                .as_ref()
-                .map_err(String::clone)
-                .and_then(|scan| scan.cpu_idle.clone()),
-        });
         scans.push((host.clone(), processes.scan));
         busy.push(processes.busy);
     }
@@ -2541,21 +2520,6 @@ fn report(
         )),
     }
     timing.done("main broken findings");
-    let mut host_cores = Vec::new();
-    for measured in &measured {
-        host_cores.push(match (&measured.probe, &measured.idle) {
-            (Ok(probe), Ok(idle)) => format!(
-                "{}: {:.1} of {} cores in use",
-                measured.host.name,
-                f64::from(probe.cores) * (100.0 - idle) / 100.0,
-                probe.cores
-            ),
-            (Err(error), _) | (_, Err(error)) => {
-                format!("{}: cores not read: {error}", measured.host.name)
-            }
-        });
-    }
-    timing.done("host cores");
     health.findings.extend(process_limits);
     // Read now: a probe in another command, or this one, may have just
     // written or removed one.
@@ -2570,13 +2534,24 @@ fn report(
         &health.locks,
     ));
     timing.done("read installed builds");
+    // Each host's reserved and total cores, then how much of its CPU sat idle.
+    let mut host_lines = health.reserved_cores.clone();
+    for (host, scan) in &scanned.scans {
+        host_lines.push(match scan {
+            Ok(scan) => match &scan.cpu_idle {
+                Ok(idle) => format!("{}: CPU {idle:.0}% idle", host.name),
+                Err(error) => format!("{}: CPU idle share not read: {error}", host.name),
+            },
+            Err(error) => format!("{}: not scanned: {error}", host.name),
+        });
+    }
     let outcomes = match &projects {
         Ok(stores) => crate::health_outcomes_read::read(
             &tool.places,
             &loaded,
             stores,
             &health,
-            host_cores,
+            host_lines,
             tool.now,
         )
         .map_err(Fail::text),
