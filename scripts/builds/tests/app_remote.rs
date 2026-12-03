@@ -425,10 +425,11 @@ fn a_step_on_a_host_keeps_this_mac_and_the_host_awake() {
             &["builds: demo's app checkout app-1 on host m1"],
         );
     }
-    found(
-        "take PreventUserIdleSystemSleep ",
-        &["hello.sh", "demo-worktrees/app-1, for another Mac"],
-    );
+    // The app build's one connection holds the host awake; its steps start
+    // no hold of their own.
+    for kind in ["PreventUserIdleSystemSleep", "PreventSystemSleep"] {
+        found(&format!("take {kind} "), &["build of demo in m1:app-1"]);
+    }
 }
 
 /// A host's builds keeps the host awake from before it says so until the
@@ -447,17 +448,25 @@ fn a_hosts_hold_ends_with_the_process_it_watches() {
         .read_line(&mut said)
         .unwrap();
     assert_eq!(said, "held\n");
-    let taken = format!(
-        "PreventUserIdleSystemSleep {} builds: a command\n",
-        hold.id()
+    let taken = ["PreventUserIdleSystemSleep", "PreventSystemSleep"]
+        .map(|kind| format!("{kind} {} builds: a command\n", hold.id()));
+    let (took, released) = (
+        taken
+            .iter()
+            .map(|line| format!("take {line}"))
+            .collect::<String>(),
+        taken
+            .iter()
+            .map(|line| format!("release {line}"))
+            .collect::<String>(),
     );
     let record = || std::fs::read_to_string(common::system(&world.dir).join("power")).unwrap();
-    assert_eq!(record(), format!("take {taken}"));
+    assert_eq!(record(), took);
     // Its stdin closed, cat ends.
     drop(script.stdin.take());
     script.wait().unwrap();
     assert!(hold.wait().unwrap().success());
-    assert_eq!(record(), format!("take {taken}release {taken}"));
+    assert_eq!(record(), format!("{took}{released}"));
 }
 
 #[test]
@@ -497,7 +506,10 @@ fn a_step_past_its_limit_is_stopped_on_the_host() {
     let output = world.app_build(&["main", "hang"]);
     let err = text(&output.stderr);
     assert!(!output.status.success(), "{err}");
-    assert!(err.contains("ran past its limit of 10s"), "{err}");
+    assert!(
+        err.contains("printed nothing for its limit of 10s"),
+        "{err}"
+    );
     let pid = std::fs::read_to_string(world.dir.join("remote-home/hang.pid"))
         .unwrap()
         .trim()
