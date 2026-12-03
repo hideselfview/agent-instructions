@@ -209,6 +209,9 @@ pub fn empty_now(places: &Places) -> Result<()> {
                 // Waits for a removal already running. Its slot is then gone.
                 match lock_folder(&slot) {
                     Ok(_held) => {
+                        // No eviction of this process removes it: it is a
+                        // slot an earlier process left.
+                        places.count_deleted();
                         remove_or_warn(&slot);
                     }
                     Err(_) if !slot.exists() => {}
@@ -249,6 +252,7 @@ pub fn empty_background(places: &Places) -> Result<()> {
             if slot.is_dir() {
                 match try_lock_folder(&slot) {
                     Ok(Some(hold)) => {
+                        places.count_deleted();
                         holds.push(hold);
                         paths.push(slot);
                     }

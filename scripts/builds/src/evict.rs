@@ -206,6 +206,7 @@ fn displace(
             drop(locks);
             slot.remove(places, removal)?;
             Ok(if moved {
+                places.count_deleted();
                 Evicted::Deleted
             } else {
                 Evicted::Gone
@@ -221,6 +222,7 @@ fn displace(
                 slot.discard()
             };
             Ok(if with_move_cleanup(moved, cleanup)? {
+                places.count_deleted();
                 Evicted::Deleted
             } else {
                 Evicted::InUse

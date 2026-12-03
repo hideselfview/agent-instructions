@@ -662,7 +662,10 @@ impl Applying<'_> {
         drop(alone);
         for removed in removed {
             match (removed, &unit) {
-                (true, Unit::Folder(_)) => cleaned.folders += 1,
+                (true, Unit::Folder(_)) => {
+                    self.tool.places.count_deleted();
+                    cleaned.folders += 1
+                }
                 (true, Unit::Files(_)) => cleaned.files += 1,
                 (false, _) => cleaned.gone += 1,
             }
@@ -715,11 +718,12 @@ impl Target<'_> {
     fn delete(self, index: usize, removed: &mut Vec<bool>) -> Result<()> {
         match self {
             Self::Folder { path, slot } => {
-                removed.push(crate::evict::move_to_slot(
+                let moved = crate::evict::move_to_slot(
                     path,
                     &slot.path,
                     std::ffi::OsStr::new(&index.to_string()),
-                )?);
+                )?;
+                removed.push(moved);
             }
             Self::Files(files) => {
                 for file in files {

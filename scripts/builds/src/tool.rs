@@ -36,8 +36,6 @@ pub struct Tool {
     pub changed: Changed,
     /// Sizes measured ahead, for `status`, which reads every folder once.
     measured: HashMap<PathBuf, Measure>,
-    /// How many folders the command deleted whole (`count_deleted`).
-    deleted: std::sync::atomic::AtomicUsize,
 }
 
 impl Tool {
@@ -67,19 +65,7 @@ impl Tool {
             now,
             changed,
             measured: HashMap::new(),
-            deleted: std::sync::atomic::AtomicUsize::new(0),
         })
-    }
-
-    /// Counts a folder this command deleted whole.
-    pub fn count_deleted(&self) {
-        self.deleted
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// How many folders this command has deleted whole.
-    pub fn deleted_folders(&self) -> usize {
-        self.deleted.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// <path>'s size and newest write, counting every write made before

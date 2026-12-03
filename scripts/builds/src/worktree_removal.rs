@@ -72,6 +72,7 @@ pub fn remove(places: &Places, checkout: &Checkout) -> Result<()> {
         return Err(also(error, undone));
     }
     delete_in_background(places, &entry);
+    places.count_deleted();
     Ok(())
 }
 

@@ -144,3 +144,13 @@ fn a_background_emptier_leaves_a_slot_being_removed_to_its_remover() {
         "a slot being removed was started on again"
     );
 }
+
+#[test]
+fn an_emptier_counts_each_slot_an_earlier_process_left() {
+    let scratch = Scratch::new("trash-count");
+    let places = scratch.places();
+    fill(&places.trash().join("evict.one/blob"), 4);
+    fill(&places.trash().join("evict.two/blob"), 4);
+    empty_now(&places).unwrap();
+    assert_eq!(places.deleted_folders(), 2);
+}
