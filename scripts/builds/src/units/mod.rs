@@ -1,6 +1,6 @@
-//! Cargo's build copies in a build folder: recording which ones a build used,
-//! and deleting the ones no build used for a while, the ones a newer copy of
-//! the same thing replaced, and the object files no build or debugger reads.
+//! Cargo's build copies in a build folder: recording which ones a build used
+//! (`record`), listing them (`unit`), and the guard that keeps a deletion off
+//! a build folder while a build writes it.
 //!
 //! Cargo builds each crate target as a unit and names the unit's files after
 //! a hash of everything that build depends on, dependency versions included,
@@ -12,44 +12,10 @@
 //! newer cargo keeps the older cargo's units until they age out.
 //!
 //! Shared folders, the layout cargo wrote before 1.100, keeps each kind of
-//! file of every unit in one folder:
-//!
-//!     .fingerprint/<package>-<hash>/   cargo's record that the unit is built
-//!     deps/<crate>-<hash>*, deps/lib<crate>-<hash>*, examples/<name>-<hash>*
-//!     build/<package>-<hash>/          a build script, or what running it wrote
-//!
-//! A cdylib or staticlib unit's files in deps carry no hash: each build of
-//! that crate overwrites them, so they never pile up and nothing here deletes
-//! them.
-//!
-//! Unit folders, the layout cargo writes from 1.100 on, gives each unit a
-//! folder of its own, build/<package>/<hash>/, holding
-//!
-//!     fingerprint/   cargo's record that the unit is built
-//!     out/           what rustc wrote (an rlib, a test binary, a binary,
-//!                    a cdylib, their object files), or for a build script's
-//!                    run, what it wrote (OUT_DIR)
-//!     run/           a build script's run: its output and stderr
-//!
-//! In both layouts cargo copies a binary, an example and a library it builds
-//! for the user (target/debug/<name>, target/debug/examples/<name>,
-//! target/debug/lib<crate>.rlib) out of the unit's files, keeping their size
-//! and modification time.
-//!
-//! In both, rustc's incremental state is in incremental/<crate>-<id>/ of the
-//! profile folder. The id is rustc's, not cargo's hash; the folder belongs to
-//! the unit whose output files are hard links to its codegen and metadata
-//! files.
-//!
-//! A unit's files are deleted only while this holds cargo's lock on the
-//! profile folder and the checkout's `GUARD`, which `builds cargo` holds for
-//! a build's whole life, and never a file a process holds open. Cargo
-//! decides which units are up to date for its whole unit graph before it
-//! runs any job, and nothing outside cargo can see that graph, so no unit is
-//! deleted while a build runs: a build that starts after a deletion finds
-//! the unit's fingerprint gone and builds it again. `builds cargo` starts
-//! `units after-build` as it exits, so a copy another replaced goes moments
-//! after the build that replaced it.
+//! file of every unit in one folder (.fingerprint/<package>-<hash>/, deps/,
+//! examples/, build/<package>-<hash>/). Unit folders, the layout cargo writes
+//! from 1.100 on, gives each unit a folder of its own,
+//! build/<package>/<hash>/, holding fingerprint/, out/ and run/.
 //!
 //! A build that finds a unit up to date writes nothing in any of these, so
 //! its use is recorded from cargo's own report (`--message-format=json-...`):
