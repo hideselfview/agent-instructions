@@ -375,6 +375,141 @@ fn an_ending_that_meets_another_schema_with_no_install_fails() {
     assert!(result.is_err());
 }
 
+/// Puts a store of the schema after <stamp>, as an install leaves it.
+fn move_store_past(database: &Path, stamp: i64) {
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .pragma_update(None, "user_version", stamp + 1)
+        .unwrap();
+}
+
+#[test]
+fn a_turn_after_an_install_goes_to_the_installed_program_and_lands_under_the_new_schema() {
+    let (demo, session) = ended_agent("agent-run-turn-install-moved");
+    let database = demo.store.database();
+    let stamp = db::stamp_of(&db::open(&database, db::Make::Never).unwrap(), &database).unwrap();
+    move_store_past(&database, stamp);
+    // The installed builds, a stand-in that writes the new schema's store.
+    let bin = crate::links::bin(&demo.tool.places.home);
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = demo.scratch.dir.join("installed-arguments.txt");
+    let program = demo.scratch.script(
+        "installed-builds",
+        &format!(
+            "echo \"$@\" > '{}'\nsqlite3 '{}' \"UPDATE agent SET context_tokens = $7 WHERE session = '$3'\"",
+            log.display(),
+            database.display()
+        ),
+    );
+    std::fs::rename(&program, bin.join("builds")).unwrap();
+    record_turn(
+        &demo.store,
+        &session,
+        &Turn {
+            context: 4321,
+            window: None,
+        },
+        || Ok(true),
+        |turn| {
+            hand_to_installed(
+                &demo.tool.places,
+                &demo.store.project,
+                &session,
+                None,
+                Some(turn),
+            )
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap().trim(),
+        format!(
+            "agent record {session} --project {} --context 4321",
+            demo.store.project
+        )
+    );
+    // This program cannot open the store of the new schema, so read it raw.
+    let tokens: i64 = rusqlite::Connection::open(&database)
+        .unwrap()
+        .query_row("SELECT context_tokens FROM agent", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(tokens, 4321);
+    assert_eq!(
+        db::stamp_at(&database).unwrap(),
+        stamp + 1,
+        "the store keeps the new schema"
+    );
+}
+
+#[test]
+fn a_turn_that_meets_another_schema_with_no_install_fails() {
+    let (demo, session) = ended_agent("agent-run-turn-other-schema");
+    let database = demo.store.database();
+    let stamp = db::stamp_of(&db::open(&database, db::Make::Never).unwrap(), &database).unwrap();
+    move_store_past(&database, stamp);
+    let result = record_turn(
+        &demo.store,
+        &session,
+        &Turn {
+            context: 1,
+            window: None,
+        },
+        || Ok(false),
+        |_| panic!("no install ran, so nothing is handed off"),
+    );
+    assert!(result.unwrap_err().text().contains("another builds schema"));
+}
+
+#[test]
+fn a_turn_of_this_programs_schema_is_written_here() {
+    let (demo, session) = ended_agent("agent-run-turn-same-schema");
+    record_turn(
+        &demo.store,
+        &session,
+        &Turn {
+            context: 777,
+            window: None,
+        },
+        || panic!("the store has this program's schema, so no install check is needed"),
+        |_| panic!("nothing is handed off"),
+    )
+    .unwrap();
+    assert_eq!(
+        rows(&demo, "SELECT context_tokens FROM agent"),
+        ["Integer(777)"]
+    );
+}
+
+#[test]
+fn agent_record_writes_a_turn_alone_and_refuses_a_partial_end() {
+    let (demo, session) = ended_agent("agent-record-turn");
+    let args = |words: &[&str]| {
+        let mut all = vec![session.as_str()];
+        all.extend(words);
+        crate::args::Args::of(
+            crate::command::Command::Agent(crate::command::agent::Record),
+            &all.iter().map(|word| word.to_string()).collect::<Vec<_>>(),
+        )
+        .unwrap()
+    };
+    record(
+        &demo.tool,
+        &args(&["--project", "demo", "--context", "555", "--window", "9000"]),
+        &demo.scratch.dir,
+    )
+    .unwrap();
+    assert_eq!(
+        rows(&demo, "SELECT context_tokens, context_window FROM agent"),
+        ["Integer(555)|Integer(9000)"]
+    );
+    let partial = record(
+        &demo.tool,
+        &args(&["--project", "demo", "--number", "1"]),
+        &demo.scratch.dir,
+    );
+    assert!(partial.unwrap_err().text().contains("go together"));
+}
+
 #[test]
 fn claudes_exit_status_is_buildss_and_the_report_still_prints() {
     let demo = project_demo("agent-run-exit");

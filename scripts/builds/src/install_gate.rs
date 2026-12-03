@@ -573,6 +573,25 @@ pub fn run_installed(why: &str) -> Fail {
     run_again()
 }
 
+/// The one path of a write that a command makes to the store at <database>
+/// after it started. A store of this program's schema takes <write>. A store
+/// that an install moved to another schema while the command ran
+/// (<install_ran>) is one this program cannot write, so <hand_off> gives the
+/// write to the installed program (`hand_to_installed`), which writes it
+/// under the new schema. A store of another schema that no install moved
+/// fails when <write> opens it.
+pub fn write_after_start<T>(
+    database: &Path,
+    install_ran: impl FnOnce() -> Result<bool>,
+    write: impl FnOnce() -> Result<T>,
+    hand_off: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    if crate::db::stamp_at(database)? != crate::db::stamp() && install_ran()? {
+        return hand_off();
+    }
+    write()
+}
+
 /// Runs the builds that install put on PATH with the subcommand <command>
 /// and <arguments>, covered by <using_stores> when the caller holds a use,
 /// and fails with <what> when it exits with a status other than 0. A command
@@ -908,7 +927,7 @@ impl crate::command::Command {
             | Waits
             | Land
             | Next
-            | Agent(agent::Run | agent::Resume | agent::List | agent::Show | agent::RecordEnd)
+            | Agent(agent::Run | agent::Resume | agent::List | agent::Show | agent::Record)
             | Shots(shots::Findings | shots::Picture | shots::CheckProgram)
             | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
             | Host(

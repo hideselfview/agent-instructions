@@ -308,7 +308,7 @@ impl crate::command::Command {
                 | agent::Resume
                 | agent::List
                 | agent::Show
-                | agent::RecordEnd,
+                | agent::Record,
             )
             | Shots(shots::Findings | shots::Picture | shots::CheckProgram | shots::Checker)
             | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)

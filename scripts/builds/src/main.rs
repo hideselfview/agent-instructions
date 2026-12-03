@@ -712,7 +712,7 @@ fn run(
         Agent(agent::Run) => agent_command::run(&tool(session)?, args, &cwd()?, out),
         Agent(agent::Resume) => agent_command::resume(&tool(session)?, args, &cwd()?, out),
         Agent(agent::List) => agent_list::list(&tool(session)?, args, &cwd()?, out),
-        Agent(agent::RecordEnd) => agent_command::record_end(&tool(session)?, args, &cwd()?),
+        Agent(agent::Record) => agent_command::record(&tool(session)?, args, &cwd()?),
         Agent(agent::Show) => agent_list::show(&tool(session)?, args, &cwd()?, out),
         Item(command) => crate::lists::cmd_item(&tool(session)?, &ssh(), command, args),
         Next => crate::lists::cmd_next(&tool(session)?, args),

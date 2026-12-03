@@ -67,7 +67,7 @@ impl Args {
                 | agent::Resume
                 | agent::List
                 | agent::Show
-                | agent::RecordEnd,
+                | agent::Record,
             )
             | Area(area::Add | area::Rename | area::Move | area::Remove)
             | Decision(

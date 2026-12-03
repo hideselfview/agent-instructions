@@ -203,7 +203,7 @@ impl crate::command::Command {
                 | agent::Resume
                 | agent::List
                 | agent::Show
-                | agent::RecordEnd,
+                | agent::Record,
             )
             | Shots(shots::Findings | shots::Picture | shots::CheckProgram | shots::Checker)
             | Web(web::Picture)
