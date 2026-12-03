@@ -1168,12 +1168,7 @@ pub fn wait_target(
     args: &Args,
     cwd: &Path,
 ) -> Result<(Store, i64)> {
-    let [landing] = args.exactly(1)? else {
-        unreachable!("exactly one")
-    };
-    let landing: i64 = landing
-        .parse()
-        .map_err(|_| Fail::Message(format!("'{landing}' is not a landing number")))?;
+    let landing = numbered(args, "landing")?;
     let store = Store::resolve(places, args, cwd)?;
     Ok((store, landing))
 }
@@ -1390,9 +1385,7 @@ fn settle(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()> {
             crate::command::Command::Review(crate::command::review::Settle).usage_text()
         ),
     };
-    let id: i64 = finding
-        .parse()
-        .map_err(|_| Fail::Message(format!("'{finding}' is not a finding number")))?;
+    let id = number(finding, "finding")?;
     let why = args.why()?;
     let (store, _) = store_of(tool, args)?;
     let stamp = Stamp::resolve(tool.now, args, &tool.dir)?;
@@ -1454,21 +1447,25 @@ fn held_words(held: &audit_item::Held) -> String {
     }
 }
 
-/// The finding a command names: its one positional argument.
-fn finding_named(args: &Args) -> Result<i64> {
-    let [finding] = args.exactly(1)? else {
+/// <text> as the number of a <what>, such as a landing or a finding.
+fn number(text: &str, what: &str) -> Result<i64> {
+    text.parse()
+        .map_err(|_| Fail::Message(format!("'{text}' is not a {what} number")))
+}
+
+/// The number of a <what> that a command names: its one positional argument.
+fn numbered(args: &Args, what: &str) -> Result<i64> {
+    let [text] = args.exactly(1)? else {
         unreachable!("exactly one")
     };
-    finding
-        .parse()
-        .map_err(|_| Fail::Message(format!("'{finding}' is not a finding number")))
+    number(text, what)
 }
 
 /// `builds review dispute FINDING --why TEXT`, run by <caller>: records that
 /// <caller> thinks the judge confirmed the finding wrongly, and tells the
 /// judge once, starting one when the project has none (judge.rs).
 fn dispute_command(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()> {
-    let id = finding_named(args)?;
+    let id = numbered(args, "finding")?;
     let why = args.why()?;
     let (store, conn) = store_of(tool, args)?;
     // The agent that disputes, not the claim of the worktree it runs in: a
@@ -1501,7 +1498,7 @@ fn dispute_command(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<
 /// may give a verdict on the finding answers (judge.rs).
 fn keep_command(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()> {
     let again = args.switch("again");
-    let id = finding_named(args)?;
+    let id = numbered(args, "finding")?;
     let why = args.why()?;
     let (store, _) = store_of(tool, args)?;
     let stamp = Stamp::resolve(tool.now, args, &tool.dir)?;
@@ -1530,12 +1527,7 @@ fn keep_command(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()>
 
 /// `builds review show LANDING`.
 fn show(tool: &Tool, args: &Args) -> Result<()> {
-    let [landing] = args.exactly(1)? else {
-        unreachable!("exactly one")
-    };
-    let id: i64 = landing
-        .parse()
-        .map_err(|_| Fail::Message(format!("'{landing}' is not a landing number")))?;
+    let id = numbered(args, "landing")?;
     let (_, conn) = store_of(tool, args)?;
     crate::output::answer(show_text(&conn, id)?);
     Ok(())
@@ -1713,11 +1705,7 @@ fn replay_landings(tool: &Tool, args: &Args) -> Result<()> {
     let landings: Vec<i64> = args
         .values("landing")
         .into_iter()
-        .map(|landing| {
-            landing
-                .parse()
-                .map_err(|_| Fail::Message(format!("'{landing}' is not a landing number")))
-        })
+        .map(|landing| number(landing, "landing"))
         .collect::<Result<_>>()?;
     let store = Store::resolve(&tool.places, args, &tool.dir)?;
     // Fails when the project has no store, before anything asks who writes.
@@ -1768,12 +1756,7 @@ pub(super) fn group_names(root: &Path) -> Result<impl Fn(&str) -> Option<String>
 
 /// `builds review audit LANDING --repo-dir DIR`: audits a landing that landed.
 fn audit_command(tool: &Tool, args: &Args) -> Result<()> {
-    let [landing] = args.exactly(1)? else {
-        unreachable!("exactly one")
-    };
-    let landing: i64 = landing
-        .parse()
-        .map_err(|_| Fail::Message(format!("'{landing}' is not a landing number")))?;
+    let landing = numbered(args, "landing")?;
     // audit::audit opens the store, and fails when the project has none.
     let store = Store::resolve(&tool.places, args, &tool.dir)?;
     let root = rules_root(args)?;
@@ -1876,12 +1859,8 @@ fn case_add(tool: &Tool, args: &Args) -> Result<()> {
     let (project, patch, addition, default_name) = match args.positional() {
         [landing, finding] => {
             let (store, conn) = store_of(tool, args)?;
-            let landing: i64 = landing
-                .parse()
-                .map_err(|_| Fail::Message(format!("'{landing}' is not a landing number")))?;
-            let finding: i64 = finding
-                .parse()
-                .map_err(|_| Fail::Message(format!("'{finding}' is not a finding number")))?;
+            let landing = number(landing, "landing")?;
+            let finding = number(finding, "finding")?;
             let found = record::finding_of(&conn, finding)?;
             if found.landing_id != Some(landing) {
                 fail!("finding {finding} is not in landing {landing}");
