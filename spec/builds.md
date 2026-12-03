@@ -281,8 +281,6 @@ The spec uses these words:
   finds the cause from the whole picture, and acts on it in the same turn: it
   starts work, unblocks it, batches it, resumes an agent, stops one, or adds
   capacity. An explanation of why something waits is not an action.
-- The dashboard draws the same views from the same health reading as
-  `builds health`.
 - The dashboard, at http://127.0.0.1:7787/, shows the hosts' load and disk, each
   repo's lanes and worktrees, and the lists. Its buttons that change state work
   only from this Mac.
