@@ -463,7 +463,7 @@ internal object ElementList {
     private fun value(
         config: SemanticsConfiguration,
         field: CharSequence?,
-    ): Any? =
+    ): String? =
         field?.toString()
             ?: when (config.getOrNull(SemanticsProperties.ToggleableState)) {
                 ToggleableState.On -> "on"
