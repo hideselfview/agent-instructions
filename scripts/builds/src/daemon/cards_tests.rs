@@ -799,7 +799,7 @@ fn a_worktree_an_item_keeps_says_what_its_item_waits_on() {
     let open = KeptCard::Open(open.to_vec());
     assert_eq!(kept_state(&open), CardState::KeptWaiting);
     let said = kept_words(&page, item.clone(), &open);
-    assert_eq!(said.chip, Some("Waiting".to_string()));
+    assert_eq!(said.chip, Some("Blocked".to_string()));
     assert_eq!(
         said.note.as_deref(),
         Some(
@@ -811,7 +811,7 @@ fn a_worktree_an_item_keeps_says_what_its_item_waits_on() {
     ]);
     assert_eq!(kept_state(&met), CardState::KeptMet);
     let said = kept_words(&page, item, &met);
-    assert_eq!(said.chip, Some("Waits met".to_string()));
+    assert_eq!(said.chip, Some("Unblocked".to_string()));
     assert_eq!(
         said.note.as_deref(),
         Some(

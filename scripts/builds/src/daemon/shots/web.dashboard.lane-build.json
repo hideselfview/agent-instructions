@@ -2930,7 +2930,7 @@
         "started": null
        },
        "words": {
-        "chip": "Waiting",
+        "chip": "Blocked",
         "pill": null,
         "items": [
          {
@@ -2978,7 +2978,7 @@
         "started": null
        },
        "words": {
-        "chip": "Waiting",
+        "chip": "Blocked",
         "pill": null,
         "items": [
          {
@@ -3026,7 +3026,7 @@
         "started": null
        },
        "words": {
-        "chip": "Waiting",
+        "chip": "Blocked",
         "pill": null,
         "items": [
          {

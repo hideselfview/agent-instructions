@@ -371,8 +371,8 @@ impl CardState {
             CardState::InReview(review) => review.chip().to_string(),
             CardState::WaitsUnread => "Can't read what this worktree waits on".to_string(),
             CardState::Kept => "Ready".to_string(),
-            CardState::KeptWaiting => "Waiting".to_string(),
-            CardState::KeptMet => "Waits met".to_string(),
+            CardState::KeptWaiting => "Blocked".to_string(),
+            CardState::KeptMet => "Unblocked".to_string(),
         })
     }
 }
