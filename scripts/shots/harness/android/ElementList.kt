@@ -118,7 +118,7 @@ internal object ElementList {
             val holder =
                 listed
                     .filter { held -> held !in placed && holds(held.json, view) && listed.none { it.parent === held } }
-                    .minByOrNull { area(it.json) }
+                    .minByOrNull { box(it.json).let { room -> room.width * room.height } }
             val here = Listed(view, null)
             val at =
                 if (holder != null) {
@@ -210,8 +210,6 @@ internal object ElementList {
         element: JSONObject,
         view: JSONObject,
     ): Boolean = element.getString("role") == "other" && element.isNull("label") && box(element).holds(box(view), SLACK)
-
-    private fun area(element: JSONObject): Float = box(element).let { it.width * it.height }
 
     private fun element(
         node: SemanticsNode,
@@ -316,8 +314,8 @@ internal object ElementList {
 
     /**
      * Adds an element of role "link" after [text] for each link span (a LinkAnnotation) of the text it lists, with the
-     * span's words and its box from the text layout, as the Mac and iOS harnesses list a link of a text. The links
-     * are siblings of the text, in the order of their spans.
+     * span's words and its box from the text layout, as the Mac and iOS harnesses list a link of a text, as siblings
+     * of the text in the order of their spans. A text that the spans cover whole is left out: the board lists the link alone.
      */
     private fun listLinks(
         node: SemanticsNode,
@@ -331,7 +329,9 @@ internal object ElementList {
         val layout = textLayout(drawn)
         val box = drawn.wholeBox()
         val words = layout.layoutInput.text
-        for (span in words.getLinkAnnotations(0, words.length)) {
+        val spans = words.getLinkAnnotations(0, words.length)
+        if (spans.isNotEmpty() && words.indices.all { at -> spans.any { at >= it.start && at < it.end } }) listed.remove(text)
+        for (span in spans) {
             val room = layout.getPathForRange(span.start, span.end).getBounds()
             val rows = textRows(box, layout, layout.getLineForOffset(span.start), layout.getLineForOffset(span.end - 1))
             val bounds = Rect(box.left + room.left, rows.first, box.left + room.right, rows.second)
