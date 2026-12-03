@@ -14,6 +14,7 @@ use crate::host::{Host, LOCAL, Ssh};
 use crate::host_platform::Os;
 use crate::places::Places;
 use crate::remote::Transport;
+use std::path::Path;
 
 /// What a host has set up for builds' jobs, as `installed_script` prints it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,7 +211,7 @@ pub fn read_all_installed(places: &Places, ssh: &Ssh, hosts: &[Host]) -> Vec<Hos
 /// manager does not
 /// run or whose sccache config does not hold builds' cap, and each host that
 /// builds could not ask, with what went wrong.
-pub fn installed_findings(reads: &[HostInstalled]) -> Vec<crate::health::Advice> {
+pub fn installed_findings(home: &Path, reads: &[HostInstalled]) -> Vec<crate::health::Advice> {
     let local = reads.iter().find(|read| read.host == LOCAL);
     let mut out = Vec::new();
     for read in reads {
@@ -226,7 +227,13 @@ pub fn installed_findings(reads: &[HostInstalled]) -> Vec<crate::health::Advice>
             }
         };
         let setup = if name == LOCAL {
-            "builds install".to_string()
+            // `builds install` refuses to run as the installed program, which
+            // is how the person or an agent runs it, so the command builds
+            // and installs the main checkout's.
+            crate::main_checkout::install_command(&crate::main_checkout::main_checkout_path(
+                home,
+                "agent-instructions",
+            ))
         } else {
             format!("builds host setup {name}")
         };

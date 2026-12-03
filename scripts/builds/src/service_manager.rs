@@ -105,11 +105,19 @@ impl Manager {
     /// Stops the server's job, which the manager has loaded.
     pub fn stop(self, system: &System, uid: u32) -> Result<()> {
         match self.os {
+            // Another install may stop the job between the caller's read of
+            // it and this bootout, which then fails with "No such process":
+            // the job is stopped, as this call meant, so only a job that is
+            // still loaded makes it fail.
             Os::Mac => run(
                 system,
                 Program::Launchctl,
                 &["bootout", &format!("gui/{uid}/{}", self.label)],
-            ),
+            )
+            .or_else(|failure| match self.read_job(system, uid)? {
+                None => Ok(()),
+                Some(_) => Err(failure),
+            }),
             Os::Linux => run(
                 system,
                 Program::Systemctl,

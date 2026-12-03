@@ -162,7 +162,7 @@ fn a_host_whose_builds_is_not_this_macs_is_a_finding() {
     };
     let hosts = [Host::local(), m1.clone(), gone];
     // A host that does not answer gets a finding that says why.
-    let all = installed_findings(&read_all_installed(&places, &ssh, &hosts));
+    let all = installed_findings(Path::new("/h"), &read_all_installed(&places, &ssh, &hosts));
     assert!(
         all.iter().any(|advice| advice
             .text
@@ -173,7 +173,7 @@ fn a_host_whose_builds_is_not_this_macs_is_a_finding() {
     // Neither home has builds' sccache plist, so each also has its sccache
     // finding; this test reads m1's builds ones.
     let findings = || -> Vec<crate::health::Advice> {
-        installed_findings(&read_all_installed(&places, &ssh, &hosts))
+        installed_findings(Path::new("/h"), &read_all_installed(&places, &ssh, &hosts))
             .into_iter()
             .filter(|advice| {
                 advice.text.starts_with("host m1 has no builds")
@@ -189,6 +189,7 @@ fn a_host_whose_builds_is_not_this_macs_is_a_finding() {
         "{found:?}"
     );
     assert_eq!(found[0].command.as_deref(), Some("builds host setup m1"));
+    crate::command::assert_runs_as_written(found[0].command.as_deref().unwrap());
 
     crate::host_setup::install_program(&ssh, &m1, &scratch.builds_program()).unwrap();
     assert_eq!(findings(), [], "m1 has this Mac's builds");
@@ -206,7 +207,7 @@ fn a_host_whose_builds_is_not_this_macs_is_a_finding() {
 
 /// When launchd does not run a Mac's sccache server, that Mac gets a
 /// finding. A host's finding names `builds host setup`, and this Mac's
-/// finding names `builds install`. read_all_installed reports that launchd
+/// finding names the main checkout's install.sh. read_all_installed reports that launchd
 /// does not run sccache when the home has no plist from builds.
 #[test]
 fn a_host_whose_sccache_runs_outside_launchd_is_a_finding() {
@@ -221,10 +222,10 @@ fn a_host_whose_sccache_runs_outside_launchd_is_a_finding() {
         read: Ok(installed(under)),
     };
     assert_eq!(
-        installed_findings(&[read(LOCAL, true), read("m1", true)]),
+        installed_findings(Path::new("/h"), &[read(LOCAL, true), read("m1", true)]),
         []
     );
-    let found = installed_findings(&[read(LOCAL, false), read("m1", false)]);
+    let found = installed_findings(Path::new("/h"), &[read(LOCAL, false), read("m1", false)]);
     let shown: Vec<(bool, Option<&str>)> = found
         .iter()
         .map(|advice| (advice.text.contains("sccache"), advice.command.as_deref()))
@@ -232,7 +233,7 @@ fn a_host_whose_sccache_runs_outside_launchd_is_a_finding() {
     assert_eq!(
         shown,
         [
-            (true, Some("builds install")),
+            (true, Some("/h/dev/agent-instructions/install.sh")),
             (true, Some("builds host setup m1"))
         ]
     );
@@ -292,7 +293,7 @@ esac"#,
         &ssh,
         &[host("m1"), host("m2"), host("m3"), host("m4")],
     ));
-    let findings = installed_findings(&installed);
+    let findings = installed_findings(Path::new("/h"), &installed);
     assert_eq!(findings.len(), 3, "{findings:?}");
     assert!(
         findings[0].text.contains("host m1 (pid 2914)")
@@ -306,13 +307,13 @@ esac"#,
     );
     assert!(findings[2].text.starts_with("host m4 has no builds at"));
     installed[0].read = Err("the local probe failed".into());
-    let without_local = installed_findings(&installed);
+    let without_local = installed_findings(Path::new("/h"), &installed);
     assert_eq!(&without_local[1..], &findings);
 }
 
 /// A Mac whose sccache config does not hold builds' cap, such as a host that
 /// kept the old cap when builds raised it, gets a finding: a host's finding
-/// names `builds host setup`, and this Mac's finding names `builds install`.
+/// names `builds host setup`, and this Mac's finding names the main checkout's install.sh.
 /// read_all_installed reads each home's config.
 #[test]
 fn a_host_whose_sccache_config_does_not_hold_builds_cap_is_a_finding() {
@@ -341,10 +342,10 @@ fn a_host_whose_sccache_config_does_not_hold_builds_cap_is_a_finding() {
         }),
     };
     assert_eq!(
-        installed_findings(&[read(LOCAL, true), read("m1", true)]),
+        installed_findings(Path::new("/h"), &[read(LOCAL, true), read("m1", true)]),
         []
     );
-    let found = installed_findings(&[read(LOCAL, false), read("m1", false)]);
+    let found = installed_findings(Path::new("/h"), &[read(LOCAL, false), read("m1", false)]);
     let shown: Vec<(&str, Option<&str>)> = found
         .iter()
         .map(|advice| (advice.text.as_str(), advice.command.as_deref()))
@@ -358,7 +359,7 @@ fn a_host_whose_sccache_config_does_not_hold_builds_cap_is_a_finding() {
         shown[0].0.starts_with(&format!("this Mac's {says}")),
         "{shown:?}"
     );
-    assert_eq!(shown[0].1, Some("builds install"));
+    assert_eq!(shown[0].1, Some("/h/dev/agent-instructions/install.sh"));
     assert!(
         shown[1].0.starts_with(&format!("host m1's {says}")),
         "{shown:?}"
@@ -403,10 +404,16 @@ fn a_server_whose_running_cap_differs_from_its_config_is_a_finding() {
             sccache: running.map(|cap| listening(2914, cap, true)),
         }),
     };
-    let without_listener = installed_findings(&[read(LOCAL, Some(cap_bytes())), read("m1", None)]);
+    let without_listener = installed_findings(
+        Path::new("/h"),
+        &[read(LOCAL, Some(cap_bytes())), read("m1", None)],
+    );
     assert_eq!(without_listener.len(), 1, "{without_listener:?}");
     assert!(without_listener[0].text.contains(SCCACHE_OUTSIDE_SERVICE));
-    let found = installed_findings(&[read(LOCAL, Some(old)), read("m1", Some(old))]);
+    let found = installed_findings(
+        Path::new("/h"),
+        &[read(LOCAL, Some(old)), read("m1", Some(old))],
+    );
     let shown: Vec<(&str, Option<&str>)> = found
         .iter()
         .map(|advice| (advice.text.as_str(), advice.command.as_deref()))
@@ -418,7 +425,7 @@ fn a_server_whose_running_cap_differs_from_its_config_is_a_finding() {
             .starts_with("this Mac's sccache server runs with a cap of 50.0G"),
         "{shown:?}"
     );
-    assert_eq!(shown[0].1, Some("builds install"));
+    assert_eq!(shown[0].1, Some("/h/dev/agent-instructions/install.sh"));
     assert!(
         shown[1]
             .0

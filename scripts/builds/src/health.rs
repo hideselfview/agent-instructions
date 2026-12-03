@@ -1967,6 +1967,7 @@ impl Scanned {
 /// health` and the dashboard each add these findings to the ones `assess`
 /// returns.
 pub fn host_findings(
+    home: &Path,
     scanned: &Scanned,
     busy: &[crate::stuck::HostBusy],
     refusals: &[crate::host::Refusal],
@@ -2003,7 +2004,7 @@ pub fn host_findings(
                         != crate::host::Refused::AppBuilds(crate::host::AppFault::UiAutomation)
                 })
                 .map(crate::host::refusal_finding)
-                .chain(crate::host_installed::installed_findings(installed))
+                .chain(crate::host_installed::installed_findings(home, installed))
                 .chain(crate::ui_test_settings::findings(refusals, installed))
                 .chain(crate::host_display::findings(&scanned.scans, locks))
                 .map(|advice| Finding::new(FindingKind::Host, advice)),
@@ -2588,6 +2589,7 @@ fn report(
     let refusals = crate::host::refusals(&tool.places)?;
     let installed = crate::host_installed::read_all_installed(&tool.places, &ssh, &hosts);
     health.findings.extend(host_findings(
+        &tool.places.home,
         &scanned,
         &busy,
         &refusals,
@@ -3802,7 +3804,14 @@ mod tests {
             host: "m1".to_string(),
             read: crate::stuck::HostRead::ScanFailed("ssh failed".to_string()),
         }];
-        let found = host_findings(&nothing_scanned(), &busy, &[refusal], &[], &[]);
+        let found = host_findings(
+            Path::new("/h"),
+            &nothing_scanned(),
+            &busy,
+            &[refusal],
+            &[],
+            &[],
+        );
         assert_eq!(found.len(), 2, "{found:?}");
         assert_eq!(found[0].kind, FindingKind::Busy);
         assert!(found[0].advice.line().contains("ssh failed"));
@@ -3850,7 +3859,7 @@ mod tests {
             ),
         }];
 
-        let found = host_findings(&scanned, &busy, &[], &[], &[]);
+        let found = host_findings(Path::new("/h"), &scanned, &busy, &[], &[], &[]);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].kind, FindingKind::Busy);
         assert!(found[0].advice.line().contains("Permission denied"));
@@ -3927,7 +3936,14 @@ esac"#,
             at: 1_800_000_000,
             said: "A required plugin failed to load. Please ensure system content is up-to-date, try running 'xcodebuild -runFirstLaunch'.".to_string(),
         };
-        let found = host_findings(&nothing_scanned(), &[], &[refusal], &[], &[]);
+        let found = host_findings(
+            Path::new("/h"),
+            &nothing_scanned(),
+            &[],
+            &[refusal],
+            &[],
+            &[],
+        );
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].kind, FindingKind::Host);
         assert_eq!(
@@ -3958,7 +3974,14 @@ esac"#,
             crate::host::refusal_finding(&refusal).command.as_deref(),
             Some("builds host setup m1")
         );
-        let found = host_findings(&nothing_scanned(), &[], &[refusal], &[], &[]);
+        let found = host_findings(
+            Path::new("/h"),
+            &nothing_scanned(),
+            &[],
+            &[refusal],
+            &[],
+            &[],
+        );
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(
             found[0].advice.command.as_deref(),
