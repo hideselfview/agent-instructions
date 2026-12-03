@@ -5,9 +5,10 @@
 //! them built in main and in its app checkouts, one or more worktrees per lane
 //! (mac, android) that builds hands to no agent and whose names are not side
 //! worktrees', which agents take turns in by holding a checkout's lock,
-//! <root>/<repo>/app-<app>.locks/<checkout>; see APP BUILDS in help.txt. Nothing here enforces who builds what: the caps
-//! bound whatever a checkout builds, and the floor bounds every checkout but
-//! main and the folders an app checkout's lane builds into.
+//! <root>/<repo>/app-<app>.locks/<checkout> (lane.rs, queue.rs). Nothing here
+//! enforces who builds what: the caps bound whatever a checkout builds, and
+//! the floor bounds every checkout but main and the folders an app
+//! checkout's lane builds into.
 
 use std::path::Path;
 

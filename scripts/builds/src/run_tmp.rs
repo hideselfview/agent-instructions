@@ -5,7 +5,7 @@
 //! the `tempfile` crate, the profile folder of the Chrome that the shots
 //! checker starts, Gradle and xcodebuild. Left alone, TMPDIR is the system's
 //! temporary folder, on a volume whose file changes fseventsd logs and spends
-//! CPU on. The build volume has no such log (`builds help`, HOSTS), so each
+//! CPU on. The build volume has no such log (fsevents_log.rs), so each
 //! run of a command that starts build work (`Command::makes_run_folder`)
 //! makes `<build volume>/.tmp/<run>`, points its own TMPDIR at it before any thread starts, and every process it
 //! starts inherits that. The run deletes the folder when it ends. Health

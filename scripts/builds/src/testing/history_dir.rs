@@ -1,5 +1,5 @@
 //! The folder of a test that replays FSEvents history. A test run's temporary
-//! folder is on the build volume, which keeps none (`builds help`, HOSTS), so
+//! folder is on the build volume, which keeps none (fsevents_log.rs), so
 //! such a test makes its folder in `~/Library/Caches/builds-tests/<run id>`,
 //! the one place outside the run's temporary folder where the tests' sandbox
 //! lets a test make a folder (tests/no-machine-temp.sh).

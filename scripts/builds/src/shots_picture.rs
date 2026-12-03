@@ -5,7 +5,7 @@
 //! when none holds it. The run is `builds app-build <repo> <ref> --shots
 //! <scene>`, which takes its turn in the lane's queue and draws only the
 //! boards, and shoots only the app trees, that the repo's picture folder lacks
-//! (`builds help`, APP BUILDS).
+//! (shots_cache.rs, app_tree.rs).
 
 use crate::daemon::component_shots::{Side, picture_file};
 use crate::fail;
