@@ -317,6 +317,7 @@ pub fn cmd_cargo(
             .map_or(dir.clone(), |c| c.top.clone())
             .display()
     );
+    let worktree = checkout.as_ref().map(|c| c.top.display().to_string());
     let standing = crate::reservations::Standing::of(
         crate::reservations::priority_of(&places, checkout.as_ref())?,
         person,
@@ -353,7 +354,14 @@ pub fn cmd_cargo(
             cargo_place::note_runs_here(named.as_deref(), &why);
             (
                 Choice::Here(why),
-                Reserved::Held(reserve_here(&places, &ssh, standing, &what, booking, &say)?),
+                Reserved::Held(reserve_here(
+                    &places,
+                    &ssh,
+                    standing,
+                    (&what, worktree.as_deref()),
+                    booking,
+                    &say,
+                )?),
             )
         }
         (Cores::Books(booking), None) => {
@@ -385,6 +393,7 @@ pub fn cmd_cargo(
                     macos: macos.as_deref(),
                     standing,
                     what: &what,
+                    worktree: worktree.as_deref(),
                     booking,
                 },
                 &say,
@@ -433,7 +442,14 @@ pub fn cmd_cargo(
             &mut reservation,
             Reserved::Inherited(cores),
         ));
-        reservation = Reserved::Held(reserve_here(&places, &ssh, standing, &what, booking, &say)?);
+        reservation = Reserved::Held(reserve_here(
+            &places,
+            &ssh,
+            standing,
+            (&what, worktree.as_deref()),
+            booking,
+            &say,
+        )?);
     }
     let cores = reservation.cores();
     let (host, load) = match (&job, picked) {
@@ -908,7 +924,7 @@ pub fn reserve_here(
     places: &Places,
     ssh: &crate::host::Ssh,
     standing: crate::reservations::Standing,
-    what: &str,
+    (what, worktree): (&str, Option<&str>),
     booking: &crate::reservations::Booking,
     say: &dyn Fn(String),
 ) -> Result<crate::reservations::Reservation> {
@@ -924,6 +940,7 @@ pub fn reserve_here(
             booking,
             standing,
             what,
+            worktree,
             hosts: &hosts,
             preferred: None,
             simulators: 0,
@@ -1108,6 +1125,7 @@ mod tests {
                     crate::reservations::Priority::Normal,
                 ),
                 what: "a step",
+                worktree: None,
                 hosts: &hosts,
                 preferred: None,
                 simulators: 0,

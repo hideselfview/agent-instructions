@@ -146,6 +146,23 @@ fn queued(from: &str, command: &str) -> Queued {
     }
 }
 
+/// A page with no core ledger and no item that names a builder.
+fn quiet() -> Cores<'static> {
+    Cores {
+        jobs: &[],
+        builder_of: &|_| None,
+    }
+}
+
+/// The builder the lists name for the worktree of side-5.
+fn builder_of_side_5(worktree: &str) -> Option<Builder> {
+    (worktree == "/d/bae-worktrees/side-5").then(|| Builder {
+        agent: Some("e69a062e".into()),
+        worktree: "side-5".into(),
+        branch: Some("mac-alerts-branch".into()),
+    })
+}
+
 #[test]
 fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
     let mut app = checkout("app-1", Some("mac"), None);
@@ -179,7 +196,21 @@ fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
             queued("/d/bae-main", "builds build-app bae mac"),
         ],
     );
-    let lanes = build(&page).unwrap();
+    let jobs = [CoreJob {
+        what: "bae's app-1, step macos-tests".into(),
+        worktree: Some("/d/bae-worktrees/side-5".into()),
+        builder: builder_of_side_5("/d/bae-worktrees/side-5"),
+        step: Step::Waiting {
+            hosts: vec!["m1".into()],
+            cores: 4,
+            minutes: 3,
+        },
+    }];
+    let cores = Cores {
+        jobs: &jobs,
+        builder_of: &builder_of_side_5,
+    };
+    let lanes = build(&page, &cores).unwrap();
     assert_eq!(lanes.len(), 1);
     let lane = &lanes[0].checkouts[0];
     assert_eq!(lane.checked_out, "detached at 9e8d3d5");
@@ -187,7 +218,12 @@ fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
     assert_eq!(
         lane.now,
         Now::Building {
-            who: "mac-alerts".into(),
+            builder: builder_of_side_5("/d/bae-worktrees/side-5").map(Box::new),
+            step: Some(Box::new(Step::Waiting {
+                hosts: vec!["m1".into()],
+                cores: 4,
+                minutes: 3,
+            })),
             branch: None,
             run: Some(RunTimes {
                 moved_at: 0,
@@ -243,7 +279,7 @@ fn a_lock_only_leftover_processes_hold_is_stuck_and_a_running_build_is_not() {
         Vec::new(),
     );
     assert_eq!(
-        build(&stuck).unwrap()[0].checkouts[0].now,
+        build(&stuck, &quiet()).unwrap()[0].checkouts[0].now,
         Now::Stuck {
             minutes: 37 * 60,
             running: vec!["adb -L tcp:5037".into()]
@@ -257,7 +293,7 @@ fn a_lock_only_leftover_processes_hold_is_stuck_and_a_running_build_is_not() {
         Vec::new(),
     );
     assert!(matches!(
-        build(&building).unwrap()[0].checkouts[0].now,
+        build(&building, &quiet()).unwrap()[0].checkouts[0].now,
         Now::Building { .. }
     ));
 }
@@ -268,7 +304,7 @@ fn a_free_lock_is_idle_and_the_mac_lane_comes_first() {
     android.git = None;
     let mac = checkout("app-1", Some("mac"), None);
     let page = repo(vec![android, mac], Vec::new(), Vec::new());
-    let lanes = build(&page).unwrap();
+    let lanes = build(&page, &quiet()).unwrap();
     assert_eq!(
         lanes.iter().map(|l| l.lane.as_str()).collect::<Vec<_>>(),
         vec!["mac", "android"]
@@ -301,7 +337,7 @@ fn branch_built_by(command: &str) -> Option<String> {
     app.activity.processes = vec![process("xcodebuild")];
     let mut held = lock("app-1", 3, "/d/bae-worktrees/side-5", &[]);
     held.holder.as_mut().unwrap().command = command.into();
-    match build(&repo(vec![app], vec![held], vec![]))
+    match build(&repo(vec![app], vec![held], vec![]), &quiet())
         .unwrap()
         .remove(0)
         .checkouts
@@ -569,7 +605,7 @@ fn a_lane_has_a_row_for_each_checkout_here_and_for_each_on_another_mac() {
         vec![remote, lock("app-1", 6, "/d/bae-worktrees/side-5", &[])],
         Vec::new(),
     );
-    let lanes = build(&page).unwrap();
+    let lanes = build(&page, &quiet()).unwrap();
     assert_eq!(lanes.len(), 1);
     let rows: Vec<(&str, bool)> = lanes[0]
         .checkouts
@@ -610,7 +646,7 @@ fn a_checkout_builds_added_says_why_and_the_lane_lists_what_builds_removed() {
         removed_by_builds: vec![change("m1:builds-mac-2", "no build used it for 61 minutes")],
         build_app: true,
     }];
-    let lanes = build(&page).unwrap();
+    let lanes = build(&page, &quiet()).unwrap();
     let added: Vec<Option<&str>> = lanes[0]
         .checkouts
         .iter()
@@ -628,7 +664,7 @@ fn a_lane_with_checkouts_and_no_record_fails_the_page() {
         Vec::new(),
     );
     page.lanes.clear();
-    let Err(error) = build(&page) else {
+    let Err(error) = build(&page, &quiet()) else {
         panic!("the page has no record of the mac lane");
     };
     let text = error.text();

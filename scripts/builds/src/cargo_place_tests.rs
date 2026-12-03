@@ -323,6 +323,7 @@ fn chosen_with(
             macos: None,
             standing: crate::reservations::Standing::waits(crate::reservations::Priority::Normal),
             what: "a test",
+            worktree: None,
             booking: &crate::testing::booking(),
         },
         &|_| {},

@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use super::cards::{ItemWait, QueuedBuild};
+use super::core_jobs::{Builder, CoreJob, Step};
 use super::model::{CheckoutPage, RepoPage};
 use crate::fail::Result;
 use crate::health::{Holder, LockHealth};
@@ -24,9 +25,12 @@ pub enum Now {
     Idle,
     /// A build holds the lock and its programs run.
     Building {
-        /// The claim of the worktree it was started from, else that
-        /// worktree's name, else "A build".
-        who: String,
+        /// The agent, worktree and branch of the item that runs in the
+        /// worktree it was started from; None when it names no worktree.
+        builder: Option<Box<Builder>>,
+        /// Whether its step runs or waits for cores, from the core ledger;
+        /// None when no job of the worktree is in the ledger.
+        step: Option<Box<Step>>,
         /// The branch (or ref) the running build is for, read from the
         /// build's own command line; None when it names none.
         branch: Option<String>,
@@ -279,20 +283,41 @@ fn started_from(repo: &RepoPage, from: Option<&str>) -> Option<String> {
     })
 }
 
-fn who(repo: &RepoPage, from: Option<&str>) -> String {
-    let Some(from) = from else {
-        return "A build".into();
-    };
-    let name = from.rsplit('/').next().unwrap_or(from);
-    match find(repo, name).and_then(|c| c.claim.as_ref()) {
-        Some(claim) => claim.who.clone(),
-        None => name.to_string(),
+/// The jobs of the core ledger, and how to name who a worktree's job is for.
+pub struct Cores<'a> {
+    pub jobs: &'a [CoreJob],
+    pub builder_of: &'a dyn Fn(&str) -> Option<Builder>,
+}
+
+impl Cores<'_> {
+    /// Who builds in <from>, the worktree a build started from: the item
+    /// that runs there, else the worktree alone.
+    fn builder(&self, from: &str) -> Builder {
+        (self.builder_of)(from).unwrap_or_else(|| Builder {
+            agent: None,
+            worktree: from.rsplit('/').next().unwrap_or(from).to_string(),
+            branch: None,
+        })
+    }
+
+    /// Where the step of <from> stands in the ledger: waiting when any job of
+    /// the worktree waits, else running.
+    fn step(&self, from: &str) -> Option<Step> {
+        let mut of = self
+            .jobs
+            .iter()
+            .filter(|job| job.worktree.as_deref() == Some(from));
+        let first = of.next()?;
+        let waiting = std::iter::once(first)
+            .chain(of)
+            .find(|job| matches!(job.step, Step::Waiting { .. }));
+        Some(waiting.unwrap_or(first).step.clone())
     }
 }
 
 /// What a holder of a lock builds now, as a row says it.
 fn now_of(
-    repo: &RepoPage,
+    cores: &Cores,
     holder: Option<&Holder>,
     programs: Vec<Program>,
     cpu: f64,
@@ -305,7 +330,15 @@ fn now_of(
             running: holder.running.iter().map(|r| plain_command(r)).collect(),
         },
         Some(holder) => Now::Building {
-            who: who(repo, holder.started_from.as_deref()),
+            builder: holder
+                .started_from
+                .as_deref()
+                .map(|from| Box::new(cores.builder(from))),
+            step: holder
+                .started_from
+                .as_deref()
+                .and_then(|from| cores.step(from))
+                .map(Box::new),
             branch: branch_of(&holder.command),
             run: holder.run.clone(),
             programs,
@@ -331,7 +364,7 @@ fn programs_of<'a>(names: impl Iterator<Item = &'a str>) -> Vec<Program> {
 }
 
 /// The row of the app checkout <c>.
-fn local_row(repo: &RepoPage, c: &CheckoutPage, lane: &str) -> AppBuild {
+fn local_row(repo: &RepoPage, cores: &Cores, c: &CheckoutPage, lane: &str) -> AppBuild {
     let holder = repo
         .locks
         .iter()
@@ -353,13 +386,13 @@ fn local_row(repo: &RepoPage, c: &CheckoutPage, lane: &str) -> AppBuild {
         disk_kib: c.total_kib,
         remote: false,
         added_by_builds: None,
-        now: now_of(repo, holder, programs, c.activity.cpu, c.activity.memory),
+        now: now_of(cores, holder, programs, c.activity.cpu, c.activity.memory),
     }
 }
 
 /// The row of the checkout <lock> is for on another Mac: only the lock and
 /// its holder are known here.
-fn remote_row(repo: &RepoPage, lock: &LockHealth) -> AppBuild {
+fn remote_row(cores: &Cores, lock: &LockHealth) -> AppBuild {
     let programs = lock
         .holder
         .as_ref()
@@ -381,7 +414,7 @@ fn remote_row(repo: &RepoPage, lock: &LockHealth) -> AppBuild {
         disk_kib: None,
         remote: true,
         added_by_builds: None,
-        now: now_of(repo, lock.holder.as_ref(), programs, 0.0, 0),
+        now: now_of(cores, lock.holder.as_ref(), programs, 0.0, 0),
     }
 }
 
@@ -415,7 +448,7 @@ fn waiting_in(repo: &RepoPage, lane: &str) -> Vec<Waiting> {
 /// the only thing read from here), each with when and why builds added it,
 /// the lane's queue, and the checkouts builds removed from it lately. Fails
 /// for a lane with checkouts whose record (`RepoPage::lanes`) the page lacks.
-pub fn build(repo: &RepoPage) -> Result<Vec<AppLane>> {
+pub fn build(repo: &RepoPage, cores: &Cores) -> Result<Vec<AppLane>> {
     let mut found: Vec<AppLane> = Vec::new();
     // Every lane the page shows a checkout or a lock of, and every lane it
     // has a record of, in the platforms' order.
@@ -438,7 +471,7 @@ pub fn build(repo: &RepoPage) -> Result<Vec<AppLane>> {
             .checkouts
             .iter()
             .filter(|c| c.live && c.app_checkout && c.app_lane.as_deref() == Some(word))
-            .map(|c| local_row(repo, c, word))
+            .map(|c| local_row(repo, cores, c, word))
             .collect();
         checkouts.sort_by(|a, b| a.checkout.cmp(&b.checkout));
         checkouts.extend(
@@ -447,7 +480,7 @@ pub fn build(repo: &RepoPage) -> Result<Vec<AppLane>> {
                 .filter(|l| {
                     l.lane.word() == word && crate::app_remote::split(&l.checkout).is_some()
                 })
-                .map(|l| remote_row(repo, l)),
+                .map(|l| remote_row(cores, l)),
         );
         if checkouts.is_empty() {
             continue;

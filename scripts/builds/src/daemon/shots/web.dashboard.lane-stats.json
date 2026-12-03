@@ -1304,6 +1304,7 @@
    "compile_cache": [],
    "compile_cache_error": null,
    "warm_stop_errors": [],
+   "core_waits": [],
    "repos": [
     {
      "name": "bae",
@@ -1324,7 +1325,12 @@
          "added_by_builds": null,
          "now": {
           "state": "building",
-          "who": "spinner-role",
+          "builder": {
+           "agent": null,
+           "worktree": "spinner-role",
+           "branch": null
+          },
+          "step": null,
           "branch": "spinner-role",
           "run": {
            "moved_at": 1794696540,
@@ -1353,7 +1359,12 @@
          "added_by_builds": null,
          "now": {
           "state": "building",
-          "who": "mac-742",
+          "builder": {
+           "agent": null,
+           "worktree": "mac-742",
+           "branch": null
+          },
+          "step": null,
           "branch": "mac-742",
           "run": {
            "moved_at": 1794696060,
@@ -1431,7 +1442,12 @@
          "added_by_builds": null,
          "now": {
           "state": "building",
-          "who": "android-scrim",
+          "builder": {
+           "agent": null,
+           "worktree": "android-scrim",
+           "branch": null
+          },
+          "step": null,
           "branch": "android-scrim",
           "run": {
            "moved_at": 1794696720,

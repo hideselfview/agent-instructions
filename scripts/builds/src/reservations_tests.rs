@@ -29,6 +29,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         booking: &BOOKING,
         standing: Standing::waits(Priority::Normal),
         what: "a test",
+        worktree: None,
         hosts,
         preferred,
         simulators: 0,
@@ -467,6 +468,7 @@ fn a_host_admits_a_job_only_at_normal_pressure() {
         host: "mac".to_string(),
         cores: 4,
         what: "a test".to_string(),
+        worktree: None,
         from: String::new(),
         priority: Priority::Normal,
         started: 100,
@@ -565,7 +567,7 @@ fn queue_cargo(places: &Places, host: &str) {
             u128::MAX,
             std::process::id()
         )),
-        format!("normal\tcargo\t4\ta test\t{host}\n"),
+        format!("normal\tcargo\t4\ta test\t\t{host}\n"),
     )
     .unwrap();
 }

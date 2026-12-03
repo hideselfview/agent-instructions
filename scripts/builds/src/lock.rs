@@ -488,6 +488,7 @@ impl Held {
                 booking,
                 standing: crate::reservations::Standing::of(priority, self.person.is_some()),
                 what: &what,
+                worktree: self.worktree.as_deref(),
                 hosts: &[crate::reservations::Capacity {
                     host: host.name.clone(),
                     cores: host.cores,

@@ -15,6 +15,7 @@ pub mod cards;
 pub mod client;
 pub mod color_group;
 pub mod component_shots;
+pub mod core_jobs;
 
 pub mod designs;
 mod designs_headings;

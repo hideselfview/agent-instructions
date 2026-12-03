@@ -1613,8 +1613,22 @@ impl Model {
             }
             repo.checkouts.push(checkout);
         }
+        let (_, loaded) = self.lists.current();
+        let loaded: &[crate::lists::store::Loaded] = match &*loaded {
+            Ok(loaded) => loaded,
+            Err(_) => &[],
+        };
+        let builder_of =
+            |worktree: &str| super::core_jobs::builder_of(&self.places, loaded, worktree);
+        let ledger = crate::reservations::read(&self.places)?;
+        let core_jobs = super::core_jobs::jobs(&ledger, &builder_of, crate::job_claim::now_nanos());
+        let core_waits = super::core_jobs::waiting(&core_jobs);
+        let cores = super::app_builds::Cores {
+            jobs: &core_jobs,
+            builder_of: &builder_of,
+        };
         for repo in &mut repos {
-            repo.app_builds = super::app_builds::build(repo)?;
+            repo.app_builds = super::app_builds::build(repo, &cores)?;
         }
         let mut health = last_health.map(|health| health.as_ref().clone());
         if let Some(health) = &mut health {
@@ -1651,6 +1665,7 @@ impl Model {
             compile_cache: state.compile_cache,
             compile_cache_error: state.compile_cache_error,
             warm_stop_errors: state.warm_stop_errors,
+            core_waits,
             repos,
         })
     }
@@ -2160,6 +2175,8 @@ pub struct Page {
     /// The hosts whose idle devices or daemons could not be stopped, each
     /// with what went wrong.
     pub warm_stop_errors: Vec<(String, String)>,
+    /// The jobs of the core ledger that wait for cores, in line order.
+    pub core_waits: Vec<super::core_jobs::CoreJob>,
     pub repos: Vec<RepoPage>,
 }
 

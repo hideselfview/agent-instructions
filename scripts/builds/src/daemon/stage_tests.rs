@@ -24,6 +24,7 @@ fn state() -> Value {
         "compile_cache": [],
         "compile_cache_error": null,
         "warm_stop_errors": [],
+        "core_waits": [],
         "repos": [],
     })
 }

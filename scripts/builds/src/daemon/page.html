@@ -221,6 +221,11 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .lane-now { flex: 1; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
 .lane-now .who { font-weight: 600; }
 .lane-now .use { font: 12px var(--mono); }
+.cores-list { margin: 0 16px 8px; font: 12px var(--mono); }
+.cores-title { font-weight: 600; }
+.core-job { display: flex; gap: 12px; flex-wrap: wrap; }
+.core-step { color: var(--bad); }
+.core-what { color: var(--muted); overflow-wrap: anywhere; }
 .lane-now .procs { font: 12px var(--mono); overflow-wrap: anywhere; }
 .lane-now .step { font: 500 12px var(--mono); overflow-wrap: anywhere; }
 .lane-now .waited { font-size: 12px; color: var(--muted); }
@@ -362,6 +367,7 @@ a.l-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
 </header>
 <section id="findings" class="attn"></section>
 <div id="errors"></div>
+<div id="cores"></div>
 <main id="view"><div class="loading">Reading the checkouts</div></main>
 </div>
 <aside class="lists" id="lists" aria-label="Lists">
@@ -773,11 +779,30 @@ function hours(minutes) {
 // keeps beside its lock (holder_run.rs); a build that keeps none shows none.
 // A checkout on another Mac shows no CPU and memory: the daemon on this Mac
 // reads only its lock.
+// Who a core-ledger job is for: its agent, worktree and branch.
+function builderWords(builder, none) {
+  if (!builder) return none;
+  return [builder.agent ? "agent " + builder.agent : null, builder.worktree, builder.branch].filter(Boolean).join(" · ");
+}
+// Where a job stands in the core ledger.
+function stepWords(step) {
+  if (step.state === "running") return "runs on " + step.cores + " cores of " + step.host;
+  return "waits " + step.minutes + "m for " + step.cores + " cores on " + step.hosts.join(" or ");
+}
+// Every job that waits for cores, in line order.
+function coresView() {
+  const rows = state.core_waits.map(job => h("div", {class: "core-job"},
+    h("span", {class: "core-step"}, stepWords(job.step)),
+    h("span", {class: "core-who"}, builderWords(job.builder, job.worktree || "no worktree")),
+    h("span", {class: "core-what"}, job.what)));
+  document.getElementById("cores").replaceChildren(
+    ...(rows.length ? [h("div", {class: "cores-list"}, h("div", {class: "cores-title"}, "Waiting for cores"), ...rows)] : []));
+}
 function checkoutNow(ab) {
   const now = ab.now, run = now.run;
   if (now.state === "building") {
     return [
-      h("div", {class: "who"}, now.who + " is building"),
+      h("div", {class: "who"}, builderWords(now.builder, "A build") + (now.step ? " " + stepWords(now.step) : " is building")),
       run && run.step ? h("div", {class: "step"}, run.step.name + ", " + run.step.minutes + "m") : null,
       h("div", {class: "procs"}, run ? [icon("build", 0, run.building_minutes + "m"), " · " + programs(now.programs)] : programs(now.programs)),
       run ? h("div", {class: "waited"}, "Waited " + run.waited_minutes + "m for a checkout") : null,
@@ -1352,6 +1377,7 @@ function render() {
   document.getElementById("top").replaceChildren(loadFigure(state.load, state.hosts.length ? "local" : null), ...state.hosts.map(hostLoadFigure), ...state.warm_stop_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot stop idle devices or daemons")))), ...(state.compile_cache_error ? [figure("bad line", state.compile_cache_error, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), h("span", {class: "v"}, "history not readable")))] : []),
     ...state.compile_cache.map(r => cacheFigure(r, state.compile_cache.length > 1)), diskFigure(state.volume),
     ...lanes.map(w => waitFigure(w, lanes)), waitsFigure());
+  coresView();
   hookDetails();
   waitDetails();
   waitsDetails();

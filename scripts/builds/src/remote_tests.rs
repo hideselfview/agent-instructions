@@ -297,7 +297,7 @@ fn an_unreachable_named_host_fails_naming_it() {
         0,
         Some("gone"),
         Standing::waits(Priority::Normal),
-        "a job",
+        ("a job", None),
         &crate::testing::booking(),
     ) else {
         panic!("expected a failure");
@@ -310,7 +310,7 @@ fn an_unreachable_named_host_fails_naming_it() {
         0,
         Some("m1"),
         Standing::waits(Priority::Normal),
-        "a job",
+        ("a job", None),
         &crate::testing::booking(),
     )
     .unwrap();
@@ -324,7 +324,7 @@ fn an_unreachable_named_host_fails_naming_it() {
         0,
         None,
         Standing::waits(Priority::Normal),
-        "a job",
+        ("a job", None),
         &crate::testing::booking(),
     )
     .unwrap();
@@ -346,7 +346,7 @@ fn a_picked_host_has_the_jobs_cores_reserved_until_the_pick_drops() {
         0,
         Some("m1"),
         Standing::waits(Priority::Normal),
-        "a job",
+        ("a job", None),
         &crate::testing::booking(),
     )
     .unwrap();

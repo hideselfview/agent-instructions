@@ -479,6 +479,8 @@ pub struct Placing<'a> {
     pub standing: reservations::Standing,
     /// What the command is, for the lines that name who holds cores.
     pub what: &'a str,
+    /// The worktree the command runs for.
+    pub worktree: Option<&'a str>,
     /// The cores the command books.
     pub booking: &'a reservations::Booking,
 }
@@ -516,7 +518,7 @@ pub fn choose(
         places,
         ssh,
         &hosts,
-        (placing.standing, placing.what),
+        (placing.standing, placing.what, placing.worktree),
         placing.booking,
         preferred,
         say,
@@ -542,7 +544,7 @@ pub fn reserve_among(
     places: &Places,
     ssh: &Ssh,
     hosts: &[(Host, u32)],
-    (standing, what): (reservations::Standing, &str),
+    (standing, what, worktree): (reservations::Standing, &str, Option<&str>),
     booking: &reservations::Booking,
     preferred: Option<&str>,
     say: &dyn Fn(String),
@@ -568,6 +570,7 @@ pub fn reserve_among(
             booking,
             standing,
             what,
+            worktree,
             hosts: &capacities,
             preferred,
             simulators: 0,

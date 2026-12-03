@@ -1314,7 +1314,7 @@ pub fn pick_host(
     floor_kib: u64,
     named: Option<&str>,
     standing: crate::reservations::Standing,
-    what: &str,
+    (what, worktree): (&str, Option<&str>),
     booking: &crate::reservations::Booking,
 ) -> Result<Picked> {
     let hosts = host::all(places)?;
@@ -1363,7 +1363,7 @@ pub fn pick_host(
         places,
         ssh,
         &hosts,
-        (standing, what),
+        (standing, what, worktree),
         booking,
         None,
         &|words| note(words),
@@ -1478,7 +1478,7 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
         tool.rules.floor_kib,
         request.host.as_deref(),
         standing,
-        &what,
+        (&what, source.to_str()),
         &booking,
     )?;
     note(picked.why);

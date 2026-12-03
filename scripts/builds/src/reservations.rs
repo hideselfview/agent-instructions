@@ -390,6 +390,8 @@ pub struct Ask<'a> {
     /// What the job is, for a line that names who holds or waits for cores:
     /// "bae's mac-1, step test".
     pub what: &'a str,
+    /// The worktree the job is for, which the dashboard names beside the job.
+    pub worktree: Option<&'a str>,
     /// The hosts that can take the job, in the order that breaks a tie: this
     /// Mac first.
     pub hosts: &'a [Capacity],
@@ -517,7 +519,7 @@ impl Reservation {
         ));
         std::fs::write(
             &path,
-            format!("{host}\t{cores}\ta test\ta test\tnormal\t0\t\n"),
+            format!("{host}\t{cores}\ta test\t\ta test\tnormal\t0\t\n"),
         )
         .unwrap();
         Reservation::for_test(path, host, cores)
@@ -733,6 +735,8 @@ pub struct Held {
     pub host: String,
     pub cores: u32,
     pub what: String,
+    /// The worktree its job is for, when it is for one.
+    pub worktree: Option<String>,
     /// What gave its cores (`Booking::from`).
     pub from: String,
     pub priority: Priority,
@@ -747,10 +751,11 @@ impl Held {
     /// The text of its record in the ledger.
     fn record(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             self.host,
             self.cores,
             field(&self.what),
+            field(self.worktree.as_deref().unwrap_or("")),
             field(&self.from),
             self.priority.word(),
             self.started,
@@ -769,6 +774,8 @@ pub struct Waiter {
     pub priority: Priority,
     pub job: Job,
     pub what: String,
+    /// The worktree it is for, when it is for one.
+    pub worktree: Option<String>,
     /// The cores it asks for, before a host's own cores cap them.
     pub cores: u32,
     /// The hosts that can take it.
@@ -926,7 +933,19 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
         };
         let fields: Vec<&str> = text.trim_end_matches('\n').split('\t').collect();
         match (name, &fields[..]) {
-            (Name::Reserved, [host, cores, what, from, priority, started, suspension]) => {
+            (
+                Name::Reserved,
+                [
+                    host,
+                    cores,
+                    what,
+                    worktree,
+                    from,
+                    priority,
+                    started,
+                    suspension,
+                ],
+            ) => {
                 let (Ok(cores), Ok(started)) = (cores.parse(), started.parse()) else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
@@ -941,13 +960,14 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     host: host.to_string(),
                     cores,
                     what: what.to_string(),
+                    worktree: (!worktree.is_empty()).then(|| worktree.to_string()),
                     from: from.to_string(),
                     priority,
                     started,
                     suspension,
                 });
             }
-            (Name::Waiting { joined, number }, [priority, job, cores, what, hosts]) => {
+            (Name::Waiting { joined, number }, [priority, job, cores, what, worktree, hosts]) => {
                 let (Some(job), Some(priority), Ok(cores)) =
                     (Job::parse(job), Priority::parse(priority), cores.parse())
                 else {
@@ -961,6 +981,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     job,
                     cores,
                     what: what.to_string(),
+                    worktree: (!worktree.is_empty()).then(|| worktree.to_string()),
                     hosts: hosts.split(',').map(str::to_string).collect(),
                 });
             }
@@ -1526,11 +1547,12 @@ fn reserve_polling(
     crate::whole_file::write(
         &waiting,
         format!(
-            "{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\n",
             ask.standing.priority.word(),
             ask.job.word(),
             ask.cores(1),
             field(ask.what),
+            field(ask.worktree.unwrap_or("")),
             hosts.join(",")
         ),
     )?;
@@ -1599,6 +1621,7 @@ fn reserve_polling(
                     host: host.clone(),
                     cores,
                     what: ask.what.to_string(),
+                    worktree: ask.worktree.map(str::to_string),
                     from: ask.booking.from.clone(),
                     priority: ask.standing.priority,
                     started: crate::job_claim::now_nanos(),

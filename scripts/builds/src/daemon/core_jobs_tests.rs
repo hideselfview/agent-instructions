@@ -1,0 +1,55 @@
+use super::*;
+use crate::testing::Scratch;
+
+/// A job that waits and a job that runs, both for one worktree, come out
+/// with their builder, the waiting one first with how long it waited and
+/// what it asks, the running one with its host and cores.
+#[test]
+fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
+    let scratch = Scratch::new("core-jobs");
+    let places = scratch.places();
+    let dir = crate::reservations::dir_of(&places);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pid = std::process::id();
+    let now: u128 = 1_790_000_000_000_000_000;
+    let joined = now - 3 * 60_000_000_000;
+    std::fs::write(
+        dir.join(format!("waiting.{joined:040}.{pid}.0")),
+        "normal\txcodebuild\t4\tbae's mac-1, step test\t/d/side-25\tm1,m2\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join(format!("reserved.{pid}.1")),
+        "m1\t2\tbuilds cargo test in /d/side-25\t/d/side-25\t`--cores 2`\tnormal\t100\t\n",
+    )
+    .unwrap();
+    let ledger = crate::reservations::read(&places).unwrap();
+    let builder_of = |worktree: &str| {
+        (worktree == "/d/side-25").then(|| Builder {
+            agent: Some("e69a062e".into()),
+            worktree: "side-25".into(),
+            branch: Some("lightbox-no-toolbar".into()),
+        })
+    };
+    let listed = jobs(&ledger, &builder_of, now);
+    let steps: Vec<Step> = listed.iter().map(|job| job.step.clone()).collect();
+    assert_eq!(
+        steps,
+        [
+            Step::Waiting {
+                hosts: vec!["m1".into(), "m2".into()],
+                cores: 4,
+                minutes: 3
+            },
+            Step::Running {
+                host: "m1".into(),
+                cores: 2
+            }
+        ]
+    );
+    assert!(
+        listed
+            .iter()
+            .all(|job| job.builder.as_ref().and_then(|b| b.agent.as_deref()) == Some("e69a062e"))
+    );
+}

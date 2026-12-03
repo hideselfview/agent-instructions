@@ -60,6 +60,7 @@ pub fn cmd_lake(
         subcommand,
         flagged,
     )?;
+    let worktree = checkout.as_ref().map(|c| c.top.display().to_string());
     let standing = crate::reservations::Standing::waits(crate::reservations::priority_of(
         &places,
         checkout.as_ref(),
@@ -68,8 +69,14 @@ pub fn cmd_lake(
     let (choice, mut reservation) = match stays_here(args, checkout.as_ref()) {
         Some(why) => {
             cargo_place::note_runs_here(named.as_deref(), &why);
-            let held =
-                crate::cargo_run::reserve_here(&places, &ssh, standing, &what, &booking, &say)?;
+            let held = crate::cargo_run::reserve_here(
+                &places,
+                &ssh,
+                standing,
+                (&what, worktree.as_deref()),
+                &booking,
+                &say,
+            )?;
             (Choice::Here(why), held)
         }
         None => cargo_place::choose(
@@ -86,6 +93,7 @@ pub fn cmd_lake(
                 macos: None,
                 standing,
                 what: &what,
+                worktree: worktree.as_deref(),
                 booking: &booking,
             },
             &say,
@@ -109,8 +117,14 @@ pub fn cmd_lake(
     // own cores in place of the host's.
     if job.is_none() && remote {
         drop(reservation);
-        reservation =
-            crate::cargo_run::reserve_here(&places, &ssh, standing, &what, &booking, &say)?;
+        reservation = crate::cargo_run::reserve_here(
+            &places,
+            &ssh,
+            standing,
+            (&what, worktree.as_deref()),
+            &booking,
+            &say,
+        )?;
     }
     reservation.suspended().wait_until_running()?;
     let code = match job {
