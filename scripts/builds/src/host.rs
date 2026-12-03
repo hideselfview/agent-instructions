@@ -862,29 +862,6 @@ fn write_file(file: &Path, hosts: &[Host]) -> Result<()> {
     crate::whole_file::write(file, text)
 }
 
-/// Rewrites the hosts file from the format that had a core speed column and
-/// `band` lines to the current one, which `builds install` does before it puts
-/// this program on PATH, so no command reads an old line.
-pub fn move_file(places: &Places) -> Result<()> {
-    let file = hosts_file(places);
-    if !file.exists() {
-        return Ok(());
-    }
-    let _one_at_a_time = crate::flock::lock_creating(&file.with_extension("lock"), libc::LOCK_EX)?;
-    let text = std::fs::read_to_string(&file).context(|| format!("reading {}", file.display()))?;
-    let moved: String = text
-        .lines()
-        .map(|line| line.split_whitespace().collect::<Vec<_>>())
-        // A band line has four words; a host named band has three.
-        .filter(|fields| !(fields.is_empty() || fields.len() == 4 && fields[0] == "band"))
-        .map(|fields| format!("{}\n", fields[..fields.len().min(3)].join(" ")))
-        .collect();
-    if moved == text {
-        return Ok(());
-    }
-    crate::whole_file::write(&file, moved)
-}
-
 /// This Mac, then every recorded host.
 pub fn all(places: &Places) -> Result<Vec<Host>> {
     let mut hosts = vec![Host::local()];

@@ -521,35 +521,6 @@ fn a_hosts_file_line_without_cores_fails() {
     assert!(hosts_file_fails("host-file-short", "m1 u@m1\n"));
 }
 
-/// `builds install` rewrites the old format, with a core speed after the
-/// cores and `band` lines, to the current one, and leaves the current one
-/// as it is.
-#[test]
-fn moving_the_hosts_file_drops_the_speed_column_and_the_band_lines() {
-    let scratch = Scratch::new("host-file-move");
-    let places = scratch.places();
-    move_file(&places).unwrap();
-    let file = hosts_file(&places);
-    assert!(!file.exists(), "a missing file stays missing");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(
-        &file,
-        "m1 u@m1 10 0.712\nnew u@new 8\nband local 25 30\nband m1 20 25\nband u@band 4\n",
-    )
-    .unwrap();
-    move_file(&places).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        "m1 u@m1 10\nnew u@new 8\nband u@band 4\n"
-    );
-    assert_eq!(read_remote(&places).unwrap().len(), 3);
-    move_file(&places).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        "m1 u@m1 10\nnew u@new 8\n"
-    );
-}
-
 /// Changes made to the hosts file at once are all kept: here each host's
 /// removal, made by a thread of its own.
 #[test]
