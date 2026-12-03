@@ -52,8 +52,13 @@ fn a_target_holding_more_units_outranks_a_newer_sparse_one() {
 /// A repo "demo" with a pushed origin and a main checkout whose build root
 /// holds a built `target`.
 fn warm_main(scratch: &Scratch, tool: &Tool) -> (PathBuf, PathBuf) {
+    warm_main_capped(scratch, tool, "1G")
+}
+
+/// `warm_main` with <cap> as the `target` folder's cap.
+fn warm_main_capped(scratch: &Scratch, tool: &Tool, cap: &str) -> (PathBuf, PathBuf) {
     let main = scratch.dir.join("demo");
-    repo(&main, "target 1G\n");
+    repo(&main, &format!("target {cap}\n"));
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,
@@ -244,8 +249,9 @@ fn with_nothing_warm_to_clone_the_target_stays_empty() {
 fn a_target_over_the_new_ones_cap_is_not_cloned() {
     let scratch = Scratch::new("warm-cap");
     let tool = scratch.tool(0);
-    let (main, source) = warm_main(&scratch, &tool);
-    fill_file(&source.join("debug/deps/big"), 1024 * 1024 + 16);
+    // A 1M cap, so that a file a little over 1M (`fill` takes KiB) passes it.
+    let (main, source) = warm_main_capped(&scratch, &tool, "1M");
+    fill_file(&source.join("debug/deps/big"), 1024 + 16);
     cmd_new(
         &tool,
         &crate::testing::no_ssh(),
