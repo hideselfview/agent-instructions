@@ -1172,7 +1172,9 @@ pub fn assess(
             .into_iter()
             .chain([claim.since, noted_at])
             .max()
-            .expect("the claim has a start");
+            .expect("the claim has a start")
+            // A write after this reading started is not later than the reading.
+            .min(now);
         let app_build = machine
             .locks
             .iter()
@@ -1907,7 +1909,7 @@ pub struct Scanned {
     /// The processes whose caller is gone (orphans.rs) that health has not
     /// stopped.
     pub orphans: Vec<crate::orphans::Orphan>,
-    /// Each host's sccache server (sccache_queue.rs), or why health could
+    /// Each host's sccache server (sccache_history.rs), or why health could
     /// not judge them.
     /// Why health could not add this run's readings to the sccache history.
     pub sccache_record: std::result::Result<(), String>,
@@ -1930,7 +1932,7 @@ impl Scanned {
             install: crate::install_gate::waiting(places).map_err(|fault| fault.text()),
             holders: holders.clone(),
             orphans: crate::orphans::find(&scans, holders),
-            sccache_record: crate::sccache_queue::record(&places.home, &scans, now)
+            sccache_record: crate::sccache_history::record_scans(&places.home, &scans, now)
                 .map_err(|fault| fault.text()),
             scans,
             at: now,
@@ -1963,7 +1965,7 @@ impl Scanned {
 
 /// The findings that come from the hosts: from <scanned>, each process whose caller
 /// is gone that health left running (orphans.rs), and each host with more
-/// compile work than its sccache server runs (sccache_queue.rs); and each
+/// compile work than its sccache server runs (sccache_history.rs); and each
 /// process that looks stuck on
 /// one (stuck.rs), each host that refuses jobs or whose Xcode cannot start,
 /// what `host_installed::installed_findings` reports: each host whose installed

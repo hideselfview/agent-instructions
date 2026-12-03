@@ -17,9 +17,71 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::fail::Result;
-use crate::sccache_queue::Rate;
+use crate::host::Host;
+use crate::host_scan::Scan;
 use crate::sccache_readings::Reading;
 use crate::text::local_minute;
+
+/// The Rust compiles a server's cache answered (hits) and those it ran
+/// (misses), since <since> (seconds since 1970), or since the server started
+/// when <since> is None.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Rate {
+    pub since: Option<i64>,
+    pub hits: u64,
+    pub misses: u64,
+}
+
+impl Rate {
+    /// `50% of 824`, or None when no Rust compile ran.
+    pub fn share(&self) -> Option<String> {
+        match self.hits + self.misses {
+            0 => None,
+            all => Some(format!(
+                "{:.0}% of {all}",
+                self.hits as f64 * 100.0 / all as f64
+            )),
+        }
+    }
+}
+
+/// Adds a reading of each server in <scans> to the history kept under <home>.
+/// Fails, after it has recorded the others, when a scan could not read a
+/// host's server.
+pub fn record_scans(
+    home: &Path,
+    scans: &[(Host, std::result::Result<Scan, String>)],
+    now: i64,
+) -> Result<()> {
+    let mut history = crate::sccache_history::read(home)?;
+    let mut changed = false;
+    let mut unread = Vec::new();
+    for (host, scan) in scans {
+        // stuck.rs lists a host whose scan failed.
+        let Ok(scan) = scan else { continue };
+        match &scan.sccache {
+            Ok(Some(server)) => {
+                changed |= record(
+                    &mut history,
+                    Reading::of(&host.name, server.pid, now, &server.stats),
+                );
+            }
+            Ok(None) => {}
+            Err(error) => unread.push(format!("{}: {error}", host.name)),
+        }
+    }
+    if changed {
+        write(home, &history)?;
+    }
+    if unread.is_empty() {
+        Ok(())
+    } else {
+        crate::fail!(
+            "a scan could not read the sccache server of {}",
+            unread.join("; ")
+        )
+    }
+}
 
 /// A host gets a sample when its newest is this old or older.
 pub const EVERY_SECONDS: i64 = 300;

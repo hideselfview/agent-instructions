@@ -15,7 +15,7 @@ use crate::lists::derive::{FLOW_DAYS, item_times};
 use crate::lists::{How, Lists, Record};
 use crate::text::duration;
 
-const DAY: i64 = 86_400;
+use crate::sccache_history::DAY;
 /// A measure is far from usual when it is at least this many times its
 /// usual value.
 const FAR_FACTOR: i64 = 2;
@@ -27,6 +27,11 @@ const FAR_COUNT: i64 = 3;
 /// A gap between two writes of one worktree that is longer than this ends a
 /// stretch of work, and is no usual gap.
 const WORKING_GAP: i64 = 6 * 3600;
+
+/// When the history that the usual values come from starts, at <now>.
+pub fn history_start(now: i64) -> i64 {
+    now - FLOW_DAYS as i64 * DAY
+}
 
 /// One measure as a line, and whether it is far from its usual value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -43,13 +48,11 @@ impl Measure {
 
 /// The median of <values>; None when there are none.
 pub fn median(values: &[i64]) -> Option<i64> {
-    let mut sorted = values.to_vec();
-    sorted.sort_unstable();
-    match sorted.len() {
-        0 => None,
-        n if n % 2 == 1 => Some(sorted[n / 2]),
-        n => Some((sorted[n / 2 - 1] + sorted[n / 2]) / 2),
+    if values.is_empty() {
+        return None;
     }
+    let mut times: Vec<u64> = values.iter().map(|value| (*value).max(0) as u64).collect();
+    Some(crate::hook_stats::median_of(&mut times) as i64)
 }
 
 /// Is a time of <value> seconds far over a usual <usual>?
@@ -84,7 +87,7 @@ pub struct Flow {
 
 impl Flow {
     pub fn read(lists: &Lists, now: i64) -> Result<Flow> {
-        let recent = now - FLOW_DAYS as i64 * DAY;
+        let recent = history_start(now);
         let mut landed = Vec::new();
         let mut commits = Vec::new();
         for closed in &lists.closed {
@@ -175,6 +178,9 @@ pub struct Worktree {
     pub last_commit: Option<i64>,
     /// The commits origin/main lacks.
     pub waiting: i64,
+    /// Why git could not be read in the worktree; the commit measures are
+    /// then unknown.
+    pub git_error: Option<String>,
 }
 
 /// The age of each item in flight against the usual start to landing, and for
@@ -224,6 +230,13 @@ pub fn in_flight_measures(
                 ),
                 far_time(quiet, usual_gap),
             ));
+            if let Some(error) = &tree.git_error {
+                out.push(Measure::new(
+                    format!("    {}: git could not be read: {error}", tree.label),
+                    true,
+                ));
+                continue;
+            }
             if let Some(commit) = tree.last_commit {
                 let since = now - commit;
                 out.push(Measure::new(

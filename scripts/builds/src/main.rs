@@ -198,7 +198,6 @@ mod rust_toolchain;
 mod rustc_wrapper;
 mod sccache;
 mod sccache_history;
-mod sccache_queue;
 mod sccache_readings;
 mod service_manager;
 mod setup;

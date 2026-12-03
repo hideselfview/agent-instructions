@@ -4,7 +4,7 @@
 //! this Mac's count of finished compiles with a reading at least
 //! READING_MINUTES old, to tell whether the server finished any while
 //! clients wait (health.rs), and each host's Rust hits and misses with one,
-//! for the share its cache answered lately (sccache_queue.rs). A host gets a
+//! for the share its cache answered lately (sccache_history.rs). A host gets a
 //! reading at most once a minute, and readings over an hour old go.
 //!
 //! Health and the dashboard both write the file (readings_file.rs).

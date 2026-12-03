@@ -7,17 +7,15 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::fail::{Context, Result};
+use crate::fail::Result;
 use crate::health::Health;
 use crate::health_outcomes::{
-    BuildRun, Flow, InFlight, Lane, Measure, Usual, Worktree, flow_measures, in_flight_measures,
-    lane_measures, usual_gap,
+    BuildRun, Flow, InFlight, Lane, Measure, Usual, Worktree, flow_measures, history_start,
+    in_flight_measures, lane_measures, usual_gap,
 };
-use crate::lists::derive::{FLOW_DAYS, item_times};
+use crate::lists::derive::item_times;
 use crate::lists::store::{Loaded, Store};
 use crate::places::Places;
-
-const DAY: i64 = 86_400;
 
 /// One titled group of measures: a project's, or the app lanes'.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -79,17 +77,10 @@ impl Outcomes {
 
 /// The hook runs of <store> since <since>, as (worktree, start).
 fn hook_runs(store: &Store, since: i64) -> Result<Vec<(String, i64)>> {
-    let Some(conn) = crate::db::open_reader(&store.database())? else {
-        return Ok(Vec::new());
-    };
-    let what = || format!("reading the hook runs of {}", store.project);
-    let mut statement = conn
-        .prepare("SELECT worktree, started_at FROM hook_runs WHERE started_at >= ?1")
-        .context(what)?;
-    let rows = statement
-        .query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))
-        .context(what)?;
-    rows.map(|row| row.context(what)).collect()
+    match crate::db::open_reader(&store.database())? {
+        Some(conn) => crate::hook_stats::run_starts(&conn, since, &store.database()),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// The runs of the app lane <lane> of <repo> since <since>, in every store
@@ -100,35 +91,22 @@ fn lane_runs(places: &Places, repo: &str, lane: &str, since: i64) -> Result<Vec<
         let Some(conn) = crate::db::open_reader(&path)? else {
             continue;
         };
-        let what = || format!("reading the app builds in {}", path.display());
-        let mut statement = conn
-            .prepare(
-                "SELECT r.started_at, r.wait_ms / 1000,
-                        COALESCE((SELECT SUM(s.wall_ms) FROM app_build_steps s
-                                  WHERE s.run_id = r.id), 0) / 1000
-                 FROM app_build_runs r
-                 WHERE r.repo = ?1 AND r.lane = ?2 AND r.started_at >= ?3",
-            )
-            .context(what)?;
-        let rows = statement
-            .query_map(rusqlite::params![repo, lane, since], |row| {
-                Ok(BuildRun {
-                    started_at: row.get(0)?,
-                    waited: row.get(1)?,
-                    ran: row.get(2)?,
-                })
-            })
-            .context(what)?;
-        for row in rows {
-            runs.push(row.context(what)?);
-        }
+        runs.extend(
+            crate::app_timing::lane_runs(&conn, repo, lane, since, &path)?
+                .into_iter()
+                .map(|(started_at, waited, ran)| BuildRun {
+                    started_at,
+                    waited,
+                    ran,
+                }),
+        );
     }
     Ok(runs)
 }
 
 /// The items of <loaded> in flight at <now>, with the worktrees <health>
 /// read for them.
-fn in_flight(lists: &crate::lists::Lists, health: &Health, now: i64) -> Result<Vec<InFlight>> {
+fn in_flight(lists: &crate::lists::Lists, health: &Health) -> Result<Vec<InFlight>> {
     let mut flying = Vec::new();
     for item in lists.items.iter().filter(|item| !item.running.is_empty()) {
         let Some(times) = item_times(lists, item, None)? else {
@@ -139,12 +117,16 @@ fn in_flight(lists: &crate::lists::Lists, health: &Health, now: i64) -> Result<V
             .iter()
             .filter_map(|running| health.worktree(&running.worktree))
             .map(|tree| {
-                let ahead = tree.git.as_ref().ok().map(|git| &git.ahead[..]);
+                let (ahead, git_error) = match &tree.git {
+                    Ok(git) => (&git.ahead[..], None),
+                    Err(error) => (&[][..], Some(error.clone())),
+                };
                 Worktree {
                     label: tree.checkout.clone(),
-                    moved_at: tree.moved_at.min(now),
-                    last_commit: ahead.and_then(|ahead| ahead.first()).map(|c| c.time),
-                    waiting: ahead.map_or(0, |ahead| ahead.len() as i64),
+                    moved_at: tree.moved_at,
+                    last_commit: ahead.first().map(|commit| commit.time),
+                    waiting: ahead.len() as i64,
+                    git_error,
                 }
             })
             .collect();
@@ -181,7 +163,7 @@ fn lanes(places: &Places, health: &Health, now: i64) -> Result<Vec<Lane>> {
     by_lane
         .into_iter()
         .map(|((repo, lane), (waiting, running))| {
-            let since = now - FLOW_DAYS as i64 * DAY;
+            let since = history_start(now);
             Ok(Lane {
                 name: format!("{repo} {lane}"),
                 waiting,
@@ -202,7 +184,7 @@ pub fn read(
     hosts: Vec<String>,
     now: i64,
 ) -> Result<Outcomes> {
-    let since = now - FLOW_DAYS as i64 * DAY;
+    let since = history_start(now);
     let mut sections = Vec::new();
     for loaded in loaded.iter().flatten() {
         let Ok(lists) = &loaded.lists else {
@@ -217,7 +199,7 @@ pub fn read(
             .concat();
         let mut measures = flow_measures(&flow, now);
         measures.extend(in_flight_measures(
-            &in_flight(lists, health, now)?,
+            &in_flight(lists, health)?,
             &flow,
             usual_gap(&runs),
             now,

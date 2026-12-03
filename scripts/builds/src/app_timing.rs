@@ -964,6 +964,33 @@ pub fn shots_builds(
     Ok(builds)
 }
 
+/// The runs of <repo>'s lane <lane> that started at or after <since>, as
+/// (start, seconds waited in the queue, seconds its steps took).
+pub fn lane_runs(
+    conn: &Connection,
+    repo: &str,
+    lane: &str,
+    since: i64,
+    path: &Path,
+) -> Result<Vec<(i64, i64, i64)>> {
+    let what = || format!("reading the app builds in {}", path.display());
+    let mut statement = conn
+        .prepare(
+            "SELECT r.started_at, r.wait_ms / 1000,
+                    COALESCE((SELECT SUM(s.wall_ms) FROM app_build_steps s
+                              WHERE s.run_id = r.id), 0) / 1000
+             FROM app_build_runs r
+             WHERE r.repo = ?1 AND r.lane = ?2 AND r.started_at >= ?3",
+        )
+        .context(what)?;
+    let rows = statement
+        .query_map(params![repo, lane, since], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .context(what)?;
+    rows.map(|row| row.context(what)).collect()
+}
+
 /// Each app build run's queue wait and each step, of the runs and steps that
 /// started at or after <since>, as waits (waits.rs), whatever their result,
 /// each with the load of the run's host when the run took its checkout.

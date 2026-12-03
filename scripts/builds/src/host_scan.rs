@@ -5,7 +5,7 @@
 //! ssh builds already uses for hosts or with sh on this Mac, so a health
 //! check asks each host once. stuck.rs judges the processes, host_load.rs the
 //! idle share, health_stillness.rs the jobs, orphans.rs the processes whose caller
-//! is gone and sccache_queue.rs the server.
+//! is gone and sccache_history.rs the server.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
