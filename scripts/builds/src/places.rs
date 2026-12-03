@@ -268,7 +268,7 @@ impl Places {
     }
 
     /// The folder of the build volume that the sccache server uses as its
-    /// TMPDIR (sccache_service.rs). Its name starts with a dot, so it is none
+    /// TMPDIR (service_manager.rs). Its name starts with a dot, so it is none
     /// of the volume's repos (`is_reserved_name`).
     pub fn sccache_tmp(&self) -> PathBuf {
         self.root.join(".sccache-tmp")

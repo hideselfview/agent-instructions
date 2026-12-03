@@ -2,7 +2,11 @@ use super::*;
 
 #[test]
 fn the_launchd_job_runs_cleanup_on_a_timer_and_never_keeps_alive() {
-    let files = Manager(Os::Mac).job_files(Path::new("/h/.local/bin/builds"), Path::new("/h"));
+    let files = job_files(
+        manager(Os::Mac),
+        Path::new("/h/.local/bin/builds"),
+        Path::new("/h"),
+    );
     assert_eq!(files.len(), 1);
     let text = &files[0].text;
     assert_eq!(
@@ -17,7 +21,11 @@ fn the_launchd_job_runs_cleanup_on_a_timer_and_never_keeps_alive() {
 
 #[test]
 fn the_systemd_job_is_a_oneshot_service_with_a_timer() {
-    let files = Manager(Os::Linux).job_files(Path::new("/h/.local/bin/builds"), Path::new("/h"));
+    let files = job_files(
+        manager(Os::Linux),
+        Path::new("/h/.local/bin/builds"),
+        Path::new("/h"),
+    );
     assert_eq!(files.len(), 2);
     assert!(
         files[0]

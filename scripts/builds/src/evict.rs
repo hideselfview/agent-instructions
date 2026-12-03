@@ -29,17 +29,6 @@ use crate::fail::{Context, Result, with_move_cleanup};
 use crate::places::Places;
 use crate::process::Detached;
 
-static DELETED_FOLDERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-fn count_deleted() {
-    DELETED_FOLDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// How many folders this process has deleted whole, which a cleanup records.
-pub fn deleted_folders() -> usize {
-    DELETED_FOLDERS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 /// How the folder's space comes back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Removal {
@@ -217,7 +206,6 @@ fn displace(
             drop(locks);
             slot.remove(places, removal)?;
             Ok(if moved {
-                count_deleted();
                 Evicted::Deleted
             } else {
                 Evicted::Gone
@@ -233,7 +221,6 @@ fn displace(
                 slot.discard()
             };
             Ok(if with_move_cleanup(moved, cleanup)? {
-                count_deleted();
                 Evicted::Deleted
             } else {
                 Evicted::InUse

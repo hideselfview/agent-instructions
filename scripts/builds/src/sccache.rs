@@ -1,5 +1,5 @@
 //! The shared sccache server: which process listens on its port, whether
-//! the service manager's job is that process (sccache_service.rs), what it says about itself, the compiles it
+//! the service manager's job is that process (service_manager.rs), what it says about itself, the compiles it
 //! runs, and stopping it. Read stats only for a listening server, since
 //! sccache prints default stats when no server listens.
 
@@ -24,7 +24,7 @@ pub fn client_env() -> [(&'static str, String); 2] {
         ("SCCACHE_START_SERVER", "0".to_string()),
         (
             "SCCACHE_ERROR_LOG",
-            format!("/dev/null/{}", crate::sccache_service::LABEL),
+            format!("/dev/null/{}", crate::service_manager::LABEL),
         ),
     ]
 }

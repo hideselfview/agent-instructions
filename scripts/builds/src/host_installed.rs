@@ -1,6 +1,6 @@
 //! What each host, this Mac included, has set up for builds' jobs: the
 //! `builds` program its jobs run, whether its service
-//! manager (launchd or systemd, sccache_service.rs) runs its sccache server,
+//! manager (launchd or systemd, service_manager.rs) runs its sccache server,
 //! whether its sccache config holds builds' cap, and the settings that UI
 //! tests need on the host (ui_test_settings.rs). `builds
 //! health` and the dashboard compare each host with this Mac and say what to
@@ -64,15 +64,15 @@ pub struct MacInstalled {
 /// file of the sccache server's job is there, each line of the sccache config
 /// after `sccache_config:`, the processes listening on sccache's port, and
 /// last, after `job=loaded`, what the
-/// service manager says about the server's job (sccache_service.rs). Each
+/// service manager says about the server's job (service_manager.rs). Each
 /// OS keeps the job's file and the config in a place of its own.
 fn installed_script() -> String {
-    use crate::sccache_service::Manager;
+    use crate::service_manager::Manager;
     let files = |os: Os| {
         format!(
             r#"if [ -e "$HOME/{job}" ]; then echo job_file=present; else echo job_file=missing; fi
   if [ -e "$HOME/{config}" ]; then sed 's/^/{CONFIG_PREFIX}/' "$HOME/{config}"; fi"#,
-            job = Manager(os).job_file(),
+            job = Manager::sccache(os).job_file(),
             config = crate::install::sccache_config_file(os),
         )
     };
@@ -98,8 +98,8 @@ esac"#,
         linux_files = files(Os::Linux),
         listener = crate::sccache::listener_script(),
         ui_tests = crate::ui_test_settings::SCRIPT,
-        mac_job = Manager(Os::Mac).job_script(),
-        linux_job = Manager(Os::Linux).job_script(),
+        mac_job = Manager::sccache(Os::Mac).job_script(),
+        linux_job = Manager::sccache(Os::Linux).job_script(),
     )
 }
 
@@ -124,7 +124,7 @@ fn parse_installed(text: &str) -> Result<Installed> {
             ui_tests: crate::ui_test_settings::parse(text)?,
         }),
     };
-    let manager = crate::sccache_service::Manager(os);
+    let manager = crate::service_manager::Manager::sccache(os);
     let job_file = match value("job_file") {
         Some("present") => true,
         Some("missing") => false,

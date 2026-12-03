@@ -4,20 +4,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{
-    OUTPUT_DIRS, has_shared_folders, hashed_file, is_file, names_if_present, names_in, stat,
-    unit_dir, unit_folders,
-};
+use super::{has_shared_folders, names_if_present, names_in, unit_dir, unit_folders};
 use crate::fail::Result;
 
 /// One build copy: a crate target for one profile, target and feature set.
 pub struct Unit {
-    pub name: Option<String>,
     pub fingerprint: Option<PathBuf>,
-    /// The files (never folders) rustc wrote for it, which its binaries name and its
-    /// incremental folder hard-links: in deps or examples (shared folders) or
-    /// in its out folder (unit folders).
-    pub outputs: Vec<PathBuf>,
     place: Place,
 }
 
@@ -34,9 +26,7 @@ enum Place {
 impl Unit {
     fn new() -> Unit {
         Unit {
-            name: None,
             fingerprint: None,
-            outputs: Vec::new(),
             place: Place::Shared { build: None },
         }
     }
@@ -77,10 +67,9 @@ pub fn units_in(profile: &Path) -> Result<Units> {
     let mut units = Units::default();
     if has_shared_folders(profile)? {
         for name in names_in(&profile.join(".fingerprint"))? {
-            if let Some((package, hash)) = unit_dir(&name) {
+            if let Some((_, hash)) = unit_dir(&name) {
                 let found = units.unit(hash);
                 found.fingerprint = Some(profile.join(".fingerprint").join(&name));
-                found.name = Some(package.to_string());
             }
         }
     }
@@ -89,47 +78,21 @@ pub fn units_in(profile: &Path) -> Result<Units> {
         let path = build.join(&name);
         let folders = unit_folders(&path)?;
         if folders.is_empty() {
-            if let Some((package, hash)) = unit_dir(&name) {
+            if let Some((_, hash)) = unit_dir(&name) {
                 let found = units.unit(hash);
                 found.place = Place::Shared {
                     build: Some(path.clone()),
                 };
-                found.name.get_or_insert_with(|| package.to_string());
             }
             continue;
         }
         for (hash, folder) in folders {
             let found = units.unit(&hash);
-            found.name = Some(name.clone());
             found.fingerprint = names_in(&folder)?
                 .iter()
                 .any(|entry| entry == "fingerprint")
                 .then(|| folder.join("fingerprint"));
-            // A build script's run has a run folder, and its out folder
-            // holds what the script wrote, not rustc.
-            let out = folder.join("out");
-            if stat(&folder.join("run"))?.is_none() {
-                for file in names_if_present(&out)? {
-                    if is_file(&out.join(&file))? {
-                        found.outputs.push(out.join(file));
-                    }
-                }
-            }
             found.place = Place::Own { folder };
-        }
-    }
-    if has_shared_folders(profile)? {
-        for folder in OUTPUT_DIRS {
-            let outputs = profile.join(folder);
-            for name in names_if_present(&outputs)? {
-                if let Some((krate, hash)) = hashed_file(&name)
-                    && is_file(&outputs.join(&name))?
-                {
-                    let found = units.unit(hash);
-                    found.outputs.push(outputs.join(&name));
-                    found.name.get_or_insert_with(|| krate.to_string());
-                }
-            }
         }
     }
     Ok(units)
@@ -149,9 +112,8 @@ pub fn built_count(profile: &Path) -> Result<usize> {
 mod tests {
     use super::*;
 
-    /// A profile folder that holds both layouts lists each unit with its own
-    /// files, the fingerprint folder first; a build script's run has no
-    /// outputs; and deleting a unit in a unit folder deletes that folder.
+    /// A profile folder that holds both layouts lists each unit with its
+    /// fingerprint folder.
     #[test]
     fn a_profile_folder_lists_its_units_in_either_layout() {
         let scratch = crate::testing::Scratch::new("units-layouts");
@@ -178,22 +140,14 @@ mod tests {
                 })
                 .unwrap_or_else(|| panic!("no unit {hash}"))
         };
-        let at = |path: &str| profile.join(path);
         assert_eq!(units.list.len(), 4);
         assert_eq!(
-            unit("a").outputs,
-            vec![at("deps/libdep-aaaaaaaaaaaaaaaa.rlib")]
+            unit("c").fingerprint,
+            Some(profile.join("build/app/cccccccccccccccc/fingerprint"))
         );
         assert_eq!(
-            unit("c").outputs,
-            vec![at(
-                "build/app/cccccccccccccccc/out/libapp-cccccccccccccccc.rlib"
-            )]
-        );
-        assert_eq!(unit("c").name.as_deref(), Some("app"));
-        assert!(
-            unit("d").outputs.is_empty(),
-            "a build script's run has outputs"
+            unit("a").fingerprint,
+            Some(profile.join(".fingerprint/dep-aaaaaaaaaaaaaaaa"))
         );
     }
 }

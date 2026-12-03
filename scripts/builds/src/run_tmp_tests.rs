@@ -228,7 +228,7 @@ fn a_host_over_ssh_makes_its_folder_in_the_script_and_the_script_deletes_it() {
     );
     assert_eq!(lines.next(), Some("0"));
     let error_log = lines.next().unwrap();
-    assert!(error_log.contains(crate::sccache_service::LABEL));
+    assert!(error_log.contains(crate::service_manager::LABEL));
     assert!(
         std::fs::OpenOptions::new()
             .create(true)

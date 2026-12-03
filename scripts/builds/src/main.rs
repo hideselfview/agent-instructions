@@ -196,7 +196,7 @@ mod sccache;
 mod sccache_history;
 mod sccache_queue;
 mod sccache_readings;
-mod sccache_service;
+mod service_manager;
 mod setup;
 mod shells;
 mod shot_causes;

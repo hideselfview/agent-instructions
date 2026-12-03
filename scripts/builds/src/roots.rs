@@ -73,7 +73,11 @@ pub fn make(tool: &Tool, checkout: &Checkout) -> Result<PathBuf> {
 /// paths join the volume's.
 pub fn delete(tool: &Tool, dir: &Path, recreate: Recreate, removal: Removal) -> Result<Evicted> {
     tool.changed.add_holding(dir)?;
-    evict(&tool.places, &tool.system, dir, recreate, removal)
+    let evicted = evict(&tool.places, &tool.system, dir, recreate, removal)?;
+    if evicted == Evicted::Deleted {
+        tool.count_deleted();
+    }
+    Ok(evicted)
 }
 
 #[cfg(test)]

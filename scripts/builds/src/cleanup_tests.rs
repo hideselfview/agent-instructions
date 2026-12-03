@@ -1,14 +1,13 @@
 use super::*;
 use crate::checkout::Checkout;
-use crate::cleanup_service::Manager as Service;
 use crate::testing::{Scratch, age_all, fill, git, repo};
 
 /// The service manager's program for this OS as a stand-in that logs each
 /// call to <log> and reports the job loaded and not running.
 fn manager(scratch: &Scratch, log: &std::path::Path) {
-    let name = match Service::here().word() {
-        "launchd" => "launchctl",
-        _ => "systemctl",
+    let name = match crate::host_platform::Os::here() {
+        crate::host_platform::Os::Mac => "launchctl",
+        crate::host_platform::Os::Linux => "systemctl",
     };
     scratch.stand_in(
         name,

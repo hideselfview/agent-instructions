@@ -1,7 +1,7 @@
 //! `builds install`: puts `builds` on PATH and links `builds-linker` and `builds-rustc` to builds (see the
 //! `linker` and `rustc_wrapper` modules), creates the shared caches and the links to
 //! them, writes the sccache config, runs the sccache server under the OS's
-//! service manager (sccache_service.rs),
+//! service manager (service_manager.rs),
 //! points Xcode's default DerivedData at the volume, and copies the program
 //! to every recorded host. `builds install` runs from a fresh build,
 //! never from the installed binary (that fails: it would copy itself onto
@@ -18,7 +18,7 @@ use crate::manifest::SHARED_CACHES;
 use crate::output::note;
 use crate::places::Places;
 use crate::sccache::{Job, job_serves};
-use crate::sccache_service::Manager;
+use crate::service_manager::Manager;
 use crate::system::Program;
 use crate::text::{human, tilde};
 use crate::tool::Tool;
@@ -299,7 +299,7 @@ const COMPILES_LIMIT: Duration = Duration::from_secs(10 * 60);
 const START_LIMIT: Duration = Duration::from_secs(10);
 
 /// Writes the sccache config with builds' cap and runs the sccache server
-/// under this machine's service manager (sccache_service.rs) for user <uid>,
+/// under this machine's service manager (service_manager.rs) for user <uid>,
 /// whose home is <home>. `builds install` calls this on this Mac, and `builds
 /// host setup` on each host. When the settings are unchanged and the
 /// manager's server is the one listening on sccache's port, with the cap the
@@ -316,7 +316,7 @@ pub fn run_sccache_server(places: &Places, system: &crate::system::System) -> Re
         fail!("sccache is not installed")
     };
     let config = sccache_config_path(home);
-    let job_path = crate::sccache_service::job_path(home);
+    let job_path = crate::service_manager::job_path(home);
     for file in [&config, &job_path] {
         let dir = file.parent().expect("the file has a folder");
         std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
@@ -604,7 +604,7 @@ mod tests {
             (Some(parse_job(RUNNING).unwrap()), None),
             (None, None),
         ];
-        let launchd = Manager(crate::host_platform::Os::Mac);
+        let launchd = Manager::sccache(crate::host_platform::Os::Mac);
         let pid = confirm_serving(
             launchd,
             || Ok(looks.pop().unwrap()),

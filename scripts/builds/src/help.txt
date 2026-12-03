@@ -3601,7 +3601,7 @@ in 12 hours.
 checks the floors: under the floor it asks the service to run and goes on, and
 under the hard floor, where a build would fail, it fails and says the service's
 state and what its last cleanup did. Provisioning an app checkout that needs
-room asks the service and waits for that cleanup to end. `builds prune` asks the service
+room asks the same way and goes on. `builds prune` asks the service
 to run, with its --idle options, or says that a cleanup runs; `builds prune
 --dry-run` runs here, deletes nothing and says what a cleanup would delete.
 

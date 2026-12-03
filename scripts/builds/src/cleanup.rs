@@ -9,7 +9,7 @@
 //! nothing. `setup`, which runs before every hook and build, asks for a
 //! cleanup under the floor (`require_room`) and goes on; under the hard
 //! floor, where a build would fail, it fails and says what the service is
-//! doing. Provisioning an app checkout asks and waits (`ask_and_wait`). `builds prune` asks for a cleanup too, with the
+//! doing. Provisioning an app checkout asks the same way and goes on. `builds prune` asks for a cleanup too, with the
 //! options it was given.
 //!
 //! At most one cleanup runs on a host at a time: it holds the cleanup lock
@@ -19,9 +19,9 @@
 //! (`cleanup_record`), which `builds health` reports.
 
 use std::fs::File;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crate::cleanup_service::{CLEANUP_HOURS, Manager};
+use crate::cleanup_service::{CLEANUP_HOURS, kickstart, manager_here, word};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::health::Advice;
@@ -33,10 +33,6 @@ use crate::tool::Tool;
 
 /// What a command says when a cleanup already runs.
 pub const BUSY: &str = "a cleanup of the build volume is already running";
-
-/// How long a command that waits for a cleanup gives the service manager to
-/// start it.
-const START_LIMIT: Duration = Duration::from_secs(30);
 
 /// What one finished cleanup did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,11 +177,11 @@ pub fn ask(tool: &Tool, request: Request) -> Result<Asked> {
     if is_running(&tool.places)? {
         return Ok(Asked::AlreadyRunning);
     }
-    let manager = Manager::here();
+    let manager = manager_here();
     if manager.read_job(&tool.system, tool.places.uid)?.is_none() {
         fail!(
             "the cleanup service is not installed under {}; `builds install` installs it, and `builds host setup <name>` installs it on a host",
-            manager.word()
+            word(manager)
         );
     }
     let dir = tool.places.daemon_dir();
@@ -193,50 +189,18 @@ pub fn ask(tool: &Tool, request: Request) -> Result<Asked> {
     if request != Request::default() {
         crate::whole_file::write(&tool.places.cleanup_request(), request.file_text())?;
     }
-    manager.start(&tool.system, tool.places.uid)?;
+    kickstart(manager, &tool.system, tool.places.uid)?;
     Ok(Asked::Started)
-}
-
-/// Asks for a cleanup and waits until it ends: for a command that cannot go
-/// on without the space, such as the provisioning of an app checkout.
-pub fn ask_and_wait(tool: &Tool) -> Result<()> {
-    let before = last(&tool.places)?;
-    ask(tool, Request::default())?;
-    let started = Instant::now();
-    // The manager starts the job on its own, so nothing tells this process
-    // when it begins: it begins once the lock is held or a cleanup has
-    // recorded its end. A job that does neither in START_LIMIT failed to
-    // start, which this says.
-    while !is_running(&tool.places)? {
-        if last(&tool.places)? != before {
-            return Ok(());
-        }
-        if started.elapsed() > START_LIMIT {
-            fail!(
-                "the cleanup service did not start a cleanup within {}s. {}",
-                START_LIMIT.as_secs(),
-                state(tool)
-            );
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let lock = crate::flock::lock_creating(&tool.places.cleanup_lock(), libc::LOCK_EX)?;
-    drop(lock);
-    Ok(())
 }
 
 /// What the service is doing and did last, for a message.
 pub fn state(tool: &Tool) -> String {
-    let manager = Manager::here();
+    let manager = manager_here();
     let job = match manager.read_job(&tool.system, tool.places.uid) {
-        Ok(Some(job)) => format!(
-            "the cleanup service ({}) has {}",
-            manager.word(),
-            job.text()
-        ),
+        Ok(Some(job)) => format!("the cleanup service ({}) has {}", word(manager), job.text()),
         Ok(None) => format!(
             "the cleanup service is not installed under {}; `builds install` installs it",
-            manager.word()
+            word(manager)
         ),
         Err(error) => format!("the cleanup service's state is unknown: {}", error.text()),
     };
@@ -323,9 +287,8 @@ pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         Err(error) => fail!("reading {}: {error}", request_file.display()),
     };
     let started = Instant::now();
-    let folders_before = crate::evict::deleted_folders();
     let free_before_kib = tool.free_kib()?;
-    crate::prune::clean(
+    let folders = crate::prune::clean(
         tool,
         Run::Real,
         request.idle,
@@ -337,7 +300,7 @@ pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         &Last {
             at: crate::app_timing::now(),
             seconds: started.elapsed().as_secs(),
-            folders: crate::evict::deleted_folders() - folders_before,
+            folders,
             free_before_kib,
             free_after_kib: tool.free_kib()?,
         },
@@ -368,7 +331,7 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     if args.switch("dry-run") {
         let mut words = request.words();
         words.insert(0, "--dry-run".to_string());
-        return crate::prune::clean(tool, Run::Dry, idle, warm, &words);
+        return crate::prune::clean(tool, Run::Dry, idle, warm, &words).map(drop);
     }
     match ask(tool, request)? {
         Asked::Started => note(format!("asked the cleanup service to run. {}", state(tool))),

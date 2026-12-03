@@ -1,8 +1,9 @@
-//! The service manager that runs the shared sccache server on each host:
-//! launchd on macOS, the user's systemd on Linux. Each starts the server at
-//! login (systemd at boot, for a user whose services linger), starts it again
-//! when it exits, and gives it no idle timeout, so no client has a reason to
-//! start a server of its own (install.rs `run_sccache_server`).
+//! The service manager that runs builds' jobs on each host: launchd on
+//! macOS, the user's systemd on Linux. One `Manager` serves the shared
+//! sccache server (its job starts at login, restarts when it exits and has no
+//! idle timeout, so no client has a reason to start a server of its own;
+//! install.rs `run_sccache_server`) and the cleanup service
+//! (cleanup_service.rs).
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -17,24 +18,33 @@ use crate::system::{Program, System};
 /// unit file.
 pub const LABEL: &str = "local.sccache-server";
 
-/// systemd's name for the server's unit.
-fn unit_name() -> String {
-    format!("{LABEL}.service")
+/// The service manager of OS `os`, for the job named `label`: one type for
+/// the sccache server's job and the cleanup service's (cleanup_service.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Manager {
+    pub os: Os,
+    pub label: &'static str,
 }
 
-/// The service manager of OS <os>.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Manager(pub Os);
-
 impl Manager {
-    /// This machine's.
+    /// The sccache server's job under the manager of OS <os>.
+    pub fn sccache(os: Os) -> Manager {
+        Manager { os, label: LABEL }
+    }
+
+    /// The sccache server's job under this machine's manager.
     pub fn here() -> Manager {
-        Manager(Os::here())
+        Manager::sccache(Os::here())
+    }
+
+    /// systemd's name for the job's service unit.
+    pub fn unit_name(self) -> String {
+        format!("{}.service", self.label)
     }
 
     /// `launchd` or `systemd`.
     pub fn word(self) -> &'static str {
-        match self.0 {
+        match self.os {
             Os::Mac => "launchd",
             Os::Linux => "systemd",
         }
@@ -42,15 +52,15 @@ impl Manager {
 
     /// The file that defines the server's job, relative to the home folder.
     pub fn job_file(self) -> String {
-        match self.0 {
+        match self.os {
             Os::Mac => format!("Library/LaunchAgents/{LABEL}.plist"),
-            Os::Linux => format!(".config/systemd/user/{}", unit_name()),
+            Os::Linux => format!(".config/systemd/user/{}", self.unit_name()),
         }
     }
 
     /// The file the server writes its errors to, relative to the home folder.
     pub fn log_file(self) -> &'static str {
-        match self.0 {
+        match self.os {
             Os::Mac => "Library/Logs/sccache-server.log",
             Os::Linux => ".cache/sccache-server.log",
         }
@@ -60,7 +70,7 @@ impl Manager {
     /// whose scratch files go to <tmp>, a folder of the build volume.
     pub fn job_text(self, sccache: &Path, home: &Path, tmp: &Path) -> String {
         let log = home.join(self.log_file());
-        match self.0 {
+        match self.os {
             Os::Mac => plist(sccache, &log, tmp),
             Os::Linux => unit(sccache, &log, tmp),
         }
@@ -70,12 +80,12 @@ impl Manager {
     /// not loaded the job. <uid> is the user's, and <system> runs the
     /// manager's program.
     pub fn read_job(self, system: &System, uid: u32) -> Result<Option<Job>> {
-        match self.0 {
-            Os::Mac => crate::sccache::read_job(system, &format!("gui/{uid}/{LABEL}")),
+        match self.os {
+            Os::Mac => crate::sccache::read_job(system, &format!("gui/{uid}/{}", self.label)),
             Os::Linux => {
                 let output = system
                     .command(Program::Systemctl)?
-                    .args(["--user", "show", &unit_name()])
+                    .args(["--user", "show", &self.unit_name()])
                     .args(SYSTEMD_PROPERTIES.iter().flat_map(|name| ["-p", name]))
                     .stderr(Stdio::null())
                     .output()
@@ -83,7 +93,7 @@ impl Manager {
                 if !output.status.success() {
                     fail!(
                         "systemctl --user show {} failed ({})",
-                        unit_name(),
+                        self.unit_name(),
                         output.status
                     );
                 }
@@ -94,23 +104,23 @@ impl Manager {
 
     /// Stops the server's job, which the manager has loaded.
     pub fn stop(self, system: &System, uid: u32) -> Result<()> {
-        match self.0 {
+        match self.os {
             Os::Mac => run(
                 system,
                 Program::Launchctl,
-                &["bootout", &format!("gui/{uid}/{LABEL}")],
+                &["bootout", &format!("gui/{uid}/{}", self.label)],
             ),
             Os::Linux => run(
                 system,
                 Program::Systemctl,
-                &["--user", "stop", &unit_name()],
+                &["--user", "stop", &self.unit_name()],
             ),
         }
     }
 
     /// Loads the job from its file and starts it.
     pub fn start(self, system: &System, uid: u32, job_file: &Path) -> Result<()> {
-        match self.0 {
+        match self.os {
             Os::Mac => run(
                 system,
                 Program::Launchctl,
@@ -125,12 +135,12 @@ impl Manager {
                 run(
                     system,
                     Program::Systemctl,
-                    &["--user", "enable", &unit_name()],
+                    &["--user", "enable", &self.unit_name()],
                 )?;
                 run(
                     system,
                     Program::Systemctl,
-                    &["--user", "restart", &unit_name()],
+                    &["--user", "restart", &self.unit_name()],
                 )
             }
         }
@@ -140,13 +150,13 @@ impl Manager {
     /// when the manager has not loaded the server's job, else `job=loaded`
     /// and then what the manager says about it, which `parse_job` reads.
     pub fn job_script(self) -> String {
-        match self.0 {
+        match self.os {
             Os::Mac => format!(
                 r#"if job=$(launchctl print "gui/$(id -u)/{LABEL}" 2>/dev/null); then echo job=loaded; printf '%s\n' "$job"; else echo job=none; fi"#
             ),
             Os::Linux => format!(
                 r#"if job=$(systemctl --user show {unit} {properties} 2>&1); then case "$job" in *LoadState=not-found*) echo job=none;; *) echo job=loaded; printf '%s\n' "$job";; esac; else echo job=unread; printf '%s\n' "$job" | tr '\n' ' '; echo; fi"#,
-                unit = unit_name(),
+                unit = self.unit_name(),
                 properties = SYSTEMD_PROPERTIES
                     .iter()
                     .map(|name| format!("-p {name}"))
@@ -158,11 +168,11 @@ impl Manager {
 
     /// Reads what `job_script` printed after `job=loaded`.
     pub fn parse_job(self, text: &str) -> Result<Job> {
-        match self.0 {
+        match self.os {
             Os::Mac => crate::sccache::parse_job(text),
             Os::Linux => match parse_systemd_job(text)? {
                 Some(job) => Ok(job),
-                None => fail!("systemd has not loaded {}: {text:?}", unit_name()),
+                None => fail!("systemd has not loaded {}: {text:?}", self.unit_name()),
             },
         }
     }
@@ -170,7 +180,7 @@ impl Manager {
 
 /// The properties of the server's unit that builds reads from `systemctl
 /// show`.
-const SYSTEMD_PROPERTIES: [&str; 4] = ["LoadState", "SubState", "MainPID", "ExecMainStatus"];
+pub const SYSTEMD_PROPERTIES: [&str; 4] = ["LoadState", "SubState", "MainPID", "ExecMainStatus"];
 
 /// Reads what `systemctl --user show -p ...` printed for the server's unit:
 /// None when systemd has no such unit, else its sub-state (`running` while
@@ -324,7 +334,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&server, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
-        let text = Manager(Os::Mac).job_text(&server, &dir, &tmp);
+        let text = Manager::sccache(Os::Mac).job_text(&server, &dir, &tmp);
         let (_, after) = text.split_once("<string>-c</string>").unwrap();
         let command = after
             .split_once("<string>")
@@ -349,7 +359,7 @@ mod tests {
     /// The systemd unit gives the server the same folder.
     #[test]
     fn the_systemd_unit_gives_the_server_a_tmpdir_on_the_build_volume() {
-        let text = Manager(Os::Linux).job_text(
+        let text = Manager::sccache(Os::Linux).job_text(
             Path::new("/usr/bin/sccache"),
             Path::new("/home/u"),
             Path::new("/home/u/builds-root/.sccache-tmp"),

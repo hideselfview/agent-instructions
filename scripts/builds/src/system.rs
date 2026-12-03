@@ -35,7 +35,7 @@ pub enum Program {
     Claude,
     /// The Codex CLI: thread notifications, and a reviewer.
     Codex,
-    /// launchd, which runs the sccache server on a Mac (sccache_service.rs).
+    /// launchd, which runs the sccache server on a Mac (service_manager.rs).
     Launchctl,
     /// The user's systemd, which runs it on Linux.
     Systemctl,
