@@ -5,8 +5,9 @@
 //! (db.rs), so a command that started before an install could not write a
 //! store after the install moved it. The gates make install wait for each
 //! such command first. When every store already has the new program's
-//! schema, install moves no store and closes no gate: a command that started
-//! before the install still writes the schema that the new program reads.
+//! schema and the stored state has its format, install moves nothing and
+//! closes no gate: a command that started before the install still writes
+//! the shapes that the new program reads.
 //!
 //! A command uses the stores in one of three ways. A use is a locked file of
 //! its own in its kind's folder that says which process runs what and since
@@ -26,9 +27,14 @@
 //! - Every other command takes a connection use while each store connection
 //!   it opens is open. Its writes are each one short transaction, so a
 //!   command such as `builds cargo test` holds no use while it builds. An
-//!   app build's lane is such a command. It holds a use only while a step of
-//!   it waits for or holds a reservation in the core ledger (below). The lane hands its run to the installed builds if the generation
-//!   changed since its parent started (handed_runs.rs).
+//!   app build's lane is such a command. The lane hands its run to the
+//!   installed builds if the generation changed since its parent started
+//!   (handed_runs.rs).
+//!
+//! A command that reads the files that builds processes write for each
+//! other (the core ledger and the hosts file, the `.run` and lock files of
+//! the app lanes) also holds a state use for its life, and so does each
+//! app build lane (`enter_state`).
 //!
 //! Install first takes the install lock, which it holds until its program
 //! is on PATH, so a second install waits for it, and no install moves a
@@ -36,15 +42,24 @@
 //! reads each store's schema (migrate.rs) and, when every store has its
 //! program's, puts the program on PATH with both gates open.
 //!
-//! A command use and a connection use each have a gate: a file that a use
-//! holds a shared lock on while it starts and that install locks
-//! exclusively. An install that moves a store, or that finds no store with a
-//! schema, closes the commands gate, waits for every command use, then
-//! closes the connections gate and waits for every connection use, then
-//! counts one more install in the generation file, moves the stores, puts
-//! its program on PATH and opens both gates. So while install waits for a
-//! long command, only a command that would hold a command use waits at the
-//! gate; the others keep working.
+//! Each kind of use has a gate: a file that a use holds a shared lock on
+//! while it starts and that install locks exclusively. An install that moves
+//! a store, or that finds no store with a schema, closes the commands gate,
+//! waits for every command use, then closes the connections gate and waits
+//! for every connection use, then counts one more install in the generation
+//! file, moves the stores, puts its program on PATH and opens the gates. So
+//! while install waits for a long command, only a command that would hold a
+//! command use waits at the gate; the others keep working.
+//!
+//! The state has one stamp for all of it, `FORMAT`: the file `format` in the
+//! install folder, which names the shapes of the records and files in that
+//! state, and a folder with no such file is in format 1. An install that
+//! changes `FORMAT` also closes the state gate, after the commands gate and
+//! before the connections gate, and waits for every state use, which
+//! includes each running app build lane. One that keeps `FORMAT` waits for
+//! none, so an ordinary install waits for no lane or job. A command that
+//! passes the state gate fails when the stamp differs from its program's
+//! `FORMAT`, so no process reads a stored file in a shape it does not know.
 //!
 //! A command that finds a gate closed when it starts waits until the gate
 //! opens. A lane started by an app build waits too, then goes on whatever
@@ -57,20 +72,12 @@
 //! then opens the store; when install moved it to another schema, db.rs
 //! refuses it and says to run the command again.
 //!
-//! The core ledger (reservations.rs) is a store too: its folder names the
-//! format of its records. An install that finds the ledger in another format
-//! closes the gates as it does for a store of another schema. A job holds a
-//! command use from before it joins the line until its reservation ends
-//! (`PerConnection::hold_for_ledger`), so install waits for each job that waits for or holds a
-//! record, a job that begins meanwhile waits at the gate, and install moves
-//! the ledger once no use remains. A job that waited at the gate and finds
-//! the ledger in another format fails and says to run the command again.
-//!
 //! A builds command that runs under a parent's use (`BUILDS_USE` in its
-//! environment names the holder) takes none of its own. Waiting at a gate
-//! would deadlock: install waits for the holder, which waits for its child.
-//! A holder removes `BUILDS_USE` from any child it does not wait for.
-//! For the same reason install refuses to run under a holder.
+//! environment names the holder) takes none of its own, and one that runs
+//! under a parent's state use (`BUILDS_STATE_USE`) takes no state use.
+//! Waiting at a gate would deadlock: install waits for the holder, which
+//! waits for its child. A holder removes the variable from any child it does
+//! not wait for. For the same reason install refuses to run under a holder.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -85,6 +92,17 @@ use crate::places::Places;
 
 /// The variable that names the process whose use covers a builds command.
 pub const VARIABLE: &str = "BUILDS_USE";
+
+/// The variable that names the process whose state use covers a builds
+/// command.
+pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
+
+/// The format of the state that builds processes write for each other: the
+/// shapes of the core ledger's records, the hosts file, the `.run` and lock
+/// files of the app lanes and the other files a running builds reads that
+/// another builds process writes. A change of any raises it, and `builds
+/// install` then waits for every state use before it moves them.
+pub const FORMAT: u32 = 1;
 
 /// The install generation an app build passes to each lane it starts.
 const LANE_GENERATION: &str = "BUILDS_APP_BUILD_GENERATION";
@@ -104,6 +122,7 @@ pub fn run_again() -> Fail {
     let error = std::process::Command::new(&program)
         .args(std::env::args_os().skip(1))
         .env_remove(VARIABLE)
+        .env_remove(STATE_VARIABLE)
         .exec();
     Fail::Message(format!("running {} again: {error}", program.display()))
 }
@@ -133,6 +152,47 @@ fn advance_generation(places: &Places) -> Result<()> {
     crate::whole_file::write(&generation_file(places), format!("{next}\n"))
 }
 
+fn format_file(places: &Places) -> PathBuf {
+    places.install_dir().join("format")
+}
+
+/// The format of the stored state: 1 for an install folder with no stamp,
+/// which builds made before it stamped the state.
+fn format_of(places: &Places) -> Result<u32> {
+    let path = format_file(places);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match text.trim().parse() {
+            Ok(format) => Ok(format),
+            Err(_) => fail!("{} holds {text:?}, not a format", path.display()),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(1),
+        Err(error) => fail!("reading {}: {error}", path.display()),
+    }
+}
+
+/// Whether the stored state has this program's format, so that install need
+/// not wait for the state uses.
+pub fn has_this_format(places: &Places) -> Result<bool> {
+    Ok(format_of(places)? == FORMAT)
+}
+
+/// Stamps the stored state with this program's format, once install has moved
+/// it, with the gates closed.
+pub fn stamp_this_format(places: &Places) -> Result<()> {
+    crate::whole_file::write(&format_file(places), format!("{FORMAT}\n"))
+}
+
+/// Fails unless the stored state has this program's format.
+pub fn require_this_format(places: &Places) -> Result<()> {
+    let found = format_of(places)?;
+    if found != FORMAT {
+        fail!(
+            "the stored state of builds is in format {found}, and this builds reads format {FORMAT}: a builds install moves it; run the command again once it finishes"
+        );
+    }
+    Ok(())
+}
+
 /// What a use spans.
 #[derive(Clone, Copy)]
 enum Kind {
@@ -141,6 +201,9 @@ enum Kind {
     Command,
     /// An open store connection.
     Connection,
+    /// A command's life, for a command that reads the stored state
+    /// (`FORMAT`). Install waits for it only when it changes `FORMAT`.
+    State,
 }
 
 impl Kind {
@@ -148,6 +211,7 @@ impl Kind {
         places.install_dir().join(match self {
             Kind::Command => "commands.gate",
             Kind::Connection => "connections.gate",
+            Kind::State => "state.gate",
         })
     }
 
@@ -155,6 +219,7 @@ impl Kind {
         places.install_dir().join(match self {
             Kind::Command => "commands",
             Kind::Connection => "connections",
+            Kind::State => "state",
         })
     }
 
@@ -162,6 +227,7 @@ impl Kind {
         places.install_dir().join(match self {
             Kind::Command => "commands-waiting",
             Kind::Connection => "connections-waiting",
+            Kind::State => "state-waiting",
         })
     }
 }
@@ -281,6 +347,9 @@ fn locked_use(dir: PathBuf, pid: u32) -> Result<Use> {
 const RUNS_AGAIN: &str =
     "builds install runs: this command waits until it finishes, then runs the installed builds";
 
+const WAITS_FOR_STATE: &str =
+    "builds install moves the stored state: this command waits until it finishes";
+
 const WAITS_FOR_MOVE: &str =
     "builds install moves the stores: this command waits until it finishes";
 
@@ -316,6 +385,23 @@ pub fn enter_for_life(
     }
 }
 
+/// Passes the state gate and takes a use for the life of the command <what>
+/// of process <pid>, started at the local time <since>, which reads the stored
+/// state; gives <say> the line that says it waits at the closed gate. Fails
+/// when the state has another format than this program's (`FORMAT`): an
+/// install moved it while the command waited.
+pub fn enter_state(
+    places: &Places,
+    pid: u32,
+    what: &str,
+    since: &str,
+    say: &mut dyn FnMut(&str),
+) -> Result<Use> {
+    let (gate, _) = pass(places, Kind::State, pid, WAITS_FOR_STATE, say)?;
+    require_this_format(places)?;
+    take(places, Kind::State, gate, pid, what, since)
+}
+
 /// The connection uses of one process: the first open connection takes the
 /// process's use, and the last one to close ends it, except while the process
 /// holds a command use (`hold`).
@@ -335,9 +421,6 @@ pub struct PerConnection {
     shared: Mutex<Weak<Use>>,
     /// Whether the process holds a command use (`hold`) now.
     holding: AtomicBool,
-    /// The command use that the process's jobs in the core ledger share
-    /// (`hold_for_ledger`).
-    ledger: Mutex<Weak<Use>>,
 }
 
 impl PerConnection {
@@ -391,7 +474,6 @@ impl PerConnection {
             since: since.to_string(),
             shared: Mutex::new(Weak::new()),
             holding: AtomicBool::new(false),
-            ledger: Mutex::new(Weak::new()),
         }
     }
 
@@ -423,57 +505,6 @@ impl PerConnection {
         })
     }
 
-    /// Takes the command use that the process's jobs in the core ledger share,
-    /// for as long as any of them keeps it, waiting at the gate while an
-    /// install runs: an install that moves the ledger (reservations.rs
-    /// `move_to_this_format`) waits for it. None while the process holds a
-    /// command use already (`hold`), which covers it. Fails when a connection
-    /// of the process is open: install waits for every connection before it
-    /// opens the gate, so a job that waits at the gate with one open would
-    /// make both wait forever.
-    pub fn hold_for_ledger(&self) -> Result<Option<Arc<Use>>> {
-        if self.holding.load(Ordering::SeqCst) {
-            return Ok(None);
-        }
-        self.share(
-            &self.ledger,
-            Kind::Command,
-            RUNS_AGAIN,
-            &mut |line| crate::output::note(line),
-            || self.require_no_connection("a place in the core ledger"),
-        )
-        .map(Some)
-    }
-
-    /// The use of <kind> that the process's holders of <slot> share: the one
-    /// that is open, or a new one taken once <check> passes and the gate
-    /// opens, with <say> told <waiting> while the gate is closed.
-    fn share(
-        &self,
-        slot: &Mutex<Weak<Use>>,
-        kind: Kind,
-        waiting: &str,
-        say: &mut dyn FnMut(&str),
-        check: impl FnOnce() -> Result<()>,
-    ) -> Result<Arc<Use>> {
-        let mut shared = slot.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(open) = shared.upgrade() {
-            return Ok(open);
-        }
-        check()?;
-        let (gate, _) = pass(&self.places, kind, self.pid, waiting, say)?;
-        let taken = Arc::new(take(
-            &self.places,
-            kind,
-            gate,
-            self.pid,
-            &self.what,
-            &self.since,
-        )?);
-        *shared = Arc::downgrade(&taken);
-        Ok(taken)
-    }
-
     /// A use for one connection, waiting at the gate while an install runs;
     /// none while the process holds a command use.
     pub fn take(&self) -> Result<Option<ConnectionUse>> {
@@ -485,9 +516,26 @@ impl PerConnection {
         if self.holding.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        let held = self.share(&self.shared, Kind::Connection, WAITS_FOR_MOVE, say, || {
-            Ok(())
-        })?;
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = shared.upgrade() {
+            return Ok(Some(ConnectionUse { held }));
+        }
+        let (gate, _) = pass(
+            &self.places,
+            Kind::Connection,
+            self.pid,
+            WAITS_FOR_MOVE,
+            say,
+        )?;
+        let held = Arc::new(take(
+            &self.places,
+            Kind::Connection,
+            gate,
+            self.pid,
+            &self.what,
+            &self.since,
+        )?);
+        *shared = Arc::downgrade(&held);
         Ok(Some(ConnectionUse { held }))
     }
 
@@ -770,24 +818,31 @@ impl Installing {
     /// Removes the file of each use whose process ended without removing it,
     /// with both gates open: for an install that waits for no use.
     pub fn remove_ended_uses(&self) -> Result<()> {
-        for kind in [Kind::Command, Kind::Connection] {
+        for kind in [Kind::Command, Kind::State, Kind::Connection] {
             remove_ended_uses(&kind.uses(&self.places))?;
             remove_ended_uses(&kind.waiters(&self.places))?;
         }
         Ok(())
     }
 
-    /// Closes the commands gate and waits for every command use, then closes
-    /// the connections gate and waits for every connection use, telling <say>
-    /// each use it waits on; then counts one more install.
-    pub fn close(self, say: &mut dyn FnMut(String)) -> Result<Closed> {
-        let commands = close_gate(&self.places, Kind::Command)?;
+    /// Closes the commands gate and waits for every command use, then, when
+    /// <changes_format>, closes the state gate and waits for every state use,
+    /// then closes the connections gate and waits for every connection use,
+    /// telling <say> each use it waits on; then counts one more install. The
+    /// state uses come before the connection uses because a lane that holds
+    /// a state use opens connections while it runs.
+    pub fn close(self, changes_format: bool, say: &mut dyn FnMut(String)) -> Result<Closed> {
+        let mut gates = vec![close_gate(&self.places, Kind::Command)?];
         wait_for_uses(&self.places, Kind::Command, say)?;
-        let connections = close_gate(&self.places, Kind::Connection)?;
+        if changes_format {
+            gates.push(close_gate(&self.places, Kind::State)?);
+            wait_for_uses(&self.places, Kind::State, say)?;
+        }
+        gates.push(close_gate(&self.places, Kind::Connection)?);
         wait_for_uses(&self.places, Kind::Connection, say)?;
         advance_generation(&self.places)?;
         Ok(Closed {
-            _gates: [commands, connections],
+            _gates: gates,
             _owner: self.owner,
             _install: self.lock,
         })
@@ -797,7 +852,7 @@ impl Installing {
 /// The closed gates and the install lock: no use starts and no other install
 /// begins until install drops this value, which releases their locks.
 pub struct Closed {
-    _gates: [File; 2],
+    _gates: Vec<File>,
     _owner: Use,
     _install: File,
 }
@@ -913,11 +968,13 @@ pub fn waiting(places: &Places) -> Result<InstallRead> {
         pids => fail!("health found these processes holding the install lock: {pids:?}"),
     };
     let commands_closed = gate_closed(&Kind::Command.gate(places))?;
+    let state_closed = gate_closed(&Kind::State.gate(places))?;
     let connections_closed = gate_closed(&Kind::Connection.gate(places))?;
     let mut held = Vec::new();
     let mut blocked = held_pids(&install_waiters(places))?;
     for (kind, closed) in [
         (Kind::Command, commands_closed),
+        (Kind::State, state_closed),
         (Kind::Connection, connections_closed),
     ] {
         if closed {
@@ -949,6 +1006,38 @@ pub enum Stores {
 }
 
 impl crate::command::Command {
+    /// Whether the command reads the stored state (`FORMAT`) that builds
+    /// processes write for each other: the core ledger and the hosts file, the
+    /// `.run` and lock files of the app lanes. It holds a state use for its
+    /// life. A diagnostic that reads it (`health`, `status`, `du`) holds
+    /// none, so it can show what an install waits for, and fails on a state
+    /// of another format (`require_this_format`). An app build lane holds one
+    /// too, though its command does not say so (main.rs `enter_stores`).
+    pub fn reads_state(self) -> bool {
+        use crate::command::Command::*;
+        use crate::command::*;
+        matches!(
+            self,
+            Cargo
+                | Lake
+                | Lock
+                | BuildApp
+                | Queue
+                | Takeover
+                | Setup
+                | New
+                | Retire
+                | Release
+                | Discard
+                | Prune
+                | Cleanup
+                | AppClone
+                | AppCheckout(_)
+                | Host(_)
+                | Remote(remote::Run | remote::Step)
+        )
+    }
+
     /// How the command uses the stores.
     pub fn stores(self) -> Stores {
         use crate::command::Command::*;

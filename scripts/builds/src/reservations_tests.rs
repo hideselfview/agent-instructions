@@ -37,7 +37,6 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         preferred,
         simulators: 0,
         memory: &plenty,
-        gate: None,
     }
 }
 
@@ -595,104 +594,6 @@ fn a_running_job_counts_for_the_memory_it_has_yet_to_take() {
     // 5G of the first and all 6G of the third, which has taken none.
     assert_eq!(free_kib(reserved.iter(), &reading), 9 * GIB);
 }
-
-/// A ledger that another format stamped is no ledger this program reads: the
-/// read fails and says to run the command again, so no program reads the
-/// records of another format.
-#[test]
-fn a_ledger_of_another_format_is_not_read() {
-    let scratch = Scratch::new("cores-format");
-    let places = scratch.places();
-    let dir = dir_of(&places);
-    std::fs::create_dir_all(&dir).unwrap();
-    assert!(has_this_format(&places).unwrap(), "no stamp means format 1");
-    read(&places).unwrap();
-    std::fs::write(dir.join("format"), "0\n").unwrap();
-    assert!(!has_this_format(&places).unwrap());
-    let said = read(&places).unwrap_err().text();
-    assert!(
-        said.contains("is in format 0, and this builds writes format 1")
-            && said.contains("run the command again"),
-        "{said}"
-    );
-    let hosts = [capacity("mac", 8)];
-    let ask = ask(Job::Cargo, &hosts, None);
-    assert!(reserve_polling(&places, &ask, &|_| {}, &|| false, POLL).is_err());
-    assert!(
-        std::fs::read_dir(&dir).unwrap().all(|entry| !entry
-            .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .starts_with("waiting.")),
-        "a failed job leaves no waiting record"
-    );
-}
-
-/// Moving the ledger waits for each process that has a record, then stamps the
-/// folder with this program's format.
-#[test]
-fn moving_the_ledger_waits_for_the_processes_with_a_record_and_stamps_it() {
-    let scratch = Scratch::new("cores-move");
-    let places = scratch.places();
-    let dir = dir_of(&places);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("format"), "0\n").unwrap();
-    let mut holder = std::process::Command::new("sleep")
-        .arg("600")
-        .spawn()
-        .unwrap();
-    std::fs::write(
-        dir.join(format!("reserved.{}.0", holder.id())),
-        "mac\t4\ta test\n",
-    )
-    .unwrap();
-    let (said, lines) = channel();
-    let moved = {
-        let places = places.clone();
-        std::thread::spawn(move || {
-            move_to_this_format(&places, &mut |line| {
-                let _ = said.send(line);
-            })
-        })
-    };
-    let line = lines
-        .recv_timeout(std::time::Duration::from_secs(30))
-        .unwrap();
-    assert!(
-        line.starts_with(&format!("waiting for process {}", holder.id())),
-        "{line}"
-    );
-    assert!(
-        !has_this_format(&places).unwrap(),
-        "the ledger keeps its stamp while a process has a record"
-    );
-    holder.kill().unwrap();
-    holder.wait().unwrap();
-    moved.join().unwrap().unwrap();
-    assert!(has_this_format(&places).unwrap());
-    assert_eq!(read(&places).unwrap(), Ledger::default());
-}
-
-/// A job holds a use of the install gate from before it joins the line until
-/// its reservation ends, so an install that moves the ledger waits for it.
-#[test]
-fn a_job_holds_a_use_of_the_install_gate_until_its_reservation_ends() {
-    let scratch = Scratch::new("cores-gate");
-    let places = scratch.places();
-    let gate =
-        crate::install_gate::PerConnection::new(places.clone(), 21, "cargo test", "10:00:00")
-            .unwrap();
-    let hosts = [capacity("mac", 8)];
-    let mut asking = ask(Job::Cargo, &hosts, None);
-    asking.gate = Some(&gate);
-    let uses = places.install_dir().join("commands");
-    let count = || std::fs::read_dir(&uses).map_or(0, |entries| entries.count());
-    let held = take(&places, &asking);
-    assert_eq!(count(), 1, "the reservation holds a use");
-    drop(held);
-    assert_eq!(count(), 0, "the use ends with the reservation");
-}
-
 /// A host with 82% of its 48G free, as macOS counts it, and 25G reserved by
 /// jobs that have yet to take it, has room for a cargo run's 5G.
 #[test]

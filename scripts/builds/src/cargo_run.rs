@@ -848,7 +848,6 @@ pub fn reserve_here(
             hosts: &hosts,
             preferred: None,
             simulators: 0,
-            gate: crate::install_gate::this_process(),
             memory: &|_| crate::host_memory::read(ssh, &local),
         },
         say,

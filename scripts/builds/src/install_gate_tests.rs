@@ -40,7 +40,7 @@ fn closing(places: &Places) -> (std::thread::JoinHandle<Closed>, Receiver<Event>
     let places = places.clone();
     let closer = std::thread::spawn(move || {
         let say = &mut |line| events.send(Event::Said(line)).unwrap();
-        let closed = begin(&places, say).unwrap().close(say).unwrap();
+        let closed = begin(&places, say).unwrap().close(false, say).unwrap();
         events.send(Event::Done(true)).unwrap();
         closed
     });
@@ -150,7 +150,7 @@ fn while_install_waits_for_a_command_use_connections_still_open_and_install_wait
     // files.
     let mut lines = Vec::new();
     let say = &mut |line| lines.push(line);
-    drop(begin(&places, say).unwrap().close(say).unwrap());
+    drop(begin(&places, say).unwrap().close(false, say).unwrap());
     assert!(lines.is_empty(), "{lines:?}");
     assert_eq!(count(&Kind::Command.uses(&places)), 0);
     assert_eq!(count(&Kind::Connection.uses(&places)), 0);
@@ -189,7 +189,7 @@ fn a_second_install_waits_for_the_first() {
     );
     drop(first);
     assert_eq!(next(&events), Event::Done(true));
-    let closed = install.join().unwrap().close(quiet).unwrap();
+    let closed = install.join().unwrap().close(false, quiet).unwrap();
     let (install, events) = second(&places);
     assert_eq!(
         next(&events),
@@ -214,7 +214,7 @@ fn the_file_of_a_use_whose_process_died_holds_no_install() {
     }
     let mut said = Vec::new();
     let say = &mut |line| said.push(line);
-    let closed = begin(&places, say).unwrap().close(say).unwrap();
+    let closed = begin(&places, say).unwrap().close(false, say).unwrap();
     assert!(said.is_empty(), "{said:?}");
     assert_eq!(count(&Kind::Command.uses(&places)), 0);
     assert_eq!(count(&Kind::Connection.uses(&places)), 0);
@@ -243,7 +243,7 @@ fn a_held_use_sees_an_install_that_ran_before_it_took_it() {
     drop(
         begin(&places, &mut |_| {})
             .unwrap()
-            .close(&mut |_| {})
+            .close(false, &mut |_| {})
             .unwrap(),
     );
     let held = waiting.hold().unwrap();
@@ -272,7 +272,7 @@ fn an_install_waits_for_no_app_build_lane() {
     .unwrap();
     let mut said = Vec::new();
     let say = &mut |line| said.push(line);
-    drop(begin(&places, say).unwrap().close(say).unwrap());
+    drop(begin(&places, say).unwrap().close(false, say).unwrap());
     assert!(said.is_empty(), "install waited for the lane: {said:?}");
     assert!(building.install_ran().unwrap());
 }
@@ -538,4 +538,24 @@ fn a_stop_signal_ends_a_wait_at_a_closed_gate() {
     assert!(sent.elapsed() < Duration::from_secs(1));
     waiting.join().unwrap();
     drop(closed);
+}
+
+/// A state use fails on a state that an install stamped with another format,
+/// so no process reads a stored file in a shape it does not know.
+#[test]
+fn a_state_use_fails_on_a_state_of_another_format() {
+    let scratch = Scratch::new("state-format");
+    let places = scratch.places();
+    let say = &mut |line: &str| panic!("the gate is open: {line}");
+    drop(enter_state(&places, 5, "cargo test", "10:00:00", say).unwrap());
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
+    let said = enter_state(&places, 5, "cargo test", "10:00:00", say)
+        .unwrap_err()
+        .text();
+    assert!(
+        said.contains("is in format 0, and this builds reads format 1")
+            && said.contains("run the command again"),
+        "{said}"
+    );
 }

@@ -375,7 +375,7 @@ fn run_command(args: &[String], session: ack::agent::Session, system: &system::S
         Err(fail) => return exit_code_after(first, fail),
     };
     let nested = std::env::var_os(ack::PASSED).is_some();
-    let _use = match enter_stores(command, args) {
+    let _uses = match enter_stores(command, args) {
         Ok(held) => held,
         Err(fail) => return exit_code_after(first, fail),
     };
@@ -499,55 +499,81 @@ fn failure_code(command: &str) -> u8 {
 
 /// Takes the use of the stores that <command> needs before it runs
 /// (`Command::stores`). <args> is the command line after the program.
-/// Returns the use the command holds for its life, or None when the command
-/// takes a use per store connection, takes none, or runs under a holder's
-/// use. An app build lane waits at a closed gate and counts the installs from
-/// its parent's generation. Other commands that waited at a closed
+/// Returns the state use the command holds for its life, when it reads the
+/// stored state or is an app build lane (`Command::reads_state`), and the use
+/// it holds for its life, or None when the command takes a use per store
+/// connection, takes none, or runs under a holder's use. An app build lane
+/// waits at a closed gate and counts the installs from its parent's
+/// generation. Other commands that waited at a closed connections or commands
 /// gate run the program at the same path in their place, with the same
 /// arguments.
 ///
 /// Every command but those that hold a use for their life writes in short
 /// transactions, or runs under a holder's use: `builds cargo` records a run
 /// only for a hook check, under the hook run's use. An app build's lane
-/// records its run after long work too, and holds a use only while a step
-/// holds or waits for a record in the core ledger (reservations.rs): it hands its run to the installed builds when
-/// an install moved the stores meanwhile (handed_runs.rs). A landing records
+/// records its run after long work too: it hands its run to the installed
+/// builds when an install moved the stores meanwhile (handed_runs.rs). A landing records
 /// its run after long work, and holds its use from its start until it has
 /// written that record, then ends it before it fast-forwards the main
 /// checkout, whose post-merge hook may run an install (land.rs).
-fn enter_stores(command: Command, args: &[String]) -> Result<Option<install_gate::Use>> {
+fn enter_stores(
+    command: Command,
+    args: &[String],
+) -> Result<(Option<install_gate::Use>, Option<install_gate::Use>)> {
     let stores = command.stores();
     if stores == Stores::Storeless || std::env::var_os(install_gate::VARIABLE).is_some() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let places = Places::from_env()?;
     let pid = std::process::id();
     let (what, since) = (args.join(" "), text::clock());
-    if stores == Stores::PerConnection {
-        let parent_generation = install_gate::take_lane_generation()?;
-        match install_gate::PerConnection::enter(
-            places,
-            pid,
-            &what,
-            &since,
-            parent_generation,
-            &mut |line| output::note(line),
-        )? {
-            install_gate::Entered::Start(uses) => install_gate::use_per_connection(uses),
-            install_gate::Entered::RunAgain => return Err(install_gate::run_again()),
-        }
-        return Ok(None);
-    }
-    match install_gate::enter_for_life(&places, pid, &what, &since, &mut |line| output::note(line))?
+    let parent_generation = if stores == Stores::PerConnection {
+        install_gate::take_lane_generation()?
+    } else {
+        None
+    };
+    // A lane reads the state of the app lanes for its whole life.
+    let state = if (command.reads_state() || parent_generation.is_some())
+        && std::env::var_os(install_gate::STATE_VARIABLE).is_none()
     {
-        install_gate::Entered::Start(held) => {
-            // SAFETY: no other thread runs yet, so none reads the environment
-            // while set_var writes it. Every builds command this one starts runs
-            // under its use.
-            unsafe { std::env::set_var(install_gate::VARIABLE, pid.to_string()) };
-            Ok(Some(held))
+        let held =
+            install_gate::enter_state(&places, pid, &what, &since, &mut |line| output::note(line))?;
+        // SAFETY: no other thread runs yet, so none reads the environment
+        // while set_var writes it. Every builds command this one starts runs
+        // under its state use.
+        unsafe { std::env::set_var(install_gate::STATE_VARIABLE, pid.to_string()) };
+        Some(held)
+    } else {
+        None
+    };
+    match stores {
+        Stores::Storeless => unreachable!("a command that takes no use returned above"),
+        Stores::PerConnection => {
+            match install_gate::PerConnection::enter(
+                places,
+                pid,
+                &what,
+                &since,
+                parent_generation,
+                &mut |line| output::note(line),
+            )? {
+                install_gate::Entered::Start(uses) => install_gate::use_per_connection(uses),
+                install_gate::Entered::RunAgain => return Err(install_gate::run_again()),
+            }
+            Ok((state, None))
         }
-        install_gate::Entered::RunAgain => Err(install_gate::run_again()),
+        Stores::ForLife => {
+            match install_gate::enter_for_life(&places, pid, &what, &since, &mut |line| {
+                output::note(line)
+            })? {
+                install_gate::Entered::Start(held) => {
+                    // SAFETY: as above.
+                    unsafe { std::env::set_var(install_gate::VARIABLE, pid.to_string()) };
+                    Ok((state, Some(held)))
+                }
+                install_gate::Entered::RunAgain => Err(install_gate::run_again()),
+            }
+        }
     }
 }
 

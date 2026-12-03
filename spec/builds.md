@@ -350,6 +350,13 @@ The spec uses these words:
   committed HEAD, on this Mac and every host.
 - An install waits for the hook runs, reviews and landings that would write the
   lists with the earlier version, and those that start meanwhile wait for the
-  install. When it also changes the record format of the core ledger, it waits
-  for each cargo run, remote run job and app build step that waits for or holds
-  a reservation, and a job that starts meanwhile waits for the install.
+  install.
+- One format stamp covers the state that builds processes write for each other:
+  the core ledger, the hosts file, the app lanes' run and lock files, and every
+  other file a running builds reads that another builds process writes. Each
+  process that reads that state holds a use of the install gate, and each app
+  build lane holds one for its whole life. An install that changes the format
+  waits for every such use, and a process that starts meanwhile waits for the
+  install. An install that keeps the format waits for none, so an ordinary
+  install waits for no lane or job. A process that finds the state in another
+  format than its own fails and says to run the command again.

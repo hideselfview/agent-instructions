@@ -395,12 +395,12 @@ pub fn run_sccache_server(places: &Places, system: &crate::system::System) -> Re
     Ok(())
 }
 
-/// Moves the stores to this program's schema and the core ledger to its record
-/// format, and puts this program on PATH with <put>, which also restarts the
-/// dashboards. Each store begins to record spans at <now>, the moment of the
-/// move. <holder> names the builds process whose use of the stores covers this one
-/// (`install_gate::VARIABLE`), if any. Gives <say> each line it has for the
-/// person.
+/// Moves the stores to this program's schema and the stored state to its
+/// format (`install_gate::FORMAT`), and puts this program on PATH with <put>,
+/// which also restarts the dashboards. Each store begins to record spans at
+/// <now>, the moment of the move. <holder> names the builds process whose use
+/// of the stores covers this one (`install_gate::VARIABLE`), if any. Gives
+/// <say> each line it has for the person.
 fn replace_program(
     places: &crate::places::Places,
     now: i64,
@@ -409,13 +409,12 @@ fn replace_program(
     say: &mut dyn FnMut(String),
 ) -> Result<()> {
     let installing = crate::install_gate::begin(places, say)?;
-    if crate::migrate::every_store_has_this_schema(places)?
-        && crate::reservations::has_this_format(places)?
-    {
+    let keeps_format = crate::install_gate::has_this_format(places)?;
+    if crate::migrate::every_store_has_this_schema(places)? && keeps_format {
         // A command that runs the installed program writes the schema this
         // program reads, so install waits for none.
         say(
-            "every store has this builds' schema, so install waits for no builds command"
+            "every store has this builds' schema and the stored state has its format, so install waits for no builds command"
                 .to_string(),
         );
         put()?;
@@ -425,19 +424,23 @@ fn replace_program(
     }
     // Install waits for every command that uses the stores, so it would wait
     // forever for the builds command that started it.
-    if let Some(holder) = holder {
+    if let Some(holder) = holder.or_else(|| {
+        (!keeps_format)
+            .then(|| std::env::var_os(crate::install_gate::STATE_VARIABLE))
+            .flatten()
+    }) {
         fail!(
             "builds install is running inside builds process {}, and install would wait forever for that process to end; run install from a shell outside it",
             holder.to_string_lossy()
         );
     }
     // No builds command uses the stores from closing the gates until the new
-    // program is on PATH, so none writes a store of another schema. An app
-    // build lane holds a use only while a step holds or waits for a record in
-    // the core ledger, so install waits for those steps and no others.
-    let closed = installing.close(say)?;
+    // program is on PATH, so none writes a store of another schema. Install
+    // waits for each app build lane and job only when it changes the format
+    // of the stored state.
+    let closed = installing.close(!keeps_format, say)?;
     crate::migrate::migrate_stores(places, now)?;
-    crate::reservations::move_to_this_format(places, say)?;
+    crate::install_gate::stamp_this_format(places)?;
     put()?;
     drop(closed);
     Ok(())
@@ -740,7 +743,7 @@ mod tests {
         assert_eq!(
             next(&events),
             Event::Said(
-                "every store has this builds' schema, so install waits for no builds command"
+                "every store has this builds' schema and the stored state has its format, so install waits for no builds command"
                     .to_string()
             )
         );
@@ -779,35 +782,71 @@ mod tests {
         );
     }
 
-    /// When the core ledger has another record format, install closes the
-    /// gates and waits for a job that holds a record, as it waits for a
-    /// command that uses a store of another schema; once the job's use ends,
-    /// the ledger has this program's format.
-    #[test]
-    fn an_install_that_changes_the_ledger_format_waits_for_a_job_that_holds_a_reservation() {
-        let scratch = crate::testing::Scratch::new("install-ledger");
+    /// An app build lane's state use, held for its life, for process <pid>.
+    fn lane(places: &crate::places::Places, pid: u32) -> crate::install_gate::Use {
+        crate::install_gate::enter_state(
+            places,
+            pid,
+            "app-build demo --lane mac",
+            "10:00:00",
+            &mut |line| panic!("the gate is open: {line}"),
+        )
+        .unwrap()
+    }
+
+    /// A scratch home whose stores have this program's schema.
+    fn places_with_current_stores(name: &str) -> (crate::testing::Scratch, crate::places::Places) {
+        let scratch = crate::testing::Scratch::new(name);
         let places = scratch.places();
         let store = places.lists.join("builds");
         std::fs::create_dir_all(&store).unwrap();
         drop(crate::db::open(&store.join(crate::db::DATABASE), crate::db::Make::Allowed).unwrap());
-        let ledger = crate::reservations::dir_of(&places);
-        std::fs::create_dir_all(&ledger).unwrap();
-        std::fs::write(ledger.join("format"), "0\n").unwrap();
-        assert!(!crate::reservations::has_this_format(&places).unwrap());
-        let job =
-            crate::install_gate::PerConnection::new(places.clone(), 21, "cargo test", "10:00:00")
-                .unwrap();
-        let held = job.hold_for_ledger().unwrap().expect("the job takes a use");
+        (scratch, places)
+    }
+
+    /// When the stored state has another format, install waits for a running
+    /// lane, as it waits for a command that uses a store of another schema;
+    /// once the lane ends, the state has this program's format.
+    #[test]
+    fn an_install_that_changes_the_format_waits_for_a_running_lane() {
+        let (_scratch, places) = places_with_current_stores("install-format-changes");
+        let held = lane(&places, 21);
+        std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
+        assert!(!crate::install_gate::has_this_format(&places).unwrap());
         let (install, events) = installing(&places);
         assert_eq!(
             next(&events),
-            Event::Said("waiting for process 21, builds cargo test, since 10:00:00".to_string())
+            Event::Said(
+                "waiting for process 21, builds app-build demo --lane mac, since 10:00:00"
+                    .to_string()
+            )
         );
         drop(held);
         assert_eq!(next(&events), Event::Put);
         assert_eq!(next(&events), Event::Done);
         install.join().unwrap();
-        assert!(crate::reservations::has_this_format(&places).unwrap());
+        assert!(crate::install_gate::has_this_format(&places).unwrap());
+    }
+
+    /// When the stored state keeps its format, install waits for no running
+    /// lane, and the lane keeps its use.
+    #[test]
+    fn an_install_that_keeps_the_format_waits_for_no_running_lane() {
+        let (_scratch, places) = places_with_current_stores("install-format-kept");
+        let held = lane(&places, 21);
+        let (install, events) = installing(&places);
+        assert_eq!(
+            next(&events),
+            Event::Said(
+                "every store has this builds' schema and the stored state has its format, so install waits for no builds command"
+                    .to_string()
+            )
+        );
+        assert_eq!(next(&events), Event::Put);
+        assert_eq!(next(&events), Event::Done);
+        install.join().unwrap();
+        assert!(places.install_dir().join("state/21").exists());
+        drop(held);
     }
 
     /// With no store that has a schema, the stores do not say which schema

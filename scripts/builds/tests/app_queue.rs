@@ -663,11 +663,11 @@ fn a_takeover_runs_an_app_build_again_from_its_first_step() {
     assert_one_at_a_time(&log);
 }
 
-/// An app build holds no use of the stores while it waits for the lane, and
-/// holds one only while a step holds its reservation in the core ledger. It
-/// runs each step once and the installed builds saves the
-/// passing run. The fixture changes the install generation and puts builds
-/// on PATH under the scratch home.
+/// An app build holds no use of the stores itself, and its lane holds a state
+/// use for its life, which an install that keeps the format of the stored
+/// state does not wait for. The build runs each step once and the installed
+/// builds saves the passing run. The fixture changes the install generation
+/// and puts builds on PATH under the scratch home.
 #[test]
 fn an_install_leaves_a_waiting_or_running_app_build_to_build_once() {
     use std::os::fd::AsRawFd;
@@ -690,16 +690,13 @@ fn an_install_leaves_a_waiting_or_running_app_build_to_build_once() {
         Ok(entries) => entries.count(),
         Err(_) => 0,
     };
-    assert_eq!(uses("commands"), 0, "the waiting build holds no use");
+    assert_eq!(uses("commands"), 0, "the app build holds no command use");
     std::fs::create_dir_all(&install).unwrap();
     std::fs::write(install.join("generation"), "1\n").unwrap();
     volume.open_gate("H");
     volume.until_logged("start one");
-    assert_eq!(
-        uses("commands"),
-        1,
-        "the building lane holds the use of its step's reservation"
-    );
+    assert_eq!(uses("state"), 1, "the lane holds a state use for its life");
+    assert_eq!(uses("commands"), 0, "the lane holds no command use");
     let gate = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

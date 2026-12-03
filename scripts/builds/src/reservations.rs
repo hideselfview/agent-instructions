@@ -36,18 +36,12 @@
 //! the reservations on a host never passes its cores however many jobs ask at
 //! once.
 //!
-//! The ledger is a store that `builds install` moves, as it moves the work
-//! lists (migrate.rs). The file `format` in its folder names the format of its
-//! records (`FORMAT`), and a ledger with no such file is in format 1. A
-//! program reads and writes only the ledger of its own format, and fails when
-//! the stamp differs, so processes of two formats never read each other's
-//! records. A job holds a command use of the install gate (install_gate.rs)
-//! from before it joins the line until its reservation ends, so an install
-//! that changes the format waits for each job that waits or holds a record,
-//! and a job that begins during the install waits at the gate. Then the
-//! install waits for any record of a process that holds no use (a program
-//! from before this gate), moves the stamp (`move_to_this_format`) and puts
-//! its program on PATH.
+//! The ledger is part of the state that `builds install` moves when it
+//! changes the format of the state (`install_gate::FORMAT`). Each process that
+//! reads or writes the ledger holds a state use of the install gate
+//! (install_gate.rs) for its life, so such an install waits for every job
+//! that waits for or holds a record, and a job that begins meanwhile waits at
+//! the gate.
 //!
 //! Waiting jobs go by priority (`Priority`: the person's builds, then those of
 //! items placed first, then the rest), and within a priority in the order they
@@ -110,12 +104,6 @@ pub const GRADLE_MIB: u64 = 6656;
 pub const SIMULATOR_MIB: u64 = 6144;
 /// Memory a step reserves for each simulator device it may boot.
 pub const DEVICE_MIB: u64 = 11264;
-
-/// The format of the ledger's records: a reservation's fields (host, cores,
-/// memory, what) and a waiting job's (priority, job, what, hosts). A change of
-/// either raises it, and `builds install` then moves the ledger
-/// (`move_to_this_format`).
-pub const FORMAT: u32 = 1;
 
 /// The variable that tells the commands of a step, and the `builds cargo` runs
 /// among them, how many cores the step reserved. A command that starts a
@@ -305,10 +293,6 @@ pub struct Ask<'a> {
     /// now (host_memory.rs `read`), which the job reads again each time it
     /// looks for room.
     pub memory: &'a (dyn Fn(&str) -> Result<Reading> + Sync),
-    /// This process's use of the install gate (`install_gate::this_process`),
-    /// which the job holds from before it joins the line until its
-    /// reservation ends. None for a process that takes no use.
-    pub gate: Option<&'a crate::install_gate::PerConnection>,
 }
 
 impl Ask<'_> {
@@ -358,9 +342,6 @@ pub struct Reservation {
     pub memory_kib: u64,
     /// The simulator devices whose cores and memory the job holds.
     pub devices: usize,
-    /// The process's use of the install gate, held until the reservation
-    /// ends (`PerConnection::hold_for_ledger`). None for a process that takes no use.
-    _use: Option<std::sync::Arc<crate::install_gate::Use>>,
 }
 
 impl Reservation {
@@ -389,7 +370,6 @@ impl Reservation {
             cores,
             memory_kib: 0,
             devices: 0,
-            _use: None,
         }
     }
 }
@@ -575,13 +555,6 @@ fn field(text: &str) -> String {
 
 /// The ledger, read under the folder's lock <_lock>, which the caller holds.
 fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
-    let found = format_of(dir)?;
-    if found != FORMAT {
-        fail!(
-            "the core ledger {} is in format {found}, and this builds writes format {FORMAT}: a builds install moved it; run the command again",
-            dir.display()
-        );
-    }
     let mut ledger = Ledger::default();
     for (path, (pid, name)) in live_runs(dir, |file| {
         parse(file).map(|(pid, name)| (pid, (pid, name)))
@@ -630,60 +603,6 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
     Ok(ledger)
 }
 
-/// The file that names the format of the records in the ledger's folder <dir>.
-fn format_file(dir: &Path) -> PathBuf {
-    dir.join("format")
-}
-
-/// The format of the records in <dir>: 1 for a folder with no stamp, which
-/// builds made before it stamped the ledger.
-fn format_of(dir: &Path) -> Result<u32> {
-    let file = format_file(dir);
-    match std::fs::read_to_string(&file) {
-        Ok(text) => match text.trim().parse() {
-            Ok(format) => Ok(format),
-            Err(_) => fail!("{} holds {text:?}, not a format", file.display()),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(1),
-        Err(error) => fail!("reading {}: {error}", file.display()),
-    }
-}
-
-/// Whether the ledger has this program's record format, so that `builds
-/// install` moves nothing.
-pub fn has_this_format(places: &Places) -> Result<bool> {
-    Ok(format_of(&dir_of(places))? == FORMAT)
-}
-
-/// Makes the ledger this program's format, for `builds install` with the
-/// install gate closed: waits, telling <say> each process, until no process
-/// that runs has a record in the ledger, then stamps the folder. Every job of
-/// this builds that waited or held a record has ended by then, since it held
-/// a use that install waited for; a record that remains belongs to a process
-/// that took no use, a program from before the gate, whose records only that
-/// program reads.
-pub fn move_to_this_format(places: &Places, say: &mut dyn FnMut(String)) -> Result<()> {
-    let dir = dir_of(places);
-    std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
-    loop {
-        let change = crate::lock_wake::Change::start(&dir)?;
-        let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
-        let live = live_runs(&dir, |file| parse(file).map(|(pid, _)| (pid, pid)))?;
-        if live.is_empty() {
-            return crate::whole_file::write(&format_file(&dir), format!("{FORMAT}\n"));
-        }
-        drop(lock);
-        let pids: Vec<i32> = live.iter().map(|(_, pid)| *pid).collect();
-        for (path, pid) in &live {
-            say(format!(
-                "waiting for process {pid}, which has {} in the core ledger",
-                crate::checkout::file_name(path)
-            ));
-        }
-        change.wait(&pids, "the ledger's records to end", &|| false, None)?;
-    }
-}
-
 /// The ledger's folder and lock for <places>.
 fn open(places: &Places) -> Result<(PathBuf, std::fs::File)> {
     let dir = dir_of(places);
@@ -694,6 +613,9 @@ fn open(places: &Places) -> Result<(PathBuf, std::fs::File)> {
 
 /// The ledger now.
 pub fn read(places: &Places) -> Result<Ledger> {
+    // A command that holds no state use (`health`) fails on a ledger that an
+    // install moved.
+    crate::install_gate::require_this_format(places)?;
     let (dir, lock) = open(places)?;
     read_locked(&dir, &lock)
 }
@@ -866,11 +788,6 @@ fn reserve_polling(
     if ask.hosts.is_empty() {
         fail!("no host can take {}", ask.what);
     }
-    let held_use = ask
-        .gate
-        .map(|gate| gate.hold_for_ledger())
-        .transpose()?
-        .flatten();
     let (dir, lock) = open(places)?;
     drop(lock);
     let pid = std::process::id();
@@ -931,7 +848,6 @@ fn reserve_polling(
                     cores,
                     memory_kib,
                     devices,
-                    _use: held_use,
                 }));
             }
             let now = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
