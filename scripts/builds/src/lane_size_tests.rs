@@ -616,7 +616,7 @@ fn grow_here_while_a_build_holds_the_lane(
                 .write_app_checkouts("demo", Lane::ANDROID, &set)
                 .unwrap();
             added.borrow_mut().push(entry.clone());
-            Ok(Ok(entry))
+            Ok(entry)
         },
     };
     let did = grow_here(
@@ -879,7 +879,7 @@ fn this_mac_takes_a_checkout_for_an_empty_lane_though_every_core_is_reserved() {
                 )
                 .unwrap();
             added.borrow_mut().push(entry.clone());
-            Ok(Ok(entry))
+            Ok(entry)
         },
     };
     let reason = "no app checkout of the android lane is recorded";

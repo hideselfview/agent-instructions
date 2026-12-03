@@ -682,12 +682,9 @@ pub fn add_builds_local_app_checkout(
     repo: &str,
     lane: Lane,
     added_by: AddedBy,
-) -> Result<std::result::Result<String, String>> {
-    if let Some(lack) = clone_lack(&tool.places.home, repo) {
-        return Ok(Err(lack));
-    }
+) -> Result<String> {
     match make_local_app_checkout(tool, ssh, repo, lane, Added::Always(added_by))? {
-        Some(entry) => Ok(Ok(entry)),
+        Some(entry) => Ok(entry),
         None => unreachable!("a checkout added with no condition is made"),
     }
 }
