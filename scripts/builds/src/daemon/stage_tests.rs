@@ -243,6 +243,22 @@ fn a_staged_page_answers_no_post() {
 }
 
 #[test]
+fn a_fixture_that_names_a_base_changes_only_what_it_gives() {
+    let scratch = Scratch::new("stage-from");
+    let folder = fixture(&scratch, answers());
+    let based = |stage: Value| {
+        let file = json!({ "capture": { "ready": "#x", "steps": [] }, "stage": stage });
+        std::fs::write(folder.join("web.demo.based.json"), file.to_string()).unwrap();
+        Fixture::load(&folder, "web.demo.based")
+    };
+    let loaded = based(json!({ "from": "web.demo.page", "now": 1_700_000_200 })).unwrap();
+    assert_eq!(loaded.path(), "/designs/demo");
+    assert!(loaded.page().contains("1700000200"));
+    assert!(based(json!({ "from": "web.demo.missing" })).is_err());
+    assert!(based(json!({ "from": "web.demo.based" })).is_err());
+}
+
+#[test]
 fn a_fixture_of_the_wrong_shape_fails_to_load() {
     let scratch = Scratch::new("stage-wrong");
     let mut wrong = answers();

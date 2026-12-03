@@ -23,6 +23,7 @@ use super::designs::{DesignsData, fill_page};
 use super::http::{DesignsRoute, PAGE};
 use super::lists::Served;
 use super::model::{Model, Page};
+use crate::fail;
 use crate::fail::{Context, Result};
 use crate::hook_stats::Hooks;
 
@@ -94,10 +95,13 @@ impl Pages for Model {
 
 /// A fixture file `<shot>.json`. Its `capture` part is the shots program's
 /// (when the page is ready and how to reach the shot's view), and the stage
-/// reads only its `stage` part, the answers.
+/// reads only its `stage` part, the answers. A `stage` with a `from` names
+/// another fixture, which has no `from`, and gives only what differs from that
+/// fixture's answers: an object's keys replace the base's one by one, and any
+/// other value replaces the base's whole.
 #[derive(Deserialize)]
 struct FixtureFile {
-    stage: Answers,
+    stage: serde_json::Value,
 }
 
 /// The answers of one staged page, each in the type the daemon sends.
@@ -147,22 +151,15 @@ impl Fixture {
     /// Reads fixture <name> of <folder> (`<folder>/<name>.json`). Fails when
     /// the file can't be read or an answer does not fit its type.
     pub fn load(folder: &Path, name: &str) -> Result<Fixture> {
-        let path = folder.join(format!("{name}.json"));
-        let text = std::fs::read_to_string(&path)
-            .context(|| format!("reading the fixture {}", path.display()))?;
-        let file: FixtureFile = serde_json::from_str(&text).context(|| {
-            format!(
-                "reading the fixture {} as the daemon's answers",
-                path.display()
-            )
-        })?;
+        let answers = serde_json::from_value(read_stage(folder, name, false)?)
+            .context(|| format!("reading the fixture {name}.json as the daemon's answers"))?;
         let Answers {
             now,
             state,
             lists,
             hooks,
             designs,
-        } = file.stage;
+        } = answers;
         Ok(Fixture {
             now,
             page: at_time(&PAGE, now),
@@ -171,6 +168,44 @@ impl Fixture {
             hooks: Arc::new(serde_json::to_string(&hooks).expect("the hooks serialize")),
             designs,
         })
+    }
+}
+
+/// The `stage` of fixture <name> of <folder>, with the answers of the fixture
+/// its `from` names under it. A <based> fixture is itself a base, which has
+/// no `from`.
+fn read_stage(folder: &Path, name: &str, based: bool) -> Result<serde_json::Value> {
+    let path = folder.join(format!("{name}.json"));
+    let text = std::fs::read_to_string(&path)
+        .context(|| format!("reading the fixture {}", path.display()))?;
+    let FixtureFile { mut stage } = serde_json::from_str(&text)
+        .context(|| format!("reading the fixture {}", path.display()))?;
+    let Some(from) = stage.as_object_mut().and_then(|keys| keys.remove("from")) else {
+        return Ok(stage);
+    };
+    let Some(from) = from.as_str().filter(|_| !based) else {
+        fail!("the fixture {name} gives a `from` that is no base fixture's name")
+    };
+    let mut answers = read_stage(folder, from, true)?;
+    lay_over(&mut answers, stage);
+    Ok(answers)
+}
+
+/// Replaces <base>'s answers with <over>'s: an object's keys one by one, any
+/// other value whole.
+fn lay_over(base: &mut serde_json::Value, over: serde_json::Value) {
+    match (base, over) {
+        (serde_json::Value::Object(base), serde_json::Value::Object(over)) => {
+            for (key, value) in over {
+                match base.get_mut(&key) {
+                    Some(held) => lay_over(held, value),
+                    None => {
+                        base.insert(key, value);
+                    }
+                }
+            }
+        }
+        (base, over) => *base = over,
     }
 }
 
