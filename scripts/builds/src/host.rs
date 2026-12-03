@@ -82,12 +82,10 @@ impl Ssh {
     }
 
     /// The options every connection takes: never ask for a password, give
-    /// up on a host that does not answer, whether while connecting or later,
-    /// and share one master connection per host, which the first command
-    /// opens and which stays up for `MASTER_IDLE_SECONDS` after the last one.
-    /// A master whose host stopped answering ends within a minute
-    /// (`ALIVE_SECONDS`): the commands waiting on it fail with ssh's status
-    /// 255, and the next command opens a new master.
+    /// up on a host that does not answer, and share the host's master
+    /// connection, which stays up `MASTER_IDLE_SECONDS` after the last
+    /// command. A master whose host stopped answering ends within a minute
+    /// (`ALIVE_SECONDS`), failing the commands waiting on it with status 255.
     fn options(&self) -> Result<[String; 14]> {
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
             .create(&self.masters)
