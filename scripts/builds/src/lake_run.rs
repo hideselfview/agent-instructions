@@ -46,7 +46,7 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
             .map_or(dir.clone(), |c| c.top.clone())
             .display()
     );
-    let priority = cargo_place::priority_of(&places, checkout.as_ref());
+    let priority = crate::reservations::priority_of(&places, checkout.as_ref())?;
     let say = |words: String| crate::output::note(words);
     let (choice, mut reservation) = match stays_here(args, checkout.as_ref()) {
         Some(why) => {

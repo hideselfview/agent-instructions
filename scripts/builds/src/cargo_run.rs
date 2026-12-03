@@ -311,7 +311,7 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             .map_or(dir.clone(), |c| c.top.clone())
             .display()
     );
-    let priority = cargo_place::priority_of(&places, checkout.as_ref());
+    let priority = crate::reservations::priority_of(&places, checkout.as_ref())?;
     let say = |words: String| crate::output::note(words);
     // A run that a step of an app build or a host's job started runs inside
     // the cores that were reserved for it, and reserves none itself.
@@ -343,10 +343,7 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
                 None => {
                     warm = warm_host(&places, checkout, key, project.as_deref());
                     match warm.as_deref() {
-                        Some(host) => cargo_place::Wanted::Warm(cargo_place::Warm {
-                            host,
-                            subcommand: &key.subcommand,
-                        }),
+                        Some(host) => cargo_place::Wanted::Warm(cargo_place::Warm { host }),
                         None => cargo_place::Wanted::Room,
                     }
                 }
@@ -445,7 +442,7 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
                 .and_then(|runner| {
                     let setup = CargoSetup::read(&places, checkout.as_ref(), &env)?
                         .with_runner(runner)
-                        .with_cores(cores);
+                        .with_cores(cores, &env);
                     run_here(
                         &places,
                         checkout.as_ref(),
@@ -749,7 +746,7 @@ fn run_here(
         .args(&args[subcommand.len()..])
         .env_remove(HOOK_CHECK_VARIABLE)
         .envs(setup.env())
-        .envs(setup.thread_env())
+        .envs(setup.threads.iter().map(|(name, value)| (*name, value)))
         .stdout(Stdio::piped())
         .stderr(if relayed {
             Stdio::piped()
@@ -842,6 +839,7 @@ pub fn reserve_here(
             what,
             hosts: &hosts,
             preferred: None,
+            clock: &crate::job_claim::now_nanos,
         },
         say,
         &crate::lock::takeover_stopped,
@@ -862,8 +860,9 @@ struct CargoSetup {
     /// The variable that names the Lean runner and its path
     /// (`build_runner_here`).
     runner: Option<(String, std::path::PathBuf)>,
-    /// The cores the run may use: cargo's `build.jobs` and the test threads.
-    cores: Option<u32>,
+    /// The test threads cargo's test programs get, one for each reserved
+    /// core, unless the caller set them.
+    threads: Vec<(&'static str, String)>,
 }
 
 impl CargoSetup {
@@ -891,15 +890,23 @@ impl CargoSetup {
             wrapper: crate::rustc_wrapper::cargo_env(env("RUSTC_WRAPPER").as_deref(), &places.home),
             workspace_wrapper,
             runner: None,
-            cores: None,
+            threads: Vec::new(),
         })
     }
 
     /// This setup with the run capped to <cores>.
-    fn with_cores(mut self, cores: u32) -> CargoSetup {
+    fn with_cores(
+        mut self,
+        cores: u32,
+        env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> CargoSetup {
         self.config.push("--config".to_string());
         self.config.push(format!("build.jobs={cores}"));
-        self.cores = Some(cores);
+        self.threads = ["RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"]
+            .into_iter()
+            .filter(|name| env(name).is_none())
+            .map(|name| (name, cores.to_string()))
+            .collect();
         self
     }
 
@@ -907,19 +914,6 @@ impl CargoSetup {
     fn with_runner(mut self, runner: Option<(String, std::path::PathBuf)>) -> CargoSetup {
         self.runner = runner;
         self
-    }
-
-    /// The test threads cargo's test programs get, unless the caller set
-    /// them: one for each reserved core.
-    fn thread_env(&self) -> Vec<(&'static str, String)> {
-        let Some(cores) = self.cores else {
-            return Vec::new();
-        };
-        ["RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"]
-            .into_iter()
-            .filter(|name| std::env::var_os(name).is_none())
-            .map(|name| (name, cores.to_string()))
-            .collect()
     }
 
     /// The environment variables cargo gets.
@@ -976,7 +970,6 @@ fn run_mutants_here(
         .args(&args[1..])
         .env_remove(HOOK_CHECK_VARIABLE)
         .envs(setup.env())
-        .envs(setup.thread_env())
         .status()
         .context(|| "running cargo mutants".to_string())?;
     drop(guard);

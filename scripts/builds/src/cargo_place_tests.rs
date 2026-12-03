@@ -332,7 +332,7 @@ fn fill(places: &Places, host: &str, cores: u32) -> crate::reservations::Reserva
         std::process::id(),
         900_000 + cores
     ));
-    std::fs::write(&path, format!("{host}\t{cores}\tcargo\ta full host\n")).unwrap();
+    std::fs::write(&path, format!("{host}\t{cores}\ta full host\n")).unwrap();
     crate::reservations::Reservation::for_test(path, host, cores)
 }
 
@@ -396,12 +396,7 @@ fn the_host_of_the_checkouts_last_run_takes_the_run_while_it_fits() {
     let places = r.scratch.places();
     two_hosts(&places);
     let local_cores = Host::local().cores;
-    let warm = |host| {
-        Wanted::Warm(Warm {
-            host,
-            subcommand: "clippy",
-        })
-    };
+    let warm = |host| Wanted::Warm(Warm { host });
 
     // m1 has fewer cores than this Mac can have, and the run still goes to
     // the host that ran the last clippy.

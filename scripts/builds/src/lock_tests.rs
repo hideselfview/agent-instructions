@@ -399,10 +399,7 @@ fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join(format!("reserved.{}.0", std::process::id())),
-        format!(
-            "local\t{}\tcargo\ta full Mac\n",
-            crate::host::Host::local().cores
-        ),
+        format!("local\t{}\ta full Mac\n", crate::host::Host::local().cores),
     )
     .unwrap();
     let (second, _) = ordered(&ssh);

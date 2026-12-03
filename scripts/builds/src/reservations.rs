@@ -118,6 +118,53 @@ impl Priority {
     }
 }
 
+/// The priority of a job that runs in <checkout>: the person's for a main
+/// checkout, the first for a worktree an item placed first runs in, and the
+/// normal one for any other. Fails when the work lists cannot be read, since
+/// a job would otherwise wait at the wrong place in line without a word.
+pub fn priority_of(
+    places: &Places,
+    checkout: Option<&crate::checkout::Checkout>,
+) -> Result<Priority> {
+    let Some(checkout) = checkout else {
+        return Ok(Priority::Normal);
+    };
+    if checkout.is_main() {
+        return Ok(Priority::Person);
+    }
+    priority_in(places, &checkout.top.display().to_string())
+}
+
+/// The priority of a job of the side worktree <worktree>: the first when an
+/// item placed first runs there, else the normal one. Fails when a project's
+/// lists cannot be read.
+pub fn priority_in(places: &Places, worktree: &str) -> Result<Priority> {
+    let loaded = match crate::lists::store::load_all(places) {
+        Ok(loaded) => loaded,
+        Err(why) => fail!("reading the work lists to place a job in line: {why}"),
+    };
+    for project in loaded {
+        let lists = match project.lists {
+            Ok(lists) => lists,
+            Err(why) => fail!(
+                "reading project {}'s work lists to place a job in line: {why}",
+                project.project
+            ),
+        };
+        let first = crate::lists::running::running_in(&lists, worktree)
+            .iter()
+            .any(|item| {
+                item.priority
+                    .as_ref()
+                    .is_some_and(|priority| priority.level == crate::lists::item::Level::First)
+            });
+        if first {
+            return Ok(Priority::First);
+        }
+    }
+    Ok(Priority::Normal)
+}
+
 /// A host and the cores it has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Capacity {
@@ -146,6 +193,9 @@ pub struct Ask<'a> {
     /// The host the job prefers while it has room for the job: the warm host
     /// of a cargo run, the host of an agent's own checkout.
     pub preferred: Option<&'a str>,
+    /// The time now, in nanoseconds since 1970: when a job began to wait, and
+    /// when it last said that it waits.
+    pub clock: &'a dyn Fn() -> u128,
 }
 
 /// The cores a job holds on a host until the value drops, which deletes the
@@ -193,8 +243,17 @@ struct Waiting {
 }
 
 impl Drop for Waiting {
+    /// A file that stays makes every job behind this one wait for its hosts
+    /// until this process ends, so a failure to remove it says so.
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        if let Err(error) = std::fs::remove_file(&self.path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            note(format!(
+                "builds could not remove {}, which keeps other jobs waiting behind this one until this process ends: {error}",
+                self.path.display()
+            ));
+        }
     }
 }
 
@@ -204,7 +263,6 @@ pub struct Held {
     pub pid: i32,
     pub host: String,
     pub cores: u32,
-    pub job: Job,
     pub what: String,
 }
 
@@ -313,13 +371,6 @@ pub fn live_runs<T>(
     Ok(live)
 }
 
-/// Writes <text> to <path> whole: no reader sees part of it.
-fn write_whole(path: &Path, text: &str) -> Result<()> {
-    let part = path.with_file_name(format!(".{}", crate::checkout::file_name(path)));
-    std::fs::write(&part, text).context(|| format!("writing {}", part.display()))?;
-    std::fs::rename(&part, path).context(|| format!("replacing {}", path.display()))
-}
-
 /// One line of a record: its fields without tabs and newlines, which separate
 /// them.
 fn field(text: &str) -> String {
@@ -341,15 +392,14 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
         };
         let fields: Vec<&str> = text.trim_end_matches('\n').split('\t').collect();
         match (name, &fields[..]) {
-            (Name::Reserved, [host, cores, job, what]) => {
-                let (Ok(cores), Some(job)) = (cores.parse(), Job::parse(job)) else {
+            (Name::Reserved, [host, cores, what]) => {
+                let Ok(cores) = cores.parse() else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
                 ledger.reserved.push(Held {
                     pid,
                     host: host.to_string(),
                     cores,
-                    job,
                     what: what.to_string(),
                 });
             }
@@ -453,12 +503,12 @@ pub fn reserve(
     drop(lock);
     let pid = std::process::id();
     let number = MADE.fetch_add(1, Ordering::SeqCst);
-    let joined = crate::job_claim::now_nanos();
+    let joined = (ask.clock)();
     let waiting = dir.join(format!("waiting.{joined:040}.{pid}.{number}"));
     let hosts: Vec<&str> = ask.hosts.iter().map(|host| host.host.as_str()).collect();
-    write_whole(
+    crate::whole_file::write(
         &waiting,
-        &format!(
+        format!(
             "{}\t{}\t{}\t{}\n",
             ask.priority.word(),
             ask.job.word(),
@@ -490,14 +540,11 @@ pub fn reserve(
                 .collect();
             if let Some((host, cores)) = place(ask, &ledger.reserved_on(), &taken) {
                 let path = dir.join(format!("reserved.{pid}.{number}"));
-                write_whole(
-                    &path,
-                    &format!("{host}\t{cores}\t{}\t{}\n", ask.job.word(), field(ask.what)),
-                )?;
+                crate::whole_file::write(&path, format!("{host}\t{cores}\t{}\n", field(ask.what)))?;
                 drop(pending);
                 return Ok(Some(Reservation { path, host, cores }));
             }
-            let now = crate::app_timing::now();
+            let now = (ask.clock)() as i64 / 1_000_000_000;
             if said.is_none_or(|at| now - at >= SAY_EVERY_SECONDS) {
                 said = Some(now);
                 say(format!(

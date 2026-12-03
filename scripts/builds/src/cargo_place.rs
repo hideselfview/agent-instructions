@@ -450,9 +450,6 @@ fn has_clone(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Warm<'a> {
     pub host: &'a str,
-    /// cargo's subcommand, as `builds_cargo_runs` records it (`clippy`,
-    /// `nextest run`).
-    pub subcommand: &'a str,
 }
 
 /// The host a command asks for before room decides.
@@ -466,44 +463,6 @@ pub enum Wanted<'a> {
     Warm(Warm<'a>),
     /// The host with the most room.
     Room,
-}
-
-/// The priority of a job that runs in <checkout> (reservations.rs
-/// `Priority`): the person's for a main checkout, the first for a worktree an
-/// item placed first runs in, and the normal one for any other.
-pub fn priority_of(places: &Places, checkout: Option<&Checkout>) -> reservations::Priority {
-    let Some(checkout) = checkout else {
-        return reservations::Priority::Normal;
-    };
-    if checkout.is_main() {
-        return reservations::Priority::Person;
-    }
-    priority_in(places, &checkout.top.display().to_string())
-}
-
-/// The priority of a job of the side worktree <worktree>: the first when an
-/// item placed first runs there, else the normal one.
-pub fn priority_in(places: &Places, worktree: &str) -> reservations::Priority {
-    let Ok(loaded) = crate::lists::store::load_all(places) else {
-        return reservations::Priority::Normal;
-    };
-    let first = loaded
-        .iter()
-        .filter_map(|loaded| loaded.lists.as_ref().ok())
-        .any(|lists| {
-            crate::lists::running::running_in(lists, worktree)
-                .iter()
-                .any(|item| {
-                    item.priority
-                        .as_ref()
-                        .is_some_and(|priority| priority.level == crate::lists::item::Level::First)
-                })
-        });
-    if first {
-        reservations::Priority::First
-    } else {
-        reservations::Priority::Normal
-    }
 }
 
 /// What a command asks of `choose`.
@@ -552,6 +511,7 @@ pub fn choose(
             what: placing.what,
             hosts: &capacities,
             preferred,
+            clock: &crate::job_claim::now_nanos,
         },
         say,
         &crate::lock::takeover_stopped,

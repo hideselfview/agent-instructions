@@ -1,10 +1,6 @@
 use super::*;
 use crate::testing::Scratch;
-use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::Duration;
-
-/// How long a test waits to see that a waiting job stays asleep.
-const SETTLE: Duration = Duration::from_millis(300);
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 fn capacity(host: &str, cores: u32) -> Capacity {
     Capacity {
@@ -20,6 +16,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         what: "a test",
         hosts,
         preferred,
+        clock: &crate::job_claim::now_nanos,
     }
 }
 
@@ -41,6 +38,39 @@ fn two_jobs_that_fit_run_at_once_on_one_host() {
     assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
 }
 
+/// A job that asks on its own thread: the handle returns its reservation,
+/// `got` receives <name> once it has the cores, and this function returns
+/// once the job has said that it waits, so its record is in the ledger.
+fn start_waiter(
+    places: &Places,
+    hosts: &[Capacity],
+    (job, priority): (Job, Priority),
+    name: &'static str,
+    got: &Sender<&'static str>,
+) -> std::thread::JoinHandle<Reservation> {
+    let (places, hosts, got) = (places.clone(), hosts.to_vec(), got.clone());
+    let (said, waits): (Sender<()>, Receiver<()>) = channel();
+    let handle = std::thread::spawn(move || {
+        let mut asked = ask(job, &hosts, None);
+        asked.priority = priority;
+        let reserved = reserve(
+            &places,
+            &asked,
+            &|_| {
+                said.send(()).ok();
+            },
+            &|| false,
+        )
+        .unwrap()
+        .expect("nothing stopped the wait");
+        got.send(name).unwrap();
+        reserved
+    });
+    // A job that fits at once never says it waits, and its `got` comes.
+    waits.recv().ok();
+    handle
+}
+
 #[test]
 fn a_job_that_does_not_fit_waits_and_starts_when_a_reservation_ends() {
     let scratch = Scratch::new("cores-wait");
@@ -48,24 +78,20 @@ fn a_job_that_does_not_fit_waits_and_starts_when_a_reservation_ends() {
     let hosts = [capacity("mac", 8)];
     let first = take(&places, &ask(Job::Cargo, &hosts, None));
     let _second = take(&places, &ask(Job::Cargo, &hosts, None));
-    let (sender, received) = channel();
-    let waiter = {
-        let places = places.clone();
-        let hosts = hosts.to_vec();
-        std::thread::spawn(move || {
-            let third = take(&places, &ask(Job::Cargo, &hosts, None));
-            sender.send(third.cores).unwrap();
-            third
-        })
-    };
-    assert_eq!(
-        received.recv_timeout(SETTLE),
-        Err(RecvTimeoutError::Timeout),
-        "the host has no unreserved cores"
+    let (got, received) = channel();
+    let waiter = start_waiter(
+        &places,
+        &hosts,
+        (Job::Cargo, Priority::Normal),
+        "third",
+        &got,
     );
-    assert_eq!(read(&places).unwrap().waiting.len(), 1);
+    // The job says it waits while the host has no unreserved core, and it
+    // holds none.
+    let ledger = read(&places).unwrap();
+    assert_eq!((ledger.waiting.len(), ledger.reserved.len()), (1, 2));
     drop(first);
-    assert_eq!(received.recv_timeout(Duration::from_secs(10)), Ok(4));
+    assert_eq!(received.recv(), Ok("third"));
     let third = waiter.join().unwrap();
     assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
     drop(third);
@@ -112,31 +138,29 @@ fn a_job_ahead_in_line_keeps_the_jobs_behind_it_off_its_host() {
     let places = scratch.places();
     let hosts = [capacity("mac", 4)];
     let holder = take(&places, &ask(Job::Cargo, &hosts, None));
-    let (sender, received) = channel();
-    let mut waiters = Vec::new();
-    for (name, job) in [("first", Job::Cargo), ("second", Job::Simulator)] {
-        let (asking, hosts, sender) = (places.clone(), hosts.to_vec(), sender.clone());
-        waiters.push(std::thread::spawn(move || {
-            let reserved = take(&asking, &ask(job, &hosts, None));
-            sender.send(name).unwrap();
-            reserved
-        }));
-        // The second job joins after the first has.
-        while read(&places).unwrap().waiting.len() < waiters.len() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-    drop(holder);
-    assert_eq!(received.recv_timeout(Duration::from_secs(10)), Ok("first"));
-    assert_eq!(
-        received.recv_timeout(SETTLE),
-        Err(RecvTimeoutError::Timeout),
-        "the first job holds every core"
+    let (got, received) = channel();
+    let first = start_waiter(
+        &places,
+        &hosts,
+        (Job::Cargo, Priority::Normal),
+        "first",
+        &got,
     );
-    let first = waiters.remove(0).join().unwrap();
-    drop(first);
-    assert_eq!(received.recv_timeout(Duration::from_secs(10)), Ok("second"));
-    waiters.remove(0).join().unwrap();
+    let second = start_waiter(
+        &places,
+        &hosts,
+        (Job::Simulator, Priority::Normal),
+        "second",
+        &got,
+    );
+    drop(holder);
+    assert_eq!(received.recv(), Ok("first"));
+    // The first job holds every core, so the second still waits.
+    let ledger = read(&places).unwrap();
+    assert_eq!((ledger.reserved.len(), ledger.waiting.len()), (1, 1));
+    drop(first.join().unwrap());
+    assert_eq!(received.recv(), Ok("second"));
+    drop(second.join().unwrap());
 }
 
 #[test]
@@ -145,27 +169,21 @@ fn a_job_for_another_host_does_not_wait_behind_a_job_that_waits_for_a_full_one()
     let places = scratch.places();
     let full = [capacity("mac", 4)];
     let free = [capacity("m1", 4)];
-    let _holder = take(&places, &ask(Job::Cargo, &full, None));
-    let (sender, received) = channel();
-    let waits = {
-        let (asking, full) = (places.clone(), full.to_vec());
-        std::thread::spawn(move || {
-            let reserved = take(&asking, &ask(Job::Cargo, &full, None));
-            sender.send(()).unwrap();
-            reserved
-        })
-    };
-    while read(&places).unwrap().waiting.is_empty() {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let holder = take(&places, &ask(Job::Cargo, &full, None));
+    let (got, received) = channel();
+    let waits = start_waiter(
+        &places,
+        &full,
+        (Job::Cargo, Priority::Normal),
+        "waits",
+        &got,
+    );
     let elsewhere = take(&places, &ask(Job::Cargo, &free, None));
     assert_eq!(elsewhere.host, "m1");
-    assert_eq!(
-        received.recv_timeout(SETTLE),
-        Err(RecvTimeoutError::Timeout)
-    );
-    drop(_holder);
-    drop(waits);
+    assert_eq!(read(&places).unwrap().waiting.len(), 1);
+    drop(holder);
+    assert_eq!(received.recv(), Ok("waits"));
+    drop(waits.join().unwrap());
 }
 
 #[test]
@@ -179,7 +197,6 @@ fn the_reserved_cores_of_a_host_never_pass_its_cores_under_concurrent_placements
             std::thread::spawn(move || {
                 let reserved = take(&places, &ask(Job::Cargo, &hosts, None));
                 let on = read(&places).unwrap().reserved_on()["mac"];
-                std::thread::sleep(Duration::from_millis(10));
                 drop(reserved);
                 on
             })
@@ -225,52 +242,35 @@ fn the_lines_say_each_hosts_reserved_and_total_cores_and_who_waits() {
     drop(held);
 }
 
-/// Makes `waiter` ask at <priority> on <hosts>, and sends <name> when it has
-/// its cores.
-fn wait_as(
-    places: &Places,
-    hosts: &[Capacity],
-    priority: Priority,
-    name: &'static str,
-    sender: std::sync::mpsc::Sender<&'static str>,
-) -> std::thread::JoinHandle<Reservation> {
-    let (places, hosts) = (places.clone(), hosts.to_vec());
-    std::thread::spawn(move || {
-        let mut asked = ask(Job::Cargo, &hosts, None);
-        asked.priority = priority;
-        let reserved = take(&places, &asked);
-        sender.send(name).unwrap();
-        reserved
-    })
-}
-
 #[test]
 fn waiting_jobs_take_freed_cores_by_priority_and_then_by_arrival() {
     let scratch = Scratch::new("cores-priority");
     let places = scratch.places();
     let hosts = [capacity("mac", 4)];
     let holder = take(&places, &ask(Job::Cargo, &hosts, None));
-    let (sender, received) = channel();
-    let mut waiters = Vec::new();
+    let (got, received) = channel();
     // They arrive in the order: normal, normal, first, person.
-    for (name, priority) in [
+    let arrival = [
         ("normal 1", Priority::Normal),
         ("normal 2", Priority::Normal),
         ("first", Priority::First),
         ("person", Priority::Person),
-    ] {
-        waiters.push(wait_as(&places, &hosts, priority, name, sender.clone()));
-        while read(&places).unwrap().waiting.len() < waiters.len() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
+    ];
+    let mut handles: Vec<_> = arrival
+        .into_iter()
+        .map(|(name, priority)| {
+            (
+                name,
+                start_waiter(&places, &hosts, (Job::Cargo, priority), name, &got),
+            )
+        })
+        .collect();
     // The running job keeps its cores however high the waiting priorities are.
-    assert_eq!(read(&places).unwrap().reserved.len(), 1);
+    let ledger = read(&places).unwrap();
+    assert_eq!((ledger.reserved.len(), ledger.waiting.len()), (1, 4));
     drop(holder);
-    let arrival = ["normal 1", "normal 2", "first", "person"];
-    let mut handles: Vec<_> = arrival.iter().copied().zip(waiters).collect();
     for expected in ["person", "first", "normal 1", "normal 2"] {
-        assert_eq!(received.recv_timeout(Duration::from_secs(10)), Ok(expected));
+        assert_eq!(received.recv(), Ok(expected));
         let at = handles
             .iter()
             .position(|(name, _)| *name == expected)

@@ -452,11 +452,10 @@ impl Held {
         let priority = if self.takes.first {
             crate::reservations::Priority::Person
         } else {
-            self.worktree
-                .as_deref()
-                .map_or(crate::reservations::Priority::Normal, |worktree| {
-                    crate::cargo_place::priority_in(&self.places, worktree)
-                })
+            match self.worktree.as_deref() {
+                Some(worktree) => crate::reservations::priority_in(&self.places, worktree)?,
+                None => crate::reservations::Priority::Normal,
+            }
         };
         let what = format!("{}'s {}, step {step}", self.repo, self.checkout);
         crate::reservations::reserve(
@@ -470,6 +469,7 @@ impl Held {
                     cores: host.cores,
                 }],
                 preferred: None,
+                clock: &crate::job_claim::now_nanos,
             },
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),

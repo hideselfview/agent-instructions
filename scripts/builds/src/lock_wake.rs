@@ -328,9 +328,11 @@ impl Change {
         stopped: &dyn Fn() -> bool,
     ) -> Result<bool> {
         for pid in exits {
-            if self.wake.kqueue.watch_exit(*pid).is_err() {
+            match self.wake.kqueue.watch_exit(*pid) {
+                Ok(()) => {}
                 // The process is gone: what it held is free to read again.
-                return Ok(true);
+                Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(true),
+                Err(error) => fail!("watching process {pid} exit: {error}"),
             }
         }
         let mut events = [event(0, 0, 0, 0); 8];
