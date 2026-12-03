@@ -912,25 +912,57 @@ fn a_listed_kind_books_its_lines_number() {
     assert_eq!(config.steps[0].booking.from, "`cores step macos-tests 4`");
 }
 
-#[test]
-fn a_step_test_or_shots_line_with_no_cores_line_is_refused_naming_the_line() {
-    for (text, line) in [
-        ("step mac a ./a\n", "cores step a N"),
-        ("test mac ./t {class}\n", "cores test mac N"),
-        ("shots mac ./s {select}\n", "cores shots mac N"),
-    ] {
-        let said = super::parse_config(text).unwrap_err().text();
-        assert!(said.contains(line), "{said}");
-    }
+/// A test that <text>, which lists no cores for the line that needs them, is
+/// refused naming <line>.
+fn refused_without_cores(text: &str, line: &str) {
+    let said = super::parse_config(text).unwrap_err().text();
+    assert!(said.contains(line), "{said}");
 }
 
 #[test]
-fn a_number_of_cores_other_than_1_2_or_4_is_refused() {
-    for number in ["0", "3", "8", "four"] {
-        let text = format!("step mac a ./a\ncores step a {number}\n");
-        let said = super::parse_config(&text).unwrap_err().text();
-        assert!(said.contains(&format!("cores step a {number}")), "{said}");
-    }
+fn a_step_with_no_cores_line_is_refused_naming_the_line() {
+    refused_without_cores("step mac a ./a\n", "cores step a N");
+}
+
+#[test]
+fn a_test_line_with_no_cores_line_is_refused_naming_the_line() {
+    refused_without_cores("test mac ./t {class}\n", "cores test mac N");
+}
+
+#[test]
+fn a_shots_line_with_no_cores_line_is_refused_naming_the_line() {
+    refused_without_cores("shots mac ./s {select}\n", "cores shots mac N");
+}
+
+/// A test that a cores line of <number> is refused.
+fn refused_number(number: &str) {
+    let text = format!("step mac a ./a\ncores step a {number}\n");
+    let said = super::parse_config(&text).unwrap_err().text();
+    assert!(said.contains(&format!("cores step a {number}")), "{said}");
+}
+
+#[test]
+fn zero_cores_are_refused() {
+    refused_number("0");
+}
+
+#[test]
+fn three_cores_are_refused() {
+    refused_number("3");
+}
+
+#[test]
+fn eight_cores_are_refused() {
+    refused_number("8");
+}
+
+#[test]
+fn a_word_for_cores_is_refused() {
+    refused_number("four");
+}
+
+#[test]
+fn the_flag_books_1_2_or_4_cores_and_no_other_number() {
     assert!(Booking::flagged(3).is_err());
     assert!(Booking::flagged(2).is_ok());
 }
@@ -977,13 +1009,34 @@ fn a_job_with_no_number_is_refused_naming_the_line_and_the_flag_and_a_flag_gives
     assert!(booking_in(None, "cargo", "build", None).is_err());
 }
 
-#[test]
-fn this_repos_app_build_lists_every_cargo_command_builds_runs() {
+/// A test that this repo's `.app-build` lists the cores of `builds cargo
+/// <command>`.
+fn lists_cargo(command: &str) {
     let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for command in ["build", "check", "clippy", "test", "nextest"] {
-        assert!(
-            booking_in(Some(&top), "cargo", command, None).is_ok(),
-            "{command}"
-        );
-    }
+    assert!(booking_in(Some(&top), "cargo", command, None).is_ok());
+}
+
+#[test]
+fn this_repos_app_build_lists_cargo_build() {
+    lists_cargo("build");
+}
+
+#[test]
+fn this_repos_app_build_lists_cargo_check() {
+    lists_cargo("check");
+}
+
+#[test]
+fn this_repos_app_build_lists_cargo_clippy() {
+    lists_cargo("clippy");
+}
+
+#[test]
+fn this_repos_app_build_lists_cargo_test() {
+    lists_cargo("test");
+}
+
+#[test]
+fn this_repos_app_build_lists_cargo_nextest() {
+    lists_cargo("nextest");
 }

@@ -328,39 +328,33 @@ pub fn cmd_cargo(
     )?;
     // A run that books cores of its own needs a number for them, and is
     // refused before it books anything when it has none.
-    let booking = match inherited {
-        Some(_) => None,
-        None => Some(crate::app_config::booking_in(
+    let cores = match inherited {
+        Some(cores) => Cores::Inherited(cores),
+        None => Cores::Books(crate::app_config::booking_in(
             checkout.as_ref().map(|checkout| checkout.top.as_path()),
             "cargo",
             &subcommand[0],
             flagged,
         )?),
     };
-    let booking = || booking.as_ref().expect("a run that books has its number");
     let (choice, mut reservation) = match (
-        inherited,
+        cores,
         cargo_place::stays_here(args, tool, checkout.as_ref(), &env),
     ) {
-        (Some(cores), _) => (
+        (Cores::Inherited(cores), _) => (
             Choice::Here("the cores are reserved already".to_string()),
             Reserved::Inherited(cores),
         ),
-        (None, Some(why)) => {
+        (Cores::Books(booking), Some(why)) => {
             cargo_place::note_runs_here(named.as_deref(), &why);
             (
                 Choice::Here(why),
                 Reserved::Held(reserve_here(
-                    &places,
-                    &ssh,
-                    priority,
-                    &what,
-                    booking(),
-                    &say,
+                    &places, &ssh, priority, &what, &booking, &say,
                 )?),
             )
         }
-        (None, None) => {
+        (Cores::Books(booking), None) => {
             let checkout = checkout.as_ref().expect("a checkout was found");
             let key = key.as_ref().expect("a checkout was found");
             let warm;
@@ -389,7 +383,7 @@ pub fn cmd_cargo(
                     macos: macos.as_deref(),
                     priority,
                     what: &what,
-                    booking: booking(),
+                    booking: &booking,
                 },
                 &say,
             )?;
@@ -426,17 +420,16 @@ pub fn cmd_cargo(
     // A host that refused the job leaves it to this Mac, which reserves the
     // cores the host's reservation held.
     if job.is_none() && picked.is_some() {
+        let Reserved::Held(refused) = &reservation else {
+            unreachable!("a run that picked a host booked its own cores");
+        };
+        let booking = refused.booking.clone();
         drop(std::mem::replace(
             &mut reservation,
             Reserved::Inherited(cores),
         ));
         reservation = Reserved::Held(reserve_here(
-            &places,
-            &ssh,
-            priority,
-            &what,
-            booking(),
-            &say,
+            &places, &ssh, priority, &what, &booking, &say,
         )?);
     }
     let cores = reservation.cores();
@@ -854,6 +847,13 @@ fn inherited_cores(
     }
 }
 
+/// Where a run's cores come from: the reservation it runs inside, or the
+/// booking it reserves its own by.
+enum Cores {
+    Inherited(u32),
+    Books(crate::reservations::Booking),
+}
+
 /// The cores a run holds: the ones it reserved, or the ones it inherited.
 enum Reserved {
     Inherited(u32),
@@ -1131,7 +1131,7 @@ mod tests {
             said.contains(&id) && said.contains("BUILDS_CORES"),
             "{said}"
         );
-        // A run below no reservation books its own, as before.
+        // A run below no reservation books its own.
         let stranger = Processes::of(vec![process(4_000_001, 1)]);
         assert_eq!(
             inherited_cores(&places, &stranger, 4_000_001, &without).unwrap(),

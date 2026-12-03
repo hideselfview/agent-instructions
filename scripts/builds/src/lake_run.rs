@@ -51,10 +51,13 @@ pub fn cmd_lake(
             .map_or(dir.clone(), |c| c.top.clone())
             .display()
     );
+    let Some(subcommand) = args.first() else {
+        fail!("{}", crate::command::Command::Lake.usage_text());
+    };
     let booking = crate::app_config::booking_in(
         checkout.as_ref().map(|checkout| checkout.top.as_path()),
         "lake",
-        args.first().map_or("", String::as_str),
+        subcommand,
         flagged,
     )?;
     let priority = crate::reservations::priority_of(&places, checkout.as_ref())?;

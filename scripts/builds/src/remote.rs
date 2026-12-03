@@ -1457,10 +1457,16 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
     let source = source_of(&tool.places, &request.repo, &request.what)?;
     let priority = crate::reservations::priority_of(&tool.places, Checkout::at(&source)?.as_ref())?;
     let what = format!("builds remote run {}", request.command.join(" "));
+    let Some(program) = request.command.first() else {
+        fail!(
+            "{}",
+            crate::command::Command::Remote(crate::command::remote::Run).usage_text()
+        );
+    };
     let booking = crate::app_config::booking_in(
         Some(&source),
         "remote",
-        request.command.first().map_or("", String::as_str),
+        program,
         crate::reservations::Booking::of_flag(args)?,
     )?;
     let picked = pick_host(
