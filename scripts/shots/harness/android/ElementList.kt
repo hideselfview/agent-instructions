@@ -189,6 +189,8 @@ internal object ElementList {
             inner.right - right <= slack &&
             inner.bottom - bottom <= slack
 
+    private fun Rect.toBox() = listOf(left, top, width, height)
+
     /** The box of a listed element, in dp. */
     private fun box(element: JSONObject): Rect {
         val bounds = element.getJSONObject("bounds")
@@ -251,22 +253,20 @@ internal object ElementList {
                 }
             }
         val out =
-            JSONObject()
-                .put("role", kind)
-                .put("native", role?.toString() ?: native(editable != null, ownText, config))
+            elementJson(
+                kind,
+                role?.toString() ?: native(kind),
                 // TalkBack names a node by its content description when it has one, then by its pane title, over the text it holds. A bare
                 // node of several texts has the words of its children, which the board lists one by one with no
                 // element around them.
-                .put(
-                    "label",
-                    orNull(
-                        description?.joinToString(" ") ?: pane
-                            ?: texts?.takeIf { named }?.joinToString(" ") { it.text.replace(ZERO_WIDTH_SPACE, "") },
-                    ),
-                ).put("value", orNull(value(config, editable?.text)))
-                .put("bounds", boundsJson(bounds, density))
-                .put("enabled", !config.contains(SemanticsProperties.Disabled))
-                .put("selected", orNull(config.getOrNull(SemanticsProperties.Selected)))
+                description?.joinToString(" ") ?: pane
+                    ?: texts?.takeIf { named }?.joinToString(" ") { it.text.replace(ZERO_WIDTH_SPACE, "") },
+                value(config, editable?.text),
+                bounds.toBox(),
+                density,
+                !config.contains(SemanticsProperties.Disabled),
+                config.getOrNull(SemanticsProperties.Selected),
+            )
         config.getOrNull(SemanticsProperties.Focused)?.let { out.put("focused", it) }
         layout?.let { out.put("text", textStyle(it)) }
         return out
@@ -282,7 +282,7 @@ internal object ElementList {
     ): SemanticsNode? {
         val config = node.config
         if (!config.contains(SemanticsProperties.EditableText)) return null
-        val words = config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text } ?: return null
+        val words = words(node) ?: return null
         return unmergedNode(unmerged, node.id)
             .children
             .flatMap(::textsUnder)
@@ -298,7 +298,7 @@ internal object ElementList {
         node: SemanticsNode,
         unmerged: SemanticsNode,
     ): List<SemanticsNode> {
-        val words = node.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text } ?: return emptyList()
+        val words = words(node) ?: return emptyList()
         val parts = textsUnder(unmergedNode(unmerged, node.id))
         return if (parts.size > 1 && parts.joinToString(" ") { it.first } == words) parts.map { it.second } else emptyList()
     }
@@ -311,7 +311,7 @@ internal object ElementList {
         node: SemanticsNode,
         unmerged: SemanticsNode,
     ): SemanticsNode {
-        val words = node.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text } ?: return node
+        val words = words(node) ?: return node
         val parts = textsUnder(unmergedNode(unmerged, node.id))
         return if (parts.size == 1 && parts.single().first == words) parts.single().second else node
     }
@@ -337,33 +337,10 @@ internal object ElementList {
             val room = layout.getPathForRange(span.start, span.end).getBounds()
             val rows = textRows(box, layout, layout.getLineForOffset(span.start), layout.getLineForOffset(span.end - 1))
             val bounds = Rect(box.left + room.left, rows.first, box.left + room.right, rows.second)
-            listed.add(Listed(link(words.substring(span.start, span.end), bounds, density), text.parent))
+            val label = words.substring(span.start, span.end).replace(ZERO_WIDTH_SPACE, "")
+            listed.add(Listed(elementJson("link", "Link", label, null, bounds.toBox(), density, true, null), text.parent))
         }
     }
-
-    private fun boundsJson(
-        bounds: Rect,
-        density: Float,
-    ): JSONObject =
-        JSONObject()
-            .put("x", dp(bounds.left, density))
-            .put("y", dp(bounds.top, density))
-            .put("width", dp(bounds.width, density))
-            .put("height", dp(bounds.height, density))
-
-    private fun link(
-        label: String,
-        bounds: Rect,
-        density: Float,
-    ): JSONObject =
-        JSONObject()
-            .put("role", "link")
-            .put("native", "Link")
-            .put("label", label.replace(ZERO_WIDTH_SPACE, ""))
-            .put("value", JSONObject.NULL)
-            .put("bounds", boundsJson(bounds, density))
-            .put("enabled", true)
-            .put("selected", JSONObject.NULL)
 
     /**
      * A text node's box as a browser reports a text's: vertically from the first line's ascent to the last line's
@@ -423,13 +400,25 @@ internal object ElementList {
 
     /** The texts at or under [from] in the tree's order, each with the node that holds it. */
     private fun textsUnder(from: SemanticsNode): List<Pair<String, SemanticsNode>> {
-        val own = from.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }
+        val own = words(from)
         val held = if (own == null) emptyList() else listOf(own to from)
         return held + from.children.flatMap(::textsUnder)
     }
 
-    /** JSON null for an absent value: [JSONObject.put] would drop the key. */
-    private fun orNull(value: Any?): Any = value ?: JSONObject.NULL
+    /** The words of a node's texts, joined by a space, or null for a node with no text. */
+    private fun words(node: SemanticsNode): String? = node.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }
+
+    /** The role each Compose [Role] has in an element list. */
+    private val ROLE_KINDS =
+        mapOf(
+            Role.Button to "button",
+            Role.Checkbox to "toggle",
+            Role.Switch to "toggle",
+            Role.RadioButton to "radio",
+            Role.Tab to "tab",
+            Role.Image to "image",
+            Role.DropdownList to "popup",
+        )
 
     private fun kind(
         config: SemanticsConfiguration,
@@ -438,31 +427,7 @@ internal object ElementList {
         text: Boolean,
         describedLeaf: Boolean,
     ): String =
-        when {
-            role == Role.Button -> {
-                "button"
-            }
-
-            role == Role.Checkbox || role == Role.Switch -> {
-                "toggle"
-            }
-
-            role == Role.RadioButton -> {
-                "radio"
-            }
-
-            role == Role.Tab -> {
-                "tab"
-            }
-
-            role == Role.Image -> {
-                "image"
-            }
-
-            role == Role.DropdownList -> {
-                "popup"
-            }
-
+        ROLE_KINDS[role] ?: when {
             editable -> {
                 "field"
             }
@@ -486,15 +451,12 @@ internal object ElementList {
             }
         }
 
-    private fun native(
-        editable: Boolean,
-        text: Boolean,
-        config: SemanticsConfiguration,
-    ): String =
-        when {
-            editable -> "EditableText"
-            config.contains(SemanticsProperties.ProgressBarRangeInfo) -> "ProgressBarRangeInfo"
-            text -> "Text"
+    /** The name of the node type that [kind] reads for a node with no [Role], as the other platforms give theirs. */
+    private fun native(kind: String): String =
+        when (kind) {
+            "field" -> "EditableText"
+            "slider", "progress" -> "ProgressBarRangeInfo"
+            "text" -> "Text"
             else -> "Node"
         }
 

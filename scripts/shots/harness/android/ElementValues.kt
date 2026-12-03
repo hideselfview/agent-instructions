@@ -1,5 +1,6 @@
 package builds.shots
 
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 private const val TENTH = 10.0
@@ -23,3 +24,34 @@ internal fun hex(argb: Int): String {
     val alpha = (argb ushr ALPHA_SHIFT).toString(HEX_RADIX).padStart(2, '0')
     return "#" + (rrggbb + alpha).uppercase()
 }
+
+/**
+ * An element of an element list: its [role] and the platform's own name for it, its words and value, its box in
+ * pixels ([left], [top], [width], [height]) from the shot's top-left, which the list gives in dp, and its state.
+ * Every writer of an element goes through this one.
+ */
+@Suppress("LongParameterList")
+internal fun elementJson(
+    role: String,
+    native: String,
+    label: String?,
+    value: String?,
+    box: List<Float>,
+    density: Float,
+    enabled: Boolean,
+    selected: Boolean?,
+): JSONObject =
+    JSONObject()
+        .put("role", role)
+        .put("native", native)
+        .put("label", label ?: JSONObject.NULL)
+        .put("value", value ?: JSONObject.NULL)
+        .put(
+            "bounds",
+            JSONObject()
+                .put("x", dp(box[0], density))
+                .put("y", dp(box[1], density))
+                .put("width", dp(box[2], density))
+                .put("height", dp(box[3], density)),
+        ).put("enabled", enabled)
+        .put("selected", selected ?: JSONObject.NULL)

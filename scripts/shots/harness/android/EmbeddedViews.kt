@@ -79,21 +79,21 @@ internal object EmbeddedViews {
         val at = IntArray(2).also { view.getLocationInWindow(it) }
         val box = drawnBox(view)
         val out =
-            JSONObject()
-                .put("role", kind)
-                .put("native", native)
-                .put("label", words ?: JSONObject.NULL)
-                .put("value", percent(view) ?: JSONObject.NULL)
-                .put(
-                    "bounds",
-                    JSONObject()
-                        .put("x", dp((at[0] - origin[0] + box.left).toFloat(), density))
-                        .put("y", dp((at[1] - origin[1] + box.top).toFloat(), density))
-                        .put("width", dp(box.width().toFloat(), density))
-                        .put("height", dp(box.height().toFloat(), density)),
-                ).put("enabled", view.isEnabled)
-                .put("selected", JSONObject.NULL)
-                .put("parent", JSONObject.NULL)
+            elementJson(
+                kind,
+                native,
+                words,
+                percent(view),
+                listOf(
+                    (at[0] - origin[0] + box.left).toFloat(),
+                    (at[1] - origin[1] + box.top).toFloat(),
+                    box.width().toFloat(),
+                    box.height().toFloat(),
+                ),
+                density,
+                view.isEnabled,
+                null,
+            ).put("parent", JSONObject.NULL)
         if (view is TextView) out.put("text", style(view))
         return out
     }
