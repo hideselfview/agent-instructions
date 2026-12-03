@@ -58,10 +58,6 @@ fn cached_comparisons_do_not_change_when_a_build_without_steps_ended() {
     });
     record(&path, &built).unwrap();
     assert_eq!(crate::app_timing::read_named_run(&path).unwrap(), built);
-    assert_eq!(
-        last_ends(&path, Lane::MAC).unwrap(),
-        [("side-1".into(), NOW + 3)]
-    );
 }
 
 #[test]

@@ -1000,6 +1000,10 @@ trait StepRunner {
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>>;
 
+    /// Shuts down the checkout's host's simulator device <udid>, which a step
+    /// booted (simulator.rs `shut_down`).
+    fn shut_down_simulator(&mut self, udid: &str) -> Result<()>;
+
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
     /// <simulators> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
@@ -1107,6 +1111,16 @@ impl StepRunner for LocalSteps<'_> {
             &self.root,
             device,
             device_type,
+        )
+    }
+
+    fn shut_down_simulator(&mut self, udid: &str) -> Result<()> {
+        let system = self.system;
+        crate::simulator::shut_down(
+            &mut |script, what| {
+                crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
+            },
+            udid,
         )
     }
 
@@ -1234,6 +1248,11 @@ impl StepRunner for RemoteSteps<'_, '_> {
         )
     }
 
+    fn shut_down_simulator(&mut self, udid: &str) -> Result<()> {
+        let remote = &mut *self.remote;
+        crate::simulator::shut_down(&mut |script, what| remote.on_host(script, what), udid)
+    }
+
     fn run(
         &mut self,
         step: &Step,
@@ -1288,9 +1307,6 @@ fn run_steps_with(
     // runs after it only read them from the picture folder.
     let mut capture_ran = false;
     for step in steps {
-        if !held.take_memory(&step.name)? {
-            return Ok(Ended::Stopped);
-        }
         let _window = if let Some(access) = step.window {
             match held.take_window(&step.name, access)? {
                 Some(window) => Some(window),
@@ -1303,11 +1319,6 @@ fn run_steps_with(
             Some(PickKind::Class) => StepKind::Test,
             Some(PickKind::Shots) => StepKind::Shots,
             None => StepKind::Step,
-        };
-        // The step's cores are reserved on the checkout's host for as long as
-        // the step runs, and its commands get the number in `BUILDS_CORES`.
-        let Some(cores) = held.take_cores(&step.name, job_of(step, kind))? else {
-            return Ok(Ended::Stopped);
         };
         // A run's limit grows with its work, so a long run is not a stuck one.
         let mut scene_count = None;
@@ -1330,13 +1341,23 @@ fn run_steps_with(
         // device that is free, up to one for each scene it takes, and the
         // lane's capture command splits the scenes among them
         // (`BUILDS_SIMULATORS`).
+        let devices = match &step.simulator {
+            Some(_) => runner.simulator_devices()?,
+            None => 0,
+        };
+        let wanted = match (&step.simulator, scene_count) {
+            (None, _) => 0,
+            (Some(_), Some(count)) if takes_pictures(step) => count.clamp(1, devices),
+            (Some(_), _) => 1,
+        };
+        // The step's cores, and its memory with that of the devices it may
+        // boot, are reserved on the checkout's host for as long as the step
+        // runs, and its commands get the cores in `BUILDS_CORES`.
+        let Some(cores) = held.take_cores(&step.name, job_of(step, kind), wanted)? else {
+            return Ok(Ended::Stopped);
+        };
         let mut simulators: Vec<(crate::simulator_lock::Lease, String)> = Vec::new();
         if let Some(device_type) = &step.simulator {
-            let devices = runner.simulator_devices()?;
-            let wanted = match scene_count {
-                Some(count) if takes_pictures(step) => count.clamp(1, devices),
-                _ => 1,
-            };
             let Some(leases) = held.take_simulator(&step.name, devices, wanted)? else {
                 return Ok(Ended::Stopped);
             };
@@ -1381,6 +1402,17 @@ fn run_steps_with(
             watch.then_some(&found),
             &each,
         );
+        // The devices end with the step that booted them, so their memory
+        // frees with its reservation.
+        for udid in &udids {
+            if let Err(fault) = runner.shut_down_simulator(udid) {
+                note(format!(
+                    "step {}: the simulator device {udid} stays booted: {}",
+                    step.name,
+                    fault.text()
+                ));
+            }
+        }
         // How well a test run ran, which its reader then says, and the limits
         // a `test-time` line sets for it.
         let tests = match &step.tests {

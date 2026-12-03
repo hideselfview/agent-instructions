@@ -885,8 +885,7 @@ fn host_named(name: &str) -> Host {
 
 /// Growth places a checkout by the cores no reservation holds: a Mac with
 /// its CPU idle and every core reserved takes none, and a Mac at load 37 on
-/// 14 cores with 10 unreserved takes one. A host under memory pressure takes
-/// none. Of two hosts that fit, the one with more unreserved cores comes first.
+/// 14 cores with 10 unreserved takes one.
 #[test]
 fn a_hosts_room_is_its_unreserved_cores_never_its_idle_cpu_or_load_average() {
     let host = host_named("this");
@@ -900,15 +899,6 @@ fn a_hosts_room_is_its_unreserved_cores_never_its_idle_cpu_or_load_average() {
         "a step reserves 4 cores, and 3 are unreserved"
     );
     assert_eq!(fits(mac_probe(14, 37.0, 5.0), 4).len(), 1);
-    let mut swapping = mac_probe(14, 2.0, 90.0);
-    swapping.memory.pressure = crate::host_memory::Pressure::Warning;
-    let free = [("this".to_string(), 14)];
-    let (fits, lacks) = fitting_hosts(Lane::MAC, 0, &[(host, Ok(swapping))], judged(&free));
-    assert!(fits.is_empty());
-    assert!(
-        lacks[0].contains("its memory pressure is warning"),
-        "{lacks:?}"
-    );
 }
 
 #[test]

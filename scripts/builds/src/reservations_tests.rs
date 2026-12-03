@@ -25,6 +25,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         what: "a test",
         hosts,
         preferred,
+        simulators: 0,
         available: &plenty,
     }
 }
@@ -489,4 +490,18 @@ fn a_host_whose_memory_cannot_be_read_fails_the_wait() {
         .text();
     assert!(said.contains("m1 did not answer"), "{said}");
     assert!(read(&places).unwrap().waiting.is_empty());
+}
+
+#[test]
+fn a_step_reserves_the_memory_of_each_simulator_device_it_may_boot() {
+    let scratch = Scratch::new("memory-devices");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let mut asked = ask(Job::Simulator, &hosts, None);
+    asked.simulators = 3;
+    let held = take(&places, &asked);
+    assert_eq!(
+        held.memory_kib,
+        Job::Simulator.memory_kib() + 3 * DEVICE_MIB * 1024
+    );
 }

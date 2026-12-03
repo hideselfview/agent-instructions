@@ -12,18 +12,16 @@
 //! memory frees. No load average decides anything.
 //!
 //! A host's free memory is the memory its kernel can give without swapping
-//! now (host_memory.rs `Memory::available_kib`), less all the memory the jobs
-//! running there reserved. A job's memory counts in both once it has taken
-//! it, and so a host runs fewer jobs than its memory could hold: the count
-//! never reads the memory of one job, which the measures of a step read only
-//! once it ends (step_measure.rs), and never counts a job that has yet to
-//! take its memory as free. The memory that no job reserved, such as booted
-//! simulators, build daemons that outlive their step and the person's own
-//! apps, takes its share through the kernel's count, and the hold on swap
-//! growth and pressure guards it (host_memory.rs `Memory::short`). A host
-//! where no job holds a reservation takes a job whatever its free memory:
-//! only memory that no job reserved keeps it short there, and a job that
-//! waited for it would wait while the host runs nothing.
+//! when the job is placed (host_memory.rs `Memory::available_kib`), less all
+//! the memory the jobs running there reserved. A job's memory counts in both
+//! once it has taken it, so a host runs fewer jobs than its memory could
+//! hold, and never counts as free the memory of a job that has yet to take
+//! it. Memory that no job reserved, such as a Gradle daemon or the person's
+//! apps, counts through the kernel. A step that runs in the simulator
+//! reserves the memory of each device it may boot, and shuts the devices
+//! down when it ends (app_build.rs). A host where no job holds a reservation
+//! takes a job whatever its free memory: a job that waited there would wait
+//! while the host runs nothing.
 //!
 //! This Mac places every job, so the ledger is a folder here, `reservations`
 //! beside the file `hosts`: one file per reservation, `reserved.<pid>.<n>`,
@@ -48,8 +46,7 @@
 //! A waiting job sleeps in a kqueue that watches the folder and the processes
 //! that hold reservations (lock_wake.rs `Change`), and reads the ledger again
 //! when an entry is added or removed or a holder exits. A job that a host's
-//! memory keeps waiting also reads again every
-//! `host_memory::MEMORY_POLL_SECONDS`, since
+//! memory keeps waiting also reads again every `MEMORY_POLL_SECONDS`, since
 //! memory that no job reserved frees with no change to the ledger.
 
 use std::collections::HashMap;
@@ -78,9 +75,12 @@ pub const SIMULATOR: u32 = 2;
 // at the same time share, so a step that ran alone took less. Xcodebuild
 // steps peaked at 5633 MiB at the median and 8122 at the 90th percentile,
 // Gradle steps at 3272 and 6406, and simulator and shots steps at 2599 and
-// 5970. No cargo run records its memory: a `builds cargo test` of builds
-// itself on this Mac on 2026-12-03, which compiled the crate and its
-// tests, peaked at 4687 MiB (step_measure.rs).
+// 5970; their processes leave out the devices'. No cargo run records its
+// memory: a `builds cargo test` of builds itself on this Mac on 2026-12-03,
+// which compiled the crate and its tests, peaked at 4687 MiB
+// (step_measure.rs). An iPhone 17 device that this Mac booted on
+// 2026-12-03 had 11 GiB of memory in its 288 processes after a minute
+// (`footprint`), and the kernel could give 11.0 GiB less once it booted.
 
 /// Memory a `builds cargo` or `builds lake` run reserves.
 pub const CARGO_MIB: u64 = 5120;
@@ -90,6 +90,8 @@ pub const XCODEBUILD_MIB: u64 = 8192;
 pub const GRADLE_MIB: u64 = 6656;
 /// Memory an app build's simulator or shots step reserves.
 pub const SIMULATOR_MIB: u64 = 6144;
+/// Memory a step reserves for each simulator device it may boot.
+pub const DEVICE_MIB: u64 = 11264;
 
 /// The variable that tells the commands of a step, and the `builds cargo` runs
 /// among them, how many cores the step reserved. A command that starts a
@@ -271,10 +273,20 @@ pub struct Ask<'a> {
     /// The host the job prefers while it has room for the job: the warm host
     /// of a cargo run, the host of an agent's own checkout.
     pub preferred: Option<&'a str>,
+    /// The simulator devices the job may boot, whose memory it reserves
+    /// beside its own.
+    pub simulators: usize,
     /// The memory the host of each name in <hosts> can give without
     /// swapping now, in KiB (host_memory.rs `available_kib`), which the job
     /// reads again each time it looks for room.
     pub available: &'a (dyn Fn(&str) -> Result<u64> + Sync),
+}
+
+impl Ask<'_> {
+    /// The memory the job reserves, in KiB: its own and its devices'.
+    fn memory_kib(&self) -> u64 {
+        self.job.memory_kib() + self.simulators as u64 * DEVICE_MIB * 1024
+    }
 }
 
 /// The cores and memory a job holds on a host until the value drops, which
@@ -558,13 +570,13 @@ struct Room<'a> {
 }
 
 /// Whether a host whose reservations hold <used>, None for a host with none,
-/// and whose kernel can give <available> KiB without swapping, has the
-/// memory of <job> free: the available memory less the memory of every
-/// reservation there covers the job's, or no job holds a reservation there.
-fn has_memory(used: Option<&Use>, available: u64, job: Job) -> bool {
+/// and whose kernel can give <available> KiB without swapping, has <need>
+/// KiB free: the available memory less the memory of every reservation there
+/// covers it, or no job holds a reservation there.
+fn has_memory(used: Option<&Use>, available: u64, need: u64) -> bool {
     match used {
         None => true,
-        Some(used) => available.saturating_sub(used.memory_kib) >= job.memory_kib(),
+        Some(used) => available.saturating_sub(used.memory_kib) >= need,
     }
 }
 
@@ -590,7 +602,7 @@ fn rooms<'a>(
                 host,
                 free,
                 cores: free >= host.least(ask.job),
-                memory: has_memory(used, memory, ask.job),
+                memory: has_memory(used, memory, ask.memory_kib()),
             }
         })
         .collect()
@@ -643,6 +655,10 @@ fn read_available(ask: &Ask) -> Result<HashMap<String, u64>> {
     .collect()
 }
 
+/// How often a job that waits for a host's memory reads it again: memory
+/// that no job reserved frees with no change to the ledger.
+const MEMORY_POLL_SECONDS: u64 = 15;
+
 /// Joins the line, waits until a host of <ask> has room, and returns the
 /// reservation. <say> says that the job waits, at first and again each
 /// minute. Returns None when <stopped> says a takeover stopped this build
@@ -659,7 +675,7 @@ pub fn reserve(
         ask,
         say,
         stopped,
-        std::time::Duration::from_secs(crate::host_memory::MEMORY_POLL_SECONDS),
+        std::time::Duration::from_secs(MEMORY_POLL_SECONDS),
     )
 }
 
@@ -722,7 +738,7 @@ fn reserve_polling(
                 .collect();
             let rooms = rooms(ask, &ledger.reserved_on(), &available, &taken);
             if let Some((host, cores)) = place(ask, &rooms) {
-                let memory_kib = ask.job.memory_kib();
+                let memory_kib = ask.memory_kib();
                 let path = dir.join(format!("reserved.{pid}.{number}"));
                 crate::whole_file::write(
                     &path,
@@ -752,7 +768,7 @@ fn reserve_polling(
                         "core",
                         "cores"
                     ),
-                    crate::text::human(ask.job.memory_kib()),
+                    crate::text::human(ask.memory_kib()),
                     describe(ask.hosts, &ledger, Some(&available))
                 ));
             }

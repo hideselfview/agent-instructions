@@ -363,18 +363,6 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
                 },
                 &say,
             )?;
-            // No host took the run, so it starts on this Mac, which starts
-            // no new cargo run while its memory is short.
-            if let Choice::Here(_) = &choice
-                && !crate::host_memory::hold_for_host_memory(
-                    &places,
-                    &ssh,
-                    &crate::host::Host::local(),
-                    &|_| Ok(()),
-                )?
-            {
-                fail!("stopped while waiting for this Mac's memory");
-            }
             (choice, Reserved::Held(reserved))
         }
     };
@@ -840,7 +828,8 @@ pub fn reserve_here(
             what,
             hosts: &hosts,
             preferred: None,
-            available: &|_| crate::host_memory::available_kib(places, ssh, &local),
+            simulators: 0,
+            available: &|_| crate::host_memory::available_kib(ssh, &local),
         },
         say,
         &crate::lock::takeover_stopped,

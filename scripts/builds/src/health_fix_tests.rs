@@ -39,20 +39,18 @@ fn probe(free_gib: f64, git_fails: Option<&str>) -> Probed {
 #[test]
 fn a_host_under_the_floor_gets_a_prune_started_and_is_not_probed_again() {
     let mut hosts = [host("m1", Some(0.8))];
-    let mut probes = [probe(29.7, None)];
+    let probes = [probe(29.7, None)];
     let pruned = RefCell::new(Vec::new());
     let lines = fix_hosts(
         &mut hosts,
-        &mut probes,
+        &probes,
         30 * GIB,
         &Fixes {
             prune: &|| {
                 pruned.borrow_mut().push("started");
                 Ok(())
             },
-            probe: &|_| panic!("a started prune is not waited for"),
             measure: &|_| panic!("a host with a speed is not measured"),
-            stop_idle: &|_, _| panic!("no host is under memory pressure"),
         },
     );
     assert_eq!(*pruned.borrow(), ["started"]);
@@ -77,20 +75,18 @@ fn two_hosts_under_the_floor_start_one_prune_and_each_line_says_how_it_went() {
         (Err("ssh failed".to_string()), "failed: ssh failed"),
     ] {
         let mut hosts = [host("m1", Some(0.8)), host("m2", Some(0.8))];
-        let mut probes = [probe(10.0, None), probe(12.0, None)];
+        let probes = [probe(10.0, None), probe(12.0, None)];
         let starts = Cell::new(0);
         let lines = fix_hosts(
             &mut hosts,
-            &mut probes,
+            &probes,
             30 * GIB,
             &Fixes {
                 prune: &|| {
                     starts.set(starts.get() + 1);
                     result.clone()
                 },
-                probe: &|_| panic!("not probed again"),
                 measure: &|_| panic!("not measured"),
-                stop_idle: &|_, _| panic!("no host is under memory pressure"),
             },
         );
         assert_eq!(starts.get(), 1);
@@ -100,40 +96,32 @@ fn two_hosts_under_the_floor_start_one_prune_and_each_line_says_how_it_went() {
 }
 
 /// A prune that finds another prune running says so and is no failure, and a
-/// prune that fails says why; neither probes again.
+/// prune that fails says why.
 #[test]
 fn a_prune_that_is_running_or_fails_is_said() {
-    let again = Cell::new(0);
     let fixes = |said: &'static str| {
-        let again = &again;
-        move |hosts: &mut [Host], probes: &mut [Probed]| {
+        move |hosts: &mut [Host], probes: &[Probed]| {
             fix_hosts(
                 hosts,
                 probes,
                 30 * GIB,
                 &Fixes {
                     prune: &|| Err(said.to_string()),
-                    probe: &|_| {
-                        again.set(again.get() + 1);
-                        probe(50.0, None)
-                    },
                     measure: &|_| panic!("not measured"),
-                    stop_idle: &|_, _| panic!("no host is under memory pressure"),
                 },
             )
         }
     };
     let mut hosts = [host("m1", Some(0.8))];
-    let mut probes = [probe(29.0, None)];
+    let probes = [probe(29.0, None)];
     assert_eq!(
-        fixes("a cleanup of the build volume is already running")(&mut hosts, &mut probes),
+        fixes("a cleanup of the build volume is already running")(&mut hosts, &probes),
         ["host m1 has 29.0G free, under the floor of 30.0G: a cleanup is already running"]
     );
     assert_eq!(
-        fixes("ssh to u@m1 failed")(&mut hosts, &mut probes),
+        fixes("ssh to u@m1 failed")(&mut hosts, &probes),
         ["pruning host m1 failed: ssh to u@m1 failed"]
     );
-    assert_eq!(again.get(), 0);
 }
 
 /// A host with no measured speed that nothing else holds back is measured. A
@@ -147,7 +135,7 @@ fn a_host_with_no_speed_is_measured_and_a_host_needing_judgment_is_left() {
         host("broken", None),
         host("gone", None),
     ];
-    let mut probes = [
+    let probes = [
         probe(100.0, None),
         probe(100.0, None),
         probe(100.0, Some("no license")),
@@ -156,12 +144,10 @@ fn a_host_with_no_speed_is_measured_and_a_host_needing_judgment_is_left() {
     let measured = RefCell::new(Vec::new());
     let lines = fix_hosts(
         &mut hosts,
-        &mut probes,
+        &probes,
         30 * GIB,
         &Fixes {
             prune: &|| panic!("no host is under the floor"),
-            probe: &|_| panic!("no host was pruned"),
-            stop_idle: &|_, _| panic!("no host is under memory pressure"),
             measure: &|host| {
                 measured.borrow_mut().push(host.name.clone());
                 Ok(0.8)
@@ -183,96 +169,18 @@ fn a_host_with_no_speed_is_measured_and_a_host_needing_judgment_is_left() {
 #[test]
 fn a_host_under_the_floor_with_no_speed_is_not_measured_until_a_run_finds_it_above_it() {
     let mut hosts = [host("m1", None)];
-    let mut probes = [probe(10.0, None)];
+    let probes = [probe(10.0, None)];
     let lines = fix_hosts(
         &mut hosts,
-        &mut probes,
+        &probes,
         30 * GIB,
         &Fixes {
             prune: &|| Ok(()),
-            probe: &|_| panic!("a started prune is not waited for"),
             measure: &|_| panic!("a host under the floor is not measured"),
-            stop_idle: &|_, _| panic!("no host is under memory pressure"),
         },
     );
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert_eq!(hosts[0].speed, None);
-}
-
-fn pressed(free_gib: f64) -> Probed {
-    let mut pressed = probe(free_gib, None).unwrap();
-    pressed.memory.pressure = crate::host_memory::Pressure::Warning;
-    Ok(pressed)
-}
-
-/// A host under memory pressure has its idle daemons stopped and says what it
-/// stopped, then is probed again so the dispatch judgment sees the result. A
-/// host at normal pressure is left alone.
-#[test]
-fn a_host_under_memory_pressure_has_its_idle_daemons_stopped_and_is_probed_again() {
-    let mut hosts = [host("m1", Some(0.8)), host("m2", Some(0.8))];
-    let mut probes = [pressed(100.0), probe(100.0, None)];
-    let asked = RefCell::new(Vec::new());
-    let lines = fix_hosts(
-        &mut hosts,
-        &mut probes,
-        30 * GIB,
-        &Fixes {
-            prune: &|| panic!("no host is under the floor"),
-            probe: &|_| probe(100.0, None),
-            measure: &|_| panic!("not measured"),
-            stop_idle: &|host, pressure| {
-                asked
-                    .borrow_mut()
-                    .push((host.name.clone(), pressure.to_string()));
-                Ok(vec!["stopped the Gradle daemon".to_string()])
-            },
-        },
-    );
-    assert_eq!(
-        *asked.borrow(),
-        [(
-            "m1".to_string(),
-            "memory pressure warning, 80% free, swap 0M used".to_string()
-        )]
-    );
-    assert_eq!(lines, ["stopped the Gradle daemon"]);
-    assert!(!probes[0].as_ref().unwrap().memory.under_pressure());
-}
-
-/// A host with no idle daemon is not probed again, and a stop that fails is
-/// said.
-#[test]
-fn a_host_with_nothing_to_stop_is_left_and_a_failed_stop_is_said() {
-    let mut hosts = [host("m1", Some(0.8))];
-    let mut probes = [pressed(100.0)];
-    let none = fix_hosts(
-        &mut hosts,
-        &mut probes,
-        30 * GIB,
-        &Fixes {
-            prune: &|| panic!("no prune"),
-            probe: &|_| panic!("nothing stopped, so no probe"),
-            measure: &|_| panic!("not measured"),
-            stop_idle: &|_, _| Ok(Vec::new()),
-        },
-    );
-    assert!(none.is_empty());
-    let failed = fix_hosts(
-        &mut hosts,
-        &mut probes,
-        30 * GIB,
-        &Fixes {
-            prune: &|| panic!("no prune"),
-            probe: &|_| panic!("nothing stopped, so no probe"),
-            measure: &|_| panic!("not measured"),
-            stop_idle: &|_, _| Err("ssh to u@m1 failed".to_string()),
-        },
-    );
-    assert_eq!(
-        failed,
-        ["stopping the idle build daemons of host m1 failed: ssh to u@m1 failed"]
-    );
 }
 
 /// The fix stops each orphan whose only work is what it prints, and leaves

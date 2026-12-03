@@ -490,11 +490,7 @@ pub fn read_probe(ssh: &Ssh, target: Option<&str>) -> std::result::Result<Probe,
 /// removes the record of a host whose git runs. A host that does not answer
 /// keeps its record as it is.
 pub fn probe(places: &Places, ssh: &Ssh, host: &Host) -> std::result::Result<Probe, String> {
-    let mut probe = read_probe(ssh, host.target.as_deref())?;
-    probe.memory = probe
-        .memory
-        .noting_swap(&places.home, &host.name, crate::app_timing::now())
-        .map_err(|fail| fail.text())?;
+    let probe = read_probe(ssh, host.target.as_deref())?;
     let kept = match &probe.git_fails {
         Some(said) => record_refusal(
             places,
@@ -509,9 +505,8 @@ pub fn probe(places: &Places, ssh: &Ssh, host: &Host) -> std::result::Result<Pro
 }
 
 /// What <host>'s memory is doing: the memory part of a probe, without the CPU
-/// reading that takes seconds, with the growth of its swap over the last
-/// minutes (`swap_readings`).
-pub fn read_memory(places: &Places, ssh: &Ssh, host: &Host) -> std::result::Result<Memory, String> {
+/// reading that takes seconds.
+pub fn read_memory(ssh: &Ssh, host: &Host) -> std::result::Result<Memory, String> {
     let script = format!(
         "{}\n{}",
         crate::host_platform::SCRIPT,
@@ -519,10 +514,7 @@ pub fn read_memory(places: &Places, ssh: &Ssh, host: &Host) -> std::result::Resu
     );
     let what = format!("reading the memory of {}", place(&host.name));
     let said = output_at(ssh, host, &script, &what)?;
-    Memory::parse(&said)
-        .map_err(|fail| format!("{what}: {}", fail.text()))?
-        .noting_swap(&places.home, &host.name, crate::app_timing::now())
-        .map_err(|fail| fail.text())
+    Memory::parse(&said).map_err(|fail| format!("{what}: {}", fail.text()))
 }
 
 /// What a host refuses.
@@ -763,12 +755,6 @@ pub enum PassedOver {
     GitFails { host: String, said: String },
     /// `builds host setup` has not measured the host's core speed.
     NoSpeed { host: String },
-    /// The host runs more than its memory takes (`Memory::short`), so a new
-    /// run would make it swap more.
-    MemoryShort {
-        host: String,
-        why: crate::host_memory::Short,
-    },
 }
 
 impl std::fmt::Display for PassedOver {
@@ -794,16 +780,13 @@ impl std::fmt::Display for PassedOver {
                 out,
                 "{host} has no measured core speed (`builds host setup {host}`)"
             ),
-            PassedOver::MemoryShort { host, why } => {
-                write!(out, "{host} takes no new run, since {}", why.words())
-            }
         }
     }
 }
 
 /// Why <probe> keeps <host> from taking a job, or None when it can take one:
-/// it does not answer, its free disk is under <floor_kib>, it refuses jobs, or
-/// its memory is short (`Memory::short`).
+/// it does not answer, its free disk is under <floor_kib>, or it refuses
+/// jobs.
 pub fn passed_over(
     host: &Host,
     probe: &std::result::Result<Probe, String>,
@@ -827,10 +810,7 @@ pub fn passed_over(
             host: name,
             said: said.clone(),
         }),
-        Ok(probe) => probe
-            .memory
-            .short()
-            .map(|why| PassedOver::MemoryShort { host: name, why }),
+        Ok(_) => None,
     }
 }
 

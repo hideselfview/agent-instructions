@@ -35,7 +35,6 @@ fn only_the_hosts_that_answered_have_a_sample() {
             swap_used_mib: 0.0,
             available_kib: 33_554_432,
             pressure: Pressure::Warning,
-            swap_grew_mib: None,
         },
         git_fails: None,
         nextest: crate::cargo_program::Has::Nothing,

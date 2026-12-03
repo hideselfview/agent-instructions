@@ -426,28 +426,16 @@ impl Held {
         }
     }
 
-    /// Holds <step> while this checkout's host is short of memory
-    /// (`Memory::short`), recording that hold beside the lock (`holds`), and
-    /// returns true once it is not. False when a takeover or an install
-    /// stopped this build while it waited. A host under memory pressure, or
-    /// whose swap is growing, runs more than its memory takes, so a new
-    /// step would end in macOS's low-memory panel over the apps.
-    pub fn take_memory(&self, step: &str) -> Result<bool> {
-        let host = self.host()?;
-        crate::host_memory::hold_for_host_memory(&self.places, &self.ssh, &host, &|holds| {
-            self.holds(step, holds)
-        })
-    }
-
-    /// Reserves the cores and memory of <job> on this checkout's host for
-    /// <step>, waiting in line while the host has too few cores unreserved or
-    /// too little memory free (reservations.rs), and records that wait beside
-    /// the lock. None when a takeover or an install stopped this build while
-    /// it waited.
+    /// Reserves the cores and memory of <job>, and the memory of the
+    /// <simulators> devices it boots, on this checkout's host for <step>,
+    /// waiting in line while the host has too few cores unreserved or too
+    /// little memory free (reservations.rs). None when a takeover or an
+    /// install stopped this build while it waited.
     pub fn take_cores(
         &self,
         step: &str,
         job: crate::reservations::Job,
+        simulators: usize,
     ) -> Result<Option<crate::reservations::Reservation>> {
         let host = self.host()?;
         let priority = if self.takes.first {
@@ -470,7 +458,8 @@ impl Held {
                     cores: host.cores,
                 }],
                 preferred: None,
-                available: &|_| crate::host_memory::available_kib(&self.places, &self.ssh, &host),
+                simulators,
+                available: &|_| crate::host_memory::available_kib(&self.ssh, &host),
             },
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),

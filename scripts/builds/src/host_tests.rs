@@ -58,7 +58,6 @@ fn reads_what_a_host_prints() {
                 swap_used_mib: 12.5,
                 available_kib: 33_554_432,
                 pressure: Pressure::Warning,
-                swap_grew_mib: None,
             },
             git_fails: None,
             nextest: crate::cargo_program::Has::Nothing,
@@ -816,42 +815,4 @@ fn this_mac_and_a_stand_in_host_answer_the_probe_through_one_script() {
     assert_eq!(here.processes.limit, there.processes.limit);
     assert_eq!((&here.git_fails, &there.git_fails), (&None, &None));
     assert_eq!(there.nextest, Has::Version("0.9.1".to_string()));
-}
-
-/// A host whose memory is short takes no new cargo run: `passed_over` names
-/// why, and `takes_cargo` refuses it.
-#[test]
-fn a_host_with_short_memory_takes_no_cargo_run() {
-    use crate::host_memory::{Memory, Pressure, Short};
-    let m1 = host("m1");
-    let mut probe = probe_of(1.0, 500_000_000).unwrap();
-    assert_eq!(passed_over(&m1, &Ok(probe.clone()), 1_000), None);
-    probe.memory = Memory {
-        pressure: Pressure::Warning,
-        ..Memory::at_rest()
-    };
-    let why = passed_over(&m1, &Ok(probe.clone()), 1_000).unwrap();
-    assert_eq!(
-        why,
-        PassedOver::MemoryShort {
-            host: "m1".to_string(),
-            why: Short::Pressure(Pressure::Warning)
-        }
-    );
-    assert_eq!(
-        why.to_string(),
-        "m1 takes no new run, since its memory pressure is warning"
-    );
-    assert!(takes_cargo(&m1, &Ok(probe.clone()), 1_000).is_err());
-    probe.memory = Memory {
-        swap_grew_mib: Some(2_000.0),
-        ..Memory::at_rest()
-    };
-    assert!(matches!(
-        passed_over(&m1, &Ok(probe), 1_000),
-        Some(PassedOver::MemoryShort {
-            why: Short::SwapGrowing(_),
-            ..
-        })
-    ));
 }

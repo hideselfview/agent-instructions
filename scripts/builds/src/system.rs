@@ -57,7 +57,7 @@ pub enum Program {
     Osascript,
     /// Xcode's version (xcode_cache.rs, app_platform.rs).
     Xcodebuild,
-    /// The simulators (idle_daemons.rs).
+    /// The simulators (simulator.rs).
     Xcrun,
     /// The files and ports other processes hold open.
     Lsof,

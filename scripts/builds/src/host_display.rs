@@ -234,9 +234,6 @@ pub enum WaitReason {
     /// there: on a Mac, its window server does not answer (host_chrome.rs).
     /// <why> is what `builds shots chrome` said.
     ChromeCannotStart { why: String },
-    /// Its memory is short (`Memory::short`): builds starts no new step there
-    /// until the memory frees. <why> is `Short::hold_words`.
-    MemoryShort { why: String },
 }
 
 /// A reason builds runs the lanes that build with Xcode (mac, ios) on
@@ -288,9 +285,6 @@ impl WaitReason {
             WaitReason::LidClosed => "its lid is closed and it lists no other display".to_string(),
             WaitReason::ChromeCannotStart { why } => {
                 format!("Chrome cannot start there, since the window server does not answer: {why}")
-            }
-            WaitReason::MemoryShort { why } => {
-                format!("{why}, so builds starts no new step there until its memory frees")
             }
         }
     }
@@ -733,12 +727,6 @@ fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
             format!("The build goes on once the window server on {at} answers."),
             None,
         ),
-        WaitReason::MemoryShort { .. } => (
-            format!(
-                "The build goes on once {at} has memory free; quit what runs there that is not builds' work."
-            ),
-            None,
-        ),
     }
 }
 
@@ -768,14 +756,6 @@ pub fn held_findings(locks: &[LockHealth]) -> Vec<Advice> {
                 lock.checkout,
                 step.name
             );
-            if let WaitReason::MemoryShort { .. } = reason {
-                found.push(Advice::said(format!(
-                    "{} starts no new app build step: {}; {build}. {fix}",
-                    place(&wait.host),
-                    reason.words(),
-                )));
-                continue;
-            }
             found.push(finding(
                 &wait.host,
                 &Reason::Waits(reason.clone()),

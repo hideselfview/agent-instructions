@@ -609,6 +609,17 @@ fn boot(run: &mut dyn FnMut(&str, &str) -> Result<String>, name: &str, udid: &st
     Ok(())
 }
 
+/// Shuts down the device <udid>, which a step booted, with <run> as for
+/// `ready`: a booted device keeps its memory after the step ends, and the
+/// next step's reservation would count it (reservations.rs).
+pub fn shut_down(run: &mut dyn FnMut(&str, &str) -> Result<String>, udid: &str) -> Result<()> {
+    run(
+        &format!("xcrun simctl shutdown {}", sh_quote(udid)),
+        &format!("shutting down the simulator device {udid}"),
+    )?;
+    Ok(())
+}
+
 /// The command that lists a host's simulator runtime disk images.
 const IMAGES: &str = "xcrun simctl runtime list -j";
 /// The command that prints, as JSON, Apple's index of the simulator runtimes

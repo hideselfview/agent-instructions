@@ -511,12 +511,13 @@ pub fn choose(
             what: placing.what,
             hosts: &capacities,
             preferred,
+            simulators: 0,
             available: &|name| {
                 let (host, _) = candidates
                     .iter()
                     .find(|(host, _)| host.name == name)
                     .expect("the ledger asks only for the hosts it was given");
-                crate::host_memory::available_kib(places, ssh, host)
+                crate::host_memory::available_kib(ssh, host)
             },
         },
         say,

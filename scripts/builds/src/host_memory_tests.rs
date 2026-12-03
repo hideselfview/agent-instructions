@@ -1,15 +1,4 @@
 use super::*;
-use std::cell::{Cell, RefCell};
-
-fn host(name: &str) -> Host {
-    Host {
-        name: name.to_string(),
-        target: Some(format!("u@{name}")),
-        cores: 10,
-        speed: Some(0.8),
-        band: None,
-    }
-}
 use crate::testing::Scratch;
 use std::os::unix::fs::PermissionsExt;
 
@@ -26,26 +15,11 @@ fn reads_the_lines_the_script_prints() {
             swap_used_mib: 12.5,
             available_kib: 5600,
             pressure: Pressure::Warning,
-            swap_grew_mib: None,
         }
     );
-    assert!(memory.under_pressure());
     assert_eq!(
         memory.text(),
         "memory pressure warning, 61% free, swap 12M used"
-    );
-    assert!(!Memory::at_rest().under_pressure());
-    let swapping = Memory {
-        swap_used_mib: 2400.0,
-        ..Memory::at_rest()
-    };
-    assert!(!swapping.under_pressure(), "swap alone is not pressure");
-    assert!(
-        Memory {
-            pressure: Pressure::Critical,
-            ..swapping
-        }
-        .under_pressure()
     );
 }
 
@@ -146,117 +120,4 @@ fn an_unknown_pressure_level_fails_naming_the_value() {
         .unwrap_err()
         .text();
     assert!(fault.contains("\"3\""), "{fault}");
-}
-
-/// A host takes no new work while the kernel reports pressure at warning or
-/// critical, or while its swap grew over the window; swap in use that does
-/// not grow, and a growth under the threshold, hold nothing back.
-#[test]
-fn memory_is_short_under_pressure_or_while_the_swap_grows() {
-    assert_eq!(Memory::at_rest().short(), None);
-    let swapping = Memory {
-        swap_used_mib: 11_000.0,
-        ..Memory::at_rest()
-    };
-    assert_eq!(swapping.short(), None, "swap that stays holds nothing back");
-    let growing = |grew| Memory {
-        swap_grew_mib: Some(grew),
-        ..swapping
-    };
-    assert_eq!(growing(SWAP_GROWTH_MIB - 1.0).short(), None);
-    let short = growing(SWAP_GROWTH_MIB).short().unwrap();
-    assert_eq!(short, Short::SwapGrowing(SWAP_GROWTH_MIB));
-    assert_eq!(
-        short.words(),
-        "its swap in use grew 256M in the last 5 minutes"
-    );
-    // The hold's words carry no figure, so a growing swap is one hold.
-    assert_eq!(short.hold_words(), "its swap in use is growing");
-    let warning = Memory {
-        pressure: Pressure::Warning,
-        ..Memory::at_rest()
-    };
-    assert_eq!(warning.short(), Some(Short::Pressure(Pressure::Warning)));
-    assert_eq!(
-        warning.short().unwrap().words(),
-        "its memory pressure is warning"
-    );
-}
-
-/// A host under memory pressure takes no new step: the lane holds the step,
-/// names the memory once, records the hold for health, and goes on once the
-/// memory is free.
-#[test]
-fn a_host_under_memory_pressure_takes_no_new_step() {
-    let pressed = Memory {
-        pressure: Pressure::Warning,
-        ..Memory::at_rest()
-    };
-    let swapping = Memory {
-        swap_grew_mib: Some(900.0),
-        ..Memory::at_rest()
-    };
-    let readings = RefCell::new(vec![pressed, pressed, swapping, Memory::at_rest()].into_iter());
-    let said = RefCell::new(Vec::new());
-    let recorded = RefCell::new(Vec::new());
-    let waits = Cell::new(0);
-    let ready = hold_for_memory(
-        &host("m1"),
-        &|| Ok(readings.borrow_mut().next().unwrap()),
-        &|words| said.borrow_mut().push(words.to_string()),
-        &|holds| {
-            recorded.borrow_mut().push(holds);
-            Ok(())
-        },
-        &|| {
-            waits.set(waits.get() + 1);
-            Ok(Ran::Finished)
-        },
-    )
-    .unwrap();
-    assert!(ready);
-    assert_eq!(
-        waits.get(),
-        3,
-        "the step starts only once a reading is clear"
-    );
-    let recorded = recorded.into_inner();
-    assert_eq!(
-        recorded.len(),
-        3,
-        "a reading of the same reason records nothing"
-    );
-    let since = recorded[0].as_ref().unwrap().since;
-    assert_eq!(
-        recorded,
-        [
-            Some(Hold {
-                what: Wait::on(
-                    &host("m1"),
-                    vec![WaitReason::MemoryShort {
-                        why: "its memory pressure is warning".to_string()
-                    }]
-                ),
-                since
-            }),
-            Some(Hold {
-                what: Wait::on(
-                    &host("m1"),
-                    vec![WaitReason::MemoryShort {
-                        why: "its swap in use is growing".to_string()
-                    }]
-                ),
-                since
-            }),
-            None,
-        ]
-    );
-    assert_eq!(
-        said.into_inner(),
-        [
-            "waiting for host m1 to start the step, since its memory pressure is warning, so builds starts no new step there until its memory frees",
-            "waiting for host m1 to start the step, since its swap in use is growing, so builds starts no new step there until its memory frees",
-            "host m1 has memory free again",
-        ]
-    );
 }

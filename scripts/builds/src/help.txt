@@ -683,8 +683,6 @@ cannot run the step, and prints why:
     an alert or a dialog, builds also posts a notification with a sound on
     this Mac every 5 minutes and puts a your-step question first on the stack,
     which closes itself when the dialog ends.
-  - "waiting for host <name> to start the step, since <reason>": the host is
-    under memory pressure or its swap grew.
   - "waiting for Chrome to start on host <name>": the host's window server
     does not answer.
 
@@ -964,13 +962,15 @@ the test threads. A `builds cargo` run inside a step reserves nothing more.
 
 Each job also reserves the memory that its kind of job takes: 8 GiB for an
 xcodebuild step, 6.5 GiB for a Gradle step, 6 GiB for a step that runs in the
-simulator or takes shots, and 5 GiB for a cargo or lake run. builds took these
-figures from the peak memory that the hosts measured for their app build
-steps, and from a measured cargo run. A host's free memory is the memory its
-kernel can give without swapping (on macOS the free pages, the file contents
-it can drop and the memory apps marked as purgeable; MemAvailable on Linux),
-less the memory of every job that runs there. A host where no job runs takes
-a job whatever its free memory.
+simulator or takes shots, plus 11 GiB for each simulator device it may boot,
+and 5 GiB for a cargo or lake run. builds took these figures from the peak
+memory that the hosts measured for their app build steps, a measured cargo
+run and a measured device. A step shuts down the devices it booted when it
+ends. A host's free memory is the memory its kernel can give without
+swapping (on macOS the free pages, the file contents it can drop and the
+memory apps marked as purgeable; MemAvailable on Linux), less the memory of
+every job that runs there. A host where no job runs takes a job whatever its
+free memory.
 
 A job for which no host has 2 unreserved cores and its memory free waits, says so each minute (the wait does not count
 against a step's time limit), and starts when a reservation ends or the
@@ -981,9 +981,7 @@ own builds (run from a main checkout), then the builds of items placed first
 in the queue, then every other job, and no job takes the memory of a host
 that a job ahead of it waits for. builds never stops a running job to make
 room. `builds host list` and `builds health` show each host's reserved and
-total cores, its reserved memory, what holds them and what waits. A host under
-memory pressure, or whose swap grows, still holds a step (APP BUILDS): the
-hold guards the memory that no job reserves.
+total cores, its reserved memory, what holds them and what waits.
 
 
 WEB PICTURES

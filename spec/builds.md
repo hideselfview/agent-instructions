@@ -143,14 +143,15 @@ The spec uses these words:
   when the host also has its memory free. Jobs that wait start in line order,
   and no job takes the memory of a host that a job ahead of it waits for.
 - builds takes each kind of step's memory from the peak memory that the hosts
-  measured for their app build steps, and from a measured cargo run: 8 GiB for
-  an xcodebuild step, 6.5 GiB for a Gradle step, 6 GiB for a step that runs in
-  the simulator or takes shots, and 5 GiB for a cargo run.
+  measured for their app build steps, a measured cargo run and a measured
+  simulator device: 8 GiB for an xcodebuild step, 6.5 GiB for a Gradle step, 6
+  GiB for a step that runs in the simulator or takes shots plus 11 GiB for each
+  device it may boot, and 5 GiB for a cargo run. A step shuts down the devices
+  it booted when it ends.
 - builds counts a host's free memory as the memory its kernel can give without
-  swapping, never as the free share that `memory_pressure` prints, less the
-  memory of every job that runs there. A host where no job runs takes a job
-  whatever its free memory, and the hold on swap growth and memory pressure
-  guards the memory that no job reserves.
+  swapping when it places a job, never as the free share that `memory_pressure`
+  prints, less the memory of every job that runs there. A host where no job runs
+  takes a job whatever its free memory.
 - Each checkout builds into its own folders on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.
@@ -182,10 +183,10 @@ The spec uses these words:
 - A build may run tests that open windows on this Mac, where they show on the
   person's screen (decision #485 of project builds).
 - While a host cannot run a step (its screen is locked, a system dialog covers
-  the apps, its memory runs short, or Chrome cannot start), builds holds the
-  step and says why. For a system dialog, builds also notifies the person on
-  this Mac every 5 minutes and puts a your-step question first on the stack,
-  which closes when the dialog ends.
+  the apps, or Chrome cannot start), builds holds the step and says why. For a
+  system dialog, builds also notifies the person on this Mac every 5 minutes and
+  puts a your-step question first on the stack, which closes when the dialog
+  ends.
 - A shots run of a branch compares the app's shots with the boards and fails
   only on the pairs the branch makes worse than its merge base with origin/main.
   A scene the branch adds lists its findings without failing.

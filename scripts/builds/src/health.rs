@@ -2197,7 +2197,7 @@ fn report(
     // this reading counts as running (job_claim.rs).
     let holders = crate::job_claim::Holders::read()?;
     // The reads that need only the lists go on while the hosts answer.
-    let (prepared, (processes, mut probes)): (Prepared, (Vec<_>, Vec<_>)) =
+    let (prepared, (processes, probes)): (Prepared, (Vec<_>, Vec<_>)) =
         std::thread::scope(|scope| {
             let prepared = scope.spawn(|| Prepared::read(tool, &loaded, &projects, &running));
             let scans = parallel_map(&hosts, |host| {
@@ -2221,7 +2221,7 @@ fn report(
     timing.done("scan and probe hosts");
     let fixed = crate::health_fix::fix_hosts(
         &mut hosts,
-        &mut probes,
+        &probes,
         tool.rules.floor_kib,
         &crate::health_fix::Fixes {
             prune: &|| match crate::cleanup::ask(tool, crate::cleanup::Request::default()) {
@@ -2229,7 +2229,6 @@ fn report(
                 Ok(crate::cleanup::Asked::AlreadyRunning) => Err(crate::cleanup::BUSY.to_string()),
                 Err(fault) => Err(fault.text()),
             },
-            probe: &|host| crate::host::probe(&tool.places, &ssh, host),
             measure: &|host| {
                 let target = host.target.as_deref().expect("a host to measure is remote");
                 let os = crate::host::read_probe(&ssh, Some(target))?.platform.os;
@@ -2238,9 +2237,6 @@ fn report(
                 crate::host_setup::setup_host(&tool.places, &ssh, host, os, false, &tool.program)
                     .map(|set_up| set_up.speed)
                     .map_err(|fault| fault.text())
-            },
-            stop_idle: &|host, pressure| {
-                crate::idle_daemons::stop_on(&tool.places, &ssh, host, pressure, tool.now)
             },
         },
     );

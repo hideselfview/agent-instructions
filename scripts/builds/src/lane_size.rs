@@ -12,8 +12,7 @@
 //! cargo run or app build step has reserved (reservations.rs), the same cores
 //! that admit the work, never the cores its CPU left idle a moment ago or its
 //! load average: a host can look idle while its cores are all reserved, and
-//! its checkout would then wait for cores. A host whose memory is under
-//! pressure takes no checkout. When only
+//! its checkout would then wait for cores. When only
 //! disk keeps every host from taking the checkout, builds first removes the
 //! idle checkouts of other lanes that have no build waiting
 //! (`yield_for_waiting`), the one unused longest first, and the ones an agent
