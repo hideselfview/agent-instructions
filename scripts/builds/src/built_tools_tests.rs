@@ -27,6 +27,10 @@ esac
 /// the folder's checks.txt.
 const PASSING: &str = "#!/bin/sh\n[ -f tool ] && echo ran >> checks.txt\n";
 
+fn no_ssh() -> Ssh {
+    crate::testing::no_ssh()
+}
+
 /// A repo at <top> that declares tool `lints` with key <key> and <check>.
 fn tool_repo(top: &Path, key: &str, check: &str) -> BuiltTool {
     repo(top, MANIFEST);
@@ -86,14 +90,7 @@ fn builds_a_missing_key_once_and_links_every_checkout_to_it() {
         std::fs::copy(main.join(file), side.join(file)).unwrap();
     }
 
-    let dest = ensure(
-        &places,
-        &crate::testing::no_ssh(),
-        &main,
-        &line,
-        Prepare::Yes,
-    )
-    .unwrap();
+    let dest = ensure(&places, &no_ssh(), &main, &line, Prepare::Yes).unwrap();
     assert_eq!(dest, key_dir(&places, "lints", &key_of("tc1 src1")));
     assert!(dest.join("tool").is_file());
     assert_eq!(std::fs::read_link(main.join("built")).unwrap(), dest);
@@ -104,14 +101,7 @@ fn builds_a_missing_key_once_and_links_every_checkout_to_it() {
     );
 
     assert_eq!(
-        ensure(
-            &places,
-            &crate::testing::no_ssh(),
-            &side,
-            &line,
-            Prepare::Yes
-        )
-        .unwrap(),
+        ensure(&places, &no_ssh(), &side, &line, Prepare::Yes).unwrap(),
         dest
     );
     assert_eq!(std::fs::read_link(side.join("built")).unwrap(), dest);
@@ -122,14 +112,7 @@ fn builds_a_missing_key_once_and_links_every_checkout_to_it() {
     );
 
     std::fs::write(side.join("key.txt"), "tc1 src2\n").unwrap();
-    let other = ensure(
-        &places,
-        &crate::testing::no_ssh(),
-        &side,
-        &line,
-        Prepare::Yes,
-    )
-    .unwrap();
+    let other = ensure(&places, &no_ssh(), &side, &line, Prepare::Yes).unwrap();
     assert_eq!(other, key_dir(&places, "lints", &key_of("tc1 src2")));
     assert_eq!(std::fs::read_link(side.join("built")).unwrap(), other);
     assert_eq!(builds_count(&places, "tc1"), 2);
@@ -145,13 +128,7 @@ fn a_build_whose_check_fails_never_takes_its_place() {
         "tc1 src1",
         "#!/bin/sh\necho no toolchain >&2\nexit 1\n",
     );
-    let Err(Fail::Message(message)) = ensure(
-        &places,
-        &crate::testing::no_ssh(),
-        &top,
-        &line,
-        Prepare::Yes,
-    ) else {
+    let Err(Fail::Message(message)) = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes) else {
         panic!("a failing check passed");
     };
     assert!(message.contains("no toolchain"), "{message}");
@@ -216,14 +193,7 @@ fn sends_a_key_the_host_lacks_and_checks_it_there() {
     let top = scratch.dir.join("demo");
     let line = tool_repo(&top, "tc1 src1", PASSING);
     let (ssh, host, there) = host_m1(&scratch, &places);
-    let here = ensure(
-        &places,
-        &crate::testing::no_ssh(),
-        &top,
-        &line,
-        Prepare::Yes,
-    )
-    .unwrap();
+    let here = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes).unwrap();
 
     send_to(&places, &ssh, &host, &top);
     let remote = there.join("tc1/src1");
@@ -280,7 +250,7 @@ fn prune_deletes_the_keys_and_toolchains_no_checkout_names() {
     tool_repo(&top, "tc1 src1", PASSING);
     crate::setup::setup(
         &tool,
-        &crate::testing::no_ssh(),
+        &no_ssh(),
         &Checkout::find(&top.display().to_string()).unwrap(),
     )
     .unwrap();
@@ -319,16 +289,14 @@ fn setup_runs_each_prepare_program_and_fails_naming_the_one_that_fails() {
     crate::testing::executable(&top.join("a.sh"), "#!/bin/sh\necho a >> ran.txt\n");
     crate::testing::executable(&top.join("b.sh"), "#!/bin/sh\necho b >> ran.txt\n");
     let checkout = Checkout::find(&top.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    crate::setup::setup(&tool, &no_ssh(), &checkout).unwrap();
     assert_eq!(
         std::fs::read_to_string(top.join("ran.txt")).unwrap(),
         "a\nb\n"
     );
 
     crate::testing::executable(&top.join("a.sh"), "#!/bin/sh\nexit 3\n");
-    let Err(Fail::Message(message)) =
-        crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout)
-    else {
+    let Err(Fail::Message(message)) = crate::setup::setup(&tool, &no_ssh(), &checkout) else {
         panic!("a failing prepare program passed");
     };
     assert!(message.contains("a.sh"), "{message}");
@@ -404,7 +372,7 @@ fn prune_keeps_every_build_while_a_checkouts_manifest_cannot_be_read() {
     tool_repo(&top, "tc1 src1", PASSING);
     crate::setup::setup(
         &tool,
-        &crate::testing::no_ssh(),
+        &no_ssh(),
         &Checkout::find(&top.display().to_string()).unwrap(),
     )
     .unwrap();
@@ -429,13 +397,7 @@ fn a_failed_build_builds_cannot_delete_says_both_failures() {
         &top.join("tool.sh"),
         "#!/bin/sh\ncase \"$1\" in\nkey) cat key.txt ;;\nbuild) mkdir \"$2/locked\" && touch \"$2/locked/file\" && chmod 555 \"$2/locked\"; echo no compiler >&2; exit 4 ;;\nesac\n",
     );
-    let Err(Fail::Message(message)) = ensure(
-        &places,
-        &crate::testing::no_ssh(),
-        &top,
-        &line,
-        Prepare::Yes,
-    ) else {
+    let Err(Fail::Message(message)) = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes) else {
         panic!("a failed build passed");
     };
     assert!(message.contains("build failed"), "{message}");
@@ -455,9 +417,7 @@ fn a_hook_check_only_links_a_build_this_mac_has() {
     let places = scratch.places();
     let top = scratch.dir.join("demo");
     let line = tool_repo(&top, "tc1 src1", PASSING);
-    let Err(Fail::Message(message)) =
-        ensure(&places, &crate::testing::no_ssh(), &top, &line, Prepare::No)
-    else {
+    let Err(Fail::Message(message)) = ensure(&places, &no_ssh(), &top, &line, Prepare::No) else {
         panic!("a missing build passed");
     };
     assert!(message.contains("builds setup"), "{message}");
@@ -468,17 +428,10 @@ fn a_hook_check_only_links_a_build_this_mac_has() {
     );
     assert!(!top.join("built").exists());
 
-    let dest = ensure(
-        &places,
-        &crate::testing::no_ssh(),
-        &top,
-        &line,
-        Prepare::Yes,
-    )
-    .unwrap();
+    let dest = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes).unwrap();
     std::fs::remove_file(top.join("built")).unwrap();
     assert_eq!(
-        ensure(&places, &crate::testing::no_ssh(), &top, &line, Prepare::No).unwrap(),
+        ensure(&places, &no_ssh(), &top, &line, Prepare::No).unwrap(),
         dest
     );
     assert_eq!(std::fs::read_link(top.join("built")).unwrap(), dest);
@@ -496,27 +449,13 @@ fn a_workspace_wrapper_under_a_tools_link_names_the_build_of_the_checkouts_key()
     };
     assert!(message.contains("builds tool lints"), "{message}");
 
-    let first = ensure(
-        &places,
-        &crate::testing::no_ssh(),
-        &top,
-        &line,
-        Prepare::Yes,
-    )
-    .unwrap();
+    let first = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes).unwrap();
     assert_eq!(
         cargo_workspace_wrapper(&top, &wrapper).unwrap(),
         Some(first.join("tool"))
     );
     std::fs::write(top.join("key.txt"), "tc1 src2\n").unwrap();
-    let second = ensure(
-        &places,
-        &crate::testing::no_ssh(),
-        &top,
-        &line,
-        Prepare::Yes,
-    )
-    .unwrap();
+    let second = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes).unwrap();
     assert_eq!(
         cargo_workspace_wrapper(&top, &wrapper).unwrap(),
         Some(second.join("tool")),
