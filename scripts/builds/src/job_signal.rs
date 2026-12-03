@@ -12,7 +12,7 @@ use crate::fail;
 use crate::fail::Result;
 use crate::host::{Host, Ssh};
 use crate::places::Places;
-use crate::procs::{self, Processes};
+use crate::procs::Processes;
 
 /// The command line word that makes builds signal a job's processes
 /// (`cmd_signal`).
@@ -60,20 +60,14 @@ pub trait Stopper: Send + Sync {
 /// carries the id, and everything below them, except this process.
 fn pids_of(id: &str) -> Result<Vec<i32>> {
     let processes = Processes::read()?;
-    // SAFETY: getuid reads this process's user and cannot fail.
-    let me = unsafe { libc::getuid() };
     let own = std::process::id() as i32;
-    let carriers: Vec<i32> = processes
-        .list
-        .iter()
-        .filter(|process| process.uid == me)
-        .filter(|process| {
-            procs::environment(process.pid)
-                .and_then(|environment| crate::job_memory::job_id(&environment))
-                .is_some_and(|job| job == id)
-        })
-        .map(|process| process.pid)
-        .collect();
+    let scan = crate::job_memory::scan(&processes);
+    scan.note_unread("so they stay as they are");
+    let carriers = scan
+        .jobs
+        .get(id)
+        .map(|(pids, _)| pids.clone())
+        .unwrap_or_default();
     Ok(processes
         .with_descendants(carriers.into_iter())
         .into_iter()
@@ -149,16 +143,8 @@ impl Stopper for Over {
             action.word()
         );
         let words = format!("{COMMAND} {} {id}", action.word());
-        match crate::host_setup::ask_builds_there(
-            &self.places,
-            &self.ssh,
-            &self.host,
-            &words,
-            &doing,
-        )? {
-            Ok(_) => Ok(()),
-            Err(error) => fail!("{error}"),
-        }
+        crate::host_setup::run_builds_there(&self.places, &self.ssh, &self.host, &words, &doing)
+            .map(|_| ())
     }
 }
 

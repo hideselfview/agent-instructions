@@ -51,7 +51,7 @@ pub fn setup_host(
 /// PATH, and returns what it printed on stdout and stderr, in order. When it
 /// fails, the error names the host and holds all of that. <doing> names the
 /// step in errors.
-fn run_builds_there(
+pub fn run_builds_there(
     places: &Places,
     ssh: &Ssh,
     host: &Host,

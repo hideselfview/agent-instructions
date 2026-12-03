@@ -359,12 +359,20 @@ impl Person {
     /// `--cores` without it fails: a job books more than 4 cores only for
     /// the person.
     pub fn of_args(args: &crate::args::Args) -> Result<Option<Person>> {
-        let cores = Booking::of_flag(args, args.switch("person"))?
-            .and_then(|booking| std::num::NonZeroU32::new(booking.cores));
-        if cores.is_some() && !args.switch("person") {
-            fail!("--cores is for a person's run: add --person");
+        if !args.switch("person") {
+            if args.value("cores")?.is_some() {
+                fail!("--cores is for a person's run: add --person");
+            }
+            return Ok(None);
         }
-        Ok(args.switch("person").then_some(Person { cores }))
+        let cores = args
+            .value("cores")?
+            .map(|text| match text.parse::<std::num::NonZeroU32>() {
+                Ok(cores) => Ok(cores),
+                Err(_) => fail!("--cores is {text:?}, not a number of cores above 0"),
+            })
+            .transpose()?;
+        Ok(Some(Person { cores }))
     }
 }
 

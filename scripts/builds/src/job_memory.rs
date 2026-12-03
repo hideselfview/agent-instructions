@@ -27,10 +27,30 @@ pub fn job_id(environment: &[std::ffi::OsString]) -> Option<String> {
     procs::environment_value(environment, VARIABLE).map(|id| id.to_string_lossy().into_owned())
 }
 
-/// The memory the jobs on this host take now, in KiB, by the reservation
-/// that each names.
-pub fn read() -> Result<HashMap<String, u64>> {
-    let processes = Processes::read()?;
+/// The processes whose environment names a job, by the job's id, and the
+/// processes whose environment could not be read.
+pub struct Scan {
+    /// For each job, the pids of the processes that name it and the
+    /// simulator devices (`BUILDS_SIMULATORS`) they run in.
+    pub jobs: HashMap<String, (Vec<i32>, Vec<String>)>,
+    unread: Vec<String>,
+}
+
+impl Scan {
+    /// Says which processes' environment could not be read, and what that
+    /// means for the caller: <consequence>.
+    pub fn note_unread(&self, consequence: &str) {
+        if !self.unread.is_empty() {
+            crate::output::note(format!(
+                "builds could not read the environment of the running processes {}, {consequence}",
+                self.unread.join(", ")
+            ));
+        }
+    }
+}
+
+/// The jobs the processes of this user in <processes> name.
+pub fn scan(processes: &Processes) -> Scan {
     // SAFETY: getuid reads this process's user and cannot fail.
     let me = unsafe { libc::getuid() };
     let mut jobs: HashMap<String, (Vec<i32>, Vec<String>)> = HashMap::new();
@@ -53,12 +73,16 @@ pub fn read() -> Result<HashMap<String, u64>> {
             devices.extend(udids.to_string_lossy().split(',').map(str::to_string));
         }
     }
-    if !unread.is_empty() {
-        crate::output::note(format!(
-            "builds could not read the environment of the running processes {}, so their memory counts for no job",
-            unread.join(", ")
-        ));
-    }
+    Scan { jobs, unread }
+}
+
+/// The memory the jobs on this host take now, in KiB, by the reservation
+/// that each names.
+pub fn read() -> Result<HashMap<String, u64>> {
+    let processes = Processes::read()?;
+    let found = scan(&processes);
+    found.note_unread("so their memory counts for no job");
+    let jobs = found.jobs;
     // Each device's `launchd_sim` names the device's folder, which its udid
     // names, in its arguments.
     let launchers: Vec<(i32, String)> = processes
