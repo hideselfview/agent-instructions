@@ -898,6 +898,17 @@ fn process_waits(graph: &mut WorkGraph, health: &mut Health, scanned: &Scanned, 
             }
         }
         for row in &local.rows {
+            // The guard holds an app build's lock for the life of its parent
+            // and does nothing else, so it moves when its parent moves.
+            if program(row) == "builds"
+                && arguments(row) == [crate::app_lock_guard::COMMAND]
+                && let Some(work) = graph.get_mut(&Key::local(row.pid))
+            {
+                work.doing.insert(Key::local(row.ppid));
+                if let Some(parent) = graph.get_mut(&Key::local(row.ppid)) {
+                    parent.doing.remove(&Key::local(row.pid));
+                }
+            }
             if command_kind(row) == Some("review wait")
                 && let Some(work) = graph.get_mut(&Key::local(row.pid))
             {
@@ -1412,47 +1423,20 @@ mod tests {
 
     #[test]
     fn an_install_wait_traces_the_command_to_the_idle_process() {
-        let scratch = Scratch::new("health-install-wait");
-        let mut tool = scratch.tool(0);
-        tool.now = 10_000;
-        let mut health = crate::health::health(&tool).unwrap();
-        let scan = crate::host_scan::parse(
-            "uid=501\nnow=10000\ncpu_idle=90\nps_follows=1\n\
-             999905 0 501 0 0:00 50:00 S builds install\n\
+        let found = still_rows(
+            "health-install-wait",
+            "999905 0 501 0 0:00 50:00 S builds install\n\
              999901 0 501 0 0:00 35:00 S builds install\n\
              999902 0 501 0 0:00 45:00 S builds checks run\n\
              999903 999902 501 0 0:00 40:00 S cargo clippy\n\
              999904 0 501 0 0:00 32:00 S builds review .\n",
-            &[],
-        )
-        .unwrap();
-        let scanned = Scanned {
-            scans: vec![(Host::local(), Ok(scan))],
-            install: Ok(InstallRead::Active(Waiting {
+            0,
+            InstallRead::Active(Waiting {
                 installer: 999901,
                 held: vec![999902],
                 blocked: vec![999904],
-            })),
-            holders: crate::job_claim::Holders::read().unwrap(),
-            orphans: Vec::new(),
-            sccache_record: Ok(()),
-            at: tool.now,
-        };
-        append(
-            &mut health,
-            &Ok(Vec::new()),
-            &Ok(Progress::default()),
-            Some(&scanned),
-            &tool.places,
-            tool.now,
-            tool.rules.still_minutes,
+            }),
         );
-        let found = health
-            .findings
-            .iter()
-            .filter(|finding| finding.kind == FindingKind::Still)
-            .map(|finding| &finding.advice.text)
-            .collect::<Vec<_>>();
         let install = found
             .iter()
             .find(|line| line.starts_with("install 999901"))
@@ -1475,60 +1459,99 @@ mod tests {
         assert_eq!(found.len(), 5, "{found:?}");
     }
 
+    fn mentions(rows: &[String], text: &str) -> bool {
+        rows.iter().any(|row| row.contains(text))
+    }
+
+    /// The still rows that health prints once <scan> of this Mac is read.
+    fn still_after(
+        tool: &crate::tool::Tool,
+        mut health: Health,
+        scan: crate::host_scan::Scan,
+        install: InstallRead,
+    ) -> Vec<String> {
+        let scanned = Scanned {
+            scans: vec![(Host::local(), Ok(scan))],
+            install: Ok(install),
+            holders: crate::job_claim::Holders::read().unwrap(),
+            orphans: Vec::new(),
+            sccache_record: Ok(()),
+            at: tool.now,
+        };
+        let loaded = crate::lists::store::load_all(&tool.places);
+        let progress = Progress::read(&tool.places, &loaded);
+        let limit = tool.rules.still_minutes;
+        append(
+            &mut health,
+            &loaded,
+            &progress,
+            Some(&scanned),
+            &tool.places,
+            tool.now,
+            limit,
+        );
+        let still = health
+            .findings
+            .into_iter()
+            .filter(|f| f.kind == FindingKind::Still);
+        still.map(|finding| finding.advice.text).collect()
+    }
+
+    /// The still rows for the processes of <ps>, where <moving> has just
+    /// used the CPU.
+    fn still_rows(name: &str, ps: &str, moving: i32, install: InstallRead) -> Vec<String> {
+        let scratch = Scratch::new(name);
+        let mut tool = scratch.tool(0);
+        tool.now = 10_000;
+        let head = "uid=501\nnow=10000\ncpu_idle=90\nps_follows=1\n";
+        let mut scan = crate::host_scan::parse(&format!("{head}{ps}"), &[]).unwrap();
+        scan.active.insert(moving, tool.now);
+        let health = crate::health::health(&tool).unwrap();
+        still_after(&tool, health, scan, install)
+    }
+
     /// A pipe reader waits on the command that writes to it, so a `tail`
     /// beside a running `builds agent run` under one shell has no row, and a
     /// `tail` under a shell with no such peer has one.
     #[test]
     fn a_pipe_reader_beside_a_running_builds_command_has_no_row() {
-        let scratch = Scratch::new("health-pipe-reader");
-        let mut tool = scratch.tool(0);
-        tool.now = 10_000;
-        let mut health = crate::health::health(&tool).unwrap();
         let shell = "bash -c source /h/shell-snapshots/s.sh && eval";
-        let scan = crate::host_scan::parse(
+        let found = still_rows(
+            "health-pipe-reader",
             &format!(
-                "uid=501\nnow=10000\ncpu_idle=90\nps_follows=1\n\
-                 999910 0 501 0 0:00 50:00 S {shell}\n\
+                "999910 0 501 0 0:00 50:00 S {shell}\n\
                  999911 999910 501 0 0:00 1:00 S builds agent run\n\
                  999912 999910 501 0 0:00 40:00 S tail -30\n\
                  999920 0 501 0 0:00 50:00 S {shell}\n\
                  999921 999920 501 0 0:00 40:00 S sleep 900\n\
                  999922 999920 501 0 0:00 40:00 S tail -30\n"
             ),
-            &[],
-        )
-        .unwrap();
-        let scanned = Scanned {
-            scans: vec![(Host::local(), Ok(scan))],
-            install: Ok(InstallRead::Idle),
-            holders: crate::job_claim::Holders::read().unwrap(),
-            orphans: Vec::new(),
-            sccache_record: Ok(()),
-            at: tool.now,
-        };
-        append(
-            &mut health,
-            &Ok(Vec::new()),
-            &Ok(Progress::default()),
-            Some(&scanned),
-            &tool.places,
-            tool.now,
-            tool.rules.still_minutes,
+            0,
+            InstallRead::Idle,
         );
-        let found = health
-            .findings
-            .iter()
-            .filter(|finding| finding.kind == FindingKind::Still)
-            .map(|finding| finding.advice.text.clone())
-            .collect::<Vec<_>>();
-        assert!(
-            !found.iter().any(|line| line.contains("process 999912")),
-            "{found:?}"
+        assert!(!mentions(&found, "process 999912"), "{found:?}");
+        assert!(mentions(&found, "process 999922"), "{found:?}");
+    }
+
+    /// The guard holds an app build's lock and does nothing else, so it
+    /// moves with its parent: a guard whose app build moves has no row, and a
+    /// guard whose app build is still has one.
+    #[test]
+    fn an_app_lock_guard_moves_with_its_app_build() {
+        let guard = crate::app_lock_guard::COMMAND;
+        let found = still_rows(
+            "health-lock-guard",
+            &format!(
+                "999930 0 501 0 0:00 50:00 S builds app-build demo work\n\
+                 999931 999930 501 0 0:00 40:00 S builds {guard}\n\
+                 999940 0 501 0 0:00 50:00 S builds app-build demo other\n\
+                 999941 999940 501 0 0:00 40:00 S builds {guard}\n"
+            ),
+            999930,
+            InstallRead::Idle,
         );
-        assert!(
-            found.iter().any(|line| line.contains("process 999922")),
-            "{found:?}"
-        );
+        assert!(!mentions(&found, "process 999931"), "{found:?}");
+        assert!(mentions(&found, "process 999941"), "{found:?}");
     }
 
     /// A landing checks out other commits in its worktree. Health still reads
@@ -1582,30 +1605,7 @@ mod tests {
                 &[],
             )
             .unwrap();
-            let scanned = Scanned {
-                scans: vec![(Host::local(), Ok(scan))],
-                install: Ok(InstallRead::Idle),
-                holders: crate::job_claim::Holders::read().unwrap(),
-                orphans: Vec::new(),
-                sccache_record: Ok(()),
-                at: tool.now,
-            };
-            let loaded = crate::lists::store::load_all(&tool.places);
-            append(
-                &mut health,
-                &loaded,
-                &Progress::read(&tool.places, &loaded),
-                Some(&scanned),
-                &tool.places,
-                tool.now,
-                tool.rules.still_minutes,
-            );
-            health
-                .findings
-                .into_iter()
-                .filter(|finding| finding.kind == FindingKind::Still)
-                .map(|finding| finding.advice.text)
-                .collect::<Vec<_>>()
+            still_after(&tool, health, scan, InstallRead::Idle)
         };
         assert_eq!(rows_after(1), Vec::<String>::new());
         let rows = rows_after(45);

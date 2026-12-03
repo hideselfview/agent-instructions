@@ -14,7 +14,6 @@ use crate::fail::Result;
 #[cfg(target_os = "macos")]
 use crate::process::{Detached, announce_pid, announced_pid, let_go};
 
-#[cfg(target_os = "macos")]
 pub const COMMAND: &str = "__app-lock-guard";
 #[cfg(target_os = "macos")]
 const CHECKOUT_FDS: &str = "BUILDS_CHECKOUT_GUARD_FDS";
