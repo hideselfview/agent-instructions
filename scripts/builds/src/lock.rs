@@ -512,11 +512,25 @@ impl Held {
         )
     }
 
-    /// Locks this checkout's host's Gradle file shared until the file drops,
-    /// so that no stop of idle daemons reaches a daemon the step uses
-    /// (daemon/hosts.rs `stop_idle`).
-    pub fn using_gradle(&self) -> Result<crate::host_lock::Held> {
-        crate::host_lock::hold_shared(&self.places.app_gradle_lock_file(host_of(&self.checkout)))
+    /// Locks this checkout's host's Gradle file shared for <step> until the
+    /// lock drops, so that no stop of idle daemons reaches a daemon the step
+    /// uses (simulator_lock.rs `stop_idle`). None when a takeover or an
+    /// install stopped this build while it waited for a stop to end.
+    pub fn using_gradle(&self, step: &str) -> Result<Option<crate::host_lock::Held>> {
+        let host = host_of(&self.checkout);
+        crate::host_lock::HostLock {
+            file: self.places.app_gradle_lock_file(host),
+            host,
+            resource: "Gradle daemons",
+            descriptor: crate::host_lock::Descriptor::Closed,
+            in_order: false,
+        }
+        .take(
+            &format!("{}'s {}, step {step}", self.repo, self.checkout),
+            crate::host_lock::Access::Shared,
+            &|words| note(words),
+            &|| STOPPED.load(Ordering::SeqCst),
+        )
     }
 
     /// Writes the record of this build's run beside its lock, naming <step>

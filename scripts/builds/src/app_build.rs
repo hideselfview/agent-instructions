@@ -1001,7 +1001,7 @@ trait StepRunner {
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>>;
 
     /// The names of the checkout's host's simulator devices that are booted
-    /// (simulator.rs `booted_names`).
+    /// (simulator.rs `booted`).
     fn booted_simulators(&mut self) -> Result<Vec<String>>;
 
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
@@ -1111,9 +1111,10 @@ impl StepRunner for LocalSteps<'_> {
 
     fn booted_simulators(&mut self) -> Result<Vec<String>> {
         let system = self.system;
-        crate::simulator::booted_names(&mut |script, what| {
+        crate::simulator::booted(&mut |script, what| {
             crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
         })
+        .map(|devices| crate::simulator::names(&devices))
     }
 
     fn run(
@@ -1237,7 +1238,8 @@ impl StepRunner for RemoteSteps<'_, '_> {
 
     fn booted_simulators(&mut self) -> Result<Vec<String>> {
         let remote = &mut *self.remote;
-        crate::simulator::booted_names(&mut |script, what| remote.on_host(script, what))
+        crate::simulator::booted(&mut |script, what| remote.on_host(script, what))
+            .map(|devices| crate::simulator::names(&devices))
     }
 
     fn run(
@@ -1342,9 +1344,14 @@ fn run_steps_with(
         else {
             return Ok(Ended::Stopped);
         };
-        let _gradle = (job_of(step, kind) == crate::reservations::Job::Gradle)
-            .then(|| held.using_gradle())
-            .transpose()?;
+        let _gradle = if job_of(step, kind) == crate::reservations::Job::Gradle {
+            let Some(lock) = held.using_gradle(&step.name)? else {
+                return Ok(Ended::Stopped);
+            };
+            Some(lock)
+        } else {
+            None
+        };
         let mut simulators: Vec<(crate::simulator_lock::Lease, String)> = Vec::new();
         if let Some(device_type) = &step.simulator {
             let booted = runner.booted_simulators()?;

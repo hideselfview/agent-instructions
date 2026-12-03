@@ -191,9 +191,10 @@ The spec uses these words:
 - A step leaves the devices it booted booted, and its Gradle daemon and Kotlin
   daemon running. The next step that leases a booted device skips the boot, and
   a step leases a booted device before any other. The builds daemon shuts down a
-  device that no run has leased for 10 minutes and stops the daemons that no
-  Gradle step has used for 10 minutes, except the devices that queued simulator
-  steps will use. No other job's need for memory shuts one down.
+  device that no run has leased for 10 minutes, except as many devices as
+  simulator steps wait for the host, and stops the daemons that no Gradle step
+  has used for 10 minutes, unless a Gradle step waits for the host. No other
+  job's need for memory shuts one down.
 - Each checkout builds into its own folders on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.

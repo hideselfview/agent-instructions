@@ -333,7 +333,7 @@ pub struct Device {
     /// The id of the runtime it runs on.
     pub runtime: String,
     /// Whether it is booted: a device a step used stays booted as the host's
-    /// warm device (daemon/hosts.rs `stop_idle`).
+    /// warm device (simulator_lock.rs `stop_idle`).
     pub booted: bool,
 }
 
@@ -420,6 +420,7 @@ pub fn ready(
         delete(
             run,
             root,
+            &devices,
             udid,
             &format!("deleting the simulator device {name} builds replaces"),
         )?;
@@ -479,20 +480,26 @@ fn is_linked(
     Ok(said.trim() == "linked")
 }
 
-/// Deletes the device <udid> and its data in the builds root, with <run> as
-/// for `ready`; <what> says why.
+/// Deletes the device <udid>, one of <devices>, and its data in the builds
+/// root, with <run> as for `ready`; <what> says why. A warm device is booted,
+/// and `simctl delete` fails on one, so it shuts down first.
 fn delete(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
     root: &BuildsRoot,
+    devices: &[Device],
     udid: &str,
     what: &str,
 ) -> Result<()> {
+    if devices
+        .iter()
+        .any(|device| device.udid == udid && device.booted)
+    {
+        shut_down(run, udid)?;
+    }
     run(
         &root.script(
             &sh_quote(udid),
-            // A warm device is booted, and `delete` fails on one. When the
-            // shutdown fails, the device stays booted and `delete` says so.
-            r#"xcrun simctl shutdown "$udid" 2>/dev/null; xcrun simctl delete "$udid" && rm -rf "$data""#,
+            r#"xcrun simctl delete "$udid" && rm -rf "$data""#,
         ),
         what,
     )?;
@@ -583,15 +590,15 @@ pub fn ready_as_it_is(
     Ok(Ok(udid))
 }
 
-/// The names of the host's devices that are booted, with <run> as for
-/// `ready`.
-pub fn booted_names(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<Vec<String>> {
+/// The host's devices that are booted, with <run> as for `ready`.
+pub fn booted(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<Vec<Device>> {
     let listed = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
-    Ok(listed
-        .into_iter()
-        .filter(|device| device.booted)
-        .map(|device| device.name)
-        .collect())
+    Ok(listed.into_iter().filter(|device| device.booted).collect())
+}
+
+/// The names of <devices>.
+pub fn names(devices: &[Device]) -> Vec<String> {
+    devices.iter().map(|device| device.name.clone()).collect()
 }
 
 /// Boots the device <name>, whose id is <udid>, and returns once it has
@@ -605,7 +612,7 @@ fn boot(run: &mut dyn FnMut(&str, &str) -> Result<String>, name: &str, udid: &st
 }
 
 /// Shuts down the device <udid>, a warm device that no step has used for
-/// `daemon::hosts::IDLE`, with <run> as for `ready`.
+/// `simulator_lock::stop_idle`, with <run> as for `ready`.
 pub fn shut_down(run: &mut dyn FnMut(&str, &str) -> Result<String>, udid: &str) -> Result<()> {
     run(
         &format!("xcrun simctl shutdown {}", sh_quote(udid)),
@@ -817,6 +824,7 @@ pub fn set_up(
         delete(
             run,
             root,
+            &devices,
             udid,
             "deleting a simulator device of another iOS runtime",
         )?;
@@ -831,6 +839,7 @@ pub fn set_up(
         delete(
             run,
             root,
+            &devices,
             udid,
             "deleting a simulator device builds no longer keeps",
         )?;
@@ -911,6 +920,7 @@ pub fn set_up(
                 delete(
                     run,
                     root,
+                    &devices,
                     &device.udid,
                     &format!(
                         "deleting the simulator device {} to create it with its data on the build volume",

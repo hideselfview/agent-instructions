@@ -301,7 +301,7 @@ impl Places {
     }
 
     /// The lock that the Gradle steps on <host> hold shared while they run
-    /// (daemon/hosts.rs `stop_idle`).
+    /// (simulator_lock.rs `stop_idle`).
     pub fn app_gradle_lock_file(&self, host: &str) -> PathBuf {
         self.root.join(".app-gradle").join(host)
     }

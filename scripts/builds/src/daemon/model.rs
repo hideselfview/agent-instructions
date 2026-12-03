@@ -807,7 +807,8 @@ impl Model {
                 Ok(hosts) => {
                     let now = std::time::SystemTime::now();
                     for host in hosts {
-                        if let Err(error) = super::hosts::stop_idle(&self.places, &ssh, &host, now)
+                        if let Err(error) =
+                            crate::simulator_lock::stop_idle(&self.places, &ssh, &host, now)
                         {
                             crate::output::note(format!(
                                 "stopping the idle warm devices and daemons of {}: {}",

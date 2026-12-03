@@ -575,7 +575,7 @@ fn the_booted_devices_are_the_ones_the_listing_says_are() {
         r#"{{"devices": {{"{RUNTIME}": [{{"udid": "A", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}", "state": "Booted"}}, {{"udid": "B", "name": "builds-2", "deviceTypeIdentifier": "{PHONE}", "state": "Shutdown"}}]}}}}"#
     );
     let mut run = |_: &str, _: &str| -> Result<String> { Ok(said.clone()) };
-    assert_eq!(booted_names(&mut run).unwrap(), ["builds-1"]);
+    assert_eq!(names(&booted(&mut run).unwrap()), ["builds-1"]);
 }
 
 #[test]

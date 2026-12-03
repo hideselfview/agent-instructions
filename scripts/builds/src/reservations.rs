@@ -18,7 +18,7 @@
 //! job's commands carry its reservation's id, by which the host finds its
 //! processes (job_signal.rs). A step that runs in the simulator leaves its
 //! devices booted, and the builds daemon shuts down the idle ones
-//! (daemon/hosts.rs `stop_idle`).
+//! (simulator_lock.rs `stop_idle`).
 //!
 //! This Mac places every job, so the ledger is a folder here, `reservations`
 //! beside the file `hosts`: one file per reservation, `reserved.<pid>.<n>`,
