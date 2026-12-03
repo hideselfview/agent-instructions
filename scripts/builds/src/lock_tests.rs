@@ -377,64 +377,36 @@ fn a_build_that_runs_here_never_takes_a_checkout_on_a_host() {
 }
 
 #[test]
-fn the_checkout_on_the_less_loaded_host_goes_first() {
-    let scratch = Scratch::new("lock-load");
+fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
+    let scratch = Scratch::new("lock-cores");
     let places = places_with_host(&scratch, "app-2\nm1:app-1\n");
-    // This Mac's load per core is never 1000.
-    let busy = ssh_with_load(&scratch.dir.join("busy"), "1000.00");
-    let idle = ssh_with_load(&scratch.dir.join("idle"), "0.00");
+    // The host has 1 core and this Mac has more.
+    let ssh = ssh_with_load(&scratch.dir.join("ssh"), "0.00");
     let entries = || vec!["app-2".to_string(), "m1:app-1".to_string()];
-    let mut loads = Loads {
-        places: &places,
-        ssh: &busy,
-        asked: HashMap::new(),
+    let ordered = |ssh: &Ssh| {
+        let mut loads = Loads {
+            places: &places,
+            ssh,
+            asked: HashMap::new(),
+        };
+        by_load(&mut loads, entries())
     };
-    let (ordered, skipped) = by_load(&mut loads, entries());
-    assert_eq!(ordered, vec!["app-2", "m1:app-1"], "the host is busier");
+    let (first, skipped) = ordered(&ssh);
+    assert_eq!(first, vec!["app-2", "m1:app-1"]);
     assert!(skipped.is_empty());
-    let mut loads = Loads {
-        places: &places,
-        ssh: &idle,
-        asked: HashMap::new(),
-    };
-    let (ordered, _) = by_load(&mut loads, entries());
-    assert_eq!(
-        ordered,
-        vec!["m1:app-1", "app-2"],
-        "the host's 0 per core is under this Mac's"
-    );
-}
-
-#[test]
-fn a_checkout_on_this_mac_goes_after_a_host_while_runs_wait_for_a_compile_slot_here() {
-    let scratch = Scratch::new("lock-compile-queue");
-    let places = places_with_host(&scratch, "app-2\nm1:app-1\n");
-    // The host's load per core is 3 (the fixture's host has 1 core).
-    let ssh = ssh_with_load(&scratch.dir.join("loaded"), "3.00");
-    let dir = crate::compile_slots::dir_of(&places);
+    // Every core of this Mac is reserved, so the host's one core is more.
+    let dir = crate::reservations::dir_of(&places);
     std::fs::create_dir_all(&dir).unwrap();
-    // Ten runs wait here, as processes that run (this test's own).
-    for joined in 0..10 {
-        std::fs::write(
-            dir.join(crate::compile_slots::file_name(
-                false,
-                joined,
-                std::process::id(),
-            )),
-            "",
-        )
-        .unwrap();
-    }
-    let mut loads = Loads {
-        places: &places,
-        ssh: &ssh,
-        asked: HashMap::new(),
-    };
-    let (ordered, _) = by_load(
-        &mut loads,
-        vec!["app-2".to_string(), "m1:app-1".to_string()],
-    );
-    assert_eq!(ordered, vec!["m1:app-1", "app-2"]);
+    std::fs::write(
+        dir.join(format!("reserved.{}.0", std::process::id())),
+        format!(
+            "local\t{}\tcargo\ta full Mac\n",
+            crate::host::Host::local().cores
+        ),
+    )
+    .unwrap();
+    let (second, _) = ordered(&ssh);
+    assert_eq!(second, vec!["m1:app-1", "app-2"]);
 }
 
 #[test]

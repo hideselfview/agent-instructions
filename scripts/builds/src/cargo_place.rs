@@ -10,9 +10,9 @@
 //! checkout may be cold, and there cargo compiles again everything that
 //! changed since that host's last build of it. A
 //! command that no host ran for the checkout before, or whose host cannot
-//! take it now, goes to whichever reachable host has the most free cores
-//! (cores minus load, less the cores of each run that started there in the
-//! last minute, `Probe::room_after`; this Mac wins a tie). The host
+//! take it now, goes to whichever reachable host has the most unreserved cores
+//! (reservations.rs; this Mac wins a tie), and waits in line when none has
+//! room for the run's cores. The host
 //! builds what a build here would: the checkout's HEAD plus its working tree
 //! (`What::Working`), in a worktree of its own clone with a warm `target`
 //! (remote.rs). The host runs `builds cargo` itself with
@@ -37,7 +37,6 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
-use crate::cargo_starts;
 use crate::checkout::Checkout;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
@@ -46,6 +45,7 @@ use crate::output::note;
 use crate::places::Places;
 use crate::procs::{Place, Processes, live_args, place_of_process};
 use crate::remote::{self, Job, Request, SSH_FAILED, Start, Transport, What};
+use crate::reservations;
 
 /// The environment variable naming a program to run before cargo (`Before`).
 pub const BEFORE_VARIABLE: &str = "BUILDS_CARGO_BEFORE";
@@ -348,11 +348,11 @@ impl Before {
 /// relative to the worktree the host runs in (the host `cd`s into it first),
 /// and the `Before` program, when there is one, runs there before cargo.
 pub fn host_command(
-    tool: CargoTool,
     args: &[String],
     checkout: &Checkout,
     dir: &Path,
     env: &dyn Fn(&str) -> Option<OsString>,
+    cores: u32,
 ) -> Vec<String> {
     let mut lines = String::new();
     if let Some(relative) = Before::from_env(env).and_then(|before| {
@@ -375,9 +375,7 @@ pub fn host_command(
         .iter()
         .filter_map(|name| Some(format!("{name}={}", env(name)?.to_string_lossy())))
         .collect();
-    if tool == CargoTool::Mutants {
-        forwarded.push(format!("{}=1", crate::cargo_mutants::CAPPED_VARIABLE));
-    }
+    forwarded.push(format!("{}={cores}", crate::reservations::VARIABLE));
     job_words("cargo", &lines, forwarded, args, checkout, dir, env)
 }
 
@@ -470,63 +468,139 @@ pub enum Wanted<'a> {
     Room,
 }
 
-/// Chooses where the command, run by this process, runs: the host <wanted>
-/// names when it can take the command, else the one with the most room that
-/// can, counting the runs that started on each host in the last minute
-/// (cargo_starts.rs). A job that builds <macos>, a package part of whose code
-/// compiles only for macOS (cargo_needs.rs), goes only to a Mac. The choice
-/// joins that record at <now> before the next pick reads it. The caller has
-/// already found that the command may leave this Mac (`stays_here`).
-#[allow(clippy::too_many_arguments)]
+/// The priority of a job that runs in <checkout> (reservations.rs
+/// `Priority`): the person's for a main checkout, the first for a worktree an
+/// item placed first runs in, and the normal one for any other.
+pub fn priority_of(places: &Places, checkout: Option<&Checkout>) -> reservations::Priority {
+    let Some(checkout) = checkout else {
+        return reservations::Priority::Normal;
+    };
+    if checkout.is_main() {
+        return reservations::Priority::Person;
+    }
+    priority_in(places, &checkout.top.display().to_string())
+}
+
+/// The priority of a job of the side worktree <worktree>: the first when an
+/// item placed first runs there, else the normal one.
+pub fn priority_in(places: &Places, worktree: &str) -> reservations::Priority {
+    let Ok(loaded) = crate::lists::store::load_all(places) else {
+        return reservations::Priority::Normal;
+    };
+    let first = loaded
+        .iter()
+        .filter_map(|loaded| loaded.lists.as_ref().ok())
+        .any(|lists| {
+            crate::lists::running::running_in(lists, worktree)
+                .iter()
+                .any(|item| {
+                    item.priority
+                        .as_ref()
+                        .is_some_and(|priority| priority.level == crate::lists::item::Level::First)
+                })
+        });
+    if first {
+        reservations::Priority::First
+    } else {
+        reservations::Priority::Normal
+    }
+}
+
+/// What a command asks of `choose`.
+pub struct Placing<'a> {
+    pub repo: &'a str,
+    pub wanted: Wanted<'a>,
+    pub runs: host::Runs,
+    pub macos: Option<&'a str>,
+    pub priority: reservations::Priority,
+    /// What the command is, for the lines that name who holds cores.
+    pub what: &'a str,
+}
+
+/// Chooses where the command, run by this process, runs, and reserves its
+/// cores there (reservations.rs): the host <wanted> names when it can take
+/// the command, else the warm host while it has room for the command, else
+/// the host with the most unreserved cores that can take it. A command that
+/// fits no host waits in line. A job that builds <macos>, a package part of
+/// whose code compiles only for macOS (cargo_needs.rs), goes only to a Mac.
+/// The caller has already found that the command may leave this Mac
+/// (`stays_here`). The reservation lasts until the value returned drops.
 pub fn choose(
     places: &Places,
     ssh: &Ssh,
     floor_kib: u64,
-    repo: &str,
-    wanted: Wanted,
-    runs: host::Runs,
-    macos: Option<&str>,
-    now: i64,
-) -> Result<Choice> {
-    let starts = cargo_starts::read(places, now)?;
-    let choice = pick(
+    placing: &Placing,
+    say: &dyn Fn(String),
+) -> Result<(Choice, reservations::Reservation)> {
+    let (candidates, why) = candidates(places, ssh, floor_kib, placing)?;
+    let capacities: Vec<reservations::Capacity> = candidates
+        .iter()
+        .map(|(host, probe)| reservations::Capacity {
+            host: host.name.clone(),
+            cores: probe.as_ref().map_or(host.cores, |probe| probe.cores),
+        })
+        .collect();
+    let preferred = match placing.wanted {
+        Wanted::Warm(warm) => Some(warm.host),
+        Wanted::Named(_) | Wanted::Room => None,
+    };
+    let Some(reserved) = reservations::reserve(
         places,
-        ssh,
-        floor_kib,
+        &reservations::Ask {
+            job: reservations::Job::Cargo,
+            priority: placing.priority,
+            what: placing.what,
+            hosts: &capacities,
+            preferred,
+        },
+        say,
+        &crate::lock::takeover_stopped,
+    )?
+    else {
+        fail!("stopped while waiting for cores");
+    };
+    let at = candidates
+        .iter()
+        .position(|(host, _)| host.name == reserved.host)
+        .expect("the reservation is on a host that was asked");
+    let (host, probe) = candidates.into_iter().nth(at).expect("found above");
+    let choice = match (host.target.is_some(), probe) {
+        (true, Some(probe)) => Choice::On(host, Box::new(probe), why),
+        _ => Choice::Here(why),
+    };
+    Ok((choice, reserved))
+}
+
+/// The hosts that can take a command, each with its probe unless it is this
+/// Mac.
+type Candidates = Vec<(Host, Option<host::Probe>)>;
+
+/// The hosts that can take the command, in the order builds lists them (this
+/// Mac first), each with its probe unless it is this Mac, and why the others
+/// cannot.
+fn candidates(
+    places: &Places,
+    ssh: &Ssh,
+    floor_kib: u64,
+    placing: &Placing,
+) -> Result<(Candidates, String)> {
+    let Placing {
         repo,
         wanted,
         runs,
         macos,
-        &starts.counts,
-    )?;
-    let host = match &choice {
-        Choice::Here(_) => host::LOCAL,
-        Choice::On(host, _, _) => host.name.as_str(),
-    };
-    starts.record(std::process::id(), host, now)?;
-    Ok(choice)
-}
-
-/// Chooses the host as `choose` does, counting the runs <counts> holds on
-/// each host (`rank`).
-#[allow(clippy::too_many_arguments)]
-fn pick(
-    places: &Places,
-    ssh: &Ssh,
-    floor_kib: u64,
-    repo: &str,
-    wanted: Wanted,
-    runs: host::Runs,
-    macos: Option<&str>,
-    counts: &cargo_starts::Counts,
-) -> Result<Choice> {
+        ..
+    } = *placing;
     let hosts = host::all(places)?;
     if let Wanted::Named(name) = wanted {
         let Some(found) = hosts.into_iter().find(|host| host.name == name) else {
             fail!("{HOST_VARIABLE} names host {name}, which is not recorded (`builds host list`)");
         };
         if found.target.is_none() {
-            return Ok(Choice::Here(format!("{HOST_VARIABLE} names this Mac")));
+            return Ok((
+                vec![(found, None)],
+                format!("{HOST_VARIABLE} names this Mac"),
+            ));
         }
         let probe = match host::probe(places, ssh, &found) {
             Ok(probe) => probe,
@@ -541,19 +615,17 @@ fn pick(
         if let Err(error) = has_clone(places, ssh, &found, repo) {
             fail!("host {name} cannot build {repo}: {error}");
         }
-        return Ok(Choice::On(
-            found,
-            Box::new(probe),
+        return Ok((
+            vec![(found, Some(probe))],
             format!("named by {HOST_VARIABLE}"),
         ));
     }
     if hosts.len() == 1 {
-        return Ok(Choice::Here("no other host is recorded".to_string()));
+        return Ok((
+            vec![(Host::local(), None)],
+            "no other host is recorded".to_string(),
+        ));
     }
-    let warm = match wanted {
-        Wanted::Warm(warm) => Some(warm),
-        Wanted::Named(_) | Wanted::Room => None,
-    };
     let mut kept_off = Vec::new();
     let probes: Vec<_> = host::probe_all(places, ssh, hosts)
         .into_iter()
@@ -579,12 +651,23 @@ fn pick(
             kept_off.join("; ")
         ));
     }
-    pick_ranked(
-        places,
-        ssh,
-        repo,
-        rank(&probes, floor_kib, counts, runs, warm),
-    )
+    let (fits, mut why) = host::takes_runs(&probes, floor_kib, runs);
+    let mut taken = Vec::new();
+    for (host, probe) in fits {
+        if host.target.is_none() {
+            taken.push((host, None));
+            continue;
+        }
+        match has_clone(places, ssh, &host, repo) {
+            Ok(()) => taken.push((host, Some(probe))),
+            Err(error) => why.push_str(&format!("; {} cannot build {repo} ({error})", host.name)),
+        }
+    }
+    if taken.is_empty() {
+        // This Mac always takes a command: nothing else could run it.
+        taken.push((Host::local(), None));
+    }
+    Ok((taken, why))
 }
 
 /// Why <host>, which answered <probe>, cannot run a job that builds
@@ -599,122 +682,6 @@ fn needs_mac(host: &Host, probe: &host::Probe, macos: Option<&str>) -> Option<St
             probe.platform.os.word()
         )
     })
-}
-
-/// The hosts of <probes> that can take a run, in the order builds tries
-/// them, and why. The hosts that run no more than their share of the live
-/// runs <counts> holds (`over_share`) come first, and the others after them:
-/// the load average never shows the compiles that wait in sccache's queue on
-/// a host whose cores are all busy, so a host that runs more than its share
-/// takes no new run while another host runs no more than its own. The
-/// <warm> host comes first when it is within its share, and the hosts of each
-/// group come by room after the recent runs <counts> holds
-/// (`host::rank_by_room`).
-fn rank(
-    probes: &[(Host, std::result::Result<host::Probe, String>)],
-    floor_kib: u64,
-    counts: &cargo_starts::Counts,
-    runs: host::Runs,
-    warm: Option<Warm>,
-) -> (Vec<(Host, host::Probe)>, String) {
-    let (ranked, mut why) = host::rank_by_room(probes, floor_kib, &counts.recent, runs);
-    // The live runs and this one split by cores always leave at least one
-    // host within its share: `over_share`.
-    let over = over_share(&ranked, &counts.live);
-    let (mut ranked, beyond): (Vec<_>, Vec<_>) = ranked
-        .into_iter()
-        .partition(|(host, _)| !over.iter().any(|over| over.host == host.name));
-    let first_group = ranked.len();
-    ranked.extend(beyond);
-    for over in &over {
-        why.push_str(&format!(
-            "; {} runs {}, more than its share of {} by cores, and takes no new run while another host runs no more than its share",
-            over.host,
-            crate::text::counted(over.live as usize, "live cargo run", "live cargo runs"),
-            over.share
-        ));
-    }
-    // The warm host goes first unless it runs more than its share.
-    let Some((warm, at)) = warm.and_then(|warm| {
-        ranked[..first_group]
-            .iter()
-            .position(|(host, _)| host.name == warm.host)
-            .map(|at| (warm, at))
-    }) else {
-        return (ranked, why);
-    };
-    let first = ranked.remove(at);
-    ranked.insert(0, first);
-    let why = format!(
-        "{} ran this checkout's last cargo {}, and its build folder holds that build; {why}",
-        warm.host, warm.subcommand
-    );
-    (ranked, why)
-}
-
-/// A host that runs more than its share of the live runs.
-#[derive(Debug, PartialEq, Eq)]
-struct OverShare {
-    host: String,
-    /// The live runs builds placed there that still run.
-    live: u32,
-    /// Its share of all the live runs and this one, by its cores against
-    /// the cores of all of <ranked>, rounded up.
-    share: u32,
-}
-
-/// The hosts of <ranked> whose live runs (<live>) and this run would pass
-/// their share: all the live runs on <ranked> and this one, split by cores,
-/// rounded up. The shares add up to at least all those runs, so at least
-/// one host stays within its share.
-fn over_share(ranked: &[(Host, host::Probe)], live: &cargo_starts::Recent) -> Vec<OverShare> {
-    let runs_on = |host: &Host| live.get(&host.name).copied().unwrap_or(0);
-    let all = ranked.iter().map(|(host, _)| runs_on(host)).sum::<u32>() + 1;
-    let cores: u32 = ranked.iter().map(|(_, probe)| probe.cores).sum();
-    if cores == 0 {
-        return Vec::new();
-    }
-    ranked
-        .iter()
-        .filter_map(|(host, probe)| {
-            let share = (u64::from(all) * u64::from(probe.cores)).div_ceil(u64::from(cores)) as u32;
-            let live = runs_on(host);
-            (live + 1 > share).then(|| OverShare {
-                host: host.name.clone(),
-                live,
-                share,
-            })
-        })
-        .collect()
-}
-
-/// The first host of <ranked> (`rank`) that can build <repo>; this Mac when
-/// it comes before any that can, or when none can.
-fn pick_ranked(
-    places: &Places,
-    ssh: &Ssh,
-    repo: &str,
-    (ranked, why): (Vec<(Host, host::Probe)>, String),
-) -> Result<Choice> {
-    let mut passed_over = Vec::new();
-    for (host, probe) in ranked {
-        if host.target.is_none() {
-            return Ok(Choice::Here(join(why, passed_over)));
-        }
-        match has_clone(places, ssh, &host, repo) {
-            Ok(()) => return Ok(Choice::On(host, Box::new(probe), join(why, passed_over))),
-            Err(error) => passed_over.push(format!("{} cannot build {repo} ({error})", host.name)),
-        }
-    }
-    Ok(Choice::Here(join(why, passed_over)))
-}
-
-fn join(why: String, more: Vec<String>) -> String {
-    std::iter::once(why)
-        .chain(more)
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("; ")
 }
 
 /// Starts `builds <command>` where <choice> says. On a host, that sends

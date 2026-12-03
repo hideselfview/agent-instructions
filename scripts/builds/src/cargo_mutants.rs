@@ -1,27 +1,12 @@
-//! `builds cargo mutants`: cargo-mutants through builds. It runs on the host
-//! with the most free cores like other cargo work (cargo_place.rs), and
-//! builds caps its `--jobs` by what the host has room for under its load
-//! band, since each job builds and tests a whole copy of the workspace and an
-//! uncapped run holds the host's cores for hours.
+//! `builds cargo mutants`: cargo-mutants through builds. It reserves cores and
+//! runs on a host like other cargo work (cargo_place.rs), and builds caps its
+//! `--jobs` to the cores it reserved, since each job builds and tests a whole
+//! copy of the workspace and an uncapped run holds the host's cores for
+//! hours.
 //!
 //! cargo-mutants has no `--message-format`, so builds reads none of its
 //! output and records no build copies for it. It takes cargo's own settings
 //! (`--locked`, `--config`) as `--cargo-arg` words, which `cargo_args` makes.
-
-use crate::host_band::Band;
-
-/// The variable `builds cargo` sets for the `builds cargo mutants` a host
-/// runs for a job: this Mac has capped the job's `--jobs` by the host's band
-/// already, which only this Mac keeps, so the host caps nothing again.
-pub const CAPPED_VARIABLE: &str = "BUILDS_MUTANTS_CAPPED";
-
-/// How many jobs a run may use on a host whose 5-minute load average is
-/// <load> and whose band is <band>: the room under the band's high end,
-/// rounded down, and at least one.
-pub fn jobs_cap(load: f64, band: Band) -> u32 {
-    let room = (band.high - load).floor();
-    if room < 1.0 { 1 } else { room as u32 }
-}
 
 /// <args> with the run's jobs at most <cap>, and a line that says so when it
 /// lowered them. A run that names no jobs keeps cargo-mutants' one. The
@@ -77,7 +62,7 @@ pub fn capped(args: &[String], cap: u32) -> (Vec<String>, Option<String>) {
         let jobs = requested.min(cap);
         if jobs < requested {
             note = Some(format!(
-                "builds cargo mutants runs {jobs} jobs, not the {requested} asked for: the host has room for {cap} under its load band"
+                "builds cargo mutants runs {jobs} jobs, not the {requested} asked for: the run reserved {cap} cores"
             ));
         }
         match joined {

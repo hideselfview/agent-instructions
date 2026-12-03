@@ -143,19 +143,14 @@ fn a_host_gets_the_forwarded_environment_and_runs_builds_as_local() {
     let scratch = Scratch::new("place-command");
     let (_main, side) = checkouts(&scratch);
     assert_eq!(
-        host_command(
-            CargoTool::Cargo,
-            &args(&["doc", "--workspace"]),
-            &side,
-            &side.top,
-            &env
-        ),
+        host_command(&args(&["doc", "--workspace"]), &side, &side.top, &env, 4),
         args(&[
             "env",
             "BUILDS_CARGO_HOST=local",
             "CLIPPY_ARGS=-D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__",
             "RUSTDOCFLAGS=-D warnings",
             "RUST_BACKTRACE=1",
+            "BUILDS_CORES=4",
             "builds",
             "cargo",
             "doc",
@@ -173,7 +168,7 @@ fn a_hook_checks_run_tells_the_host_it_runs_for_a_hook() {
     };
     let scratch = Scratch::new("place-hook");
     let (_main, side) = checkouts(&scratch);
-    let words = host_command(CargoTool::Cargo, &args(&["check"]), &side, &side.top, &env);
+    let words = host_command(&args(&["check"]), &side, &side.top, &env, 4);
     assert_eq!(&words[..2], &args(&["sh", "-c"]));
     assert!(
         words[2].starts_with(
@@ -245,7 +240,7 @@ fn run_in(
         ),
         checkout,
         "cargo",
-        host_command(CargoTool::Cargo, args, checkout, dir, env),
+        host_command(args, checkout, dir, env, 4),
         env,
     )? {
         Some(job) => {
@@ -297,194 +292,150 @@ cat marker.txt >> ../ran.txt 2>/dev/null
 exit ${EXIT:-0}
 "#;
 
+/// `choose` for the repo `demo` with no priority, which drops the
+/// reservation at once.
+fn chosen(places: &Places, ssh: &Ssh, wanted: Wanted, runs: Runs) -> Result<Choice> {
+    chosen_with(places, ssh, wanted, runs).map(|(choice, _held)| choice)
+}
+
+/// `chosen`, with the reservation kept.
+fn chosen_with(
+    places: &Places,
+    ssh: &Ssh,
+    wanted: Wanted,
+    runs: Runs,
+) -> Result<(Choice, crate::reservations::Reservation)> {
+    choose(
+        places,
+        ssh,
+        0,
+        &Placing {
+            repo: "demo",
+            wanted,
+            runs,
+            macos: None,
+            priority: crate::reservations::Priority::Normal,
+            what: "a test",
+        },
+        &|_| {},
+    )
+}
+
+/// Reserves every core of <host> in the ledger, as a run of this process, so
+/// that the host has no unreserved core. The reservation ends with the
+/// value.
+fn fill(places: &Places, host: &str, cores: u32) -> crate::reservations::Reservation {
+    let dir = crate::reservations::dir_of(places);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!(
+        "reserved.{}.{}",
+        std::process::id(),
+        900_000 + cores
+    ));
+    std::fs::write(&path, format!("{host}\t{cores}\tcargo\ta full host\n")).unwrap();
+    crate::reservations::Reservation::for_test(path, host, cores)
+}
+
+/// Records m1, which has the clone of `demo` unless <clone> is false, and
+/// m2, which never does, in the hosts file.
+fn two_hosts(places: &Places) {
+    let file = host::hosts_file(places);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "m1 user@m1 10 1.0\n").unwrap();
+}
+
 #[test]
-fn the_first_host_by_room_that_has_the_clone_runs_it_and_this_mac_is_the_fallback() {
+fn the_host_with_the_most_unreserved_cores_and_the_clone_runs_it() {
     let (r, _main, _side) = remote("place-pick", true, RECORDING_BUILDS);
     let places = r.scratch.places();
-    let m1 = host("m1", Some("user@m1"));
-    let no_clone = host("m2", Some("user@m2"));
-    let local = host("local", None);
+    two_hosts(&places);
+    let local_cores = Host::local().cores;
 
-    // m1 ranks first and has the clone.
-    let probes = vec![(local.clone(), probe(9.0)), (m1.clone(), probe(1.0))];
-    let Choice::On(picked, _, why) = pick_ranked(
-        &places,
-        &r.ssh,
-        "demo",
-        rank(&probes, 0, &Default::default(), Runs::Cargo, None),
-    )
-    .unwrap() else {
+    // This Mac has no unreserved core: m1 takes the run.
+    let full = fill(&places, "local", local_cores);
+    let Choice::On(picked, _, why) = chosen(&places, &r.ssh, Wanted::Room, Runs::Cargo).unwrap()
+    else {
         panic!("expected a host");
     };
-    assert_eq!(picked, m1);
+    assert_eq!(picked.name, "m1");
     assert!(
-        why.starts_with(
-            "m1 has 9.0 cores of room, worth 9.0 of this Mac's cores at 1.00 times its speed; local has 1.0"
-        ),
+        why.contains(&format!("m1 has {local_cores} cores")),
         "{why}"
     );
+    drop(full);
 
-    // This Mac ranks first: it runs here.
-    let probes = vec![(local.clone(), probe(1.0)), (m1.clone(), probe(5.0))];
+    // m1 has none: this Mac runs it.
+    let full = fill(&places, "m1", local_cores);
     assert!(matches!(
-        pick_ranked(
-            &places,
-            &r.ssh,
-            "demo",
-            rank(&probes, 0, &Default::default(), Runs::Cargo, None),
-        )
-        .unwrap(),
+        chosen(&places, &r.ssh, Wanted::Room, Runs::Cargo).unwrap(),
         Choice::Here(_)
     ));
+    drop(full);
 
-    // A host without the clone is passed over for the next.
+    // A host without the clone is passed over.
     std::fs::remove_dir_all(r.home.join("dev/demo")).unwrap();
-    let probes = vec![(local.clone(), probe(6.0)), (no_clone.clone(), probe(0.0))];
-    let Choice::Here(why) = pick_ranked(
-        &places,
-        &r.ssh,
-        "demo",
-        rank(&probes, 0, &Default::default(), Runs::Cargo, None),
-    )
-    .unwrap() else {
+    let Choice::Here(why) = chosen(&places, &r.ssh, Wanted::Room, Runs::Cargo).unwrap() else {
         panic!("expected this Mac");
     };
-    assert!(why.contains("m2 cannot build demo"), "{why}");
+    assert!(why.contains("m1 cannot build demo"), "{why}");
 
     // An unreachable host is skipped and named.
-    let gone = host("gone", Some("unreachable"));
-    let probes = host::probe_all(&places, &r.ssh, vec![local, gone]);
-    let Choice::Here(why) = pick_ranked(
-        &places,
-        &r.ssh,
-        "demo",
-        rank(&probes, 0, &Default::default(), Runs::Cargo, None),
-    )
-    .unwrap() else {
+    std::fs::write(host::hosts_file(&places), "gone unreachable 4\n").unwrap();
+    let Choice::Here(why) = chosen(&places, &r.ssh, Wanted::Room, Runs::Cargo).unwrap() else {
         panic!("expected this Mac");
     };
     assert!(why.contains("gone is unreachable"), "{why}");
 }
 
 /// A run goes to the host that ran the checkout's last run of its
-/// subcommand, whose build folder holds that build, even when another host
-/// has more room; when that host cannot take the run, room decides.
+/// subcommand, whose build folder holds that build, while that host has room
+/// for it, even when another host has more unreserved cores.
 #[test]
-fn the_host_of_the_checkouts_last_run_takes_the_run_while_it_can() {
+fn the_host_of_the_checkouts_last_run_takes_the_run_while_it_fits() {
     let (r, _main, _side) = remote("place-warm", true, RECORDING_BUILDS);
     let places = r.scratch.places();
-    let m1 = host("m1", Some("user@m1"));
-    let local = host("local", None);
+    two_hosts(&places);
+    let local_cores = Host::local().cores;
     let warm = |host| {
-        Some(Warm {
+        Wanted::Warm(Warm {
             host,
             subcommand: "clippy",
         })
     };
 
-    // m1 has more room, but this Mac ran the last clippy.
-    let probes = vec![(local.clone(), probe(9.0)), (m1.clone(), probe(1.0))];
-    let Choice::Here(why) = pick_ranked(
-        &places,
-        &r.ssh,
-        "demo",
-        rank(&probes, 0, &Default::default(), Runs::Cargo, warm("local")),
-    )
-    .unwrap() else {
-        panic!("expected this Mac");
-    };
-    assert!(
-        why.starts_with(
-            "local ran this checkout's last cargo clippy, and its build folder holds that build; m1 has 9.0 cores of room"
-        ),
-        "{why}"
-    );
-
-    // This Mac has more room, but m1 ran the last clippy.
-    let probes = vec![(local.clone(), probe(1.0)), (m1.clone(), probe(9.0))];
-    let Choice::On(picked, _, _) = pick_ranked(
-        &places,
-        &r.ssh,
-        "demo",
-        rank(&probes, 0, &Default::default(), Runs::Cargo, warm("m1")),
-    )
-    .unwrap() else {
+    // m1 has fewer cores than this Mac can have, and the run still goes to
+    // the host that ran the last clippy.
+    let first = fill(&places, "local", Host::local().cores.saturating_sub(4));
+    assert!(matches!(
+        chosen(&places, &r.ssh, warm("local"), Runs::Cargo).unwrap(),
+        Choice::Here(_)
+    ));
+    let Choice::On(picked, _, _) = chosen(&places, &r.ssh, warm("m1"), Runs::Cargo).unwrap() else {
         panic!("expected m1");
     };
-    assert_eq!(picked, m1);
+    assert_eq!(picked.name, "m1");
 
-    // m1 does not answer, so the run goes by room.
-    let gone = host("m1", Some("unreachable"));
-    let probes = host::probe_all(&places, &r.ssh, vec![local.clone(), gone]);
-    let Choice::Here(why) = pick_ranked(
-        &places,
-        &r.ssh,
-        "demo",
-        rank(&probes, 0, &Default::default(), Runs::Cargo, warm("m1")),
-    )
-    .unwrap() else {
+    // m1 has no unreserved core, so the run goes where it fits.
+    let full = fill(&places, "m1", local_cores);
+    assert!(matches!(
+        chosen(&places, &r.ssh, warm("m1"), Runs::Cargo).unwrap(),
+        Choice::Here(_)
+    ));
+    drop(full);
+    drop(first);
+
+    // m1 does not answer, so the run goes where it fits.
+    std::fs::write(host::hosts_file(&places), "m1 unreachable 10\n").unwrap();
+    let Choice::Here(why) = chosen(&places, &r.ssh, warm("m1"), Runs::Cargo).unwrap() else {
         panic!("expected this Mac");
     };
-    assert!(!why.contains("last cargo clippy"), "{why}");
     assert!(why.contains("m1 is unreachable"), "{why}");
 
     // A host no longer recorded is no host to wait for.
-    let probes = vec![(local, probe(9.0)), (m1.clone(), probe(1.0))];
-    let (ranked, _) = rank(&probes, 0, &Default::default(), Runs::Cargo, warm("m2"));
-    assert_eq!(ranked[0].0, m1);
-}
-
-/// A host that runs more than its share of the live runs, by cores, takes
-/// no new run while another host runs no more than its share, even when it
-/// has more room by load or ran the checkout's last run.
-#[test]
-fn a_host_over_its_share_of_live_runs_takes_no_new_run() {
-    let m1 = Host {
-        cores: 10,
-        ..host("m1", Some("user@m1"))
-    };
-    let local = Host {
-        cores: 14,
-        ..host("local", None)
-    };
-    let probe_of = |cores: u32, load: f64| {
-        Ok(Probe {
-            cores,
-            ..probe(load).unwrap()
-        })
-    };
-    let warm = Some(Warm {
-        host: "m1",
-        subcommand: "clippy",
-    });
-    let counts = |local_runs: u32, m1_runs: u32| crate::cargo_starts::Counts {
-        recent: Default::default(),
-        live: [
-            ("local".to_string(), local_runs),
-            ("m1".to_string(), m1_runs),
-        ]
-        .into_iter()
-        .collect(),
-    };
-
-    // Fifteen runs on m1 and three here: m1's share of the nineteen is 8.
-    let probes = vec![
-        (local.clone(), probe_of(14, 30.0)),
-        (m1.clone(), probe_of(10, 18.0)),
-    ];
-    let (ranked, why) = rank(&probes, 0, &counts(3, 15), Runs::Cargo, warm);
-    assert_eq!(ranked[0].0, local);
-    assert!(
-        why.contains("m1 runs 15 live cargo runs, more than its share of 8 by cores"),
-        "{why}"
-    );
-    assert!(!why.contains("ran this checkout's last cargo"), "{why}");
-
-    // One run here and none on m1: each host is within its share, and the
-    // warm host comes first.
-    let (ranked, why) = rank(&probes, 0, &counts(1, 0), Runs::Cargo, warm);
-    assert_eq!(ranked[0].0, m1);
-    assert!(!why.contains("more than its share"), "{why}");
+    assert!(matches!(
+        chosen(&places, &r.ssh, warm("m2"), Runs::Cargo).unwrap(),
+        Choice::Here(_) | Choice::On(..)
+    ));
 }
 
 #[test]
@@ -493,76 +444,27 @@ fn a_named_host_must_answer_and_this_mac_can_be_named() {
     let places = r.scratch.places();
     // No other host is recorded.
     assert!(matches!(
-        choose(
-            &places,
-            &r.ssh,
-            0,
-            "demo",
-            Wanted::Room,
-            Runs::Cargo,
-            None,
-            1_800_000_000
-        )
-        .unwrap(),
+        chosen(&places, &r.ssh, Wanted::Room, Runs::Cargo).unwrap(),
         Choice::Here(_)
     ));
     let file = host::hosts_file(&places);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, "gone unreachable 4\nm1 user@m1 10\n").unwrap();
-    let Err(crate::fail::Fail::Message(message)) = choose(
-        &places,
-        &r.ssh,
-        0,
-        "demo",
-        Wanted::Named("gone"),
-        Runs::Cargo,
-        None,
-        1_800_000_000,
-    ) else {
+    let Err(crate::fail::Fail::Message(message)) =
+        chosen(&places, &r.ssh, Wanted::Named("gone"), Runs::Cargo)
+    else {
         panic!("expected a failure");
     };
     assert!(message.contains("host gone is not reachable"), "{message}");
     assert!(matches!(
-        choose(
-            &places,
-            &r.ssh,
-            0,
-            "demo",
-            Wanted::Named("local"),
-            Runs::Cargo,
-            None,
-            1_800_000_000
-        )
-        .unwrap(),
+        chosen(&places, &r.ssh, Wanted::Named("local"), Runs::Cargo).unwrap(),
         Choice::Here(_)
     ));
     assert!(matches!(
-        choose(
-            &places,
-            &r.ssh,
-            0,
-            "demo",
-            Wanted::Named("m1"),
-            Runs::Cargo,
-            None,
-            1_800_000_000
-        )
-        .unwrap(),
+        chosen(&places, &r.ssh, Wanted::Named("m1"), Runs::Cargo).unwrap(),
         Choice::On(..)
     ));
-    assert!(
-        choose(
-            &places,
-            &r.ssh,
-            0,
-            "demo",
-            Wanted::Named("nobody"),
-            Runs::Cargo,
-            None,
-            1_800_000_000
-        )
-        .is_err()
-    );
+    assert!(chosen(&places, &r.ssh, Wanted::Named("nobody"), Runs::Cargo).is_err());
 }
 
 /// A nextest run goes to a host that has the pinned cargo-nextest, which the
@@ -572,65 +474,23 @@ fn a_named_host_must_answer_and_this_mac_can_be_named() {
 fn a_nextest_run_goes_only_to_a_host_with_cargo_nextest() {
     let (r, _main, _side) = remote("place-nextest", true, RECORDING_BUILDS);
     let places = r.scratch.places();
-    let file = host::hosts_file(&places);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "m1 user@m1 10 1.0\n").unwrap();
-    let m1 = host("m1", Some("user@m1"));
-    let local = host("local", None);
-    let ask = || host::probe_all(&places, &r.ssh, vec![local.clone(), m1.clone()]);
-    let with_local_load = |probes: Vec<(Host, std::result::Result<Probe, String>)>| {
-        // This Mac's probe reads this Mac's own load, so the test gives it a
-        // load of 1000 and m1 has more room however busy this Mac is.
-        vec![(local.clone(), probe(1000.0)), probes[1].clone()]
-    };
+    two_hosts(&places);
+    // This Mac has no unreserved core, so a host that takes the run gets it.
+    let _full = fill(&places, "local", Host::local().cores);
 
-    let probes = ask();
-    assert_eq!(probes[1].1.as_ref().unwrap().nextest, Has::Nothing);
-    let Choice::Here(why) = pick_ranked(
-        &places,
-        &r.ssh,
-        "demo",
-        rank(
-            &with_local_load(probes.clone()),
-            0,
-            &Default::default(),
-            Runs::Nextest,
-            None,
-        ),
-    )
-    .unwrap() else {
-        panic!("expected this Mac");
-    };
-    assert!(why.contains("m1 has no cargo-nextest"), "{why}");
-    assert!(matches!(
-        pick_ranked(
-            &places,
-            &r.ssh,
-            "demo",
-            rank(
-                &with_local_load(probes),
-                0,
-                &Default::default(),
-                Runs::Cargo,
-                None
-            ),
-        )
-        .unwrap(),
-        Choice::On(..)
-    ));
-    let Err(crate::fail::Fail::Message(message)) = choose(
-        &places,
-        &r.ssh,
-        0,
-        "demo",
-        Wanted::Named("m1"),
-        Runs::Nextest,
-        None,
-        1_800_000_000,
-    ) else {
+    let probes = host::probe_all(&places, &r.ssh, vec![host("m1", Some("user@m1"))]);
+    assert_eq!(probes[0].1.as_ref().unwrap().nextest, Has::Nothing);
+    // No other host takes it, so it waits for this Mac: name m1 instead.
+    let Err(crate::fail::Fail::Message(message)) =
+        chosen(&places, &r.ssh, Wanted::Named("m1"), Runs::Nextest)
+    else {
         panic!("expected a failure");
     };
     assert!(message.contains("m1 has no cargo-nextest"), "{message}");
+    assert!(matches!(
+        chosen(&places, &r.ssh, Wanted::Room, Runs::Cargo).unwrap(),
+        Choice::On(..)
+    ));
 
     // The host gets the pinned version and takes nextest runs.
     crate::cargo_program::tests::fake_program(
@@ -643,39 +503,12 @@ fn a_nextest_run_goes_only_to_a_host_with_cargo_nextest() {
         &r.home.join(".cargo/bin"),
         crate::cargo_program::NODE.version,
     );
-    let probes = ask();
-    assert_eq!(
-        probes[1].1.as_ref().unwrap().nextest,
-        Has::Version(crate::cargo_program::NEXTEST.version.to_string())
-    );
     assert!(matches!(
-        pick_ranked(
-            &places,
-            &r.ssh,
-            "demo",
-            rank(
-                &with_local_load(probes),
-                0,
-                &Default::default(),
-                Runs::Nextest,
-                None
-            ),
-        )
-        .unwrap(),
+        chosen(&places, &r.ssh, Wanted::Room, Runs::Nextest).unwrap(),
         Choice::On(..)
     ));
     assert!(matches!(
-        choose(
-            &places,
-            &r.ssh,
-            0,
-            "demo",
-            Wanted::Named("m1"),
-            Runs::Nextest,
-            None,
-            1_800_000_000
-        )
-        .unwrap(),
+        chosen(&places, &r.ssh, Wanted::Named("m1"), Runs::Nextest).unwrap(),
         Choice::On(..)
     ));
 }
@@ -726,7 +559,7 @@ fn a_command_run_in_a_folder_of_the_checkout_runs_in_the_same_folder_on_the_host
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("marker.txt"), "the crate's folder\n").unwrap();
     let env = |name: &str| (name == "BUILDS_CARGO_BEFORE").then(|| OsString::from("before.sh"));
-    let words = host_command(CargoTool::Cargo, &args(&["test"]), &side, &folder, &env);
+    let words = host_command(&args(&["test"]), &side, &folder, &env, 4);
     assert!(
         words[2].starts_with("\"$PWD\"/'before.sh'  || exit $?\ncd 'crates/one' || exit $?\n"),
         "the before program runs from the top, then the host moves into the folder: {}",
@@ -819,13 +652,7 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
         "BUILDS_CARGO_BEFORE" => Some(OsString::from("scripts/before.sh one two")),
         _ => None,
     };
-    let words = host_command(
-        CargoTool::Cargo,
-        &args(&["clippy", "-p", "demo"]),
-        &side,
-        &side.top,
-        &env,
-    );
+    let words = host_command(&args(&["clippy", "-p", "demo"]), &side, &side.top, &env, 4);
     assert_eq!(&words[..2], ["sh", "-c"]);
     assert!(
         words[2].starts_with("\"$PWD\"/'scripts/before.sh' 'one' 'two' || exit $?\n"),
@@ -977,7 +804,7 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
     let places = r.scratch.places();
     let file = host::hosts_file(&places);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "m1 user@m1 10\n").unwrap();
+    std::fs::write(&file, "m1 user@m1 10 1.0\n").unwrap();
     let ssh = refusing_ssh(&r);
     let m1 = host("m1", Some("user@m1"));
     std::fs::write(r.home.join("refuses"), "").unwrap();
@@ -993,13 +820,7 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
         ),
         &side,
         "cargo",
-        host_command(
-            CargoTool::Cargo,
-            &args(&["test"]),
-            &side,
-            &side.top,
-            &no_env,
-        ),
+        host_command(&args(&["test"]), &side, &side.top, &no_env, 4),
         &no_env,
     )
     .unwrap();
@@ -1026,21 +847,11 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
     assert_eq!(finding.command.as_deref(), Some("builds host list"));
 
     // A pick probes the host, finds git failing there and passes it over, so
-    // the command runs here even though m1 has the most room. m1's probe
-    // reads this Mac's own cores and load through the stand-in ssh, so the
-    // test gives this Mac's probe a load of 1000, higher than any real Mac
-    // reports, and m1 has more room however busy this Mac is.
-    let local = host("local", None);
-    let probes = host::probe_all(&places, &ssh, vec![local.clone(), m1.clone()]);
-    assert!(probes[1].1.as_ref().unwrap().git_fails.is_some());
-    let probes: Vec<_> = vec![(local.clone(), probe(1000.0)), probes[1].clone()];
-    let Choice::Here(why) = pick_ranked(
-        &places,
-        &ssh,
-        "demo",
-        rank(&probes, 0, &Default::default(), Runs::Cargo, None),
-    )
-    .unwrap() else {
+    // the command runs here even though this Mac has no unreserved core
+    // (it waits for none: m1 is no candidate).
+    let probes = host::probe_all(&places, &ssh, vec![m1.clone()]);
+    assert!(probes[0].1.as_ref().unwrap().git_fails.is_some());
+    let Choice::Here(why) = chosen(&places, &ssh, Wanted::Room, Runs::Cargo).unwrap() else {
         panic!("expected this Mac");
     };
     assert!(
@@ -1054,15 +865,9 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
     let probes = host::probe_all(&places, &ssh, vec![m1.clone()]);
     assert_eq!(probes[0].1.as_ref().unwrap().git_fails, None);
     assert!(host::refusals(&places).unwrap().is_empty());
-    let probes = vec![(local, probe(1000.0)), probes[0].clone()];
+    let _full = fill(&places, "local", Host::local().cores);
     assert!(matches!(
-        pick_ranked(
-            &places,
-            &ssh,
-            "demo",
-            rank(&probes, 0, &Default::default(), Runs::Cargo, None),
-        )
-        .unwrap(),
+        chosen(&places, &ssh, Wanted::Room, Runs::Cargo).unwrap(),
         Choice::On(..)
     ));
     assert_eq!(
@@ -1078,13 +883,7 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
         Choice::On(gone, Box::new(probe(1.0).unwrap()), "most room".to_string()),
         &side,
         "cargo",
-        host_command(
-            CargoTool::Cargo,
-            &args(&["test"]),
-            &side,
-            &side.top,
-            &no_env,
-        ),
+        host_command(&args(&["test"]), &side, &side.top, &no_env, 4),
         &no_env,
     )
     .unwrap();
@@ -1149,24 +948,10 @@ fn a_job_that_builds_a_macos_package_stays_off_linux_hosts() {
 }
 
 #[test]
-fn a_mutants_job_tells_its_host_that_this_mac_capped_its_jobs() {
-    let scratch = Scratch::new("place-mutants-capped");
+fn a_host_job_gets_the_cores_reserved_for_it() {
+    let scratch = Scratch::new("place-cores-forwarded");
     let (_main, side) = checkouts(&scratch);
-    let words = host_command(
-        CargoTool::Mutants,
-        &args(&["mutants", "--jobs", "2"]),
-        &side,
-        &side.top,
-        &no_env,
-    );
-    let capped = format!("{}=1", crate::cargo_mutants::CAPPED_VARIABLE);
-    assert!(words.contains(&capped), "{words:?}");
-    let words = host_command(
-        CargoTool::Cargo,
-        &args(&["test"]),
-        &side,
-        &side.top,
-        &no_env,
-    );
-    assert!(!words.contains(&capped), "{words:?}");
+    let words = host_command(&args(&["test"]), &side, &side.top, &no_env, 3);
+    let reserved = format!("{}=3", crate::reservations::VARIABLE);
+    assert!(words.contains(&reserved), "{words:?}");
 }

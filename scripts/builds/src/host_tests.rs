@@ -139,7 +139,7 @@ fn a_nextest_run_passes_over_a_host_without_the_pinned_cargo_nextest() {
         (host("m3"), with(Has::Broken("dyld: missing".to_string()))),
     ];
     let names = |runs| {
-        let (ranked, why) = rank_by_room(&hosts, 50, &Default::default(), runs);
+        let (ranked, why) = takes_runs(&hosts, 50, runs);
         let names: Vec<String> = ranked.into_iter().map(|(host, _)| host.name).collect();
         (names, why)
     };
@@ -211,7 +211,7 @@ fn a_test_run_passes_over_a_host_without_the_pinned_node() {
         (host("m2"), with(Has::Version("20.0.0".to_string()))),
     ];
     for runs in [Runs::Test, Runs::Nextest] {
-        let (ranked, why) = rank_by_room(&hosts, 50, &Default::default(), runs);
+        let (ranked, why) = takes_runs(&hosts, 50, runs);
         let names: Vec<String> = ranked.into_iter().map(|(host, _)| host.name).collect();
         assert_eq!(names, ["local"], "{runs:?}");
         assert!(
@@ -222,7 +222,7 @@ fn a_test_run_passes_over_a_host_without_the_pinned_node() {
             "{why}"
         );
     }
-    let (ranked, _) = rank_by_room(&hosts, 50, &Default::default(), Runs::Cargo);
+    let (ranked, _) = takes_runs(&hosts, 50, Runs::Cargo);
     assert_eq!(ranked.len(), 3, "a clippy or check run needs no node");
 }
 
@@ -250,7 +250,7 @@ fn a_host_whose_git_fails_is_passed_over_saying_what_git_said() {
         (host("local"), probe_with(8, 6.0, 100)),
         (host("m1"), refusing()),
     ];
-    let (ranked, why) = rank_by_room(&hosts, 50, &Default::default(), crate::host::Runs::Cargo);
+    let (ranked, why) = takes_runs(&hosts, 50, crate::host::Runs::Cargo);
     let names: Vec<&str> = ranked.iter().map(|(h, _)| h.name.as_str()).collect();
     assert_eq!(names, ["local"]);
     assert!(
@@ -529,50 +529,26 @@ fn probe_with(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe
 }
 
 #[test]
-fn ranks_hosts_by_cores_minus_load_and_this_mac_wins_a_tie() {
+fn the_hosts_a_run_may_take_keep_their_order_and_the_others_are_named() {
     let hosts = vec![
         (host("local"), probe_with(8, 6.0, 100)),
         (host("m1"), probe_with(10, 2.0, 100)),
-        (host("big"), probe_with(20, 18.0, 100)),
         (host("full"), probe_with(10, 0.0, 5)),
         (host("gone"), Err("refused".to_string())),
     ];
-    let (ranked, why) = rank_by_room(&hosts, 50, &Default::default(), crate::host::Runs::Cargo);
-    let names: Vec<&str> = ranked.iter().map(|(h, _)| h.name.as_str()).collect();
-    assert_eq!(names, ["m1", "local", "big"]);
+    let (taken, why) = takes_runs(&hosts, 50, crate::host::Runs::Cargo);
+    let names: Vec<&str> = taken.iter().map(|(h, _)| h.name.as_str()).collect();
+    assert_eq!(names, ["local", "m1"]);
     assert!(
-        why.starts_with(
-            "m1 has 8.0 cores of room, worth 8.0 of this Mac's cores at 1.00 times its speed; local has 2.0"
-        ),
+        why.starts_with("local has 8 cores; m1 has 10 cores"),
         "{why}"
     );
     assert!(why.contains("full has"), "{why}");
     assert!(why.contains("gone is unreachable (refused)"), "{why}");
-
-    let tie = vec![
-        (host("local"), probe_with(8, 2.0, 100)),
-        (host("m1"), probe_with(8, 2.0, 100)),
-    ];
-    assert_eq!(
-        rank_by_room(&tie, 0, &Default::default(), crate::host::Runs::Cargo).0[0]
-            .0
-            .name,
-        "local"
-    );
-
-    let loaded = vec![(host("m1"), probe_with(10, 14.0, 100))];
-    assert_eq!(
-        rank_by_room(&loaded, 0, &Default::default(), crate::host::Runs::Cargo)
-            .0
-            .len(),
-        1,
-        "a host with no room still ranks"
-    );
     assert!(
-        rank_by_room(
+        takes_runs(
             &[(host("m1"), Err("x".into()))],
             0,
-            &Default::default(),
             crate::host::Runs::Cargo
         )
         .0
@@ -580,45 +556,24 @@ fn ranks_hosts_by_cores_minus_load_and_this_mac_wins_a_tie() {
     );
 }
 
-/// rank_by_room counts a host's room at its core speed against this Mac's,
-/// and leaves out a host with no measured speed, naming `builds host setup`
-/// for it.
+/// A host with no measured speed is left out, naming `builds host setup`.
 #[test]
-fn ranks_hosts_by_their_room_at_their_core_speed() {
+fn a_host_with_no_measured_core_speed_takes_no_run() {
     let at = |name: &str, speed: Option<f64>| Host {
         speed,
         ..host(name)
     };
     let hosts = vec![
         (at("local", Some(1.0)), probe_with(8, 6.0, 100)),
-        (at("slow", Some(0.5)), probe_with(10, 2.0, 100)),
-        (at("slower", Some(0.25)), probe_with(10, 2.0, 100)),
         (at("new", None), probe_with(10, 0.0, 100)),
     ];
-    let (ranked, why) = rank_by_room(&hosts, 50, &Default::default(), crate::host::Runs::Cargo);
-    let names: Vec<&str> = ranked.iter().map(|(h, _)| h.name.as_str()).collect();
-    // 8 free cores at half speed are 4 of this Mac's, ahead of its own 2; at
-    // a quarter they are 2, a tie this Mac wins.
-    assert_eq!(names, ["slow", "local", "slower"]);
-    assert!(
-        why.contains(
-            "slow has 8.0 cores of room, worth 4.0 of this Mac's cores at 0.50 times its speed"
-        ),
-        "{why}"
-    );
+    let (taken, why) = takes_runs(&hosts, 50, crate::host::Runs::Cargo);
+    let names: Vec<&str> = taken.iter().map(|(h, _)| h.name.as_str()).collect();
+    assert_eq!(names, ["local"]);
     assert!(
         why.contains("new has no measured core speed (`builds host setup new`)"),
         "{why}"
     );
-    // When load is higher than the core count, a slower host ranks below a
-    // faster host with the same excess load.
-    let busy = vec![
-        (at("slow", Some(0.5)), probe_with(10, 14.0, 100)),
-        (at("local", Some(1.0)), probe_with(10, 15.0, 100)),
-    ];
-    let (ranked, _) = rank_by_room(&busy, 50, &Default::default(), crate::host::Runs::Cargo);
-    let names: Vec<&str> = ranked.iter().map(|(h, _)| h.name.as_str()).collect();
-    assert_eq!(names, ["local", "slow"]);
 }
 
 /// The hosts file keeps a host's speed once setup measured it, and a host
@@ -831,7 +786,7 @@ fn a_mutants_run_passes_over_a_host_without_the_pinned_cargo_mutants() {
         (host("m1"), with(Has::Nothing)),
         (host("m2"), with(Has::Version("26.0.0".to_string()))),
     ];
-    let (ranked, why) = rank_by_room(&hosts, 50, &Default::default(), Runs::Mutants);
+    let (ranked, why) = takes_runs(&hosts, 50, Runs::Mutants);
     let names: Vec<String> = ranked.into_iter().map(|(host, _)| host.name).collect();
     assert_eq!(names, ["local"]);
     assert!(
@@ -841,7 +796,7 @@ fn a_mutants_run_passes_over_a_host_without_the_pinned_cargo_mutants() {
             ),
         "{why}"
     );
-    let (ranked, _) = rank_by_room(&hosts, 50, &Default::default(), Runs::Cargo);
+    let (ranked, _) = takes_runs(&hosts, 50, Runs::Cargo);
     assert_eq!(ranked.len(), 3);
 }
 

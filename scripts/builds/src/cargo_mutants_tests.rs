@@ -4,22 +4,6 @@ fn args(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| word.to_string()).collect()
 }
 
-fn band(low: f64, high: f64) -> Band {
-    Band { low, high }
-}
-
-#[test]
-fn the_cap_is_the_room_under_the_bands_high_end_and_at_least_one() {
-    assert_eq!(jobs_cap(10.0, band(20.0, 30.0)), 20);
-    assert_eq!(jobs_cap(10.5, band(20.0, 30.0)), 19);
-    assert_eq!(jobs_cap(29.5, band(20.0, 30.0)), 1);
-    assert_eq!(
-        jobs_cap(45.0, band(20.0, 30.0)),
-        1,
-        "a host over its band still runs one job"
-    );
-}
-
 #[test]
 fn a_run_asking_for_more_jobs_than_the_cap_gets_the_cap_and_a_line_that_says_so() {
     for (given, want) in [

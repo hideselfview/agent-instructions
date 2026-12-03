@@ -1004,16 +1004,43 @@ trait StepRunner {
     /// <simulators> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
     /// reader. The step runs under `builds __measure` on the host that runs
-    /// it.
+    /// it, with the <cores> it reserved in `BUILDS_CORES`.
+    #[allow(clippy::too_many_arguments)]
     fn run(
         &mut self,
         step: &Step,
         limit: Duration,
         kind: StepKind,
         simulators: &[String],
+        cores: u32,
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> StepRun;
+}
+
+/// The job a step is, which sets the cores it reserves: a step in the
+/// simulator or one that takes shots asks for a simulator's, one of the
+/// android lane for Gradle's, and any other for xcodebuild's.
+fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
+    use crate::reservations::Job;
+    if step.simulator.is_some() || kind == StepKind::Shots {
+        Job::Simulator
+    } else if step.lane == Lane::ANDROID {
+        Job::Gradle
+    } else {
+        Job::Xcodebuild
+    }
+}
+
+/// <command>, given the cores the step reserved in `BUILDS_CORES`, which the
+/// command passes to the build tool it starts: xcodebuild's `-jobs`, Gradle's
+/// `--max-workers`, the test threads. The `builds cargo` runs of the step
+/// compile within them.
+fn with_cores(command: Vec<String>, cores: u32) -> Vec<String> {
+    with_variables(
+        command,
+        &[(crate::reservations::VARIABLE, cores.to_string())],
+    )
 }
 
 /// <command>, given the ids of the simulator devices <simulators> its run
@@ -1091,11 +1118,21 @@ impl StepRunner for LocalSteps<'_> {
         limit: Duration,
         kind: StepKind,
         simulators: &[String],
+        cores: u32,
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> StepRun {
         let mut measures = None;
-        let outcome = self.run_measured(step, limit, kind, simulators, fault, read, &mut measures);
+        let outcome = self.run_measured(
+            step,
+            limit,
+            kind,
+            simulators,
+            cores,
+            fault,
+            read,
+            &mut measures,
+        );
         StepRun { outcome, measures }
     }
 }
@@ -1116,6 +1153,7 @@ impl LocalSteps<'_> {
         limit: Duration,
         kind: StepKind,
         simulators: &[String],
+        cores: u32,
         fault: Option<&Found>,
         read: &lock::EachLine,
         measures: &mut Option<Measures>,
@@ -1132,7 +1170,7 @@ impl LocalSteps<'_> {
         if step.window.is_some() {
             command = crate::app_remote::keeping_display_on(self.system, step.lane, &command)?;
         }
-        let command = in_simulator(command, simulators);
+        let command = with_cores(in_simulator(command, simulators), cores);
         let file = crate::step_measure::MeasureFile::new();
         let outcome = run_command_keeping(
             top,
@@ -1204,6 +1242,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
         limit: Duration,
         kind: StepKind,
         simulators: &[String],
+        cores: u32,
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> StepRun {
@@ -1214,6 +1253,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
             limit,
             kind,
             simulators,
+            cores,
             self.with,
             fault,
             read,
@@ -1265,6 +1305,11 @@ fn run_steps_with(
             Some(PickKind::Class) => StepKind::Test,
             Some(PickKind::Shots) => StepKind::Shots,
             None => StepKind::Step,
+        };
+        // The step's cores are reserved on the checkout's host for as long as
+        // the step runs, and its commands get the number in `BUILDS_CORES`.
+        let Some(cores) = held.take_cores(&step.name, job_of(step, kind))? else {
+            return Ok(Ended::Stopped);
         };
         // A run's limit grows with its work, so a long run is not a stuck one.
         let mut scene_count = None;
@@ -1329,8 +1374,15 @@ fn run_steps_with(
             pictures(text);
             timed(text);
         });
-        let StepRun { outcome, measures } =
-            runner.run(step, limit, kind, &udids, watch.then_some(&found), &each);
+        let StepRun { outcome, measures } = runner.run(
+            step,
+            limit,
+            kind,
+            &udids,
+            cores.cores,
+            watch.then_some(&found),
+            &each,
+        );
         // How well a test run ran, which its reader then says, and the limits
         // a `test-time` line sets for it.
         let tests = match &step.tests {
@@ -1622,6 +1674,7 @@ fn run_remote_step(
     limit: Duration,
     kind: StepKind,
     simulators: &[String],
+    cores: u32,
     with: &StepsWith,
     fault: Option<&Found>,
     read: &lock::EachLine,
@@ -1650,7 +1703,7 @@ fn run_remote_step(
         }
         _ => step.command.clone(),
     };
-    let command = in_simulator(command, simulators);
+    let command = with_cores(in_simulator(command, simulators), cores);
     let (mut held, files) = remote.with_programs_measured(with.programs, &command)?;
     // A step that opens windows holds the host's display on while it runs.
     if step.window.is_some() {

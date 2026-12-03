@@ -1019,12 +1019,10 @@ version. An update builds nothing, so builds records no run and no build
 copies for it.
 
 `builds cargo mutants` runs cargo-mutants (scripts/cargo.sh mutants in bae and
-coven) on the host with the most free cores, placed as the runs below are
+coven) on the host with the most unreserved cores, placed as the runs below are
 (HOSTS says which hosts take a run), except that no host counts as warm for it:
-cargo-mutants copies the workspace and builds the copy afresh. builds caps the run's `--jobs` by the
-room under the chosen host's load band: the band's high end less the host's
-5-minute load average, rounded down, and at least one (this Mac's band when the
-run stays here or the host refuses it). A run that asks for more
+cargo-mutants copies the workspace and builds the copy afresh. builds caps the
+run's `--jobs` to the cores the run reserved (CORES below). A run that asks for more
 jobs gets the cap, and one line on stderr says so; a run that names no jobs
 keeps cargo-mutants' one. Each job builds and tests a whole copy, so a run
 over the whole workspace takes hours: scope it to the code that changed with
@@ -1070,8 +1068,7 @@ host of the last run has that run's build. Another host's folder for the
 checkout may be cold, and there cargo compiles again everything that changed
 since that host's last build for the checkout. When no host ran the
 subcommand for the checkout, or that host cannot take the run now, builds
-runs it on the host with the most free cores, each counted at the host's core
-speed. builds skips a host that does not answer, is under the free-disk
+runs it on the host with the most unreserved cores. builds skips a host that does not answer, is under the free-disk
 floor, refuses jobs (HOSTS), has no measured core speed (`builds host setup`)
 or has no clone of the repo. A job that builds a package that a `macos` line of
 the checkout's `.build-dirs` names (BUILD FOLDERS) skips every Linux host: the
@@ -1087,22 +1084,11 @@ host without node at the version builds installs (22.17.0, installed the
 same way, from nodejs.org into ~/.cargo/bin, which starts every host job's
 PATH), because builds' own tests run the dashboard's and the design
 renderer's page scripts in node. `BUILDS_CARGO_HOST` naming such a host
-fails. A host's free cores are its cores minus its
-one-minute load, less the host's cores again for each `builds cargo` or
-`builds lake` run that started there in the last minute and still runs: cargo
-and lake run a compile job per core, and the load average shows a run only
-after a while. A host's core
+fails. A host's core
 speed is this Mac's time divided by the host's time for one fixed compile on
-one core, which `builds host setup` times on both, so a job goes where it
-finishes first.
-This Mac wins a tie. When several runs start at
-the same time, builds picks a host for one run at a time, so the runs go to
-different hosts. The load average never shows the compiles that wait in
-sccache's queue on a host whose cores are all busy, so builds also counts the
-`builds cargo` runs it placed on each host that still run. Each host's share
-of those runs and the new one is their number split by the hosts' cores,
-rounded up, and a host that would pass its share takes no new run, not even a
-run whose last run went there, while another host stays within its share. builds sends the checkout's HEAD plus its working tree (staged and unstaged edits, deletions,
+one core, which `builds host setup` times on both; a host with none is skipped.
+This Mac wins a tie. CORES below says how the run reserves its cores, and how it waits.
+builds sends the checkout's HEAD plus its working tree (staged and unstaged edits, deletions,
 and files git neither tracks nor ignores) as a commit to the host's clone only,
 runs cargo in a remote worktree there that keeps its build between runs, in the
 folder that matches the one the command ran in (cargo picks the package of the
@@ -1687,13 +1673,28 @@ taken a checkout, builds records its run as stopped, with the step that the
 signal ended as stopped. Once every lane has ended, app-build exits and says
 which signal stopped it.
 
-A `builds cargo` run that an app build's step starts takes a slot on the
-machine that compiles it before cargo starts, and waits in line, in the order
-the runs joined, while the machine has no room for another compile: it runs one
-when none runs, or when its 5-minute load, with each run that started in the
-last minute counted as its cores, leaves the cores of one more run under the
-top of its load band (`builds host band`). A run in line says so each minute,
-which keeps the step's time limit from counting the wait. A build that holds an
+CORES. Each host has its cores as capacity, and builds schedules by CPU
+requests, as Kubernetes does. Every `builds cargo` and `builds lake` run and
+every step of an app build asks for a number of cores: 4 for a cargo run, an
+xcodebuild step and a Gradle step, and 2 for a step that runs in the simulator
+or takes shots (at most the host's cores). This Mac places the job on a host
+whose unreserved cores cover the request: the host that ran the checkout's last
+run of the subcommand, or the host of the agent's own checkout, while it has the
+room, else the host with the most unreserved cores (this Mac on a tie). The job
+runs capped to its cores: cargo's `build.jobs` and the test threads, and
+`BUILDS_CORES` for a step's commands, which pass it to xcodebuild's `-jobs`,
+Gradle's `--max-workers` and the test threads. A `builds cargo` run inside a
+step, or a host's job, reserves nothing more and compiles within the cores
+`BUILDS_CORES` names. A job that fits on no host waits in line and starts when
+a reservation ends, with no reading of any load; it says so each minute, which
+keeps a step's time limit from counting the wait. A reservation ends with the
+process that holds it. Waiting jobs go by priority, then in the order they
+began to wait, for each host: first the person's own builds (those run from a main checkout),
+then the builds of items placed first in the queue (`--priority first`), then
+every other job. A running job is never stopped to make room: the priority only
+decides which waiting job takes the cores that free up. `builds host list` and
+`builds health` show each host's reserved and total cores, what holds them and
+what waits. Memory pressure still holds a step (HOSTS). A build that holds an
 app checkout also holds the checkout's build guard, so no prune, floor or
 relief deletes the checkout's build files until the build ends.
 
@@ -2375,8 +2376,8 @@ built again.
                               <checkout>]
                               ([<lane>] until it holds a lock), and the build
                               fails if either lane fails, saying which. A lane takes the free lock of the checkout
-                              on the less loaded host first (load average per
-                              core, this Mac counted). The lane skips a host
+                              on the host with the most unreserved cores
+                              first (CORES, this Mac counted). The lane skips a host
                               that does not answer; the mac and ios lanes also
                               skip a host whose Xcode cannot start or whose
                               UI tests timed out turning on automation mode,

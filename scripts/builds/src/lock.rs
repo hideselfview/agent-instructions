@@ -439,6 +439,43 @@ impl Held {
         })
     }
 
+    /// Reserves the cores of <job> on this checkout's host for <step>, waiting
+    /// in line while the host has too few unreserved (reservations.rs), and
+    /// records that wait beside the lock. None when a takeover or an install
+    /// stopped this build while it waited.
+    pub fn take_cores(
+        &self,
+        step: &str,
+        job: crate::reservations::Job,
+    ) -> Result<Option<crate::reservations::Reservation>> {
+        let host = self.host()?;
+        let priority = if self.takes.first {
+            crate::reservations::Priority::Person
+        } else {
+            self.worktree
+                .as_deref()
+                .map_or(crate::reservations::Priority::Normal, |worktree| {
+                    crate::cargo_place::priority_in(&self.places, worktree)
+                })
+        };
+        let what = format!("{}'s {}, step {step}", self.repo, self.checkout);
+        crate::reservations::reserve(
+            &self.places,
+            &crate::reservations::Ask {
+                job,
+                priority,
+                what: &what,
+                hosts: &[crate::reservations::Capacity {
+                    host: host.name.clone(),
+                    cores: host.cores,
+                }],
+                preferred: None,
+            },
+            &|words| note(words),
+            &|| STOPPED.load(Ordering::SeqCst),
+        )
+    }
+
     /// This Mac's builds root, which keeps the data of its simulator devices
     /// (simulator.rs).
     pub fn builds_root(&self) -> crate::simulator::BuildsRoot {
@@ -637,7 +674,7 @@ struct Asked<'a, T> {
     asked: HashMap<String, std::result::Result<T, String>>,
 }
 
-type Loads<'a> = Asked<'a, f64>;
+type Loads<'a> = Asked<'a, u32>;
 type Screens<'a> = Asked<'a, Option<crate::host_display::WaitReason>>;
 
 impl<T: Clone> Asked<'_, T> {
@@ -663,20 +700,21 @@ impl<T: Clone> Asked<'_, T> {
 }
 
 impl Loads<'_> {
-    /// <host>'s load average per core, or what went wrong asking it. For
-    /// this Mac it adds one for each `builds cargo` run of an app build that
-    /// waits for a compile slot here (`compile_slots`): each is a machine's
-    /// worth of compiles that the load average does not show yet.
-    fn of(&mut self, host: &str) -> std::result::Result<f64, String> {
+    /// <host>'s cores that no reservation holds (reservations.rs), or what
+    /// went wrong asking whether it answers.
+    fn of(&mut self, host: &str) -> std::result::Result<u32, String> {
         let places = self.places;
         self.ask(host, |ssh, known| {
-            let load = host::probe(places, ssh, known).map(|probe| probe.load_per_core())?;
-            if known.name != host::LOCAL {
-                return Ok(load);
-            }
-            crate::compile_slots::waiting(places)
-                .map(|waiting| load + f64::from(waiting))
-                .map_err(|error| error.text())
+            let probe = host::probe(places, ssh, known)?;
+            crate::reservations::unreserved(
+                places,
+                &[crate::reservations::Capacity {
+                    host: known.name.clone(),
+                    cores: probe.cores,
+                }],
+            )
+            .map(|rooms| rooms[0].1)
+            .map_err(|error| error.text())
         })
     }
 }
@@ -728,7 +766,7 @@ impl Screens<'_> {
 }
 
 /// <entries> in the order a build tries their locks: the checkouts on the
-/// less loaded host first (load average per core; the order recorded breaks
+/// host with the most unreserved cores first (the order recorded breaks
 /// a tie), with no asking when every entry is on this Mac. An entry whose host
 /// does not answer is left out, and named in the second list.
 fn by_load(loads: &mut Loads, entries: Vec<String>) -> (Vec<String>, Vec<String>) {
@@ -747,7 +785,7 @@ fn by_load(loads: &mut Loads, entries: Vec<String>) -> (Vec<String>, Vec<String>
             Err(error) => skipped.push(format!("{entry} (host {host}: {error})")),
         }
     }
-    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ranked.sort_by_key(|(room, _)| std::cmp::Reverse(*room));
     (
         ranked.into_iter().map(|(_, entry)| entry).collect(),
         skipped,

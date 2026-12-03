@@ -386,8 +386,12 @@ HANDOFF, AUDITS AND FLAKY TESTS
 DISPATCH
 
 The coordinator's job is that work lands. While the queue holds work, every
-build host is busy: a host under its load band while items wait means
-something holds the work back, and the coordinator finds it and fixes it in
+build host is busy: a host with unreserved cores while items wait means
+something holds the work back. Each host's cores are its capacity, and every
+cargo run and app build step reserves some of them (`builds help`, CORES), so
+`builds host list` shows how many are reserved and what waits; waiting jobs
+take freed cores by priority (the person's builds, then items placed first,
+then the rest) and then by arrival, and no running job stops for another, and the coordinator finds it and fixes it in
 the same turn. Health shows some of what holds work back, never all of it
 (HEALTH CHECK).
 

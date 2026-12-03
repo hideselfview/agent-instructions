@@ -303,12 +303,35 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
     let project = cargo_place::text_variable(&env, APP_BUILD_PROJECT_VARIABLE)?;
     let runner = crate::lake_run::Runner::from_env(&env)?;
     let ssh = system.ssh();
-    let choice = match cargo_place::stays_here(args, tool, checkout.as_ref(), &env) {
-        Some(why) => {
+    let what = format!(
+        "builds cargo {} in {}",
+        subcommand.join(" "),
+        checkout
+            .as_ref()
+            .map_or(dir.clone(), |c| c.top.clone())
+            .display()
+    );
+    let priority = cargo_place::priority_of(&places, checkout.as_ref());
+    let say = |words: String| crate::output::note(words);
+    // A run that a step of an app build or a host's job started runs inside
+    // the cores that were reserved for it, and reserves none itself.
+    let inherited = inherited_cores(&env)?;
+    let (choice, mut reservation) = match (
+        inherited,
+        cargo_place::stays_here(args, tool, checkout.as_ref(), &env),
+    ) {
+        (Some(cores), _) => (
+            Choice::Here("the cores are reserved already".to_string()),
+            Reserved::Inherited(cores),
+        ),
+        (None, Some(why)) => {
             cargo_place::note_runs_here(named.as_deref(), &why);
-            Choice::Here(why)
+            (
+                Choice::Here(why),
+                Reserved::Held(reserve_here(&places, priority, &what, &say)?),
+            )
         }
-        None => {
+        (None, None) => {
             let checkout = checkout.as_ref().expect("a checkout was found");
             let key = key.as_ref().expect("a checkout was found");
             let warm;
@@ -328,15 +351,20 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
                     }
                 }
             };
-            let choice = cargo_place::choose(
+            let macos = crate::cargo_needs::macos_package(args, checkout, &dir)?;
+            let (choice, reserved) = cargo_place::choose(
                 &places,
                 &ssh,
                 Rules::from_env()?.floor_kib,
-                &checkout.repo(),
-                wanted,
-                tool.runs(&key.subcommand),
-                crate::cargo_needs::macos_package(args, checkout, &dir)?.as_deref(),
-                crate::app_timing::now(),
+                &cargo_place::Placing {
+                    repo: &checkout.repo(),
+                    wanted,
+                    runs: tool.runs(&key.subcommand),
+                    macos: macos.as_deref(),
+                    priority,
+                    what: &what,
+                },
+                &say,
             )?;
             // No host took the run, so it starts on this Mac, which starts
             // no new cargo run while its memory is short.
@@ -350,25 +378,23 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             {
                 fail!("stopped while waiting for this Mac's memory");
             }
-            choice
+            (choice, Reserved::Held(reserved))
         }
-    };
-    // A mutants run's jobs stay within the room under the load band of the
-    // machine that starts it. A host's job gets the host's cap here; a run on
-    // this Mac, whether the pick or a host's refusal left it here, gets this
-    // Mac's, where it starts (`mutants_args_here`).
-    let given = args;
-    let host_args;
-    let args = match (&choice, tool) {
-        (Choice::On(host, probe, _), cargo_place::CargoTool::Mutants) => {
-            host_args = mutants_args(given, probe.load[1], host.band_for(probe.cores));
-            &host_args[..]
-        }
-        _ => args,
     };
     let picked = match &choice {
         Choice::Here(_) => None,
         Choice::On(host, probe, _) => Some((host.name.clone(), probe.load())),
+    };
+    let cores = reservation.cores();
+    // A mutants run's jobs stay within the cores reserved for it.
+    let given = args;
+    let capped_args;
+    let args = match tool {
+        cargo_place::CargoTool::Mutants => {
+            capped_args = mutants_args(given, cores);
+            &capped_args[..]
+        }
+        _ => args,
     };
     let job = match checkout.as_ref() {
         Some(checkout) => cargo_place::start(
@@ -377,12 +403,21 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             choice,
             checkout,
             "cargo",
-            cargo_place::host_command(tool, args, checkout, &dir, &env),
+            cargo_place::host_command(args, checkout, &dir, &env, cores),
             &env,
         )?,
         None => None,
     };
-    // A host that refused the job leaves it to this Mac.
+    // A host that refused the job leaves it to this Mac, which reserves the
+    // cores the host's reservation held.
+    if job.is_none() && picked.is_some() {
+        drop(std::mem::replace(
+            &mut reservation,
+            Reserved::Inherited(cores),
+        ));
+        reservation = Reserved::Held(reserve_here(&places, priority, &what, &say)?);
+    }
+    let cores = reservation.cores();
     let (host, load) = match (&job, picked) {
         (Some(_), Some(picked)) => picked,
         _ => (LOCAL.to_string(), Load::here()),
@@ -398,22 +433,19 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env)
                 .and_then(|()| run_before_here(checkout.as_ref(), &env))
                 .and_then(|()| {
-                    // A host's job comes capped by this Mac (`CAPPED_VARIABLE`).
-                    let args = match env(crate::cargo_mutants::CAPPED_VARIABLE) {
-                        Some(_) => given.to_vec(),
-                        None => mutants_args_here(&places, given)?,
-                    };
+                    let args = mutants_args(given, cores);
                     run_mutants_here(&places, checkout.as_ref(), &args, &env)
                 })?
         }
-        None => take_compile_slot(&places, project.as_deref()).and_then(|_slot| {
-            // Held until cargo has exited.
+        None => {
+            // The reservation lasts until cargo has exited.
             prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env)
                 .and_then(|()| run_before_here(checkout.as_ref(), &env))
                 .and_then(|()| build_runner_here(&places, checkout.as_ref(), runner.as_ref(), &env))
                 .and_then(|runner| {
-                    let setup =
-                        CargoSetup::read(&places, checkout.as_ref(), &env)?.with_runner(runner);
+                    let setup = CargoSetup::read(&places, checkout.as_ref(), &env)?
+                        .with_runner(runner)
+                        .with_cores(cores);
                     run_here(
                         &places,
                         checkout.as_ref(),
@@ -423,8 +455,8 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
                         &setup,
                         &watch,
                     )
-                })
-        })?,
+                })?
+        }
         Some(job) => cargo_place::finish(job, &watch)?,
     };
     let tree = tree.and_then(|read| match read.join().expect("the read does not panic") {
@@ -717,6 +749,7 @@ fn run_here(
         .args(&args[subcommand.len()..])
         .env_remove(HOOK_CHECK_VARIABLE)
         .envs(setup.env())
+        .envs(setup.thread_env())
         .stdout(Stdio::piped())
         .stderr(if relayed {
             Stdio::piped()
@@ -758,23 +791,64 @@ fn run_here(
     Ok(Exited { code, lock_wait })
 }
 
-/// The slot a run that an app build's step started takes before it compiles on
-/// this machine (`compile_slots`); None for any other run, which compiles at
-/// once.
-fn take_compile_slot(
-    places: &Places,
-    app_build_project: Option<&str>,
-) -> Result<Option<crate::compile_slots::Slot>> {
-    if app_build_project.is_none() {
+/// The cores a run inherits from the step or the host's job that started it
+/// (`reservations::VARIABLE`), when it was started in one.
+fn inherited_cores(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result<Option<u32>> {
+    let Some(value) = cargo_place::text_variable(env, crate::reservations::VARIABLE)? else {
         return Ok(None);
+    };
+    match value.parse::<u32>() {
+        Ok(cores) if cores > 0 => Ok(Some(cores)),
+        _ => fail!(
+            "{} is {value:?}, not a number of cores",
+            crate::reservations::VARIABLE
+        ),
     }
-    crate::compile_slots::take(
+}
+
+/// The cores a run holds: the ones it reserved, or the ones it inherited.
+enum Reserved {
+    Inherited(u32),
+    Held(crate::reservations::Reservation),
+}
+
+impl Reserved {
+    fn cores(&self) -> u32 {
+        match self {
+            Reserved::Inherited(cores) => *cores,
+            Reserved::Held(held) => held.cores,
+        }
+    }
+}
+
+/// Reserves the cores of a cargo run on this Mac, waiting in line while it
+/// has none unreserved.
+pub fn reserve_here(
+    places: &Places,
+    priority: crate::reservations::Priority,
+    what: &str,
+    say: &dyn Fn(String),
+) -> Result<crate::reservations::Reservation> {
+    let local = crate::host::Host::local();
+    let hosts = [crate::reservations::Capacity {
+        host: local.name,
+        cores: local.cores,
+    }];
+    match crate::reservations::reserve(
         places,
-        &|| crate::compile_slots::room_here(places),
-        &crate::app_timing::now,
-        &|words| crate::output::note(words),
-    )
-    .map(Some)
+        &crate::reservations::Ask {
+            job: crate::reservations::Job::Cargo,
+            priority,
+            what,
+            hosts: &hosts,
+            preferred: None,
+        },
+        say,
+        &crate::lock::takeover_stopped,
+    )? {
+        Some(held) => Ok(held),
+        None => fail!("stopped while waiting for cores"),
+    }
 }
 
 /// What cargo gets from the checkout's role and from the caller's
@@ -788,6 +862,8 @@ struct CargoSetup {
     /// The variable that names the Lean runner and its path
     /// (`build_runner_here`).
     runner: Option<(String, std::path::PathBuf)>,
+    /// The cores the run may use: cargo's `build.jobs` and the test threads.
+    cores: Option<u32>,
 }
 
 impl CargoSetup {
@@ -815,13 +891,35 @@ impl CargoSetup {
             wrapper: crate::rustc_wrapper::cargo_env(env("RUSTC_WRAPPER").as_deref(), &places.home),
             workspace_wrapper,
             runner: None,
+            cores: None,
         })
+    }
+
+    /// This setup with the run capped to <cores>.
+    fn with_cores(mut self, cores: u32) -> CargoSetup {
+        self.config.push("--config".to_string());
+        self.config.push(format!("build.jobs={cores}"));
+        self.cores = Some(cores);
+        self
     }
 
     /// This setup with the Lean runner <runner>.
     fn with_runner(mut self, runner: Option<(String, std::path::PathBuf)>) -> CargoSetup {
         self.runner = runner;
         self
+    }
+
+    /// The test threads cargo's test programs get, unless the caller set
+    /// them: one for each reserved core.
+    fn thread_env(&self) -> Vec<(&'static str, String)> {
+        let Some(cores) = self.cores else {
+            return Vec::new();
+        };
+        ["RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"]
+            .into_iter()
+            .filter(|name| std::env::var_os(name).is_none())
+            .map(|name| (name, cores.to_string()))
+            .collect()
     }
 
     /// The environment variables cargo gets.
@@ -841,27 +939,14 @@ impl CargoSetup {
     }
 }
 
-/// <args> of a mutants run with its jobs capped by the room under <band> for
-/// a host whose 5-minute load average is <load>, saying so when it lowers
-/// them.
-fn mutants_args(args: &[String], load: f64, band: crate::host_band::Band) -> Vec<String> {
-    let (words, note) =
-        crate::cargo_mutants::capped(args, crate::cargo_mutants::jobs_cap(load, band));
+/// <args> of a mutants run with its jobs capped to <cores>, saying so when it
+/// lowers them.
+fn mutants_args(args: &[String], cores: u32) -> Vec<String> {
+    let (words, note) = crate::cargo_mutants::capped(args, cores);
     if let Some(note) = note {
         crate::output::note(note);
     }
     words
-}
-
-/// `mutants_args` for this Mac, with the band `builds host band local` set,
-/// or the shares of its cores.
-fn mutants_args_here(places: &Places, args: &[String]) -> Result<Vec<String>> {
-    let local = crate::host::local_host(places)?;
-    Ok(mutants_args(
-        args,
-        crate::procs::load_average()[1],
-        local.band_for(Load::here().cores),
-    ))
 }
 
 /// Runs `cargo mutants` here with the settings of the checkout's role as
@@ -891,6 +976,7 @@ fn run_mutants_here(
         .args(&args[1..])
         .env_remove(HOOK_CHECK_VARIABLE)
         .envs(setup.env())
+        .envs(setup.thread_env())
         .status()
         .context(|| "running cargo mutants".to_string())?;
     drop(guard);

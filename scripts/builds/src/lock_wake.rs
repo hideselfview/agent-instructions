@@ -251,6 +251,114 @@ pub fn wait_for_any_lock(
     taken
 }
 
+/// Off macOS no kqueue waits: builds places every job on a Mac.
+#[cfg(not(target_os = "macos"))]
+pub struct Change;
+
+#[cfg(not(target_os = "macos"))]
+impl Change {
+    pub fn start(_folder: &std::path::Path) -> Result<Change> {
+        fail!("builds reserves cores on a Mac, and this is not one")
+    }
+
+    pub fn wait(
+        &self,
+        _exits: &[i32],
+        _waiting_for: &str,
+        _stopped: &dyn Fn() -> bool,
+    ) -> Result<bool> {
+        unreachable!("Change::start fails off macOS")
+    }
+}
+
+/// A wait for a folder to change or a process to exit, which a signal ends
+/// as it ends the waits above. The watch of the folder starts with
+/// `Change::start`, before the caller reads the state the folder records,
+/// so a change made after that reading is reported whenever it came.
+#[cfg(target_os = "macos")]
+pub struct Change {
+    wake: Wake,
+    _folder: std::os::fd::OwnedFd,
+}
+
+#[cfg(target_os = "macos")]
+impl Change {
+    /// Starts watching <folder>, which exists, for entries added, removed or
+    /// renamed in it.
+    pub fn start(folder: &std::path::Path) -> Result<Change> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::ffi::OsStrExt;
+        let wake = Wake::new(libc::SIGUSR2)?;
+        let path = std::ffi::CString::new(folder.as_os_str().as_bytes())
+            .map_err(|_| crate::fail::Fail::Message(format!("{} holds a NUL", folder.display())))?;
+        // SAFETY: open returns a new descriptor or -1.
+        let fd = unsafe { libc::open(path.as_ptr(), libc::O_EVTONLY | libc::O_CLOEXEC) };
+        if fd < 0 {
+            fail!(
+                "watching {}: {}",
+                folder.display(),
+                std::io::Error::last_os_error()
+            );
+        }
+        // SAFETY: fd is a descriptor this function just opened.
+        let folder_fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+        wake.kqueue
+            .change(&[event(
+                folder_fd.as_raw_fd() as usize,
+                libc::EVFILT_VNODE,
+                libc::EV_ADD | libc::EV_CLEAR,
+                libc::NOTE_WRITE | libc::NOTE_DELETE | libc::NOTE_RENAME | libc::NOTE_LINK,
+            )])
+            .context(|| format!("watching {}", folder.display()))?;
+        Ok(Change {
+            wake,
+            _folder: folder_fd,
+        })
+    }
+
+    /// Blocks until the folder changed since `start` or since the last
+    /// `wait`, or a process of <exits> exits (one that has exited already
+    /// counts), and returns true; returns false as soon as <stopped> says a
+    /// takeover stopped this build. A stop signal fails the wait (lock.rs
+    /// `refuse_when_stopped`), saying the build <waiting_for>.
+    pub fn wait(
+        &self,
+        exits: &[i32],
+        waiting_for: &str,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<bool> {
+        for pid in exits {
+            if self.wake.kqueue.watch_exit(*pid).is_err() {
+                // The process is gone: what it held is free to read again.
+                return Ok(true);
+            }
+        }
+        let mut events = [event(0, 0, 0, 0); 8];
+        loop {
+            if stopped() {
+                return Ok(false);
+            }
+            crate::lock::refuse_when_stopped(&format!("waited for {waiting_for}"))?;
+            let reported = self
+                .wake
+                .kqueue
+                .wait(&mut events, None)
+                .context(|| "Builds could not wait for a change".to_string())?;
+            let mut changed = false;
+            for event in reported {
+                match event.filter {
+                    libc::EVFILT_SIGNAL => crate::lock::signal_reported(event.ident as libc::c_int),
+                    libc::EVFILT_VNODE | libc::EVFILT_PROC => changed = true,
+                    _ => {}
+                }
+            }
+            if changed {
+                return Ok(true);
+            }
+        }
+    }
+}
+
 impl Drop for Wake {
     fn drop(&mut self) {
         unsafe {

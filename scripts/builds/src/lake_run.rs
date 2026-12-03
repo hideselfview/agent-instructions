@@ -39,25 +39,40 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
     let env = |name: &str| std::env::var_os(name);
     let named = cargo_place::named_host(&env)?;
     let ssh = system.ssh();
-    let choice = match stays_here(args, checkout.as_ref()) {
+    let what = format!(
+        "builds lake in {}",
+        checkout
+            .as_ref()
+            .map_or(dir.clone(), |c| c.top.clone())
+            .display()
+    );
+    let priority = cargo_place::priority_of(&places, checkout.as_ref());
+    let say = |words: String| crate::output::note(words);
+    let (choice, mut reservation) = match stays_here(args, checkout.as_ref()) {
         Some(why) => {
             cargo_place::note_runs_here(named.as_deref(), &why);
-            Choice::Here(why)
+            let held = crate::cargo_run::reserve_here(&places, priority, &what, &say)?;
+            (Choice::Here(why), held)
         }
         None => cargo_place::choose(
             &places,
             &ssh,
             Rules::from_env()?.floor_kib,
-            &checkout.as_ref().expect("a checkout was found").repo(),
-            match named.as_deref() {
-                Some(name) => cargo_place::Wanted::Named(name),
-                None => cargo_place::Wanted::Room,
+            &cargo_place::Placing {
+                repo: &checkout.as_ref().expect("a checkout was found").repo(),
+                wanted: match named.as_deref() {
+                    Some(name) => cargo_place::Wanted::Named(name),
+                    None => cargo_place::Wanted::Room,
+                },
+                runs: Runs::Lake,
+                macos: None,
+                priority,
+                what: &what,
             },
-            Runs::Lake,
-            None,
-            crate::app_timing::now(),
+            &say,
         )?,
     };
+    let remote = matches!(choice, Choice::On(..));
     let job = match &checkout {
         Some(checkout) => cargo_place::start(
             &places,
@@ -70,6 +85,13 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
         )?,
         None => None,
     };
+    // A host that refused the job leaves it to this Mac, which reserves its
+    // own cores in place of the host's.
+    if job.is_none() && remote {
+        drop(reservation);
+        reservation = crate::cargo_run::reserve_here(&places, priority, &what, &say)?;
+    }
+    let _reserved = reservation;
     let code = match job {
         Some(job) => cargo_place::finish_untimed(job)?,
         None => run_here(&places, checkout.as_ref(), &dir, args, &env)?,

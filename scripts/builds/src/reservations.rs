@@ -1,0 +1,588 @@
+//! Core reservations, the way Kubernetes schedules by CPU requests. Each host
+//! has its cores as capacity. Every `builds cargo` run and every step of an
+//! app build asks for a number of cores (`Job`), gets placed on a host whose
+//! unreserved cores cover it, and runs capped to that number: cargo's `-j`,
+//! the test threads, and `BUILDS_CORES` for the commands of a step, which pass
+//! it to xcodebuild's `-jobs` and Gradle's `--max-workers`. A job that fits
+//! nowhere waits in line, and starts when a reservation ends. No load average
+//! decides anything.
+//!
+//! This Mac places every job, so the ledger is a folder here, `reservations`
+//! beside the file `hosts`: one file per reservation, `reserved.<pid>.<n>`,
+//! named by the process that holds it, and one file per job that waits,
+//! `waiting.<time>.<pid>.<n>`. A reservation counts while its process runs,
+//! and a read of the folder deletes the file of one that ended
+//! (`live_runs`). A placement takes the folder's lock before it reads the
+//! ledger and keeps it until it has written its reservation, so the sum of
+//! the reservations on a host never passes its cores however many jobs ask at
+//! once.
+//!
+//! Waiting jobs go by priority (`Priority`: the person's builds, then those of
+//! items placed first, then the rest), and within a priority in the order they
+//! began to wait, for each host: a job takes no host that a job ahead of it
+//! still waits for. A running job is never stopped to make room.
+//! A waiting job sleeps in a kqueue that watches the folder and the processes
+//! that hold reservations (lock_wake.rs `Change`), and reads the ledger again
+//! when an entry is added or removed or a holder exits.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::fail;
+use crate::fail::{Context, Result};
+use crate::output::note;
+use crate::places::Places;
+
+/// Cores a `builds cargo` run asks for: a build, test or lint run.
+pub const CARGO: u32 = 4;
+/// Cores an app build's xcodebuild step asks for.
+pub const XCODEBUILD: u32 = 4;
+/// Cores an app build's Gradle step asks for.
+pub const GRADLE: u32 = 4;
+/// Cores an app build's simulator or shots step asks for.
+pub const SIMULATOR: u32 = 2;
+
+/// The variable that tells the commands of a step, and the `builds cargo` runs
+/// among them, how many cores the step reserved. A command that starts a
+/// build tool passes it on: xcodebuild's `-jobs`, Gradle's `--max-workers`,
+/// the number of test threads.
+pub const VARIABLE: &str = "BUILDS_CORES";
+
+/// How often a waiting job says that it still waits. A step's time limit
+/// counts from its last output, so a job in line is not a stuck one.
+const SAY_EVERY_SECONDS: i64 = 60;
+
+/// What a job is, which sets how many cores it asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    Cargo,
+    Xcodebuild,
+    Gradle,
+    Simulator,
+}
+
+impl Job {
+    /// The cores the job asks for, before the host's own cores cap them.
+    pub fn cores(self) -> u32 {
+        match self {
+            Job::Cargo => CARGO,
+            Job::Xcodebuild => XCODEBUILD,
+            Job::Gradle => GRADLE,
+            Job::Simulator => SIMULATOR,
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Job::Cargo => "cargo",
+            Job::Xcodebuild => "xcodebuild",
+            Job::Gradle => "gradle",
+            Job::Simulator => "simulator",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Job> {
+        [Job::Cargo, Job::Xcodebuild, Job::Gradle, Job::Simulator]
+            .into_iter()
+            .find(|job| job.word() == word)
+    }
+}
+
+/// Which jobs take cores that free up first, the way Kubernetes priority
+/// classes order pending pods. A running job is never stopped to make room:
+/// the priority only decides which waiting job takes the cores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    /// The person's own builds: those with no owner, run from a main checkout.
+    Person,
+    /// The builds of items placed first in the queue (`--priority first`).
+    First,
+    /// Every other job.
+    Normal,
+}
+
+impl Priority {
+    fn word(self) -> &'static str {
+        match self {
+            Priority::Person => "person",
+            Priority::First => "first",
+            Priority::Normal => "normal",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Priority> {
+        [Priority::Person, Priority::First, Priority::Normal]
+            .into_iter()
+            .find(|priority| priority.word() == word)
+    }
+}
+
+/// A host and the cores it has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Capacity {
+    pub host: String,
+    pub cores: u32,
+}
+
+impl Capacity {
+    /// The cores <job> reserves on this host: what it asks for, at most the
+    /// host's cores, and at least one.
+    pub fn request(&self, job: Job) -> u32 {
+        job.cores().min(self.cores).max(1)
+    }
+}
+
+/// What a job asks for.
+pub struct Ask<'a> {
+    pub job: Job,
+    pub priority: Priority,
+    /// What the job is, for a line that names who holds or waits for cores:
+    /// "bae's mac-1, step test".
+    pub what: &'a str,
+    /// The hosts that can take the job, in the order that breaks a tie: this
+    /// Mac first.
+    pub hosts: &'a [Capacity],
+    /// The host the job prefers while it has room for the job: the warm host
+    /// of a cargo run, the host of an agent's own checkout.
+    pub preferred: Option<&'a str>,
+}
+
+/// The cores a job holds on a host until the value drops, which deletes the
+/// ledger's record of them.
+#[derive(Debug)]
+pub struct Reservation {
+    path: PathBuf,
+    pub host: String,
+    pub cores: u32,
+}
+
+impl Reservation {
+    /// A reservation of <cores> of <host> whose record is <path>, which a
+    /// test wrote.
+    #[cfg(test)]
+    pub fn for_test(path: PathBuf, host: &str, cores: u32) -> Reservation {
+        Reservation {
+            path,
+            host: host.to_string(),
+            cores,
+        }
+    }
+}
+
+impl Drop for Reservation {
+    /// A file that stays counts the cores until its process ends, which makes
+    /// the jobs behind it wait, so a failure to remove it says so.
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_file(&self.path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            note(format!(
+                "builds could not remove {}, which keeps {} cores of {} reserved until this process ends: {error}",
+                self.path.display(),
+                self.cores,
+                self.host
+            ));
+        }
+    }
+}
+
+/// A job's record while it waits; dropping it deletes the file.
+struct Waiting {
+    path: PathBuf,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// A reservation in the ledger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub pid: i32,
+    pub host: String,
+    pub cores: u32,
+    pub job: Job,
+    pub what: String,
+}
+
+/// A job that waits in the ledger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiter {
+    pub pid: i32,
+    /// When it began to wait, in nanoseconds since 1970.
+    pub joined: u128,
+    number: u64,
+    pub priority: Priority,
+    pub job: Job,
+    pub what: String,
+    /// The hosts that can take it.
+    pub hosts: Vec<String>,
+}
+
+impl Waiter {
+    /// Where the job stands in line: by priority, then by when it began to
+    /// wait.
+    fn order(&self) -> (Priority, u128, i32, u64) {
+        (self.priority, self.joined, self.pid, self.number)
+    }
+}
+
+/// The reservations and the waiting jobs, the waiting ones in the order they
+/// began to wait.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ledger {
+    pub reserved: Vec<Held>,
+    pub waiting: Vec<Waiter>,
+}
+
+impl Ledger {
+    /// The cores reserved on each host.
+    pub fn reserved_on(&self) -> HashMap<String, u32> {
+        let mut reserved = HashMap::new();
+        for held in &self.reserved {
+            *reserved.entry(held.host.clone()).or_insert(0) += held.cores;
+        }
+        reserved
+    }
+}
+
+/// How many files this process has made, so that two reservations of one
+/// process have two names.
+static MADE: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn dir_of(places: &Places) -> PathBuf {
+    crate::host::hosts_file(places).with_file_name("reservations")
+}
+
+enum Name {
+    Reserved,
+    Waiting { joined: u128, number: u64 },
+}
+
+/// What a file name in the ledger's folder says: the process, and a
+/// reservation or a waiting job. None for a file that names neither.
+fn parse(name: &str) -> Option<(i32, Name)> {
+    let mut parts = name.split('.');
+    let named = match parts.next()? {
+        "reserved" => {
+            let pid = parts.next()?.parse().ok()?;
+            parts.next()?.parse::<u64>().ok()?;
+            (pid, Name::Reserved)
+        }
+        "waiting" => {
+            let joined = parts.next()?.parse().ok()?;
+            let pid = parts.next()?.parse().ok()?;
+            let number = parts.next()?.parse().ok()?;
+            (pid, Name::Waiting { joined, number })
+        }
+        _ => return None,
+    };
+    parts.next().is_none().then_some(named)
+}
+
+/// The files in the record folder <dir> that name a run whose process runs,
+/// each with what <read> made of its name: the run's pid and what else the
+/// name says, or None for a file that names no run. The file of a run whose
+/// process ended is deleted.
+pub fn live_runs<T>(
+    dir: &Path,
+    read: impl Fn(&str) -> Option<(i32, T)>,
+) -> Result<Vec<(PathBuf, T)>> {
+    let mut live = Vec::new();
+    let entries = std::fs::read_dir(dir).context(|| format!("listing {}", dir.display()))?;
+    for entry in entries {
+        let path = entry
+            .context(|| format!("listing {}", dir.display()))?
+            .path();
+        let Some((pid, named)) = read(&crate::checkout::file_name(&path)) else {
+            continue;
+        };
+        if !crate::procs::runs(pid) {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => fail!("removing {}: {error}", path.display()),
+            }
+            continue;
+        }
+        live.push((path, named));
+    }
+    Ok(live)
+}
+
+/// Writes <text> to <path> whole: no reader sees part of it.
+fn write_whole(path: &Path, text: &str) -> Result<()> {
+    let part = path.with_file_name(format!(".{}", crate::checkout::file_name(path)));
+    std::fs::write(&part, text).context(|| format!("writing {}", part.display()))?;
+    std::fs::rename(&part, path).context(|| format!("replacing {}", path.display()))
+}
+
+/// One line of a record: its fields without tabs and newlines, which separate
+/// them.
+fn field(text: &str) -> String {
+    text.replace(['\t', '\n'], " ")
+}
+
+/// The ledger, read under the folder's lock <_lock>, which the caller holds.
+fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
+    let mut ledger = Ledger::default();
+    for (path, (pid, name)) in live_runs(dir, |file| {
+        parse(file).map(|(pid, name)| (pid, (pid, name)))
+    })? {
+        // A holder that ended its reservation removed the file after the
+        // listing.
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => fail!("reading {}: {error}", path.display()),
+        };
+        let fields: Vec<&str> = text.trim_end_matches('\n').split('\t').collect();
+        match (name, &fields[..]) {
+            (Name::Reserved, [host, cores, job, what]) => {
+                let (Ok(cores), Some(job)) = (cores.parse(), Job::parse(job)) else {
+                    fail!("{} is not a reservation: {text:?}", path.display());
+                };
+                ledger.reserved.push(Held {
+                    pid,
+                    host: host.to_string(),
+                    cores,
+                    job,
+                    what: what.to_string(),
+                });
+            }
+            (Name::Waiting { joined, number }, [priority, job, what, hosts]) => {
+                let (Some(job), Some(priority)) = (Job::parse(job), Priority::parse(priority))
+                else {
+                    fail!("{} is not a waiting job: {text:?}", path.display());
+                };
+                ledger.waiting.push(Waiter {
+                    pid,
+                    joined,
+                    number,
+                    priority,
+                    job,
+                    what: what.to_string(),
+                    hosts: hosts.split(',').map(str::to_string).collect(),
+                });
+            }
+            _ => fail!("{} is no record of the ledger: {text:?}", path.display()),
+        }
+    }
+    ledger.waiting.sort_by_key(Waiter::order);
+    Ok(ledger)
+}
+
+/// The ledger's folder and lock for <places>.
+fn open(places: &Places) -> Result<(PathBuf, std::fs::File)> {
+    let dir = dir_of(places);
+    std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
+    let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
+    Ok((dir, lock))
+}
+
+/// The ledger now.
+pub fn read(places: &Places) -> Result<Ledger> {
+    let (dir, lock) = open(places)?;
+    read_locked(&dir, &lock)
+}
+
+/// How many cores each of <hosts> has no reservation on, in the order of
+/// <hosts>.
+pub fn unreserved(places: &Places, hosts: &[Capacity]) -> Result<Vec<(String, u32)>> {
+    let reserved = read(places)?.reserved_on();
+    Ok(hosts
+        .iter()
+        .map(|host| {
+            let used = reserved.get(&host.host).copied().unwrap_or(0);
+            (host.host.clone(), host.cores.saturating_sub(used))
+        })
+        .collect())
+}
+
+/// The host <ask> gets, with the cores reserved on it, given the cores
+/// <reserved> on each host and the hosts <taken> that jobs ahead in line wait
+/// for: the preferred host when it has room for the job, else the one with
+/// the most unreserved cores that has room (the first of those in the order
+/// of the hosts on a tie). None when no host has room.
+fn place(ask: &Ask, reserved: &HashMap<String, u32>, taken: &[&str]) -> Option<(String, u32)> {
+    let mut fitting: Vec<(&Capacity, u32, u32)> = Vec::new();
+    for host in ask.hosts {
+        if taken.contains(&host.host.as_str()) {
+            continue;
+        }
+        let used = reserved.get(&host.host).copied().unwrap_or(0);
+        let free = host.cores.saturating_sub(used);
+        let need = host.request(ask.job);
+        if free >= need {
+            fitting.push((host, need, free));
+        }
+    }
+    let chosen = fitting
+        .iter()
+        .find(|(host, ..)| Some(host.host.as_str()) == ask.preferred)
+        .or_else(|| {
+            // The first of the hosts with the most free cores.
+            fitting.iter().fold(
+                None,
+                |best: Option<&(&Capacity, u32, u32)>, next| match best {
+                    Some(best) if best.2 >= next.2 => Some(best),
+                    _ => Some(next),
+                },
+            )
+        })?;
+    Some((chosen.0.host.clone(), chosen.1))
+}
+
+/// Joins the line, waits until a host of <ask> has room, and returns the
+/// reservation. <say> says that the job waits, at first and again each
+/// minute. Returns None when <stopped> says a takeover stopped this build
+/// while it waited. A stop signal fails the wait.
+pub fn reserve(
+    places: &Places,
+    ask: &Ask,
+    say: &dyn Fn(String),
+    stopped: &dyn Fn() -> bool,
+) -> Result<Option<Reservation>> {
+    if ask.hosts.is_empty() {
+        fail!("no host can take {}", ask.what);
+    }
+    let (dir, lock) = open(places)?;
+    drop(lock);
+    let pid = std::process::id();
+    let number = MADE.fetch_add(1, Ordering::SeqCst);
+    let joined = crate::job_claim::now_nanos();
+    let waiting = dir.join(format!("waiting.{joined:040}.{pid}.{number}"));
+    let hosts: Vec<&str> = ask.hosts.iter().map(|host| host.host.as_str()).collect();
+    write_whole(
+        &waiting,
+        &format!(
+            "{}\t{}\t{}\t{}\n",
+            ask.priority.word(),
+            ask.job.word(),
+            field(ask.what),
+            hosts.join(",")
+        ),
+    )?;
+    // Deleted unless the job takes its reservation: a failure on the way
+    // leaves no file of a job that waits for nothing.
+    let pending = Waiting { path: waiting };
+    let mut said: Option<i64> = None;
+    loop {
+        // The watch starts before the ledger is read, so a change made after
+        // the reading wakes the wait.
+        let change = crate::lock_wake::Change::start(&dir)?;
+        let exits: Vec<i32>;
+        {
+            let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
+            let ledger = read_locked(&dir, &lock)?;
+            let mine = (ask.priority, joined, pid as i32, number);
+            let ahead: Vec<&Waiter> = ledger
+                .waiting
+                .iter()
+                .filter(|waiter| waiter.order() < mine)
+                .collect();
+            let taken: Vec<&str> = ahead
+                .iter()
+                .flat_map(|waiter| waiter.hosts.iter().map(String::as_str))
+                .collect();
+            if let Some((host, cores)) = place(ask, &ledger.reserved_on(), &taken) {
+                let path = dir.join(format!("reserved.{pid}.{number}"));
+                write_whole(
+                    &path,
+                    &format!("{host}\t{cores}\t{}\t{}\n", ask.job.word(), field(ask.what)),
+                )?;
+                drop(pending);
+                return Ok(Some(Reservation { path, host, cores }));
+            }
+            let now = crate::app_timing::now();
+            if said.is_none_or(|at| now - at >= SAY_EVERY_SECONDS) {
+                said = Some(now);
+                say(format!(
+                    "{}: {} ahead in line, and no host has {} unreserved to take it ({})",
+                    ask.what,
+                    ahead.len(),
+                    crate::text::counted(
+                        ask.hosts
+                            .iter()
+                            .map(|host| host.request(ask.job))
+                            .min()
+                            .unwrap_or(1) as usize,
+                        "core",
+                        "cores"
+                    ),
+                    describe(ask.hosts, &ledger)
+                ));
+            }
+            exits = ledger.reserved.iter().map(|held| held.pid).collect();
+        }
+        if !change.wait(&exits, ask.what, stopped)? {
+            return Ok(None);
+        }
+    }
+}
+
+/// Each of <hosts> with its reserved and total cores, and what holds them:
+/// "m1 has 8 of 10 cores reserved (bae's mac-1, step test: 4)".
+fn describe(hosts: &[Capacity], ledger: &Ledger) -> String {
+    let reserved = ledger.reserved_on();
+    hosts
+        .iter()
+        .map(|host| {
+            let holders: Vec<String> = ledger
+                .reserved
+                .iter()
+                .filter(|held| held.host == host.host)
+                .map(|held| format!("{}: {}", held.what, held.cores))
+                .collect();
+            format!(
+                "{} has {} of {} cores reserved{}",
+                host.host,
+                reserved.get(&host.host).copied().unwrap_or(0),
+                host.cores,
+                if holders.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", holders.join("; "))
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The lines that say, for each of <hosts>, how many of its cores are
+/// reserved and by what, and which jobs wait for it: for `builds host list`
+/// and health.
+pub fn lines(places: &Places, hosts: &[Capacity]) -> Result<Vec<String>> {
+    let dir = dir_of(places);
+    if !dir.is_dir() {
+        return Ok(hosts
+            .iter()
+            .map(|host| format!("{} has 0 of {} cores reserved", host.host, host.cores))
+            .collect());
+    }
+    let ledger = read(places)?;
+    let mut lines = Vec::new();
+    for host in hosts {
+        let capacity = std::slice::from_ref(host);
+        let mut line = describe(capacity, &ledger);
+        let waiting: Vec<String> = ledger
+            .waiting
+            .iter()
+            .filter(|waiter| waiter.hosts.contains(&host.host))
+            .map(|waiter| format!("{} ({})", waiter.what, waiter.job.word()))
+            .collect();
+        if !waiting.is_empty() {
+            line.push_str(&format!("; waiting: {}", waiting.join(", ")));
+        }
+        lines.push(line);
+    }
+    Ok(lines)
+}
+
+#[cfg(test)]
+#[path = "reservations_tests.rs"]
+mod tests;

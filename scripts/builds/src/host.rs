@@ -380,12 +380,6 @@ impl Probe {
         self.load[0] / f64::from(self.cores.max(1))
     }
 
-    /// The cores nothing is using: the cores minus the one-minute load
-    /// average, below zero for a host with more work than cores.
-    pub fn room(&self) -> f64 {
-        f64::from(self.cores) - self.load[0]
-    }
-
     /// The cores the host can run more work on: its cores times the share of
     /// its CPU that sat idle, and none while the kernel reports memory
     /// pressure at warning or critical, since more builds would then swap.
@@ -396,13 +390,6 @@ impl Probe {
             return 0.0;
         }
         f64::from(self.cores) * self.cpu_idle_percent / 100.0
-    }
-
-    /// `room`, less the load of <runs> builds that started too recently
-    /// for the load average to show them (cargo_starts.rs): cargo runs one
-    /// compile job per core, so each counts as the host's cores.
-    pub fn room_after(&self, runs: u32) -> f64 {
-        self.room() - f64::from(runs) * f64::from(self.cores)
     }
 }
 
@@ -1338,77 +1325,31 @@ pub fn has_what_runs_needs(
     Ok(())
 }
 
-/// The hosts a cargo build may run on, each with its probe, the one with the
-/// most room first: the reachable hosts above the free-disk floor with a
-/// measured core speed (and the programs the run needs: `takes_run`),
-/// ordered by `Probe::room_after`, given the number of runs that <recent>
-/// counts on each host, times the host's core speed against this Mac's.
-/// Hosts whose weighed room is equal to the hundredth of a core keep the
-/// order they came in, and `all` puts this Mac first, so this Mac wins a tie.
-/// The line says why, with every host's room, recent runs and speed and each
-/// host that was left out. A host left out is not a
-/// failure: the caller runs on the next, and on this Mac when none is left.
-pub fn rank_by_room(
+/// The hosts a cargo build may run on, each with its probe, in the order of
+/// <hosts> (`all` puts this Mac first): the reachable hosts above the
+/// free-disk floor with a measured core speed (and the programs the run
+/// needs: `takes_run`). The line says why, with each host's cores and each
+/// host that was left out. A host left out is not a failure: the caller runs
+/// on another, and on this Mac when none is left.
+pub fn takes_runs(
     hosts: &[(Host, std::result::Result<Probe, String>)],
     floor_kib: u64,
-    recent: &crate::cargo_starts::Recent,
     runs: Runs,
 ) -> (Vec<(Host, Probe)>, String) {
     let mut skipped = Vec::new();
-    let mut fits: Vec<(&Host, &Probe, f64)> = Vec::new();
+    let mut fits: Vec<(Host, Probe)> = Vec::new();
     for (host, probe) in hosts {
         match takes_run(host, probe, floor_kib, runs) {
-            Ok((probe, speed)) => fits.push((host, probe, speed)),
+            Ok((probe, _speed)) => fits.push((host.clone(), probe.clone())),
             Err(why) => skipped.push(why.to_string()),
         }
     }
-    let runs = |host: &Host| recent.get(&host.name).copied().unwrap_or(0);
-    // A host's free cores, each counted at its speed against this Mac's: a
-    // job finishes first where this is largest. For a host with more work
-    // than cores, the ranking divides the excess by the host's speed
-    // instead, since a slower host takes longer to work through it.
-    let weighed = |host: &Host, probe: &Probe, speed: f64| {
-        let room = probe.room_after(runs(host));
-        if room >= 0.0 {
-            room * speed
-        } else {
-            room / speed
-        }
-    };
-    let hundredths = |host: &Host, probe: &Probe, speed: f64| {
-        (weighed(host, probe, speed) * 100.0).round() as i64
-    };
-    fits.sort_by_key(|(host, probe, speed)| std::cmp::Reverse(hundredths(host, probe, *speed)));
     let mut why: Vec<String> = fits
         .iter()
-        .map(|(host, probe, speed)| {
-            let at_speed = format!(
-                "worth {:.1} of this Mac's cores at {:.2} times its speed",
-                weighed(host, probe, *speed),
-                speed
-            );
-            match runs(host) {
-                0 => format!(
-                    "{} has {:.1} cores of room, {at_speed}",
-                    host.name,
-                    probe.room()
-                ),
-                started => format!(
-                    "{} has {:.1} cores of room after {} that started in the last minute, {at_speed}",
-                    host.name,
-                    probe.room_after(started),
-                    crate::text::counted(started as usize, "build", "builds")
-                ),
-            }
-        })
+        .map(|(host, probe)| format!("{} has {} cores", host.name, probe.cores))
         .collect();
     why.extend(skipped);
-    (
-        fits.into_iter()
-            .map(|(host, probe, _)| (host.clone(), probe.clone()))
-            .collect(),
-        why.join("; "),
-    )
+    (fits, why.join("; "))
 }
 
 /// Asks every host at the same time.
@@ -1514,8 +1455,19 @@ pub fn cmd_cache(tool: &Tool) -> Result<()> {
 
 /// `builds host list`.
 pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
-    for (host, probe) in probe_all(&tool.places, ssh, all(&tool.places)?) {
-        crate::output::answer_line(list_line(&host, &probe));
+    let probed = probe_all(&tool.places, ssh, all(&tool.places)?);
+    for (host, probe) in &probed {
+        crate::output::answer_line(list_line(host, probe));
+    }
+    let capacities: Vec<crate::reservations::Capacity> = probed
+        .iter()
+        .map(|(host, probe)| crate::reservations::Capacity {
+            host: host.name.clone(),
+            cores: probe.as_ref().map_or(host.cores, |probe| probe.cores),
+        })
+        .collect();
+    for line in crate::reservations::lines(&tool.places, &capacities)? {
+        crate::output::answer_line(format!("cores: {line}"));
     }
     Ok(())
 }

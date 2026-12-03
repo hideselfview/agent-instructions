@@ -163,6 +163,9 @@ pub struct Health {
     pub locks: Vec<LockHealth>,
     /// Each lane's one queue.
     pub queues: Vec<LaneQueue>,
+    /// Each host's reserved and total cores, and the jobs that wait for them
+    /// (reservations.rs), one line each.
+    pub reserved_cores: Vec<String>,
     /// What needs acting on, one line each; empty when nothing does.
     pub findings: Vec<Finding>,
     /// The work with commits waiting to land and no claim, one entry for
@@ -510,6 +513,9 @@ pub struct Machine {
     pub claude_sessions: Vec<crate::claude_sessions::Running>,
     pub locks: Vec<LockHealth>,
     pub queues: Vec<LaneQueue>,
+    /// Each host's reserved and total cores, and the jobs that wait for them
+    /// (reservations.rs), one line each.
+    pub reserved_cores: Vec<String>,
 }
 
 /// What the sccache server on this Mac says now: its count of executed
@@ -856,6 +862,7 @@ pub fn sample(
     );
     let (agents, unread_agents) = crate::model_tier::read(&processes, &sessions, places);
     unread.extend(unread_agents);
+    let reserved_cores = reserved_cores(machine, &mut unread);
     Ok(Machine {
         at: now,
         load: load_average(),
@@ -876,7 +883,34 @@ pub fn sample(
         claude_sessions,
         locks: held,
         queues,
+        reserved_cores,
     })
+}
+
+/// The lines that say each host's reserved and total cores, and what waits
+/// for them (`reservations::lines`); what cannot be read goes to <unread>.
+fn reserved_cores(machine: &crate::places::Places, unread: &mut Vec<String>) -> Vec<String> {
+    let lines = crate::host::all(machine)
+        .map(|hosts| {
+            hosts
+                .into_iter()
+                .map(|host| crate::reservations::Capacity {
+                    host: host.name,
+                    cores: host.cores,
+                })
+                .collect::<Vec<_>>()
+        })
+        .and_then(|hosts| crate::reservations::lines(machine, &hosts));
+    match lines {
+        Ok(lines) => lines,
+        Err(error) => {
+            unread.push(format!(
+                "{}, so health cannot tell which cores are reserved",
+                error.text()
+            ));
+            Vec::new()
+        }
+    }
 }
 
 /// The label of the checkout the working directory of process <pid> is in.
@@ -1220,6 +1254,7 @@ pub fn assess(
         worktrees,
         locks: machine.locks,
         queues: machine.queues,
+        reserved_cores: machine.reserved_cores,
         findings,
         leftover,
         schedule_needed,
@@ -1876,6 +1911,9 @@ pub fn lines(health: &Health) -> Vec<String> {
             q.lane.word(),
             q.queue.len()
         ));
+    }
+    for line in &health.reserved_cores {
+        out.push(format!("cores: {line}"));
     }
     if health.findings.is_empty() {
         out.push("needs action: nothing".to_string());
@@ -2866,6 +2904,7 @@ mod tests {
                 shells: Shells::default(),
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
+                reserved_cores: Vec::new(),
                 locks: Vec::new(),
                 queues: Vec::new(),
             },
@@ -2952,6 +2991,7 @@ mod tests {
                 shells: Shells::default(),
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
+                reserved_cores: Vec::new(),
                 locks: vec![held],
                 queues: Vec::new(),
             },
@@ -3009,6 +3049,7 @@ mod tests {
                     shells: Shells::default(),
                     agents: Vec::new(),
                     claude_sessions: Vec::new(),
+                    reserved_cores: Vec::new(),
                     locks: Vec::new(),
                     queues: Vec::new(),
                 },
@@ -3078,6 +3119,7 @@ mod tests {
                 shells: Shells::default(),
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
+                reserved_cores: Vec::new(),
                 locks: Vec::new(),
                 queues: Vec::new(),
             };
@@ -3201,6 +3243,7 @@ mod tests {
             shells: Shells::default(),
             agents: Vec::new(),
             claude_sessions: Vec::new(),
+            reserved_cores: Vec::new(),
             locks: Vec::new(),
             queues: Vec::new(),
         };
@@ -3287,6 +3330,7 @@ mod tests {
                 shells: Shells::default(),
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
+                reserved_cores: Vec::new(),
                 locks: Vec::new(),
                 queues: Vec::new(),
             };
@@ -3370,6 +3414,7 @@ mod tests {
                 shells: Shells::default(),
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
+                reserved_cores: Vec::new(),
                 locks: Vec::new(),
                 queues: Vec::new(),
             };
@@ -3500,6 +3545,7 @@ mod tests {
                 shells: Shells::default(),
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
+                reserved_cores: Vec::new(),
                 locks: Vec::new(),
                 queues: vec![LaneQueue {
                     repo: "demo".to_string(),
@@ -3586,6 +3632,7 @@ mod tests {
             shells: Shells::default(),
             agents: Vec::new(),
             claude_sessions: Vec::new(),
+            reserved_cores: Vec::new(),
             locks: Vec::new(),
             queues: Vec::new(),
         };
@@ -3641,6 +3688,7 @@ mod tests {
             shells: Shells::default(),
             agents: Vec::new(),
             claude_sessions: Vec::new(),
+            reserved_cores: Vec::new(),
             locks: Vec::new(),
             queues: Vec::new(),
         };
@@ -3701,6 +3749,7 @@ mod tests {
             shells: Shells::default(),
             agents: Vec::new(),
             claude_sessions: Vec::new(),
+            reserved_cores: Vec::new(),
             locks: Vec::new(),
             queues: Vec::new(),
         };
