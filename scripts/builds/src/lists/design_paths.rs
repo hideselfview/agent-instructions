@@ -61,6 +61,17 @@ pub enum FileKind {
     Capture,
 }
 
+impl FileKind {
+    /// The kind's word: the front-matter key of a rule that judges files of
+    /// the kind, and how a report names them.
+    pub fn word(self) -> &'static str {
+        match self {
+            FileKind::Design => "design",
+            FileKind::Capture => "capture",
+        }
+    }
+}
+
 impl Globs {
     /// The globs of <repo> in all of <projects> together.
     pub fn of_each(projects: &[Lists], repo: &str) -> Globs {

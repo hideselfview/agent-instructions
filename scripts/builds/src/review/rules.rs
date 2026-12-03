@@ -62,8 +62,9 @@ impl Rule {
             blocking: value("blocking").is_some_and(|v| v.eq_ignore_ascii_case("true")),
             reviewable: !value("review")
                 .is_some_and(|v| ["false", "no", "off"].contains(&v.to_ascii_lowercase().as_str())),
-            design: value("design").is_some_and(|v| v.eq_ignore_ascii_case("true")),
-            capture: value("capture").is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            design: value(FileKind::Design.word()).is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            capture: value(FileKind::Capture.word())
+                .is_some_and(|v| v.eq_ignore_ascii_case("true")),
             text: text.to_string(),
         }
     }

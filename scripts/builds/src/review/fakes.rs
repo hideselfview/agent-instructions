@@ -54,11 +54,7 @@ pub fn judging_rule_file(
     kind: FileKind,
     body: &str,
 ) {
-    let kind = match kind {
-        FileKind::Design => "design",
-        FileKind::Capture => "capture",
-    };
-    let front = format!("blocking: true\n{kind}: true\n");
+    let front = format!("blocking: true\n{}: true\n", kind.word());
     write_rule(root, dir, slug, glob, &front, body);
 }
 

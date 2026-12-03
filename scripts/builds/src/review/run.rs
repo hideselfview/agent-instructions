@@ -1364,10 +1364,7 @@ fn checked(
             .kind_of(&raw.file)
             .filter(|kind| !rule.is_some_and(|rule| rule.judges(*kind)))
         {
-            let kind = match kind {
-                FileKind::Design => "design",
-                FileKind::Capture => "capture",
-            };
+            let kind = kind.word();
             Some(format!(
                 "it is on {kind} file {}, and rule {} judges no {kind} file",
                 raw.file, raw.rule
