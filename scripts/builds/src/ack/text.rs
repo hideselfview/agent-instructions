@@ -6,6 +6,13 @@
 //! `GROUPS`), which `builds ack --role` asks for. `builds help workflow` and
 //! `builds help lists` print every section.
 //!
+//! The text also has one section for each entry of the help changelog
+//! (`HELP_CHANGELOG`), named `help change` and the hash of the entry. An agent
+//! that acknowledged an older text reads the entries it lacks in place of the
+//! help sections that changed (`Text::unread`); an agent with no
+//! acknowledgement reads the help sections whole and acknowledges every entry
+//! with them.
+//!
 //! `builds ack` prints the text in parts of at most `PART_BYTES` bytes each,
 //! with no word added to it. Each part's last line gives the command for the
 //! next part, with a token that only that part's output holds, and the last
@@ -15,7 +22,7 @@
 //! passes about 30 KB, so each part stays well under that.
 
 use crate::fail::{Context, Result};
-use crate::help::{LISTS_OVERVIEW, WORKFLOW_HELP, chunks};
+use crate::help::{HELP_CHANGELOG, LISTS_OVERVIEW, WORKFLOW_HELP, chunks};
 
 /// The most bytes of the text one part holds. Its first and last line add
 /// about 400 bytes more.
@@ -118,6 +125,10 @@ const GROUPS: [Group; 4] = [
     },
 ];
 
+/// The start of the name of each section that is an entry of the help
+/// changelog.
+const ENTRY_NAME: &str = "help change ";
+
 /// One file or help of the text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
@@ -132,6 +143,29 @@ impl Section {
     pub fn hash(&self) -> String {
         format!("{:08x}", crate::text::fnv1a(&self.text))
     }
+
+    /// Whether the section is an entry of the help changelog.
+    pub fn is_entry(&self) -> bool {
+        is_entry_name(&self.name)
+    }
+}
+
+fn is_entry_name(name: &str) -> bool {
+    name.starts_with(ENTRY_NAME)
+}
+
+/// The sections for the entries of <changelog>: one for each line that has
+/// text, named for the hash of the line.
+fn entries(changelog: &str) -> Vec<Section> {
+    changelog
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| Section {
+            name: format!("{ENTRY_NAME}{:08x}", crate::text::fnv1a(line)),
+            text: format!("{line}\n"),
+        })
+        .collect()
 }
 
 /// The whole text, its sections in the order builds lists them.
@@ -141,8 +175,14 @@ pub struct Text {
 }
 
 impl Text {
-    /// The sections that every agent reads, then those of each of <roles>.
+    /// The sections that every agent reads, then those of each of <roles>,
+    /// then the entries of the help changelog.
     pub fn for_roles(roles: &[Role]) -> Text {
+        Text::for_roles_and_changelog(roles, HELP_CHANGELOG)
+    }
+
+    /// `for_roles` with <changelog> as the help changelog.
+    pub fn for_roles_and_changelog(roles: &[Role], changelog: &str) -> Text {
         let section = |page: Page, name: &str, wanted: &dyn Fn(&str) -> bool| Section {
             name: name.to_string(),
             text: chunks(page.text())
@@ -167,6 +207,7 @@ impl Text {
                 }));
             }
         }
+        sections.extend(entries(changelog));
         Text { sections }
     }
 
@@ -198,34 +239,41 @@ impl Text {
             .collect()
     }
 
-    /// The names of the sections whose text differs from <acknowledged>
-    /// (each section's name and hash as an acknowledgement kept them), or
-    /// that it lacks, in the text's order.
-    pub fn changed_since(&self, acknowledged: &[(String, String)]) -> Vec<String> {
-        self.sections
-            .iter()
-            .filter(|section| {
-                !acknowledged
-                    .iter()
-                    .any(|(name, hash)| *name == section.name && *hash == section.hash())
-            })
-            .map(|section| section.name.clone())
-            .collect()
-    }
-
-    /// The sections whose name and hash <known> (each section's name and
-    /// hash) lacks: what an agent that acknowledged <known> still has to
-    /// read.
+    /// What an agent that acknowledged <known> (each section's name and hash)
+    /// still has to read: the sections whose name and hash <known> lacks,
+    /// except that an agent that acknowledged some help section and lacks an
+    /// entry of the help changelog reads those entries in place of each help
+    /// section that changed since: the entries say what changed. A help
+    /// section the agent never acknowledged (a role it takes up) is read
+    /// whole, and so is a changed one when the agent lacks no entry. An agent
+    /// that acknowledged no help section reads no entry, since the sections
+    /// it reads whole already show the change.
     pub fn unread(&self, known: &[(String, String)]) -> Text {
-        let names = self.changed_since(known);
-        Text {
-            sections: self
+        let knows = |section: &Section| {
+            known
+                .iter()
+                .any(|(name, hash)| *name == section.name && *hash == section.hash())
+        };
+        let existing = known.iter().any(|(name, _)| !is_entry_name(name));
+        let new_entries = existing
+            && self
                 .sections
                 .iter()
-                .filter(|section| names.contains(&section.name))
-                .cloned()
-                .collect(),
-        }
+                .any(|section| section.is_entry() && !knows(section));
+        let sections = self
+            .sections
+            .iter()
+            .filter(|section| !knows(section))
+            .filter(|section| {
+                if section.is_entry() {
+                    new_entries
+                } else {
+                    !(new_entries && known.iter().any(|(name, _)| *name == section.name))
+                }
+            })
+            .cloned()
+            .collect();
+        Text { sections }
     }
 
     /// The names of the sections that <acknowledged> (each section's name and
@@ -234,6 +282,7 @@ impl Text {
     pub fn removed_since(&self, acknowledged: &[(String, String)]) -> Vec<String> {
         acknowledged
             .iter()
+            .filter(|(name, _)| !is_entry_name(name))
             .filter(|(name, _)| !self.sections.iter().any(|section| section.name == *name))
             .map(|(name, _)| name.clone())
             .collect()

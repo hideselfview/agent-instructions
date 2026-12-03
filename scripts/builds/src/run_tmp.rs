@@ -346,7 +346,14 @@ impl crate::command::Command {
             )
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
-            | Checks(checks::Run | checks::Whole | checks::Stats | checks::List | checks::Tests)
+            | Checks(
+                checks::Run
+                | checks::Whole
+                | checks::Stats
+                | checks::List
+                | checks::Tests
+                | checks::Changelog,
+            )
             | Review(
                 review::Run
                 | review::Copy

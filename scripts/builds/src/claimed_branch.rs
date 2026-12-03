@@ -142,7 +142,14 @@ impl crate::command::Command {
                 | review::CasePropose
                 | review::CaseAdd,
             )
-            | Checks(checks::Run | checks::Whole | checks::Stats | checks::List | checks::Tests)
+            | Checks(
+                checks::Run
+                | checks::Whole
+                | checks::Stats
+                | checks::List
+                | checks::Tests
+                | checks::Changelog,
+            )
             | Item(
                 item::Add
                 | item::Edit

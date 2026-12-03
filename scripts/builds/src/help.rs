@@ -23,6 +23,10 @@ const LISTS_SOURCE: &str = concat!(
 pub static LISTS_HELP: LazyLock<String> = LazyLock::new(|| with_usage(LISTS_SOURCE));
 /// `builds help workflow`.
 pub const WORKFLOW_HELP: &str = include_str!("workflow-help.txt");
+/// The help changelog: one line for each change of the workflow help or the
+/// lists overview, written by hand by whoever makes the change, as `Before:
+/// <what agents did>. Now: <what they do now>.` (changelog_check.rs).
+pub const HELP_CHANGELOG: &str = include_str!("help-changelog.txt");
 /// `builds help briefs`.
 pub const BRIEFS_HELP: &str = include_str!("briefs-help.txt");
 

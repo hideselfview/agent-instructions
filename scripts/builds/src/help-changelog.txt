@@ -1,0 +1,1 @@
+Before: after a change to the workflow help or the lists overview, `builds ack` showed an agent each changed section whole. Now: it shows the Before/Now entries of this file that the agent has not read, and a changed section whole only when no new entry covers it; the commit hook refuses a change of either page that adds no entry.

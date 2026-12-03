@@ -198,7 +198,9 @@ impl Args {
             | Remote(remote::Run | remote::Step)
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
-            | Checks(checks::Run | checks::Whole | checks::List | checks::Tests) => false,
+            | Checks(
+                checks::Run | checks::Whole | checks::List | checks::Tests | checks::Changelog,
+            ) => false,
         }
     }
 }

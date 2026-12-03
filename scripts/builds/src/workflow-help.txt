@@ -17,8 +17,11 @@ takes up another role reads that role's sections the same way. `builds help
 workflow` prints every section, and `builds help workflow DISPATCH` prints that
 section alone, as for any page (`builds help`). When this text changes, the
 next builds command an agent runs prints one line that gives `builds ack`, and
-the agent runs `builds ack` to read the changed sections: no other command
-counts the change as read.
+the agent runs `builds ack` to read what changed, one Before/Now line for each
+change, and acknowledges it: no other command counts the change as read. Whoever
+changes this page or the lists overview writes that line by hand in
+help-changelog.txt, in the same commit: "Before: <what agents did>. Now: <what
+they do now>."
 
 
 ROLES

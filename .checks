@@ -38,3 +38,7 @@ check ktlint scripts/shots/**/*.kt ktlint {files}
 
 # Shell, at warning level
 check shellcheck *.sh,.githooks/* shellcheck -S warning {files}
+
+# A change to the text `builds ack` shows agents adds an entry to the help
+# changelog (`builds help`, ACKNOWLEDGING THE RULES).
+check help-changelog scripts/builds/src/workflow-help.txt,scripts/builds/src/lists/lists-overview.txt builds checks changelog

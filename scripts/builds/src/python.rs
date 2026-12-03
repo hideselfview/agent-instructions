@@ -200,9 +200,14 @@ impl crate::command::Command {
             | BuildApp
             | Programs
             | New
-            | Checks(checks::Run | checks::Whole | checks::Stats | checks::List | checks::Tests) => {
-                true
-            }
+            | Checks(
+                checks::Run
+                | checks::Whole
+                | checks::Stats
+                | checks::List
+                | checks::Tests
+                | checks::Changelog,
+            ) => true,
             Help
             | Ack
             | RulesOnEdit

@@ -281,7 +281,7 @@ fn check(
     match agent.standing(places, &text)? {
         Standing::Current => Ok(None),
         Standing::Changed => Ok(Some(format!(
-            "builds: the text every agent reads changed since you acknowledged it. This command runs as usual. Run `builds ack{}` to read the changed sections.\n",
+            "builds: the text every agent reads changed since you acknowledged it. This command runs as usual. Run `builds ack{}` to read what changed.\n",
             agent.flags
         ))),
         Standing::NotAcknowledged => fail!(
@@ -414,11 +414,17 @@ fn start(places: &Places, agent: &Agent, text: &Text, now: i64) -> Result<String
     let skipped: Vec<&str> = text
         .sections
         .iter()
+        .filter(|section| !section.is_entry())
         .filter(|section| !unread.sections.iter().any(|s| s.name == section.name))
         .map(|section| section.name.as_str())
         .collect();
     let skipped = if skipped.is_empty() {
         String::new()
+    } else if unread.sections.iter().any(|section| section.is_entry()) {
+        format!(
+            "This reading leaves out the sections you acknowledged in this session: {}. Each entry below says how one of them changed since.\n",
+            skipped.join(", ")
+        )
     } else {
         format!(
             "This reading leaves out the sections you acknowledged in this session: {}.\n",
@@ -726,7 +732,9 @@ impl Args {
             | Remote(remote::Run | remote::Step)
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
-            | Checks(checks::Whole | checks::Stats | checks::List | checks::Tests)
+            | Checks(
+                checks::Whole | checks::Stats | checks::List | checks::Tests | checks::Changelog,
+            )
             | Review(
                 review::Run
                 | review::Copy

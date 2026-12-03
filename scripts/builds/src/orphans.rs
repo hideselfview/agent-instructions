@@ -324,7 +324,9 @@ impl crate::command::Command {
                 | host::ClearXcode
                 | host::AlertsEnd,
             )
-            | Checks(checks::Whole | checks::Stats | checks::List | checks::Tests)
+            | Checks(
+                checks::Whole | checks::Stats | checks::List | checks::Tests | checks::Changelog,
+            )
             | Review(
                 review::Run
                 | review::Copy

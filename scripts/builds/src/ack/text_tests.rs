@@ -1,7 +1,73 @@
 use super::*;
 
 fn names(text: &Text) -> Vec<String> {
-    text.sections.iter().map(|s| s.name.clone()).collect()
+    text.sections
+        .iter()
+        .filter(|s| !s.is_entry())
+        .map(|s| s.name.clone())
+        .collect()
+}
+
+const OLD_ENTRY: &str = "Before: agents re-read whole sections. Now: they read a line.";
+const NEW_ENTRY: &str = "Before: agents ran X. Now: they run Y.";
+
+fn with_changelog(changelog: &str) -> Text {
+    Text::for_roles_and_changelog(&[], changelog)
+}
+
+/// A text of the same help as <text> whose workflow section has a changed
+/// sentence.
+fn reworded(mut text: Text) -> Text {
+    text.sections[0].text.push_str("\nA new sentence.\n");
+    text
+}
+
+#[test]
+fn an_agent_that_acknowledged_an_older_text_reads_only_the_entries_since_it() {
+    let older = with_changelog(OLD_ENTRY);
+    let known = older.hashes();
+    let newer = reworded(with_changelog(&format!("{OLD_ENTRY}\n{NEW_ENTRY}\n")));
+    let unread = newer.unread(&known);
+    assert_eq!(unread.sections.len(), 1, "{unread:?}");
+    assert!(unread.sections[0].is_entry());
+    assert_eq!(unread.sections[0].text, format!("{NEW_ENTRY}\n"));
+}
+
+#[test]
+fn an_agent_with_no_acknowledgement_reads_the_full_text_and_no_entry() {
+    let text = with_changelog(&format!("{OLD_ENTRY}\n{NEW_ENTRY}\n"));
+    let unread = text.unread(&[]);
+    assert_eq!(names(&unread), names(&text));
+    assert!(unread.sections.iter().all(|s| !s.is_entry()));
+}
+
+#[test]
+fn a_changed_section_without_a_new_entry_is_read_whole() {
+    let known = with_changelog(OLD_ENTRY).hashes();
+    let unread = reworded(with_changelog(OLD_ENTRY)).unread(&known);
+    assert_eq!(names(&unread), vec!["builds help workflow"]);
+}
+
+#[test]
+fn a_section_the_agent_never_acknowledged_is_read_whole_beside_the_entries() {
+    let known = with_changelog(OLD_ENTRY).hashes();
+    let newer =
+        Text::for_roles_and_changelog(&[Role::Judge], &format!("{OLD_ENTRY}\n{NEW_ENTRY}\n"));
+    let unread = newer.unread(&known);
+    assert_eq!(
+        names(&unread),
+        vec![
+            "builds help workflow, judge",
+            "builds help lists overview, the order of the stack"
+        ]
+    );
+    assert_eq!(unread.sections.iter().filter(|s| s.is_entry()).count(), 1);
+}
+
+#[test]
+fn a_removed_entry_is_no_removed_section() {
+    let known = with_changelog(&format!("{OLD_ENTRY}\n{NEW_ENTRY}\n")).hashes();
+    assert!(with_changelog(OLD_ENTRY).removed_since(&known).is_empty());
 }
 
 const COORDINATOR_HEADINGS: [&str; 4] = [
@@ -76,14 +142,14 @@ fn each_role_adds_the_sections_of_its_role() {
         ["EFFECTS AND ORDER OF THE STACK"]
     );
     let two = Text::for_roles(&[Role::Judge, Role::Design]);
-    assert_eq!(two.sections.len(), 5, "{:?}", names(&two));
+    assert_eq!(names(&two).len(), 5, "{:?}", names(&two));
 }
 
 #[test]
 fn every_section_of_every_page_is_read_by_some_role_and_none_is_lost() {
     let everything = Text::for_roles(&Role::ALL);
     let mut held: Vec<String> = Vec::new();
-    for section in &everything.sections {
+    for section in everything.sections.iter().filter(|s| !s.is_entry()) {
         held.extend(
             crate::help::sections(&section.text)
                 .into_iter()
@@ -99,7 +165,12 @@ fn every_section_of_every_page_is_read_by_some_role_and_none_is_lost() {
     want.sort();
     assert_eq!(held, want);
     let lines = |text: &str| text.lines().filter(|l| !l.is_empty()).count();
-    let held_lines: usize = everything.sections.iter().map(|s| lines(&s.text)).sum();
+    let held_lines: usize = everything
+        .sections
+        .iter()
+        .filter(|s| !s.is_entry())
+        .map(|s| lines(&s.text))
+        .sum();
     assert_eq!(
         held_lines,
         lines(crate::help::WORKFLOW_HELP) + lines(crate::help::LISTS_OVERVIEW)
@@ -128,7 +199,7 @@ fn a_section_the_text_lost_is_removed_and_not_changed() {
     let mut acknowledged = text.hashes();
     acknowledged.push(("gone".to_string(), "00".to_string()));
     assert_eq!(text.removed_since(&acknowledged), vec!["gone"]);
-    assert!(text.changed_since(&acknowledged).is_empty());
+    assert!(text.unread(&acknowledged).sections.is_empty());
 }
 
 fn long_text() -> Text {

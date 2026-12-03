@@ -68,6 +68,7 @@ mod cargo_run_outcome;
 mod cargo_run_return;
 mod cargo_starts;
 mod cargo_update;
+mod changelog_check;
 mod checkout;
 mod checks;
 mod checks_run;
@@ -628,6 +629,7 @@ fn run(
             },
             args,
         ),
+        Checks(checks::Changelog) => changelog_check::cmd(args),
         Checks(checks::Tests) => checks_run::cmd_tests(
             crate::checks::Machine {
                 places: &Places::from_env()?,

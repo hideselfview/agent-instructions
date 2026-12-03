@@ -202,7 +202,8 @@ fn an_agent_that_fetched_every_part_in_order_and_gave_the_last_token_passes() {
 fn each_part_shows_the_text_unchanged_and_ends_with_the_next_commands_token() {
     let world = world("ack-chain");
     let started = world.ack(&[], NOON).unwrap();
-    let text = Text::for_roles(&[]);
+    // An agent with no acknowledgement reads the sections whole and no entry.
+    let text = Text::for_roles(&[]).unread(&[]);
     let parts = text.parts();
     assert!(parts.len() >= 2, "the workflow alone fills two parts");
     assert!(

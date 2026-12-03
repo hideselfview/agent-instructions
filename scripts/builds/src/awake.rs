@@ -376,7 +376,9 @@ impl crate::command::Command {
             | Remote(remote::Run | remote::Step)
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
-            | Checks(checks::Whole | checks::Stats | checks::List | checks::Tests)
+            | Checks(
+                checks::Whole | checks::Stats | checks::List | checks::Tests | checks::Changelog,
+            )
             | Review(
                 review::Settle
                 | review::Wait
