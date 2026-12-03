@@ -228,8 +228,13 @@ fn ask_in(
 }
 
 /// Closes the question for the dialog of <host> on <store>'s stack, with
-/// the time the dialog ended, when it is open.
+/// the time the dialog ended, when it is open. A store with no such question
+/// is read and not written, so that a reading of every host on every sample
+/// takes no write lock.
 fn end_in(store: &Store, host: &str, stamp: &Stamp) -> Result<()> {
+    if open_question(&store::read(&*store.open_existing()?)?, host).is_none() {
+        return Ok(());
+    }
     store.write(stamp, &format!("dialog ended on {host}"), |db| {
         if let Some(id) = open_question(&store::read(db)?, host) {
             close(

@@ -141,6 +141,16 @@ fn a_dialog_that_stands_notifies_again_every_five_minutes() {
     assert_eq!(store.load().unwrap().questions.len(), 1);
 }
 
+/// A reading of a host with no dialog writes nothing to a store that has no
+/// question for it.
+#[test]
+fn a_host_with_no_dialog_and_no_question_writes_nothing() {
+    let (demo, store, _) = Demo::new("dialog-no-write");
+    let before = store.revision().unwrap();
+    demo.see(&shown(&lines(false)), &[], NOON + 100);
+    assert_eq!(store.revision().unwrap(), before);
+}
+
 /// A dialog with no held step, and a host whose reading names no dialog,
 /// ask and notify nothing.
 #[test]
