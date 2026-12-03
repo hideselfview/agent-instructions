@@ -1152,20 +1152,22 @@ STATUS, HEALTH AND THE DASHBOARD
   {health}
       How work is moving, and what is stuck, within a minute. It exits 1
       when a measure is far from its usual value or something else needs
-      acting on, and never runs sudo. It prints four views, then what else
-      needs acting on. Far from usual: each measure far from its usual value,
-      one line with the usual value beside it. Now: for each project, each item
-      in flight with its agent, its card's state and how long it has been in
-      it, its age, its worktree's time since the last write and last commit
+      acting on, and never runs sudo. It prints, in this order: one line for
+      each measure far from its usual value, with the usual value beside it
+      (a measure at its usual value prints nothing); one line for each
+      project about now (its items in flight, its builds waiting, the questions
+      that wait on you, and the items landed this hour against the usual
+      hour); and one line for each project about what changed since the same
+      caller's last run, or in the last hour for a caller with none (what
+      landed, how many landings, app builds and test runs failed, and each
+      agent that ended without landing). The far measures cover each item
+      in flight and its worktree's time since the last write and last commit
       and its commits waiting, the findings and disputes that wait for the
-      judge, and the questions that wait on you; each app lane's builds
-      waiting and running against the lane's usual wait and build time; each
-      host's reserved and total cores and memory pressure. Since the last
-      check: what changed since the same caller's last run, or in the last
-      hour for a caller with none. Rates: this hour and today against the same
-      hours of the last days, for landings, the time from start to landing,
-      reviews, app builds, test and hook failures, the time work spends in each
-      state and the load on each host. Every usual value is the median of the
+      judge, the questions that wait on you, each app lane's builds waiting
+      and running, each host's memory pressure, and the rates of landings,
+      the time from start to landing, reviews, app builds, test and hook
+      failures, the time work spends in each state and the load on each host.
+      Every usual value is the median of the
       last 14 days of what builds records (`builds waits` shows part of it). A
       measure is far from its usual value when it is at least twice the usual
       and, for a time, 5 minutes over it, or, for a count, 3 over it. Under
@@ -1181,8 +1183,9 @@ STATUS, HEALTH AND THE DASHBOARD
       makes each fix that needs no judgment call and writes one line for each
       to ~/Library/Caches/builds/health.log (`builds help workflow`, HEALTH
       CHECK). Last it says whether the coordinator's health schedule has work
-      to watch. --json prints the same as JSON, with the views under
-      `outcomes`. The dashboard draws the same views.
+      to watch. --json prints the same as JSON, with the far measures and the
+      lines about now and since the last check under `outcomes`. The
+      dashboard draws none of it.
   {dashboard stage}
       Serves the dashboard's page for one shot of agent-instructions' web
       app from the fixture <folder>/<shot>.json, on a port it prints, until

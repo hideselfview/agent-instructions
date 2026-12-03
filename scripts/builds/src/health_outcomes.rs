@@ -171,27 +171,12 @@ pub fn usual_commits(flow: &Flow) -> Option<i64> {
     median(&flow.commits)
 }
 
-/// The usual values an item in flight is compared with, besides the usual
-/// time from start to landing.
-#[derive(Default)]
-pub struct Usuals {
-    /// The usual gap between writes in a worktree that is working.
-    pub gap: Option<i64>,
-    /// The usual stretch a card spends in each state, by state.
-    pub stay: std::collections::BTreeMap<String, i64>,
-}
-
 /// An item in flight and what its worktrees show.
 pub struct InFlight {
     pub id: String,
     pub title: String,
     /// When its first run started.
     pub first: i64,
-    /// Whether its agent runs and how full its context is, in words.
-    pub agent: String,
-    /// The state of its card and when the card entered it; None when no card
-    /// listed the item.
-    pub state: Option<(String, i64)>,
     pub worktrees: Vec<Worktree>,
 }
 
@@ -212,15 +197,14 @@ pub struct Commits {
 }
 
 /// The age of each item in flight against the usual start to landing, and for
-/// each of its worktrees the time since a write and since a commit against the
-/// usual gap, and the commits waiting against the usual of a landed branch.
+/// each of its worktrees the time since a write and since a commit against
+/// <usual_gap>, and the commits waiting against the usual of a landed branch.
 pub fn in_flight_measures(
     flying: &[InFlight],
     flow: &Flow,
-    usual: &Usuals,
+    usual_gap: Option<i64>,
     now: i64,
 ) -> Vec<Measure> {
-    let usual_gap = usual.gap;
     let usual_cycle = median(
         &flow
             .landed
@@ -244,24 +228,6 @@ pub fn in_flight_measures(
             ),
             far_time(age, usual_cycle),
         ));
-        let state = match &item.state {
-            Some((name, since)) => {
-                let stayed = now - since;
-                let usual_stay = usual.stay.get(name).copied();
-                Measure::new(
-                    format!(
-                        "    {}; in state {} for {}; usual {}",
-                        item.agent,
-                        name.replace('-', " "),
-                        duration(stayed),
-                        usual_time(usual_stay)
-                    ),
-                    far_time(stayed, usual_stay),
-                )
-            }
-            None => Measure::new(format!("    {}; no card shows it", item.agent), false),
-        };
-        out.push(state);
         for tree in item
             .worktrees
             .iter()

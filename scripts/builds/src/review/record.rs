@@ -1335,16 +1335,6 @@ pub fn allow_reclosing(db: &Connection) -> Result<()> {
     )
 }
 
-/// The review runs (not replays, audits or copies) made at or after <since>:
-/// when each was made.
-pub fn review_runs_since(db: &Connection, since: i64) -> Result<Vec<i64>> {
-    let mut statement = db
-        .prepare("SELECT at FROM review_run WHERE kind = 'review' AND at >= ?1 ORDER BY at")
-        .sql()?;
-    let rows = statement.query_map([since], |row| row.get(0)).sql()?;
-    rows.map(|row| row.sql()).collect()
-}
-
 /// A finding of a review run, with how the judge settled it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FindingRow {

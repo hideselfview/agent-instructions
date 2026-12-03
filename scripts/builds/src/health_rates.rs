@@ -54,15 +54,13 @@ fn within<T: Copy>(rows: &[(i64, T)], (end, len): (i64, i64)) -> Vec<T> {
         .collect()
 }
 
-/// <label>: events per window. <events> are the moments something happened;
-/// far from usual is far fewer.
-pub fn count_measure(label: &str, events: &[i64], clock: Clock) -> Measure {
+/// How many of <events> (the moments something happened) fall in this hour
+/// and today, each with the usual: the median over the same windows of the
+/// earlier days, None when the history covers none.
+fn count_figures(events: &[i64], clock: Clock) -> [(i64, Option<i64>); 2] {
     let rows: Vec<(i64, ())> = events.iter().map(|at| (*at, ())).collect();
     let counts = |window| within(&rows, window).len() as i64;
-    let mut parts = Vec::new();
-    let mut far = false;
-    for (name, window) in ["this hour", "today"].into_iter().zip(clock.windows()) {
-        let now = counts(window);
+    clock.windows().map(|window| {
         let usual = median(
             &clock
                 .earlier_windows(window)
@@ -70,6 +68,24 @@ pub fn count_measure(label: &str, events: &[i64], clock: Clock) -> Measure {
                 .map(counts)
                 .collect::<Vec<_>>(),
         );
+        (counts(window), usual)
+    })
+}
+
+/// How many of <events> fall in this hour, and the usual for an hour.
+pub fn hour_count(events: &[i64], clock: Clock) -> (i64, Option<i64>) {
+    count_figures(events, clock)[0]
+}
+
+/// <label>: events per window. <events> are the moments something happened;
+/// far from usual is far fewer.
+pub fn count_measure(label: &str, events: &[i64], clock: Clock) -> Measure {
+    let mut parts = Vec::new();
+    let mut far = false;
+    for (name, (now, usual)) in ["this hour", "today"]
+        .into_iter()
+        .zip(count_figures(events, clock))
+    {
         far |= usual.is_some_and(|usual| usual >= MIN_EVENTS && now * 2 <= usual);
         parts.push(format!(
             "{now} {name} (usual {})",
@@ -232,22 +248,6 @@ pub fn state_measure(stretches: &[Stretch], clock: Clock) -> Measure {
         ),
         far,
     }
-}
-
-/// The usual time a card spends in one state at a stretch, by state: the
-/// median length of the stretches that ended before <now>.
-pub fn usual_stretch(stretches: &[Stretch], now: i64) -> BTreeMap<String, i64> {
-    let mut by_state: BTreeMap<&str, Vec<i64>> = BTreeMap::new();
-    for stretch in stretches.iter().filter(|stretch| stretch.end < now) {
-        by_state
-            .entry(&stretch.state)
-            .or_default()
-            .push(stretch.end - stretch.start);
-    }
-    by_state
-        .into_iter()
-        .filter_map(|(state, lengths)| Some((state.to_string(), median(&lengths)?)))
-        .collect()
 }
 
 #[cfg(test)]

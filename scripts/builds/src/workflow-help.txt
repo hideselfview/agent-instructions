@@ -703,21 +703,20 @@ schedule: can stop", delete the schedule, and create it again when new work
 opens or a hold clears. A check that finds nothing the person must act on
 needs no message to them.
 
-The coordinator's job at a check is to keep work moving. Health gives it four
-views, each short, in this order:
-  - Far from usual: every measure below that is far from its usual value, one
-    line each, with the usual value beside it.
-  - Now: each running item with its agent, its worktree's last write and last
-    commit, its commits waiting, its state and its age; each app lane's builds
-    waiting and running; the findings and disputes that wait for the judge; the
-    questions that wait on the person; each host's reserved cores and memory.
-  - Since the last check: the items landed, the landings, reviews, app builds
-    and test runs that failed, the agents that started and ended, and the
-    items added and stopped since the caller's last check.
-  - Rates: this hour and today against the same hours of the last days.
-The dashboard shows the same views. Then health lists what else is stuck or
-needs the coordinator. A line marked `new:` is one that the caller's last
-check did not print.
+The coordinator's job at a check is to keep work moving. Health prints, in
+this order:
+  - Far from usual: one line for each measure far from its usual value, with
+    the usual value beside it. A measure at its usual value prints nothing.
+  - Now: one line for each project: its items in flight, its builds waiting,
+    the questions that wait on the person, and the items landed this hour
+    against the usual hour.
+  - Since the last check: one line for each project: the items that landed, how
+    many landings, app builds and test runs failed, and each agent that ended
+    without landing.
+  - Needs action: one line for each other finding, such as a junk process to
+    stop or a Mac whose screen blocks steps. A line marked `new:` is one that
+    the caller's last check did not print.
+The dashboard draws none of it.
 
 At each check the coordinator reads the whole report and takes every line far
 from usual, and anything else that a person who must keep work moving would

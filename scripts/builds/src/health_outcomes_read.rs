@@ -1,9 +1,10 @@
-//! Reads the views of `builds health` (`Outcomes`): the measures far from
-//! usual, what is happening now, what changed since the caller's last run and
-//! the rates. The facts come from each project's lists and from the records
-//! that builds keeps in its store; each record's module reads its own rows
-//! (card_state.rs, land_run.rs, app_timing.rs and the others), and nothing
-//! here is written down: each run reads the records again.
+//! Reads the report of `builds health` about how work moves (`Outcomes`): the
+//! measures far from usual, and one line for each project about now and one
+//! about what changed since the caller's last run. The facts come from each
+//! project's lists and from the records that builds keeps in its store; each
+//! record's module reads its own rows (land_run.rs, app_timing.rs and the
+//! others), and nothing here is written down: each run reads the records
+//! again. Every measure is computed, and only the far ones are printed.
 
 use std::collections::BTreeMap;
 
@@ -13,52 +14,52 @@ use crate::card_state::Stretch;
 use crate::fail::Result;
 use crate::health::Health;
 use crate::health_outcomes::{
-    BuildRun, Commits, Flow, InFlight, Lane, Measure, Usual, Usuals, Worktree, flow_measures,
+    BuildRun, Commits, Flow, InFlight, Lane, Measure, Usual, Worktree, flow_measures,
     history_start, in_flight_measures, lane_measures, median, memory_measures, review_measures,
     stack_measure, usual_gap,
 };
 use crate::health_rates::{
-    Clock, count_measure, median_measure, share_measure, state_measure, time_measure, usual_stretch,
+    Clock, count_measure, hour_count, median_measure, share_measure, state_measure, time_measure,
 };
-use crate::health_since::{Happened, since_measures};
+use crate::health_since::{Happened, since_line};
 use crate::lists::derive::item_times;
 use crate::lists::store::{Loaded, Store};
 use crate::lists::{How, Lists, Record};
 use crate::places::Places;
 
 /// One titled group of measures: a project's, or the app lanes'.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Section {
-    pub title: String,
-    pub measures: Vec<Measure>,
+struct Section {
+    title: String,
+    measures: Vec<Measure>,
 }
 
-/// The views `builds health` prints and the dashboard draws, in this order:
-/// each measure far from its usual value, what is happening now, what
-/// changed since the caller's last run, and the rates.
+/// What `builds health` prints about how work moves, and the dashboard's
+/// health reading carries: each measure far from its usual value, one line
+/// for each project about now, and one for each project about what changed
+/// since the caller's last run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outcomes {
     /// Each far measure, with the section it belongs to.
     pub far: Vec<String>,
-    pub now: Vec<Section>,
+    /// One line for each project.
+    pub now: Vec<String>,
     /// When the window of `since` began, seconds since 1970.
     pub since_from: i64,
-    pub since: Vec<Section>,
-    pub rates: Vec<Section>,
+    /// One line for each project.
+    pub since: Vec<String>,
 }
 
 impl Outcomes {
-    /// The views of <now>, <since> and <rates>, with their far measures
-    /// collected first.
-    pub fn new(
-        now: Vec<Section>,
+    /// The report of the far measures of <sections>, and the lines <now> and
+    /// <since>.
+    fn new(
+        sections: &[Section],
+        now: Vec<String>,
         since_from: i64,
-        since: Vec<Section>,
-        rates: Vec<Section>,
+        since: Vec<String>,
     ) -> Outcomes {
-        let far = now
+        let far = sections
             .iter()
-            .chain(&rates)
             .flat_map(|section| {
                 section
                     .measures
@@ -72,30 +73,22 @@ impl Outcomes {
             now,
             since_from,
             since,
-            rates,
         }
     }
 
-    /// The lines of the report: the four views in their fixed order.
+    /// The lines of the report, in this order: each far measure, each
+    /// project's line for now, and each project's line for since the last
+    /// check. A report with no far measure prints no line for them.
     pub fn lines(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.far.is_empty() {
-            out.push("far from usual: nothing".to_string());
-        } else {
-            out.push("far from usual:".to_string());
-            out.extend(self.far.iter().map(|line| format!("    {line}")));
-        }
-        for (view, sections) in [
-            ("now", &self.now),
-            ("since the last check", &self.since),
-            ("rates", &self.rates),
-        ] {
-            out.push(format!("{view}:"));
-            for section in sections {
-                out.push(format!("  {}:", section.title));
-                out.extend(section.measures.iter().map(|m| format!("    {}", m.text)));
-            }
-        }
+        let labeled = |label: &str, lines: &[String]| {
+            lines
+                .iter()
+                .map(|line| format!("{label}: {line}"))
+                .collect::<Vec<_>>()
+        };
+        let mut out = labeled("far from usual", &self.far);
+        out.extend(labeled("now", &self.now));
+        out.extend(labeled("since the last check", &self.since));
         out
     }
 }
@@ -125,27 +118,9 @@ fn usual_answer(lists: &Lists, from: i64) -> Option<i64> {
     )
 }
 
-/// The words for the agent that works on item <id>: whether it runs and how
-/// full its context is.
-fn agent_words(agents: &[crate::agent_record::Agent], running: &[String], id: u32) -> String {
-    match agents.iter().rev().find(|agent| agent.items.contains(&id)) {
-        None => "no agent recorded".to_string(),
-        Some(agent) => format!(
-            "agent {} ({})",
-            if running.contains(&agent.session) {
-                "running"
-            } else {
-                "ended"
-            },
-            crate::agent_list::context_words(agent.context)
-        ),
-    }
-}
-
 /// The items of <project> in flight at <now>, with the worktrees <health>
 /// read for them.
-fn in_flight(project: &Project, health: &Health, running: &[String]) -> Result<Vec<InFlight>> {
-    let agents = crate::agent_record::read_all(&project.conn)?;
+fn in_flight(project: &Project, health: &Health) -> Result<Vec<InFlight>> {
     let mut flying = Vec::new();
     for item in project
         .lists
@@ -177,8 +152,6 @@ fn in_flight(project: &Project, health: &Health, running: &[String]) -> Result<V
             id: item.id.to_string(),
             title: item.title.clone(),
             first: times.first,
-            agent: agent_words(&agents, running, item.id.0),
-            state: crate::card_state::current_of(&project.conn, item.id)?,
             worktrees,
         });
     }
@@ -243,14 +216,12 @@ fn lanes(places: &Places, health: &Health, now: i64) -> Result<Vec<Lane>> {
 /// What changed in <project> since <from>.
 fn happened(project: &Project, from: i64, running: &[String]) -> Result<Happened> {
     let db = &project.conn;
-    let (mut started, mut ended_count, mut ended_without_landing) = (0, 0, Vec::new());
+    let mut ended_without_landing = Vec::new();
     for agent in crate::agent_record::read_all(db)? {
-        started += usize::from(agent.started_at >= from);
         let last = crate::agent_record::processes(db, &agent.session)?
             .last()
             .and_then(|row| row.ended);
         let ended = !running.contains(&agent.session) && last.is_some_and(|(at, _)| at >= from);
-        ended_count += usize::from(ended);
         let open: Vec<String> = agent
             .items
             .iter()
@@ -274,22 +245,41 @@ fn happened(project: &Project, from: i64, running: &[String]) -> Result<Happened
             })
             .collect(),
         landings: crate::land_run::runs_since(db, from)?,
-        review_runs: crate::review::record::review_runs_since(db, from)?.len(),
-        findings: crate::review::record::findings_since(db, from)?,
         app_builds: crate::app_timing::runs_since(db, from, &project.path)?,
         cargo_runs: crate::cargo_run_outcome::runs_since(db, from)?,
-        agents_started: started,
-        agents_ended: ended_count,
         ended_without_landing,
-        stopped: crate::lists::running::stopped_since(db, from)?
-            .into_iter()
-            .map(|id| format!("#{id}"))
-            .collect(),
-        added: crate::lists::item_event::added_since(db, from)?
-            .into_iter()
-            .map(|id| format!("#{id}"))
-            .collect(),
     })
+}
+
+/// The line about now for <project>: the items in flight, the app builds that
+/// wait in the project's repos' lanes, the questions that wait on the person,
+/// and the items landed this hour against the usual hour.
+fn now_line(
+    project: &Project,
+    repos: &[String],
+    flying: usize,
+    health: &Health,
+    flow: &Flow,
+    clock: Clock,
+) -> String {
+    let waiting: usize = health
+        .queues
+        .iter()
+        .filter(|queue| repos.contains(&queue.repo))
+        .map(|queue| queue.queue.len())
+        .sum();
+    let (landed, usual) = hour_count(
+        &flow.landed.iter().map(|(at, _)| *at).collect::<Vec<_>>(),
+        clock,
+    );
+    format!(
+        "{}: {} in flight, {} waiting, {} wait on you, {landed} landed this hour (usual {})",
+        project.name,
+        flying,
+        crate::text::counted(waiting, "build", "builds"),
+        crate::text::counted(project.lists.questions.len(), "question", "questions"),
+        usual.map_or("none recorded yet".to_string(), |usual| usual.to_string())
+    )
 }
 
 /// The rates of <project> at <clock>.
@@ -418,15 +408,8 @@ pub fn read(
         .into_iter()
         .map(|session| session.session_id)
         .collect();
-    let (mut now_view, mut since_view, mut rates_view) = (Vec::new(), Vec::new(), Vec::new());
-    let mut hosts = health
-        .reserved_cores
-        .iter()
-        .map(|line| Measure {
-            text: line.clone(),
-            far: false,
-        })
-        .collect::<Vec<_>>();
+    let (mut sections, mut now_lines, mut since_lines) = (Vec::new(), Vec::new(), Vec::new());
+    let mut hosts = Vec::new();
     for loaded in loaded.iter().flatten() {
         let Ok(lists) = &loaded.lists else {
             continue;
@@ -453,16 +436,13 @@ pub fn read(
         };
         let flow = Flow::read(lists, now)?;
         let stretches = crate::card_state::stretches_since(&project.conn, from, now)?;
-        let usuals = Usuals {
-            gap: usual_gap(&crate::hook_stats::run_starts(
-                &project.conn,
-                from,
-                &project.path,
-            )?),
-            stay: usual_stretch(&stretches, now),
-        };
-        let mut measures =
-            in_flight_measures(&in_flight(&project, health, &running)?, &flow, &usuals, now);
+        let gap = usual_gap(&crate::hook_stats::run_starts(
+            &project.conn,
+            from,
+            &project.path,
+        )?);
+        let flying = in_flight(&project, health)?;
+        let mut measures = in_flight_measures(&flying, &flow, gap, now);
         let waits = crate::review::judge_told::waits(&project.conn)?;
         let turnarounds = crate::review::record::turnarounds_since(&project.conn, from)?;
         measures.extend(review_measures(
@@ -485,31 +465,39 @@ pub fn read(
             usual_answer(lists, from),
             now,
         ));
-        now_view.push(Section {
+        sections.push(Section {
             title: project.name.to_string(),
             measures,
         });
-        since_view.push(Section {
-            title: project.name.to_string(),
-            measures: since_measures(&happened(&project, since_from, &running)?, since_from, now),
-        });
-        rates_view.push(Section {
+        sections.push(Section {
             title: project.name.to_string(),
             measures: rates(&project, &flow, &stretches, clock)?,
         });
+        now_lines.push(now_line(
+            &project,
+            &store.repos()?,
+            flying.len(),
+            health,
+            &flow,
+            clock,
+        ));
+        since_lines.push(since_line(
+            project.name,
+            &happened(&project, since_from, &running)?,
+        ));
         hosts.extend(memory_measures(&crate::host_sample::latest(&project.conn)?));
     }
-    now_view.push(Section {
+    sections.push(Section {
         title: "app lanes".to_string(),
         measures: lane_measures(&lanes(places, health, now)?),
     });
     hosts.sort_by(|a, b| a.text.cmp(&b.text));
     hosts.dedup_by(|a, b| a.text == b.text);
-    now_view.push(Section {
+    sections.push(Section {
         title: "hosts".to_string(),
         measures: hosts,
     });
-    Ok(Outcomes::new(now_view, since_from, since_view, rates_view))
+    Ok(Outcomes::new(&sections, now_lines, since_from, since_lines))
 }
 
 #[cfg(test)]

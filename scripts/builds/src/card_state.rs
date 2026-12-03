@@ -170,21 +170,6 @@ fn stretches(db: &Connection, from_where: &str, param: i64, until: i64) -> Resul
     rows.map(|row| row.sql()).collect()
 }
 
-/// The state of the newest row of a card that listed item <id>, with when it
-/// began; None when no card listed it.
-pub fn current_of(db: &Connection, id: Id) -> Result<Option<(String, i64)>> {
-    use rusqlite::OptionalExtension;
-    db.query_row(
-        "SELECT s.state, s.at FROM card_state s \
-         JOIN card_state_item i ON i.state_id = s.id \
-         WHERE i.item_id = ?1 ORDER BY s.id DESC LIMIT 1",
-        [id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
-    .optional()
-    .sql()
-}
-
 #[cfg(test)]
 #[path = "card_state_tests.rs"]
 mod tests;

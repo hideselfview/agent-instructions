@@ -130,24 +130,3 @@ fn a_cards_in_flight_time_is_shared_out_by_state_and_a_state_that_grew_is_marked
     );
     assert!(measure.far);
 }
-
-#[test]
-fn the_usual_stretch_of_a_state_is_the_median_length_of_its_ended_stretches() {
-    let stretch = |state: &str, start, end| Stretch {
-        worktree: "/d/bae-worktrees/side-1".to_string(),
-        state: state.to_string(),
-        start,
-        end,
-    };
-    let stretches = vec![
-        stretch("needs-review", 0, 600),
-        stretch("needs-review", 1000, 1200),
-        stretch("needs-review", 2000, 3000),
-        stretch("working", 0, 60),
-        // The card is in this state still: its stretch has not ended.
-        stretch("working", 4000, 5000),
-    ];
-    let usual = usual_stretch(&stretches, 5000);
-    assert_eq!(usual["needs-review"], 600);
-    assert_eq!(usual["working"], 60);
-}

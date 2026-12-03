@@ -240,46 +240,45 @@ The spec uses these words:
 ## Health and the dashboard
 
 - The coordinator's job at a health check is to keep work moving.
-  `builds health` gives it four views, each short and in a fixed layout that
-  reads whole, in this order:
-  1. Far from usual: every measure of the views below that is far from its usual
-     value, one line each, with the measure beside its usual value.
-  2. Now: each running item with its agent (running or ended, and its context
-     against the handoff size), its worktree's time since the last write and the
-     last commit, its commits waiting, its card's state and how long it has been
-     in it, and its age; each app lane's builds running and waiting with each
-     wait and run time; the findings and disputes that wait for the judge and
-     the oldest; the questions that wait on the person and the oldest; each
-     host's reserved and total cores and its memory pressure.
-  3. Since the last check: what changed since the same caller's last run (the
-     last hour for a caller with none): items landed, landings that failed and
-     where, reviews run and findings raised, confirmed and dropped, app builds
-     and test runs that finished and failed, agents started and ended, agents
-     that ended without landing, and items added and stopped.
-  4. Rates: this hour and today against the same hours of the last days: items
-     landed, the time from start to landing, review turnaround and rounds, the
-     share of findings confirmed, app builds and their failure rate and queue
-     wait, test and hook failure rates, the share of in-flight time spent in
+  `builds health` prints a report that reads whole, in this order:
+  1. Far from usual: one line for each measure far from its usual value, with
+     the measure beside its usual value. A measure at its usual value prints
+     nothing. The measures are each item in flight (its age, its worktree's time
+     since the last write and the last commit, its commits waiting), the
+     findings and disputes that wait for the judge, the questions that wait on
+     the person, each app lane's builds waiting and running, each host's memory
+     pressure, and the rates of landings, start to landing, review turnaround
+     and rounds, the share of findings confirmed, app builds and their failure
+     rate and queue wait, test and hook failures, the share of in-flight time in
      each card state, and the load on each host's cores.
+  2. Now: one line for each project: its items in flight, its builds waiting,
+     the questions that wait on the person, and the items landed this hour
+     against the usual hour.
+  3. Since the last check: one line for each project, about what changed since
+     the same caller's last run (the last hour for a caller with none): the
+     items that landed, how many landings, app builds and test runs failed, and
+     each agent that ended without landing.
 - Every usual value is the median of the last 14 days of what builds already
   records (the lists' runs and landings, the card states, the commit hook runs,
   the app builds, the reviews, the host samples). A measure is far from its
   usual value by its own norms, never by a cause someone named, and
   `builds health` marks it.
-- After the views, `builds health` lists what else is stuck or needs acting on:
-  work that has not moved for 30 minutes, disk under the floor, junk shells,
+- After those lines, `builds health` lists what else is stuck or needs acting
+  on: work that has not moved for 30 minutes, disk under the floor, junk shells,
   unlanded work no one holds, findings that wait for a judge. It lists no cause
   that an outcome measure already shows, such as a host under its load band.
   Before it prints, it makes each fix that needs no judgment, such as releasing
   claims nothing holds, and writes what each fix did to its log, never to the
   report.
-- At each check the coordinator reads the four views, takes every line far from
+- At each check the coordinator reads the report, takes every line far from
   usual and anything else that a person who must keep work moving would question
   (a wait longer than the work it waits for, a worktree with no write for hours,
   a branch with many commits and no landing, a lane with many builds waiting),
   finds the cause from the whole picture, and acts on it in the same turn: it
   starts work, unblocks it, batches it, resumes an agent, stops one, or adds
   capacity. An explanation of why something waits is not an action.
+- The dashboard draws none of the far, now and since lines.
+  `builds health --json` carries them under `outcomes`.
 - The dashboard, at http://127.0.0.1:7787/, shows the hosts' load and disk, each
   repo's lanes and worktrees, and the lists. Its buttons that change state work
   only from this Mac.

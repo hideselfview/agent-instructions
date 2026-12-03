@@ -90,7 +90,10 @@ pub enum FindingKind {
     Lock,
     /// A lane whose app origin/main failed to build (main_broken.rs).
     MainBuild,
-    /// An outcome measure far from its usual value (health_outcomes.rs).
+    /// An outcome measure far from its usual value (health_outcomes.rs). A
+    /// text run prints it in the report's far lines, not under "needs action".
+    Far,
+    /// How work moves could not be read (health_outcomes_read.rs).
     Outcome,
 }
 
@@ -1620,15 +1623,26 @@ fn root_repo(root: &Root) -> String {
         .unwrap_or_default()
 }
 
-/// The lines `builds health` prints.
+/// The findings a text run lists under "needs action": every finding but the
+/// far measures, which the report's far lines print.
+pub fn listed(findings: &[Finding]) -> Vec<Finding> {
+    findings
+        .iter()
+        .filter(|finding| finding.kind != FindingKind::Far)
+        .cloned()
+        .collect()
+}
+
+/// The lines `builds health` prints after the report of how work moves.
 pub fn lines(health: &Health) -> Vec<String> {
     let mut out = Vec::new();
     out.extend(crate::shells::lines(&health.shells));
-    if health.findings.is_empty() {
+    let findings = listed(&health.findings);
+    if findings.is_empty() {
         out.push("needs action: nothing".to_string());
     } else {
         out.push("needs action:".to_string());
-        for finding in &health.findings {
+        for finding in &findings {
             out.push(format!("    {}", finding.advice.line()));
         }
     }
@@ -1977,7 +1991,7 @@ pub fn attach_outcomes(
                 outcomes
                     .far
                     .iter()
-                    .map(|line| Finding::new(FindingKind::Outcome, Advice::said(line.clone()))),
+                    .map(|line| Finding::new(FindingKind::Far, Advice::said(line.clone()))),
             );
             health.outcomes = Some(outcomes);
         }
@@ -2343,7 +2357,8 @@ fn report(
             .map(|outcomes| outcomes.lines())
             .unwrap_or_default();
         let mut rest = lines(&health);
-        crate::health_new::mark(&mut rest, &health.findings, &earlier);
+        let listed = listed(&health.findings);
+        crate::health_new::mark(&mut rest, &listed, &earlier);
         let at = rest
             .iter()
             .position(|line| line.starts_with("needs action"))
@@ -2361,7 +2376,7 @@ fn report(
         for line in out {
             crate::output::answer_line(line);
         }
-        crate::health_new::write(&tool.places.home, &caller, &health.findings)?;
+        crate::health_new::write(&tool.places.home, &caller, &listed)?;
         crate::health_new::write_run_at(&tool.places.home, &caller, tool.now)?;
     }
     if health.findings.is_empty() {

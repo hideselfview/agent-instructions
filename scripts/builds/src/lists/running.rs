@@ -679,19 +679,6 @@ pub fn plant(
     crate::db::plant_row(db, &TABLES, table, columns)
 }
 
-/// The items whose run someone stopped at or after <since>.
-pub fn stopped_since(db: &Connection, since: i64) -> Result<Vec<i64>> {
-    use crate::db::Sql;
-    let mut statement = db
-        .prepare(
-            "SELECT item_id FROM item_run WHERE how = 'stopped' AND ended_at >= ?1 \
-             ORDER BY ended_at",
-        )
-        .sql()?;
-    let rows = statement.query_map([since], |row| row.get(0)).sql()?;
-    rows.map(|row| row.sql()).collect()
-}
-
 #[cfg(test)]
 #[path = "running_tests.rs"]
 pub mod tests;

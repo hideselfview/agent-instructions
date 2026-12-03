@@ -159,9 +159,4 @@ fn the_stretches_since_a_moment_and_the_current_state_of_an_item_are_read_back()
         ]
     );
     assert_eq!(stretches_since(&db, NOON + 20, NOON + 50).unwrap().len(), 1);
-    assert_eq!(
-        current_of(&db, id).unwrap(),
-        Some(("needs-review".to_string(), NOON + 30))
-    );
-    assert_eq!(current_of(&db, Id(999)).unwrap(), None);
 }

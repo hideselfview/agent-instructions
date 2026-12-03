@@ -1,100 +1,57 @@
 use super::*;
+use crate::land_run::Landing;
 
-const NOW: i64 = 1_800_000_000;
-const FROM: i64 = NOW - 600;
-
-fn texts(happened: &Happened) -> Vec<String> {
-    since_measures(happened, FROM, NOW)
-        .into_iter()
-        .map(|measure| measure.text)
-        .collect()
+fn landing(landed: bool) -> Landing {
+    Landing {
+        branch: Some("fix".into()),
+        landed,
+        last_step: Some("checks".into()),
+    }
 }
 
 #[test]
-fn a_quiet_window_says_each_thing_did_not_happen() {
+fn a_quiet_window_says_nothing_landed_and_nothing_failed() {
     assert_eq!(
-        texts(&Happened::default()),
-        [
-            "window: the last 10m",
-            "items landed: none",
-            "landings failed: none",
-            "reviews: 0 run, 0 findings raised, 0 confirmed, 0 dropped",
-            "app builds: 0 finished, 0 failed",
-            "test runs: 0 finished, 0 failed",
-            "agents: 0 started, 0 ended",
-            "items: 0 added, 0 stopped",
-        ]
+        since_line("bae", &Happened::default()),
+        "bae: nothing landed; failed: 0 landings, 0 app builds, 0 test runs"
     );
 }
 
 #[test]
-fn each_failure_names_where_it_stopped_and_what_it_printed() {
+fn each_failure_is_counted_and_each_agent_that_ended_without_landing_is_named() {
     let happened = Happened {
         landed: vec!["#7".into(), "#9".into()],
-        landings: vec![
-            Landing {
-                branch: Some("work".into()),
-                landed: true,
-                last_step: Some("finish".into()),
-            },
-            Landing {
-                branch: Some("fix".into()),
-                landed: false,
-                last_step: Some("checks".into()),
-            },
-        ],
-        review_runs: 2,
-        findings: vec![
-            FindingRow {
-                raised_at: FROM + 5,
-                settled: Some(("confirmed".into(), FROM + 8)),
-            },
-            FindingRow {
-                raised_at: FROM + 5,
-                settled: Some(("dropped".into(), FROM + 9)),
-            },
-            // Raised before the window, settled inside it.
-            FindingRow {
-                raised_at: FROM - 500,
-                settled: Some(("confirmed".into(), FROM + 3)),
-            },
-        ],
+        landings: vec![landing(true), landing(false), landing(false)],
         app_builds: vec![RunRow {
-            started_at: FROM + 4,
+            started_at: 1,
             repo: "bae".into(),
             lane: "mac".into(),
             waited: 3,
             failed: true,
             failure: Some(("shots".into(), "3 scenes differ".into())),
         }],
-        cargo_runs: vec![FinishedRun {
-            started_at: FROM + 6,
-            failed: true,
-            failed_tests: vec!["health::a_test".into()],
-        }],
-        agents_started: 1,
-        agents_ended: 2,
+        cargo_runs: vec![
+            FinishedRun {
+                started_at: 2,
+                failed: false,
+                failed_tests: Vec::new(),
+            },
+            FinishedRun {
+                started_at: 3,
+                failed: true,
+                failed_tests: vec!["health::a_test".into()],
+            },
+        ],
         ended_without_landing: vec!["abc with #7".into()],
-        stopped: vec!["#3".into()],
-        added: vec!["#10".into(), "#11".into()],
     };
     assert_eq!(
-        texts(&happened),
-        [
-            "window: the last 10m",
-            "items landed: 2 (#7, #9)",
-            "landings failed: 1 (fix stopped at checks)",
-            "reviews: 2 run, 2 findings raised, 2 confirmed, 1 dropped",
-            "app builds: 1 finished, 1 failed (bae mac: shots: 3 scenes differ)",
-            "test runs: 1 finished, 1 failed (health::a_test)",
-            "agents: 1 started, 2 ended; ended without landing: abc with #7",
-            "items: 2 added, 1 stopped",
-        ]
+        since_line("bae", &happened),
+        "bae: 2 landed (#7, #9); failed: 2 landings, 1 app build, 1 test run; ended without landing: abc with #7"
     );
 }
 
 #[test]
-fn a_long_list_of_failures_names_the_first_three() {
+fn a_long_list_names_the_first_three() {
     let names: Vec<String> = (1..=5).map(|n| format!("#{n}")).collect();
     assert_eq!(listed(&names), "#1, #2, #3 and 2 more");
 }

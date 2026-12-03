@@ -16,71 +16,62 @@ fn section(title: &str, measures: Vec<Measure>) -> Section {
 
 fn outcomes() -> Outcomes {
     Outcomes::new(
-        vec![
+        &[
             section(
                 "bae",
-                vec![measure(
-                    "    side-3: no write for 3h00m; usual gap 12m",
-                    true,
-                )],
+                vec![
+                    measure("    side-3: no write for 3h00m; usual gap 12m", true),
+                    measure("    side-3: no commit for 5m; usual gap 12m", false),
+                ],
             ),
             section(
                 "app lanes",
                 vec![measure("bae mac: 13 builds waiting; usual 1", true)],
             ),
+            section(
+                "bae",
+                vec![measure(
+                    "items landed: 0 this hour (usual 2), 3 today (usual 9)",
+                    true,
+                )],
+            ),
         ],
+        vec!["bae: 2 in flight, 13 builds waiting".to_string()],
         1_800_000_000,
-        vec![section("bae", vec![measure("items landed: none", false)])],
-        vec![section(
-            "bae",
-            vec![measure(
-                "items landed: 0 this hour (usual 2), 3 today (usual 9)",
-                true,
-            )],
-        )],
+        vec!["bae: nothing landed".to_string()],
     )
 }
 
 #[test]
-fn the_far_measures_come_first_then_now_since_and_rates_in_a_fixed_order() {
+fn only_the_far_measures_print_then_one_line_for_now_and_one_for_since() {
     assert_eq!(
         outcomes().lines(),
         [
-            "far from usual:",
-            "    bae: side-3: no write for 3h00m; usual gap 12m",
-            "    app lanes: bae mac: 13 builds waiting; usual 1",
-            "    bae: items landed: 0 this hour (usual 2), 3 today (usual 9)",
-            "now:",
-            "  bae:",
-            "        side-3: no write for 3h00m; usual gap 12m",
-            "  app lanes:",
-            "    bae mac: 13 builds waiting; usual 1",
-            "since the last check:",
-            "  bae:",
-            "    items landed: none",
-            "rates:",
-            "  bae:",
-            "    items landed: 0 this hour (usual 2), 3 today (usual 9)",
+            "far from usual: bae: side-3: no write for 3h00m; usual gap 12m",
+            "far from usual: app lanes: bae mac: 13 builds waiting; usual 1",
+            "far from usual: bae: items landed: 0 this hour (usual 2), 3 today (usual 9)",
+            "now: bae: 2 in flight, 13 builds waiting",
+            "since the last check: bae: nothing landed",
         ]
     );
 }
 
 #[test]
-fn nothing_far_says_so() {
-    let quiet = Outcomes::new(Vec::new(), 0, Vec::new(), Vec::new());
-    assert_eq!(
-        quiet.lines(),
-        [
-            "far from usual: nothing",
-            "now:",
-            "since the last check:",
-            "rates:"
-        ]
+fn a_measure_at_its_usual_value_prints_nothing() {
+    let usual = Outcomes::new(
+        &[section(
+            "bae",
+            vec![measure("    side-3: no write for 1m; usual gap 12m", false)],
+        )],
+        Vec::new(),
+        0,
+        Vec::new(),
     );
+    assert_eq!(usual.lines(), Vec::<String>::new());
 }
 
 #[test]
-fn the_views_survive_the_json_the_daemon_sends() {
+fn the_report_survives_the_json_the_command_prints() {
     let json = serde_json::to_string(&outcomes()).unwrap();
     assert_eq!(serde_json::from_str::<Outcomes>(&json).unwrap(), outcomes());
 }
@@ -127,10 +118,11 @@ fn quiet_health(now: i64) -> Health {
     )
 }
 
-/// A store with an open question, a failed landing and a host under memory
-/// pressure gives each view its line.
+/// A store with an open question, a failed landing and a host with normal
+/// memory gives one line for now and one for since the last check, and no far
+/// line: each measure is at its usual value.
 #[test]
-fn the_views_read_a_stores_records_into_each_view() {
+fn a_store_at_its_usual_values_prints_its_two_lines_and_no_far_line() {
     use crate::lists::fixtures::{NOON, make_store, question, stamp};
     let scratch = crate::testing::Scratch::new("health-views");
     let places = scratch.places();
@@ -171,6 +163,58 @@ fn the_views_read_a_stores_records_into_each_view() {
             host: "m1".into(),
             cores: 10,
             load_1: 5.0,
+            memory: crate::host_memory::Pressure::Normal,
+        }],
+    )
+    .unwrap();
+    drop(db);
+    let loaded = Ok(crate::lists::store::load_stores(std::slice::from_ref(
+        &store,
+    )));
+    let mut health = quiet_health(now);
+    health.queues.push(crate::health::LaneQueue {
+        repo: "bae".into(),
+        lane: crate::lane::Lane::MAC,
+        queue: ["a", "b"]
+            .iter()
+            .enumerate()
+            .map(|(pid, command)| crate::health::Queued {
+                pid: pid as i32,
+                allowed: crate::lock::Where::Anywhere,
+                minutes: 1,
+                command: command.to_string(),
+                started_from: None,
+                commit: None,
+            })
+            .collect(),
+    });
+    let outcomes = read(&places, &loaded, &[store], &health, Some(now - 600), now).unwrap();
+    assert_eq!(
+        outcomes.lines(),
+        [
+            "now: demo: 0 in flight, 2 builds waiting, 1 question wait on you, 0 landed this hour (usual 0)",
+            "since the last check: demo: nothing landed; failed: 1 landing, 0 app builds, 0 test runs",
+        ]
+    );
+    assert_eq!(outcomes.since_from, now - 600);
+}
+
+/// A host under memory pressure is a far line.
+#[test]
+fn a_host_under_memory_pressure_prints_a_far_line() {
+    use crate::lists::fixtures::{NOON, make_store};
+    let scratch = crate::testing::Scratch::new("health-far-memory");
+    let places = scratch.places();
+    let store = make_store(&places, &["bae"]);
+    let now = NOON + 3 * 3600;
+    let mut db = crate::db::open(&store.database(), crate::db::Make::Never).unwrap();
+    crate::host_sample::record(
+        &mut db,
+        now - 60,
+        &[crate::host_sample::Sample {
+            host: "m1".into(),
+            cores: 10,
+            load_1: 5.0,
             memory: crate::host_memory::Pressure::Warning,
         }],
     )
@@ -179,29 +223,9 @@ fn the_views_read_a_stores_records_into_each_view() {
     let loaded = Ok(crate::lists::store::load_stores(std::slice::from_ref(
         &store,
     )));
-    let health = quiet_health(now);
-    let outcomes = read(&places, &loaded, &[store], &health, Some(now - 600), now).unwrap();
-    let lines = outcomes.lines();
-    let has = |text: &str| lines.iter().any(|line| line.contains(text));
-    assert!(
-        has("the stack: 1 question wait on you, the oldest for 2h59m"),
-        "{lines:#?}"
+    let outcomes = read(&places, &loaded, &[store], &quiet_health(now), None, now).unwrap();
+    assert_eq!(
+        outcomes.far,
+        ["hosts: m1: memory pressure warning; usual normal"]
     );
-    assert!(
-        has("landings failed: 1 (fix stopped at push)"),
-        "{lines:#?}"
-    );
-    assert!(has("m1: 4 of 10 cores reserved"), "{lines:#?}");
-    assert!(
-        has("m1: memory pressure warning; usual normal"),
-        "{lines:#?}"
-    );
-    assert!(
-        outcomes
-            .far
-            .contains(&"hosts: m1: memory pressure warning; usual normal".to_string()),
-        "{:#?}",
-        outcomes.far
-    );
-    assert_eq!(outcomes.since_from, now - 600);
 }
