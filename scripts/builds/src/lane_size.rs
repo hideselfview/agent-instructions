@@ -469,9 +469,9 @@ pub struct Here<'a> {
     /// works in, and shared caches' idle contents.
     pub make_room: &'a dyn Fn() -> Result<()>,
     /// Makes a new local checkout of the lane, recorded with the adder it is
-    /// given, and returns its entry (worktree.rs
-    /// `add_builds_local_app_checkout`).
-    pub add: &'a dyn Fn(AddedBy) -> Result<String>,
+    /// given, and returns its entry, or what this Mac lacks to make one
+    /// (worktree.rs `add_builds_local_app_checkout`).
+    pub add: &'a dyn Fn(AddedBy) -> Result<std::result::Result<String, String>>,
 }
 
 /// Adds a checkout of <at>'s lane on this Mac for a build that joined the
@@ -545,10 +545,13 @@ pub fn grow_here(
         probe.cores,
         human(probe.free_kib)
     );
-    let entry = (here.add)(AddedBy::Builds {
+    let entry = match (here.add)(AddedBy::Builds {
         at: now,
         why: why.clone(),
-    })?;
+    })? {
+        Ok(entry) => entry,
+        Err(lack) => return Ok(Some(vec![lack])),
+    };
     queue::repoint(places, repo, lane)?;
     note(format!(
         "builds added {entry} to {repo}'s {} app checkouts on this Mac: {why}",
@@ -1162,17 +1165,8 @@ pub fn place_on_this_mac(
             crate::worktree::add_builds_local_app_checkout(tool, ssh, repo, lane, added_by)
         },
     };
-    let lacks = match crate::worktree::clone_lack(&places.home, repo) {
-        Some(lack) => Some(vec![lack]),
-        None => crate::lane_size::grow_here(
-            at,
-            floor_kib,
-            crate::app_timing::now(),
-            reason,
-            room,
-            &here,
-        )?,
-    };
+    let lacks =
+        crate::lane_size::grow_here(at, floor_kib, crate::app_timing::now(), reason, room, &here)?;
     if let Some(lacks) = &lacks {
         note(format!(
             "this Mac takes no {} lane checkout of {repo}: {}",

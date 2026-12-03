@@ -667,6 +667,9 @@ pub fn clone_lack(home: &std::path::Path, repo: &str) -> Option<String> {
 /// never removes (`make_local_app_checkout`). A lane that has one already is
 /// left as it is.
 pub fn ensure_local_app_checkout(tool: &Tool, ssh: &Ssh, repo: &str, lane: Lane) -> Result<()> {
+    if let Some(lack) = clone_lack(&tool.places.home, repo) {
+        fail!("{lack}");
+    }
     make_local_app_checkout(tool, ssh, repo, lane, Added::OnlyWithNone(AddedBy::Person)).map(|_| ())
 }
 
@@ -679,9 +682,12 @@ pub fn add_builds_local_app_checkout(
     repo: &str,
     lane: Lane,
     added_by: AddedBy,
-) -> Result<String> {
+) -> Result<std::result::Result<String, String>> {
+    if let Some(lack) = clone_lack(&tool.places.home, repo) {
+        return Ok(Err(lack));
+    }
     match make_local_app_checkout(tool, ssh, repo, lane, Added::Always(added_by))? {
-        Some(entry) => Ok(entry),
+        Some(entry) => Ok(Ok(entry)),
         None => unreachable!("a checkout added with no condition is made"),
     }
 }
@@ -729,9 +735,6 @@ fn make_local_app_checkout(
         );
     }
     tool.places.require_volume()?;
-    if let Some(lack) = clone_lack(&tool.places.home, repo) {
-        fail!("{lack}");
-    }
     let main = crate::main_checkout::main_checkout_path(&tool.places.home, repo);
     // Held from picking a name to recording it, so no other build adds one
     // meanwhile.
