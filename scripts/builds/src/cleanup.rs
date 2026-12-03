@@ -9,7 +9,8 @@
 //! nothing. `setup`, which runs before every hook and build, asks for a
 //! cleanup under the floor (`require_room`) and goes on; under the hard
 //! floor, where a build would fail, it fails and says what the service is
-//! doing. Provisioning an app checkout asks the same way and goes on. `builds prune` asks for a cleanup too, with the
+//! doing. Provisioning an app checkout that needs room asks the same way, and
+//! under the hard floor it fails. `builds prune` asks for a cleanup too, with the
 //! options it was given.
 //!
 //! At most one cleanup runs on a host at a time: it holds the cleanup lock
@@ -21,7 +22,7 @@
 use std::fs::File;
 use std::time::Instant;
 
-use crate::cleanup_service::{CLEANUP_HOURS, kickstart, manager_here, word};
+use crate::cleanup_service::{CLEANUP_HOURS, kickstart, manager_here};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::health::Advice;
@@ -181,7 +182,7 @@ pub fn ask(tool: &Tool, request: Request) -> Result<Asked> {
     if manager.read_job(&tool.system, tool.places.uid)?.is_none() {
         fail!(
             "the cleanup service is not installed under {}; `builds install` installs it, and `builds host setup <name>` installs it on a host",
-            word(manager)
+            manager.word()
         );
     }
     let dir = tool.places.daemon_dir();
@@ -197,10 +198,14 @@ pub fn ask(tool: &Tool, request: Request) -> Result<Asked> {
 pub fn state(tool: &Tool) -> String {
     let manager = manager_here();
     let job = match manager.read_job(&tool.system, tool.places.uid) {
-        Ok(Some(job)) => format!("the cleanup service ({}) has {}", word(manager), job.text()),
+        Ok(Some(job)) => format!(
+            "the cleanup service ({}) has {}",
+            manager.word(),
+            job.text()
+        ),
         Ok(None) => format!(
             "the cleanup service is not installed under {}; `builds install` installs it",
-            word(manager)
+            manager.word()
         ),
         Err(error) => format!("the cleanup service's state is unknown: {}", error.text()),
     };

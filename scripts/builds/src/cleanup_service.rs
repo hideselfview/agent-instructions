@@ -45,14 +45,6 @@ pub fn manager_here() -> Manager {
     manager(Os::here())
 }
 
-/// `launchd` or `systemd`.
-pub fn word(manager: Manager) -> &'static str {
-    match manager.os {
-        Os::Mac => "launchd",
-        Os::Linux => "systemd",
-    }
-}
-
 /// The file the job's output goes to, relative to the home folder.
 pub fn log_file(manager: Manager) -> &'static str {
     match manager.os {
@@ -158,14 +150,14 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     if !changed && manager.read_job(system, places.uid)?.is_some() {
         crate::output::note(format!(
             "the cleanup service already runs under {} with these settings",
-            word(manager)
+            manager.word()
         ));
         return Ok(());
     }
     load(manager, system, places.uid, &files)?;
     crate::output::note(format!(
         "loaded the cleanup service under {}; it runs every {CLEANUP_HOURS}h and when a builds command asks",
-        word(manager)
+        manager.word()
     ));
     Ok(())
 }

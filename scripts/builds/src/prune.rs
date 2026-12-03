@@ -330,10 +330,13 @@ fn prune_caches(
                     copy_settings(live, replacement, cache.settings, &copy)
                 });
             match moved? {
-                Evicted::Deleted => note(format!(
-                    "deleted {} ({reason}); every checkout downloads into it again",
-                    dir.display()
-                )),
+                Evicted::Deleted => {
+                    tool.count_deleted();
+                    note(format!(
+                        "deleted {} ({reason}); every checkout downloads into it again",
+                        dir.display()
+                    ))
+                }
                 Evicted::InUse => note(format!("in use, kept: {} ({reason})", dir.display())),
                 Evicted::Gone => {}
             }
