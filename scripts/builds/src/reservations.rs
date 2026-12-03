@@ -1,11 +1,13 @@
 //! Core reservations, the way Kubernetes schedules by CPU requests. Each host
 //! has its cores as capacity. Every `builds cargo` run and every step of an
-//! app build asks for a number of cores (`Job`), gets placed on a host whose
-//! unreserved cores cover it, and runs capped to that number: cargo's `-j`,
-//! the test threads, and `BUILDS_CORES` for the commands of a step, which pass
-//! it to xcodebuild's `-jobs` and Gradle's `--max-workers`. A job that fits
-//! nowhere waits in line, and starts when a reservation ends. No load average
-//! decides anything.
+//! app build asks for up to a number of cores (`Job`) and starts on a host
+//! with at least `LEAST` unreserved cores, reserving what the host has free up
+//! to that number. It runs capped to the cores it got: cargo's `-j`, the test
+//! threads, and `BUILDS_CORES` for the commands of a step, which pass it to
+//! xcodebuild's `-jobs` and Gradle's `--max-workers`. So no host keeps `LEAST`
+//! or more cores unreserved while a job that can run there waits. A job that
+//! fits nowhere waits in line, and starts when a reservation ends. No load
+//! average decides anything.
 //!
 //! This Mac places every job, so the ledger is a folder here, `reservations`
 //! beside the file `hosts`: one file per reservation, `reserved.<pid>.<n>`,
@@ -20,7 +22,11 @@
 //! Waiting jobs go by priority (`Priority`: the person's builds, then those of
 //! items placed first, then the rest), and within a priority in the order they
 //! began to wait, for each host: a job takes no host that a job ahead of it
-//! still waits for. A running job is never stopped to make room.
+//! still waits for. Every job needs the same `LEAST` cores, so a job ahead
+//! waits for a host only while that host has fewer than `LEAST` cores free,
+//! and the jobs behind it could not start there either: line order costs no
+//! idle core. A running job is never stopped to make room, and keeps the cores
+//! it got.
 //! A waiting job sleeps in a kqueue that watches the folder and the processes
 //! that hold reservations (lock_wake.rs `Change`), and reads the ledger again
 //! when an entry is added or removed or a holder exits.
@@ -52,6 +58,10 @@ pub const VARIABLE: &str = "BUILDS_CORES";
 /// How often a waiting job says that it still waits. A step's time limit
 /// counts from its last output, so a job in line is not a stuck one.
 const SAY_EVERY_SECONDS: i64 = 60;
+
+/// The fewest cores a job starts with. A job of fewer cores than that asks
+/// for what it asks, and a host with fewer cores than that gives its own.
+pub const LEAST: u32 = 2;
 
 /// What a job is, which sets how many cores it asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,10 +193,16 @@ pub struct Capacity {
 }
 
 impl Capacity {
-    /// The cores <job> reserves on this host: what it asks for, at most the
-    /// host's cores, and at least one.
+    /// The most cores <job> reserves on this host: what it asks for, at most
+    /// the host's cores, and at least one.
     pub fn request(&self, job: Job) -> u32 {
         job.cores().min(self.cores).max(1)
+    }
+
+    /// The fewest cores <job> starts with on this host: `LEAST`, or the job's
+    /// request when that is fewer.
+    pub fn least(&self, job: Job) -> u32 {
+        self.request(job).min(LEAST)
     }
 }
 
@@ -461,9 +477,11 @@ pub fn unreserved(places: &Places, hosts: &[Capacity]) -> Result<Vec<(String, u3
 
 /// The host <ask> gets, with the cores reserved on it, given the cores
 /// <reserved> on each host and the hosts <taken> that jobs ahead in line wait
-/// for: the preferred host when it has room for the job, else the one with
-/// the most unreserved cores that has room (the first of those in the order
-/// of the hosts on a tie). None when no host has room.
+/// for. A host has room when it has `Capacity::least` cores unreserved, and the
+/// job reserves what it asks for or the host's unreserved cores when they are
+/// fewer. The choice: the preferred host when it has room for the whole
+/// request, else the host with the most unreserved cores (the first of those
+/// in the order of the hosts on a tie). None when no host has room.
 fn place(ask: &Ask, reserved: &HashMap<String, u32>, taken: &[&str]) -> Option<(String, u32)> {
     let mut fitting: Vec<(&Capacity, u32, u32)> = Vec::new();
     for host in ask.hosts {
@@ -472,14 +490,15 @@ fn place(ask: &Ask, reserved: &HashMap<String, u32>, taken: &[&str]) -> Option<(
         }
         let used = reserved.get(&host.host).copied().unwrap_or(0);
         let free = host.cores.saturating_sub(used);
-        let need = host.request(ask.job);
-        if free >= need {
-            fitting.push((host, need, free));
+        if free >= host.least(ask.job) {
+            fitting.push((host, host.request(ask.job).min(free), free));
         }
     }
     let chosen = fitting
         .iter()
-        .find(|(host, ..)| Some(host.host.as_str()) == ask.preferred)
+        .find(|(host, got, _)| {
+            Some(host.host.as_str()) == ask.preferred && *got == host.request(ask.job)
+        })
         .or_else(|| {
             // The first of the hosts with the most free cores.
             fitting.iter().fold(
@@ -561,7 +580,7 @@ pub fn reserve(
                     crate::text::counted(
                         ask.hosts
                             .iter()
-                            .map(|host| host.request(ask.job))
+                            .map(|host| host.least(ask.job))
                             .min()
                             .unwrap_or(1) as usize,
                         "core",

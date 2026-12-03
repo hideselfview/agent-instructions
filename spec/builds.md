@@ -135,6 +135,10 @@ The spec uses these words:
   Mac stays here.
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
+- Each cargo run and each step of an app build takes the cores it can use, up to
+  4 (2 for a step that runs in the simulator or takes shots), and starts as soon
+  as a host has 2 cores free. No host leaves 2 or more cores free while a job
+  that can run there waits. Jobs that wait start in line order.
 - Each checkout builds into its own folders on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.

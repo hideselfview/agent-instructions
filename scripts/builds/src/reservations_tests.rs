@@ -277,3 +277,67 @@ fn waiting_jobs_take_freed_cores_by_priority_and_then_by_arrival() {
         drop(handles.remove(at).1.join().unwrap());
     }
 }
+
+#[test]
+fn a_job_first_in_line_starts_with_the_cores_that_are_free_when_they_are_at_least_two() {
+    let scratch = Scratch::new("cores-partial");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let held: Vec<_> = (0..3)
+        .map(|_| take(&places, &ask(Job::Cargo, &hosts, None)))
+        .collect();
+    let fourth = take(&places, &ask(Job::Cargo, &hosts, None));
+    assert_eq!(fourth.cores, 2);
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 14);
+    drop(held);
+    drop(fourth);
+}
+
+#[test]
+fn a_job_waits_while_fewer_than_two_cores_are_free_and_takes_what_frees_up() {
+    let scratch = Scratch::new("cores-one-free");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 9)];
+    let first = take(&places, &ask(Job::Cargo, &hosts, None));
+    let second = take(&places, &ask(Job::Cargo, &hosts, None));
+    let (got, received) = channel();
+    // One core is free, which is below the least a job starts with.
+    let waiter = start_waiter(
+        &places,
+        &hosts,
+        (Job::Cargo, Priority::Normal),
+        "third",
+        &got,
+    );
+    assert_eq!(read(&places).unwrap().waiting.len(), 1);
+    drop(first);
+    assert_eq!(received.recv(), Ok("third"));
+    let third = waiter.join().unwrap();
+    assert_eq!(third.cores, 4);
+    assert!(read(&places).unwrap().reserved_on()["mac"] <= 9);
+    drop((second, third));
+}
+
+#[test]
+fn a_host_with_one_core_gives_its_core_and_a_two_core_job_takes_two() {
+    assert_eq!(capacity("tiny", 1).least(Job::Cargo), 1);
+    assert_eq!(capacity("mac", 8).least(Job::Simulator), 2);
+    assert_eq!(capacity("mac", 8).least(Job::Cargo), 2);
+}
+
+#[test]
+fn a_job_prefers_a_host_that_gives_its_full_request_over_a_preferred_host_with_two_free() {
+    let scratch = Scratch::new("cores-prefer-full");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14), capacity("m1", 10)];
+    let _fill = take(&places, &ask(Job::Cargo, &[capacity("m1", 10)], None));
+    let _more = take(&places, &ask(Job::Cargo, &[capacity("m1", 10)], None));
+    // m1 has 2 free, mac 14: the preferred m1 would give 2 of the 4.
+    let chosen = take(&places, &ask(Job::Cargo, &hosts, Some("m1")));
+    assert_eq!((chosen.host.as_str(), chosen.cores), ("mac", 4));
+    // With mac full too, the 2 free cores of m1 start the job.
+    let _rest = take(&places, &ask(Job::Cargo, &[capacity("mac", 14)], None));
+    let _rest2 = take(&places, &ask(Job::Cargo, &[capacity("mac", 14)], None));
+    let last = take(&places, &ask(Job::Cargo, &hosts, Some("m1")));
+    assert_eq!(last.cores, 2);
+}
