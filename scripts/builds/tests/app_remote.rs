@@ -45,10 +45,14 @@ fn run(dir: &Path, args: &[&str]) -> Output {
     output
 }
 
-/// The line of a host's stand-in `builds` that runs the builds under test to
-/// keep the host awake, as a host's builds does while it runs a command.
-fn hold_awake_with_the_builds_under_test() -> String {
-    format!("[ \"$1\" != __hold-awake ] || exec '{BUILDS}' \"$@\"\n")
+/// The lines of a host's stand-in `builds`: the builds under test keeps the
+/// host awake, as a host's builds does while it runs a command, and a guard
+/// held for a checkout is held until the connection ends, as a host's builds
+/// holds it (the stand-in's checkouts have no build root to guard).
+fn hold_with_the_builds_under_test() -> String {
+    format!(
+        "[ \"$1\" != __hold-awake ] || exec '{BUILDS}' \"$@\"\n[ \"$1\" != __hold-guard ] || {{ echo held; cat > /dev/null; exit 0; }}\n"
+    )
 }
 
 fn script(path: &Path, text: &str) {
@@ -74,7 +78,7 @@ impl World {
             std::fs::create_dir_all(home.join(".local/bin")).unwrap();
             script(
                 &home.join(".local/bin/builds"),
-                &format!("#!/bin/sh\n{}", hold_awake_with_the_builds_under_test()),
+                &format!("#!/bin/sh\n{}", hold_with_the_builds_under_test()),
             );
         }
         std::fs::create_dir_all(dir.join("home")).unwrap();
