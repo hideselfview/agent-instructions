@@ -469,7 +469,6 @@ impl Held {
                     cores: host.cores,
                 }],
                 preferred: None,
-                clock: &crate::job_claim::now_nanos,
             },
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),

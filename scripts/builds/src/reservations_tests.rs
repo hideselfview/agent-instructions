@@ -16,7 +16,6 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         what: "a test",
         hosts,
         preferred,
-        clock: &crate::job_claim::now_nanos,
     }
 }
 

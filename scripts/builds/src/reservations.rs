@@ -193,9 +193,6 @@ pub struct Ask<'a> {
     /// The host the job prefers while it has room for the job: the warm host
     /// of a cargo run, the host of an agent's own checkout.
     pub preferred: Option<&'a str>,
-    /// The time now, in nanoseconds since 1970: when a job began to wait, and
-    /// when it last said that it waits.
-    pub clock: &'a dyn Fn() -> u128,
 }
 
 /// The cores a job holds on a host until the value drops, which deletes the
@@ -503,7 +500,7 @@ pub fn reserve(
     drop(lock);
     let pid = std::process::id();
     let number = MADE.fetch_add(1, Ordering::SeqCst);
-    let joined = (ask.clock)();
+    let joined = crate::job_claim::now_nanos();
     let waiting = dir.join(format!("waiting.{joined:040}.{pid}.{number}"));
     let hosts: Vec<&str> = ask.hosts.iter().map(|host| host.host.as_str()).collect();
     crate::whole_file::write(
@@ -544,7 +541,7 @@ pub fn reserve(
                 drop(pending);
                 return Ok(Some(Reservation { path, host, cores }));
             }
-            let now = (ask.clock)() as i64 / 1_000_000_000;
+            let now = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
             if said.is_none_or(|at| now - at >= SAY_EVERY_SECONDS) {
                 said = Some(now);
                 say(format!(

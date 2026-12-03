@@ -839,7 +839,6 @@ pub fn reserve_here(
             what,
             hosts: &hosts,
             preferred: None,
-            clock: &crate::job_claim::now_nanos,
         },
         say,
         &crate::lock::takeover_stopped,

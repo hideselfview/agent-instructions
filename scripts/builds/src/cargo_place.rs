@@ -511,7 +511,6 @@ pub fn choose(
             what: placing.what,
             hosts: &capacities,
             preferred,
-            clock: &crate::job_claim::now_nanos,
         },
         say,
         &crate::lock::takeover_stopped,
