@@ -942,7 +942,6 @@ impl Model {
         let lists = crate::health::lists_findings(
             &self.places,
             self.lists.integrity(),
-            &loaded,
             &places,
             &mut claimed,
             &held,

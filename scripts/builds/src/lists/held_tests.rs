@@ -583,12 +583,10 @@ fn a_reading_that_does_not_judge_says_the_review_records_are_not_read() {
 fn health_advises_no_release_of_a_worktree_whose_item_started_after_the_lists_were_read() {
     let demo = demo("claim-release-stale-lists");
     let top = demo.add_side(1, "agent", "work");
-    let stale = loaded(demo.store.load().unwrap());
     start(&demo, &top, |_| Vec::new());
     let found = crate::health::lists_findings(
         &demo.tool.places,
         Vec::new(),
-        &stale,
         &[],
         &mut [],
         &[worktree(&top, "agent", None, Vec::new())],
