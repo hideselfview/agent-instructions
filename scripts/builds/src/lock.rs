@@ -1179,11 +1179,12 @@ fn acquire(
                 lane.word()
             ));
             if let Some(growth) = grows {
-                growth.fall_back(crate::lane_size::grow(
-                    at,
-                    growth.floor_kib,
-                    crate::app_timing::now(),
-                )?)?;
+                let grew = crate::lane_size::grow(at, growth.floor_kib, crate::app_timing::now())?;
+                // The build has a checkout to wait for, so one it cannot add
+                // is no reason to fail it.
+                if let Err(error) = growth.fall_back(grew) {
+                    note(format!("builds adds no checkout: {}", error.text()));
+                }
             }
         }
         queue.wait_for_turn(&ticket.name)?;
