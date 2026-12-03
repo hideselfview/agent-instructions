@@ -158,22 +158,26 @@ fn an_emptier_counts_each_slot_an_earlier_process_left() {
     assert_eq!(deleted.folders(), 2);
 }
 
+/// An eviction's background removal holds its slot while it runs, and the
+/// emptier that waits for it must not count the slot again; a slot an earlier
+/// process left beside it counts once.
 #[test]
-fn a_slot_removed_by_an_eviction_of_this_command_is_counted_once() {
+fn a_slot_this_command_made_is_counted_once_and_a_leftover_beside_it_once() {
     let scratch = Scratch::new("trash-once");
     let places = scratch.places();
     let folder = places.root.join("demo/side-1/target");
     fill(&folder.join("debug/blob"), 4);
+    fill(&places.trash().join("evict.left/blob"), 4);
     let deleted = crate::evict::Deleted::default();
     crate::evict::evict(
         &places,
         &scratch.with_lsof(),
         &folder,
         crate::evict::Recreate::No,
-        crate::evict::Removal::Now,
+        crate::evict::Removal::Background,
         &deleted,
     )
     .unwrap();
     empty_now(&places, &deleted).unwrap();
-    assert_eq!(deleted.folders(), 1);
+    assert_eq!(deleted.folders(), 2);
 }

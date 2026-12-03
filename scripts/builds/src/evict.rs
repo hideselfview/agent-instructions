@@ -50,21 +50,46 @@ pub enum Recreate {
 /// How many folders a command has deleted whole, counted where each
 /// deletion starts: a folder renamed into the trash (`displace`), a worktree
 /// removed (worktree_removal.rs), a cached run deleted (capped_store.rs) and a
-/// slot the trash emptier removes that no deletion of this command made
-/// (trash.rs). A cleanup records the count. The command's `Tool` owns it and
-/// passes it down.
+/// leftover slot the trash emptier removes (trash.rs). A cleanup records the
+/// count. The command's `Tool` owns it and passes it down. It records the
+/// trash slots this command made, so the emptier counts only a slot that no
+/// deletion of this command counted already.
 #[derive(Debug, Default)]
-pub struct Deleted(std::sync::atomic::AtomicUsize);
+pub struct Deleted {
+    folders: std::sync::atomic::AtomicUsize,
+    slots: std::sync::Mutex<std::collections::HashSet<std::ffi::OsString>>,
+}
 
 impl Deleted {
     /// Counts one folder deleted whole.
     pub fn count(&self) {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.folders
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// How many folders have been deleted whole.
     pub fn folders(&self) -> usize {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
+        self.folders.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Records that this command made the trash slot at <path>, whose
+    /// contents it counts itself. A slot is named the same wherever the
+    /// emptier moves the trash.
+    pub fn record_slot(&self, path: &Path) {
+        let name = path.file_name().expect("a slot has a name");
+        self.slots
+            .lock()
+            .expect("no thread panics holding the slot record")
+            .insert(name.to_os_string());
+    }
+
+    /// Did this command make the trash slot at <path>?
+    pub fn made_slot(&self, path: &Path) -> bool {
+        let name = path.file_name().expect("a slot has a name");
+        self.slots
+            .lock()
+            .expect("no thread panics holding the slot record")
+            .contains(name)
     }
 }
 
@@ -229,6 +254,7 @@ fn displace(
         locks,
         slot,
     } = claimed;
+    deleted.record_slot(slot.path());
     let name = folder.file_name().expect("a folder to delete has a name");
     match change {
         Change::Move(recreate, removal) => {

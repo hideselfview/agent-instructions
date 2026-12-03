@@ -209,10 +209,11 @@ pub fn empty_now(places: &Places, deleted: &crate::evict::Deleted) -> Result<()>
                 // Waits for a removal already running. Its slot is then gone.
                 match lock_folder(&slot) {
                     Ok(_held) => {
-                        // A removal this process started has finished by
-                        // now and counted itself: only a slot that is still
-                        // there is one an earlier process left.
-                        if slot.exists() && remove_or_warn(&slot) {
+                        // A slot this command made counted its folders
+                        // when it moved them in; any other is one an earlier
+                        // process left.
+                        let mine = deleted.made_slot(&slot);
+                        if remove_or_warn(&slot) && !mine {
                             deleted.count();
                         }
                     }
@@ -254,7 +255,9 @@ pub fn empty_background(places: &Places, deleted: &crate::evict::Deleted) -> Res
             if slot.is_dir() {
                 match try_lock_folder(&slot) {
                     Ok(Some(hold)) => {
-                        deleted.count();
+                        if !deleted.made_slot(&slot) {
+                            deleted.count();
+                        }
                         holds.push(hold);
                         paths.push(slot);
                     }

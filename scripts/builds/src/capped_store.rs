@@ -629,7 +629,10 @@ impl Applying<'_> {
                             Err(error) => return self.stop(error),
                         }
                         match crate::trash::Slot::make(&self.tool.places) {
-                            Ok(slot) => self.trash.insert(slot),
+                            Ok(slot) => {
+                                self.tool.deleted.record_slot(&slot.path);
+                                self.trash.insert(slot)
+                            }
                             Err(error) => return self.stop(error),
                         }
                     }
