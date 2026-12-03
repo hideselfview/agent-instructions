@@ -50,17 +50,10 @@ fn state_words(running: bool, last_end: Option<Option<(i64, i32)>>) -> String {
 }
 
 fn running_sessions(tool: &Tool) -> Result<Vec<String>> {
-    Ok(
-        crate::claude_sessions::running_now(&tool.places.claude_sessions())
-            .map_err(|why| {
-                crate::fail::Fail::Message(format!(
-                    "reading the running Claude Code sessions: {why}"
-                ))
-            })?
-            .into_iter()
-            .map(|running| running.session_id)
-            .collect(),
-    )
+    Ok(crate::claude_sessions::running_sessions(&tool.places)?
+        .into_iter()
+        .map(|running| running.session_id)
+        .collect())
 }
 
 fn items_words(agent: &Agent) -> String {

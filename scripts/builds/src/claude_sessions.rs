@@ -79,6 +79,14 @@ pub fn running_now(dir: &Path) -> Result<Vec<Running>, String> {
     running(dir, &processes)
 }
 
+/// The Claude Code sessions that run now, failing with what could not be
+/// read.
+pub fn running_sessions(places: &crate::places::Places) -> crate::fail::Result<Vec<Running>> {
+    running_now(&places.claude_sessions()).map_err(|why| {
+        crate::fail::Fail::Message(format!("reading the running Claude Code sessions: {why}"))
+    })
+}
+
 #[cfg(test)]
 #[path = "claude_sessions_tests.rs"]
 mod tests;

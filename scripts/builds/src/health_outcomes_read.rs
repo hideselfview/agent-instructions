@@ -414,7 +414,7 @@ pub fn read(
         midnight,
         history_from: from,
     };
-    let running: Vec<String> = crate::agent_command::running_sessions(places)?
+    let running: Vec<String> = crate::claude_sessions::running_sessions(places)?
         .into_iter()
         .map(|session| session.session_id)
         .collect();
