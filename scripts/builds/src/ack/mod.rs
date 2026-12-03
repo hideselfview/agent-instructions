@@ -642,7 +642,7 @@ impl Args {
     /// the build volume, which belong to no project.
     pub fn takes_no_project(&self) -> bool {
         use crate::command::Command::*;
-        matches!(self.command(), Host(_) | Health | Prune)
+        matches!(self.command(), Host(_) | Health | Prune | Pause | Resume)
     }
 
     /// Whether the acknowledgement check (ack/mod.rs `gate`) covers the
@@ -687,6 +687,8 @@ impl Args {
             )
             | BuildApp
             | Lock
+            | Pause
+            | Resume
             | Simulator
             | Programs
             | Queue

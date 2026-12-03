@@ -108,6 +108,7 @@ fn quiet_health(now: i64) -> Health {
             agents: Vec::new(),
             claude_sessions: Vec::new(),
             reserved_cores: vec!["m1: 4 of 10 cores reserved".to_string()],
+            paused: None,
             locks: Vec::new(),
             queues: Vec::new(),
         },

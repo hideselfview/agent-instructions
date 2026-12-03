@@ -172,6 +172,7 @@ mod orphans;
 mod output;
 mod output_excerpt;
 mod owned_tree;
+mod pause;
 mod places;
 mod proc_limit;
 mod process;
@@ -759,6 +760,8 @@ fn run(
         Agent(agent::Show) => agent_list::show(&tool(session)?, args, &cwd()?, out),
         Item(command) => crate::lists::cmd_item(&tool(session)?, &ssh(), command, args),
         Next => crate::lists::cmd_next(&tool(session)?, args),
+        Pause => pause::cmd_pause(&tool(session)?.places, args, &cwd()?),
+        Resume => pause::cmd_resume(&tool(session)?.places, args, &cwd()?),
         Area(command) => crate::lists::cmd_area(&tool(session)?, command, args),
         Dashboard(dashboard::Serve) => {
             ack::agent::clear_for_daemon();

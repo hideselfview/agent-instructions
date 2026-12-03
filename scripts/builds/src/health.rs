@@ -183,6 +183,9 @@ pub struct Health {
     /// Each host's reserved and total cores, and the jobs that wait for them
     /// (reservations.rs), one line each.
     pub reserved_cores: Vec<String>,
+    /// The line that says who paused builds, when and why (pause.rs); None
+    /// while builds runs.
+    pub paused: Option<String>,
     /// What needs acting on, one line each; empty when nothing does.
     pub findings: Vec<Finding>,
     /// The work with commits waiting to land and no claim, one entry for
@@ -535,6 +538,8 @@ pub struct Machine {
     /// Each host's reserved and total cores, and the jobs that wait for them
     /// (reservations.rs), one line each.
     pub reserved_cores: Vec<String>,
+    /// The line that says builds is paused (pause.rs); None while it runs.
+    pub paused: Option<String>,
 }
 
 /// What the sccache server on this Mac says now: its count of executed
@@ -882,6 +887,16 @@ pub fn sample(
     let (agents, unread_agents) = crate::model_tier::read(&processes, &sessions, places);
     unread.extend(unread_agents);
     let reserved_cores = reserved_cores(machine, &mut unread);
+    let paused = match crate::pause::read(machine) {
+        Ok(pause) => pause.map(|pause| pause.line()),
+        Err(error) => {
+            unread.push(format!(
+                "{}, so health cannot tell whether builds is paused",
+                error.text()
+            ));
+            None
+        }
+    };
     Ok(Machine {
         at: now,
         load: load_average(),
@@ -903,6 +918,7 @@ pub fn sample(
         locks: held,
         queues,
         reserved_cores,
+        paused,
     })
 }
 
@@ -1266,6 +1282,7 @@ pub fn assess(
         locks: machine.locks,
         queues: machine.queues,
         reserved_cores: machine.reserved_cores,
+        paused: machine.paused,
         findings,
         leftover,
         schedule_needed,
@@ -1665,10 +1682,24 @@ pub fn listed(findings: &[Finding]) -> Vec<Finding> {
 /// prints nothing.
 pub fn lines(health: &Health) -> Vec<String> {
     let mut out = Vec::new();
+    // While builds is paused the items that wait for an agent are no finding:
+    // no agent can start.
+    if let Some(paused) = &health.paused {
+        out.push(paused.clone());
+    }
     if !health.shells.junk.is_empty() {
         out.extend(crate::shells::lines(&health.shells));
     }
-    let findings = listed(&health.findings);
+    let findings: Vec<Finding> = listed(&health.findings)
+        .into_iter()
+        .filter(|finding| {
+            health.paused.is_none()
+                || !matches!(
+                    finding.cause,
+                    Some(crate::health_actions::Cause::Unstarted { .. })
+                )
+        })
+        .collect();
     if findings.is_empty() {
         out.push("needs action: nothing".to_string());
     } else {
@@ -2605,6 +2636,7 @@ mod tests {
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
                 reserved_cores: Vec::new(),
+                paused: None,
                 locks: Vec::new(),
                 queues: Vec::new(),
             },
@@ -2692,6 +2724,7 @@ mod tests {
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
                 reserved_cores: Vec::new(),
+                paused: None,
                 locks: vec![held],
                 queues: Vec::new(),
             },
@@ -2754,6 +2787,7 @@ mod tests {
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
                 reserved_cores: Vec::new(),
+                paused: None,
                 locks: Vec::new(),
                 queues: Vec::new(),
             };
@@ -2846,6 +2880,79 @@ mod tests {
         );
     }
 
+    /// While builds is paused, health prints the pause first and no line for
+    /// the items that wait for an agent.
+    #[test]
+    fn health_prints_the_pause_first_and_no_ready_with_no_agent_line_while_paused() {
+        let now = 1_800_000_000;
+        let machine = Machine {
+            at: now,
+            load: [1.0; 3],
+            cores: 8,
+            builds: Vec::new(),
+            remote_runs: Vec::new(),
+            app_builds: Vec::new(),
+            landings: Vec::new(),
+            design_runs: Vec::new(),
+            unread: Vec::new(),
+            commits: Default::default(),
+            sccache: SccacheHealth {
+                server: SccacheServer::Read {
+                    executed: 1,
+                    compared: None,
+                },
+                waiting: Vec::new(),
+            },
+            shells: Shells::default(),
+            agents: Vec::new(),
+            claude_sessions: Vec::new(),
+            reserved_cores: Vec::new(),
+            paused: Some("builds is paused by me since then: why".to_string()),
+            locks: Vec::new(),
+            queues: Vec::new(),
+        };
+        let mut health = assess(
+            now,
+            DiskSpace {
+                free_kib: 100 << 20,
+                floor_kib: 30 << 20,
+                hard_floor_kib: 10 << 20,
+            },
+            machine,
+            &[],
+            Vec::new(),
+            LeftBehind {
+                worktrees: Vec::new(),
+                branches: Vec::new(),
+            },
+            Vec::new(),
+        );
+        health.findings.push(Finding::because(
+            FindingKind::Still,
+            Advice::said("row".to_string()),
+            crate::health_actions::Cause::Unstarted {
+                project: "bae".to_string(),
+                item: "#10".to_string(),
+                rank: 0,
+                blocks: 0,
+            },
+        ));
+        let printed = lines(&health);
+        assert_eq!(printed[0], "builds is paused by me since then: why");
+        assert!(
+            !printed
+                .iter()
+                .any(|line| line.contains("ready with no agent")),
+            "{printed:?}"
+        );
+        health.paused = None;
+        assert!(
+            lines(&health)
+                .iter()
+                .any(|line| line.contains("ready with no agent"))
+        );
+    }
+
     /// A claimed worktree with no change for hours whose `builds cargo` runs
     /// cargo on another host is building there: it is not idle, and its line
     /// names the host.
@@ -2879,6 +2986,7 @@ mod tests {
             agents: Vec::new(),
             claude_sessions: Vec::new(),
             reserved_cores: Vec::new(),
+            paused: None,
             locks: Vec::new(),
             queues: Vec::new(),
         };
@@ -2958,6 +3066,7 @@ mod tests {
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
                 reserved_cores: Vec::new(),
+                paused: None,
                 locks: Vec::new(),
                 queues: Vec::new(),
             };
@@ -3034,6 +3143,7 @@ mod tests {
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
                 reserved_cores: Vec::new(),
+                paused: None,
                 locks: Vec::new(),
                 queues: Vec::new(),
             };
@@ -3148,6 +3258,7 @@ mod tests {
                 agents: Vec::new(),
                 claude_sessions: Vec::new(),
                 reserved_cores: Vec::new(),
+                paused: None,
                 locks: Vec::new(),
                 queues: vec![LaneQueue {
                     repo: "demo".to_string(),
@@ -3227,6 +3338,7 @@ mod tests {
             agents: Vec::new(),
             claude_sessions: Vec::new(),
             reserved_cores: Vec::new(),
+            paused: None,
             locks: Vec::new(),
             queues: Vec::new(),
         };
@@ -3283,6 +3395,7 @@ mod tests {
             agents: Vec::new(),
             claude_sessions: Vec::new(),
             reserved_cores: Vec::new(),
+            paused: None,
             locks: Vec::new(),
             queues: Vec::new(),
         };
@@ -3337,6 +3450,7 @@ mod tests {
             agents: Vec::new(),
             claude_sessions: Vec::new(),
             reserved_cores: Vec::new(),
+            paused: None,
             locks: Vec::new(),
             queues: Vec::new(),
         };

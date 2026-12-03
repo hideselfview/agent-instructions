@@ -154,6 +154,14 @@ The spec uses these words:
   memory of one device free, and takes each other device it may boot whose cores
   and memory the host has free when builds places it, so it never waits in line
   for devices it can run without.
+- `builds pause --why TEXT` holds every new job and `builds resume` ends the
+  hold. While builds is paused, each cargo run, app build step and other job
+  that asks for cores waits on its host before it reserves them, and says each
+  minute that builds is paused, by whom, since when and why; none fails or times
+  out. A job that runs already finishes. `builds agent run` and
+  `builds agent resume` refuse while builds is paused, naming the pause.
+  `builds host list`, `builds health` and the dashboard show the pause on their
+  first line, and health prints no line for items that wait for an agent.
 - builds takes each kind of step's memory from the peak memory that the hosts
   measured for their app build steps, a measured cargo run and a measured
   simulator device: 8 GiB for an xcodebuild step, 6.5 GiB for a Gradle step, 6

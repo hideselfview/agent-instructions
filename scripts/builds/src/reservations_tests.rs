@@ -642,3 +642,49 @@ fn a_job_books_the_number_in_its_booking_for_itself_and_for_each_device() {
             .all(|held| held.from == "`--cores 1`")
     );
 }
+
+/// A job asked while builds is paused says so and books nothing; it books
+/// once builds resumes, and a job that runs already keeps its cores.
+#[test]
+fn a_job_asked_while_builds_is_paused_waits_and_starts_after_resume() {
+    let scratch = Scratch::new("cores-paused");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 8)];
+    let running = take(&places, &ask(Job::Cargo, &hosts, None));
+    crate::pause::set(&places, "grid-coordinator", "fix builds", 1_000).unwrap();
+    assert_eq!(
+        read(&places).unwrap().reserved.len(),
+        1,
+        "the pause stops no running job"
+    );
+    let (said, heard) = channel::<String>();
+    let asking = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            let hosts = [capacity("mac", 8)];
+            let reserved = reserve_polling(
+                &places,
+                &ask(Job::Xcodebuild, &hosts, None),
+                &|words| {
+                    said.send(words).ok();
+                },
+                &|| false,
+                POLL,
+            );
+            reserved.unwrap().expect("nothing stopped the wait").cores
+        })
+    };
+    let words = heard.recv().unwrap();
+    assert!(
+        words.contains("builds is paused by grid-coordinator") && words.contains("fix builds"),
+        "{words}"
+    );
+    assert_eq!(
+        read(&places).unwrap().reserved.len(),
+        1,
+        "the paused job books nothing"
+    );
+    crate::pause::clear(&places).unwrap();
+    assert_eq!(asking.join().unwrap(), 4);
+    drop(running);
+}

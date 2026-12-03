@@ -369,6 +369,8 @@ impl crate::command::Command {
             | Brief
             | Version
             | Next
+            | Pause
+            | Resume
             | Agent(agent::Start | agent::List | agent::Show | agent::Record)
             | Shots(shots::Findings | shots::Picture | shots::CheckProgram | shots::Checker)
             | Remote(remote::Run | remote::Step)

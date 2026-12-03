@@ -59,6 +59,8 @@ impl Args {
             | Land
             | New
             | Next
+            | Pause
+            | Resume
             | RulesOnEdit
             | Waits
             | Agent(

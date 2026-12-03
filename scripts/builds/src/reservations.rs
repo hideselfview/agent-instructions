@@ -650,7 +650,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
 }
 
 /// The ledger's folder and lock for <places>.
-fn open(places: &Places) -> Result<(PathBuf, std::fs::File)> {
+pub(crate) fn open(places: &Places) -> Result<(PathBuf, std::fs::File)> {
     let dir = dir_of(places);
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
     let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
@@ -799,6 +799,37 @@ fn read_memory(ask: &Ask) -> Result<HashMap<String, Reading>> {
 /// that no job reserved frees with no change to the ledger.
 const MEMORY_POLL_SECONDS: u64 = 15;
 
+/// Waits while builds is paused (pause.rs), saying so each minute, which also
+/// keeps a step's time limit from running out, and returns true once builds
+/// runs. Returns false when <stopped> says a takeover stopped this build while
+/// it waited. The wait never fails and never times out.
+fn wait_while_paused(
+    places: &Places,
+    dir: &Path,
+    what: &str,
+    say: &dyn Fn(String),
+    stopped: &dyn Fn() -> bool,
+) -> Result<bool> {
+    let every = std::time::Duration::from_secs(SAY_EVERY_SECONDS as u64);
+    let mut said: Option<std::time::Instant> = None;
+    loop {
+        // The watch starts before the pause is read, so a resume after the
+        // reading wakes the wait.
+        let change = crate::lock_wake::Change::start(dir)?;
+        let Some(pause) = crate::pause::read(places)? else {
+            return Ok(true);
+        };
+        if said.is_none_or(|at| at.elapsed() >= every) {
+            said = Some(std::time::Instant::now());
+            say(format!("{what}: {}", pause.line()));
+        }
+        let deadline = said.expect("said above") + every;
+        if !change.wait(&[], what, stopped, Some(deadline))? {
+            return Ok(false);
+        }
+    }
+}
+
 /// Joins the line, waits until a host of <ask> has room, and returns the
 /// reservation. <say> says that the job waits, at first and again each
 /// minute. Returns None when <stopped> says a takeover stopped this build
@@ -833,6 +864,9 @@ fn reserve_polling(
     }
     let (dir, lock) = open(places)?;
     drop(lock);
+    if !wait_while_paused(places, &dir, ask.what, say, stopped)? {
+        return Ok(None);
+    }
     let pid = std::process::id();
     let number = MADE.fetch_add(1, Ordering::SeqCst);
     let joined = crate::job_claim::now_nanos();

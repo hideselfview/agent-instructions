@@ -358,6 +358,7 @@ fn run_judge(
 /// `builds agent run`, printing to <out>.
 /// `builds agent run`.
 pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<()> {
+    crate::pause::refuse_while_paused(&tool.places, "builds agent run")?;
     let word = args.require("role")?;
     let Some(role) = AgentRole::from_word(word) else {
         fail!("--role takes implementing, planner or judge, not {word:?}");
@@ -954,6 +955,7 @@ fn join(
 /// `builds agent resume`, printing to <out>.
 /// `builds agent resume`.
 pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<()> {
+    crate::pause::refuse_while_paused(&tool.places, "builds agent resume")?;
     let [session] = args.exactly(1)? else {
         unreachable!("exactly one")
     };

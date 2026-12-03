@@ -1172,6 +1172,9 @@ pub fn cmd_cache(tool: &Tool) -> Result<()> {
 
 /// `builds host list`.
 pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
+    if let Some(pause) = crate::pause::read(&tool.places)? {
+        crate::output::answer_line(pause.line());
+    }
     let probed = probe_all(&tool.places, ssh, all(&tool.places)?);
     for (host, probe) in &probed {
         crate::output::answer_line(list_line(host, probe));

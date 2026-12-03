@@ -159,6 +159,8 @@ declare! {
         Install => [["install"]], ["builds install"];
         Version => [["version"]], ["builds version"];
         Next => [["next"]], ["builds next [--for coordinator|design-session] [--project P]"];
+        Pause => [["pause"]], ["builds pause --why TEXT [--by WHO]"];
+        Resume => [["resume"]], ["builds resume [--by WHO]"];
     }
     groups {
         Main(main_sync::MainSync) {

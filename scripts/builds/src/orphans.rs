@@ -302,6 +302,8 @@ impl crate::command::Command {
             | Install
             | Version
             | Next
+            | Pause
+            | Resume
             | Agent(
                 agent::Start
                 | agent::Run

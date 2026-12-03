@@ -1026,6 +1026,8 @@ impl crate::command::Command {
             Cargo
                 | Lake
                 | Lock
+                | Pause
+                | Resume
                 | BuildApp
                 | Queue
                 | Takeover
@@ -1089,6 +1091,8 @@ impl crate::command::Command {
             )
             | BuildApp
             | Lock
+            | Pause
+            | Resume
             | Queue
             | Takeover
             | AppClone

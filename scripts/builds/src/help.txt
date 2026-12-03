@@ -122,7 +122,7 @@ each `builds agent` command as a background task, which ends when the agent's
 process ends.
 
   {agent run}
-      Starts a new agent, prints one line (its session, role, project, model,
+      Refuses while builds is paused (CORES). Starts a new agent, prints one line (its session, role, project, model,
       folder and log), runs until the agent's process ends, then prints the
       agent's last result and the exit status, and exits with that status
       when it is not 0.
@@ -150,6 +150,7 @@ process ends.
       The agent runs with the tools Bash, Edit, LSP, Monitor, Read, TaskStop,
       ToolSearch and Write, and no MCP server or skill.
   {agent resume}
+      Refuses while builds is paused (CORES).
       Gives the recorded agent SESSION a message: the words of
       --message-file, then for each --item its worktree, land command, the
       item as `builds item show` prints it and the commit trailer. It needs
@@ -1004,6 +1005,21 @@ that a job ahead of it waits for. builds never stops a running job to make
 room. `builds host list` and `builds health` show each host's reserved and
 total cores, its reserved memory, what holds them (each with the line or flag
 that gave its cores) and what waits.
+
+While builds is paused, no job starts and none fails: each job that asks for
+cores waits before it reserves them, on every host, and says each minute that
+builds is paused, by whom, since when and why (the wait does not count against
+a step's time limit). A job that runs already finishes. `builds agent run` and
+`builds agent resume` refuse while builds is paused, naming the pause, so no
+coordinator starts an agent. `builds host list`, `builds health` and the
+dashboard show the pause on the first line, and health prints no "ready with no
+agent" line meanwhile.
+
+  {pause}
+      Pauses builds. Pausing again keeps the first beginning and takes the new
+      --why and --by (default: the claim of the worktree it runs in).
+  {resume}
+      Ends the pause, and says so when builds was not paused.
 
 
 WEB PICTURES
