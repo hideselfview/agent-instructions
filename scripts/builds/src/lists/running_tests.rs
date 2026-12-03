@@ -132,7 +132,12 @@ fn a_running_item_in_an_unclaimed_or_gone_worktree_is_named() {
         unclaimed[0].text.contains("has no claim") && !unclaimed[0].text.contains('`'),
         "{unclaimed:?}"
     );
-    assert_eq!(unclaimed[0].command.as_deref(), Some("builds item stop 1"));
+    let command = unclaimed[0].command.as_deref().unwrap();
+    assert!(
+        command.starts_with("builds item stop 1 --why WHY --project "),
+        "{command}"
+    );
+    crate::command::assert_runs_as_written(command);
     let loaded = loaded_running_in(&scratch.dir.join("bae-worktrees/side-9"));
     let gone = findings(Vec::new(), &Ok(loaded.clone()), again(&loaded)).unwrap();
     assert!(gone[0].text.contains("is not a live worktree"), "{gone:?}");

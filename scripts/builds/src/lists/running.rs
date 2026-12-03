@@ -646,7 +646,10 @@ pub fn findings(
                         "lists: item {} \"{}\" runs in {}, which {fault}; end it with",
                         item.id.0, item.title, running.worktree
                     ),
-                    format!("builds item stop {}", item.id.0),
+                    format!(
+                        "builds item stop {} --why WHY --project {}",
+                        item.id.0, project.project
+                    ),
                 ));
             }
         }

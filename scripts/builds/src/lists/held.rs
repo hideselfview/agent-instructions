@@ -304,7 +304,7 @@ pub fn inspect(
                         "lists: {} claims {}, but no item runs there and the worktree has no commits that origin/main lacks, no files not committed and no git commit running; release it with",
                         worktree.claim.who, worktree.label
                     ),
-                    format!("builds release {top}"),
+                    format!("builds release {}", crate::text::shell_word(&top)),
                 )),
                 Ok(None) => {}
                 Err(error) => inspection.findings.push(Advice::said(format!(
@@ -405,7 +405,7 @@ pub fn inspect(
                 shas.join(", "),
                 named.into_iter().collect::<Vec<_>>().join(", ")
             ),
-            "builds design record".to_string(),
+            "builds design record --request FILE".to_string(),
         ));
     }
     inspection

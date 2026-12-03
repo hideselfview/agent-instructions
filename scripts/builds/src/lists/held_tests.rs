@@ -349,9 +349,10 @@ fn health_names_design_commits_no_design_change_covers() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
         found[0].text.contains("design/mocks/a.dc.html")
-            && found[0].command.as_deref() == Some("builds design record"),
+            && found[0].command.as_deref() == Some("builds design record --request FILE"),
         "{found:?}"
     );
+    crate::command::assert_runs_as_written(found[0].command.as_deref().unwrap());
 }
 
 #[test]

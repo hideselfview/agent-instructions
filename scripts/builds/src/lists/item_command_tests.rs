@@ -1077,7 +1077,10 @@ fn a_stop_whose_claim_stayed_finishes_when_run_again_and_then_does_nothing() {
     assert!(
         health.findings.iter().any(|finding| {
             finding.advice.text.contains("still has a claim")
-                && finding.advice.command.as_deref() == Some("builds item stop 1 --why WHY")
+                && finding.advice.command.as_deref().is_some_and(|command| {
+                    crate::command::assert_runs_as_written(command);
+                    command.starts_with("builds item stop 1 --why WHY --project ")
+                })
         }),
         "{:?}",
         health.findings

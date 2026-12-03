@@ -614,6 +614,23 @@ pub fn parse_line(group: &str, words: &[String]) -> Result<(Command, crate::args
     ))
 }
 
+/// Fails the test unless the shell line <line>, which health prints for the
+/// coordinator to run, names a command of builds and flags that command
+/// takes, as `main` reads them before the command runs.
+#[cfg(test)]
+pub fn assert_runs_as_written(line: &str) {
+    let words: Vec<String> = line
+        .split_whitespace()
+        .skip(1)
+        .map(str::to_string)
+        .collect();
+    assert_eq!(line.split_whitespace().next(), Some("builds"), "{line}");
+    let parsed = Command::parse(&words).unwrap_or_else(|fault| panic!("{line}: {}", fault.text()));
+    if let Err(fault) = crate::args::Args::of(parsed.command, parsed.rest) {
+        panic!("{line}: {}", fault.text());
+    }
+}
+
 /// `usage:` and each of <lines>, one under the other.
 fn usage_text(lines: &[&str]) -> String {
     format!("usage: {}", lines.join("\n       "))

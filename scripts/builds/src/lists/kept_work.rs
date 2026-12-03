@@ -221,7 +221,10 @@ pub fn findings(loaded: &std::result::Result<Vec<Loaded>, String>) -> Result<Vec
                                 kept.worktree,
                                 claim.text()
                             ),
-                            format!("builds item stop {} --why WHY", item.id.0),
+                            format!(
+                                "builds item stop {} --why WHY --project {}",
+                                item.id.0, project.project
+                            ),
                         ));
                     }
                     continue;
@@ -231,7 +234,7 @@ pub fn findings(loaded: &std::result::Result<Vec<Loaded>, String>) -> Result<Vec
                         "lists: item {} \"{}\" keeps {}, which is not a live worktree; see what it holds with",
                         item.id.0, item.title, kept.worktree
                     ),
-                    format!("builds item show {}", item.id.0),
+                    format!("builds item show {} --project {}", item.id.0, project.project),
                 ));
             }
         }

@@ -211,7 +211,7 @@ pub fn release_idle_claims(tool: &Tool) -> Result<(Vec<String>, Vec<crate::healt
                     "Builds could not release the claim on {top}. {} Check it again with",
                     error.text()
                 ),
-                format!("builds release {top}"),
+                format!("builds release {}", crate::text::shell_word(&top)),
             )),
         }
     }
