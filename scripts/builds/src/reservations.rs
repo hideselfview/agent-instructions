@@ -621,11 +621,17 @@ impl Suspended {
         }
         for waiter in state.waiters.drain(..) {
             // SAFETY: <waiter> is a descriptor this job made for its waiter,
-            // which reads the byte from the other end; a closed read end only
-            // makes the write fail, and nobody waits then.
-            unsafe {
-                libc::write(waiter, [0u8].as_ptr().cast(), 1);
-                libc::close(waiter);
+            // which reads the byte from the other end.
+            let sent = unsafe { libc::write(waiter, [0u8].as_ptr().cast(), 1) };
+            let error = std::io::Error::last_os_error();
+            // SAFETY: <waiter> is this job's own descriptor.
+            unsafe { libc::close(waiter) };
+            // A waiter whose end is closed has stopped waiting; any other
+            // failure leaves it asleep.
+            if sent != 1 && error.raw_os_error() != Some(libc::EPIPE) {
+                note(format!(
+                    "builds could not wake a command that waits for its job to go on: {error}"
+                ));
             }
         }
     }

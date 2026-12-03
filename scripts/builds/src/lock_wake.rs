@@ -119,10 +119,7 @@ impl Wake {
         mode: libc::c_int,
         shared: Arc<Mutex<Shared>>,
     ) -> Result<()> {
-        let write = unsafe { libc::fcntl(self.write, libc::F_DUPFD_CLOEXEC, 0) };
-        if write < 0 {
-            fail!("starting a wait: {}", std::io::Error::last_os_error());
-        }
+        let write = self.notifier()?;
         let opened = File::open(&path);
         self.block_on_file(opened, write, generation, mode, shared);
         Ok(())
@@ -166,10 +163,7 @@ impl Wake {
         mode: libc::c_int,
         shared: Arc<Mutex<Shared>>,
     ) -> Result<()> {
-        let write = unsafe { libc::fcntl(self.write, libc::F_DUPFD_CLOEXEC, 0) };
-        if write < 0 {
-            fail!("starting a wait: {}", std::io::Error::last_os_error());
-        }
+        let write = self.notifier()?;
         self.block_on_file(file.try_clone(), write, generation, mode, shared);
         Ok(())
     }
