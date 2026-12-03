@@ -395,16 +395,25 @@ pub fn run_sccache_server(places: &Places, system: &crate::system::System) -> Re
     Ok(())
 }
 
+/// The builds processes whose uses cover the install that runs under them.
+#[derive(Default)]
+struct Holders {
+    /// The process that holds a use of the stores (`install_gate::VARIABLE`).
+    use_holder: Option<std::ffi::OsString>,
+    /// The process that holds a state use (`install_gate::STATE_VARIABLE`).
+    state_holder: Option<std::ffi::OsString>,
+}
+
 /// Moves the stores to this program's schema and the stored state to its
 /// format (`install_gate::FORMAT`), and puts this program on PATH with <put>,
 /// which also restarts the dashboards. Each store begins to record spans at
-/// <now>, the moment of the move. <holder> names the builds process whose use
-/// of the stores covers this one (`install_gate::VARIABLE`), if any. Gives
+/// <now>, the moment of the move. <holders> name the builds processes whose uses
+/// cover this one, if any. Gives
 /// <say> each line it has for the person.
 fn replace_program(
     places: &crate::places::Places,
     now: i64,
-    holder: Option<std::ffi::OsString>,
+    holders: Holders,
     put: impl FnOnce() -> Result<()>,
     say: &mut dyn FnMut(String),
 ) -> Result<()> {
@@ -424,11 +433,10 @@ fn replace_program(
     }
     // Install waits for every command that uses the stores, so it would wait
     // forever for the builds command that started it.
-    if let Some(holder) = holder.or_else(|| {
-        (!keeps_format)
-            .then(|| std::env::var_os(crate::install_gate::STATE_VARIABLE))
-            .flatten()
-    }) {
+    if let Some(holder) = holders
+        .use_holder
+        .or(holders.state_holder.filter(|_| !keeps_format))
+    {
         fail!(
             "builds install is running inside builds process {}, and install would wait forever for that process to end; run install from a shell outside it",
             holder.to_string_lossy()
@@ -452,7 +460,10 @@ pub fn cmd_install(tool: &Tool) -> Result<()> {
     replace_program(
         &tool.places,
         tool.now,
-        std::env::var_os(crate::install_gate::VARIABLE),
+        Holders {
+            use_holder: std::env::var_os(crate::install_gate::VARIABLE),
+            state_holder: std::env::var_os(crate::install_gate::STATE_VARIABLE),
+        },
         || put_on_path(&tool.places, &tool.program),
         &mut |line| note(line),
     )?;
@@ -689,7 +700,7 @@ mod tests {
             replace_program(
                 &places,
                 0,
-                None,
+                Holders::default(),
                 move || {
                     put.send(Event::Put).unwrap();
                     Ok(())

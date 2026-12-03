@@ -355,7 +355,9 @@ The spec uses these words:
   the core ledger, the hosts file, the app lanes' run and lock files, and every
   other file a running builds reads that another builds process writes. Each
   process that reads that state holds a use of the install gate, and each app
-  build lane holds one for its whole life. An install that changes the format
+  build lane holds one for its whole life. The diagnostics `builds health`,
+  `status` and `du` hold none, so they can show what an install waits for, and
+  they fail on a state in another format. An install that changes the format
   waits for every such use, and a process that starts meanwhile waits for the
   install. An install that keeps the format waits for none, so an ordinary
   install waits for no lane or job. A process that finds the state in another

@@ -613,9 +613,6 @@ fn open(places: &Places) -> Result<(PathBuf, std::fs::File)> {
 
 /// The ledger now.
 pub fn read(places: &Places) -> Result<Ledger> {
-    // A command that holds no state use (`health`) fails on a ledger that an
-    // install moved.
-    crate::install_gate::require_this_format(places)?;
     let (dir, lock) = open(places)?;
     read_locked(&dir, &lock)
 }
@@ -941,6 +938,9 @@ fn describe(
 /// much memory are reserved and by what, and which jobs wait for it: for
 /// `builds host list` and health.
 pub fn lines(places: &Places, hosts: &[Capacity]) -> Result<Vec<String>> {
+    // The commands that print it (`health`, `host list`) hold no state use, so
+    // they fail on a ledger that an install moved.
+    crate::install_gate::require_this_format(places)?;
     let dir = dir_of(places);
     if !dir.is_dir() {
         return Ok(hosts
