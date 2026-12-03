@@ -181,3 +181,50 @@ fn a_slot_this_command_made_is_counted_once_and_a_leftover_beside_it_once() {
     empty_now(&places, &deleted).unwrap();
     assert_eq!(deleted.folders(), 2);
 }
+
+/// A removal that cannot finish leaves this command's slot in the trash with
+/// its folder already counted; the emptier that removes it later counts
+/// nothing more.
+#[test]
+fn a_slot_this_commands_removal_could_not_finish_is_not_counted_again() {
+    let scratch = Scratch::new("trash-failed-once");
+    let places = scratch.places();
+    let folder = places.root.join("demo/side-1/target");
+    let held = folder.join("debug/blob");
+    fill(&held, 4);
+    let flag = |value: &str| {
+        assert!(
+            std::process::Command::new("/usr/bin/chflags")
+                .arg(value)
+                .arg(&held)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    flag("uchg");
+    let deleted = crate::evict::Deleted::default();
+    let evicted = crate::evict::evict(
+        &places,
+        &scratch.with_lsof(),
+        &folder,
+        crate::evict::Recreate::No,
+        crate::evict::Removal::Now,
+        &deleted,
+    );
+    let slot = std::fs::read_dir(places.trash())
+        .unwrap()
+        .next()
+        .expect("the removal that failed left the slot")
+        .unwrap()
+        .path();
+    std::process::Command::new("/usr/bin/chflags")
+        .arg("-R")
+        .arg("nouchg")
+        .arg(&slot)
+        .status()
+        .unwrap();
+    evicted.unwrap();
+    empty_now(&places, &deleted).unwrap();
+    assert_eq!(deleted.folders(), 1);
+}
