@@ -963,7 +963,11 @@ pub fn ask_groups(
         for &finding in &view.held {
             let on_file = mine().find(|&i| {
                 let file = units[i].reads.file();
-                file.is_some_and(|file| file.paths().contains(&finding.file))
+                file.is_some_and(|file| {
+                    file.paths()
+                        .iter()
+                        .any(|path| names_file(path, &finding.file))
+                })
             });
             if let Some(i) = on_file.or(mine().next()) {
                 owned[i].push(finding);
