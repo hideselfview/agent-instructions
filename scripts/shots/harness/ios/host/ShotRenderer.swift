@@ -5,8 +5,11 @@ import UIKit
 /// Each scene's dressed view is hosted in a `UIHostingController` in a
 /// window of its own on the app's window scene, filling the screen or, for
 /// a component, at its board's size in the middle of it; a component whose
-/// board the screen cannot hold fails. Once the view has settled, the
-/// renderer shows the mark whose frame is the scene's frame on the screen.
+/// board the screen cannot hold fails. A screen whose board is taller than
+/// the screen gets a window as tall as the board, and the renderer draws its
+/// picture from that window, since a screenshot shows only the screen. Once
+/// the view has settled, the renderer shows the mark whose frame is the
+/// scene's frame on the screen.
 @MainActor
 enum ShotRenderer {
     /// Answers the launch on `windowScene`, as `environment` asks for it
@@ -32,10 +35,12 @@ enum ShotRenderer {
         let keyboard = ShotKeyboard()
         let selected: [ShotScene]
         let boardSizes: ShotBoardSizes
+        let out: URL
         do {
             let request = try ShotRequest(environment)
             selected = try request.selected(of: scenes, id: \.id)
             boardSizes = try ShotBoardSizes(contentsOf: request.boardSizes)
+            out = request.out
         }
         catch {
             shown.keep(
@@ -66,6 +71,7 @@ enum ShotRenderer {
                     scene,
                     in: look,
                     boardSizes: boardSizes,
+                    out: out,
                     keyboard: keyboard,
                     on: windowScene,
                     keeping: shown
@@ -90,6 +96,7 @@ enum ShotRenderer {
         _ scene: ShotScene,
         in look: any ShotLook,
         boardSizes: ShotBoardSizes,
+        out: URL,
         keyboard: ShotKeyboard,
         on windowScene: UIWindowScene,
         keeping shown: ShotWindows
@@ -122,9 +129,13 @@ enum ShotRenderer {
                     )
                 )
             }
+            if labels.isEmpty { try picture(of: settled, as: scene.id, into: out) }
             mark(ShotLaunch.ready(scene.id), 0)
             for tap in labels.indices.map({ $0 + 1 }) {
                 try await settleAfterTap(settled)
+                if tap == labels.count {
+                    try picture(of: settled, as: scene.id, into: out)
+                }
                 mark(ShotLaunch.opened(scene.id, after: tap), tap)
             }
         }
@@ -151,6 +162,31 @@ enum ShotRenderer {
         /// The hosting controller's view, which `stage` reads.
         let host: UIView
         let stage: ShotStage
+        /// Whether the window is taller than the screen, so that the
+        /// renderer draws the picture from it.
+        let tall: Bool
+    }
+
+    /// Writes the pixels of `shown`'s frame, drawn from its window, as
+    /// `<id>@ios.png` in `folder`, when the window is taller than the
+    /// screen; the UI test cuts every other picture from a screenshot.
+    private static func picture(
+        of shown: Shown,
+        as id: String,
+        into folder: URL
+    ) throws {
+        guard shown.tall else { return }
+        let picture = UIGraphicsImageRenderer(size: shown.frame.size).image {
+            context in
+            shown.window.drawHierarchy(
+                in: shown.window.bounds,
+                afterScreenUpdates: true
+            )
+        }
+        guard let data = picture.pngData() else {
+            throw ShotError.pngEncodingFailed(id)
+        }
+        try data.write(to: folder.appendingPathComponent("\(id)@ios.png"))
     }
 
     /// Returns once the UI test's next tap of what `shown` taps
@@ -190,8 +226,17 @@ enum ShotRenderer {
             rootView: dressing.rootView.shotStill()
         )
         let frame: CGRect
+        var tall = false
         switch scene.frame {
         case .screen:
+            // A board taller than the screen gets a window as tall as the
+            // board, so the view draws the page below the screen's edge.
+            if let board = boardSizes.listed(scene.id),
+                board.height > window.bounds.height
+            {
+                window.frame.size.height = board.height
+                tall = true
+            }
             window.rootViewController = hosting
             frame = window.bounds
         case .component:
@@ -230,7 +275,8 @@ enum ShotRenderer {
             window: window,
             frame: frame,
             host: hosting.view,
-            stage: stage
+            stage: stage,
+            tall: tall
         )
     }
 

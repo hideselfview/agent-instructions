@@ -2,7 +2,8 @@ import XCTest
 
 /// Takes an app's shots from its UI-testing bundle: each selected scene
 /// shown by the shots host app (`ShotHost`), written as `<board>@ios.png`,
-/// the screenshot cut to the scene's frame, with the elements the app's
+/// the screenshot cut to the scene's frame, or the host's own picture of a
+/// screen taller than the screen, with the elements the app's
 /// accessibility tree lists beside it as `<board>@ios.json`. An app's shots
 /// test calls `capture` with its host app.
 @MainActor
@@ -172,7 +173,10 @@ enum ShotRunner {
             reached: try ShotLaunch.reached(from: mark.label),
             scale: Int(screenshot.scale)
         )
-        try png(of: screenshot, cutTo: mark.frame, scene: id).write(to: url)
+        // The host drew the picture of a screen taller than the screen.
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try png(of: screenshot, cutTo: mark.frame, scene: id).write(to: url)
+        }
         try elements.json()
             .write(
                 to: url.deletingPathExtension().appendingPathExtension("json")

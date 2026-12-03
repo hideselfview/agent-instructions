@@ -16,7 +16,8 @@ final class ShotRunnerTests: XCTestCase {
         try Data(
             #"""
             {"ios.component.harness-label": {"width": 120, "height": 44},
-             "ios.component.harness-wide": {"width": 842, "height": 44}}
+             "ios.component.harness-wide": {"width": 842, "height": 44},
+             "ios.harness.tall": {"width": 402, "height": 1200}}
             """#
             .utf8
         )
@@ -390,6 +391,18 @@ final class ShotRunnerTests: XCTestCase {
                     .path
             )
         )
+    }
+
+    func testAScreenWhoseBoardIsTallerThanTheScreenListsWhatIsBelowIt() throws {
+        try capture("=ios.harness.tall")
+        let list = try list("ios.harness.tall")
+        XCTAssertEqual(list.size.height, 1200)
+        XCTAssertEqual(
+            try picture("ios.harness.tall"),
+            CGSize(width: list.size.width * 3, height: 1200 * 3)
+        )
+        let bottom = try XCTUnwrap(list.elements.first { $0.label == "Bottom" })
+        XCTAssertGreaterThan(bottom.bounds.y, 1000)
     }
 
     func testAFailedSceneFailsTheCaptureAfterTheOthers() throws {

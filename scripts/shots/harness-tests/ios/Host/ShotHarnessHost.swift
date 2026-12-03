@@ -32,6 +32,15 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.harness.spinner") {
             ShotStage(ProgressView("Loading").padding())
         },
+        ShotScene(id: "ios.harness.tall") {
+            ShotStage(
+                VStack {
+                    Text("Top")
+                    Spacer()
+                    Text("Bottom")
+                }
+            )
+        },
         ShotScene(id: "ios.component.harness-label", frame: .component) {
             ShotStage(Text("Label").padding(12).background(Color.yellow))
         },
