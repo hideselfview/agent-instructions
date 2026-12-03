@@ -88,13 +88,15 @@ internal object ElementList {
                     ?.takeUnless { hidden(it, frame) }
                     ?.let { listed.add(Listed(element(it, density, unmerged), parent)) }
                 listed.add(here)
+                listLinks(node, here, unmerged, density, listed)
                 // A child that asks to be read first (a negative traversal index, such as a row's leading picture) comes
                 // before the merged node's own texts, as the board lists its image before the row's words.
                 inReadingOrder(node).filter { it.readsFirst() }.forEach { visit(it, here, inWindows) }
-                mergedTexts(
-                    node,
-                    unmerged,
-                ).filterNot { hidden(it, frame) }.forEach { listed.add(Listed(element(it, density, unmerged), here)) }
+                mergedTexts(node, unmerged).filterNot { hidden(it, frame) }.forEach {
+                    val text = Listed(element(it, density, unmerged), here)
+                    listed.add(text)
+                    listLinks(it, text, unmerged, density, listed)
+                }
             }
             // The list visits a node's children in reading order, the order TalkBack reads them in, not the order
             // Compose draws them in.
@@ -262,14 +264,8 @@ internal object ElementList {
                             ?: texts?.takeIf { named }?.joinToString(" ") { it.text.replace(ZERO_WIDTH_SPACE, "") },
                     ),
                 ).put("value", orNull(value(config, editable?.text)))
-                .put(
-                    "bounds",
-                    JSONObject()
-                        .put("x", dp(bounds.left, density))
-                        .put("y", dp(bounds.top, density))
-                        .put("width", dp(bounds.width, density))
-                        .put("height", dp(bounds.height, density)),
-                ).put("enabled", !config.contains(SemanticsProperties.Disabled))
+                .put("bounds", boundsJson(bounds, density))
+                .put("enabled", !config.contains(SemanticsProperties.Disabled))
                 .put("selected", orNull(config.getOrNull(SemanticsProperties.Selected)))
         config.getOrNull(SemanticsProperties.Focused)?.let { out.put("focused", it) }
         layout?.let { out.put("text", textStyle(it)) }
@@ -321,6 +317,55 @@ internal object ElementList {
     }
 
     /**
+     * Adds an element of role "link" after [text] for each link span (a LinkAnnotation) of the text it lists, with the
+     * span's words and its box from the text layout, as the Mac and iOS harnesses list a link of a text. The links
+     * are siblings of the text, in the order of their spans.
+     */
+    private fun listLinks(
+        node: SemanticsNode,
+        text: Listed,
+        unmerged: SemanticsNode,
+        density: Float,
+        listed: MutableList<Listed>,
+    ) {
+        if (text.json.getString("role") != "text") return
+        val drawn = drawnText(node, unmerged)
+        val layout = textLayout(drawn)
+        val box = drawn.wholeBox()
+        val words = layout.layoutInput.text
+        for (span in words.getLinkAnnotations(0, words.length)) {
+            val room = layout.getPathForRange(span.start, span.end).getBounds()
+            val rows = textRows(box, layout, layout.getLineForOffset(span.start), layout.getLineForOffset(span.end - 1))
+            val bounds = Rect(box.left + room.left, rows.first, box.left + room.right, rows.second)
+            listed.add(Listed(link(words.substring(span.start, span.end), bounds, density), text.parent))
+        }
+    }
+
+    private fun boundsJson(
+        bounds: Rect,
+        density: Float,
+    ): JSONObject =
+        JSONObject()
+            .put("x", dp(bounds.left, density))
+            .put("y", dp(bounds.top, density))
+            .put("width", dp(bounds.width, density))
+            .put("height", dp(bounds.height, density))
+
+    private fun link(
+        label: String,
+        bounds: Rect,
+        density: Float,
+    ): JSONObject =
+        JSONObject()
+            .put("role", "link")
+            .put("native", "Link")
+            .put("label", label.replace(ZERO_WIDTH_SPACE, ""))
+            .put("value", JSONObject.NULL)
+            .put("bounds", boundsJson(bounds, density))
+            .put("enabled", true)
+            .put("selected", JSONObject.NULL)
+
+    /**
      * A text node's box as a browser reports a text's: vertically from the first line's ascent to the last line's
      * descent, inside the line boxes whose height only spaces the lines. Compose's node box is the line boxes.
      */
@@ -329,13 +374,23 @@ internal object ElementList {
         layout: TextLayoutResult,
     ): Rect {
         val box = node.wholeBox()
+        val (first, last) = textRows(box, layout, 0, layout.lineCount - 1)
+        return Rect(box.left, first, box.right, last)
+    }
+
+    /** The top of [firstLine]'s ascent and the bottom of [lastLine]'s descent in a text drawn in [box]. */
+    private fun textRows(
+        box: Rect,
+        layout: TextLayoutResult,
+        firstLine: Int,
+        lastLine: Int,
+    ): Pair<Float, Float> {
         val fontSize = layout.layoutInput.style.fontSize
         check(fontSize.isSp) { "the text '${layout.layoutInput.text}' has the font size $fontSize, not one in sp" }
         val size = with(layout.layoutInput.density) { fontSize.toPx() }
         val metrics = Paint().apply { textSize = size }.fontMetrics
-        val first = box.top + layout.getLineBaseline(0) + metrics.ascent
-        val last = box.top + layout.getLineBaseline(layout.lineCount - 1) + metrics.descent
-        return Rect(box.left, first, box.right, last)
+        return (box.top + layout.getLineBaseline(firstLine) + metrics.ascent) to
+            (box.top + layout.getLineBaseline(lastLine) + metrics.descent)
     }
 
     /** The layout that [node] drew its text with. */
