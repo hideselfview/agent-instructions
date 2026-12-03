@@ -75,11 +75,20 @@ fn landings_per_day_show_the_trend_and_mark_a_day_far_below_usual() {
     assert!(per_day.far);
 }
 
+fn usuals(gap: Option<i64>) -> Usuals {
+    Usuals {
+        gap,
+        stay: [("needs-review".to_string(), 10 * 60)].into(),
+    }
+}
+
 fn flying(waiting: i64, moved_at: i64) -> Vec<InFlight> {
     vec![InFlight {
         id: "#7".to_string(),
         title: "Fix it".to_string(),
         first: NOW - 6 * HOUR,
+        agent: "agent running (292k of 1000k)".to_string(),
+        state: Some(("needs-review".to_string(), NOW - HOUR)),
         worktrees: vec![Worktree {
             label: "bae/side-3".to_string(),
             moved_at,
@@ -94,13 +103,22 @@ fn flying(waiting: i64, moved_at: i64) -> Vec<InFlight> {
 #[test]
 fn an_item_in_flight_shows_its_age_and_its_worktree_against_the_usual() {
     let usual = flow(&[(NOW - DAY, HOUR), (NOW - 2 * DAY, HOUR)]);
-    let measures = in_flight_measures(&flying(13, NOW - 3 * HOUR), &usual, Some(12 * 60), NOW);
+    let measures = in_flight_measures(
+        &flying(13, NOW - 3 * HOUR),
+        &usual,
+        &usuals(Some(12 * 60)),
+        NOW,
+    );
     let texts: Vec<_> = measures.iter().map(|m| (m.text.as_str(), m.far)).collect();
     assert_eq!(
         texts,
         [
             (
                 "in flight: #7 \"Fix it\" is 6h00m old; usual start to landing 1h00m",
+                true
+            ),
+            (
+                "    agent running (292k of 1000k); in state needs review for 1h00m; usual 10m",
                 true
             ),
             ("    bae/side-3: no write for 3h00m; usual gap 12m", true),
@@ -116,7 +134,7 @@ fn an_item_in_flight_shows_its_age_and_its_worktree_against_the_usual() {
 #[test]
 fn a_worktree_that_wrote_lately_with_few_commits_is_not_marked() {
     let usual = flow(&[(NOW - DAY, 6 * HOUR)]);
-    let measures = in_flight_measures(&flying(3, NOW - 60), &usual, Some(12 * 60), NOW);
+    let measures = in_flight_measures(&flying(3, NOW - 60), &usual, &usuals(Some(12 * 60)), NOW);
     let write = measures
         .iter()
         .find(|m| m.text.contains("no write"))
@@ -132,7 +150,12 @@ fn a_worktree_that_wrote_lately_with_few_commits_is_not_marked() {
 fn a_worktree_whose_git_cannot_be_read_is_marked_with_the_reason() {
     let mut flying = flying(0, NOW - 60);
     flying[0].worktrees[0].commits = Err("not a git repository".to_string());
-    let measures = in_flight_measures(&flying, &flow(&[(NOW - DAY, HOUR)]), None, NOW);
+    let measures = in_flight_measures(
+        &flying,
+        &flow(&[(NOW - DAY, HOUR)]),
+        &Usuals::default(),
+        NOW,
+    );
     let last = measures.last().unwrap();
     assert_eq!(
         last.text,
@@ -146,7 +169,7 @@ fn a_worktree_whose_git_cannot_be_read_is_marked_with_the_reason() {
 fn items_that_share_a_worktree_show_it_once() {
     let mut two = flying(1, NOW - 60);
     two.extend(flying(1, NOW - 60));
-    let measures = in_flight_measures(&two, &flow(&[]), None, NOW);
+    let measures = in_flight_measures(&two, &flow(&[]), &Usuals::default(), NOW);
     assert_eq!(
         measures
             .iter()
@@ -217,4 +240,57 @@ fn the_usual_gap_counts_the_gaps_inside_stretches_of_work_only() {
         .collect();
     assert_eq!(usual_gap(&runs), Some(600));
     assert_eq!(usual_gap(&[]), None);
+}
+
+#[test]
+fn an_item_no_card_shows_says_so_and_a_state_within_its_usual_is_not_marked() {
+    let mut item = flying(1, NOW - 60);
+    item[0].state = None;
+    let measures = in_flight_measures(&item, &flow(&[(NOW - DAY, HOUR)]), &usuals(None), NOW);
+    assert_eq!(
+        measures[1].text,
+        "    agent running (292k of 1000k); no card shows it"
+    );
+    let mut item = flying(1, NOW - 60);
+    item[0].state = Some(("needs-review".to_string(), NOW - 5 * 60));
+    let measures = in_flight_measures(&item, &flow(&[(NOW - DAY, HOUR)]), &usuals(None), NOW);
+    assert!(!measures[1].far, "{measures:?}");
+}
+
+#[test]
+fn the_judges_waits_are_marked_when_the_oldest_is_far_over_the_usual_turnaround() {
+    let measures = review_measures(&[NOW - 3 * HOUR, NOW - 60], &[], Some(10 * 60), NOW);
+    assert_eq!(
+        measures[0].text,
+        "reviews: 2 findings wait for the judge, the oldest for 3h00m; usual review turnaround 10m"
+    );
+    assert!(measures[0].far);
+    assert_eq!(measures[1].text, "reviews: no disputes wait for an answer");
+    assert!(!measures[1].far);
+    assert!(!review_measures(&[NOW - 60], &[], Some(10 * 60), NOW)[0].far);
+}
+
+#[test]
+fn the_stack_shows_the_oldest_question_against_the_usual_answer_time() {
+    let late = stack_measure(&[NOW - 2 * DAY, NOW - HOUR], Some(HOUR), NOW);
+    assert_eq!(
+        late.text,
+        "the stack: 2 questions wait on you, the oldest for 2d0h; usual answer time 1h00m"
+    );
+    assert!(late.far);
+    assert_eq!(
+        stack_measure(&[], None, NOW).text,
+        "the stack: no question waits on you"
+    );
+}
+
+#[test]
+fn a_host_under_memory_pressure_is_marked() {
+    let measures = memory_measures(&[
+        ("m1".to_string(), NOW, "normal".to_string()),
+        ("m2".to_string(), NOW, "warning".to_string()),
+    ]);
+    assert_eq!(measures[0].text, "m1: memory pressure normal; usual normal");
+    assert!(!measures[0].far);
+    assert!(measures[1].far);
 }

@@ -39,6 +39,25 @@ pub fn write(home: &Path, caller: &str, findings: &[Finding]) -> Result<()> {
     crate::readings_file::write_value(&file(home, caller), &keys)
 }
 
+/// The file of the time <caller>'s last text run printed its report.
+fn run_file(home: &Path, caller: &str) -> PathBuf {
+    home.join("Library/Caches/builds/health-seen")
+        .join(format!("{caller}.at.json"))
+}
+
+/// When <caller>'s last text run printed its report, seconds since 1970;
+/// None when it ran none before. Fails when the record exists and cannot be
+/// read.
+pub fn read_run_at(home: &Path, caller: &str) -> Result<Option<i64>> {
+    let at: i64 = crate::readings_file::read_value(&run_file(home, caller))?;
+    Ok((at > 0).then_some(at))
+}
+
+/// Records <now> as the time <caller>'s last text run printed its report.
+pub fn write_run_at(home: &Path, caller: &str, now: i64) -> Result<()> {
+    crate::readings_file::write_value(&run_file(home, caller), &now)
+}
+
 /// Marks in <out>, the lines of the report, each line of <findings> whose key
 /// is not among <earlier>, the keys of the caller's last run. A caller with
 /// no earlier run has every line marked.

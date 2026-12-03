@@ -17,7 +17,6 @@ fn scan(ps: &str, jobs: Vec<JobRun>) -> std::result::Result<Scan, String> {
         at: 0,
         rows: crate::host_scan::parse_ps(ps).unwrap(),
         detached: Default::default(),
-        cpu_idle: Ok(50.0),
         jobs,
         sccache: Ok(None),
         display: Ok(None),

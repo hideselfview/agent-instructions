@@ -169,6 +169,10 @@ pub struct Health {
     /// Whether the coordinator's schedule has open work or worktree state
     /// to watch.
     pub schedule_needed: bool,
+    /// The views of how work moves (`health_outcomes_read`); None until
+    /// `attach_outcomes` reads them.
+    #[serde(default)]
+    pub outcomes: Option<crate::health_outcomes_read::Outcomes>,
 }
 
 impl Health {
@@ -1254,6 +1258,7 @@ pub fn assess(
         findings,
         leftover,
         schedule_needed,
+        outcomes: None,
     }
 }
 
@@ -2216,6 +2221,37 @@ pub(crate) fn finish_health(
     Ok((health, lines))
 }
 
+/// Reads the views of how work moves into <health> and adds a finding for
+/// each measure far from usual, or one that says why they could not be read.
+/// <since_from> is when the caller's last run was.
+pub fn attach_outcomes(
+    places: &crate::places::Places,
+    loaded: &std::result::Result<Vec<Loaded>, String>,
+    stores: &[Store],
+    health: &mut Health,
+    since_from: Option<i64>,
+    now: i64,
+) {
+    match crate::health_outcomes_read::read(places, loaded, stores, health, since_from, now) {
+        Ok(outcomes) => {
+            health.findings.extend(
+                outcomes
+                    .far
+                    .iter()
+                    .map(|line| Finding::new(FindingKind::Outcome, Advice::said(line.clone()))),
+            );
+            health.outcomes = Some(outcomes);
+        }
+        Err(error) => health.findings.push(Finding::new(
+            FindingKind::Outcome,
+            Advice::said(format!(
+                "outcomes: builds cannot read how work moves: {}",
+                error.text()
+            )),
+        )),
+    }
+}
+
 /// `builds health [--json]`: exits 1 when something needs acting on.
 pub fn cmd_health(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let (json, stop_junk) = (args.switch("json"), args.switch("stop-junk"));
@@ -2534,44 +2570,6 @@ fn report(
         &health.locks,
     ));
     timing.done("read installed builds");
-    // Each host's reserved and total cores, then how much of its CPU sat idle.
-    let mut host_lines = health.reserved_cores.clone();
-    for (host, scan) in &scanned.scans {
-        host_lines.push(match scan {
-            Ok(scan) => match &scan.cpu_idle {
-                Ok(idle) => format!("{}: CPU {idle:.0}% idle", host.name),
-                Err(error) => format!("{}: CPU idle share not read: {error}", host.name),
-            },
-            Err(error) => format!("{}: not scanned: {error}", host.name),
-        });
-    }
-    let outcomes = match &projects {
-        Ok(stores) => crate::health_outcomes_read::read(
-            &tool.places,
-            &loaded,
-            stores,
-            &health,
-            host_lines,
-            tool.now,
-        )
-        .map_err(Fail::text),
-        Err(error) => Err(error.to_string()),
-    };
-    match &outcomes {
-        Ok(outcomes) => health.findings.extend(
-            outcomes
-                .far
-                .iter()
-                .map(|line| Finding::new(FindingKind::Outcome, Advice::said(line.clone()))),
-        ),
-        Err(error) => health.findings.push(Finding::new(
-            FindingKind::Outcome,
-            Advice::said(format!(
-                "outcomes: builds cannot read the measures of how work flows: {}",
-                error
-            )),
-        )),
-    }
     let caller = crate::health_new::caller_name(&tool.session)?;
     // Read before this run writes its own. A record that cannot be read is a
     // finding, and every line counts as new, since none can be compared.
@@ -2585,14 +2583,26 @@ fn report(
         ));
         Vec::new()
     });
+    let since_from = crate::health_new::read_run_at(&tool.places.home, &caller)?;
+    if let Ok(stores) = &projects {
+        attach_outcomes(
+            &tool.places,
+            &loaded,
+            stores,
+            &mut health,
+            since_from,
+            tool.now,
+        );
+    }
     if json {
-        let mut value = health_json(&health, &busy);
-        value["outcomes"] =
-            serde_json::to_value(outcomes.as_ref().ok()).expect("outcomes serialize");
-        crate::output::answer_line(value);
+        crate::output::answer_line(health_json(&health, &busy));
     } else {
-        // The outcome measures come first, the findings last.
-        let mut out = outcomes.as_ref().map(|o| o.lines()).unwrap_or_default();
+        // The views of how work moves come first, the findings last.
+        let mut out = health
+            .outcomes
+            .as_ref()
+            .map(|outcomes| outcomes.lines())
+            .unwrap_or_default();
         let mut rest = lines(&health);
         crate::health_new::mark(&mut rest, &health.findings, &earlier);
         let at = rest
@@ -2613,6 +2623,7 @@ fn report(
             crate::output::answer_line(line);
         }
         crate::health_new::write(&tool.places.home, &caller, &health.findings)?;
+        crate::health_new::write_run_at(&tool.places.home, &caller, tool.now)?;
     }
     if health.findings.is_empty() {
         Ok(())
@@ -3764,7 +3775,6 @@ mod tests {
                 active: Default::default(),
                 at: 1_000,
                 rows: Vec::new(),
-                cpu_idle: Ok(10.0),
                 jobs: Vec::new(),
                 sccache: Ok(None),
                 display: Ok(None),
@@ -3789,7 +3799,7 @@ mod tests {
         let ssh = crate::testing::ssh_at(&scratch.script(
             "ssh",
             r#"case "${10}" in
-  *"cpu_idle="*) printf '%s\n' uid=501 now=5000 cpu_idle=10 ps_follows=1 \
+  *'echo "uid=$(id -u)"'*) printf '%s\n' uid=501 now=5000 ps_follows=1 \
     '41 0 501 0.0 0:01 40:00 S /usr/bin/builds cargo test' \
     '43 41 501 0.0 11:01 40:00 S /tmp/target/debug/deps/demo-0123456789abcdef' \
     '46 43 501 0.0 0:01 39:00 Z (zombie)' ;;

@@ -148,6 +148,36 @@ pub fn read_item(db: &Connection, id: Id, until: i64) -> Result<Vec<Stretch>> {
     rows.map(|row| row.sql()).collect()
 }
 
+/// Every row kept at or after <since> as (worktree, when it began, state),
+/// in time order for each worktree.
+pub fn rows_since(db: &Connection, since: i64) -> Result<Vec<(String, i64, String)>> {
+    let mut statement = db
+        .prepare(
+            "SELECT worktree, at, state FROM card_state WHERE at >= ?1 \
+             ORDER BY worktree, at, id",
+        )
+        .sql()?;
+    let rows = statement
+        .query_map([since], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .sql()?;
+    rows.map(|row| row.sql()).collect()
+}
+
+/// The state of the newest row of a card that listed item <id>, with when it
+/// began; None when no card listed it.
+pub fn current_of(db: &Connection, id: Id) -> Result<Option<(String, i64)>> {
+    use rusqlite::OptionalExtension;
+    db.query_row(
+        "SELECT s.state, s.at FROM card_state s \
+         JOIN card_state_item i ON i.state_id = s.id \
+         WHERE i.item_id = ?1 ORDER BY s.id DESC LIMIT 1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+    .sql()
+}
+
 #[cfg(test)]
 #[path = "card_state_tests.rs"]
 mod tests;

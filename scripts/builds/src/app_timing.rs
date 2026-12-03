@@ -1305,6 +1305,56 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
     })
 }
 
+/// A lane's run of `builds app-build` that started at or after a moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunRow {
+    pub started_at: i64,
+    pub repo: String,
+    pub lane: String,
+    /// Seconds in the lane's queue.
+    pub waited: i64,
+    pub failed: bool,
+    /// The first step that failed and the first line of what it printed.
+    pub failure: Option<(String, String)>,
+}
+
+/// The runs of every repo that started at or after <since>, oldest first. A
+/// run a stop signal ended is left out.
+pub fn runs_since(conn: &Connection, since: i64, path: &Path) -> Result<Vec<RunRow>> {
+    let what = || format!("reading the app builds in {}", path.display());
+    let mut statement = conn
+        .prepare(
+            "SELECT r.started_at, r.repo, r.lane, r.wait_ms / 1000, r.outcome, \
+                    (SELECT s.name || char(10) || COALESCE(f.excerpt, '') \
+                     FROM app_build_steps s \
+                     JOIN app_build_step_failure f ON f.run_id = s.run_id AND f.position = s.position \
+                     WHERE s.run_id = r.id ORDER BY s.position LIMIT 1) \
+             FROM app_build_runs r WHERE r.started_at >= ?1 AND r.outcome <> 'stopped' \
+             ORDER BY r.started_at, r.id",
+        )
+        .context(what)?;
+    let rows = statement
+        .query_map([since], |row| {
+            let failure: Option<String> = row.get(5)?;
+            Ok(RunRow {
+                started_at: row.get(0)?,
+                repo: row.get(1)?,
+                lane: row.get(2)?,
+                waited: row.get(3)?,
+                failed: row.get::<_, String>(4)? == "failed",
+                failure: failure.map(|text| {
+                    let (step, excerpt) = text.split_once('\n').unwrap_or((&text, ""));
+                    (
+                        step.to_string(),
+                        excerpt.lines().next().unwrap_or("").to_string(),
+                    )
+                }),
+            })
+        })
+        .context(what)?;
+    rows.map(|row| row.context(what)).collect()
+}
+
 #[cfg(test)]
 #[path = "app_timing_tests.rs"]
 mod tests;

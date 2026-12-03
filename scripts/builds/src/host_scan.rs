@@ -36,9 +36,6 @@ pub struct Scan {
     pub detached: BTreeSet<i32>,
     /// When each process last used CPU, by this host's clock.
     pub active: BTreeMap<i32, i64>,
-    /// The share of the host's CPU that sat idle over one second, as a
-    /// percentage, or why the script could not read it.
-    pub cpu_idle: std::result::Result<f64, String>,
     /// The commands builds' jobs run there now (remote.rs).
     pub jobs: Vec<JobRun>,
     /// The sccache server that listens there, or None when none does; Err
@@ -83,12 +80,7 @@ impl JobRun {
     }
 }
 
-/// The script a host runs. On macOS `top` takes two samples a second apart,
-/// and the second one says what the CPU did in that second; the first counts
-/// from boot. On Linux the script reads the CPU's counters in /proc/stat a
-/// second apart and prints the idle share of that second (`cpu_idle`): the
-/// idle and the I/O-wait time, over the time of every state but the guests',
-/// which the user time already counts. The run script removes a claim
+/// The script a host runs. The run script removes a claim
 /// folder's run record when its command ends, but one that was killed leaves
 /// the record behind, naming a group that no longer runs, so the script
 /// prints only the groups that run. dash, Linux's sh, takes no `--` before a
@@ -100,10 +92,9 @@ pub fn script(host: &Host, volume: &Path) -> String {
     format!(
         r#"{root}echo "uid=$(id -u)"
 case "$(uname -s)" in
-Darwin) echo "cpu=$(top -l 2 -n 0 -s 1 2>&1 | awk '/^CPU usage/{{line=$0}} END{{print line}}')"
+Darwin)
 {display}
 ;;
-*) echo "cpu_idle=$( (head -n 1 /proc/stat; sleep 1; head -n 1 /proc/stat) | awk '{{t = 0; for (i = 2; i <= 9; i++) t += $i; if (NR == 1) {{ t1 = t; i1 = $5 + $6 }} else if (t > t1) printf "%.1f", ($5 + $6 - i1) * 100 / (t - t1)}}')" ;;
 esac
 for claim in "$HOME"/dev/*-worktrees/*.job; do
   [ -f "$claim/{run_file}" ] || continue
@@ -121,14 +112,6 @@ done
         display = crate::host_display::SCRIPT,
         run_file = crate::remote::RUN_FILE,
     )
-}
-
-/// The idle share in top's line `CPU usage: 84.8% user, 15.1% sys, 0.0%
-/// idle`.
-fn parse_cpu(line: &str) -> std::result::Result<f64, String> {
-    line.split(',')
-        .find_map(|part| part.trim().strip_suffix("% idle")?.trim().parse().ok())
-        .ok_or_else(|| format!("top printed no idle share: {line:?}"))
 }
 
 /// What a process used over a span of the host's readings.
@@ -352,12 +335,6 @@ fn read_scan(text: &str, readings: &[Reading]) -> std::result::Result<ScriptRead
             .filter_map(|p| Some((p.pid, p.active_at?)))
             .collect(),
         rows: measure(rows, at, readings),
-        cpu_idle: match value("cpu_idle") {
-            Some(idle) => idle
-                .parse()
-                .map_err(|_| format!("/proc/stat gave no idle share: {idle:?}")),
-            None => parse_cpu(value("cpu").unwrap_or_default()),
-        },
         jobs,
         sccache,
         display: crate::host_display::parse(head),

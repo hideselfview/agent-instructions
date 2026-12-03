@@ -244,6 +244,19 @@ pub fn follow(db: &Connection, lists: &Lists, at: i64) -> Result<()> {
     Ok(())
 }
 
+/// The items whose first recorded event came at or after <since>: the items
+/// added since then.
+pub fn added_since(db: &Connection, since: i64) -> Result<Vec<i64>> {
+    let mut statement = db
+        .prepare(
+            "SELECT item_id FROM item_event GROUP BY item_id HAVING MIN(at) >= ?1 \
+             ORDER BY item_id",
+        )
+        .sql()?;
+    let rows = statement.query_map([since], |row| row.get(0)).sql()?;
+    rows.map(|row| row.sql()).collect()
+}
+
 #[cfg(test)]
 #[path = "item_event_tests.rs"]
 mod tests;

@@ -113,6 +113,8 @@ mod health_log;
 mod health_new;
 mod health_outcomes;
 mod health_outcomes_read;
+mod health_rates;
+mod health_since;
 mod health_stillness;
 mod health_timing;
 mod held_connection;

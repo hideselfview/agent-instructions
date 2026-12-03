@@ -394,6 +394,32 @@ fn rewrite_writers(store: &Store, set: &str) {
         .unwrap();
 }
 
+/// Since when each matter that waits for the judge has waited: the findings
+/// to settle (from the end of their run) and the disputes to answer (from the
+/// dispute).
+pub struct JudgeWaits {
+    pub settle: Vec<i64>,
+    pub answer: Vec<i64>,
+}
+
+/// What waits for the judge in <db>'s project.
+pub fn waits(db: &Connection) -> Result<JudgeWaits> {
+    let mut waits = JudgeWaits {
+        settle: Vec::new(),
+        answer: Vec::new(),
+    };
+    for waiting in waiting_in(db)? {
+        match waiting.wait {
+            Wait::Settle => waits.settle.push(super::exchange_time::run_finished_at(
+                db,
+                waiting.finding.run_id,
+            )?),
+            Wait::Answer { disputed_at } => waits.answer.push(disputed_at),
+        }
+    }
+    Ok(waits)
+}
+
 #[cfg(test)]
 #[path = "judge_told_tests.rs"]
 mod tests;

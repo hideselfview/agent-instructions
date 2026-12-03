@@ -1086,6 +1086,23 @@ impl Model {
             .extend(crate::main_checkout::findings(&self.places.home, &loaded));
         health.findings.extend(inputs.unread);
         health.findings.extend(models);
+        match crate::lists::store::stores(&self.places) {
+            Ok(stores) => crate::health::attach_outcomes(
+                &self.places,
+                &loaded,
+                &stores,
+                &mut health,
+                None,
+                now,
+            ),
+            Err(error) => health.findings.push(crate::health::Finding::new(
+                crate::health::FindingKind::Outcome,
+                crate::health::Advice::said(format!(
+                    "outcomes: builds cannot find the stores: {}",
+                    error.text()
+                )),
+            )),
+        }
         Ok(health)
     }
 

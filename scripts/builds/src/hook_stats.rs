@@ -1216,6 +1216,21 @@ pub fn recorded_runs(path: &Path, repo: &str) -> Vec<Run> {
     .unwrap()
 }
 
+/// The hook runs that started at or after <since>, as (start, whether every
+/// check passed), oldest first.
+pub fn passes_since(conn: &Connection, since: i64, path: &Path) -> Result<Vec<(i64, bool)>> {
+    let what = || format!("reading the hook runs in {}", path.display());
+    let mut statement = conn
+        .prepare(
+            "SELECT started_at, passed FROM hook_runs WHERE started_at >= ?1 ORDER BY started_at",
+        )
+        .context(what)?;
+    let rows = statement
+        .query_map([since], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? == 1)))
+        .context(what)?;
+    rows.map(|row| row.context(what)).collect()
+}
+
 #[cfg(test)]
 #[path = "hook_stats_tests.rs"]
 mod tests;

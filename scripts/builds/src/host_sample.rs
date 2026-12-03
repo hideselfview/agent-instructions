@@ -116,6 +116,36 @@ pub fn start(places: Places, ssh: Ssh) -> Result<()> {
     Ok(())
 }
 
+/// The newest sample of each host: its name, when it was taken and its
+/// memory pressure word.
+pub fn latest(db: &Connection) -> Result<Vec<(String, i64, String)>> {
+    let mut statement = db
+        .prepare(
+            "SELECT host, at, memory FROM host_sample s \
+             WHERE at = (SELECT MAX(at) FROM host_sample WHERE host = s.host) ORDER BY host",
+        )
+        .sql()?;
+    let rows = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .sql()?;
+    rows.map(|row| row.sql()).collect()
+}
+
+/// The samples taken at or after <since> as (when, 1-minute load per core in
+/// thousandths), oldest first.
+pub fn loads_since(db: &Connection, since: i64) -> Result<Vec<(i64, i64)>> {
+    let mut statement = db
+        .prepare(
+            "SELECT at, CAST(load_1 * 1000 / cores AS INTEGER) FROM host_sample \
+             WHERE at >= ?1 ORDER BY at",
+        )
+        .sql()?;
+    let rows = statement
+        .query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))
+        .sql()?;
+    rows.map(|row| row.sql()).collect()
+}
+
 #[cfg(test)]
 #[path = "host_sample_tests.rs"]
 mod tests;

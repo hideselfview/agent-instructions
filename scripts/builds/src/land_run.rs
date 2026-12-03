@@ -198,6 +198,39 @@ pub fn allow_app_steps(db: &Connection) -> Result<()> {
     )
 }
 
+/// A landing run that started at or after a moment: its branch, whether it
+/// landed, and the kind of the last step it reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landing {
+    pub started_at: i64,
+    pub branch: Option<String>,
+    pub landed: bool,
+    pub last_step: Option<String>,
+}
+
+/// The landing runs that started at or after <since>, oldest first.
+pub fn runs_since(db: &Connection, since: i64) -> Result<Vec<Landing>> {
+    let mut statement = db
+        .prepare(
+            "SELECT r.started_at, r.branch, r.landed, \
+                    (SELECT s.kind FROM land_step s WHERE s.land_id = r.id \
+                     ORDER BY s.position DESC LIMIT 1) \
+             FROM land_run r WHERE r.started_at >= ?1 ORDER BY r.started_at, r.id",
+        )
+        .sql()?;
+    let rows = statement
+        .query_map([since], |row| {
+            Ok(Landing {
+                started_at: row.get(0)?,
+                branch: row.get(1)?,
+                landed: row.get::<_, i64>(2)? == 1,
+                last_step: row.get(3)?,
+            })
+        })
+        .sql()?;
+    rows.map(|row| row.sql()).collect()
+}
+
 #[cfg(test)]
 #[path = "land_run_tests.rs"]
 mod tests;

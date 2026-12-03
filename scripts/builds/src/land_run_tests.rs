@@ -101,3 +101,35 @@ fn a_run_with_a_commit_that_is_no_sha_is_refused_and_writes_nothing() {
         .unwrap();
     assert_eq!(runs, 0, "the run's rows commit whole or not at all");
 }
+
+#[test]
+fn the_runs_since_a_moment_say_whether_they_landed_and_the_last_step_they_reached() {
+    let scratch = Scratch::new("land-run-since");
+    let store = make_store(&scratch.places(), &["bae"]);
+    let id = store
+        .write(&stamp(NOON), "add item", |db| Ok(item(db, vec![])))
+        .unwrap();
+    let mut failed = run(vec![id]);
+    failed.started_at = 1_790_000_100;
+    failed.landed = false;
+    failed.branch = Some("fix".into());
+    failed.steps.pop();
+    record(&store.database(), &run(vec![id])).unwrap();
+    record(&store.database(), &failed).unwrap();
+    let db = store.open_existing().unwrap();
+    let all = runs_since(&db, 1_790_000_000).unwrap();
+    assert_eq!(
+        all.iter()
+            .map(|landing| (
+                landing.branch.as_deref(),
+                landing.landed,
+                landing.last_step.as_deref()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (Some("work"), true, Some("push")),
+            (Some("fix"), false, Some("lock"))
+        ]
+    );
+    assert_eq!(runs_since(&db, 1_790_000_050).unwrap().len(), 1);
+}

@@ -1335,6 +1335,81 @@ pub fn allow_reclosing(db: &Connection) -> Result<()> {
     )
 }
 
+/// The review runs (not replays, audits or copies) made at or after <since>:
+/// when each was made.
+pub fn review_runs_since(db: &Connection, since: i64) -> Result<Vec<i64>> {
+    let mut statement = db
+        .prepare("SELECT at FROM review_run WHERE kind = 'review' AND at >= ?1 ORDER BY at")
+        .sql()?;
+    let rows = statement.query_map([since], |row| row.get(0)).sql()?;
+    rows.map(|row| row.sql()).collect()
+}
+
+/// A finding of a review run, with how the judge settled it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FindingRow {
+    /// When its run was made.
+    pub raised_at: i64,
+    /// `confirmed` or `dropped`; None while it waits.
+    pub settled: Option<String>,
+    pub settled_at: Option<i64>,
+}
+
+/// The findings raised or settled at or after <since>, oldest run first.
+pub fn findings_since(db: &Connection, since: i64) -> Result<Vec<FindingRow>> {
+    let mut statement = db
+        .prepare(
+            "SELECT r.at, f.settled, f.settled_at FROM review_finding f \
+             JOIN review_call c ON c.id = f.call_id JOIN review_run r ON r.id = c.run_id \
+             WHERE r.at >= ?1 OR f.settled_at >= ?1 ORDER BY r.at, f.id",
+        )
+        .sql()?;
+    let rows = statement
+        .query_map([since], |row| {
+            Ok(FindingRow {
+                raised_at: row.get(0)?,
+                settled: row.get(1)?,
+                settled_at: row.get(2)?,
+            })
+        })
+        .sql()?;
+    rows.map(|row| row.sql()).collect()
+}
+
+/// For each landing that landed at or after <since>: when, and how many
+/// review runs it took.
+pub fn rounds_per_landing(db: &Connection, since: i64) -> Result<Vec<(i64, i64)>> {
+    let mut statement = db
+        .prepare(
+            "SELECT l.landed_at, (SELECT COUNT(*) FROM review_run r \
+                                  WHERE r.landing_id = l.id AND r.kind = 'review') \
+             FROM review_landing l WHERE l.landed_at >= ?1 ORDER BY l.landed_at",
+        )
+        .sql()?;
+    let rows = statement
+        .query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))
+        .sql()?;
+    rows.map(|row| row.sql()).collect()
+}
+
+/// For each review run made at or after <since> whose findings are all
+/// settled: when its last finding was settled and the seconds from the run to
+/// then.
+pub fn turnarounds_since(db: &Connection, since: i64) -> Result<Vec<(i64, i64)>> {
+    let mut statement = db
+        .prepare(
+            "SELECT MAX(f.settled_at), MAX(f.settled_at) - r.at FROM review_run r \
+             JOIN review_call c ON c.run_id = r.id JOIN review_finding f ON f.call_id = c.id \
+             WHERE r.kind = 'review' AND r.at >= ?1 GROUP BY r.id \
+             HAVING COUNT(*) = COUNT(f.settled_at) ORDER BY MAX(f.settled_at)",
+        )
+        .sql()?;
+    let rows = statement
+        .query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))
+        .sql()?;
+    rows.map(|row| row.sql()).collect()
+}
+
 #[cfg(test)]
 #[path = "record_tests.rs"]
 pub mod tests;

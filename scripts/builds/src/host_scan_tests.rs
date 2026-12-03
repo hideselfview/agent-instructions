@@ -21,7 +21,6 @@ fn reads_what_a_host_printed() {
     ), &[])
     .unwrap();
     assert_eq!(scan.uid, 501);
-    assert_eq!(scan.cpu_idle, Ok(0.72));
     assert_eq!(scan.rows.len(), 2);
     assert_eq!(
         scan.jobs,
@@ -70,36 +69,11 @@ fn reads_a_host_with_no_server_and_stats_it_cannot_read() {
     );
 }
 
-/// A top that printed no idle share leaves the rest of the reading whole;
-/// a reading with no process listing is an error.
+/// A reading with no process listing is an error.
 #[test]
-fn a_missing_idle_share_is_an_error_of_its_own() {
-    let scan = parse(
-        &format!("uid=501\nnow=1000\ncpu=CPU usage: 95.17% user, 4.9% sys\n{PS_FOLLOWS}\n{PS}"),
-        &[],
-    )
-    .unwrap();
-    assert!(scan.cpu_idle.unwrap_err().contains("no idle share"));
-    assert_eq!(scan.rows.len(), 2);
-    assert!(parse("uid=501\nnow=1000\ncpu=\n", &[]).is_err());
-    assert!(parse(&format!("cpu=\n{PS_FOLLOWS}\n{PS}"), &[]).is_err());
-}
-
-/// A Linux host prints the idle share it read from /proc/stat itself.
-#[test]
-fn a_linux_host_prints_its_idle_share() {
-    let scan = parse(
-        &format!("uid=1000\nnow=1000\ncpu_idle=12.5\n{PS_FOLLOWS}\n{PS}"),
-        &[],
-    )
-    .unwrap();
-    assert_eq!(scan.cpu_idle, Ok(12.5));
-    let scan = parse(
-        &format!("uid=1000\nnow=1000\ncpu_idle=\n{PS_FOLLOWS}\n{PS}"),
-        &[],
-    )
-    .unwrap();
-    assert!(scan.cpu_idle.unwrap_err().contains("no idle share"));
+fn a_reading_with_no_process_listing_is_an_error() {
+    assert!(parse("uid=501\nnow=1000\n", &[]).is_err());
+    assert!(parse(&format!("now=1000\n{PS_FOLLOWS}\n{PS}"), &[]).is_err());
 }
 
 #[test]
@@ -216,7 +190,6 @@ esac"#,
     drop(job.stdin.take());
     assert!(status.success(), "{status}");
     assert_eq!(scan_while_running.uid, unsafe { libc::getuid() });
-    assert_eq!(scan_while_running.cpu_idle, Ok(40.0));
     assert_eq!(scan_while_running.sccache, Ok(None));
     assert_eq!(
         scan_while_running.display,

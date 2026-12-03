@@ -76,7 +76,6 @@ fn scan(display: std::result::Result<Option<Display>, String>) -> Scan {
         at: 0,
         rows: Vec::new(),
         detached: Default::default(),
-        cpu_idle: Ok(50.0),
         jobs: Vec::new(),
         sccache: Ok(None),
         display,

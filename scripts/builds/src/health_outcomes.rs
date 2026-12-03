@@ -34,7 +34,7 @@ pub fn history_start(now: i64) -> i64 {
 }
 
 /// One measure as a line, and whether it is far from its usual value.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Measure {
     pub text: String,
     pub far: bool,
@@ -171,12 +171,27 @@ pub fn usual_commits(flow: &Flow) -> Option<i64> {
     median(&flow.commits)
 }
 
+/// The usual values an item in flight is compared with, besides the usual
+/// time from start to landing.
+#[derive(Default)]
+pub struct Usuals {
+    /// The usual gap between writes in a worktree that is working.
+    pub gap: Option<i64>,
+    /// The usual stretch a card spends in each state, by state.
+    pub stay: std::collections::BTreeMap<String, i64>,
+}
+
 /// An item in flight and what its worktrees show.
 pub struct InFlight {
     pub id: String,
     pub title: String,
     /// When its first run started.
     pub first: i64,
+    /// Whether its agent runs and how full its context is, in words.
+    pub agent: String,
+    /// The state of its card and when the card entered it; None when no card
+    /// listed the item.
+    pub state: Option<(String, i64)>,
     pub worktrees: Vec<Worktree>,
 }
 
@@ -202,10 +217,11 @@ pub struct Commits {
 pub fn in_flight_measures(
     flying: &[InFlight],
     flow: &Flow,
-    usual_gap: Option<i64>,
+    usual: &Usuals,
     now: i64,
 ) -> Vec<Measure> {
-    let usual = median(
+    let usual_gap = usual.gap;
+    let usual_cycle = median(
         &flow
             .landed
             .iter()
@@ -224,10 +240,28 @@ pub fn in_flight_measures(
                 item.id,
                 item.title,
                 duration(age),
-                usual_time(usual)
+                usual_time(usual_cycle)
             ),
-            far_time(age, usual),
+            far_time(age, usual_cycle),
         ));
+        let state = match &item.state {
+            Some((name, since)) => {
+                let stayed = now - since;
+                let usual_stay = usual.stay.get(name).copied();
+                Measure::new(
+                    format!(
+                        "    {}; in state {} for {}; usual {}",
+                        item.agent,
+                        name.replace('-', " "),
+                        duration(stayed),
+                        usual_time(usual_stay)
+                    ),
+                    far_time(stayed, usual_stay),
+                )
+            }
+            None => Measure::new(format!("    {}; no card shows it", item.agent), false),
+        };
+        out.push(state);
         for tree in item
             .worktrees
             .iter()
@@ -402,6 +436,65 @@ pub fn usual_gap(runs: &[(String, i64)]) -> Option<i64> {
         );
     }
     median(&gaps)
+}
+
+/// The findings and disputes that wait for the judge, how long each has
+/// waited, against the usual turnaround of a review.
+pub fn review_measures(
+    settle: &[i64],
+    answer: &[i64],
+    usual_turnaround: Option<i64>,
+    now: i64,
+) -> Vec<Measure> {
+    let oldest = |waiting: &[i64]| waiting.iter().map(|at| now - at).max();
+    [
+        ("findings wait for the judge", settle),
+        ("disputes wait for an answer", answer),
+    ]
+    .into_iter()
+    .map(|(what, waiting)| match oldest(waiting) {
+        None => Measure::new(format!("reviews: no {what}"), false),
+        Some(oldest) => Measure::new(
+            format!(
+                "reviews: {} {what}, the oldest for {}; usual review turnaround {}",
+                waiting.len(),
+                duration(oldest),
+                usual_time(usual_turnaround)
+            ),
+            far_time(oldest, usual_turnaround),
+        ),
+    })
+    .collect()
+}
+
+/// The questions that wait on the person, the oldest against the usual time
+/// the person takes to answer.
+pub fn stack_measure(opened: &[i64], usual_answer: Option<i64>, now: i64) -> Measure {
+    match opened.iter().map(|at| now - at).max() {
+        None => Measure::new("the stack: no question waits on you".to_string(), false),
+        Some(oldest) => Measure::new(
+            format!(
+                "the stack: {} wait on you, the oldest for {}; usual answer time {}",
+                crate::text::counted(opened.len(), "question", "questions"),
+                duration(oldest),
+                usual_time(usual_answer)
+            ),
+            far_time(oldest, usual_answer),
+        ),
+    }
+}
+
+/// Each host's memory pressure: any word but `normal` is far from usual.
+pub fn memory_measures(latest: &[(String, i64, String)]) -> Vec<Measure> {
+    latest
+        .iter()
+        .map(|(host, _, memory)| {
+            Measure::new(
+                format!("{host}: memory pressure {memory}; usual normal"),
+                memory != "normal",
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
