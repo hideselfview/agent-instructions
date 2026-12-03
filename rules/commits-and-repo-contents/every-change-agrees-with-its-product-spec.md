@@ -7,11 +7,11 @@ blocking: true
 ## Every change agrees with its product spec
 
 A project's product spec (bae: `spec/bae.md`; coven: `spec/coven.md` and
-`spec/api.md`) states what the product does. The spec is a draft: its text
-changes often, and some of it is wrong. The spec records what the person has
-said so far and is the one document that states each behavior, so every plan,
-brief and change reads it first. No agent treats spec text as a decision the
-person already made.
+`spec/api.md`; builds: agent-instructions' `spec/builds.md`) states what the
+product does. The spec is a draft: its text changes often, and some of it is
+wrong. The spec records what the person has said so far and is the one document
+that states each behavior, so every plan, brief and change reads it first. No
+agent treats spec text as a decision the person already made.
 
 The coding rules outrank the spec. When the spec states a shape or a behavior
 that a rule forbids, the rule holds, and the spec text is a mistake.

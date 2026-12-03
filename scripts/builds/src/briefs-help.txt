@@ -14,7 +14,8 @@ READ FIRST
     <words>` for the decisions they cite.
   - `builds help workflow`.
   - The product spec's text on every behavior your items touch (bae:
-    spec/bae.md; coven: spec/coven.md and spec/api.md). Search it by the
+    spec/bae.md; coven: spec/coven.md and spec/api.md; builds:
+    agent-instructions' spec/builds.md). Search it by the
     behavior's words and read each whole section. The spec is a draft that
     the coding rules outrank: a brief points at it and follows it on each
     behavior that the work doesn't change and no rule forbids. Where work the
