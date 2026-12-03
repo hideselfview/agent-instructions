@@ -68,21 +68,11 @@ fn pids_of(id: &str) -> Result<Vec<i32>> {
         .get(id)
         .map(|(pids, _)| pids.clone())
         .unwrap_or_default();
-    // The carriers, then the processes below them, each after its parent.
-    let mut ordered: Vec<i32> = Vec::new();
-    let mut next: Vec<i32> = carriers;
-    while !next.is_empty() {
-        let level: Vec<i32> = next
-            .into_iter()
-            .filter(|pid| *pid != own && !ordered.contains(pid))
-            .collect();
-        next = level
-            .iter()
-            .flat_map(|pid| processes.children(*pid).map(|child| child.pid))
-            .collect();
-        ordered.extend(level);
-    }
-    Ok(ordered)
+    Ok(processes
+        .descendants_parents_first(carriers.into_iter())
+        .into_iter()
+        .filter(|pid| *pid != own)
+        .collect())
 }
 
 /// Sends <action>'s signal to the processes of job <id> on this host. A stop

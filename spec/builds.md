@@ -172,15 +172,15 @@ The spec uses these words:
   suspends the process trees of the fewest other jobs whose cores cover them,
   those of the lowest priority and the newest first, never a job of the person's
   own. The person's job starts once each of them stands still, and fails, naming
-  the job, when one has not stopped within 30 seconds. It waits in line as any
-  job does when the jobs it may suspend do not cover its cores, and it waits for
-  memory. When it ends, builds continues them where they stopped; the time a job
-  stood still does not count against its step's time limit, and no agent sees a
-  failure or retries. A simulator or app under test that launchd started is
-  outside the step's tree and keeps running. A person's job runs while builds is
-  paused, since the pause holds the agents' work and never the person's live
-  build. `builds host list` and the dashboard show each suspended job and the
-  job it waits for.
+  the job, when one has not stopped starting commands within 30 seconds or its
+  processes cannot be stopped. It waits in line as any job does when the jobs it
+  may suspend do not cover its cores, and it waits for memory. When it ends,
+  builds continues them where they stopped; the time a job stood still does not
+  count against its step's time limit, and no agent sees a failure or retries. A
+  simulator or app under test that launchd started is outside the step's tree
+  and keeps running. A person's job runs while builds is paused, since the pause
+  holds the agents' work and never the person's live build. `builds host list`
+  and the dashboard show each suspended job and the job it waits for.
 - builds takes each kind of step's memory from the peak memory that the hosts
   measured for their app build steps, a measured cargo run and a measured
   simulator device: 8 GiB for an xcodebuild step, 6.5 GiB for a Gradle step, 6

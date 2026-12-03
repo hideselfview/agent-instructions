@@ -111,16 +111,28 @@ impl Processes {
         self.list.iter().filter(move |p| p.ppid == pid)
     }
 
-    /// The pids of <roots> and of every process below them.
-    pub fn with_descendants(&self, roots: impl Iterator<Item = i32>) -> HashSet<i32> {
-        let mut found: HashSet<i32> = HashSet::new();
-        let mut pending: Vec<i32> = roots.collect();
-        while let Some(pid) = pending.pop() {
-            if found.insert(pid) {
-                pending.extend(self.children(pid).map(|child| child.pid));
-            }
+    /// The pids of <roots> and of every process below them, each process
+    /// after its parent (and after any root that is its ancestor, for roots
+    /// that are not each other's descendants).
+    pub fn descendants_parents_first(&self, roots: impl Iterator<Item = i32>) -> Vec<i32> {
+        let mut found: Vec<i32> = Vec::new();
+        let mut seen: HashSet<i32> = HashSet::new();
+        let mut level: Vec<i32> = roots.filter(|pid| seen.insert(*pid)).collect();
+        while !level.is_empty() {
+            let next: Vec<i32> = level
+                .iter()
+                .flat_map(|pid| self.children(*pid).map(|child| child.pid))
+                .filter(|pid| seen.insert(*pid))
+                .collect();
+            found.append(&mut level);
+            level = next;
         }
         found
+    }
+
+    /// The pids of <roots> and of every process below them.
+    pub fn with_descendants(&self, roots: impl Iterator<Item = i32>) -> HashSet<i32> {
+        self.descendants_parents_first(roots).into_iter().collect()
     }
 
     /// <pid> and its ancestors, nearest first.

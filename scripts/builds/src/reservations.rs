@@ -1669,7 +1669,9 @@ fn reserve_polling(
                 .iter()
                 .filter(|victim| crate::procs::runs(victim.pid))
             {
-                (ask.stopper)(&victim.host).signal(&victim.id, Action::Stop)?;
+                if let Err(error) = (ask.stopper)(&victim.host).signal(&victim.id, Action::Stop) {
+                    fail!("{} could not be stopped: {}", victim.what, error.text());
+                }
             }
             return Ok(Some(reservation));
         }

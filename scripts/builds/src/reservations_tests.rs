@@ -1113,7 +1113,10 @@ fn a_person_job_fails_when_a_suspended_job_does_not_stop() {
     )
     .unwrap_err()
     .text();
-    assert!(error.contains("the host does not answer"), "{error}");
+    assert!(
+        error.contains("a test could not be stopped") && error.contains("the host does not answer"),
+        "{error}"
+    );
     // Only the running job is in the ledger, and it is not suspended.
     let ledger = read(&places).unwrap();
     assert_eq!(ledger.reserved.len(), 1);
@@ -1178,17 +1181,20 @@ fn a_build_is_the_persons_only_with_person_and_may_name_cores_only_then() {
 fn a_job_that_stands_still_starts_no_command_until_it_goes_on() {
     let suspended = Arc::new(Suspended::default());
     suspended.stop();
-    let (started, heard) = channel::<()>();
+    let (ready, ready_heard) = channel::<()>();
+    let (started, started_heard) = channel::<Instant>();
     let waiting = {
         let suspended = suspended.clone();
         std::thread::spawn(move || {
+            ready.send(()).unwrap();
             suspended.wait_until_running().unwrap();
-            started.send(()).unwrap();
+            started.send(Instant::now()).unwrap();
         })
     };
-    // The gate is shut while the job stands still.
-    assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
+    ready_heard.recv().unwrap();
+    let before = Instant::now();
     suspended.go_on();
-    heard.recv().unwrap();
+    // The thread went past the gate only after the job went on.
+    assert!(started_heard.recv().unwrap() >= before);
     waiting.join().unwrap();
 }
