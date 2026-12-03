@@ -15,7 +15,7 @@ use crate::lists::derive::{FLOW_DAYS, item_times};
 use crate::lists::{How, Lists, Record};
 use crate::text::duration;
 
-use crate::sccache_history::DAY;
+use crate::text::DAY;
 /// A measure is far from usual when it is at least this many times its
 /// usual value.
 const FAR_FACTOR: i64 = 2;
@@ -46,12 +46,16 @@ impl Measure {
     }
 }
 
-/// The median of <values>; None when there are none.
+/// The median of <values>, which are never negative (durations and counts);
+/// None when there are none.
 pub fn median(values: &[i64]) -> Option<i64> {
     if values.is_empty() {
         return None;
     }
-    let mut times: Vec<u64> = values.iter().map(|value| (*value).max(0) as u64).collect();
+    let mut times: Vec<u64> = values
+        .iter()
+        .map(|value| u64::try_from(*value).expect("a measured time or count is not negative"))
+        .collect();
     Some(crate::hook_stats::median_of(&mut times) as i64)
 }
 
@@ -100,6 +104,13 @@ impl Flow {
             if let Some(times) = item_times(lists, item, Some(&closed.how))?
                 && let Some(at) = times.landed
             {
+                if at < times.first {
+                    crate::fail!(
+                        "item {} landed at {at}, before its first run at {}",
+                        item.id,
+                        times.first
+                    );
+                }
                 landed.push((at, at - times.first));
             }
             commits.extend(item.landed.iter().map(|part| part.commits.len() as i64));
@@ -174,13 +185,15 @@ pub struct Worktree {
     pub label: String,
     /// When the worktree last moved.
     pub moved_at: i64,
-    /// When its newest commit that origin/main lacks was made.
-    pub last_commit: Option<i64>,
-    /// The commits origin/main lacks.
+    /// The commits origin/main lacks, or why git could not be read.
+    pub commits: std::result::Result<Commits, String>,
+}
+
+/// The commits of a worktree that origin/main lacks.
+pub struct Commits {
+    /// When the newest was made; None with no commit.
+    pub last: Option<i64>,
     pub waiting: i64,
-    /// Why git could not be read in the worktree; the commit measures are
-    /// then unknown.
-    pub git_error: Option<String>,
 }
 
 /// The age of each item in flight against the usual start to landing, and for
@@ -230,14 +243,17 @@ pub fn in_flight_measures(
                 ),
                 far_time(quiet, usual_gap),
             ));
-            if let Some(error) = &tree.git_error {
-                out.push(Measure::new(
-                    format!("    {}: git could not be read: {error}", tree.label),
-                    true,
-                ));
-                continue;
-            }
-            if let Some(commit) = tree.last_commit {
+            let commits = match &tree.commits {
+                Ok(commits) => commits,
+                Err(error) => {
+                    out.push(Measure::new(
+                        format!("    {}: git could not be read: {error}", tree.label),
+                        true,
+                    ));
+                    continue;
+                }
+            };
+            if let Some(commit) = commits.last {
                 let since = now - commit;
                 out.push(Measure::new(
                     format!(
@@ -253,10 +269,10 @@ pub fn in_flight_measures(
                 format!(
                     "    {}: {} waiting to land; usual {} for a branch that lands",
                     tree.label,
-                    crate::text::counted(tree.waiting as usize, "commit", "commits"),
+                    crate::text::counted(commits.waiting as usize, "commit", "commits"),
                     usual_count(usual_waiting)
                 ),
-                far_count(tree.waiting, usual_waiting),
+                far_count(commits.waiting, usual_waiting),
             ));
         }
     }

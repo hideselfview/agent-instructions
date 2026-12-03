@@ -302,6 +302,9 @@ pub fn fnv1a(text: &str) -> u32 {
 }
 
 /// The FNV-1a hash of no bytes, which `fnv1a_add` hashes each byte into.
+/// The seconds in a day.
+pub const DAY: i64 = 86_400;
+
 pub const FNV1A_START: u32 = 0x811c_9dc5;
 
 /// The FNV-1a hash <hash> of some bytes, with <byte> hashed in after them: a

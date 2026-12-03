@@ -83,9 +83,10 @@ fn flying(waiting: i64, moved_at: i64) -> Vec<InFlight> {
         worktrees: vec![Worktree {
             label: "bae/side-3".to_string(),
             moved_at,
-            last_commit: Some(NOW - 3 * HOUR),
-            waiting,
-            git_error: None,
+            commits: Ok(Commits {
+                last: Some(NOW - 3 * HOUR),
+                waiting,
+            }),
         }],
     }]
 }
@@ -130,7 +131,7 @@ fn a_worktree_that_wrote_lately_with_few_commits_is_not_marked() {
 #[test]
 fn a_worktree_whose_git_cannot_be_read_is_marked_with_the_reason() {
     let mut flying = flying(0, NOW - 60);
-    flying[0].worktrees[0].git_error = Some("not a git repository".to_string());
+    flying[0].worktrees[0].commits = Err("not a git repository".to_string());
     let measures = in_flight_measures(&flying, &flow(&[(NOW - DAY, HOUR)]), None, NOW);
     let last = measures.last().unwrap();
     assert_eq!(

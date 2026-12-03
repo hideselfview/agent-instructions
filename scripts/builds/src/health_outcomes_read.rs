@@ -10,8 +10,8 @@ use serde::Serialize;
 use crate::fail::Result;
 use crate::health::Health;
 use crate::health_outcomes::{
-    BuildRun, Flow, InFlight, Lane, Measure, Usual, Worktree, flow_measures, history_start,
-    in_flight_measures, lane_measures, usual_gap,
+    BuildRun, Commits, Flow, InFlight, Lane, Measure, Usual, Worktree, flow_measures,
+    history_start, in_flight_measures, lane_measures, usual_gap,
 };
 use crate::lists::derive::item_times;
 use crate::lists::store::{Loaded, Store};
@@ -116,18 +116,17 @@ fn in_flight(lists: &crate::lists::Lists, health: &Health) -> Result<Vec<InFligh
             .running
             .iter()
             .filter_map(|running| health.worktree(&running.worktree))
-            .map(|tree| {
-                let (ahead, git_error) = match &tree.git {
-                    Ok(git) => (&git.ahead[..], None),
-                    Err(error) => (&[][..], Some(error.clone())),
-                };
-                Worktree {
-                    label: tree.checkout.clone(),
-                    moved_at: tree.moved_at,
-                    last_commit: ahead.first().map(|commit| commit.time),
-                    waiting: ahead.len() as i64,
-                    git_error,
-                }
+            .map(|tree| Worktree {
+                label: tree.checkout.clone(),
+                moved_at: tree.moved_at,
+                commits: tree
+                    .git
+                    .as_ref()
+                    .map(|git| Commits {
+                        last: git.ahead.first().map(|commit| commit.time),
+                        waiting: git.ahead.len() as i64,
+                    })
+                    .map_err(Clone::clone),
             })
             .collect();
         flying.push(InFlight {

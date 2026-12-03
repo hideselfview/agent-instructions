@@ -86,7 +86,7 @@ pub fn record_scans(
 /// A host gets a sample when its newest is this old or older.
 pub const EVERY_SECONDS: i64 = 300;
 pub const HOUR: i64 = 3600;
-pub const DAY: i64 = 24 * HOUR;
+pub const DAY: i64 = crate::text::DAY;
 pub const WEEK: i64 = 7 * DAY;
 /// Samples this old go: a week, and an hour more so that the sample at the
 /// start of a week's window is still there.
