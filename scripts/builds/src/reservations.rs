@@ -311,6 +311,12 @@ pub struct Reservation {
 }
 
 impl Reservation {
+    /// How many of <wanted> simulator devices the reserved cores cover, at
+    /// least one.
+    pub fn devices(&self, wanted: usize) -> usize {
+        ((self.cores / DEVICE_CORES) as usize).clamp(1, wanted.max(1))
+    }
+
     /// A reservation of <cores> of <host> and no memory, whose record is
     /// <path>, which a test wrote.
     #[cfg(test)]

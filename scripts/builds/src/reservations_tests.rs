@@ -504,4 +504,8 @@ fn a_step_reserves_the_memory_and_cores_of_each_simulator_device_it_may_boot() {
         Job::Simulator.memory_kib() + 3 * DEVICE_MIB * 1024
     );
     assert_eq!(held.cores, 3 * DEVICE_CORES);
+    assert_eq!(
+        (held.devices(3), held.devices(2), held.devices(0)),
+        (3, 2, 1)
+    );
 }
