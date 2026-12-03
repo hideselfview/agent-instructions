@@ -664,3 +664,23 @@ fn migrating_failed_review_exchanges_preserves_measured_zero_and_removes_unknown
         .unwrap();
     assert_eq!(results, [None, Some(0), None, Some(9)]);
 }
+
+/// The closed-finding lookup of a finding's columns finds the calls that kept
+/// the finding open by their index, not by scanning the table.
+#[test]
+fn the_closed_finding_lookup_reads_the_kept_open_rows_by_their_index() {
+    let db = db();
+    let sql = format!("EXPLAIN QUERY PLAN SELECT {FINDING_COLUMNS} {FINDING_FROM} WHERE f.id = ?1");
+    let plan: Vec<String> = db
+        .prepare(&sql)
+        .unwrap()
+        .query_map([1], |row| row.get::<_, String>(3))
+        .unwrap()
+        .map(|step| step.unwrap())
+        .collect();
+    assert!(
+        plan.iter()
+            .any(|step| step.contains("review_kept_open_finding")),
+        "{plan:#?}"
+    );
+}

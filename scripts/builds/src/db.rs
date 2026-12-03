@@ -146,6 +146,9 @@ pub const APP_BUILD_STEP_SHOTS_PART: &str = include_str!("app_build_step_shots.s
 /// The review calls that found an earlier finding still open.
 pub const REVIEW_KEPT_OPEN_PART: &str = include_str!("review/kept_open.sql");
 
+/// The index of the calls that kept a finding open (review/kept_open_finding.sql).
+pub const REVIEW_KEPT_OPEN_FINDING_PART: &str = include_str!("review/kept_open_finding.sql");
+
 /// The judge's corrections of the reasons it kept disputed findings.
 pub const REVIEW_KEPT_CORRECTION_PART: &str = include_str!("review/kept_correction.sql");
 
@@ -198,7 +201,7 @@ pub const APP_BUILD_STEP_PEAKS_PART: &str = include_str!("app_build_step_peaks.s
 /// review's cap. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 49] = [
+const SCHEMA_PARTS: [&str; 50] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -248,6 +251,7 @@ const SCHEMA_PARTS: [&str; 49] = [
     ITEM_WAIT_FOREIGN_PART,
     APP_BUILD_BASES_PART,
     APP_BUILD_STEP_PEAKS_PART,
+    REVIEW_KEPT_OPEN_FINDING_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -976,7 +980,14 @@ pub fn with_kept_met(schema: String) -> String {
 /// state.
 #[cfg(test)]
 pub fn schema_before_no_kept_met() -> String {
-    with_kept_met(schema())
+    with_kept_met(schema_before_kept_open_finding())
+}
+
+/// The schema as it was before builds indexed the calls that kept a finding
+/// open.
+#[cfg(test)]
+pub fn schema_before_kept_open_finding() -> String {
+    schema().replacen(&format!("\n{REVIEW_KEPT_OPEN_FINDING_PART}"), "", 1)
 }
 
 /// The schema as it was before `builds agent run` could start a judge.
@@ -1238,7 +1249,10 @@ pub const DESIGN_CIRCLE_BOX_PART: &str = old_design::DESIGN_CIRCLE_BOX;
 #[cfg(test)]
 fn parts_with_design() -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
-    for part in SCHEMA_PARTS {
+    for part in SCHEMA_PARTS
+        .into_iter()
+        .filter(|part| *part != REVIEW_KEPT_OPEN_FINDING_PART)
+    {
         let text = if part == include_str!("lists/record.sql") {
             old_design::record_with_design(part)
         } else if part == include_str!("lists/item.sql") {

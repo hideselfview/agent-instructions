@@ -3124,3 +3124,35 @@ fn a_store_from_before_no_kept_met_reads_each_kept_met_card_as_kept() {
         .unwrap();
     assert_eq!(items, 1);
 }
+
+#[test]
+fn the_kept_open_finding_stamp_is_the_schema_before_it() {
+    assert_eq!(
+        db::stamp_of_text(&db::schema_before_kept_open_finding()),
+        BEFORE_KEPT_OPEN_FINDING_STAMP
+    );
+}
+
+/// A store from before builds indexed the calls that kept a finding open gets
+/// the index and equals a fresh schema.
+#[test]
+fn a_store_from_before_the_kept_open_finding_index_gets_it() {
+    let scratch = Scratch::new("move-kept-open-finding");
+    let places = scratch.places();
+    let dir = places.lists.join("bae");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(DATABASE);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&db::schema_before_kept_open_finding())
+            .unwrap();
+        conn.pragma_update(None, "user_version", BEFORE_KEPT_OPEN_FINDING_STAMP)
+            .unwrap();
+    }
+    migrate_stores(&places, 0).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

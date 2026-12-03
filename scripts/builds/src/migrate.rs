@@ -238,13 +238,17 @@ const BEFORE_NO_DESIGN_CHANGES_STAMP: i64 = 954_533_374;
 /// state.
 const BEFORE_NO_KEPT_MET_STAMP: i64 = 1_711_031_542;
 
+/// The stamp of the schema before builds indexed the calls that kept a finding
+/// open.
+const BEFORE_KEPT_OPEN_FINDING_STAMP: i64 = 1_502_772_888;
+
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
 /// move from this schema, since every store carries this stamp: the change
 /// adds the move, puts this stamp at the end of `STAMPS` under a name that
 /// says what the schema lacked, and sets this to the new schema's stamp, which
 /// the compiler's error names.
-const SCHEMA_STAMP: i64 = 1_502_772_888;
+const SCHEMA_STAMP: i64 = 1_628_905_613;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -254,7 +258,7 @@ const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves, oldest schema first.
 /// A new move adds the stamp of the schema before it at the end.
-const STAMPS: [i64; 62] = [
+const STAMPS: [i64; 63] = [
     BEFORE_CONDITION_ENDERS_STAMP,
     BEFORE_ITEM_EVENT_STAMP,
     BEFORE_LAND_RUN_STAMP,
@@ -317,6 +321,7 @@ const STAMPS: [i64; 62] = [
     BEFORE_JUDGE_AGENT_STAMP,
     BEFORE_NO_DESIGN_CHANGES_STAMP,
     BEFORE_NO_KEPT_MET_STAMP,
+    BEFORE_KEPT_OPEN_FINDING_STAMP,
 ];
 
 /// Whether a store stamped <found> comes before the move that follows the
@@ -704,6 +709,11 @@ pub fn move_store(places: &Places, path: &Path, now: i64) -> Result<()> {
     // store from before the cards' states got today's tables above.
     if !before(found, BEFORE_CARD_STATE_STAMP) && before(found, BEFORE_NO_KEPT_MET_STAMP) {
         crate::card_state::drop_kept_met(&tx)?;
+    }
+    // Every store from before builds indexed the calls that kept a finding
+    // open gets the index.
+    if before(found, BEFORE_KEPT_OPEN_FINDING_STAMP) {
+        tx.execute_batch(db::REVIEW_KEPT_OPEN_FINDING_PART).sql()?;
     }
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
