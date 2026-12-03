@@ -6,6 +6,7 @@ use crate::flock::lock_creating;
 use crate::manifest::build_dirs;
 use crate::setup::setup;
 use crate::testing::{Scratch, fill as fill_file, git, repo};
+use crate::units::GUARD;
 use crate::worktree::{cmd_new, cmd_retire};
 
 fn candidate(name: &str, same_lock: bool, finished: i64) -> Candidate {
@@ -257,7 +258,7 @@ fn a_target_over_the_new_ones_cap_is_not_cloned() {
 }
 
 #[test]
-fn a_source_a_build_holds_is_passed_over_and_the_last_one_is_waited_for() {
+fn a_source_a_build_holds_is_passed_over_and_none_free_gives_none() {
     let scratch = Scratch::new("warm-guard");
     let tool = scratch.tool(0);
     let (_, source) = warm_main(&scratch, &tool);
@@ -276,23 +277,9 @@ fn a_source_a_build_holds_is_passed_over_and_the_last_one_is_waited_for() {
     assert_eq!(held.candidate, idle, "the build's checkout was passed over");
     drop(held);
 
-    // With every candidate building, the call waits for the best one's guard.
-    let released = std::sync::atomic::AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        let waiter = scope.spawn(|| {
-            let held = acquire(std::slice::from_ref(&busy))
-                .unwrap()
-                .expect("the build ended");
-            assert!(
-                released.load(std::sync::atomic::Ordering::SeqCst),
-                "took the source while a build held it"
-            );
-            held.candidate
-        });
-        released.store(true, std::sync::atomic::Ordering::SeqCst);
-        drop(build);
-        assert_eq!(waiter.join().unwrap(), busy);
-    });
+    // With every candidate building, none is taken and the build is cold.
+    assert!(acquire(std::slice::from_ref(&busy)).unwrap().is_none());
+    drop(build);
     assert!(acquire(&[]).unwrap().is_none());
 }
 

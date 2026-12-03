@@ -91,8 +91,8 @@ fn a_source_is_on_the_new_checkouts_host_and_is_not_the_new_checkout() {
 }
 
 #[test]
-fn a_source_a_build_holds_is_waited_for() {
-    let scratch = Scratch::new("clone-source-wait");
+fn a_source_every_build_holds_gives_no_source() {
+    let scratch = Scratch::new("clone-source-held");
     let places = lane(
         &scratch,
         "m1:app-1\nm1:app-2\n",
@@ -100,21 +100,20 @@ fn a_source_a_build_holds_is_waited_for() {
     );
     let ssh = unused_ssh();
     let at = at(&places, &ssh);
-    let mut both: Vec<_> = ["m1:app-2", "m1:app-1"]
-        .into_iter()
-        .map(|entry| {
-            lock_checkout(&places, "demo", Lane::MAC, entry)
-                .unwrap()
-                .unwrap()
-        })
-        .collect();
-    std::thread::scope(|scope| {
-        let waiter = scope.spawn(|| take_source(at, "m1", "m1:builds-mac-1").unwrap());
-        // The build of the warmest checkout ends: the waiter takes its lock.
-        drop(both.remove(0));
-        let source = waiter.join().unwrap().expect("the warmest one came free");
-        assert_eq!(source.entry, "m1:app-2");
-    });
+    let _app_2 = lock_checkout(&places, "demo", Lane::MAC, "m1:app-2")
+        .unwrap()
+        .unwrap();
+    let source = take_source(at, "m1", "m1:builds-mac-1")
+        .unwrap()
+        .expect("m1:app-1 is free");
+    assert_eq!(
+        source.entry, "m1:app-1",
+        "the held warmest one is passed over"
+    );
+    assert!(
+        take_source(at, "m1", "m1:builds-mac-1").unwrap().is_none(),
+        "every checkout is held, so the new one starts cold"
+    );
 }
 
 #[test]

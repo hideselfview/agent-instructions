@@ -680,28 +680,6 @@ fn the_floor_removes_a_checkout_an_agent_owns_after_the_others_and_only_while_no
     );
 }
 
-#[test]
-fn a_lock_on_the_file_of_a_checkout_removed_and_added_again_is_gone() {
-    let world = World::new("size-wait-regrown", "m1:builds-android-1\n");
-    let places = &world.places;
-    let lock = lock_checkout(places, "demo", Lane::ANDROID, "m1:builds-android-1")
-        .unwrap()
-        .unwrap();
-    // A waiter that blocked on the lock file gets its lock after builds
-    // removes the checkout, which deletes the file, and adds one of the same
-    // name for a build that waits.
-    take_out(places, "demo", Lane::ANDROID, &lock, None).unwrap();
-    std::fs::write(
-        places.app_checkouts_file("demo", Lane::ANDROID),
-        "m1:builds-android-1\n",
-    )
-    .unwrap();
-    assert!(matches!(
-        taken_or_gone(places, "demo", Lane::ANDROID, lock).unwrap(),
-        Waited::Gone
-    ));
-}
-
 /// This Mac's answer to a probe: <cores>, a one-minute load of <load> and
 /// <free_kib> of disk free.
 fn this_mac(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe, String> {

@@ -60,7 +60,6 @@ use crate::checkout::{Checkout, Root};
 use crate::evict::cargo_locks;
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::flock::lock_creating;
 use crate::git::resolve_revision;
 use crate::lane::Lane;
 use crate::manifest::{BuildDir, build_dirs};
@@ -68,7 +67,7 @@ use crate::output::note;
 use crate::tool::Tool;
 use crate::units::other_checkouts::OtherCheckouts;
 use crate::units::unit::built_count;
-use crate::units::{GUARD, Guard, is_profile_dir, lock_guard_creating};
+use crate::units::{Guard, is_profile_dir, lock_guard_creating};
 
 /// A checkout whose host `target` could be cloned.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,10 +130,6 @@ fn try_hold(candidate: &Candidate) -> Result<Option<Held>> {
         Guard::Busy => return Ok(None),
         guard => guard,
     };
-    hold_rest(candidate, guard)
-}
-
-fn hold_rest(candidate: &Candidate, guard: Guard) -> Result<Option<Held>> {
     Ok(
         hold_folders(guard, &[target_of(&candidate.root)])?.map(|hold| Held {
             candidate: candidate.clone(),
@@ -197,21 +192,15 @@ fn clone_into_place(from: &Path, to: &Path, others: &OtherCheckouts) -> Result<(
     Ok(())
 }
 
-/// Takes the best candidate no build holds; when every one is held, waits for
-/// the best one's guard. None when there is no candidate, or when cargo typed
-/// by hand (it takes no guard) holds the best one's folder after its guard
-/// came free.
+/// Takes the best candidate no build holds. None when there is no candidate
+/// or every one is held: the caller's first build is cold.
 pub fn acquire(ranked: &[Candidate]) -> Result<Option<Held>> {
     for candidate in ranked {
         if let Some(held) = try_hold(candidate)? {
             return Ok(Some(held));
         }
     }
-    let Some(best) = ranked.first() else {
-        return Ok(None);
-    };
-    let file = lock_creating(&best.root.join(GUARD), libc::LOCK_EX)?;
-    hold_rest(best, Guard::Held(file))
+    Ok(None)
 }
 
 /// clonefile(2)'s CLONE_NOFOLLOW (sys/clonefile.h): a link at the top is cloned
@@ -397,7 +386,7 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
     rank(&mut ranked);
     let Some(held) = acquire(&ranked)? else {
         note(format!(
-            "no warm host build of {} to clone; its first build is cold",
+            "no free warm host build of {} to clone; its first build is cold",
             checkout.repo()
         ));
         return Ok(());

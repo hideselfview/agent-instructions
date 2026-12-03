@@ -919,52 +919,6 @@ pub fn require_in_set(places: &Places, repo: &str, lane: Lane, entry: &str) -> R
     Ok(())
 }
 
-/// How `wait_checkout` ended.
-pub enum Waited {
-    /// The holder let go, and the checkout is still in the lane's set.
-    Taken(CheckoutLock),
-    /// A takeover or an install stopped this build during the wait.
-    Stopped,
-    /// The holder removed the checkout from the lane while this waited, and
-    /// the lane may have a checkout of the same name again.
-    Gone,
-}
-
-/// Waits for the lock of <repo>'s <lane> app checkout <entry> until the build
-/// that holds it lets go, then takes it as `lock_checkout` does
-/// (lock_wake.rs `wait_for_lock`). A stop signal fails the wait.
-pub fn wait_checkout(places: &Places, repo: &str, lane: Lane, entry: &str) -> Result<Waited> {
-    let file = places.app_lock_file(repo, lane, entry);
-    let waiting_for = format!("{entry}'s lock");
-    let Some(locked) =
-        crate::lock_wake::wait_for_lock(&file, &waiting_for, &crate::lock::takeover_stopped)?
-    else {
-        return Ok(Waited::Stopped);
-    };
-    let lock = CheckoutLock {
-        volume: places.root.clone(),
-        file: locked,
-        entry: entry.to_string(),
-    };
-    taken_or_gone(places, repo, lane, lock)
-}
-
-/// <lock>, which the caller just took after a wait, as `Waited::Taken` when
-/// the lane's set has its checkout and its lock file is the file locked.
-/// A holder that removed the checkout deleted its lock file: the lock is on a
-/// file no one else can take, whether or not the lane's set has a checkout of
-/// that name again (a build that waited added one).
-fn taken_or_gone(places: &Places, repo: &str, lane: Lane, lock: CheckoutLock) -> Result<Waited> {
-    let _guard = Queue::of(places, repo, lane).guard()?;
-    let in_set = places.app_checkouts_of(repo, lane)?.contains(&lock.entry);
-    let file = places.app_lock_file(repo, lane, &lock.entry);
-    Ok(if in_set && crate::flock::names(&lock.file, &file)? {
-        Waited::Taken(lock)
-    } else {
-        Waited::Gone
-    })
-}
-
 /// Takes the checkout that <lock> locks out of <repo>'s <lane> set, under the
 /// lane's queue guard, and deletes its lock file and the records beside it
 /// (its last holder's run and when that holder let it go). With <removal>,

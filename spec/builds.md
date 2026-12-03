@@ -57,7 +57,9 @@ The spec uses these words:
 
 - builds hands an agent a side worktree with a fresh branch from origin/main,
   and claims it for the agent so no other session takes it. Two agents never get
-  the same worktree.
+  the same worktree. A new worktree starts from a clone of a warm checkout's
+  build that no build uses, or cold when every one is building; it waits for no
+  build.
 - In a claimed side worktree, builds refuses an agent's app build, cargo,
   review, land, checks and item commands on any branch but the branch of the
   item that runs there.
@@ -175,7 +177,9 @@ The spec uses these words:
   removes the ones it added once nothing uses them, except a lane's warmest
   checkout on a host that has run its builds. A build in a lane with no checkout
   adds one. Each agent keeps one app checkout per lane, so its later builds are
-  incremental and wait in no queue.
+  incremental and wait in no queue. A new app checkout starts at once from a
+  clone of the lane's warmest checkout on its host that no build uses, or cold
+  when every one is building.
 - Nobody edits in an app checkout. A build of a dirty app checkout fails, and so
   does a build whose steps change a file of the commit it builds.
 - A test or step that runs past the time the repo's `.app-build` gives it fails

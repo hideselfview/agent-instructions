@@ -8,16 +8,12 @@
 //! the caller holds the source's lock, so no app build runs there, as `builds
 //! new` holds the guard of the checkout it clones.
 //!
-//! A lane's checkouts are built in turn, so when builds adds a checkout
-//! because builds wait, every other checkout of the lane is building. The
-//! caller then waits for the warmest source's lock (lane_size.rs
-//! `wait_checkout`), which its holder lets go when its steps end, within their
-//! limits (`app_config::DEFAULT_STEP_LIMIT`).
+//! When every other checkout of the lane on the host is building, the new
+//! checkout starts cold: it waits for no build.
 
 use crate::app_remote::host_of;
 use crate::fail::Result;
-use crate::lane_size::{CheckoutLock, RepoLane, Waited, last_use, lock_checkout, wait_checkout};
-use crate::output::note;
+use crate::lane_size::{CheckoutLock, RepoLane, last_use, lock_checkout};
 use crate::queue::Queue;
 
 /// The entries of <used>, `(entry, when a build last let go of its lock)`,
@@ -62,48 +58,17 @@ pub fn has_source(at: RepoLane, host: &str) -> Result<bool> {
 }
 
 /// Locks the warmest checkout of <at>'s lane on <host>, other than
-/// <new_entry>, that no build holds; when every one is held, waits for the
-/// warmest one's lock. None when the host has no such checkout, or when a
-/// takeover stopped this build during the wait. The lane's set is read and
-/// the locks tried under the lane's queue guard, as every take of a lock is
-/// (lane_size.rs); the wait holds no guard.
+/// <new_entry>, that no build holds. None when the host has no such checkout
+/// or every one is held. The lane's set is read and the locks tried under the
+/// lane's queue guard, as every take of a lock is (lane_size.rs).
 pub fn take_source(at: RepoLane, host: &str, new_entry: &str) -> Result<Option<Source>> {
-    loop {
-        let best = {
-            let _guard = Queue::of(at.places, at.repo, at.lane).guard()?;
-            let candidates = ranked(at, host, Some(new_entry))?;
-            for entry in &candidates {
-                if let Some(lock) = lock_checkout(at.places, at.repo, at.lane, entry)? {
-                    return Ok(Some(Source {
-                        entry: entry.clone(),
-                        lock,
-                    }));
-                }
-            }
-            let Some(best) = candidates.into_iter().next() else {
-                return Ok(None);
-            };
-            best
-        };
-        note(format!(
-            "every warm {} checkout of {} on {host} is building; {new_entry} waits for {best}, which it starts from",
-            at.lane.word(),
-            at.repo
-        ));
-        match wait_checkout(at.places, at.repo, at.lane, &best)? {
-            Waited::Taken(lock) => {
-                return Ok(Some(Source { entry: best, lock }));
-            }
-            Waited::Stopped => {
-                note(format!(
-                    "a takeover ended the wait for {best}, so {new_entry} starts cold"
-                ));
-                return Ok(None);
-            }
-            // The checkout left the lane while this waited: choose again.
-            Waited::Gone => {}
+    let _guard = Queue::of(at.places, at.repo, at.lane).guard()?;
+    for entry in ranked(at, host, Some(new_entry))? {
+        if let Some(lock) = lock_checkout(at.places, at.repo, at.lane, &entry)? {
+            return Ok(Some(Source { entry, lock }));
         }
     }
+    Ok(None)
 }
 
 #[cfg(test)]
