@@ -159,7 +159,7 @@ pub(crate) fn frames(root: &Path) -> Result<BTreeMap<String, Frame>, DesignError
     Ok(frames)
 }
 
-fn canvas_frames(root: &Path) -> Result<BTreeMap<String, Frame>, DesignError> {
+pub(crate) fn canvas_frames(root: &Path) -> Result<BTreeMap<String, Frame>, DesignError> {
     let path = root.join(boards::CANVAS);
     let canvas: Canvas = serde_json::from_slice(&read(&path)?)
         .map_err(|e| DesignError::BadCanvas(path, e.to_string()))?;

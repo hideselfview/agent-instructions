@@ -12,9 +12,10 @@
 //!   shot of the app.
 //! - `BUILDS_SHOTS_BOARD_SIZES`: the absolute path of `board-sizes.json` in
 //!   the out folder: one JSON object that maps the name of each selected
-//!   component scene to `{"width": <points>, "height": <points>}`, the size of
-//!   the scene's board. It is `{}` when no component scene is selected. The
-//!   checker writes the whole file before it starts the command.
+//!   scene to `{"width": <points>, "height": <points>}`, the size of the
+//!   scene's board, a screen's frame on the canvas or a component's preview
+//!   cell. A scene whose board is missing has no entry. The checker writes
+//!   the whole file before it starts the command.
 //! - `BUILDS_SHOTS_WINDOWS`: `1` when the harness also takes the shots that
 //!   take the keyboard focus, which bring the app to the front; unset
 //!   otherwise.
