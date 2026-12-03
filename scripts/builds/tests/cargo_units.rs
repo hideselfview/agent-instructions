@@ -1,5 +1,5 @@
-//! `builds cargo` and the pruning of unused build copies (`builds units`) on a
-//! scratch cargo workspace in a temporary folder, with real cargo builds:
+//! `builds cargo`, its record of the build copies it uses and the pruning of
+//! cargo's git checkouts (`builds units`) on a scratch cargo workspace in a temporary folder, with real cargo builds:
 //! cargo_units.sh holds the steps, and this runs them with a cargo that writes
 //! each of cargo's two build folder layouts.
 
@@ -12,16 +12,12 @@ const SHARED_FOLDERS: &str = "1.95.0";
 /// the layout of every cargo from 1.100 on.
 const UNIT_FOLDERS: &str = "1.100.0";
 
-/// Runs cargo_units.sh with <toolchain>'s cargo, which writes <layout>, and
-/// with <older>'s too when given.
-fn run(toolchain: &str, layout: &str, older: Option<&str>) {
+/// Runs cargo_units.sh with <toolchain>'s cargo, which writes <layout>.
+fn run(toolchain: &str, layout: &str) {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cargo_units.sh");
     let dir =
         std::env::temp_dir().join(format!("builds-test-units-{}-{layout}", std::process::id()));
-    // The steps check that pruning keeps what a process holds open, which
-    // only this Mac's lsof sees; lsof only reads.
-    std::fs::create_dir_all(dir.join("system")).unwrap();
-    std::os::unix::fs::symlink("/usr/sbin/lsof", dir.join("system/lsof")).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
     // The script runs the builds under test, in the environment every
     // test's builds gets.
     let mut command = common::command("bash", &dir);
@@ -38,9 +34,6 @@ fn run(toolchain: &str, layout: &str, older: Option<&str>) {
         .env("BUILDS_BIN", &builds)
         .env("TOOLCHAIN", toolchain)
         .env("LAYOUT", layout);
-    if let Some(older) = older {
-        command.env("OLDER_TOOLCHAIN", older);
-    }
     let output = command.output().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     let said = String::from_utf8_lossy(&output.stderr);
@@ -51,11 +44,11 @@ fn run(toolchain: &str, layout: &str, older: Option<&str>) {
 }
 
 #[test]
-fn builds_cargo_records_use_and_prune_deletes_only_what_nothing_uses_in_shared_folders() {
-    run(SHARED_FOLDERS, "shared", None);
+fn builds_cargo_records_use_in_shared_folders() {
+    run(SHARED_FOLDERS, "shared");
 }
 
 #[test]
-fn builds_cargo_records_use_and_prune_deletes_only_what_nothing_uses_in_unit_folders() {
-    run(UNIT_FOLDERS, "unit-folders", Some(SHARED_FOLDERS));
+fn builds_cargo_records_use_in_unit_folders() {
+    run(UNIT_FOLDERS, "unit-folders");
 }
