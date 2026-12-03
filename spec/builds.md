@@ -371,6 +371,9 @@ The spec uses these words:
   nothing holds, and writes what each fix did to its log, never to the report.
 - `builds health` tells a session to release a worktree only when no item runs
   there.
+- `builds health` reads every claim whole. When it cannot read one, or has not
+  read a claimed worktree yet, it prints one line, "health could not read the
+  claims: ...", and no finding that depends on the claims.
 - The report is short enough to read whole in about 20 lines. A step that many
   items ask for is one line with the count and the names to act on: branches
   reviewed and ready to land (worktree names), branches whose agent must fix

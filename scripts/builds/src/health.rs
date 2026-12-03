@@ -1516,10 +1516,9 @@ fn read_health(
                     .as_ref()
                     .is_ok_and(|kept| kept.contains(&checkout.top.display().to_string())) => {}
             Ok(None) => unclaimed.push((at, checkout)),
-            Err(damaged) => unreadable.push(Finding::new(
-                FindingKind::Claim,
-                Advice::said(format!("worktree: {}", damaged.text())),
-            )),
+            // A worktree left out would read as one with no claim, and each
+            // finding built on the claims would be wrong.
+            Err(damaged) => fail!("health could not read the claims: {}", damaged.text()),
         }
     }
     let unclaimed_gits = parallel_map(&unclaimed, |(_, checkout)| {
@@ -2611,6 +2610,51 @@ mod tests {
         assert_eq!(
             claims[0]["command"],
             format!("builds release {}", top.display())
+        );
+    }
+
+    /// A claim health cannot read fails the reading with one line, since a
+    /// worktree it left out would read as unclaimed.
+    #[test]
+    fn a_claim_health_cannot_read_fails_the_reading() {
+        let scratch = crate::testing::Scratch::new("health-claims-whole");
+        let tool = scratch.tool(0);
+        let main = scratch.dir.join("demo");
+        crate::testing::repo(&main, "target 1G\n");
+        let origin = scratch.dir.join("origin.git").display().to_string();
+        crate::testing::git(&scratch.dir, &["init", "-q", "--bare", &origin]);
+        crate::testing::git(&main, &["remote", "add", "origin", &origin]);
+        crate::testing::git(&main, &["push", "-q", "origin", "main"]);
+        crate::worktree::cmd_new(
+            &tool,
+            &crate::testing::no_ssh(),
+            &crate::args::Args::of(
+                crate::command::Command::New,
+                &[
+                    main.display().to_string(),
+                    "--for".to_string(),
+                    "agent".to_string(),
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let top = scratch.dir.join("demo-worktrees/side-1");
+        let checkout = crate::checkout::Checkout::find(&top.display().to_string()).unwrap();
+        std::fs::write(checkout.claim_file(), "agent\tnot-a-date\n").unwrap();
+        let Err(error) = read_health(
+            &tool,
+            &Ok(Vec::new()),
+            &Ok(Vec::new()),
+            Judging::Skipped,
+            &mut crate::health_timing::Timing::start("a test"),
+        ) else {
+            panic!("health read an unreadable claim");
+        };
+        let said = error.text();
+        assert!(
+            said.starts_with("health could not read the claims: "),
+            "{said}"
         );
     }
 
