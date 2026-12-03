@@ -649,6 +649,18 @@ fn start_from_warmest(
     )
 }
 
+/// What this Mac lacks to add an app checkout of <repo>, when its clone is
+/// missing.
+pub fn clone_lack(home: &std::path::Path, repo: &str) -> Option<String> {
+    let main = crate::main_checkout::main_checkout_path(home, repo);
+    (!main.is_dir()).then(|| {
+        format!(
+            "{repo} has no app checkout on this Mac, and {} is no clone to add one to",
+            main.display()
+        )
+    })
+}
+
 /// Gives <repo>'s <lane> an app checkout on this Mac when it has none, for a
 /// build that runs only here (an `.app-build` `here` step, or the Android
 /// install): a local app checkout recorded as the person's, which builds
@@ -717,13 +729,10 @@ fn make_local_app_checkout(
         );
     }
     tool.places.require_volume()?;
-    let main = tool.places.home.join(crate::host::clone_path(repo));
-    if !main.is_dir() {
-        fail!(
-            "{repo} has no app checkout on this Mac, and {} is no clone to add one to",
-            main.display()
-        );
+    if let Some(lack) = clone_lack(&tool.places.home, repo) {
+        fail!("{lack}");
     }
+    let main = crate::main_checkout::main_checkout_path(&tool.places.home, repo);
     // Held from picking a name to recording it, so no other build adds one
     // meanwhile.
     let _picking = lock_picking(&main)?;

@@ -1154,19 +1154,6 @@ pub fn place_on_this_mac(
         repo,
         lane,
     };
-    let main = places.home.join(crate::host::clone_path(repo));
-    if !main.is_dir() {
-        let lacks = vec![format!(
-            "{repo} has no clone at {} to add a checkout to",
-            main.display()
-        )];
-        note(format!(
-            "this Mac takes no {} lane checkout of {repo}: {}",
-            lane.word(),
-            lacks.join("; ")
-        ));
-        return Ok(Some(lacks));
-    }
     let local = crate::host::Host::local();
     let here = crate::lane_size::Here {
         probe: &|| crate::host::probe(places, ssh, &local),
@@ -1175,8 +1162,17 @@ pub fn place_on_this_mac(
             crate::worktree::add_builds_local_app_checkout(tool, ssh, repo, lane, added_by)
         },
     };
-    let lacks =
-        crate::lane_size::grow_here(at, floor_kib, crate::app_timing::now(), reason, room, &here)?;
+    let lacks = match crate::worktree::clone_lack(&places.home, repo) {
+        Some(lack) => Some(vec![lack]),
+        None => crate::lane_size::grow_here(
+            at,
+            floor_kib,
+            crate::app_timing::now(),
+            reason,
+            room,
+            &here,
+        )?,
+    };
     if let Some(lacks) = &lacks {
         note(format!(
             "this Mac takes no {} lane checkout of {repo}: {}",
