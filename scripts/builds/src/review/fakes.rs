@@ -196,6 +196,18 @@ if [ -n "$next" ]; then rm "$next"; fi
     fake
 }
 
+/// An answer that finds no new issue of <rule> and closes the findings <ids>.
+pub fn closing(rule: &str, ids: &[i64]) -> serde_json::Value {
+    let follow_up: Vec<_> = ids
+        .iter()
+        .map(|id| serde_json::json!({"id": id, "verdict": "fixed"}))
+        .collect();
+    serde_json::json!({
+        "rules": [{"rule": rule, "verdict": "none", "findings": []}],
+        "follow_up": follow_up,
+    })
+}
+
 /// A finding as a reviewer words it: clause, file, line, code, problem.
 pub type Raised = (&'static str, &'static str, i64, &'static str, &'static str);
 
@@ -236,17 +248,7 @@ impl Fake {
 
     /// The reviewer finds no new issues and closes these findings.
     pub fn closes(&self, group: &str, rule: &str, ids: &[i64]) {
-        let follow_up: Vec<_> = ids
-            .iter()
-            .map(|id| serde_json::json!({"id": id, "verdict": "fixed"}))
-            .collect();
-        self.answer_task(
-            group,
-            serde_json::json!({
-                "rules": [{"rule": rule, "verdict": "none", "findings": []}],
-                "follow_up": follow_up,
-            }),
-        );
+        self.answer_task(group, closing(rule, ids));
     }
 
     /// What the reviewer of <group> answers: a verdict per rule.

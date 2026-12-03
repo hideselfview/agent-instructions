@@ -3,8 +3,8 @@ use crate::lists::design_paths::FileKind;
 use crate::lists::fixtures::NOON;
 use crate::lists::item_fixtures::{Demo, demo};
 use crate::review::fakes::{
-    BAD, Fake, commit_text_group, fake, group_file, judging_rule_file, looks_group, rule_file,
-    style_group, style_site, ten_lines,
+    BAD, Fake, closing, commit_text_group, fake, group_file, judging_rule_file, looks_group,
+    rule_file, style_group, style_site, ten_lines,
 };
 
 fn stamp() -> Stamp {
@@ -1434,17 +1434,6 @@ fn three_open_findings(demo: &Demo, fake: &Fake, side: &Path) -> (i64, Vec<i64>)
     (landing, ids)
 }
 
-fn fixed_verdicts(ids: &[i64]) -> serde_json::Value {
-    let verdicts: Vec<_> = ids
-        .iter()
-        .map(|id| serde_json::json!({"id": id, "verdict": "fixed"}))
-        .collect();
-    serde_json::json!({
-        "rules": [{"rule": "rule-a", "verdict": "none", "findings": []}],
-        "follow_up": verdicts,
-    })
-}
-
 #[test]
 fn a_repeated_and_a_missed_verdict_are_asked_again_for_those_findings_only() {
     let demo = demo("review-ask-again");
@@ -1454,8 +1443,8 @@ fn a_repeated_and_a_missed_verdict_are_asked_again_for_those_findings_only() {
     fake.prompts();
     // The first answer gives the first finding one verdict, the second two and
     // the third none.
-    fake.answer_next("alpha", fixed_verdicts(&[ids[0], ids[1], ids[1]]));
-    fake.answer_task("alpha", fixed_verdicts(&[ids[1], ids[2]]));
+    fake.answer_next("alpha", closing("rule-a", &[ids[0], ids[1], ids[1]]));
+    fake.answer_task("alpha", closing("rule-a", &[ids[1], ids[2]]));
     let reported = run_review(&demo, &fake, &side, "k");
     let prompts = fake.prompts();
     assert_eq!(prompts.len(), 2, "{}", reported.text);
@@ -1481,9 +1470,9 @@ fn a_second_answer_that_misses_a_verdict_again_fails_the_group() {
     let fake = fake(&demo.scratch.dir);
     let side = demo.add_side(1, "agent", "work");
     let (landing, ids) = three_open_findings(&demo, &fake, &side);
-    fake.answer_next("alpha", fixed_verdicts(&[ids[0], ids[1]]));
+    fake.answer_next("alpha", closing("rule-a", &[ids[0], ids[1]]));
     // The second answer does not cover the third finding either.
-    fake.answer_task("alpha", fixed_verdicts(&[]));
+    fake.answer_task("alpha", closing("rule-a", &[]));
     let reported = run_review(&demo, &fake, &side, "k");
     assert!(
         reported.text.contains("no single verdict for open finding"),
