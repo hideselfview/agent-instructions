@@ -293,7 +293,13 @@ fn on_host(scratch: &Scratch) -> OnHost {
         ],
     );
     // The host's `builds`, whose setup the checkout's setup runs.
-    host_builds(&host_home, "exit 0");
+    host_builds(
+        &host_home,
+        r#"case "$1" in
+__hold-guard) echo held; cat >/dev/null ;;
+*) exit 0 ;;
+esac"#,
+    );
     let ssh = fake_ssh(scratch, &host_home);
     crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
     places
