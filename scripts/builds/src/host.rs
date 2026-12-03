@@ -1126,6 +1126,11 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()>
 /// `builds host setup-here`, which `host setup` runs on the host with the
 /// versions of the programs it keeps.
 pub fn cmd_setup_here(tool: &Tool, kept: &[String]) -> Result<()> {
+    // The host's state has this program's format from here on, whatever
+    // format the install before it left.
+    std::fs::create_dir_all(tool.places.install_dir())
+        .context(|| format!("creating {}", tool.places.install_dir().display()))?;
+    crate::install_gate::stamp_this_format(&tool.places)?;
     tool.places.mark_host()?;
     crate::programs::remove_others(&tool.places.home, kept)?;
     crate::cargo_program::install_all(&tool.places.home)?;

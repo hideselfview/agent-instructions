@@ -1016,6 +1016,11 @@ impl crate::command::Command {
     pub fn reads_state(self) -> bool {
         use crate::command::Command::*;
         use crate::command::*;
+        // `host setup-here` is how a host moves to the format: it stamps the
+        // format before it reads any state.
+        if self == Host(host::SetupHere) {
+            return false;
+        }
         matches!(
             self,
             Cargo

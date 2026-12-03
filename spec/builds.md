@@ -367,4 +367,7 @@ The spec uses these words:
   waits for every such use, and a process that starts meanwhile waits for the
   install. An install that keeps the format waits for none, so an ordinary
   install waits for no lane or job. A process that finds the state in another
-  format than its own fails and says to run the command again.
+  format than its own fails and says to run the command again. An install moves
+  each host to the format too: `builds host setup-here`, which install runs on a
+  host, stamps the host's state with the program's format before it reads any
+  state, so a host whose state has the earlier format takes the new builds.

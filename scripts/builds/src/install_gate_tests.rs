@@ -561,3 +561,20 @@ fn a_state_use_fails_on_a_state_of_another_format() {
         "{said}"
     );
 }
+
+/// A host whose state has no stamp, which counts as the first format, cannot
+/// run a builds command that reads state, so `host setup-here`, which moves
+/// the host, reads none and stamps first.
+#[test]
+fn a_host_of_the_earlier_format_takes_the_new_builds_through_setup_here() {
+    use crate::command::{Command, host};
+    assert!(!Command::Host(host::SetupHere).reads_state());
+    assert!(Command::Host(host::List).reads_state());
+    let scratch = Scratch::new("host-format");
+    let places = scratch.places();
+    let say = &mut |line: &str| panic!("the gate is open: {line}");
+    assert!(enter_state(&places, 5, "cargo test", "10:00:00", say).is_err());
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    stamp_this_format(&places).unwrap();
+    drop(enter_state(&places, 5, "cargo test", "10:00:00", say).unwrap());
+}

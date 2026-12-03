@@ -1083,7 +1083,8 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       this Mac's builds there, and on a Mac
       turns on the UI test settings, turns off Spotlight on the build volume
       and leaves one iOS simulator runtime (above); `setup local` does the
-      last three on this Mac. builds runs `setup-here` on a host itself.
+      last three on this Mac. builds runs `setup-here` on a host itself,
+      which stamps the host's state with this builds' format first.
       `list` asks every host for its OS, load per core, reserved and total
       cores, memory, free disk,
       whether it answers and whether it refuses jobs. `cache` prints each
