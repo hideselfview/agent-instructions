@@ -232,6 +232,9 @@ The spec uses these words:
 - A change that only moves or renames code, regenerates files or applies a
   codemod lands with no reviewer once its agent names the check that covers it,
   while its net change stays the same.
+- A group that reads one file per reviewer call lists each open finding in one
+  call only: the call on the finding's own file, or the group's first call when
+  the change has none. The reviewer opens any other file a fix changed.
 - A reviewer must give each open finding it holds exactly one verdict. When its
   answer gives a finding none or two, builds keeps the verdicts that are right
   and asks the same reviewer once more about only those findings, dropping both

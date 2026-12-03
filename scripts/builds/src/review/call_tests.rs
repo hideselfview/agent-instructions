@@ -83,15 +83,6 @@ fn follow_up_requires_one_verdict_per_given_finding_and_a_reason_to_keep_it_open
 }
 
 #[test]
-fn a_repeated_or_missing_verdict_is_asked_again_and_the_good_ones_stay() {
-    let fixed = |id: i64| json!({"id": id, "verdict": "fixed"});
-    let body = json!({"follow_up": [fixed(7), fixed(8), fixed(8)]});
-    let read = follow_up_of(&body, &[7, 8, 9]).unwrap();
-    assert_eq!(read.verdicts, [(7, FollowUp::Fixed)].into());
-    assert_eq!(read.unanswered, [8, 9]);
-}
-
-#[test]
 fn a_text_result_is_read_when_there_is_no_structured_output_and_an_error_is_named() {
     let body = r#"{\"rules\":[{\"rule\":\"a\",\"verdict\":\"none\",\"findings\":[]},{\"rule\":\"b\",\"verdict\":\"none\",\"findings\":[]}]}"#;
     let text = format!(

@@ -654,17 +654,7 @@ fn split_to_fit<'a>(
         return vec![unit];
     }
     let (diff, view) = (&diffs[unit.diff], &views[unit.diff]);
-    let prompt_of = |text: &str| {
-        prompt_for(
-            &unit,
-            diff,
-            view.open(&view.held),
-            project_text,
-            brief,
-            text,
-            "",
-        )
-    };
+    let prompt_of = |text: &str| prompt_for(&unit, view, &view.held, project_text, brief, text, "");
     let whole = prompt_of(&diff.text_for(unit.group));
     if whole.system.len() + whole.message.len() <= split::INPUT_LIMIT {
         return vec![unit];
@@ -691,8 +681,8 @@ fn split_to_fit<'a>(
 /// <context> of its file.
 fn prompt_for(
     unit: &Unit,
-    diff: &Diff,
-    open: OpenFindings<'_>,
+    view: &GroupView<'_>,
+    held: &[&Finding],
     project_text: &str,
     brief: Option<&crate::lists::spec_check::Brief>,
     text: &str,
@@ -705,28 +695,10 @@ fn prompt_for(
         brief,
         diff: text,
         context,
-        open: open.findings,
-        commits: diff.commits.as_deref(),
-        capture_evidence: open.capture_evidence,
+        open: held,
+        commits: view.diff.commits.as_deref(),
+        capture_evidence: &view.capture_evidence,
     })
-}
-
-/// The open findings a prompt lists, with the capture changes that show
-/// whether they are fixed.
-#[derive(Clone, Copy)]
-struct OpenFindings<'a> {
-    findings: &'a [&'a Finding],
-    capture_evidence: &'a str,
-}
-
-impl GroupView<'_> {
-    /// <findings> of the group, with the group's capture evidence.
-    fn open<'b>(&'b self, findings: &'b [&'b Finding]) -> OpenFindings<'b> {
-        OpenFindings {
-            findings,
-            capture_evidence: &self.capture_evidence,
-        }
-    }
 }
 
 struct GroupView<'a> {
@@ -981,7 +953,25 @@ pub fn ask_groups(
         .flatten()
         .flat_map(|unit| split_to_fit(unit, &diffs, &views, &material.project_text, brief))
         .collect();
-    let one = |unit: &Unit, pass: usize| {
+    // Each open finding of a group is listed in one of its units: the one on
+    // the finding's own file, else the group's first. A unit that reads one
+    // file asks only its own findings, and the reviewer opens any other file a
+    // fix changed.
+    let mut owned: Vec<Vec<&Finding>> = vec![Vec::new(); units.len()];
+    for (at, view) in views.iter().enumerate() {
+        let mine = || (0..units.len()).filter(|&i| units[i].diff == at);
+        for &finding in &view.held {
+            let on_file = mine().find(|&i| {
+                let file = units[i].reads.file();
+                file.is_some_and(|file| file.paths().contains(&finding.file))
+            });
+            if let Some(i) = on_file.or(mine().next()) {
+                owned[i].push(finding);
+            }
+        }
+    }
+    let one = |at: usize, pass: usize| {
+        let unit = &units[at];
         let reviewer = &reviewers[unit.diff];
         let group = unit.group;
         let read = &diffs[unit.diff];
@@ -1001,8 +991,8 @@ pub fn ask_groups(
         let view = &views[unit.diff];
         let parts = prompt_for(
             unit,
-            read,
-            view.open(&view.held),
+            view,
+            &owned[at],
             &material.project_text,
             brief,
             &text_diff,
@@ -1010,7 +1000,7 @@ pub fn ask_groups(
         );
         let selected = reviewer.select(&group.model);
         let setup = prompt::setup(group, unit.members, &selected);
-        let given_ids: Vec<i64> = view.held.iter().map(|f| f.id).collect();
+        let given_ids: Vec<i64> = owned[at].iter().map(|f| f.id).collect();
         let exchange_of = |parts: &prompt::Parts,
                            (model, output, tokens): (&str, &str, call::Tokens),
                            started_at,
@@ -1053,16 +1043,15 @@ pub fn ask_groups(
             Err(_) => Vec::new(),
         };
         if !unanswered.is_empty() {
-            let held: Vec<&Finding> = view
-                .held
+            let held: Vec<&Finding> = owned[at]
                 .iter()
                 .filter(|finding| unanswered.contains(&finding.id))
                 .copied()
                 .collect();
             let again_parts = prompt_for(
                 unit,
-                read,
-                view.open(&held),
+                view,
+                &held,
                 &material.project_text,
                 brief,
                 &text_diff,
@@ -1112,16 +1101,10 @@ pub fn ask_groups(
     }
     let rest: Vec<usize> = (0..units.len()).filter(|i| !first.contains(i)).collect();
     let mut done: Vec<Vec<NewCall>> = units.iter().map(|_| Vec::new()).collect();
-    for (i, call) in first
-        .iter()
-        .zip(reviewers_map(&first, |&i| one(&units[i], 0)))
-    {
+    for (i, call) in first.iter().zip(reviewers_map(&first, |&i| one(i, 0))) {
         done[*i].push(call);
     }
-    for (i, call) in rest
-        .iter()
-        .zip(reviewers_map(&rest, |&i| one(&units[i], 0)))
-    {
+    for (i, call) in rest.iter().zip(reviewers_map(&rest, |&i| one(i, 0))) {
         done[*i].push(call);
     }
     let most = units.iter().map(|u| u.group.passes).max().unwrap_or(1);
@@ -1130,10 +1113,7 @@ pub fn ask_groups(
         let again: Vec<usize> = (0..units.len())
             .filter(|&i| units[i].group.passes > pass)
             .collect();
-        for (i, call) in again
-            .iter()
-            .zip(reviewers_map(&again, |&i| one(&units[i], pass)))
-        {
+        for (i, call) in again.iter().zip(reviewers_map(&again, |&i| one(i, pass))) {
             repeat = repeat.and_then(|total| call::sum_tokens([total, call.usage.tokens]));
             done[*i].push(call);
         }

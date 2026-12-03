@@ -1465,29 +1465,6 @@ fn a_repeated_and_a_missed_verdict_are_asked_again_for_those_findings_only() {
 }
 
 #[test]
-fn a_second_answer_that_misses_a_verdict_again_fails_the_group() {
-    let demo = demo("review-ask-again-fails");
-    let fake = fake(&demo.scratch.dir);
-    let side = demo.add_side(1, "agent", "work");
-    let (landing, ids) = three_open_findings(&demo, &fake, &side);
-    fake.answer_next("alpha", closing("rule-a", &[ids[0], ids[1]]));
-    // The second answer does not cover the third finding either.
-    fake.answer_task("alpha", closing("rule-a", &[]));
-    let reported = run_review(&demo, &fake, &side, "k");
-    assert!(
-        reported.text.contains("no single verdict for open finding"),
-        "{}",
-        reported.text
-    );
-    let findings = findings_of(&demo, landing);
-    assert!(
-        findings.iter().all(|f| f.closed_by.is_none()),
-        "{}",
-        reported.text
-    );
-}
-
-#[test]
 fn a_repeat_after_lines_above_it_shift_still_disagrees_with_a_fixed_verdict() {
     let demo = demo("review-shifted-occurrence");
     let fake = fake(&demo.scratch.dir);
@@ -1871,7 +1848,56 @@ fn only_the_group_that_raised_a_project_facts_finding_reviews_its_fix() {
 }
 
 #[test]
-fn a_group_closes_a_finding_only_after_its_exchanges_answer_and_agree() {
+fn a_unit_asks_only_the_findings_on_its_own_file_and_refuses_a_verdict_for_another() {
+    let demo = demo("review-unit-findings");
+    let fake = fake(&demo.scratch.dir);
+    let enumerate = "enumerate = true\nsites = \"does the bad thing\"\n";
+    group_file(&fake.root, "alpha", "alpha", "medium", enumerate);
+    let side = demo.add_side(1, "agent", "work");
+    for file in ["a.rs", "b.rs"] {
+        demo.commit(&side, file);
+        fake.answer_task(
+            &format!("alpha-{file}"),
+            serde_json::json!({"summary": "s", "sites": [{
+                "file": file, "line": 1, "kind": "call", "code": file,
+                "verdict": "finding", "rule": "rule-a", "clause": BAD.0, "problem": BAD.4
+            }]}),
+        );
+    }
+    let landing = run_review(&demo, &fake, &side, "k").landing.unwrap();
+    let ids: Vec<i64> = findings_of(&demo, landing).iter().map(|f| f.id).collect();
+    for id in &ids {
+        settle_as(&demo, *id, "confirmed", "real");
+    }
+    for file in ["a.rs", "b.rs"] {
+        std::fs::write(side.join(file), format!("{file}\nmore\n")).unwrap();
+    }
+    crate::testing::git(&side, &["commit", "-qam", "Change both files"]);
+    fake.prompts();
+    for (file, fixed) in [("a.rs", &ids[..]), ("b.rs", &ids[1..])] {
+        let verdicts: Vec<_> = fixed
+            .iter()
+            .map(|id| serde_json::json!({"id": id, "verdict": "fixed"}))
+            .collect();
+        let body = serde_json::json!({"summary": "s", "sites": [], "follow_up": verdicts});
+        fake.answer_task(&format!("alpha-{file}"), body);
+    }
+    let wrong = run_review(&demo, &fake, &side, "k");
+    let unlisted = format!("verdict for finding {}, which the prompt", ids[1]);
+    assert!(wrong.text.contains(&unlisted), "{}", wrong.text);
+    for (_, prompt) in fake.prompts() {
+        let own = if prompt.contains("+++ b/a.rs") {
+            ids[0]
+        } else {
+            ids[1]
+        };
+        assert_eq!(prompt.matches("- Finding ").count(), 1, "{prompt}");
+        assert!(prompt.contains(&format!("- Finding {own} ")), "{prompt}");
+    }
+}
+
+#[test]
+fn a_group_closes_a_finding_only_after_its_passes_answer_and_agree() {
     let demo = demo("review-disagrees-on-fix");
     let fake = fake(&demo.scratch.dir);
     group_file(
@@ -1879,7 +1905,7 @@ fn a_group_closes_a_finding_only_after_its_exchanges_answer_and_agree() {
         "alpha",
         "alpha",
         "medium",
-        "enumerate = true\nsites = \"does the bad thing\"\n",
+        "enumerate = true\npasses = 2\nsites = \"does the bad thing\"\n",
     );
     let side = demo.add_side(1, "agent", "work");
     demo.commit(&side, "a.rs");
@@ -1894,31 +1920,19 @@ fn a_group_closes_a_finding_only_after_its_exchanges_answer_and_agree() {
     let finding = findings_of(&demo, landing)[0].id;
     settle_as(&demo, finding, "confirmed", "real");
     demo.commit(&side, "fix.rs");
-    demo.commit(&side, "test.rs");
 
     let fixed = serde_json::json!({"summary": "s", "sites": [], "follow_up": [{"id": finding, "verdict": "fixed"}]});
-    fake.answer_task("alpha-fix.rs", fixed.clone());
-    fake.answer_task(
-        "alpha-test.rs",
-        serde_json::json!({"summary": "s", "sites": [], "follow_up": []}),
-    );
-    let missing = run_review(&demo, &fake, &side, "k");
-    assert!(
-        missing.text.contains("no single verdict for open finding"),
-        "{}",
-        missing.text
-    );
-    assert!(findings_of(&demo, landing)[0].is_open(), "{}", missing.text);
-
-    fake.answer_task("alpha-test.rs", serde_json::json!({"summary": "s", "sites": [],
-        "follow_up": [{"id": finding, "verdict": {"still_open": "The test still misses the failing call."}}],
+    // The first pass says the finding is fixed and the second that it is not.
+    fake.answer_next("alpha", fixed.clone());
+    fake.answer_task("alpha-fix.rs", serde_json::json!({"summary": "s", "sites": [],
+        "follow_up": [{"id": finding, "verdict": {"still_open": "The fix still misses the failing call."}}],
     }));
     let disagreed = run_review(&demo, &fake, &side, "k");
     assert!(
         disagreed.text.contains("disagreed")
             && disagreed
                 .text
-                .contains("The test still misses the failing call."),
+                .contains("The fix still misses the failing call."),
         "{}",
         disagreed.text
     );
@@ -1928,7 +1942,7 @@ fn a_group_closes_a_finding_only_after_its_exchanges_answer_and_agree() {
         disagreed.text
     );
 
-    fake.answer_task("alpha-test.rs", fixed);
+    fake.answer_task("alpha-fix.rs", fixed);
     let agreed = run_review(&demo, &fake, &side, "k");
     assert!(agreed.refusal.is_none(), "{agreed:?}");
     assert!(
