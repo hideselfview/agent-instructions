@@ -983,15 +983,20 @@ printf '%s\n' '{{"type":"result","is_error":false,"result":"Done.","modelUsage":
             .collect()
     };
     let taken = held_by_run(&during);
-    assert_eq!(taken.len(), 1, "while claude ran: {taken:?}");
-    let named = format!("PreventUserIdleSystemSleep {pid} builds: agent run");
-    assert!(taken[0].starts_with(&format!("take {named}")), "{taken:?}");
+    assert_eq!(taken.len(), 2, "while claude ran: {taken:?}");
+    for (line, kind) in taken
+        .iter()
+        .zip(["PreventUserIdleSystemSleep", "PreventSystemSleep"])
+    {
+        let named = format!("take {kind} {pid} builds: agent run");
+        assert!(line.starts_with(&named), "{taken:?}");
+    }
     let all = held_by_run(&demo.power_record());
-    assert_eq!(
-        all,
-        [taken[0].clone(), taken[0].replacen("take", "release", 1)],
-        "after the run"
-    );
+    let released: Vec<String> = taken
+        .iter()
+        .map(|line| line.replacen("take", "release", 1))
+        .collect();
+    assert_eq!(all, [taken.clone(), released].concat(), "after the run");
 }
 
 /// The daemon follows the scratch volume; status asks it for the sizes, and
