@@ -395,10 +395,10 @@ pub fn run_sccache_server(places: &Places, system: &crate::system::System) -> Re
     Ok(())
 }
 
-/// Moves the stores to this program's schema and puts this program on PATH
-/// with <put>, which also restarts the dashboards. Each store begins to
-/// record spans at <now>, the moment of the move. <holder>
-/// names the builds process whose use of the stores covers this one
+/// Moves the stores to this program's schema and the core ledger to its record
+/// format, and puts this program on PATH with <put>, which also restarts the
+/// dashboards. Each store begins to record spans at <now>, the moment of the
+/// move. <holder> names the builds process whose use of the stores covers this one
 /// (`install_gate::VARIABLE`), if any. Gives <say> each line it has for the
 /// person.
 fn replace_program(
@@ -409,7 +409,9 @@ fn replace_program(
     say: &mut dyn FnMut(String),
 ) -> Result<()> {
     let installing = crate::install_gate::begin(places, say)?;
-    if crate::migrate::every_store_has_this_schema(places)? {
+    if crate::migrate::every_store_has_this_schema(places)?
+        && crate::reservations::has_this_format(places)?
+    {
         // A command that runs the installed program writes the schema this
         // program reads, so install waits for none.
         say(
@@ -431,10 +433,11 @@ fn replace_program(
     }
     // No builds command uses the stores from closing the gates until the new
     // program is on PATH, so none writes a store of another schema. An app
-    // build lane holds no use while it builds, so install waits for no app
-    // build's steps.
+    // build lane holds a use only while a step holds or waits for a record in
+    // the core ledger, so install waits for those steps and no others.
     let closed = installing.close(say)?;
     crate::migrate::migrate_stores(places, now)?;
+    crate::reservations::move_to_this_format(places, say)?;
     put()?;
     drop(closed);
     Ok(())
@@ -779,6 +782,37 @@ mod tests {
             crate::db::open_reader(&store).unwrap().is_some(),
             "the store has today's schema"
         );
+    }
+
+    /// When the core ledger has another record format, install closes the
+    /// gates and waits for a job that holds a record, as it waits for a
+    /// command that uses a store of another schema; once the job's use ends,
+    /// the ledger has this program's format.
+    #[test]
+    fn an_install_that_changes_the_ledger_format_waits_for_a_job_that_holds_a_reservation() {
+        let scratch = crate::testing::Scratch::new("install-ledger");
+        let places = scratch.places();
+        let store = places.lists.join("builds");
+        std::fs::create_dir_all(&store).unwrap();
+        drop(crate::db::open(&store.join(crate::db::DATABASE), crate::db::Make::Allowed).unwrap());
+        let ledger = crate::reservations::dir_of(&places);
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::write(ledger.join("format"), "0\n").unwrap();
+        assert!(!crate::reservations::has_this_format(&places).unwrap());
+        let job =
+            crate::install_gate::PerConnection::new(places.clone(), 21, "cargo test", "10:00:00")
+                .unwrap();
+        let held = job.hold_for_ledger().unwrap().expect("the job takes a use");
+        let (install, events) = installing(&places);
+        assert_eq!(
+            next(&events),
+            Event::Said("waiting for process 21, builds cargo test, since 10:00:00".to_string())
+        );
+        drop(held);
+        assert_eq!(next(&events), Event::Put);
+        assert_eq!(next(&events), Event::Done);
+        install.join().unwrap();
+        assert!(crate::reservations::has_this_format(&places).unwrap());
     }
 
     /// With no store that has a schema, the stores do not say which schema

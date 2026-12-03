@@ -611,3 +611,80 @@ fn a_running_job_counts_for_the_memory_it_has_yet_to_take() {
     // 5G of the first and all 6G of the third, which has taken none.
     assert_eq!(free_kib(reserved.iter(), &reading), 9 * GIB);
 }
+
+/// A ledger that another format stamped is no ledger this program reads: the
+/// read fails and says to run the command again, so no program reads the
+/// records of another format.
+#[test]
+fn a_ledger_of_another_format_is_not_read() {
+    let scratch = Scratch::new("cores-format");
+    let places = scratch.places();
+    let dir = dir_of(&places);
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(has_this_format(&places).unwrap(), "no stamp means format 1");
+    read(&places).unwrap();
+    std::fs::write(dir.join("format"), "0\n").unwrap();
+    assert!(!has_this_format(&places).unwrap());
+    let said = read(&places).unwrap_err().text();
+    assert!(
+        said.contains("is in format 0, and this builds writes format 1")
+            && said.contains("run the command again"),
+        "{said}"
+    );
+    let hosts = [capacity("mac", 8)];
+    let ask = ask(Job::Cargo, &hosts, None);
+    assert!(reserve_polling(&places, &ask, &|_| {}, &|| false, POLL).is_err());
+    assert!(
+        std::fs::read_dir(&dir).unwrap().all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("waiting.")),
+        "a failed job leaves no waiting record"
+    );
+}
+
+/// Moving the ledger waits for each process that has a record, then stamps the
+/// folder with this program's format.
+#[test]
+fn moving_the_ledger_waits_for_the_processes_with_a_record_and_stamps_it() {
+    let scratch = Scratch::new("cores-move");
+    let places = scratch.places();
+    let dir = dir_of(&places);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("format"), "0\n").unwrap();
+    let mut holder = std::process::Command::new("sleep")
+        .arg("600")
+        .spawn()
+        .unwrap();
+    std::fs::write(
+        dir.join(format!("reserved.{}.0", holder.id())),
+        "mac\t4\ta test\n",
+    )
+    .unwrap();
+    let (said, lines) = channel();
+    let moved = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            move_to_this_format(&places, &mut |line| {
+                let _ = said.send(line);
+            })
+        })
+    };
+    let line = lines
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert!(
+        line.starts_with(&format!("waiting for process {}", holder.id())),
+        "{line}"
+    );
+    assert!(
+        !has_this_format(&places).unwrap(),
+        "the ledger keeps its stamp while a process has a record"
+    );
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+    moved.join().unwrap().unwrap();
+    assert!(has_this_format(&places).unwrap());
+    assert_eq!(read(&places).unwrap(), Ledger::default());
+}

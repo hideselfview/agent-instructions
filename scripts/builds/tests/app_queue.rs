@@ -663,8 +663,9 @@ fn a_takeover_runs_an_app_build_again_from_its_first_step() {
     assert_one_at_a_time(&log);
 }
 
-/// An app build holds no use of the stores while it waits for the lane or
-/// runs a step. It runs each step once and the installed builds saves the
+/// An app build holds no use of the stores while it waits for the lane, and
+/// holds one only while a step holds its reservation in the core ledger. It
+/// runs each step once and the installed builds saves the
 /// passing run. The fixture changes the install generation and puts builds
 /// on PATH under the scratch home.
 #[test]
@@ -694,7 +695,11 @@ fn an_install_leaves_a_waiting_or_running_app_build_to_build_once() {
     std::fs::write(install.join("generation"), "1\n").unwrap();
     volume.open_gate("H");
     volume.until_logged("start one");
-    assert_eq!(uses("commands"), 0, "the building lane holds no use");
+    assert_eq!(
+        uses("commands"),
+        1,
+        "the building lane holds the use of its step's reservation"
+    );
     let gate = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

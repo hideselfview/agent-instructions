@@ -26,8 +26,8 @@
 //! - Every other command takes a connection use while each store connection
 //!   it opens is open. Its writes are each one short transaction, so a
 //!   command such as `builds cargo test` holds no use while it builds. An
-//!   app build's lane is such a command. An install waits for none of its
-//!   steps. The lane hands its run to the installed builds if the generation
+//!   app build's lane is such a command. It holds a use only while a step of
+//!   it waits for or holds a reservation in the core ledger (below). The lane hands its run to the installed builds if the generation
 //!   changed since its parent started (handed_runs.rs).
 //!
 //! Install first takes the install lock, which it holds until its program
@@ -56,6 +56,15 @@
 //! Other commands run the program at their own path in their place. A connection that finds the gate closed waits too,
 //! then opens the store; when install moved it to another schema, db.rs
 //! refuses it and says to run the command again.
+//!
+//! The core ledger (reservations.rs) is a store too: its folder names the
+//! format of its records. An install that finds the ledger in another format
+//! closes the gates as it does for a store of another schema. A job holds a
+//! command use from before it joins the line until its reservation ends
+//! (`hold_use`), so install waits for each job that waits for or holds a
+//! record, a job that begins meanwhile waits at the gate, and install moves
+//! the ledger once no use remains. A job that waited at the gate and finds
+//! the ledger in another format fails and says to run the command again.
 //!
 //! A builds command that runs under a parent's use (`BUILDS_USE` in its
 //! environment names the holder) takes none of its own. Waiting at a gate
@@ -174,6 +183,7 @@ fn open(path: &Path) -> Result<File> {
 /// use checks the same once it holds the lock, and starts again when the
 /// path names another file or none: a file removed while it waited for the
 /// lock is no use install can see.
+#[derive(Debug)]
 pub struct Use {
     _file: File,
     path: PathBuf,
@@ -325,6 +335,9 @@ pub struct PerConnection {
     shared: Mutex<Weak<Use>>,
     /// Whether the process holds a command use (`hold`) now.
     holding: AtomicBool,
+    /// The command use that the process's jobs in the core ledger share
+    /// (`hold_for_ledger`).
+    ledger: Mutex<Weak<Use>>,
 }
 
 impl PerConnection {
@@ -378,6 +391,7 @@ impl PerConnection {
             since: since.to_string(),
             shared: Mutex::new(Weak::new()),
             holding: AtomicBool::new(false),
+            ledger: Mutex::new(Weak::new()),
         }
     }
 
@@ -407,6 +421,42 @@ impl PerConnection {
             named: false,
             _use: taken,
         })
+    }
+
+    /// Takes the command use that the process's jobs in the core ledger share,
+    /// for as long as any of them keeps it, waiting at the gate while an
+    /// install runs: an install that moves the ledger (reservations.rs
+    /// `move_to_this_format`) waits for it. None while the process holds a
+    /// command use already (`hold`), which covers it. Fails when a connection
+    /// of the process is open: install waits for every connection before it
+    /// opens the gate, so a job that waits at the gate with one open would
+    /// make both wait forever.
+    pub fn hold_for_ledger(&self) -> Result<Option<Arc<Use>>> {
+        if self.holding.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let mut shared = self.ledger.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(open) = shared.upgrade() {
+            return Ok(Some(open));
+        }
+        self.require_no_connection("a place in the core ledger")?;
+        let (gate, _) = pass(
+            &self.places,
+            Kind::Command,
+            self.pid,
+            RUNS_AGAIN,
+            &mut |line| crate::output::note(line),
+        )?;
+        let taken = Arc::new(take(
+            &self.places,
+            Kind::Command,
+            gate,
+            self.pid,
+            &self.what,
+            &self.since,
+        )?);
+        *shared = Arc::downgrade(&taken);
+        Ok(Some(taken))
     }
 
     /// A use for one connection, waiting at the gate while an install runs;
@@ -550,6 +600,17 @@ pub fn use_per_connection(per_connection: PerConnection) {
 pub fn for_connection() -> Result<Option<ConnectionUse>> {
     match PER_CONNECTION.get() {
         Some(per_connection) => per_connection.take(),
+        None => Ok(None),
+    }
+}
+
+/// The use of the install gate that a job in the core ledger holds until its
+/// reservation ends (`PerConnection::hold_for_ledger`); None for a process
+/// that takes no use per connection: a holder's use covers it, or it runs in
+/// a test.
+pub fn hold_use() -> Result<Option<Arc<Use>>> {
+    match PER_CONNECTION.get() {
+        Some(per_connection) => per_connection.hold_for_ledger(),
         None => Ok(None),
     }
 }

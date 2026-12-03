@@ -509,8 +509,8 @@ fn failure_code(command: &str) -> u8 {
 /// Every command but those that hold a use for their life writes in short
 /// transactions, or runs under a holder's use: `builds cargo` records a run
 /// only for a hook check, under the hook run's use. An app build's lane
-/// records its run after long work too, but holds no use, so that an install
-/// never waits for its steps: it hands its run to the installed builds when
+/// records its run after long work too, and holds a use only while a step
+/// holds or waits for a record in the core ledger (reservations.rs): it hands its run to the installed builds when
 /// an install moved the stores meanwhile (handed_runs.rs). A landing records
 /// its run after long work, and holds its use from its start until it has
 /// written that record, then ends it before it fast-forwards the main

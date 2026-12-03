@@ -256,7 +256,7 @@ fn a_held_use_sees_an_install_that_ran_before_it_took_it() {
     assert!(!landing(21).install_ran().unwrap());
 }
 
-/// An app build's lane holds no use while it builds, so an install that
+/// An app build's lane holds no use while it is out of the core ledger, so an install that
 /// moves the stores waits for no lane's steps; the lane then sees that the
 /// install ran when it writes its run (handed_runs.rs).
 #[test]
