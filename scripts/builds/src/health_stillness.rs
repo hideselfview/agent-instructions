@@ -429,7 +429,7 @@ fn records(graph: &mut WorkGraph, loaded: &[Loaded], progress: Option<&Progress>
                 .position(|candidate| candidate.id == item.id)
                 .map(|rank| Cause::Unstarted {
                     project: name.clone(),
-                    item: format!("#{}", item.id),
+                    item: item.id.to_string(),
                     rank,
                     blocks: 0,
                 });

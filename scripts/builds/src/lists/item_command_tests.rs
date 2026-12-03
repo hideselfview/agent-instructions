@@ -53,7 +53,7 @@ fn health_lists_an_old_wait_through_to_the_item_at_its_end() {
     assert!(
         lines
             .iter()
-            .any(|line| line.contains("ready with no agent: 1 item;") && line.ends_with("#1")),
+            .any(|line| line.contains("ready with no agent: 1 item;") && line.ends_with(" #1")),
         "only the item at the end of the waits: {lines:?}"
     );
     assert!(
