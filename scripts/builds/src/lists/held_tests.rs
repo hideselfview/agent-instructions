@@ -66,12 +66,7 @@ fn findings(
     loaded: &std::result::Result<Vec<Loaded>, String>,
     worktrees: &[Worktree],
 ) -> Vec<Advice> {
-    let now: Vec<Lists> = loaded
-        .iter()
-        .flatten()
-        .filter_map(|project| project.lists.clone().ok())
-        .collect();
-    inspect(loaded, worktrees, &|| Ok(now.clone())).findings
+    inspect(loaded, worktrees).findings
 }
 
 #[test]
@@ -590,13 +585,16 @@ fn health_advises_no_release_of_a_worktree_whose_item_started_after_the_lists_we
     let top = demo.add_side(1, "agent", "work");
     let stale = loaded(demo.store.load().unwrap());
     start(&demo, &top, |_| Vec::new());
-    let fresh = demo.store.load().unwrap();
-    let found = inspect(
+    let found = crate::health::lists_findings(
+        &demo.tool.places,
+        Vec::new(),
         &stale,
+        &[],
+        &mut [],
         &[worktree(&top, "agent", None, Vec::new())],
-        &|| Ok(vec![fresh.clone()]),
+        crate::review::verdicts::Judging::Skipped,
     )
-    .findings;
+    .unwrap();
     assert!(
         found.iter().all(|f| !f.line().contains("release it with")),
         "{found:?}"

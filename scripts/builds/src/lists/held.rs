@@ -10,9 +10,7 @@ use crate::claim::Claim;
 use crate::fail;
 use crate::fail::Result;
 use crate::health::Advice;
-use crate::lists::running::{
-    SpanKind, end_span, open_span, running_in, running_in_any, runs_in_any,
-};
+use crate::lists::running::{SpanKind, end_span, open_span, running_in, running_in_any};
 use crate::lists::store::{Loaded, Store, lists_of};
 use crate::lists::{Id, Item, Lists, Located, Stamp, Standing, Wait};
 use crate::places::Places;
@@ -254,16 +252,9 @@ pub struct Inspection {
 /// check. `running::findings` names the stores when builds can't list them
 /// and each store that fails its check, so `inspect` says nothing more when
 /// builds can't list the stores.
-///
-/// <loaded> may be older than the claims in <worktrees>: the dashboard's
-/// reading of the lists lags a write, while it reads each claim from its file
-/// when health asks. A claim that looks idle in <loaded> is checked again
-/// against <current>, which reads the lists then, after the claim was read,
-/// so that an item started since is seen.
 pub fn inspect(
     loaded: &std::result::Result<Vec<Loaded>, String>,
     worktrees: &[Worktree],
-    current: &dyn Fn() -> std::result::Result<Vec<Lists>, String>,
 ) -> Inspection {
     let Ok(every) = loaded else {
         return Inspection::default();
@@ -278,7 +269,6 @@ pub fn inspect(
         .collect();
     let complete = every.len() == project_count;
     let mut inspection = Inspection::default();
-    let mut latest: Option<std::result::Result<Vec<Lists>, String>> = None;
     for worktree in worktrees {
         let top = worktree.checkout.top.display().to_string();
         let running = running_in_any(&every, &top);
@@ -286,18 +276,7 @@ pub fn inspect(
         // commit that nothing else holds, so health says to release only one
         // with none of them.
         if complete {
-            let mut idle = worktree.idle_claim(running.is_empty(), &every);
-            if matches!(idle, Ok(Some(_))) {
-                match latest.get_or_insert_with(current) {
-                    Ok(now) => idle = worktree.idle_claim(!runs_in_any(now, &top), now),
-                    Err(fault) => {
-                        idle = Err(crate::fail::Fail::Message(format!(
-                            "reading the lists again failed: {fault}"
-                        )))
-                    }
-                }
-            }
-            match idle {
+            match worktree.idle_claim(running.is_empty(), &every) {
                 Ok(Some(_)) => inspection.findings.push(Advice::run(
                     format!(
                         "lists: {} claims {}, but no item runs there and the worktree has no commits that origin/main lacks, no files not committed and no git commit running; release it with",

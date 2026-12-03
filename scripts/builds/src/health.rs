@@ -1407,15 +1407,20 @@ fn lock_files_outside(
 pub fn lists_findings(
     places_in: &crate::places::Places,
     integrity: Vec<String>,
-    loaded: &std::result::Result<Vec<crate::lists::store::Loaded>, String>,
+    snapshot: &std::result::Result<Vec<crate::lists::store::Loaded>, String>,
     places: &[Place],
     claimed: &mut [Claimed],
     worktrees: &[crate::lists::held::Worktree],
     reviews: crate::review::verdicts::Judging<'_>,
 ) -> Result<Vec<Advice>> {
-    let held = crate::lists::held::inspect(loaded, worktrees, &|| {
-        crate::lists::store::every_lists(places_in).map_err(|fault| fault.text())
-    });
+    // <snapshot> may be older than the claims in <worktrees>: the dashboard's
+    // reading of the lists lags a write, while each claim is read from its
+    // file when health asks. Every check below reads the lists once, here,
+    // after the claims, so an item started since the claim is seen. The
+    // snapshot stands in only when the stores cannot be read now.
+    let fresh = crate::lists::store::load_all(places_in);
+    let loaded = if fresh.is_ok() { &fresh } else { snapshot };
+    let held = crate::lists::held::inspect(loaded, worktrees);
     for one in claimed.iter_mut() {
         let landing = worktrees
             .iter()
