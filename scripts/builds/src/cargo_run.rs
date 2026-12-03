@@ -315,7 +315,12 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
     let say = |words: String| crate::output::note(words);
     // A run that a step of an app build or a host's job started runs inside
     // the cores that were reserved for it, and reserves none itself.
-    let inherited = inherited_cores(&env)?;
+    let inherited = inherited_cores(
+        &places,
+        &crate::procs::Processes::read()?,
+        std::process::id() as i32,
+        &env,
+    )?;
     let (choice, mut reservation) = match (
         inherited,
         cargo_place::stays_here(args, tool, checkout.as_ref(), &env),
@@ -776,17 +781,43 @@ fn run_here(
     Ok(Exited { code, lock_wait })
 }
 
-/// The cores a run inherits from the step or the host's job that started it
-/// (`reservations::VARIABLE`), when it was started in one.
-fn inherited_cores(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result<Option<u32>> {
-    let Some(value) = cargo_place::text_variable(env, crate::reservations::VARIABLE)? else {
-        return Ok(None);
+/// The cores a run inherits from the step or the host's job that started it,
+/// when it was started in one: the cores of the reservation that a process
+/// the process <pid> descends from holds (`reservations::held_by_ancestor`),
+/// which `reservations::VARIABLE` must name too. Fails when only one of the
+/// two says the run is inside a job, or they disagree, since a script between
+/// the job and the run dropped or changed the variable and the run would
+/// reserve a second set of cores. A run with neither is no job's.
+fn inherited_cores(
+    places: &Places,
+    processes: &crate::procs::Processes,
+    pid: i32,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Option<u32>> {
+    let variable = crate::reservations::VARIABLE;
+    let named = match cargo_place::text_variable(env, variable)? {
+        None => None,
+        Some(value) => match value.parse::<u32>() {
+            Ok(cores) if cores > 0 => Some(cores),
+            _ => fail!("{variable} is {value:?}, not a number of cores"),
+        },
     };
-    match value.parse::<u32>() {
-        Ok(cores) if cores > 0 => Ok(Some(cores)),
-        _ => fail!(
-            "{} is {value:?}, not a number of cores",
-            crate::reservations::VARIABLE
+    let held = crate::reservations::held_by_ancestor(places, processes, pid)?;
+    match (named, held) {
+        (Some(cores), None) => Ok(Some(cores)),
+        (None, None) => Ok(None),
+        (Some(cores), Some(held)) if held.cores == cores => Ok(Some(cores)),
+        (Some(cores), Some(held)) => fail!(
+            "{variable} is {cores}, but this run descends from reservation {} ({}), which holds {}: a script between them changed the variable",
+            held.id,
+            held.what,
+            crate::text::counted(held.cores as usize, "core", "cores")
+        ),
+        (None, Some(held)) => fail!(
+            "this run descends from reservation {} ({}), which holds {}, and {variable} is not set: a script between them removed the variable, so pass it on to this command",
+            held.id,
+            held.what,
+            crate::text::counted(held.cores as usize, "core", "cores")
         ),
     }
 }
@@ -995,6 +1026,87 @@ mod tests {
     use super::*;
     use crate::lane::Lane;
     use crate::testing::{Scratch, git, repo};
+
+    /// A step-like parent holds a reservation, and the run below it has no
+    /// `BUILDS_CORES` or another number: the run fails naming the reservation
+    /// and the variable, and reserves nothing of its own.
+    #[test]
+    fn a_run_below_a_reservation_that_lost_the_variable_fails_naming_both() {
+        use crate::procs::{Process, Processes};
+        let scratch = Scratch::new("cargo-run-ancestor");
+        let places = scratch.places();
+        let parent = std::process::id() as i32;
+        let hosts = [crate::reservations::Capacity {
+            host: "mac".to_string(),
+            cores: 8,
+        }];
+        let memory = |_: &str| {
+            Ok(crate::host_memory::Reading {
+                available_kib: 1 << 36,
+                taken_kib: HashMap::new(),
+            })
+        };
+        let held = crate::reservations::reserve(
+            &places,
+            &crate::reservations::Ask {
+                job: crate::reservations::Job::Xcodebuild,
+                priority: crate::reservations::Priority::Normal,
+                what: "a step",
+                hosts: &hosts,
+                preferred: None,
+                simulators: 0,
+                memory: &memory,
+            },
+            &|_| {},
+            &|| false,
+        )
+        .unwrap()
+        .unwrap();
+        let process = |pid, ppid| Process {
+            pid,
+            ppid,
+            uid: 0,
+            name: "builds".to_string(),
+            started: 0,
+        };
+        let listing = Processes::of(vec![process(4_000_000, parent), process(parent, 1)]);
+        let id = crate::reservations::read(&places).unwrap().reserved[0]
+            .id
+            .clone();
+        let without = |_: &str| None;
+        let said = inherited_cores(&places, &listing, 4_000_000, &without)
+            .unwrap_err()
+            .text();
+        assert!(
+            said.contains(&id) && said.contains("BUILDS_CORES"),
+            "{said}"
+        );
+        let cores = held.cores.to_string();
+        let with = |name: &str| (name == "BUILDS_CORES").then(|| cores.clone().into());
+        assert_eq!(
+            inherited_cores(&places, &listing, 4_000_000, &with).unwrap(),
+            Some(held.cores)
+        );
+        let other = |name: &str| (name == "BUILDS_CORES").then(|| "1".into());
+        let said = inherited_cores(&places, &listing, 4_000_000, &other)
+            .unwrap_err()
+            .text();
+        assert!(
+            said.contains(&id) && said.contains("BUILDS_CORES"),
+            "{said}"
+        );
+        // A run below no reservation books its own, as before.
+        let stranger = Processes::of(vec![process(4_000_001, 1)]);
+        assert_eq!(
+            inherited_cores(&places, &stranger, 4_000_001, &without).unwrap(),
+            None
+        );
+        assert_eq!(
+            crate::reservations::read(&places).unwrap().reserved.len(),
+            1,
+            "no run books a second set"
+        );
+    }
 
     #[test]
     fn the_hook_check_comes_from_the_variable_the_env_reader_gives() {

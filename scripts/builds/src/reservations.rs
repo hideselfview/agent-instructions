@@ -525,6 +525,26 @@ fn id_of(path: &Path) -> String {
         .to_string()
 }
 
+/// The reservation held by a process that <pid> descends from, if one does:
+/// the nearest one, by the processes <processes> lists. A job's commands run
+/// below the process that holds its reservation.
+pub fn held_by_ancestor(
+    places: &Places,
+    processes: &crate::procs::Processes,
+    pid: i32,
+) -> Result<Option<Held>> {
+    if !dir_of(places).is_dir() {
+        return Ok(None);
+    }
+    let ledger = read(places)?;
+    Ok(processes
+        .ancestry(pid)
+        .into_iter()
+        .skip(1)
+        .find_map(|ancestor| ledger.reserved.iter().find(|held| held.pid == ancestor.pid))
+        .cloned())
+}
+
 /// One line of a record: its fields without tabs and newlines, which separate
 /// them.
 fn field(text: &str) -> String {
