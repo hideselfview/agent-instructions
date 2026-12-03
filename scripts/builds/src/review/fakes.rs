@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::lists::Stamp;
+use crate::lists::design_paths::FileKind;
 use crate::lists::item_fixtures::Demo;
 
 /// A reviewer stand-in and the checkout of rules it reviews against, in the
@@ -38,42 +39,27 @@ pub fn group_file(root: &Path, dir: &str, name: &str, tier: &str, extra: &str) {
 
 /// Writes rule <slug> in folder <dir>, covering the paths <glob> matches.
 pub fn rule_file(root: &Path, dir: &str, slug: &str, glob: &str, blocking: bool, body: &str) {
-    write_rule(
-        root,
-        dir,
-        slug,
-        glob,
-        &format!("blocking: {blocking}\n"),
-        body,
-    );
+    let front = format!("blocking: {blocking}\n");
+    write_rule(root, dir, slug, glob, &front, body);
 }
 
 /// Writes rule <slug> in folder <dir>, a blocking rule covering the paths
-/// <glob> matches, design files among them: its front matter says it judges
-/// design files.
-pub fn design_rule_file(root: &Path, dir: &str, slug: &str, glob: &str, body: &str) {
-    write_rule(
-        root,
-        dir,
-        slug,
-        glob,
-        "blocking: true\ndesign: true\n",
-        body,
-    );
-}
-
-/// Writes rule <slug> in folder <dir>, a blocking rule covering the paths
-/// <glob> matches, capture files among them: its front matter says it judges
-/// capture files.
-pub fn capture_rule_file(root: &Path, dir: &str, slug: &str, glob: &str, body: &str) {
-    write_rule(
-        root,
-        dir,
-        slug,
-        glob,
-        "blocking: true\ncapture: true\n",
-        body,
-    );
+/// <glob> matches, files of <kind> among them: its front matter says it
+/// judges files of that kind.
+pub fn judging_rule_file(
+    root: &Path,
+    dir: &str,
+    slug: &str,
+    glob: &str,
+    kind: FileKind,
+    body: &str,
+) {
+    let kind = match kind {
+        FileKind::Design => "design",
+        FileKind::Capture => "capture",
+    };
+    let front = format!("blocking: true\n{kind}: true\n");
+    write_rule(root, dir, slug, glob, &front, body);
 }
 
 /// Writes rule <slug> in folder <dir>, covering the paths <glob> matches,
@@ -90,84 +76,52 @@ fn write_rule(root: &Path, dir: &str, slug: &str, glob: &str, front: &str, body:
 /// under design/, and has its reviewer answer no findings.
 pub fn looks_group(fake: &Fake) {
     std::fs::create_dir_all(fake.root.join("rules/looks")).unwrap();
-    design_rule_file(
+    judging_rule_file(
         &fake.root,
         "looks",
         "rule-d",
         "design/**",
+        FileKind::Design,
         "**Rule D.** A menu is as wide as its longest item.",
     );
     group_file(&fake.root, "looks", "looks", "high", "");
     fake.answer("looks", &[("rule-d", None)]);
 }
 
+/// Adds group <name>, whose blocking rule-<letter> covers every .rs file and
+/// whose reviewer reads one file per call, with the lines <settings> in its
+/// group file, and has that reviewer judge <sites>.
+fn sites_group(fake: &Fake, name: &str, letter: char, settings: &str, sites: serde_json::Value) {
+    std::fs::create_dir_all(fake.root.join("rules").join(name)).unwrap();
+    let slug = format!("rule-{}", letter.to_ascii_lowercase());
+    let body = format!("**Rule {letter}.** Write plain sentences.");
+    rule_file(&fake.root, name, &slug, "**/*.rs", true, &body);
+    let extra = format!("enumerate = true\nsites = \"is a sentence\"\n{settings}");
+    group_file(&fake.root, name, name, "high", &extra);
+    fake.answer_task(name, serde_json::json!({"summary": "s", "sites": sites}));
+}
+
 /// Adds group writing, whose rule-w covers every .rs file and whose reviewer
 /// reads one file per call and the commit messages, and has that reviewer
 /// answer no findings.
 pub fn commit_text_group(fake: &Fake) {
-    std::fs::create_dir_all(fake.root.join("rules/writing")).unwrap();
-    rule_file(
-        &fake.root,
-        "writing",
-        "rule-w",
-        "**/*.rs",
-        true,
-        "**Rule W.** Write plain sentences.",
-    );
-    group_file(
-        &fake.root,
-        "writing",
-        "writing",
-        "high",
-        "enumerate = true\nsites = \"is a sentence\"\ncommit_text = true\n",
-    );
-    fake.answer_task("writing", serde_json::json!({"summary": "s", "sites": []}));
+    let settings = "commit_text = true\n";
+    sites_group(fake, "writing", 'W', settings, serde_json::json!([]));
 }
 
 /// Adds group style, whose rule-s covers every .rs file and whose reviewer
 /// reads one file per call, judges no code comment and reads no commit
 /// message, and has that reviewer judge <sites>.
 pub fn style_group(fake: &Fake, sites: serde_json::Value) {
-    std::fs::create_dir_all(fake.root.join("rules/style")).unwrap();
-    rule_file(
-        &fake.root,
-        "style",
-        "rule-s",
-        "**/*.rs",
-        true,
-        "**Rule S.** Write plain sentences.",
-    );
-    group_file(
-        &fake.root,
-        "style",
-        "style",
-        "high",
-        "enumerate = true\nsites = \"is a sentence\"\ncomments = \"skipped\"\n",
-    );
-    fake.answer_task("style", serde_json::json!({"summary": "s", "sites": sites}));
+    sites_group(fake, "style", 'S', "comments = \"skipped\"\n", sites);
 }
 
 /// Adds group copy, a copy group (`Group::copy`) whose rule-c covers every
 /// .rs file and whose reviewer reads one file per call and judges no code
 /// comment, and has that reviewer judge <sites>.
 pub fn copy_group(fake: &Fake, sites: serde_json::Value) {
-    std::fs::create_dir_all(fake.root.join("rules/copy")).unwrap();
-    rule_file(
-        &fake.root,
-        "copy",
-        "rule-c",
-        "**/*.rs",
-        true,
-        "**Rule C.** Write plain sentences.",
-    );
-    group_file(
-        &fake.root,
-        "copy",
-        "copy",
-        "high",
-        "enumerate = true\nsites = \"is a sentence\"\ncomments = \"skipped\"\ncopy = true\n",
-    );
-    fake.answer_task("copy", serde_json::json!({"summary": "s", "sites": sites}));
+    let settings = "comments = \"skipped\"\ncopy = true\n";
+    sites_group(fake, "copy", 'C', settings, sites);
 }
 
 /// A finding site of rule-s, as the style group's reviewer words it.

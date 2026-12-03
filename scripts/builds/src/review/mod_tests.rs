@@ -1,9 +1,10 @@
 use super::*;
+use crate::lists::design_paths::FileKind;
 use crate::lists::fixtures::NOON;
 use crate::lists::item_fixtures::{Demo, demo};
 use crate::review::fakes::{
-    BAD, Fake, capture_rule_file, commit_text_group, design_rule_file, fake, group_file,
-    looks_group, rule_file, style_group, style_site, ten_lines,
+    BAD, Fake, commit_text_group, fake, group_file, judging_rule_file, looks_group, rule_file,
+    style_group, style_site, ten_lines,
 };
 
 fn stamp() -> Stamp {
@@ -2482,11 +2483,12 @@ fn a_group_whose_rule_judges_design_files_reads_them() {
 fn a_finding_on_a_design_file_of_a_rule_that_judges_none_is_dropped() {
     let demo = demo("review-design-drop");
     let fake = fake(&demo.scratch.dir);
-    design_rule_file(
+    judging_rule_file(
         &fake.root,
         "alpha",
         "rule-d",
         "design/**",
+        FileKind::Design,
         "**Rule D.** A menu is as wide as its longest item.",
     );
     let side = demo.add_side(1, "agent", "work");
@@ -2530,11 +2532,12 @@ fn a_capture_file_fix_reaches_only_its_capture_rules_and_the_groups_with_open_fi
     let demo = demo("review-capture-fix");
     let fake = fake(&demo.scratch.dir);
     style_group(&fake, serde_json::json!([style_site("a.rs", "a.rs")]));
-    capture_rule_file(
+    judging_rule_file(
         &fake.root,
         "beta",
         "rule-c",
         "shots/**",
+        FileKind::Capture,
         "**Rule C.** A shot turns animation off.",
     );
     fake.answer("beta", &[("rule-b", None), ("rule-c", None)]);
@@ -2611,11 +2614,12 @@ fn a_capture_file_fix_reaches_only_its_capture_rules_and_the_groups_with_open_fi
 fn a_finding_on_a_capture_file_of_a_rule_that_judges_none_is_dropped() {
     let demo = demo("review-capture-drop");
     let fake = fake(&demo.scratch.dir);
-    capture_rule_file(
+    judging_rule_file(
         &fake.root,
         "alpha",
         "rule-c",
         "shots/**",
+        FileKind::Capture,
         "**Rule C.** A shot turns animation off.",
     );
     let side = demo.add_side(1, "agent", "work");

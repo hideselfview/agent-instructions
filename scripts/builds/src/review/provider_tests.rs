@@ -1,5 +1,5 @@
 use super::*;
-use crate::lists::design_paths::Globs;
+use crate::lists::design_paths::{FileKind, Globs};
 use crate::lists::fixtures::{NOON, stamp};
 use crate::lists::item_fixtures::{Demo, demo};
 use crate::lists::project::{GlobKind, parse_globs, set_design_globs};
@@ -295,11 +295,12 @@ fn a_review_of_capture_code_uses_sol() {
     std::fs::write(capture.join(".app-build"), "shots-declared mac app/shots\n").unwrap();
     std::fs::create_dir_all(capture.join("app/shots")).unwrap();
     demo.commit(&capture, "app/shots/AccessibilitySnapshot.swift");
-    fakes::capture_rule_file(
+    fakes::judging_rule_file(
         &fake.root,
         "beta",
         "rule-b",
         "app/shots/**",
+        FileKind::Capture,
         "Write the accessibility snapshot.",
     );
     let sol = expecting_model(&demo.scratch, no_finding("rule-b"));
