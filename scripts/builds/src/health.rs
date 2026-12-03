@@ -1386,23 +1386,6 @@ fn lock_files_outside(
     Ok(names)
 }
 
-/// How long <holder> has held its lock, in words: its wait, its building
-/// time and its step from the record it keeps, else how long ago its process
-/// started.
-fn held_for(holder: &Holder) -> String {
-    let Some(run) = &holder.run else {
-        return format!("started {}m ago", holder.minutes);
-    };
-    let step = match &run.step {
-        Some(step) => format!(", step {} for {}m", step.name, step.minutes),
-        None => String::new(),
-    };
-    format!(
-        "waited {}m, building {}m{step}",
-        run.waited_minutes, run.building_minutes
-    )
-}
-
 /// What the lists say, one line each: each fault <integrity> holds, which
 /// SQLite's integrity checks found in a store's database, the running-item
 /// and held-work findings about the claimed worktrees (lists/running.rs,
@@ -1680,211 +1663,10 @@ fn root_repo(root: &Root) -> String {
         .unwrap_or_default()
 }
 
-/// What the build processes of a worktree are: `cargo, rustc x4`.
-fn process_summary(building: &[BuildProcess]) -> String {
-    let mut counts: Vec<(String, usize)> = Vec::new();
-    for process in building {
-        match counts.iter_mut().find(|(name, _)| *name == process.name) {
-            Some(entry) => entry.1 += 1,
-            None => counts.push((process.name.clone(), 1)),
-        }
-    }
-    counts
-        .into_iter()
-        .map(|(name, n)| if n == 1 { name } else { format!("{name} x{n}") })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// <n> as an ordinal: 1st, 2nd, 3rd, 4th, 11th, 21st.
-fn ordinal(n: usize) -> String {
-    let suffix = match (n % 10, n % 100) {
-        (_, 11..=13) => "th",
-        (1, _) => "st",
-        (2, _) => "nd",
-        (3, _) => "rd",
-        _ => "th",
-    };
-    format!("{n}{suffix}")
-}
-
-/// What builds for worktree <w>: its build processes here, its `builds
-/// cargo` and `builds lake` runs on other hosts, the `builds app-build` requests for it, the
-/// app lock's holder building for it, and its app builds waiting in a lane's
-/// queue with their places in line.
-fn builds_line(w: &WorktreeHealth) -> String {
-    let mut parts = Vec::new();
-    if !w.building.is_empty() {
-        parts.push(format!("building: {}", process_summary(&w.building)));
-    }
-    for run in &w.remote_runs {
-        parts.push(format!(
-            "running {command} on host {} (builds {command}, pid {})",
-            run.host,
-            run.pid,
-            command = run.command
-        ));
-    }
-    for run in &w.app_builds {
-        parts.push(format!(
-            "builds app-build of {} (pid {})",
-            run.reference, run.pid
-        ));
-    }
-    for landing in &w.landings {
-        parts.push(match &landing.waits {
-            LandingWait::For(whose) => format!(
-                "builds land waits for another landing (pid {}; {whose})",
-                landing.pid
-            ),
-            LandingWait::Nothing => format!("builds land runs (pid {})", landing.pid),
-            LandingWait::Unread => format!(
-                "builds land runs (pid {}), and builds could not tell whether it waits",
-                landing.pid
-            ),
-        });
-    }
-    for run in &w.design_runs {
-        parts.push(format!("{} runs (pid {})", run.command.word(), run.pid));
-    }
-    if let Some(pid) = w.app_build {
-        parts.push(format!("building in the app checkout (pid {pid})"));
-    }
-    for waiting in &w.in_line {
-        parts.push(format!(
-            "app build waiting in {}'s {} lane, {} of {} in line (pid {})",
-            waiting.repo,
-            waiting.lane.word(),
-            ordinal(waiting.place),
-            waiting.of,
-            waiting.pid
-        ));
-    }
-    if parts.is_empty() {
-        "no build running".to_string()
-    } else {
-        parts.join("; ")
-    }
-}
-
 /// The lines `builds health` prints.
 pub fn lines(health: &Health) -> Vec<String> {
     let mut out = Vec::new();
-    let [one, five, fifteen] = health.load;
-    out.push(format!(
-        "load: {one:.1} {five:.1} {fifteen:.1} on {} cores",
-        health.cores
-    ));
-    out.push(format!(
-        "disk: {} free; warns under {}, stops under {}",
-        human(health.disk.free_kib),
-        human(health.disk.floor_kib),
-        human(health.disk.hard_floor_kib)
-    ));
-    let s = &health.sccache;
-    let mut line = match &s.server {
-        SccacheServer::Silent => "sccache: no server listening".to_string(),
-        SccacheServer::Unread(error) => {
-            format!("sccache: reading the server's stats failed: {error}")
-        }
-        SccacheServer::Read { executed, compared } => match compared {
-            Some(before) => format!(
-                "sccache: {executed} compiles executed, {} since {} ({}m ago)",
-                executed.saturating_sub(before.executed),
-                local_minute(before.at),
-                minutes_since(health.generated_at, before.at)
-            ),
-            None => format!(
-                "sccache: {executed} compiles executed; no reading {}+ min old to compare with yet",
-                crate::sccache_readings::READING_MINUTES
-            ),
-        },
-    };
-    if s.waiting.is_empty() {
-        line += &format!("; no client waiting {CLIENT_MINUTES}+ min");
-    } else {
-        line += &format!(
-            "; {} clients waiting {CLIENT_MINUTES}+ min",
-            s.waiting.len()
-        );
-    }
-    out.push(line);
-    for client in &s.waiting {
-        out.push(format!(
-            "    pid {} waiting {}m, {:.1}s CPU{}",
-            client.pid,
-            client.minutes,
-            client.cpu_seconds,
-            client
-                .checkout
-                .as_ref()
-                .map(|c| format!(", {c}"))
-                .unwrap_or_default()
-        ));
-    }
     out.extend(crate::shells::lines(&health.shells));
-    out.push(format!("claimed worktrees: {}", health.worktrees.len()));
-    for w in &health.worktrees {
-        let git = match &w.git {
-            Ok(git) => format!(
-                "{} uncommitted, {} waiting to land",
-                git.uncommitted,
-                git.ahead.len()
-            ),
-            Err(error) => format!("git: {error}"),
-        };
-        out.push(format!(
-            "    {}  [{}]  {} since {}{}",
-            w.checkout,
-            w.branch_at_work().unwrap_or("detached"),
-            w.claim.who,
-            local_minute(w.claim.since),
-            match (w.claim.state(), w.claim.note_text()) {
-                (Some(state), note) =>
-                    format!(" ({}): {}", state.replace('-', " "), note.unwrap_or("")),
-                (None, Some(note)) => format!(": {note}"),
-                (None, None) => String::new(),
-            }
-        ));
-        out.push(format!(
-            "        {git}; last change {}m ago; {}",
-            minutes_since(health.generated_at, w.moved_at),
-            builds_line(w)
-        ));
-    }
-    for lock in &health.locks {
-        match &lock.holder {
-            Some(holder) => out.push(format!(
-                "app lock {} ({} {}{}): held by pid {} ({}), {}{}",
-                lock.repo,
-                lock.lane.word(),
-                lock.checkout,
-                if lock.in_set { "" } else { ", not in the lane" },
-                holder.pid,
-                holder.command,
-                held_for(holder),
-                if holder.running.is_empty() {
-                    String::new()
-                } else {
-                    format!("; running {}", holder.running.join("; "))
-                }
-            )),
-            None => out.push(format!(
-                "app lock {} ({} {}): free",
-                lock.repo,
-                lock.lane.word(),
-                lock.checkout
-            )),
-        }
-    }
-    for q in &health.queues {
-        out.push(format!(
-            "app queue {} ({}): {} waiting",
-            q.repo,
-            q.lane.word(),
-            q.queue.len()
-        ));
-    }
     if health.findings.is_empty() {
         out.push("needs action: nothing".to_string());
     } else {
@@ -3164,13 +2946,6 @@ mod tests {
             Vec::new(),
         );
         assert!(health.findings.is_empty(), "{:?}", health.findings);
-        let shown = lines(&health);
-        assert!(
-            shown
-                .iter()
-                .any(|line| line.ends_with("; running cargo on host m1 (builds cargo, pid 4242)")),
-            "{shown:?}"
-        );
     }
 
     /// A claimed worktree with no change for hours is building while a
@@ -3253,13 +3028,6 @@ mod tests {
         };
         let building = judge(vec![run("work")]);
         assert!(building.findings.is_empty(), "{:?}", building.findings);
-        let shown = lines(&building);
-        assert!(
-            shown
-                .iter()
-                .any(|line| line.ends_with("; builds app-build of work (pid 5151)")),
-            "{shown:?}"
-        );
         assert!(judge(vec![run("other")]).worktrees[0].idle_for_release);
     }
 
@@ -3351,17 +3119,6 @@ mod tests {
         }]);
         assert!(waiting.findings.is_empty(), "{:?}", waiting.findings);
         assert!(!waiting.worktrees[0].idle_for_release);
-        let shown = lines(&waiting);
-        assert!(
-            shown.iter().any(|line| line.contains(
-                "builds land waits for another landing (pid 5151; the landing that changes the apps, process 36208 landing --done 1276 abc)"
-            )),
-            "{shown:?}"
-        );
-        assert!(
-            shown.iter().all(|line| !line.contains("run `builds land")),
-            "{shown:?}"
-        );
         let running = judge(vec![LandingRun {
             pid: 5151,
             place: 0,
@@ -3369,11 +3126,6 @@ mod tests {
             waits: LandingWait::Nothing,
         }]);
         assert!(running.findings.is_empty(), "{:?}", running.findings);
-        assert!(
-            lines(&running)
-                .iter()
-                .any(|line| line.contains("builds land runs (pid 5151)"))
-        );
         let none = judge(Vec::new());
         assert!(none.worktrees[0].idle_for_release);
     }
@@ -3473,13 +3225,6 @@ mod tests {
         let other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         let waiting = judge(vec![queued(61, other), queued(62, mine)]);
         assert!(waiting.findings.is_empty(), "{:?}", waiting.findings);
-        let shown = lines(&waiting);
-        assert!(
-            shown.iter().any(|line| line.ends_with(
-                "; app build waiting in demo's android lane, 2nd of 2 in line (pid 62)"
-            )),
-            "{shown:?}"
-        );
         assert!(judge(vec![queued(61, other)]).worktrees[0].idle_for_release);
     }
 
@@ -3591,13 +3336,6 @@ mod tests {
                     "sccache: 1 clients have waited {CLIENT_MINUTES}+ min (oldest {oldest}m), and health cannot tell whether the server finishes compiles, because reading its stats failed: {error}"
                 ))
             )]
-        );
-        let lines = lines(&health);
-        assert!(
-            lines.contains(&format!(
-                "sccache: reading the server's stats failed: {error}; 1 clients waiting {CLIENT_MINUTES}+ min"
-            )),
-            "{lines:?}"
         );
     }
 
