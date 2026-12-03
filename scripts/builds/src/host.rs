@@ -504,19 +504,6 @@ pub fn probe(places: &Places, ssh: &Ssh, host: &Host) -> std::result::Result<Pro
     Ok(probe)
 }
 
-/// What <host>'s memory is doing: the memory part of a probe, without the CPU
-/// reading that takes seconds.
-pub fn read_memory(ssh: &Ssh, host: &Host) -> std::result::Result<Memory, String> {
-    let script = format!(
-        "{}\n{}",
-        crate::host_platform::SCRIPT,
-        crate::host_memory::SCRIPT
-    );
-    let what = format!("reading the memory of {}", place(&host.name));
-    let said = output_at(ssh, host, &script, &what)?;
-    Memory::parse(&said).map_err(|fail| format!("{what}: {}", fail.text()))
-}
-
 /// What a host refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Refused {

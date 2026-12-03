@@ -91,11 +91,11 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
         drop(reservation);
         reservation = crate::cargo_run::reserve_here(&places, &ssh, priority, &what, &say)?;
     }
-    let _reserved = reservation;
     let code = match job {
         Some(job) => cargo_place::finish_untimed(job)?,
-        None => run_here(&places, checkout.as_ref(), &dir, args, &env)?,
+        None => run_here(&places, checkout.as_ref(), &dir, args, &reservation, &env)?,
     };
+    drop(reservation);
     match code {
         0 => Ok(()),
         code => Err(Fail::Exit(code)),
@@ -168,19 +168,22 @@ impl Lake {
     }
 }
 
-/// Runs `lake <args>` on this Mac in <dir> (`Lake::prepare`) and returns its
-/// exit status.
+/// Runs `lake <args>` on this Mac in <dir> (`Lake::prepare`), its processes
+/// marked as the job of <reservation> (job_memory.rs), and returns its exit
+/// status.
 pub fn run_here(
     places: &Places,
     checkout: Option<&Checkout>,
     dir: &Path,
     args: &[String],
+    reservation: &crate::reservations::Reservation,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<i32> {
     let mut lake = Lake::prepare(places, checkout, dir, env)?;
     let status = lake
         .command
         .args(args)
+        .env(crate::job_memory::VARIABLE, reservation.id())
         .status()
         .context(|| "running lake".to_string())?;
     Ok(crate::fail::exit_code(status))

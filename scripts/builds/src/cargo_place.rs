@@ -338,11 +338,12 @@ impl Before {
 }
 
 /// The words a host runs for <args>: `builds cargo` with the forwarded
-/// environment and `BUILDS_CARGO_HOST=local`, so the host's own `builds` runs
-/// it there, in the folder of the host's worktree that matches <dir>, the
-/// caller's working directory in <checkout>: cargo picks the package of the
-/// folder it runs in, so a command run in a crate's folder builds that crate
-/// there as it would here.
+/// environment, the variables of the run's <reservation> (its cores and the
+/// mark of its processes, job_memory.rs) and `BUILDS_CARGO_HOST=local`, so
+/// the host's own `builds` runs it there, in the folder of the host's
+/// worktree that matches <dir>, the caller's working directory in
+/// <checkout>: cargo picks the package of the folder it runs in, so a command
+/// run in a crate's folder builds that crate there as it would here.
 ///
 /// A wrapper that is a file inside <checkout> is named there by its path
 /// relative to the worktree the host runs in (the host `cd`s into it first),
@@ -352,7 +353,7 @@ pub fn host_command(
     checkout: &Checkout,
     dir: &Path,
     env: &dyn Fn(&str) -> Option<OsString>,
-    cores: u32,
+    reservation: &[(&str, String)],
 ) -> Vec<String> {
     let mut lines = String::new();
     if let Some(relative) = Before::from_env(env).and_then(|before| {
@@ -375,7 +376,11 @@ pub fn host_command(
         .iter()
         .filter_map(|name| Some(format!("{name}={}", env(name)?.to_string_lossy())))
         .collect();
-    forwarded.push(format!("{}={cores}", crate::reservations::VARIABLE));
+    forwarded.extend(
+        reservation
+            .iter()
+            .map(|(name, value)| format!("{name}={value}")),
+    );
     job_words("cargo", &lines, forwarded, args, checkout, dir, env)
 }
 
@@ -512,12 +517,12 @@ pub fn choose(
             hosts: &capacities,
             preferred,
             simulators: 0,
-            available: &|name| {
+            memory: &|name| {
                 let (host, _) = candidates
                     .iter()
                     .find(|(host, _)| host.name == name)
                     .expect("the ledger asks only for the hosts it was given");
-                crate::host_memory::available_kib(ssh, host)
+                crate::host_memory::read(ssh, host)
             },
         },
         say,

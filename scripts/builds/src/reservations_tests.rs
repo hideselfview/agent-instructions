@@ -1,4 +1,5 @@
 use super::*;
+use crate::host_memory::Reading;
 use crate::testing::Scratch;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -6,9 +7,18 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 const GIB: u64 = 1024 * 1024;
 
+/// A host whose kernel can give <kib> without swapping, where no job's
+/// processes take any memory.
+fn free(kib: u64) -> Reading {
+    Reading {
+        available_kib: kib,
+        taken_kib: HashMap::new(),
+    }
+}
+
 /// The memory of a host that has room for every job's.
-fn plenty(_host: &str) -> Result<u64> {
-    Ok(64 * GIB)
+fn plenty(_host: &str) -> Result<Reading> {
+    Ok(free(64 * GIB))
 }
 
 fn capacity(host: &str, cores: u32) -> Capacity {
@@ -26,7 +36,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         hosts,
         preferred,
         simulators: 0,
-        available: &plenty,
+        memory: &plenty,
     }
 }
 
@@ -82,10 +92,10 @@ fn start_waiter_with(
     );
     let (said, waits): (Sender<()>, Receiver<()>) = channel();
     let handle = std::thread::spawn(move || {
-        let available = |_: &str| Ok(memory.load(Ordering::SeqCst));
+        let available = |_: &str| Ok(free(memory.load(Ordering::SeqCst)));
         let mut asked = ask(job, &hosts, None);
         asked.priority = priority;
-        asked.available = &available;
+        asked.memory = &available;
         let reserved = reserve_polling(
             &places,
             &asked,
@@ -388,9 +398,9 @@ fn a_job_waits_for_the_memory_a_running_job_reserved_and_starts_when_it_ends() {
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
     let memory = Arc::new(AtomicU64::new(10 * GIB));
-    let available = |_: &str| Ok(memory.load(Ordering::SeqCst));
+    let available = |_: &str| Ok(free(memory.load(Ordering::SeqCst)));
     let mut asked = ask(Job::Xcodebuild, &hosts, None);
-    asked.available = &available;
+    asked.memory = &available;
     let first = take(&places, &asked);
     assert_eq!(first.memory_kib, Job::Xcodebuild.memory_kib());
     // 10G less the 8G the first job reserved leaves less than a Gradle
@@ -416,9 +426,9 @@ fn a_host_with_no_reservation_takes_a_job_whatever_its_free_memory() {
     let scratch = Scratch::new("memory-empty-host");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
-    let available = |_: &str| Ok(GIB);
+    let available = |_: &str| Ok(free(GIB));
     let mut asked = ask(Job::Xcodebuild, &hosts, None);
-    asked.available = &available;
+    asked.memory = &available;
     assert_eq!(take(&places, &asked).host, "mac");
 }
 
@@ -481,9 +491,9 @@ fn a_host_whose_memory_cannot_be_read_fails_the_wait() {
     let scratch = Scratch::new("memory-unread");
     let places = scratch.places();
     let hosts = [capacity("m1", 10)];
-    let unread = |_: &str| -> Result<u64> { fail!("m1 did not answer") };
+    let unread = |_: &str| -> Result<Reading> { fail!("m1 did not answer") };
     let mut asked = ask(Job::Cargo, &hosts, None);
-    asked.available = &unread;
+    asked.memory = &unread;
     let said = reserve_polling(&places, &asked, &|_| {}, &|| false, POLL)
         .unwrap_err()
         .text();
@@ -504,4 +514,53 @@ fn a_step_reserves_the_memory_and_cores_of_each_simulator_device_it_may_boot() {
         Job::Simulator.memory_kib() + 3 * DEVICE_MIB * 1024
     );
     assert_eq!((held.cores, held.fits(2)), (3 * DEVICE_CORES, 2));
+}
+
+/// This Mac on 2026-12-03: an xcodebuild step reserved 8G and its processes
+/// took all of it, which the kernel's 11.1G already leaves out, so a second
+/// xcodebuild step fits beside it.
+#[test]
+fn a_host_whose_reading_leaves_out_a_running_jobs_memory_takes_a_second_job_that_fits() {
+    let scratch = Scratch::new("memory-taken");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let running = take(&places, &ask(Job::Xcodebuild, &hosts, None));
+    let reading = |_: &str| {
+        Ok(Reading {
+            available_kib: 11 * GIB + GIB / 10,
+            taken_kib: HashMap::from([(running.id(), 8 * GIB)]),
+        })
+    };
+    let mut asked = ask(Job::Xcodebuild, &hosts, None);
+    asked.memory = &reading;
+    let second = reserve_polling(&places, &asked, &|said| panic!("{said}"), &|| false, POLL)
+        .unwrap()
+        .expect("nothing stopped the wait");
+    assert_eq!((second.host.as_str(), second.cores), ("mac", 4));
+}
+
+/// A running job counts against a host's free memory for the part of its
+/// reservation its processes have yet to take, and a job past its
+/// reservation counts for none.
+#[test]
+fn a_running_job_counts_for_the_memory_it_has_yet_to_take() {
+    let held = |id: &str, memory_kib: u64| Held {
+        pid: 1,
+        id: id.to_string(),
+        host: "mac".to_string(),
+        cores: 4,
+        memory_kib,
+        what: "a test".to_string(),
+    };
+    let reserved = [
+        held("1.0", 8 * GIB),
+        held("1.1", 5 * GIB),
+        held("1.2", 6 * GIB),
+    ];
+    let reading = Reading {
+        available_kib: 20 * GIB,
+        taken_kib: HashMap::from([("1.0".to_string(), 3 * GIB), ("1.1".to_string(), 7 * GIB)]),
+    };
+    // 5G of the first and all 6G of the third, which has taken none.
+    assert_eq!(free_kib(reserved.iter(), &reading), 9 * GIB);
 }

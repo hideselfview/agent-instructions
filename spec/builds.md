@@ -154,8 +154,11 @@ The spec uses these words:
   since the device keeps memory that no job reserves.
 - builds counts a host's free memory as the memory its kernel can give without
   swapping when it places a job, never as the free share that `memory_pressure`
-  prints, less the memory of every job that runs there. A host where no job runs
-  takes a job whatever its free memory.
+  prints, less the part of each running job's memory that the job's processes
+  have yet to take. The kernel's count already leaves out what those processes
+  take, so builds counts each job's memory once, and a host starts every job its
+  memory can hold. A host where no job runs takes a job whatever its free
+  memory.
 - Each checkout builds into its own folders on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.

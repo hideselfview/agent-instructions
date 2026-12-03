@@ -2,6 +2,11 @@ use super::*;
 use crate::testing::{Scratch, git, repo};
 use std::os::unix::fs::PermissionsExt;
 
+/// The variables of a reservation of <cores> cores that marks no process.
+fn cores(cores: u32) -> Vec<(&'static str, String)> {
+    vec![(crate::reservations::VARIABLE, cores.to_string())]
+}
+
 fn args(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| w.to_string()).collect()
 }
@@ -103,12 +108,21 @@ fn here_lake_runs_in_the_folder_with_elans_home_and_its_status_comes_back() {
     let proofs = side.top.join("proofs");
     std::fs::create_dir_all(&proofs).unwrap();
     let none = |_: &str| None;
+    let reserved =
+        crate::reservations::Reservation::for_test(scratch.dir.join("reserved.1.0"), "local", 4);
 
     // Without elan's lake, the run fails and names setup. The package has no
     // lean-toolchain, so nothing is installed first.
-    let message = run_here(&places, Some(&side), &proofs, &args(&["build"]), &none)
-        .unwrap_err()
-        .text();
+    let message = run_here(
+        &places,
+        Some(&side),
+        &proofs,
+        &args(&["build"]),
+        &reserved,
+        &none,
+    )
+    .unwrap_err()
+    .text();
     assert!(
         message.contains("`builds setup` installs elan"),
         "{message}"
@@ -121,6 +135,7 @@ fn here_lake_runs_in_the_folder_with_elans_home_and_its_status_comes_back() {
         Some(&side),
         &proofs,
         &args(&["build", "narrowingRunner"]),
+        &reserved,
         &none,
     )
     .unwrap();
@@ -138,6 +153,7 @@ fn here_lake_runs_in_the_folder_with_elans_home_and_its_status_comes_back() {
         Some(&side),
         &proofs,
         &args(&["build", "broken"]),
+        &reserved,
         &none,
     );
     assert_eq!(failed.unwrap(), 3);
@@ -226,7 +242,7 @@ fn a_host_gets_the_runner_variable_and_builds_the_runner_itself() {
         (name == RUNNER_VARIABLE).then(|| OsString::from("RUNNER=proofs:narrowingRunner"))
     };
     assert_eq!(
-        cargo_place::host_command(&args(&["test"]), &side, &side.top, &env, 4),
+        cargo_place::host_command(&args(&["test"]), &side, &side.top, &env, &cores(4)),
         args(&[
             "env",
             "BUILDS_CARGO_HOST=local",

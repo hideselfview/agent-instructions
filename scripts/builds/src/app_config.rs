@@ -1417,6 +1417,7 @@ pub fn run_command_keeping(
     );
     let mut start = start_of(top, &measured)?;
     start.env(crate::xcode_cache::ENV, xcode_settings);
+    start.envs(under.variables.iter().map(|(name, value)| (*name, value)));
     checkout.run_in_group(start, &command[0], limit, keep)
 }
 

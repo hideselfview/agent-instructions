@@ -1,8 +1,10 @@
 //! A host's memory, which the probe script (host.rs) reads: the kernel's
 //! memory pressure level, the free share and swap in use, which health and
 //! the host samples only report, and the memory the kernel can give without
-//! swapping, which decides whether a host has the memory a job reserves
-//! (reservations.rs).
+//! swapping, which `read` reads with the memory of the host's jobs to decide
+//! whether a host has the memory a job reserves (reservations.rs).
+
+use std::collections::HashMap;
 
 use crate::fail;
 use crate::fail::Result;
@@ -136,18 +138,57 @@ impl Memory {
     }
 }
 
-/// The memory <host> can give without swapping now, in KiB
-/// (`Memory::available_kib`, host.rs `read_memory`): what the ledger counts
-/// a host's free memory from (reservations.rs). A test's stand-in system has
-/// no memory of its own, so this Mac has room there for every job's memory.
-pub fn available_kib(ssh: &Ssh, host: &Host) -> Result<u64> {
+/// What a host's memory has for the jobs builds places there
+/// (reservations.rs).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reading {
+    /// The memory the kernel can give without swapping, in KiB
+    /// (`Memory::available_kib`), which leaves out what every running job's
+    /// processes take.
+    pub available_kib: u64,
+    /// The memory each running job's processes take, in KiB, by the id of
+    /// the job's reservation (job_memory.rs). A job whose processes take none
+    /// yet has no entry.
+    pub taken_kib: HashMap<String, u64>,
+}
+
+/// The memory <host> can give without swapping now and the memory its jobs
+/// take, read in one call to the host, whose `builds` reads its jobs'
+/// (job_memory.rs); this Mac reads its own jobs' itself. A test's stand-in
+/// system has no memory of its own, so this Mac has room there for every
+/// job's memory.
+pub fn read(ssh: &Ssh, host: &Host) -> Result<Reading> {
     if host.target.is_none() && ssh.system().is_stand_in() {
-        return Ok(u64::MAX);
+        return Ok(Reading {
+            available_kib: u64::MAX,
+            taken_kib: HashMap::new(),
+        });
     }
-    match crate::host::read_memory(ssh, host) {
-        Ok(memory) => Ok(memory.available_kib),
+    let jobs = match host.target {
+        None => String::new(),
+        Some(_) => format!(
+            "\n\"$HOME/.local/bin/builds\" {} || exit $?",
+            crate::job_memory::COMMAND
+        ),
+    };
+    let script = format!("{}\n{SCRIPT}{jobs}", crate::host_platform::SCRIPT);
+    let what = format!("reading the memory of {}", crate::host::place(&host.name));
+    let said = match crate::host::output_at(ssh, host, &script, &what) {
+        Ok(said) => said,
         Err(error) => fail!("{error}"),
-    }
+    };
+    let memory = match Memory::parse(&said) {
+        Ok(memory) => memory,
+        Err(error) => fail!("{what}: {}", error.text()),
+    };
+    let taken_kib = match host.target {
+        None => crate::job_memory::read()?,
+        Some(_) => crate::job_memory::parse(&said)?,
+    };
+    Ok(Reading {
+        available_kib: memory.available_kib,
+        taken_kib,
+    })
 }
 
 #[cfg(test)]

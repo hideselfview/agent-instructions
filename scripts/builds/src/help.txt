@@ -969,9 +969,12 @@ memory that the hosts measured for their app build steps, a measured cargo
 run and a measured device. A step shuts down the devices it booted when it
 ends. A host's free memory is the memory its kernel can give without
 swapping (on macOS the free pages, the file contents it can drop and the
-memory apps marked as purgeable; MemAvailable on Linux), less the memory of
-every job that runs there. A host where no job runs takes a job whatever its
-free memory.
+memory apps marked as purgeable; MemAvailable on Linux), less the part of
+each running job's memory that its processes have yet to take, so each job's
+memory counts once. builds finds a job's processes by its reservation, which
+the job's commands carry in `BUILDS_RESERVATION`, and counts the simulator
+devices they run in among them. A host where no job runs takes a job whatever
+its free memory.
 
 A job for which no host has 2 unreserved cores and its memory free waits, says so each minute (the wait does not count
 against a step's time limit), and starts when a reservation ends or the

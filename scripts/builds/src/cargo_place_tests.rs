@@ -6,6 +6,11 @@ use crate::testing::{Scratch, git, repo};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+/// The variables of a reservation of <cores> cores that marks no process.
+fn cores(cores: u32) -> Vec<(&'static str, String)> {
+    vec![(crate::reservations::VARIABLE, cores.to_string())]
+}
+
 fn args(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| w.to_string()).collect()
 }
@@ -143,7 +148,13 @@ fn a_host_gets_the_forwarded_environment_and_runs_builds_as_local() {
     let scratch = Scratch::new("place-command");
     let (_main, side) = checkouts(&scratch);
     assert_eq!(
-        host_command(&args(&["doc", "--workspace"]), &side, &side.top, &env, 4),
+        host_command(
+            &args(&["doc", "--workspace"]),
+            &side,
+            &side.top,
+            &env,
+            &cores(4)
+        ),
         args(&[
             "env",
             "BUILDS_CARGO_HOST=local",
@@ -168,7 +179,7 @@ fn a_hook_checks_run_tells_the_host_it_runs_for_a_hook() {
     };
     let scratch = Scratch::new("place-hook");
     let (_main, side) = checkouts(&scratch);
-    let words = host_command(&args(&["check"]), &side, &side.top, &env, 4);
+    let words = host_command(&args(&["check"]), &side, &side.top, &env, &cores(4));
     assert_eq!(&words[..2], &args(&["sh", "-c"]));
     assert!(
         words[2].starts_with(
@@ -240,7 +251,7 @@ fn run_in(
         ),
         checkout,
         "cargo",
-        host_command(args, checkout, dir, env, 4),
+        host_command(args, checkout, dir, env, &cores(4)),
         env,
     )? {
         Some(job) => {
@@ -554,7 +565,7 @@ fn a_command_run_in_a_folder_of_the_checkout_runs_in_the_same_folder_on_the_host
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("marker.txt"), "the crate's folder\n").unwrap();
     let env = |name: &str| (name == "BUILDS_CARGO_BEFORE").then(|| OsString::from("before.sh"));
-    let words = host_command(&args(&["test"]), &side, &folder, &env, 4);
+    let words = host_command(&args(&["test"]), &side, &folder, &env, &cores(4));
     assert!(
         words[2].starts_with("\"$PWD\"/'before.sh'  || exit $?\ncd 'crates/one' || exit $?\n"),
         "the before program runs from the top, then the host moves into the folder: {}",
@@ -647,7 +658,13 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
         "BUILDS_CARGO_BEFORE" => Some(OsString::from("scripts/before.sh one two")),
         _ => None,
     };
-    let words = host_command(&args(&["clippy", "-p", "demo"]), &side, &side.top, &env, 4);
+    let words = host_command(
+        &args(&["clippy", "-p", "demo"]),
+        &side,
+        &side.top,
+        &env,
+        &cores(4),
+    );
     assert_eq!(&words[..2], ["sh", "-c"]);
     assert!(
         words[2].starts_with("\"$PWD\"/'scripts/before.sh' 'one' 'two' || exit $?\n"),
@@ -815,7 +832,7 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
         ),
         &side,
         "cargo",
-        host_command(&args(&["test"]), &side, &side.top, &no_env, 4),
+        host_command(&args(&["test"]), &side, &side.top, &no_env, &cores(4)),
         &no_env,
     )
     .unwrap();
@@ -878,7 +895,7 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
         Choice::On(gone, Box::new(probe(1.0).unwrap()), "most room".to_string()),
         &side,
         "cargo",
-        host_command(&args(&["test"]), &side, &side.top, &no_env, 4),
+        host_command(&args(&["test"]), &side, &side.top, &no_env, &cores(4)),
         &no_env,
     )
     .unwrap();
@@ -946,7 +963,7 @@ fn a_job_that_builds_a_macos_package_stays_off_linux_hosts() {
 fn a_host_job_gets_the_cores_reserved_for_it() {
     let scratch = Scratch::new("place-cores-forwarded");
     let (_main, side) = checkouts(&scratch);
-    let words = host_command(&args(&["test"]), &side, &side.top, &no_env, 3);
+    let words = host_command(&args(&["test"]), &side, &side.top, &no_env, &cores(3));
     let reserved = format!("{}=3", crate::reservations::VARIABLE);
     assert!(words.contains(&reserved), "{words:?}");
 }

@@ -65,7 +65,7 @@ impl Measures {
 }
 
 /// The pids of <roots> and of every process below them in <procs>.
-fn with_descendants(procs: &Processes, roots: impl Iterator<Item = i32>) -> HashSet<i32> {
+pub fn with_descendants(procs: &Processes, roots: impl Iterator<Item = i32>) -> HashSet<i32> {
     let mut found: HashSet<i32> = HashSet::new();
     let mut pending: Vec<i32> = roots.collect();
     while let Some(pid) = pending.pop() {
@@ -166,10 +166,12 @@ pub fn measured(builds: &str, file: &str, command: &[String]) -> Vec<String> {
 }
 
 /// What a command that runs here runs under: <builds>'s `__measure`, which
-/// writes the command's measures to <file>.
+/// writes the command's measures to <file>, with the <variables> (`NAME`,
+/// value) in its environment and the command's.
 pub struct Under<'a> {
     pub builds: &'a std::path::Path,
     pub file: &'a MeasureFile,
+    pub variables: &'a [(&'static str, String)],
 }
 
 /// A file on this Mac for the measures of one command that runs here:

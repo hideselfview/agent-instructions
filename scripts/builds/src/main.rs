@@ -145,6 +145,7 @@ mod install;
 mod install_gate;
 mod install_hook;
 mod job_claim;
+mod job_memory;
 mod kept;
 #[cfg(target_os = "macos")]
 mod kqueue;
@@ -287,6 +288,14 @@ fn run_program() -> ExitCode {
         return match system.and_then(|system| hold_awake(&system, pid, what)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => exit_code_after(awake::HOLD_COMMAND, error),
+        };
+    }
+    if let [word] = args.as_slice()
+        && word == job_memory::COMMAND
+    {
+        return match job_memory::cmd_print() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => exit_code_after(job_memory::COMMAND, error),
         };
     }
     if let Some((word, rest)) = args.split_first()

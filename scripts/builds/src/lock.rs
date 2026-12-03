@@ -459,7 +459,7 @@ impl Held {
                 }],
                 preferred: None,
                 simulators,
-                available: &|_| crate::host_memory::available_kib(&self.ssh, &host),
+                memory: &|_| crate::host_memory::read(&self.ssh, &host),
             },
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),

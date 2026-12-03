@@ -388,7 +388,7 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
             choice,
             checkout,
             "cargo",
-            cargo_place::host_command(args, checkout, &dir, &env, cores),
+            cargo_place::host_command(args, checkout, &dir, &env, &reservation.variables()),
             &env,
         )?,
         None => None,
@@ -419,7 +419,7 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
                 .and_then(|()| run_before_here(checkout.as_ref(), &env))
                 .and_then(|()| {
                     let args = mutants_args(given, cores);
-                    run_mutants_here(&places, checkout.as_ref(), &args, &env)
+                    run_mutants_here(&places, checkout.as_ref(), &args, &reservation, &env)
                 })?
         }
         None => {
@@ -430,7 +430,7 @@ pub fn cmd_cargo(system: &crate::system::System, args: &[String], changed: &Chan
                 .and_then(|runner| {
                     let setup = CargoSetup::read(&places, checkout.as_ref(), &env)?
                         .with_runner(runner)
-                        .with_cores(cores, &env);
+                        .with_reservation(&reservation, &env);
                     run_here(
                         &places,
                         checkout.as_ref(),
@@ -734,7 +734,7 @@ fn run_here(
         .args(&args[subcommand.len()..])
         .env_remove(HOOK_CHECK_VARIABLE)
         .envs(setup.env())
-        .envs(setup.threads.iter().map(|(name, value)| (*name, value)))
+        .envs(setup.variables.iter().map(|(name, value)| (*name, value)))
         .stdout(Stdio::piped())
         .stderr(if relayed {
             Stdio::piped()
@@ -804,6 +804,24 @@ impl Reserved {
             Reserved::Held(held) => held.cores,
         }
     }
+
+    /// The variable that marks the run's processes as its reservation's job
+    /// (job_memory.rs). A run that inherited its cores has none of its own:
+    /// its processes carry the mark of the job that reserved them.
+    fn mark(&self) -> Option<(&'static str, String)> {
+        match self {
+            Reserved::Inherited(_) => None,
+            Reserved::Held(held) => Some((crate::job_memory::VARIABLE, held.id())),
+        }
+    }
+
+    /// The variables a host's run gets: the cores in `BUILDS_CORES`, and the
+    /// mark of its processes (`mark`).
+    fn variables(&self) -> Vec<(&'static str, String)> {
+        std::iter::once((crate::reservations::VARIABLE, self.cores().to_string()))
+            .chain(self.mark())
+            .collect()
+    }
 }
 
 /// Reserves the cores and memory of a cargo run on this Mac, waiting in line
@@ -829,7 +847,7 @@ pub fn reserve_here(
             hosts: &hosts,
             preferred: None,
             simulators: 0,
-            available: &|_| crate::host_memory::available_kib(ssh, &local),
+            memory: &|_| crate::host_memory::read(ssh, &local),
         },
         say,
         &crate::lock::takeover_stopped,
@@ -850,9 +868,10 @@ struct CargoSetup {
     /// The variable that names the Lean runner and its path
     /// (`build_runner_here`).
     runner: Option<(String, std::path::PathBuf)>,
-    /// The test threads cargo's test programs get, one for each reserved
-    /// core, unless the caller set them.
-    threads: Vec<(&'static str, String)>,
+    /// The variables cargo gets from the run's reservation: the test threads
+    /// of its test programs, one for each reserved core unless the caller set
+    /// them, and the id that marks the run's processes (`Reserved::mark`).
+    variables: Vec<(&'static str, String)>,
 }
 
 impl CargoSetup {
@@ -880,22 +899,25 @@ impl CargoSetup {
             wrapper: crate::rustc_wrapper::cargo_env(env("RUSTC_WRAPPER").as_deref(), &places.home),
             workspace_wrapper,
             runner: None,
-            threads: Vec::new(),
+            variables: Vec::new(),
         })
     }
 
-    /// This setup with the run capped to <cores>.
-    fn with_cores(
+    /// This setup with the run capped to the cores of <reservation>, and its
+    /// processes marked as the reservation's job.
+    fn with_reservation(
         mut self,
-        cores: u32,
+        reservation: &Reserved,
         env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
     ) -> CargoSetup {
+        let cores = reservation.cores();
         self.config.push("--config".to_string());
         self.config.push(format!("build.jobs={cores}"));
-        self.threads = ["RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"]
+        self.variables = ["RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"]
             .into_iter()
             .filter(|name| env(name).is_none())
             .map(|name| (name, cores.to_string()))
+            .chain(reservation.mark())
             .collect();
         self
     }
@@ -942,6 +964,7 @@ fn run_mutants_here(
     places: &Places,
     checkout: Option<&Checkout>,
     args: &[String],
+    reservation: &Reserved,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Result<Exited> {
     let setup = CargoSetup::read(places, checkout, env)?;
@@ -960,6 +983,7 @@ fn run_mutants_here(
         .args(&args[1..])
         .env_remove(HOOK_CHECK_VARIABLE)
         .envs(setup.env())
+        .envs(reservation.mark())
         .status()
         .context(|| "running cargo mutants".to_string())?;
     drop(guard);

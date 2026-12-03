@@ -2811,26 +2811,37 @@ fn the_signal_handler_reads_a_pid_slot_for_each_of_three_lanes() {
     assert_eq!(read[2].load(Ordering::SeqCst), 42);
 }
 
-/// A run in several simulator devices gets the first in `BUILDS_SIMULATOR`
-/// and all of them in `BUILDS_SIMULATORS`; a run in one, only the first; a
-/// run in none, neither.
+/// A step runs with its reservation's cores and id, and a run in several
+/// simulator devices gets the first in `BUILDS_SIMULATOR` and all of them in
+/// `BUILDS_SIMULATORS`.
 #[test]
-fn a_run_in_several_simulator_devices_names_them_all_in_its_environment() {
+fn a_step_runs_with_its_reservation_and_all_its_simulator_devices() {
+    let reservation =
+        crate::reservations::Reservation::for_test(PathBuf::from("reserved.7.2"), "local", 2);
     let two = ["A1".to_string(), "B2".to_string()];
     assert_eq!(
-        in_simulator(vec!["run".to_string()], &two),
+        step_variables(&reservation, &two),
         [
-            "env",
-            "BUILDS_SIMULATOR=A1",
-            "BUILDS_SIMULATORS=A1,B2",
-            "run"
+            ("BUILDS_CORES", "2".to_string()),
+            ("BUILDS_RESERVATION", "7.2".to_string()),
+            ("BUILDS_SIMULATOR", "A1".to_string()),
+            ("BUILDS_SIMULATORS", "A1,B2".to_string()),
         ]
     );
+}
+
+/// A step in no simulator device gets no device variable.
+#[test]
+fn a_step_in_no_simulator_device_names_none() {
+    let reservation =
+        crate::reservations::Reservation::for_test(PathBuf::from("reserved.7.2"), "local", 2);
     assert_eq!(
-        in_simulator(vec!["run".to_string()], &two[..1]),
-        ["env", "BUILDS_SIMULATOR=A1", "BUILDS_SIMULATORS=A1", "run"]
+        step_variables(&reservation, &[]),
+        [
+            ("BUILDS_CORES", "2".to_string()),
+            ("BUILDS_RESERVATION", "7.2".to_string()),
+        ]
     );
-    assert_eq!(in_simulator(vec!["run".to_string()], &[]), ["run"]);
 }
 
 #[test]

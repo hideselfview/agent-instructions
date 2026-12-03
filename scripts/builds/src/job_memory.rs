@@ -1,0 +1,105 @@
+//! The memory each job that builds placed on a host takes there now
+//! (reservations.rs): the physical footprint of the processes whose
+//! environment carries the job's reservation in `VARIABLE`, of their
+//! descendants, and of the simulator devices they run in
+//! (`BUILDS_SIMULATORS`), whose processes descend from the device's
+//! `launchd_sim`. A process counts once for each job however many of these
+//! lead to it. This Mac reads its own jobs here, and a host runs `builds
+//! __job-memory`, which prints them, in the call that reads its memory
+//! (host_memory.rs `read`).
+
+use std::collections::HashMap;
+
+use crate::fail::Result;
+use crate::procs::{self, Processes};
+
+/// The variable that names a job's reservation to the job's commands, which
+/// pass it on to each process they start.
+pub const VARIABLE: &str = "BUILDS_RESERVATION";
+
+/// The command line word that makes builds print the memory of the host's
+/// jobs (`cmd_print`).
+pub const COMMAND: &str = "__job-memory";
+
+/// The memory the jobs on this host take now, in KiB, by the reservation
+/// that each names.
+pub fn read() -> Result<HashMap<String, u64>> {
+    let processes = Processes::read()?;
+    // SAFETY: getuid reads this process's user and cannot fail.
+    let me = unsafe { libc::getuid() };
+    let mut jobs: HashMap<String, (Vec<i32>, Vec<String>)> = HashMap::new();
+    // A process of another user keeps its environment from this one, and
+    // a process that ended since the listing has none to read.
+    for process in processes.list.iter().filter(|process| process.uid == me) {
+        let Some(environment) = procs::environment(process.pid) else {
+            continue;
+        };
+        let Some(id) = procs::environment_value(&environment, VARIABLE) else {
+            continue;
+        };
+        let (pids, devices) = jobs.entry(id.to_string_lossy().into_owned()).or_default();
+        pids.push(process.pid);
+        if let Some(udids) = procs::environment_value(&environment, crate::simulator::VARIABLES) {
+            devices.extend(udids.to_string_lossy().split(',').map(str::to_string));
+        }
+    }
+    // Each device's `launchd_sim` names the device's folder, which its udid
+    // names, in its arguments.
+    let launchers: Vec<(i32, String)> = processes
+        .list
+        .iter()
+        .filter(|process| process.name == "launchd_sim")
+        .filter_map(|process| Some((process.pid, procs::args(process.pid)?.join(" "))))
+        .collect();
+    Ok(jobs
+        .into_iter()
+        .map(|(id, (mut pids, devices))| {
+            pids.extend(
+                launchers
+                    .iter()
+                    .filter(|(_, args)| devices.iter().any(|udid| args.contains(udid.as_str())))
+                    .map(|(pid, _)| *pid),
+            );
+            let bytes: u64 = crate::step_measure::with_descendants(&processes, pids.into_iter())
+                .into_iter()
+                .filter_map(|pid| procs::usage(pid).map(|(_, bytes)| bytes))
+                .sum();
+            (id, bytes / 1024)
+        })
+        .collect())
+}
+
+/// The line that says job <id> takes <kib>, which `parse` reads.
+fn line(id: &str, kib: u64) -> String {
+    format!("job_memory_kib={id}:{kib}")
+}
+
+/// The memory of each job that the lines `builds __job-memory` printed in
+/// <text> name, among other lines. A job line that names no number of KiB
+/// fails.
+pub fn parse(text: &str) -> Result<HashMap<String, u64>> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("job_memory_kib="))
+        .map(|value| {
+            let job = value
+                .rsplit_once(':')
+                .and_then(|(id, kib)| Some((id.to_string(), kib.parse().ok()?)));
+            match job {
+                Some(job) => Ok(job),
+                None => crate::fail!("the host's memory of a job is not <id>:<KiB>: {value:?}"),
+            }
+        })
+        .collect()
+}
+
+/// `builds __job-memory`: prints the memory of each job on this host.
+pub fn cmd_print() -> Result<()> {
+    for (id, kib) in read()? {
+        crate::output::answer_line(line(&id, kib));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "job_memory_tests.rs"]
+mod tests;

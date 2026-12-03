@@ -1008,7 +1008,8 @@ trait StepRunner {
     /// <simulators> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
     /// reader. The step runs under `builds __measure` on the host that runs
-    /// it, with the <cores> it reserved in `BUILDS_CORES`.
+    /// it, with the cores of its <reservation> in `BUILDS_CORES` and the
+    /// reservation's id, which marks its processes (job_memory.rs).
     #[allow(clippy::too_many_arguments)]
     fn run(
         &mut self,
@@ -1016,7 +1017,7 @@ trait StepRunner {
         limit: Duration,
         kind: StepKind,
         simulators: &[String],
-        cores: u32,
+        reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> StepRun;
@@ -1034,32 +1035,32 @@ fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
     }
 }
 
-/// <command>, given the cores the step reserved in `BUILDS_CORES`, which the
-/// command passes to the build tool it starts: xcodebuild's `-jobs`, Gradle's
-/// `--max-workers`, the test threads. The `builds cargo` runs of the step
-/// compile within them.
-fn with_cores(command: Vec<String>, cores: u32) -> Vec<String> {
-    with_variables(
-        command,
-        &[(crate::reservations::VARIABLE, cores.to_string())],
-    )
-}
-
-/// <command>, given the ids of the simulator devices <simulators> its run
-/// uses: the first in `BUILDS_SIMULATOR` and all of them, comma separated, in
-/// `BUILDS_SIMULATORS`. A command that splits its work takes a part of it in
-/// each. No variable when the run has no device.
-fn in_simulator(command: Vec<String>, simulators: &[String]) -> Vec<String> {
-    match simulators.first() {
-        Some(first) => with_variables(
-            command,
-            &[
-                (crate::simulator::VARIABLE, first.clone()),
-                (crate::simulator::VARIABLES, simulators.join(",")),
-            ],
-        ),
-        None => command,
-    }
+/// The variables a step runs with, given its <reservation> and the ids of
+/// the simulator devices <simulators> it uses. The cores go in
+/// `BUILDS_CORES`, which the command passes to the build tool it starts
+/// (xcodebuild's `-jobs`, Gradle's `--max-workers`, the test threads), and
+/// within which the step's `builds cargo` runs compile. The first device goes
+/// in `BUILDS_SIMULATOR` and all of them, comma separated, in
+/// `BUILDS_SIMULATORS`; a command that splits its work takes a part of it in
+/// each. With the reservation's id, they tell the host which processes and
+/// devices are the step's (job_memory.rs), so they go on the step's `builds
+/// __measure`, whose environment the host can read, unlike that of the Apple
+/// programs the step runs.
+fn step_variables(
+    reservation: &crate::reservations::Reservation,
+    simulators: &[String],
+) -> Vec<(&'static str, String)> {
+    let devices = simulators.first().map(|first| {
+        [
+            (crate::simulator::VARIABLE, first.clone()),
+            (crate::simulator::VARIABLES, simulators.join(",")),
+        ]
+    });
+    reservation
+        .variables()
+        .into_iter()
+        .chain(devices.into_iter().flatten())
+        .collect()
 }
 
 /// The steps that run in the checkout <top> here, with the Xcode settings file
@@ -1130,7 +1131,7 @@ impl StepRunner for LocalSteps<'_> {
         limit: Duration,
         kind: StepKind,
         simulators: &[String],
-        cores: u32,
+        reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> StepRun {
@@ -1140,7 +1141,7 @@ impl StepRunner for LocalSteps<'_> {
             limit,
             kind,
             simulators,
-            cores,
+            reservation,
             fault,
             read,
             &mut measures,
@@ -1165,7 +1166,7 @@ impl LocalSteps<'_> {
         limit: Duration,
         kind: StepKind,
         simulators: &[String],
-        cores: u32,
+        reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
         measures: &mut Option<Measures>,
@@ -1182,7 +1183,6 @@ impl LocalSteps<'_> {
         if step.window.is_some() {
             command = crate::app_remote::keeping_display_on(self.system, step.lane, &command)?;
         }
-        let command = with_cores(in_simulator(command, simulators), cores);
         let file = crate::step_measure::MeasureFile::new();
         let outcome = run_command_keeping(
             top,
@@ -1194,6 +1194,7 @@ impl LocalSteps<'_> {
             crate::step_measure::Under {
                 builds: self.builds,
                 file: &file,
+                variables: &step_variables(reservation, simulators),
             },
         );
         *measures = read_measures(file.read(), &step.name);
@@ -1259,7 +1260,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
         limit: Duration,
         kind: StepKind,
         simulators: &[String],
-        cores: u32,
+        reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> StepRun {
@@ -1270,7 +1271,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
             limit,
             kind,
             simulators,
-            cores,
+            reservation,
             self.with,
             fault,
             read,
@@ -1351,13 +1352,14 @@ fn run_steps_with(
         };
         // The step's cores and memory, and a device's of each for every device
         // it may boot, are reserved on the checkout's host while the step
-        // runs, and its commands get the cores in `BUILDS_CORES`.
-        let Some(cores) = held.take_cores(&step.name, job_of(step, kind), wanted)? else {
+        // runs, and its commands get the cores in `BUILDS_CORES` and the
+        // reservation's id, by which the host finds the step's processes.
+        let Some(reservation) = held.take_cores(&step.name, job_of(step, kind), wanted)? else {
             return Ok(Ended::Stopped);
         };
         let mut simulators: Vec<(crate::simulator_lock::Lease, String)> = Vec::new();
         if let Some(device_type) = &step.simulator {
-            let Some(leases) = held.take_simulator(&step.name, devices, cores.fits(wanted))? else {
+            let Some(leases) = held.take_simulator(&step.name, devices, reservation.fits(wanted))? else {
                 return Ok(Ended::Stopped);
             };
             for lease in leases {
@@ -1397,7 +1399,7 @@ fn run_steps_with(
             limit,
             kind,
             &udids,
-            cores.cores,
+            &reservation,
             watch.then_some(&found),
             &each,
         );
@@ -1704,7 +1706,7 @@ fn run_remote_step(
     limit: Duration,
     kind: StepKind,
     simulators: &[String],
-    cores: u32,
+    reservation: &crate::reservations::Reservation,
     with: &StepsWith,
     fault: Option<&Found>,
     read: &lock::EachLine,
@@ -1733,7 +1735,6 @@ fn run_remote_step(
         }
         _ => step.command.clone(),
     };
-    let command = with_cores(in_simulator(command, simulators), cores);
     let (mut held, files) = remote.with_programs_measured(with.programs, &command)?;
     // A step that opens windows holds the host's display on while it runs.
     if step.window.is_some() {
@@ -1741,7 +1742,7 @@ fn run_remote_step(
     }
     // Its `builds cargo` runs hand their rows back to this build, which
     // records them (cargo_run_return.rs).
-    let variables: Vec<(&str, String)> = with
+    let mut variables: Vec<(&str, String)> = with
         .project
         .map(|project| {
             vec![
@@ -1750,6 +1751,7 @@ fn run_remote_step(
             ]
         })
         .unwrap_or_default();
+    variables.extend(step_variables(reservation, simulators));
     let held = with_variables(held, &variables);
     let kept = lock::Captured::default();
     let keep = keep_for(kind, &kept, fault, read);
