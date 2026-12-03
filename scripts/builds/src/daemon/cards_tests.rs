@@ -692,18 +692,6 @@ fn a_worktree_an_item_keeps_says_what_its_item_waits_on() {
             "Waits on #793 (ready): Keep the tool running. Waits on your answer to #816: Which way"
         )
     );
-    let met = KeptCard::Met(vec![
-        "question #816 answered by decision #9: Which way".into(),
-    ]);
-    assert_eq!(kept_state(&met), CardState::KeptMet);
-    let said = kept_words(&page, item, &met);
-    assert_eq!(said.chip, Some("Unblocked".to_string()));
-    assert_eq!(
-        said.note.as_deref(),
-        Some(
-            "Every wait is met: question #816 answered by decision #9: Which way. Land its commits, or resume its agent with builds item take."
-        )
-    );
 }
 
 /// A card with commits waiting to land whose landing, app build or

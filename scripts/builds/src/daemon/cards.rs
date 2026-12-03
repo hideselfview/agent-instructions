@@ -289,13 +289,12 @@ pub enum CardState {
     InReview(ReviewWait),
     /// The daemon could not read what its running items wait on.
     WaitsUnread,
-    /// An open item keeps the worktree with no agent, and has no waits.
+    /// An open item keeps the worktree with no agent, and waits on no open
+    /// record: it waits only for an agent.
     Kept,
     /// An open item keeps the worktree with no agent, and waits on an open
     /// record.
     KeptWaiting,
-    /// An open item keeps the worktree with no agent, and every wait is met.
-    KeptMet,
 }
 
 impl CardState {
@@ -313,7 +312,6 @@ impl CardState {
             CardState::WaitsUnread => "waits-unread",
             CardState::Kept => "kept",
             CardState::KeptWaiting => "kept-waiting",
-            CardState::KeptMet => "kept-met",
         }
     }
 
@@ -347,7 +345,6 @@ impl CardState {
             CardState::WaitsUnread => "Can't read what this worktree waits on".to_string(),
             CardState::Kept => "Ready".to_string(),
             CardState::KeptWaiting => "Blocked".to_string(),
-            CardState::KeptMet => "Unblocked".to_string(),
         })
     }
 }
@@ -495,23 +492,20 @@ fn uncommitted(checkout: &CheckoutPage) -> Option<Uncommitted> {
 /// says them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeptCard {
-    /// The item has no waits: it waits only for an agent.
+    /// The item waits on nothing that is open: it has no waits, or each is
+    /// met, so it waits only for an agent.
     None,
     /// What it waits on that is not met.
     Open(Vec<ItemWait>),
-    /// Every wait is met: each record that met one, and how it closed.
-    Met(Vec<String>),
 }
 
 /// The state a worktree that an item keeps shows, with no agent in it: an
-/// item with no waits waits only for an agent (Kept), one with an open wait
-/// waits on it (KeptWaiting), and one whose waits are all met waits for the
-/// coordinator to resume its agent or land its commits (KeptMet).
+/// item with no open wait waits only for an agent (Kept), and one with an
+/// open wait waits on it (KeptWaiting).
 pub fn kept_state(card: &KeptCard) -> CardState {
     match card {
         KeptCard::None => CardState::Kept,
         KeptCard::Open(_) => CardState::KeptWaiting,
-        KeptCard::Met(_) => CardState::KeptMet,
     }
 }
 
@@ -526,10 +520,6 @@ pub fn kept_words(checkout: &CheckoutPage, item: RunningItem, card: &KeptCard) -
                 .collect::<Vec<_>>()
                 .join(". "),
         ),
-        KeptCard::Met(met) => Some(format!(
-            "Every wait is met: {}. Land its commits, or resume its agent with builds item take.",
-            met.join("; ")
-        )),
     };
     Words {
         chip: kept_state(card).chip(),
@@ -633,7 +623,7 @@ pub fn words(
             };
         }
         CardState::WindingDown => (None, "Finishing its last item.".to_string()),
-        CardState::Working | CardState::Kept | CardState::KeptWaiting | CardState::KeptMet => {
+        CardState::Working | CardState::Kept | CardState::KeptWaiting => {
             (None, "Working; its agent left no note.".to_string())
         }
     };

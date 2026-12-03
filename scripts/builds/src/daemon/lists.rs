@@ -526,13 +526,10 @@ pub fn kept_card(
 ) -> Result<super::cards::KeptCard, String> {
     use super::cards::KeptCard;
     use crate::lists::kept_work::{KeptWaits, kept_waits};
-    Ok(
-        match kept_waits(lists, item).map_err(crate::fail::Fail::text)? {
-            KeptWaits::None => KeptCard::None,
-            KeptWaits::Open => KeptCard::Open(item_waits(lists, item)?),
-            KeptWaits::Met(met) => KeptCard::Met(met),
-        },
-    )
+    Ok(match kept_waits(lists, item) {
+        KeptWaits::None => KeptCard::None,
+        KeptWaits::Open => KeptCard::Open(item_waits(lists, item)?),
+    })
 }
 
 /// The repo that holds <lists>'s design files: the one repo its design

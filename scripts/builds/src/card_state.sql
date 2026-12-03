@@ -20,7 +20,7 @@ CREATE TABLE card_state (
         'free', 'working', 'winding-down', 'waiting-on-mac', 'waiting-on-android',
         'waiting-on-you', 'paused', 'ready-to-land', 'needs-review', 'reviewing',
         'findings-to-settle', 'open-findings', 'unreviewed-changes', 'waits-unread',
-        'kept', 'kept-waiting', 'kept-met', 'gone'
+        'kept', 'kept-waiting', 'gone'
     ))
 ) STRICT;
 CREATE INDEX card_state_worktree ON card_state (worktree, id);

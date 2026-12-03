@@ -508,8 +508,8 @@ CREATE TABLE design_deleted (
 /// the schema.
 #[cfg(test)]
 fn without_step_shots(schema: String) -> String {
-    with_no_judge_agent(with_required_cpu(without_unreported_usage(
-        schema.replacen(&format!("\n{APP_BUILD_STEP_SHOTS_PART}"), "", 1),
+    with_kept_met(with_no_judge_agent(with_required_cpu(
+        without_unreported_usage(schema.replacen(&format!("\n{APP_BUILD_STEP_SHOTS_PART}"), "", 1)),
     )))
 }
 
@@ -858,11 +858,11 @@ fn text_before(part: &str) -> String {
 /// keeping the time of each (`with_ack_version_time`).
 #[cfg(test)]
 fn joined_before(part: &str) -> String {
-    with_no_judge_agent(with_required_cpu(with_held_and_deferred(with_closed_once(
-        with_ack_version_time(with_listed_lanes(with_spec_decided(
-            parts_before(part).join("\n"),
-        ))),
-    ))))
+    with_kept_met(with_no_judge_agent(with_required_cpu(
+        with_held_and_deferred(with_closed_once(with_ack_version_time(with_listed_lanes(
+            with_spec_decided(parts_before(part).join("\n")),
+        )))),
+    )))
 }
 
 /// <schema> as it was before an app build run and a dropped shots prefix could
@@ -935,11 +935,11 @@ pub fn schema_before_app_build_bases() -> String {
 /// the schema, and with a CPU time for every step.
 #[cfg(test)]
 pub fn schema_before_app_build_step_peaks() -> String {
-    with_no_judge_agent(with_required_cpu(schema_with_design().replacen(
+    with_kept_met(with_no_judge_agent(with_required_cpu(schema_with_design().replacen(
         &format!("\n{APP_BUILD_STEP_PEAKS_PART}"),
         "",
         1,
-    )))
+    ))))
 }
 
 /// <schema> as it was before `builds agent run` could start a judge: an agent
@@ -964,10 +964,27 @@ pub fn with_no_judge_agent(schema: String) -> String {
         )
 }
 
+/// <schema> as it was before the dashboard's cards had no `kept-met` state.
+#[cfg(test)]
+pub fn with_kept_met(schema: String) -> String {
+    schema.replacen(
+        "'kept', 'kept-waiting', 'gone'",
+        "'kept', 'kept-waiting', 'kept-met', 'gone'",
+        1,
+    )
+}
+
+/// The schema as it was before the dashboard's cards had no `kept-met`
+/// state.
+#[cfg(test)]
+pub fn schema_before_no_kept_met() -> String {
+    with_kept_met(schema())
+}
+
 /// The schema as it was before `builds agent run` could start a judge.
 #[cfg(test)]
 pub fn schema_before_judge_agent() -> String {
-    with_no_judge_agent(schema_with_design())
+    with_kept_met(with_no_judge_agent(schema_with_design()))
 }
 
 /// <schema> as it was before an app build step could lack a CPU time: with the

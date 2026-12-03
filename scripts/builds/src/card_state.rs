@@ -173,3 +173,28 @@ fn stretches(db: &Connection, from_where: &str, param: i64, until: i64) -> Resul
 #[cfg(test)]
 #[path = "card_state_tests.rs"]
 mod tests;
+
+/// Makes `card_state` again as card_state.sql writes it, which has no
+/// `kept-met` state: a store from before had one for a worktree whose item's
+/// waits were all met, and that card now shows `kept`, the state of a worktree
+/// that waits only for an agent. Each row keeps its id, so its items stay.
+pub fn drop_kept_met(db: &Connection) -> Result<()> {
+    crate::db::remake_table(
+        db,
+        "card_state",
+        crate::db::statement(
+            include_str!("card_state.sql"),
+            "CREATE TABLE card_state (",
+            ") STRICT;",
+        ),
+        |db| {
+            db.execute_batch(
+                "INSERT INTO card_state (id, worktree, at, state) \
+                 SELECT id, worktree, at, CASE state WHEN 'kept-met' THEN 'kept' ELSE state END \
+                 FROM card_state_old",
+            )
+            .sql()
+        },
+        &["CREATE INDEX card_state_worktree ON card_state (worktree, id);"],
+    )
+}

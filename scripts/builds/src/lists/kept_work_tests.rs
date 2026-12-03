@@ -63,7 +63,7 @@ fn an_item_with_an_open_wait_or_with_no_waits_is_not_listed() {
 }
 
 #[test]
-fn the_waits_of_a_kept_item_say_each_open_record_or_each_that_met_them() {
+fn the_waits_of_a_kept_item_are_open_unless_none_is_or_every_one_is_met() {
     let db = db();
     let asked = question(&db);
     let blocker = item(&db, vec![]);
@@ -78,11 +78,18 @@ fn the_waits_of_a_kept_item_say_each_open_record_or_each_that_met_them() {
     let none = item(&db, vec![]);
     let lists = read(&db);
     assert_eq!(
-        kept_waits(&lists, lists.item(none).unwrap()).unwrap(),
+        kept_waits(&lists, lists.item(none).unwrap()),
         KeptWaits::None
     );
     assert_eq!(
-        kept_waits(&lists, lists.item(kept_item).unwrap()).unwrap(),
+        kept_waits(&lists, lists.item(kept_item).unwrap()),
         KeptWaits::Open
+    );
+    let met = item(&db, vec![Wait::Question(asked)]);
+    close(&db, asked, How::Done("shown".into()), &stamp(NOON + 60)).unwrap();
+    let lists = read(&db);
+    assert_eq!(
+        kept_waits(&lists, lists.item(met).unwrap()),
+        KeptWaits::None
     );
 }

@@ -3074,3 +3074,53 @@ fn a_store_with_a_landed_design_change_drops_it_with_its_commits() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+#[test]
+fn the_no_kept_met_stamp_is_the_schema_before_it() {
+    assert_eq!(
+        db::stamp_of_text(&db::schema_before_no_kept_met()),
+        BEFORE_NO_KEPT_MET_STAMP
+    );
+}
+
+/// A store from before the cards had no `kept-met` state keeps each card row
+/// and its items, and each `kept-met` row reads `kept`.
+#[test]
+fn a_store_from_before_no_kept_met_reads_each_kept_met_card_as_kept() {
+    let scratch = Scratch::new("move-no-kept-met");
+    let places = scratch.places();
+    let path = scratch.dir.join(DATABASE);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&db::schema_before_no_kept_met())
+            .unwrap();
+        conn.pragma_update(None, "user_version", BEFORE_NO_KEPT_MET_STAMP)
+            .unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(
+            "INSERT INTO record (id, kind, opened_at, opened_by) VALUES (7, 'item', 5, 'coordinator');
+             INSERT INTO area (name, position) VALUES ('A', 0);
+             INSERT INTO item (id, title, area, details, audience) VALUES (7, 'T', 'A', 'D', 'coordinator');
+             INSERT INTO card_state (id, worktree, at, state) VALUES (1, '/w', 70, 'kept-met'), (2, '/w', 80, 'kept-waiting');
+             INSERT INTO card_state_item (state_id, item_id) VALUES (1, 7);",
+        )
+        .unwrap();
+    }
+    move_store(&places, &path, 0).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    let rows: Vec<(i64, String)> = conn
+        .prepare("SELECT id, state FROM card_state ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(|row| row.unwrap())
+        .collect();
+    assert_eq!(
+        rows,
+        vec![(1, "kept".to_string()), (2, "kept-waiting".to_string())]
+    );
+    let items: i64 = conn
+        .query_row("SELECT COUNT(*) FROM card_state_item", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(items, 1);
+}

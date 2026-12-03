@@ -122,46 +122,19 @@ pub fn kept_worktrees(
 /// What the waits of an item that keeps a worktree stand at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeptWaits {
-    /// The item has no waits: it waits only for an agent.
+    /// The item waits on nothing that is open: it has no waits, or each is
+    /// met, so it waits only for an agent.
     None,
     /// A wait is not met.
     Open,
-    /// Every wait is met: each record that met one, and how it closed.
-    Met(Vec<String>),
 }
 
-/// What the waits of <item>, which keeps a worktree, stand at. Fails when a
-/// met wait names a record that is not closed.
-pub fn kept_waits(lists: &Lists, item: &Item) -> Result<KeptWaits> {
-    if item.waits.is_empty() {
-        return Ok(KeptWaits::None);
-    }
-    if !unmet_waits(lists, item).is_empty() {
-        return Ok(KeptWaits::Open);
-    }
-    let mut met = Vec::new();
-    for wait in &item.waits {
-        if let Wait::Foreign { project, item } = wait {
-            met.push(foreign_met_words(lists, project, *item)?);
-            continue;
-        }
-        let closed = met_by(lists, wait)?;
-        met.push(format!(
-            "{} {} {}: {}",
-            closed.record.kind().name(),
-            closed.record.id(),
-            closed.how.words(),
-            closed.record.title()
-        ));
-    }
-    Ok(KeptWaits::Met(met))
-}
-
-/// What met the wait on item <item> of <project>, which is met.
-fn foreign_met_words(lists: &Lists, project: &str, item: Id) -> Result<String> {
-    match lists.foreign_item_read(project, item).title() {
-        Some(title) => Ok(format!("item {project}/{item} landed: {title}")),
-        None => fail!("a met wait names {item} of project {project}, which no store shows landed"),
+/// What the waits of <item>, which keeps a worktree, stand at.
+pub fn kept_waits(lists: &Lists, item: &Item) -> KeptWaits {
+    if unmet_waits(lists, item).is_empty() {
+        KeptWaits::None
+    } else {
+        KeptWaits::Open
     }
 }
 
