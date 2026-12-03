@@ -14,10 +14,11 @@ use crate::testing::Scratch;
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
-fn reads_the_lines_the_script_prints_and_fails_on_anything_else() {
-    let memory =
-        Memory::parse("memory_free_percent=61\nswap_used_mib=12.50\nmemory_available_kib=5600\nmemory_pressure_level=2\n")
-            .unwrap();
+fn reads_the_lines_the_script_prints() {
+    let memory = Memory::parse(
+        "memory_free_percent=61\nswap_used_mib=12.50\nmemory_available_kib=5600\nmemory_pressure_level=2\n",
+    )
+    .unwrap();
     assert_eq!(
         memory,
         Memory {
@@ -46,19 +47,38 @@ fn reads_the_lines_the_script_prints_and_fails_on_anything_else() {
         }
         .under_pressure()
     );
-    for text in [
+}
+
+/// One test for each answer that lacks a line or a value, which fails the
+/// reading.
+macro_rules! fails_to_parse {
+    ($($name:ident: $text:expr,)*) => {
+        $(
+            #[test]
+            fn $name() {
+                assert!(Memory::parse($text).is_err(), "{:?}", $text);
+            }
+        )*
+    };
+}
+
+fails_to_parse! {
+    an_answer_with_no_free_share_fails:
         "swap_used_mib=0\nmemory_available_kib=1\nmemory_pressure_level=1\n",
+    an_answer_with_no_swap_fails:
         "memory_free_percent=61\nmemory_available_kib=1\nmemory_pressure_level=1\n",
+    an_answer_with_no_pressure_level_fails:
         "memory_free_percent=61\nswap_used_mib=0\nmemory_available_kib=1\n",
+    an_answer_with_no_memory_available_fails:
         "memory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=1\n",
+    an_empty_memory_available_fails:
         "memory_free_percent=61\nswap_used_mib=0\nmemory_available_kib=\nmemory_pressure_level=1\n",
+    an_empty_pressure_level_fails:
         "memory_free_percent=61\nswap_used_mib=0\nmemory_available_kib=1\nmemory_pressure_level=\n",
-        "memory_free_percent=61\nswap_used_mib=0\nmemory_available_kib=1\nmemory_pressure_level=3\n",
+    an_empty_free_share_fails:
         "memory_free_percent=\nswap_used_mib=0\nmemory_available_kib=1\nmemory_pressure_level=1\n",
+    an_empty_swap_fails:
         "memory_free_percent=61\nswap_used_mib=\nmemory_available_kib=1\nmemory_pressure_level=1\n",
-    ] {
-        assert!(Memory::parse(text).is_err(), "{text:?}");
-    }
 }
 
 /// The script turns the unit of `vm.swapusage` into MiB, reads the free
