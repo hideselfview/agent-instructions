@@ -81,6 +81,7 @@ pub mod groups;
 pub mod idle;
 pub mod judge;
 pub mod judge_ack;
+pub mod judge_start;
 pub mod judge_told;
 mod kept_correction;
 pub mod kept_open;
@@ -1177,13 +1178,13 @@ fn tell_settlers(
     stamp: &Stamp,
     to_settle: &judge::ToSettle,
 ) -> Result<String> {
-    let sessions = tool.sessions();
+    let (sessions, starter) = (tool.sessions(), tool.judge_starter());
     let running = judge::running_claude(&sessions)?;
     let mut text = match to_settle.notice() {
-        Some(notice) => judge::tell(store, stamp, &sessions, &running, &notice)?,
+        Some(notice) => judge::tell(store, stamp, (&sessions, &starter), &running, &notice)?,
         None => String::new(),
     };
-    for line in judge_told::tell_waiting(store, stamp, &sessions, &running)? {
+    for line in judge_told::tell_waiting(store, stamp, (&sessions, &starter), &running)? {
         text.push_str(&format!("{line}\n"));
     }
     Ok(text)
@@ -1194,12 +1195,13 @@ fn tell_settlers(
 /// dispute or answer can put a finding there that no review run told of
 /// (judge_told.rs).
 fn tell_judge_waiting(
+    tool: &Tool,
     store: &Store,
     stamp: &Stamp,
-    sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
 ) -> Result<()> {
-    for line in judge_told::tell_waiting(store, stamp, sessions, running)? {
+    let (sessions, starter) = (tool.sessions(), tool.judge_starter());
+    for line in judge_told::tell_waiting(store, stamp, (&sessions, &starter), running)? {
         crate::output::answer_line(line);
     }
     Ok(())
@@ -1458,7 +1460,7 @@ fn settle(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()> {
         crate::output::answer_line(format!(
             "You settled finding {id} again, as dropped; the finding keeps its first settle beside the second."
         ));
-        return tell_judge_waiting(&store, &stamp, &sessions, &running);
+        return tell_judge_waiting(tool, &store, &stamp, &running);
     }
     if by_person {
         store.write(&stamp, &format!("review allow {id}"), |db| {
@@ -1469,7 +1471,7 @@ fn settle(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()> {
         crate::output::answer_line(format!(
             "finding {id} stays confirmed, and the person allowed it to land: builds land no longer waits on it"
         ));
-        return tell_judge_waiting(&store, &stamp, &sessions, &running);
+        return tell_judge_waiting(tool, &store, &stamp, &running);
     }
     let held = store.write(&stamp, &format!("review settle {id}"), |db| {
         judge::may_judge(db, id, caller)?;
@@ -1487,7 +1489,7 @@ fn settle(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()> {
     if let Some(held) = held {
         crate::output::answer_line(held_words(&held));
     }
-    tell_judge_waiting(&store, &stamp, &sessions, &running)
+    tell_judge_waiting(tool, &store, &stamp, &running)
 }
 
 /// What the settle of an audit's last finding made, in words.
@@ -1539,11 +1541,11 @@ fn dispute_command(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<
     crate::output::answer(judge::tell(
         &store,
         &stamp,
-        &sessions,
+        (&sessions, &tool.judge_starter()),
         &running,
         &judge::dispute_notice(&conn, &store.project, &finding)?,
     )?);
-    tell_judge_waiting(&store, &stamp, &sessions, &running)
+    tell_judge_waiting(tool, &store, &stamp, &running)
 }
 
 /// `builds review keep FINDING --why TEXT`, run by <caller>: the judge's
@@ -1576,7 +1578,7 @@ fn keep_command(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()>
             "finding {id} stays confirmed: you kept it after its dispute"
         ));
     }
-    tell_judge_waiting(&store, &stamp, &sessions, &running)
+    tell_judge_waiting(tool, &store, &stamp, &running)
 }
 
 /// `builds review show LANDING`.

@@ -207,7 +207,9 @@ process ends.
         process starts or resumes the project's judge (the judge lock), while
         the project has a judge that builds reaches, and while a judge that
         started earlier has not yet run `judge listen`. builds starts a judge
-        itself when a review or `builds health` finds the project has none.
+        itself when a review or `builds health` finds the project has none,
+        in a process of its own whose output goes to judge-starts.log in
+        <build volume>/agents.
       builds writes the prompt from these parts, in this order, and no
       template: the project's description (the first paragraph of
       projects/<project>.md in the rules checkout), the role's line, the
@@ -261,7 +263,9 @@ process ends.
         lock until the message reached the inbox or the new process is
         recorded. A review, `settle` or `builds health` that has a message for
         an idle judge runs this command in a process of its own that outlives
-        it, and leaves the message untold while the lock is held.
+        it, and leaves the message untold while the lock is held. The
+        resumed process marks the findings the message tells of as told once
+        the judge has the message, so a resume that fails leaves them untold.
       - Otherwise, or when nothing listens at the inbox, builds runs `claude
         -p --resume SESSION` with the flags of the agent's role and the
         recorded model, appends to the agent's log, records a new process,

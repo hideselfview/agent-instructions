@@ -285,7 +285,7 @@ impl Reviewed {
         tell(
             &self.demo.store,
             &stamp("tester"),
-            &self.demo.tool.sessions(),
+            (&self.demo.tool.sessions(), &self.demo.tool.judge_starter()),
             &crate::testing::running_claude(&self.demo.tool.places),
             &self.to_settle().notice().unwrap(),
         )
@@ -398,7 +398,7 @@ fn with_no_judge_builds_starts_one_and_tells_no_coordinator() {
     assert!(said.contains("builds review wait"), "{said}");
     assert!(!said.contains("coordinator"), "{said}");
     assert_eq!(
-        r.demo.tool.sessions().starter.started(),
+        r.demo.tool.judge_starter().started(),
         ["agent run --role judge --project demo --by builds"]
     );
     // Nothing was sent to any inbox: the fake inbox still waits for its one
@@ -666,7 +666,7 @@ impl Reviewed {
         tell(
             &self.demo.store,
             &stamp("tester"),
-            &self.demo.tool.sessions(),
+            (&self.demo.tool.sessions(), &self.demo.tool.judge_starter()),
             &crate::testing::running_claude(&self.demo.tool.places),
             &dispute_notice(&conn, "demo", &finding).unwrap(),
         )
@@ -999,7 +999,7 @@ fn the_judge_does_not_receive_findings_from_its_own_review() {
         crate::review::judge_told::tell_waiting(
             &r.demo.store,
             &stamp("tester"),
-            &r.demo.tool.sessions(),
+            (&r.demo.tool.sessions(), &r.demo.tool.judge_starter()),
             &crate::testing::running_claude(&r.demo.tool.places)
         )
         .unwrap()

@@ -23,7 +23,6 @@
 
 use std::io::{ErrorKind, Write};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
 use std::time::Duration;
 
 use crate::ack::agent::ThreadId;
@@ -32,7 +31,6 @@ use crate::fail;
 use crate::fail::Result;
 
 mod codex;
-pub mod starter;
 
 /// How long a write to the socket may wait. A session that is busy still
 /// reads its inbox between its tool calls, so a send that stalls is a fault.
@@ -196,8 +194,6 @@ pub struct Sessions {
     /// The system whose Codex CLI delivers and checks registered thread
     /// notifications.
     pub system: crate::system::System,
-    /// How builds starts the judge's session (`starter.rs`).
-    pub starter: starter::Starter,
 }
 
 impl Sessions {
@@ -207,15 +203,7 @@ impl Sessions {
         Sessions {
             claude: places.claude_sessions(),
             system: system.clone(),
-            starter: starter::Starter::new(places),
         }
-    }
-
-    /// These sessions, starting the judge with processes of <program>, the
-    /// builds program that runs.
-    pub fn starting_with(mut self, program: &Path) -> Sessions {
-        self.starter = self.starter.of_program(program);
-        self
     }
 
     pub fn send(&self, to: &Messaging, text: &str) -> Result<Sent> {

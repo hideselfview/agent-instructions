@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::TransactionBehavior;
 
 use crate::agent_launch::{self, Log, Session};
-use crate::agent_prompt::{Brief, Item, Opening};
+use crate::agent_prompt::{Brief, Item, Opening, Task};
 use crate::agent_record::{self, Agent, AgentRole, Place, Process, Work};
 use crate::agent_stream::{Line, Report};
 use crate::args::Args;
@@ -20,7 +20,6 @@ use crate::claude_sessions::Running;
 use crate::db::{self, Sql};
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::inbox::starter::HELD_LOCK;
 use crate::lists::draft::find_brief;
 use crate::lists::item::open_item;
 use crate::lists::item_show::render_item;
@@ -38,11 +37,11 @@ use crate::tool::Tool;
 /// What `run` starts an agent on, from the items' records.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Plan {
+    /// What the agent is to do, with the brief's name: the items' brief, or
+    /// the planner's `--brief`.
     pub work: Work,
     pub tier: Tier,
     pub ids: Vec<Id>,
-    /// The brief's name: the items' brief, or the planner's `--brief`.
-    pub brief: String,
 }
 
 /// The worktree and branch of each repo <item> runs in, by worktree; none
@@ -91,10 +90,11 @@ pub fn plan(lists: &Lists, role: AgentRole, ids: &[Id], brief: Option<&str>) -> 
                 }
             }
             Ok(Plan {
-                work: Work::Planner,
+                work: Work::Planner {
+                    brief: brief.to_string(),
+                },
                 tier: Tier::Strongest,
                 ids: ids.to_vec(),
-                brief: brief.to_string(),
             })
         }
         AgentRole::Implementing => {
@@ -126,10 +126,9 @@ pub fn plan(lists: &Lists, role: AgentRole, ids: &[Id], brief: Option<&str>) -> 
             }
             let (_, (places, brief, tier)) = first.expect("the items are not empty");
             Ok(Plan {
-                work: Work::Implementing { places },
+                work: Work::Implementing { places, brief },
                 tier,
                 ids: ids.to_vec(),
-                brief,
             })
         }
     }
@@ -259,14 +258,10 @@ fn record_process<T>(
 }
 
 /// The judge lock of <store>, held by this process: the one the process that
-/// started it passed on (`HELD_LOCK`), or a new one, which fails while another
+/// started it passed on (`Tool::held_judge_lock`), or a new one, which fails while another
 /// start or resume of the project's judge holds it.
-fn hold_judge_lock(store: &Store) -> Result<std::fs::File> {
-    if let Some(fd) = std::env::var_os(HELD_LOCK) {
-        let fd: i32 = fd
-            .to_str()
-            .and_then(|text| text.parse().ok())
-            .ok_or_else(|| Fail::Message(format!("{HELD_LOCK} names no descriptor")))?;
+fn hold_judge_lock(tool: &Tool, store: &Store) -> Result<std::fs::File> {
+    if let Some(fd) = tool.held_judge_lock {
         return crate::flock::adopt(fd);
     }
     match crate::flock::try_lock_creating(&judge::judge_lock(&store.dir), libc::LOCK_EX)? {
@@ -300,7 +295,7 @@ fn run_judge(
     let lists = store.load()?;
     let started_by = resolve_by(args, cwd)?;
     let file = project_file::load(&tool.reviewer.rules_root, &lists.project)?;
-    let lock = hold_judge_lock(store)?;
+    let lock = hold_judge_lock(tool, store)?;
     let sessions = tool.sessions();
     let running = judge::running_claude(&sessions)?;
     {
@@ -321,8 +316,7 @@ fn run_judge(
         project: &lists.project,
         description: &file.description,
         work: &Work::Judge,
-        items: &[],
-        brief: None,
+        task: Task::Judge,
         message: None,
         hard_limits_file: &file.path,
         hard_limits: &file.hard_limits,
@@ -340,7 +334,6 @@ fn run_judge(
         model: model.to_string(),
         tier,
         folder: folder.display().to_string(),
-        brief: None,
         started_at: tool.now,
         started_by,
         items: Vec::new(),
@@ -384,8 +377,13 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
     let started_by = resolve_by(args, cwd)?;
     let file = project_file::load(&tool.reviewer.rules_root, &lists.project)?;
     let repos = store.repos()?;
-    let brief_path = find_brief(&tool.places, &repos, &plan.brief)?;
-    let brief = BriefFile::read(&plan.brief, &brief_path)?;
+    let brief_name = plan
+        .work
+        .brief()
+        .expect("a plan of items has a brief")
+        .to_string();
+    let brief_path = find_brief(&tool.places, &repos, &brief_name)?;
+    let brief = BriefFile::read(&brief_name, &brief_path)?;
     let message = match args.value("message-file")? {
         Some(path) => Some(
             std::fs::read_to_string(path).context(|| format!("reading the message file {path}"))?,
@@ -395,8 +393,8 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
     let texts = item_texts(&lists, &ids, tool.now)?;
     let items = item_refs(&ids, &texts);
     let folder = match &plan.work {
-        Work::Implementing { places } => PathBuf::from(&places[0].worktree),
-        Work::Planner => planner_folder(tool, &repos, &brief_path)?,
+        Work::Implementing { places, .. } => PathBuf::from(&places[0].worktree),
+        Work::Planner { .. } => planner_folder(tool, &repos, &brief_path)?,
         Work::Judge => unreachable!("run starts a judge before it plans items"),
     };
     let session = new_session_id()?;
@@ -406,11 +404,13 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
         project: &lists.project,
         description: &file.description,
         work: &plan.work,
-        items: &items,
-        brief: Some(&Brief {
-            name: &brief.name,
-            text: &brief.text,
-        }),
+        task: Task::Items {
+            items: &items,
+            brief: &Brief {
+                name: &brief.name,
+                text: &brief.text,
+            },
+        },
         message: message.as_deref(),
         hard_limits_file: &file.path,
         hard_limits: &file.hard_limits,
@@ -429,7 +429,6 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
         model: model.to_string(),
         tier: plan.tier,
         folder: folder.display().to_string(),
-        brief: Some(plan.brief),
         started_at: tool.now,
         started_by,
         items: item_numbers,
@@ -669,7 +668,7 @@ fn join(
         work: agent.work.clone(),
         landing: Vec::new(),
     };
-    if agent.work == Work::Planner {
+    if matches!(agent.work, Work::Planner { .. }) {
         for item in &items {
             if let Some(run) = item.running.first() {
                 fail!(
@@ -714,6 +713,11 @@ fn join(
         return Ok(unchanged);
     };
     let places = run_places(first);
+    let brief = agent
+        .work
+        .brief()
+        .expect("an agent that takes items has a brief")
+        .to_string();
     let earlier = agent
         .items
         .iter()
@@ -737,7 +741,7 @@ fn join(
     landing.sort_unstable();
     landing.dedup();
     Ok(Joined {
-        work: Work::Implementing { places },
+        work: Work::Implementing { places, brief },
         landing,
     })
 }
@@ -772,7 +776,7 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
     if let Some(context) = agent.context.filter(|context| context.past_handoff()) {
         let next = match agent.work {
             Work::Judge => "start a fresh judge with `builds agent run --role judge`".to_string(),
-            Work::Implementing { .. } | Work::Planner => format!(
+            Work::Implementing { .. } | Work::Planner { .. } => format!(
                 "start a fresh agent on its items with `builds agent run`. For an item that still runs, first give it a brief that names the agent's handoff file with `builds item handoff N --brief P`; the agent keeps its scratch files in {}",
                 tool.places.agents().join(session).join("scratch").display()
             ),
@@ -789,7 +793,7 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
     // One resume of the project's judge at a time: the lock is held until the
     // message reached the inbox or the new process is recorded.
     let judge_lock = (agent.work == Work::Judge)
-        .then(|| hold_judge_lock(&store))
+        .then(|| hold_judge_lock(tool, &store))
         .transpose()?;
     let running = crate::claude_sessions::running_now(&tool.places.claude_sessions())
         .map_err(|why| Fail::Message(format!("reading the running Claude Code sessions: {why}")))?;
@@ -824,6 +828,7 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
             if let Some(lock) = &judge_lock {
                 release_judge_lock(lock)?;
             }
+            record_told(tool, args, cwd, &store, session, message_file)?;
             let _ = writeln!(out, "agent {session}: the message reached its inbox");
             return Ok(());
         }
@@ -851,6 +856,7 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
     if let Some(lock) = &judge_lock {
         release_judge_lock(lock)?;
     }
+    record_told(tool, args, cwd, &store, session, message_file)?;
     let _ = writeln!(
         out,
         "agent {session}: resumed in {folder}, log {}",
@@ -866,6 +872,27 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
         started,
         out,
     )
+}
+
+/// Marks the matters that the judge's message file <message_file> tells of as
+/// told to the judge <session>: a message that a judge starter wrote lists
+/// them (`judge_start::matters_of`), and any other message tells of none.
+fn record_told(
+    tool: &Tool,
+    args: &Args,
+    cwd: &Path,
+    store: &Store,
+    session: &str,
+    message_file: Option<&str>,
+) -> Result<()> {
+    let Some(file) = message_file else {
+        return Ok(());
+    };
+    let Some(matters) = crate::review::judge_start::matters_of(Path::new(file))? else {
+        return Ok(());
+    };
+    let stamp = crate::lists::Stamp::resolve(tool.now, args, cwd)?;
+    crate::review::judge_told::record(store, &stamp, &matters, session)
 }
 
 /// The record in <running> of Claude Code session <session>, None when it

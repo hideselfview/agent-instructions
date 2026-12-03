@@ -1,22 +1,34 @@
 //! The builds processes that start or resume the project's judge session, in
 //! a process of their own that outlives the command that starts them: `builds
 //! agent run --role judge` for a project with no judge, and `builds agent
-//! resume` with a notice for a judge whose process ended (review/judge.rs).
+//! resume` with a notice for a judge whose process ended (judge.rs).
 //!
-//! The starting command holds the project's judge lock (`judge_lock`). The
-//! process it starts inherits the lock's descriptor, which it names in
+//! The starting command holds the project's judge lock (`judge::judge_lock`).
+//! The process it starts inherits the lock's descriptor, which it names in
 //! `HELD_LOCK`, and releases the lock once it has recorded its process
 //! (`agent_command.rs`). A process that dies first releases the lock when it
-//! ends.
+//! ends. The process writes its output, and so any error it fails with before
+//! it has an agent log, to the file `LOG` in the agents' folder.
+//!
+//! A notice that resumes a judge goes in a file beside a second file that
+//! lists the matters it tells of. The resumed process marks those matters told
+//! once it delivered the notice (`matters_of`), so a resume that fails leaves
+//! them untold, and the next delivery sends them again.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use crate::fail::{Context, Result};
+use crate::review::judge_told::Matter;
 
 /// The variable in which the starting command names the descriptor of the
 /// judge lock it holds.
 pub const HELD_LOCK: &str = "BUILDS_HELD_LOCK_FD";
+
+/// The file in the agents' folder that takes the output of each process a
+/// starter starts. A test's starter writes its lines of arguments in this file
+/// of the build root instead.
+pub const LOG: &str = "judge-starts.log";
 
 /// What builds starts for the judge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,10 +81,9 @@ impl Start<'_> {
 /// How builds starts those processes.
 #[derive(Clone, Debug)]
 pub struct Starter {
-    /// This builds program; None where no command starts a session, such as
-    /// the dashboard's server. A test starts no process, so it never reads it.
-    #[cfg_attr(test, allow(dead_code))]
-    builds: Option<PathBuf>,
+    /// This builds program.
+    #[cfg(not(test))]
+    builds: PathBuf,
     /// The folder of the agents' folders (`Places::agents`).
     agents: PathBuf,
     /// In a test, the file that takes a line for each start in place of a
@@ -82,28 +93,38 @@ pub struct Starter {
 }
 
 impl Starter {
-    pub fn new(places: &crate::places::Places) -> Starter {
+    /// A starter in <places> that starts processes of <program>.
+    pub fn new(places: &crate::places::Places, program: &Path) -> Starter {
+        #[cfg(test)]
+        let _ = program;
         Starter {
-            builds: None,
+            #[cfg(not(test))]
+            builds: program.to_path_buf(),
             agents: places.agents(),
             #[cfg(test)]
-            log: places.root.join("judge-starts.log"),
+            log: places.root.join(LOG),
         }
     }
 
-    /// This starter, starting processes of <program>.
-    pub fn of_program(mut self, program: &Path) -> Starter {
-        self.builds = Some(program.to_path_buf());
-        self
-    }
-
     /// Writes <text> in a file of <session>'s folder, for the resume that
-    /// reads it, and returns the file's path.
-    pub fn message_file(&self, session: &str, text: &str) -> Result<PathBuf> {
+    /// reads it, beside the file that lists <matters>, and returns the path of
+    /// the first.
+    pub fn message_file(
+        &self,
+        session: &str,
+        text: &str,
+        matters: &[(i64, Matter)],
+    ) -> Result<PathBuf> {
         let folder = self.agents.join(session).join("notices");
         std::fs::create_dir_all(&folder).context(|| format!("creating {}", folder.display()))?;
         let at = crate::job_claim::now_nanos();
         let file = folder.join(format!("{at}-{}.txt", std::process::id()));
+        let listed: String = matters
+            .iter()
+            .map(|(finding, matter)| format!("{finding} {}\n", matter.word()))
+            .collect();
+        let list = matters_file(&file);
+        std::fs::write(&list, listed).context(|| format!("writing {}", list.display()))?;
         std::fs::write(&file, text).context(|| format!("writing {}", file.display()))?;
         Ok(file)
     }
@@ -128,22 +149,30 @@ impl Starter {
         {
             use std::os::unix::process::CommandExt;
             use std::process::{Command, Stdio};
-            let Some(program) = &self.builds else {
-                crate::fail!("this program starts no judge session");
-            };
+            std::fs::create_dir_all(&self.agents)
+                .context(|| format!("creating {}", self.agents.display()))?;
+            let log_path = self.agents.join(LOG);
+            let log = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log_path)
+                .context(|| format!("opening {}", log_path.display()))?;
+            let errors = log
+                .try_clone()
+                .context(|| format!("opening {}", log_path.display()))?;
             let fd = std::os::fd::AsRawFd::as_raw_fd(lock);
-            let mut command = Command::new(program);
+            let mut command = Command::new(&self.builds);
             command
                 .args(start.arguments())
                 .env(HELD_LOCK, fd.to_string())
                 .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stdout(log)
+                .stderr(errors)
                 .process_group(0);
             unsafe { command.pre_exec(move || crate::flock::inherit(fd)) };
             command
                 .spawn()
-                .context(|| format!("starting {}", program.display()))?;
+                .context(|| format!("starting {}", self.builds.display()))?;
             Ok(())
         }
     }
@@ -156,4 +185,37 @@ impl Starter {
             Err(_) => Vec::new(),
         }
     }
+}
+
+/// The file beside the message file <message> that lists the matters the
+/// message tells of.
+fn matters_file(message: &Path) -> PathBuf {
+    let mut name = message.as_os_str().to_os_string();
+    name.push(".matters");
+    PathBuf::from(name)
+}
+
+/// The matters that the message file <message> tells of, None for a message
+/// no starter wrote.
+pub fn matters_of(message: &Path) -> Result<Option<Vec<(i64, Matter)>>> {
+    let list = matters_file(message);
+    let text = match std::fs::read_to_string(&list) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => crate::fail!("reading {}: {error}", list.display()),
+    };
+    let mut matters = Vec::new();
+    for line in text.lines() {
+        let parsed = line.split_once(' ').and_then(|(finding, word)| {
+            Some((finding.parse::<i64>().ok()?, Matter::from_word(word)?))
+        });
+        match parsed {
+            Some(matter) => matters.push(matter),
+            None => crate::fail!(
+                "{} holds the line {line:?}, which names no matter",
+                list.display()
+            ),
+        }
+    }
+    Ok(Some(matters))
 }

@@ -34,6 +34,7 @@ use crate::lists::Stamp;
 use crate::lists::store::Store;
 use crate::procs::Processes;
 use crate::review::judge::{self, Delivery, Judge, ToSettle, Wait, Waiting};
+use crate::review::judge_start::Starter;
 use crate::review::record;
 
 /// What a finding asks of the judge.
@@ -46,11 +47,18 @@ pub enum Matter {
 }
 
 impl Matter {
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             Matter::Settle => "settle",
             Matter::Answer => "answer",
         }
+    }
+
+    /// The matter that <word> names.
+    pub fn from_word(word: &str) -> Option<Matter> {
+        [Matter::Settle, Matter::Answer]
+            .into_iter()
+            .find(|matter| matter.word() == word)
     }
 }
 
@@ -227,7 +235,7 @@ fn untold(db: &Connection, judge: &Judge) -> Result<Vec<Waiting>> {
 pub fn tell_waiting(
     store: &Store,
     stamp: &Stamp,
-    sessions: &crate::inbox::Sessions,
+    (sessions, starter): (&crate::inbox::Sessions, &Starter),
     running: &[crate::claude_sessions::Running],
 ) -> Result<Vec<String>> {
     let conn = store.open_existing()?;
@@ -259,33 +267,34 @@ pub fn tell_waiting(
                 .collect(),
         };
         if let Some(notice) = to_settle.notice() {
-            let line = format!(
-                "builds told the judge {} of findings {} of review landing #{landing}, which no running builds process was telling it of",
-                judge.by,
-                to_settle.ids()
-            );
-            notices.push((notice, line));
+            let what = format!("findings {} of review landing #{landing}", to_settle.ids());
+            notices.push((notice, what));
         }
     }
     for waited in waiting.iter().filter(|w| w.wait.matter() == Matter::Answer) {
         let notice = judge::dispute_notice(&conn, &store.project, &waited.finding)?;
-        let line = format!(
-            "builds told the judge {} of the dispute of finding {}, which no running builds process was telling it of",
-            judge.by, waited.finding.id
-        );
-        notices.push((notice, line));
+        let what = format!("the dispute of finding {}", waited.finding.id);
+        notices.push((notice, what));
     }
     let mut lines = Vec::new();
-    for (notice, line) in notices {
-        match judge::tell_judge(store, sessions, &reach, &notice)? {
-            delivery @ (Delivery::Sent(Sent::Delivered | Sent::Queued) | Delivery::Resumed) => {
+    for (notice, what) in notices {
+        match judge::tell_judge(store, sessions, starter, &reach, &notice)? {
+            delivery @ Delivery::Sent(Sent::Delivered | Sent::Queued) => {
                 record(store, stamp, &notice.matters, &judge.session)?;
                 lines.push(
-                    format!("{line}. {}", delivery.notice())
-                        .trim_end()
-                        .to_string(),
+                    format!(
+                        "builds told the judge {} of {what}, which no running builds process was telling it of. {}",
+                        judge.by,
+                        delivery.notice()
+                    )
+                    .trim_end()
+                    .to_string(),
                 );
             }
+            Delivery::Resumed => lines.push(format!(
+                "builds resumed the idle judge {} of project {} with the notice of {what}, and counts it told once the judge has it",
+                judge.by, store.project
+            )),
             Delivery::Busy => {
                 lines.push(format!(
                     "builds is resuming the judge {} of project {} for another notice, so it left findings that wait untold until the judge runs",
@@ -310,14 +319,14 @@ pub fn tell_waiting(
 /// when nothing waits or a judge is reached or starting.
 pub fn start_missing(
     store: &Store,
-    sessions: &crate::inbox::Sessions,
+    (sessions, starter): (&crate::inbox::Sessions, &Starter),
     running: &[crate::claude_sessions::Running],
 ) -> Result<Option<String>> {
     let conn = store.open_existing()?;
     if judge::reach(&conn, sessions, running)?.is_some() || waiting_in(&conn)?.is_empty() {
         return Ok(None);
     }
-    Ok(match judge::start(store, sessions, running)? {
+    Ok(match judge::start(store, starter, running)? {
         judge::Started::Started => Some(format!(
             "project {} had findings that wait and no judge, so builds started one",
             store.project

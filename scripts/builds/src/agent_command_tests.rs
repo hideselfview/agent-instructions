@@ -407,7 +407,7 @@ fn plan_refuses_items_that_do_not_run_together_and_flags_that_do_not_fit_the_rol
     let single = plan(&lists, AgentRole::Implementing, &[Id(1)], None).unwrap();
     assert_eq!(single.tier, Tier::Implementation);
     assert_eq!(single.work.places().len(), 1);
-    assert_eq!(single.brief, brief);
+    assert_eq!(single.work.brief(), Some(brief.as_str()));
 }
 
 /// Runs an agent on item 1 in a demo whose item 2 also runs in its worktree,
@@ -908,4 +908,24 @@ fn a_message_resumes_an_idle_judge_under_the_lock_and_reaches_a_running_one_thro
     assert!(inbox.received()[0].contains("Findings wait."));
     let (result, _) = resume_command(&demo, &["resume", &session, "--item", "1"]);
     assert!(result.unwrap_err().text().contains("takes no item"));
+}
+
+#[test]
+fn a_resume_that_inherits_the_judge_lock_releases_it_once_it_is_recorded() {
+    use std::os::fd::AsRawFd;
+    let (mut demo, session) = ended_judge("ar-judge-inherit");
+    let message = message_file(&demo, "Findings wait.\n");
+    let lock =
+        crate::flock::lock_creating(&judge::judge_lock(&demo.store.dir), libc::LOCK_EX).unwrap();
+    // The process that starts the resume passes on a descriptor of its lock.
+    demo.tool.held_judge_lock = Some(unsafe { libc::dup(lock.as_raw_fd()) });
+    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-opus-5-5");
+    fake_claude(&demo, &[&init, RESULT], 0);
+    let (result, _) = resume_command(&demo, &["resume", &session, "--message-file", &message]);
+    result.unwrap();
+    // The lock of the descriptor this test still holds is released too.
+    let free = crate::flock::try_lock_creating(&judge::judge_lock(&demo.store.dir), libc::LOCK_EX)
+        .unwrap();
+    assert!(free.is_some(), "the resume left the lock held");
+    drop(lock);
 }

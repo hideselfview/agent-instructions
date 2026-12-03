@@ -60,10 +60,10 @@ use crate::args::{Args, current_dir};
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::inbox::starter::Start;
 use crate::inbox::{Messaging, Sent, StoredEndpoint};
 use crate::lists::Stamp;
 use crate::lists::store::Store;
+use crate::review::judge_start::{Start, Starter};
 use crate::review::judge_told::{self, Matter};
 use crate::review::record::{self, Finding};
 use crate::review::render;
@@ -89,10 +89,6 @@ impl Judge {
 /// The session that last listened as the project's judge, whether or not it
 /// still runs.
 pub fn registered(db: &Connection) -> Result<Option<Judge>> {
-    last(db)
-}
-
-fn last(db: &Connection) -> Result<Option<Judge>> {
     let row = db
         .query_row(
             "SELECT runtime, address, token, session, by FROM review_judge",
@@ -133,7 +129,7 @@ pub fn listening(
     sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
 ) -> Result<Option<Judge>> {
-    let Some(judge) = last(db)? else {
+    let Some(judge) = registered(db)? else {
         return Ok(None);
     };
     let available = match &judge.inbox {
@@ -164,6 +160,31 @@ impl Reach {
     }
 }
 
+/// What the store and Claude Code's running sessions say of a judge that
+/// `builds agent run --role judge` started.
+struct Recorded {
+    /// Its session runs now.
+    runs: bool,
+    /// Its context is past the handoff size, so builds starts another judge.
+    past_handoff: bool,
+}
+
+/// <session>'s record as a judge that `agent run --role judge` started, None
+/// when <session> is no such judge. <running> are Claude Code's running
+/// sessions.
+fn recorded(
+    db: &Connection,
+    session: &str,
+    running: &[crate::claude_sessions::Running],
+) -> Result<Option<Recorded>> {
+    Ok(crate::agent_record::read(db, session)?
+        .filter(|agent| agent.work == crate::agent_record::Work::Judge)
+        .map(|agent| Recorded {
+            runs: running.iter().any(|run| run.session_id == session),
+            past_handoff: agent.context.is_some_and(|context| context.past_handoff()),
+        }))
+}
+
 /// How builds reaches the registered judge, None when it reaches none: no
 /// judge is registered, a judge that a session registered by hand has ended,
 /// or a recorded judge is past the handoff size, so that builds starts
@@ -173,37 +194,35 @@ pub fn reach(
     sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
 ) -> Result<Option<Reach>> {
-    let Some(judge) = last(db)? else {
+    let Some(judge) = registered(db)? else {
         return Ok(None);
     };
-    let runs = running
-        .iter()
-        .any(|session| session.session_id == judge.session);
-    if let Some(agent) = crate::agent_record::read(db, &judge.session)?
-        && agent.work == crate::agent_record::Work::Judge
-    {
-        if agent.context.is_some_and(|context| context.past_handoff()) {
-            return Ok(None);
-        }
-        return Ok(Some(if runs {
+    Ok(match recorded(db, &judge.session, running)? {
+        Some(Recorded {
+            past_handoff: true, ..
+        }) => None,
+        Some(Recorded { runs, .. }) => Some(if runs {
             Reach::Inbox(judge)
         } else {
             Reach::Idle(judge)
-        }));
-    }
-    Ok(listening(db, sessions, running)?.map(Reach::Inbox))
+        }),
+        None => listening(db, sessions, running)?.map(Reach::Inbox),
+    })
 }
 
 /// Whether a judge that `builds agent run --role judge` started runs now, is
 /// not past the handoff size and is not the registered judge: it was started
 /// to be the judge, and has not yet run `builds judge listen`.
 pub fn is_starting(db: &Connection, running: &[crate::claude_sessions::Running]) -> Result<bool> {
-    let registered = last(db)?.map(|judge| judge.session);
+    let registered = registered(db)?.map(|judge| judge.session);
     for agent in crate::agent_record::read_all(db)? {
-        if agent.work == crate::agent_record::Work::Judge
-            && registered.as_deref() != Some(agent.session.as_str())
-            && !agent.context.is_some_and(|context| context.past_handoff())
-            && running.iter().any(|run| run.session_id == agent.session)
+        if registered.as_deref() == Some(agent.session.as_str()) {
+            continue;
+        }
+        if let Some(Recorded {
+            runs: true,
+            past_handoff: false,
+        }) = recorded(db, &agent.session, running)?
         {
             return Ok(true);
         }
@@ -281,7 +300,7 @@ pub fn may_judge(db: &Connection, id: i64, caller: Option<&Caller>) -> Result<()
     let Some(caller) = caller else {
         return Ok(());
     };
-    match last(db)? {
+    match registered(db)? {
         Some(judge) if judge.is(caller) => Ok(()),
         Some(judge) => fail!(
             "{} judges this project's reviews, and only the judge settles a finding: leave finding {id} to it",
@@ -409,7 +428,8 @@ pub enum Delivery {
     /// The judge's inbox took it, or was gone.
     Sent(Sent),
     /// builds resumed the idle judge's session with the notice as its message,
-    /// in a process of its own.
+    /// in a process of its own, which marks the notice's matters told once it
+    /// delivered it (`judge_start::matters_of`).
     Resumed,
     /// Another resume or start of the judge holds the judge lock, so builds
     /// sent nothing: the notice stays untold, and `judge_told::tell_waiting`
@@ -421,6 +441,7 @@ pub enum Delivery {
 pub(super) fn tell_judge(
     store: &Store,
     sessions: &crate::inbox::Sessions,
+    starter: &Starter,
     reach: &Reach,
     notice: &Notice,
 ) -> Result<Delivery> {
@@ -428,7 +449,7 @@ pub(super) fn tell_judge(
     let text = notice.text(judge);
     match reach {
         Reach::Inbox(judge) => Ok(Delivery::Sent(sessions.send(&judge.inbox, &text)?)),
-        Reach::Idle(judge) => resume(store, sessions, judge, &text),
+        Reach::Idle(judge) => resume(store, sessions, starter, judge, notice, &text),
     }
 }
 
@@ -439,7 +460,9 @@ pub(super) fn tell_judge(
 fn resume(
     store: &Store,
     sessions: &crate::inbox::Sessions,
+    starter: &Starter,
     judge: &Judge,
+    notice: &Notice,
     text: &str,
 ) -> Result<Delivery> {
     let path = judge_lock(&store.dir);
@@ -450,8 +473,8 @@ fn resume(
     if running.iter().any(|run| run.session_id == judge.session) {
         return Ok(Delivery::Sent(sessions.send(&judge.inbox, text)?));
     }
-    let message = sessions.starter.message_file(&judge.session, text)?;
-    sessions.starter.start(
+    let message = starter.message_file(&judge.session, text, &notice.matters)?;
+    starter.start(
         Start::Resume {
             project: &store.project,
             session: &judge.session,
@@ -474,20 +497,21 @@ pub enum Started {
 }
 
 /// Starts a judge session for the project with `builds agent run --role
-/// judge`, in a process of its own, unless one is starting.
+/// judge`, in a process of its own, unless one is starting. The check is made
+/// under the judge lock, which the process inherits.
 pub fn start(
     store: &Store,
-    sessions: &crate::inbox::Sessions,
+    starter: &Starter,
     running: &[crate::claude_sessions::Running],
 ) -> Result<Started> {
-    if is_starting(&*store.open_existing()?, running)? {
-        return Ok(Started::Starting);
-    }
     let Some(lock) = crate::flock::try_lock_creating(&judge_lock(&store.dir), libc::LOCK_EX)?
     else {
         return Ok(Started::Starting);
     };
-    sessions.starter.start(
+    if is_starting(&*store.open_existing()?, running)? {
+        return Ok(Started::Starting);
+    }
+    starter.start(
         Start::New {
             project: &store.project,
         },
@@ -502,7 +526,7 @@ pub fn start(
 pub fn tell(
     store: &Store,
     stamp: &Stamp,
-    sessions: &crate::inbox::Sessions,
+    (sessions, starter): (&crate::inbox::Sessions, &Starter),
     running: &[crate::claude_sessions::Running],
     notice: &Notice,
 ) -> Result<String> {
@@ -515,7 +539,7 @@ pub fn tell(
     );
     let asked = &notice.asked;
     let Some(reach) = reach(&db, sessions, running)? else {
-        return Ok(match start(store, sessions, running)? {
+        return Ok(match start(store, starter, running)? {
             Started::Started => format!(
                 "Project {project} has no judge, so builds started one. It settles {asked} when it runs `builds judge listen`. {waits}"
             ),
@@ -531,26 +555,32 @@ pub fn tell(
             judge.by
         ));
     }
-    Ok(match tell_judge(store, sessions, &reach, notice)? {
-        delivery @ (Delivery::Sent(Sent::Delivered | Sent::Queued) | Delivery::Resumed) => {
-            judge_told::record(store, stamp, &notice.matters, &judge.session)?;
-            format!(
-                "builds told the judge of project {project} ({}) {asked}. {}{waits}",
+    Ok(
+        match tell_judge(store, sessions, starter, &reach, notice)? {
+            delivery @ Delivery::Sent(Sent::Delivered | Sent::Queued) => {
+                judge_told::record(store, stamp, &notice.matters, &judge.session)?;
+                format!(
+                    "builds told the judge of project {project} ({}) {asked}. {}{waits}",
+                    judge.by,
+                    delivery.notice()
+                )
+            }
+            Delivery::Resumed => format!(
+                "builds resumed the idle judge of project {project} ({}) with {asked}. {waits}",
+                judge.by
+            ),
+            Delivery::Busy => format!(
+                "builds is resuming the judge of project {project} ({}) for another notice, so it has not told it {asked} yet: builds tells it once it runs. {waits}",
+                judge.by
+            ),
+            Delivery::Sent(Sent::Gone) => format!(
+                "The judge of project {project} ({}) runs, but its inbox is gone, so builds told nobody, and only the judge settles: tell the judge to run `builds judge listen --project {project} --by {}` again, which sends it {asked}, then {}",
                 judge.by,
-                delivery.notice()
-            )
-        }
-        Delivery::Busy => format!(
-            "builds is resuming the judge of project {project} ({}) for another notice, so it has not told it {asked} yet: builds tells it once it runs. {waits}",
-            judge.by
-        ),
-        Delivery::Sent(Sent::Gone) => format!(
-            "The judge of project {project} ({}) runs, but its inbox is gone, so builds told nobody, and only the judge settles: tell the judge to run `builds judge listen --project {project} --by {}` again, which sends it {asked}, then {}",
-            judge.by,
-            judge.by,
-            waits.replacen("Run", "run", 1)
-        ),
-    })
+                judge.by,
+                waits.replacen("Run", "run", 1)
+            ),
+        },
+    )
 }
 
 impl Delivery {
@@ -558,7 +588,7 @@ impl Delivery {
     pub fn notice(self) -> &'static str {
         match self {
             Delivery::Sent(sent) => sent.resume_notice(),
-            Delivery::Resumed => "The judge's session was idle, so builds resumed it. ",
+            Delivery::Resumed => "",
             Delivery::Busy => "",
         }
     }
@@ -971,6 +1001,7 @@ pub fn listen_command(
     let store = Store::named(&tool.places, project)?;
     let stamp = Stamp::resolve(tool.now, args, cwd)?;
     let sessions = tool.sessions();
+    let starter = tool.judge_starter();
     let running = running_claude(&sessions)?;
     store.write(&stamp, "judge listen", |db| {
         listen(db, inbox, caller, &stamp)
@@ -978,7 +1009,7 @@ pub fn listen_command(
     let mut said = format!(
         "This session judges project {project}. Builds sends it each review finding to settle.\n"
     );
-    for line in judge_told::tell_waiting(&store, &stamp, &sessions, &running)? {
+    for line in judge_told::tell_waiting(&store, &stamp, (&sessions, &starter), &running)? {
         said.push_str(&line);
         said.push('\n');
     }
@@ -1001,18 +1032,14 @@ pub(super) fn ended(
     sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
 ) -> Result<Option<Judge>> {
-    let Some(judge) = last(db)? else {
+    let Some(judge) = registered(db)? else {
         return Ok(None);
     };
-    let runs = running
-        .iter()
-        .any(|session| session.session_id == judge.session);
-    Ok(match crate::agent_record::read(db, &judge.session)? {
-        Some(agent) if agent.work == crate::agent_record::Work::Judge => {
-            (!runs && agent.context.is_some_and(|context| context.past_handoff())).then_some(judge)
-        }
-        _ => listening(db, sessions, running)?.is_none().then_some(judge),
-    })
+    let ended = match recorded(db, &judge.session, running)? {
+        Some(Recorded { runs, past_handoff }) => !runs && past_handoff,
+        None => listening(db, sessions, running)?.is_none(),
+    };
+    Ok(ended.then_some(judge))
 }
 
 #[cfg(test)]

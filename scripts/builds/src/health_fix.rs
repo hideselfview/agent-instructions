@@ -317,6 +317,7 @@ pub fn tell_judges(
     running: &crate::health::ClaudeSessions,
 ) -> Vec<String> {
     let sessions = tool.sessions();
+    let starter = tool.judge_starter();
     let running = match running {
         Ok(running) => running,
         Err(error) => {
@@ -336,9 +337,16 @@ pub fn tell_judges(
             .and_then(|forgot| {
                 lines.extend(forgot);
                 lines.extend(crate::review::judge_told::start_missing(
-                    store, &sessions, running,
+                    store,
+                    (&sessions, &starter),
+                    running,
                 )?);
-                crate::review::judge_told::tell_waiting(store, &stamp, &sessions, running)
+                crate::review::judge_told::tell_waiting(
+                    store,
+                    &stamp,
+                    (&sessions, &starter),
+                    running,
+                )
             })
             .and_then(|mut told| {
                 told.extend(crate::review::judge_ack::tell_outdated(

@@ -116,7 +116,7 @@ fn telling_the_judge_of_findings_records_each_one() {
     let said = judge::tell(
         &r.demo.store,
         &stamp("tester"),
-        &r.demo.tool.sessions(),
+        (&r.demo.tool.sessions(), &r.demo.tool.judge_starter()),
         &crate::testing::running_claude(&r.demo.tool.places),
         &notice,
     )
@@ -345,7 +345,7 @@ fn health_forgets_a_judge_a_session_registered_when_the_session_ends_and_starts_
     );
     assert!(lines[1].contains("so builds started one"), "{lines:?}");
     assert_eq!(
-        r.demo.tool.sessions().starter.started(),
+        r.demo.tool.judge_starter().started(),
         ["agent run --role judge --project demo --by builds"]
     );
     let kept: i64 = r
@@ -513,7 +513,6 @@ fn recorded_judge(r: &Reviewed, session: &str, tokens: u64) {
         model: "m".to_string(),
         tier: crate::model_tier::Tier::Strongest,
         folder: "/r".to_string(),
-        brief: None,
         started_at: 5,
         started_by: "builds".to_string(),
         items: Vec::new(),
@@ -569,9 +568,11 @@ fn an_idle_recorded_judge_is_resumed_with_the_notice_and_a_second_notice_waits_f
     let r = reviewed("told-resume", Some(&caller("s1", "a1")));
     recorded_judge(&r, "j-idle", 1000);
     let said = r.tell();
-    assert!(said.contains("told the judge of project demo"), "{said}");
-    assert!(said.contains("resumed it"), "{said}");
-    let starts = r.demo.tool.sessions().starter.started();
+    assert!(
+        said.contains("resumed the idle judge of project demo"),
+        "{said}"
+    );
+    let starts = r.demo.tool.judge_starter().started();
     assert_eq!(starts.len(), 1, "{starts:?}");
     assert!(
         starts[0].starts_with("agent resume j-idle --message-file "),
@@ -584,7 +585,13 @@ fn an_idle_recorded_judge_is_resumed_with_the_notice_and_a_second_notice_waits_f
         .unwrap();
     let message = std::fs::read_to_string(message_file).unwrap();
     assert!(message.starts_with("You judge project demo"), "{message}");
-    assert_eq!(told_sessions(&r, r.finding, "settle"), ["j-idle"]);
+    // The resumed process marks the matters told once it has the notice, so
+    // the resume that fails leaves them untold.
+    assert!(told_sessions(&r, r.finding, "settle").is_empty());
+    assert_eq!(
+        crate::review::judge_start::matters_of(Path::new(message_file)).unwrap(),
+        Some(vec![(r.finding, Matter::Settle)])
+    );
 
     // Another resume holds the judge lock: the notice stays untold.
     let other = another_review(&r, 2, "work2");
@@ -599,15 +606,19 @@ fn an_idle_recorded_judge_is_resumed_with_the_notice_and_a_second_notice_waits_f
         "{lines:?}"
     );
     assert!(told_sessions(&r, other, "settle").is_empty());
-    assert_eq!(r.demo.tool.sessions().starter.started().len(), 1);
+    assert_eq!(r.demo.tool.judge_starter().started().len(), 1);
     drop(held);
-    // Once the lock is free, the next send resumes the judge with it.
+    // Once the lock is free, the next send resumes the judge again.
     let lines = health(&r);
     assert!(
-        lines.iter().any(|line| line.contains("resumed it")),
+        lines
+            .iter()
+            .any(|line| line.contains("resumed the idle judge")),
         "{lines:?}"
     );
-    assert_eq!(told_sessions(&r, other, "settle"), ["j-idle"]);
+    // A test's starter holds no lock after it starts, so each of the two
+    // untold notices, the first review's and the second's, resumes the judge.
+    assert_eq!(r.demo.tool.judge_starter().started().len(), 3);
 }
 
 #[test]
@@ -617,7 +628,7 @@ fn a_recorded_judge_past_the_handoff_size_is_replaced_by_a_new_one() {
     let said = r.tell();
     assert!(said.contains("so builds started one"), "{said}");
     assert_eq!(
-        r.demo.tool.sessions().starter.started(),
+        r.demo.tool.judge_starter().started(),
         ["agent run --role judge --project demo --by builds"]
     );
 }

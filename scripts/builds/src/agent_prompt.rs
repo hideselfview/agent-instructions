@@ -50,15 +50,24 @@ pub struct Opening<'a> {
     pub project: &'a str,
     pub description: &'a str,
     pub work: &'a Work,
-    pub items: &'a [Item<'a>],
-    /// None for a judge, which is given no brief.
-    pub brief: Option<&'a Brief<'a>>,
+    pub task: Task<'a>,
     /// The coordinator's own words for this start, after the brief.
     pub message: Option<&'a str>,
     pub hard_limits_file: &'a str,
     pub hard_limits: &'a str,
     pub trailer: &'a str,
     pub scratch: &'a str,
+}
+
+/// What an agent is given to work on.
+pub enum Task<'a> {
+    /// Items, and the brief they run with or the planner's brief.
+    Items {
+        items: &'a [Item<'a>],
+        brief: &'a Brief<'a>,
+    },
+    /// A judge works on what builds sends it.
+    Judge,
 }
 
 /// An item, by its id and its `builds item show` text.
@@ -117,12 +126,12 @@ impl Opening<'_> {
             self.description.trim_end().to_string(),
             self.work.role().line(self.project),
         ];
-        if let Work::Implementing { places: held } = self.work {
-            let ids: Vec<u32> = self.items.iter().map(|item| item.id).collect();
-            parts.push(places(self.project, held, &ids));
-        }
-        if let Some(brief) = self.brief {
-            parts.push(items_and_brief(self.items, brief));
+        if let Task::Items { items, brief } = &self.task {
+            if let Work::Implementing { places: held, .. } = self.work {
+                let ids: Vec<u32> = items.iter().map(|item| item.id).collect();
+                parts.push(places(self.project, held, &ids));
+            }
+            parts.push(items_and_brief(items, brief));
         }
         if let Some(message) = self.message {
             parts.push(message.trim_end().to_string());

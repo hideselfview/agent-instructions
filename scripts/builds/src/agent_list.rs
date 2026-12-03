@@ -147,7 +147,7 @@ pub fn show(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result
     ));
     say(format!("items: {}", items_words(&agent)));
     say(format!("folder: {}", agent.folder));
-    if let Some(brief) = &agent.brief {
+    if let Some(brief) = agent.work.brief() {
         say(format!("brief: {brief}"));
     }
     for place in agent.work.places() {

@@ -113,7 +113,7 @@ pub fn command(
         command.env_remove(name);
     }
     // The judge lock that a builds process passed on stays with that process.
-    command.env_remove(crate::inbox::starter::HELD_LOCK);
+    command.env_remove(crate::review::judge_start::HELD_LOCK);
     Ok(command)
 }
 

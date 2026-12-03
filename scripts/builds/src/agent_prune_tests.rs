@@ -22,8 +22,13 @@ fn process(at: i64) -> Process {
 
 fn work(role: AgentRole) -> Work {
     match role {
-        AgentRole::Implementing => Work::Implementing { places: Vec::new() },
-        AgentRole::Planner => Work::Planner,
+        AgentRole::Implementing => Work::Implementing {
+            places: Vec::new(),
+            brief: "b.md".into(),
+        },
+        AgentRole::Planner => Work::Planner {
+            brief: "b.md".into(),
+        },
         AgentRole::Judge => Work::Judge,
     }
 }
@@ -38,7 +43,6 @@ fn record(demo: &Demo, session: &str, role: AgentRole, items: &[u32], at: i64, t
         model: "claude-opus-5-5".into(),
         tier: Tier::Strongest,
         folder: "/w".into(),
-        brief: Some("b.md".into()),
         started_at: at,
         started_by: "coordinator".into(),
         items: items.to_vec(),

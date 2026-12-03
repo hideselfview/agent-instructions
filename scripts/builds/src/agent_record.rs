@@ -51,11 +51,11 @@ pub struct Place {
 /// has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Work {
-    /// Builds items to a brief, in the worktree and branch of each repo the
+    /// Builds items to <brief>, in the worktree and branch of each repo the
     /// items run in. The first is the folder the agent runs in.
-    Implementing { places: Vec<Place> },
-    /// Writes a plan or briefs, and commits nothing.
-    Planner,
+    Implementing { places: Vec<Place>, brief: String },
+    /// Writes a plan or briefs, and commits nothing, to <brief>.
+    Planner { brief: String },
     /// Settles the findings of the project's reviews, in the folder of the
     /// project's rules checkout.
     Judge,
@@ -65,7 +65,7 @@ impl Work {
     pub fn role(&self) -> AgentRole {
         match self {
             Work::Implementing { .. } => AgentRole::Implementing,
-            Work::Planner => AgentRole::Planner,
+            Work::Planner { .. } => AgentRole::Planner,
             Work::Judge => AgentRole::Judge,
         }
     }
@@ -73,8 +73,16 @@ impl Work {
     /// The worktrees of an implementing agent; none for a planner or a judge.
     pub fn places(&self) -> &[Place] {
         match self {
-            Work::Implementing { places } => places,
-            Work::Planner | Work::Judge => &[],
+            Work::Implementing { places, .. } => places,
+            Work::Planner { .. } | Work::Judge => &[],
+        }
+    }
+
+    /// The brief the agent was given; none for a judge, which is given none.
+    pub fn brief(&self) -> Option<&str> {
+        match self {
+            Work::Implementing { brief, .. } | Work::Planner { brief } => Some(brief),
+            Work::Judge => None,
         }
     }
 }
@@ -91,8 +99,6 @@ pub struct Agent {
     pub model: String,
     pub tier: Tier,
     pub folder: String,
-    /// The brief it was given; None for a judge, which is given none.
-    pub brief: Option<String>,
     pub started_at: i64,
     pub started_by: String,
     pub items: Vec<u32>,
@@ -140,7 +146,7 @@ pub fn start(db: &Connection, agent: &Agent, process: &Process) -> Result<()> {
             agent.model,
             agent.tier.word(),
             agent.folder,
-            agent.brief,
+            agent.work.brief(),
             agent.started_at,
             agent.started_by,
         ],
@@ -284,6 +290,7 @@ pub fn forget_run(db: &Connection, session: &str) -> Result<()> {
 struct Row {
     agent: Agent,
     role: AgentRole,
+    brief: Option<String>,
 }
 
 fn row_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
@@ -294,16 +301,13 @@ fn row_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     let window: Option<i64> = row.get("context_window")?;
     Ok(Row {
         role,
+        brief: row.get("brief")?,
         agent: Agent {
             session: row.get("session")?,
-            work: match role {
-                AgentRole::Judge => Work::Judge,
-                AgentRole::Implementing | AgentRole::Planner => Work::Planner,
-            },
+            work: Work::Judge,
             model: row.get("model")?,
             tier: Tier::from_word(&tier).expect("agent.tier is checked"),
             folder: row.get("folder")?,
-            brief: row.get("brief")?,
             started_at: row.get("started_at")?,
             started_by: row.get("started_by")?,
             items: Vec::new(),
@@ -318,6 +322,16 @@ fn row_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
 /// <row>'s agent with its places and items.
 fn complete(db: &Connection, row: Row) -> Result<Agent> {
     let mut agent = row.agent;
+    // agent.brief is NULL exactly for a judge (agent_record.sql).
+    let column = row.brief;
+    let brief = || {
+        column
+            .clone()
+            .expect("a brief belongs to every agent but a judge")
+    };
+    if row.role == AgentRole::Planner {
+        agent.work = Work::Planner { brief: brief() };
+    }
     if row.role == AgentRole::Implementing {
         let mut statement = db
             .prepare(
@@ -334,7 +348,10 @@ fn complete(db: &Connection, row: Row) -> Result<Agent> {
             .sql()?
             .collect::<rusqlite::Result<Vec<_>>>()
             .sql()?;
-        agent.work = Work::Implementing { places };
+        agent.work = Work::Implementing {
+            places,
+            brief: brief(),
+        };
     }
     agent.items = items_of(db, &agent.session)?;
     Ok(agent)

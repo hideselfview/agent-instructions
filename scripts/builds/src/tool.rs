@@ -38,6 +38,9 @@ pub struct Tool {
     measured: HashMap<PathBuf, Measure>,
     /// How many folders the command deleted whole (`evict::Deleted`).
     pub deleted: crate::evict::Deleted,
+    /// The descriptor of the judge lock that the process which started this
+    /// command holds and passed on (`judge_start::HELD_LOCK`).
+    pub held_judge_lock: Option<i32>,
 }
 
 impl Tool {
@@ -68,6 +71,9 @@ impl Tool {
             changed,
             measured: HashMap::new(),
             deleted: Default::default(),
+            held_judge_lock: std::env::var(crate::review::judge_start::HELD_LOCK)
+                .ok()
+                .and_then(|text| text.parse().ok()),
         })
     }
 
@@ -146,7 +152,12 @@ impl Tool {
 
     /// How this machine reaches the agent sessions registered with builds.
     pub fn sessions(&self) -> crate::inbox::Sessions {
-        crate::inbox::Sessions::of(&self.places, &self.system).starting_with(&self.program)
+        crate::inbox::Sessions::of(&self.places, &self.system)
+    }
+
+    /// How this builds program starts the project judges' sessions.
+    pub fn judge_starter(&self) -> crate::review::judge_start::Starter {
+        crate::review::judge_start::Starter::new(&self.places, &self.program)
     }
 
     pub fn roots(&self) -> Result<Vec<Root>> {

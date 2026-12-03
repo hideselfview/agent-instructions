@@ -10,8 +10,7 @@ fn opening<'a>(
         project: "demo",
         description: "demo is a tool.\nIt runs here.\n",
         work,
-        items,
-        brief: Some(brief),
+        task: Task::Items { items, brief },
         message,
         hard_limits_file: "/rules/projects/demo.md",
         hard_limits: "- Never edit the main checkout.\n",
@@ -27,6 +26,7 @@ fn an_implementing_prompt_holds_each_part_in_the_order_the_prompt_prints_them() 
             worktree: "/w/side-3".into(),
             branch: "work".into(),
         }],
+        brief: "b.md".into(),
     };
     let items = [
         Item {
@@ -76,24 +76,40 @@ fn a_planner_prompt_names_the_coordinator_role_and_no_worktree() {
         name: "b.md",
         text: "Plan it.\n",
     };
-    let text = opening(&Work::Planner, &items, &brief, None).text();
+    let text = opening(
+        &Work::Planner {
+            brief: "b.md".into(),
+        },
+        &items,
+        &brief,
+        None,
+    )
+    .text();
     assert!(text.contains(
         "You are a planner of project demo. Run `builds ack --project demo --role coordinator` and read every part. Then do the items below as builds help workflow, WHAT A PLANNER DOES says."
     ));
     assert!(!text.contains("Your worktree"));
 }
 
-#[test]
-fn every_section_a_role_line_names_is_a_heading_of_the_workflow_page() {
+fn a_role_line_names_a_heading_of_the_workflow_page(role: AgentRole) {
     let headings = crate::help::sections(crate::help::WORKFLOW_HELP);
-    for role in [
-        AgentRole::Implementing,
-        AgentRole::Planner,
-        AgentRole::Judge,
-    ] {
-        assert!(headings.contains(&role.section()), "{}", role.section());
-        assert!(role.line("demo").contains(role.section()));
-    }
+    assert!(headings.contains(&role.section()), "{}", role.section());
+    assert!(role.line("demo").contains(role.section()));
+}
+
+#[test]
+fn the_implementing_line_names_a_heading_of_the_workflow_page() {
+    a_role_line_names_a_heading_of_the_workflow_page(AgentRole::Implementing);
+}
+
+#[test]
+fn the_planner_line_names_a_heading_of_the_workflow_page() {
+    a_role_line_names_a_heading_of_the_workflow_page(AgentRole::Planner);
+}
+
+#[test]
+fn the_judge_line_names_a_heading_of_the_workflow_page() {
+    a_role_line_names_a_heading_of_the_workflow_page(AgentRole::Judge);
 }
 
 #[test]
@@ -126,12 +142,8 @@ fn a_resume_message_adds_the_new_items_the_land_command_and_the_trailer() {
 
 #[test]
 fn a_judge_prompt_names_the_ack_the_listen_command_and_the_judging_section_and_has_no_brief() {
-    let unused = Brief {
-        name: "unused.md",
-        text: "unused",
-    };
-    let mut judge = opening(&Work::Judge, &[], &unused, None);
-    judge.brief = None;
+    let mut judge = opening(&Work::Judge, &[], &Brief { name: "", text: "" }, None);
+    judge.task = Task::Judge;
     let text = judge.text();
     assert!(
         text.contains("builds ack --project demo --role judge")
