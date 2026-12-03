@@ -222,8 +222,9 @@ impl Memory {
     }
 }
 
-/// How often a step held for memory reads the host's memory again.
-const MEMORY_POLL_SECONDS: u64 = 15;
+/// How often a step held for memory, or a job that waits for a host's memory
+/// to reserve (reservations.rs), reads the host's memory again.
+pub const MEMORY_POLL_SECONDS: u64 = 15;
 
 /// Holds a step while <host>'s memory is short (`Memory::short`) and
 /// returns true once it is not, as `wait_until_ready` holds a step for the

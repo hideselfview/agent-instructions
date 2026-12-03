@@ -48,7 +48,8 @@
 //! A waiting job sleeps in a kqueue that watches the folder and the processes
 //! that hold reservations (lock_wake.rs `Change`), and reads the ledger again
 //! when an entry is added or removed or a holder exits. A job that a host's
-//! memory keeps waiting also reads again every `MEMORY_POLL_SECONDS`, since
+//! memory keeps waiting also reads again every
+//! `host_memory::MEMORY_POLL_SECONDS`, since
 //! memory that no job reserved frees with no change to the ledger.
 
 use std::collections::HashMap;
@@ -640,10 +641,6 @@ fn read_available(ask: &Ask) -> Result<HashMap<String, u64>> {
     .collect()
 }
 
-/// How often a job that waits for a host's memory reads it again: memory
-/// that no job reserved frees with no change to the ledger.
-const MEMORY_POLL_SECONDS: u64 = 15;
-
 /// Joins the line, waits until a host of <ask> has room, and returns the
 /// reservation. <say> says that the job waits, at first and again each
 /// minute. Returns None when <stopped> says a takeover stopped this build
@@ -660,7 +657,7 @@ pub fn reserve(
         ask,
         say,
         stopped,
-        std::time::Duration::from_secs(MEMORY_POLL_SECONDS),
+        std::time::Duration::from_secs(crate::host_memory::MEMORY_POLL_SECONDS),
     )
 }
 
