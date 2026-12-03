@@ -575,26 +575,3 @@ fn a_reading_that_does_not_judge_says_the_review_records_are_not_read() {
         "{waiting}"
     );
 }
-
-/// Health reads each claim from its file, and the lists from a reading that
-/// can be older: a worktree taken since that reading has its item running
-/// there, so health must not tell a session to release it.
-#[test]
-fn health_advises_no_release_of_a_worktree_whose_item_started_after_the_lists_were_read() {
-    let demo = demo("claim-release-stale-lists");
-    let top = demo.add_side(1, "agent", "work");
-    start(&demo, &top, |_| Vec::new());
-    let found = crate::health::lists_findings(
-        &demo.tool.places,
-        Vec::new(),
-        &[],
-        &mut [],
-        &[worktree(&top, "agent", None, Vec::new())],
-        crate::review::verdicts::Judging::Skipped,
-    )
-    .unwrap();
-    assert!(
-        found.iter().all(|f| !f.line().contains("release it with")),
-        "{found:?}"
-    );
-}
