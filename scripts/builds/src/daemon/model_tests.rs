@@ -21,27 +21,7 @@ fn the_last_sample_is_the_reading_or_its_error() {
 #[test]
 fn a_side_worktree_the_daemon_has_not_read_fails_the_judgment() {
     let scratch = crate::testing::Scratch::new("daemon-claims-whole");
-    let tool = scratch.tool(0);
-    let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target 1G\n");
-    let origin = scratch.dir.join("origin.git").display().to_string();
-    crate::testing::git(&scratch.dir, &["init", "-q", "--bare", &origin]);
-    crate::testing::git(&main, &["remote", "add", "origin", &origin]);
-    crate::testing::git(&main, &["push", "-q", "origin", "main"]);
-    crate::worktree::cmd_new(
-        &tool,
-        &crate::testing::no_ssh(),
-        &crate::args::Args::of(
-            crate::command::Command::New,
-            &[
-                main.display().to_string(),
-                "--for".to_string(),
-                "agent".to_string(),
-            ],
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let (tool, _) = crate::testing::demo_with_a_side(&scratch);
     let roots = tool.roots().unwrap();
     let commits = crate::procs::GitCommits::default();
     let unread = claimed_of(&roots, &HashMap::new(), &[], &commits)

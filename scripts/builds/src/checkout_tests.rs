@@ -1,34 +1,6 @@
 use super::*;
-use crate::testing::{Scratch, git, repo};
+use crate::testing::{Scratch, repo};
 use std::os::unix::fs::PermissionsExt;
-
-/// A repo `demo` pushed to a bare origin, with `side-1` claimed.
-fn demo_with_a_side(scratch: &Scratch) -> (crate::tool::Tool, PathBuf) {
-    let tool = scratch.tool(0);
-    let main = scratch.dir.join("demo");
-    repo(&main, "target 1G\n");
-    let origin = scratch.dir.join("origin.git");
-    let origin_path = origin.display().to_string();
-    git(&scratch.dir, &["init", "-q", "--bare", &origin_path]);
-    git(&main, &["remote", "add", "origin", &origin_path]);
-    git(&main, &["push", "-q", "origin", "main"]);
-    crate::worktree::cmd_new(
-        &tool,
-        &crate::testing::no_ssh(),
-        &crate::args::Args::of(
-            crate::command::Command::New,
-            &[
-                main.display().to_string(),
-                "--for".to_string(),
-                "agent".to_string(),
-            ],
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let top = scratch.dir.join("demo-worktrees/side-1");
-    (tool, top)
-}
 
 fn mode(path: &Path, bits: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
@@ -56,7 +28,7 @@ fn roots_while_closed(tool: &crate::tool::Tool, path: &Path) -> String {
 #[test]
 fn a_worktree_whose_git_dir_git_cannot_open_fails_the_read_of_the_roots() {
     let scratch = Scratch::new("checkout-unreadable-git-dir");
-    let (tool, top) = demo_with_a_side(&scratch);
+    let (tool, top) = crate::testing::demo_with_a_side(&scratch);
     let text = roots_while_closed(&tool, &scratch.dir.join("demo/.git/worktrees/side-1"));
     assert!(text.contains(&top.display().to_string()), "{text}");
 }
@@ -65,7 +37,7 @@ fn a_worktree_whose_git_dir_git_cannot_open_fails_the_read_of_the_roots() {
 #[test]
 fn a_worktree_folder_that_cannot_be_searched_fails_the_read_of_the_roots() {
     let scratch = Scratch::new("checkout-unsearchable-folder");
-    let (tool, top) = demo_with_a_side(&scratch);
+    let (tool, top) = crate::testing::demo_with_a_side(&scratch);
     let text = roots_while_closed(&tool, &top);
     assert!(text.contains(&top.display().to_string()), "{text}");
 }

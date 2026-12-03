@@ -2531,29 +2531,7 @@ mod tests {
     #[test]
     fn a_claim_health_cannot_release_is_a_claim_finding_in_the_json_report() {
         let scratch = crate::testing::Scratch::new("health-unreadable-claim");
-        let tool = scratch.tool(0);
-        let main = scratch.dir.join("demo");
-        crate::testing::repo(&main, "target 1G\n");
-        let origin = scratch.dir.join("origin.git");
-        let origin_path = origin.display().to_string();
-        crate::testing::git(&scratch.dir, &["init", "-q", "--bare", &origin_path]);
-        crate::testing::git(&main, &["remote", "add", "origin", &origin_path]);
-        crate::testing::git(&main, &["push", "-q", "origin", "main"]);
-        crate::worktree::cmd_new(
-            &tool,
-            &crate::testing::no_ssh(),
-            &crate::args::Args::of(
-                crate::command::Command::New,
-                &[
-                    main.display().to_string(),
-                    "--for".to_string(),
-                    "agent".to_string(),
-                ],
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let top = scratch.dir.join("demo-worktrees/side-1");
+        let (tool, top) = crate::testing::demo_with_a_side(&scratch);
         let checkout = crate::checkout::Checkout::find(&top.display().to_string()).unwrap();
         std::fs::write(checkout.claim_file(), "agent\tnot-a-date\n").unwrap();
 
@@ -2618,28 +2596,7 @@ mod tests {
     #[test]
     fn a_claim_health_cannot_read_fails_the_reading() {
         let scratch = crate::testing::Scratch::new("health-claims-whole");
-        let tool = scratch.tool(0);
-        let main = scratch.dir.join("demo");
-        crate::testing::repo(&main, "target 1G\n");
-        let origin = scratch.dir.join("origin.git").display().to_string();
-        crate::testing::git(&scratch.dir, &["init", "-q", "--bare", &origin]);
-        crate::testing::git(&main, &["remote", "add", "origin", &origin]);
-        crate::testing::git(&main, &["push", "-q", "origin", "main"]);
-        crate::worktree::cmd_new(
-            &tool,
-            &crate::testing::no_ssh(),
-            &crate::args::Args::of(
-                crate::command::Command::New,
-                &[
-                    main.display().to_string(),
-                    "--for".to_string(),
-                    "agent".to_string(),
-                ],
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let top = scratch.dir.join("demo-worktrees/side-1");
+        let (tool, top) = crate::testing::demo_with_a_side(&scratch);
         let checkout = crate::checkout::Checkout::find(&top.display().to_string()).unwrap();
         std::fs::write(checkout.claim_file(), "agent\tnot-a-date\n").unwrap();
         let Err(error) = read_health(

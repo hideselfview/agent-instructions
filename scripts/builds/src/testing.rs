@@ -631,3 +631,31 @@ pub fn pinned_programs(bin: &Path, home: &Path) -> crate::programs::Pinned {
     let builds = started_builds(bin, version);
     pinned(crate::programs::pin(home, &builds, version).expect("the scratch folder is writable"))
 }
+
+/// A repo `demo` pushed to a bare origin, with `side-1` claimed.
+pub fn demo_with_a_side(scratch: &Scratch) -> (Tool, PathBuf) {
+    let tool = scratch.tool(0);
+    let main = scratch.dir.join("demo");
+    repo(&main, "target 1G\n");
+    let origin = scratch.dir.join("origin.git");
+    let origin_path = origin.display().to_string();
+    git(&scratch.dir, &["init", "-q", "--bare", &origin_path]);
+    git(&main, &["remote", "add", "origin", &origin_path]);
+    git(&main, &["push", "-q", "origin", "main"]);
+    crate::worktree::cmd_new(
+        &tool,
+        &no_ssh(),
+        &crate::args::Args::of(
+            crate::command::Command::New,
+            &[
+                main.display().to_string(),
+                "--for".to_string(),
+                "agent".to_string(),
+            ],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let top = scratch.dir.join("demo-worktrees/side-1");
+    (tool, top)
+}
