@@ -94,7 +94,7 @@ pub const IDLE_MINUTES: i64 = 60;
 
 /// Whether a host must have unreserved cores for the lane's build step
 /// (reservations.rs) to take a new checkout.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Room {
     /// The host's unreserved cores cover the step: a host without them would
     /// only make the checkout's builds wait.
@@ -272,8 +272,13 @@ pub enum Grew {
     /// The lane's builds have a checkout each, or the lane has the most.
     Unneeded,
     /// Builds wait and no host can take a checkout: <reason> says how many
-    /// wait for how many checkouts, and <lacks> what each host lacks.
-    NoHost { reason: String, lacks: Vec<String> },
+    /// wait for how many checkouts, <lacks> what each host lacks, and <room>
+    /// the cores this Mac needs for the checkout, as the hosts did.
+    NoHost {
+        reason: String,
+        lacks: Vec<String>,
+        room: Room,
+    },
 }
 
 /// Adds a checkout of <at>'s lane on a host for a build that joined the queue
@@ -359,7 +364,11 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
         lane.word(),
         lacks.join("; ")
     ));
-    Ok(Grew::NoHost { reason, lacks })
+    Ok(Grew::NoHost {
+        reason,
+        lacks,
+        room,
+    })
 }
 
 /// Adds a checkout of <at>'s lane on <fit>'s host, which `fitting` says can

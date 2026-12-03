@@ -1187,10 +1187,11 @@ fn acquire(
                 lane.word()
             ));
             if let Some(growth) = grows {
-                growth.fall_back(
-                    crate::lane_size::grow(at, growth.floor_kib, crate::app_timing::now())?,
-                    crate::lane_size::Room::Required,
-                )?;
+                growth.fall_back(crate::lane_size::grow(
+                    at,
+                    growth.floor_kib,
+                    crate::app_timing::now(),
+                )?)?;
             }
         }
         queue.wait_for_turn(&ticket.name)?;
@@ -1311,14 +1312,15 @@ pub struct Growth<'a> {
 impl Growth<'_> {
     /// What a build does with the result of growing the lane on a host: when
     /// no host could take a checkout, it asks this Mac to, if its caller can
-    /// make one here, on the terms of <room>. Returns what every host lacked
-    /// when no checkout was added, and nothing otherwise.
-    fn fall_back(
-        &self,
-        grew: crate::lane_size::Grew,
-        room: crate::lane_size::Room,
-    ) -> Result<Vec<String>> {
-        let crate::lane_size::Grew::NoHost { reason, mut lacks } = grew else {
+    /// make one here, on the room terms the hosts had. Returns what every
+    /// host lacked when no checkout was added, and nothing otherwise.
+    fn fall_back(&self, grew: crate::lane_size::Grew) -> Result<Vec<String>> {
+        let crate::lane_size::Grew::NoHost {
+            reason,
+            mut lacks,
+            room,
+        } = grew
+        else {
             return Ok(Vec::new());
         };
         if let Some(here) = self.here {
@@ -1475,10 +1477,7 @@ fn take_in(
     {
         // The lane lost its checkouts (builds removes an idle one), so the
         // build adds one as a waiting build does, on any host with the disk.
-        lacks = growth.fall_back(
-            crate::lane_size::grow_empty(at, growth.floor_kib, now)?,
-            crate::lane_size::Room::Optional,
-        )?;
+        lacks = growth.fall_back(crate::lane_size::grow_empty(at, growth.floor_kib, now)?)?;
     }
     let has_one = places
         .app_checkouts_of(repo, lane)?
