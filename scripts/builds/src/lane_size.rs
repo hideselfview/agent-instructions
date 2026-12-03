@@ -102,17 +102,6 @@ enum Room {
     Optional,
 }
 
-/// The job whose cores a build of <lane> reserves for its largest step: the
-/// cores a host needs unreserved to take a checkout of the lane
-/// (app_build.rs `job_of`).
-fn step_job(lane: Lane) -> Job {
-    if lane == Lane::ANDROID {
-        Job::Gradle
-    } else {
-        Job::Xcodebuild
-    }
-}
-
 /// A host that may take a checkout: what `fitting_hosts` returns for it.
 #[derive(Clone)]
 struct Fit {
@@ -630,7 +619,7 @@ struct Judged<'a> {
 /// The hosts that may take a checkout of <lane>, the one with the most
 /// unreserved cores first: of the hosts in <probes>, those that answer, take
 /// jobs, are Macs, are not in `refusing`, have
-/// unreserved cores for the lane's build step (`step_job`) when `room`
+/// unreserved cores for the lane's build step (`Job::of_lane`) when `room`
 /// requires it, and would keep their free disk above <floor_kib> with one more
 /// checkout of the lane, which takes only what its clone does not share
 /// (`new_checkout_kib`) on a host in `cloning`. With them, what each other
@@ -661,12 +650,13 @@ fn fitting_hosts(
         let free = unreserved
             .iter()
             .find(|(name, _)| *name == host.name)
-            .map_or(0, |(_, free)| *free);
+            .map(|(_, free)| *free)
+            .expect("`fitting` gives every host that answered its unreserved cores");
         let need = Capacity {
             host: host.name.clone(),
             cores: probe.cores,
         }
-        .request(step_job(lane));
+        .request(Job::of_lane(lane));
         if probe.platform.os != crate::host_platform::Os::Mac {
             lacks.push(format!(
                 "{} runs {}, and app builds run only on a Mac",

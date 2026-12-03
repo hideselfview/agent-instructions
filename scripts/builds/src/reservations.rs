@@ -73,6 +73,16 @@ impl Job {
         }
     }
 
+    /// The job of the largest step of an app build in <lane>: Gradle for the
+    /// android lane, xcodebuild for any other.
+    pub fn of_lane(lane: crate::lane::Lane) -> Job {
+        if lane == crate::lane::Lane::ANDROID {
+            Job::Gradle
+        } else {
+            Job::Xcodebuild
+        }
+    }
+
     fn word(self) -> &'static str {
         match self {
             Job::Cargo => "cargo",

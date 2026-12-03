@@ -1025,10 +1025,8 @@ fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
     use crate::reservations::Job;
     if step.simulator.is_some() || kind == StepKind::Shots {
         Job::Simulator
-    } else if step.lane == Lane::ANDROID {
-        Job::Gradle
     } else {
-        Job::Xcodebuild
+        Job::of_lane(step.lane)
     }
 }
 

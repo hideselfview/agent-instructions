@@ -153,8 +153,10 @@ The spec uses these words:
 - builds refuses an app build that names every shot of a lane, except as an
   explicit full run, and a step that only CI runs.
 - App builds run in app checkouts that builds hands to no agent. builds adds app
-  checkouts while builds wait and removes the ones it added once nothing uses
-  them. Each agent keeps one app checkout per lane, so its later builds are
+  checkouts while builds wait, on the host with the most unreserved cores, and
+  removes the ones it added once nothing uses them, except a lane's warmest
+  checkout on a host that has run its builds. A build in a lane with no checkout
+  adds one. Each agent keeps one app checkout per lane, so its later builds are
   incremental and wait in no queue.
 - Nobody edits in an app checkout. A build of a dirty app checkout fails, and so
   does a build whose steps change a file of the commit it builds.
