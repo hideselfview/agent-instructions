@@ -499,3 +499,40 @@ fn a_process_with_a_connection_open_cannot_wait_for_its_lanes() {
     drop(connection);
     require_no_connection("its lanes").unwrap();
 }
+
+#[test]
+fn a_stop_signal_ends_a_wait_at_a_closed_gate() {
+    let scratch = Scratch::new("install-gate-stopped");
+    let places = scratch.places();
+    let (closer, install) = closing(&places);
+    assert_eq!(next(&install), Event::Done(true));
+    let closed = closer.join().unwrap();
+    crate::lock::end_on_stop_signals();
+    let (events, waiter) = channel();
+    let waiting = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            let listing = PerConnection::new(places, 51, "item list", "10:00:00").unwrap();
+            let taken = listing.take_saying(&mut |line| events.send(Ok(line.to_string())).unwrap());
+            events
+                .send(Err(taken.err().map(|fault| fault.text())))
+                .unwrap();
+        })
+    };
+    assert_eq!(
+        waiter.recv_timeout(PATIENCE).unwrap(),
+        Ok(WAITS_FOR_MOVE.to_string())
+    );
+    let sent = std::time::Instant::now();
+    // kill() sends the signal to the process, as a supervisor's does.
+    assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGTERM) }, 0);
+    let ended = waiter.recv_timeout(Duration::from_secs(1)).unwrap();
+    let said = ended.unwrap_err().expect("the wait fails");
+    assert!(
+        said.contains("stopped on SIGTERM while it waited for the lock on"),
+        "{said}"
+    );
+    assert!(sent.elapsed() < Duration::from_secs(1));
+    waiting.join().unwrap();
+    drop(closed);
+}

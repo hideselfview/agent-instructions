@@ -68,9 +68,13 @@ pub fn lock_io(file: &File, how: libc::c_int) -> std::io::Result<()> {
 }
 
 /// Takes <how> (`LOCK_SH` or `LOCK_EX`) on <file>, the file at <path>,
-/// waiting while another process holds a lock that keeps this one out.
+/// waiting while another process holds a lock that keeps this one out. A
+/// stop signal ends the wait with a failure (lock_wake.rs `lock_until_stopped`).
 pub fn lock(file: &File, how: libc::c_int, path: &Path) -> Result<()> {
-    lock_io(file, how).map_err(|error| failed(path, error))
+    if try_lock(file, how, path)? {
+        return Ok(());
+    }
+    crate::lock_wake::lock_until_stopped(file, how, path)
 }
 
 /// Tries to take <how> (`LOCK_SH` or `LOCK_EX`) on <file>: returns false at

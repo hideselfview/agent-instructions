@@ -123,10 +123,23 @@ impl Wake {
         if write < 0 {
             fail!("starting a wait: {}", std::io::Error::last_os_error());
         }
+        let opened = File::open(&path);
+        self.block_on_file(opened, write, generation, mode, shared);
+        Ok(())
+    }
+
+    /// Starts a thread that waits for the lock on <file>, as `block_on` does.
+    fn block_on_file(
+        &self,
+        opened: std::io::Result<File>,
+        write: libc::c_int,
+        generation: u64,
+        mode: libc::c_int,
+        shared: Arc<Mutex<Shared>>,
+    ) {
         let reports = self.reports.clone();
         std::thread::spawn(move || {
-            let locked = File::open(&path)
-                .and_then(|file| crate::flock::lock_io(&file, mode).map(|()| file));
+            let locked = opened.and_then(|file| crate::flock::lock_io(&file, mode).map(|()| file));
             {
                 let shared = shared.lock().expect("no panic holding it");
                 // A report that is not wanted drops here, with its lock.
@@ -141,6 +154,23 @@ impl Wake {
             }
             unsafe { libc::close(write) };
         });
+    }
+
+    #[cfg(target_os = "macos")]
+    /// Starts a thread that waits for the lock on a copy of <file>'s
+    /// descriptor, which names the same open file, so the lock is <file>'s.
+    pub fn block_on_copy(
+        &self,
+        file: &File,
+        generation: u64,
+        mode: libc::c_int,
+        shared: Arc<Mutex<Shared>>,
+    ) -> Result<()> {
+        let write = unsafe { libc::fcntl(self.write, libc::F_DUPFD_CLOEXEC, 0) };
+        if write < 0 {
+            fail!("starting a wait: {}", std::io::Error::last_os_error());
+        }
+        self.block_on_file(file.try_clone(), write, generation, mode, shared);
         Ok(())
     }
 
@@ -181,6 +211,48 @@ impl Wake {
                 .expect("a thread sends its report before its byte")
         })
     }
+}
+
+/// Takes <how> on <file>, the file at <path>, once no other process holds a
+/// lock that keeps it out, or fails once this process gets a stop signal,
+/// saying the build stopped while it waited for the lock (lock.rs
+/// `refuse_when_stopped`). A thread blocks in `flock` on a copy of <file>'s
+/// descriptor, and the waiter sleeps in a kqueue that counts the stop
+/// signals, so a stop signal ends a wait whatever the signal handlers do
+/// with a blocked system call.
+#[cfg(target_os = "macos")]
+pub fn lock_until_stopped(file: &File, how: libc::c_int, path: &std::path::Path) -> Result<()> {
+    let wake = Wake::new(libc::SIGUSR2)?;
+    let shared = Arc::new(Mutex::new(Shared {
+        current: std::iter::once(0).collect(),
+        open: true,
+    }));
+    wake.block_on_copy(file, 0, how, shared.clone())?;
+    let taken = (|| -> Result<()> {
+        loop {
+            crate::lock::refuse_when_stopped(&format!(
+                "waited for the lock on {}",
+                path.display()
+            ))?;
+            if wake.wait()?.ready
+                && let Some((_, locked)) = wake.message()
+            {
+                return match locked {
+                    Ok(_) => Ok(()),
+                    Err(error) => fail!("locking {}: {error}", path.display()),
+                };
+            }
+        }
+    })();
+    wake.end(&shared);
+    taken
+}
+
+/// Off macOS no kqueue waits: the lock waits in `flock`.
+#[cfg(not(target_os = "macos"))]
+pub fn lock_until_stopped(file: &File, how: libc::c_int, path: &std::path::Path) -> Result<()> {
+    crate::flock::lock_io(file, how)
+        .map_err(|error| crate::fail::Fail::Message(format!("locking {}: {error}", path.display())))
 }
 
 /// Waits for the exclusive lock on <file>, which exists, and returns the
