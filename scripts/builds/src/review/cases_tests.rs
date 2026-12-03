@@ -30,7 +30,7 @@ fn a_clean_case_with_an_unreadable_file_header_is_refused_before_writing() {
     assert!(error.contains("could not read a file path"), "{error}");
     assert!(!scratch.dir.join(DIR).join(name).exists());
 }
-use crate::review::fakes::{BAD, fake};
+use crate::review::fakes::{BAD, Fake, fake};
 use crate::testing::Scratch;
 
 const PATCH: &str = "From 1234 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] x\n\n---\n a.rs | 1 +\n\ndiff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1 @@\n+a.rs\n-- \n2.50\n";
@@ -169,8 +169,20 @@ fn a_case_that_expects_nothing_or_a_file_the_patch_leaves_alone_is_refused() {
 
 const PATCH_FILE: &str = "change.patch";
 
-fn material(fake: &crate::review::fakes::Fake) -> Material {
-    Material::load(&fake.root, "demo").unwrap()
+/// The replay of <case> by the fake reviewer under its rules, with every
+/// group asked in <model> when one is given.
+fn replayed(fake: &Fake, model: Option<&str>, case: &Case) -> CaseResult {
+    let material = Material::load(&fake.root, "demo").unwrap();
+    let material = match model {
+        Some(model) => material.with_model(model),
+        None => material,
+    };
+    let scope = Scope {
+        material: &material,
+        files: &Globs::default(),
+        unread: &Default::default(),
+    };
+    replay_case(scope, &fake.program, case, None)
 }
 
 #[test]
@@ -191,16 +203,7 @@ fn a_replay_counts_the_expected_findings_found_and_the_false_blocking_ones() {
     .unwrap();
     let case = load(&fake.root).unwrap().remove(0);
     fake.answer("alpha", &[("rule-a", Some(BAD))]);
-    let found = replay_case(
-        Scope {
-            material: &material(&fake),
-            files: &Globs::default(),
-            unread: &Default::default(),
-        },
-        &fake.program,
-        &case,
-        None,
-    );
+    let found = replayed(&fake, None, &case);
     assert_eq!(
         (found.expected, found.found, found.false_blocking),
         (1, 1, 0)
@@ -208,16 +211,7 @@ fn a_replay_counts_the_expected_findings_found_and_the_false_blocking_ones() {
     let usage = totals(std::slice::from_ref(&found)).usage.tokens.unwrap();
     assert_eq!((usage.input, usage.output), (Some(100), Some(10)));
     fake.answer("alpha", &[("rule-a", None)]);
-    let missed = replay_case(
-        Scope {
-            material: &material(&fake),
-            files: &Globs::default(),
-            unread: &Default::default(),
-        },
-        &fake.program,
-        &case,
-        None,
-    );
+    let missed = replayed(&fake, None, &case);
     assert_eq!((missed.found, missed.missed.len()), (0, 1));
     // A finding whose code is not in the patch does not count as found.
     fake.answer(
@@ -227,20 +221,7 @@ fn a_replay_counts_the_expected_findings_found_and_the_false_blocking_ones() {
             Some(("Never do the bad thing here.", "a.rs", 1, "not in it", "p")),
         )],
     );
-    assert_eq!(
-        replay_case(
-            Scope {
-                material: &material(&fake),
-                files: &Globs::default(),
-                unread: &Default::default(),
-            },
-            &fake.program,
-            &case,
-            None
-        )
-        .found,
-        0
-    );
+    assert_eq!(replayed(&fake, None, &case).found, 0);
     // On a clean case, a blocking finding of the quiet rule is a false one.
     let clean = Case {
         name: "clean".to_string(),
@@ -252,31 +233,9 @@ fn a_replay_counts_the_expected_findings_found_and_the_false_blocking_ones() {
         labels: Vec::new(),
     };
     fake.answer("alpha", &[("rule-a", Some(BAD))]);
-    assert_eq!(
-        replay_case(
-            Scope {
-                material: &material(&fake),
-                files: &Globs::default(),
-                unread: &Default::default(),
-            },
-            &fake.program,
-            &clean,
-            None
-        )
-        .false_blocking,
-        1
-    );
+    assert_eq!(replayed(&fake, None, &clean).false_blocking, 1);
     fake.answer("alpha", &[("rule-a", None)]);
-    let quiet = replay_case(
-        Scope {
-            material: &material(&fake),
-            files: &Globs::default(),
-            unread: &Default::default(),
-        },
-        &fake.program,
-        &clean,
-        None,
-    );
+    let quiet = replayed(&fake, None, &clean);
     assert_eq!(quiet.false_blocking, 0);
     let text = report(&[found, missed, quiet]);
     assert!(
@@ -304,16 +263,7 @@ fn a_failed_call_in_a_replay_is_counted_and_named() {
     .unwrap();
     let case = load(&fake.root).unwrap().remove(0);
     fake.fail("alpha");
-    let result = replay_case(
-        Scope {
-            material: &material(&fake),
-            files: &Globs::default(),
-            unread: &Default::default(),
-        },
-        &fake.program,
-        &case,
-        None,
-    );
+    let result = replayed(&fake, None, &case);
     let t = totals(std::slice::from_ref(&result));
     assert_eq!((t.failed_calls, t.found), (1, 0));
     assert!(report(&[result]).contains("group alpha failed"));
@@ -350,16 +300,7 @@ fn a_group_that_lists_sites_is_asked_once_per_file_its_rule_covers() {
         expected: Vec::new(),
         labels: Vec::new(),
     };
-    let result = replay_case(
-        Scope {
-            material: &material(&fake),
-            files: &Globs::default(),
-            unread: &Default::default(),
-        },
-        &fake.program,
-        &case,
-        None,
-    );
+    let result = replayed(&fake, None, &case);
     let alpha: Vec<_> = result.calls.iter().filter(|c| c.group == "alpha").collect();
     assert_eq!(alpha.len(), 1, "one merged call per group");
     assert_eq!(
@@ -417,16 +358,7 @@ fn site_labels_score_recall_wrong_findings_and_unlabelled_ones_per_rule() {
         labels,
     };
     let score = |labels| {
-        let result = replay_case(
-            Scope {
-                material: &material(&fake),
-                files: &Globs::default(),
-                unread: &Default::default(),
-            },
-            &fake.program,
-            &case(labels),
-            None,
-        );
+        let result = replayed(&fake, None, &case(labels));
         result
             .sites
             .into_iter()
@@ -453,16 +385,7 @@ fn site_labels_score_recall_wrong_findings_and_unlabelled_ones_per_rule() {
     assert!(
         site_report(&[CaseResult {
             sites: vec![hit],
-            ..replay_case(
-                Scope {
-                    material: &material(&fake),
-                    files: &Globs::default(),
-                    unread: &Default::default(),
-                },
-                &fake.program,
-                &case(Vec::new()),
-                None
-            )
+            ..replayed(&fake, None, &case(Vec::new()))
         }])
         .contains("recall 100%")
     );
@@ -512,27 +435,9 @@ fn a_comparison_prints_each_setups_caught_missed_and_wrong_flags_with_tokens_and
         labels: vec![label("a.rs", "a.rs", "none", None)],
     };
     fake.answer("alpha", &[("rule-a", None)]);
-    let current = replay_case(
-        Scope {
-            material: &material(&fake),
-            files: &Globs::default(),
-            unread: &Default::default(),
-        },
-        &fake.program,
-        &case,
-        None,
-    );
+    let current = replayed(&fake, None, &case);
     fake.answer("alpha", &[("rule-a", Some(BAD))]);
-    let named = replay_case(
-        Scope {
-            material: &material(&fake).with_model("haiku"),
-            files: &Globs::default(),
-            unread: &Default::default(),
-        },
-        &fake.program,
-        &case,
-        None,
-    );
+    let named = replayed(&fake, Some("haiku"), &case);
     let text = comparison(&[current], &[named], "haiku");
     assert!(
         text.contains(
