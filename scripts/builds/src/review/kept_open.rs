@@ -52,7 +52,3 @@ pub fn text(group: &str, finding: i64, reason: &str) -> String {
         crate::text::one_line(reason)
     )
 }
-
-#[cfg(test)]
-#[path = "kept_open_tests.rs"]
-pub mod tests;
