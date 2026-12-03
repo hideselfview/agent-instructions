@@ -347,4 +347,6 @@ The spec uses these words:
   committed HEAD, on this Mac and every host.
 - An install waits for the hook runs, reviews and landings that would write the
   lists with the earlier version, and those that start meanwhile wait for the
-  install.
+  install. When it also changes the record format of the core ledger, it waits
+  for each cargo run, remote run job and app build step that waits for or holds
+  a reservation, and a job that starts meanwhile waits for the install.

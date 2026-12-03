@@ -477,7 +477,7 @@ fn the_hosts_a_run_may_take_keep_their_order_and_the_others_are_named() {
 }
 
 /// The hosts file has one `<name> <target> <cores>` line for each recorded
-/// host, and a line of any other shape is an error.
+/// host.
 #[test]
 fn the_hosts_file_keeps_each_host_on_a_line_of_three_fields() {
     let scratch = Scratch::new("host-file");
@@ -491,14 +491,34 @@ fn the_hosts_file_keeps_each_host_on_a_line_of_three_fields() {
         std::fs::read_to_string(&file).unwrap(),
         "m1 u@m1 10\nnew u@new 8\n"
     );
-    for text in [
-        "m1 u@m1 10 0.712\n",
-        "m1 u@m1 10\nband local 25 30\n",
-        "m1 u@m1\n",
-    ] {
-        std::fs::write(&file, text).unwrap();
-        assert!(read_remote(&places).is_err(), "{text}");
-    }
+}
+
+/// Whether the hosts file holding <text> fails to read.
+fn hosts_file_fails(name: &str, text: &str) -> bool {
+    let scratch = Scratch::new(name);
+    let places = scratch.places();
+    let file = hosts_file(&places);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    read_remote(&places).is_err()
+}
+
+#[test]
+fn a_hosts_file_line_with_a_speed_column_fails() {
+    assert!(hosts_file_fails("host-file-speed", "m1 u@m1 10 0.712\n"));
+}
+
+#[test]
+fn a_hosts_file_band_line_fails() {
+    assert!(hosts_file_fails(
+        "host-file-band",
+        "m1 u@m1 10\nband local 25 30\n"
+    ));
+}
+
+#[test]
+fn a_hosts_file_line_without_cores_fails() {
+    assert!(hosts_file_fails("host-file-short", "m1 u@m1\n"));
 }
 
 /// `builds install` rewrites the old format, with a core speed after the

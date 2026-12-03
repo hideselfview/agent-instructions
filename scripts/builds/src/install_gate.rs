@@ -435,28 +435,43 @@ impl PerConnection {
         if self.holding.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        let mut shared = self.ledger.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(open) = shared.upgrade() {
-            return Ok(Some(open));
-        }
-        self.require_no_connection("a place in the core ledger")?;
-        let (gate, _) = pass(
-            &self.places,
+        self.share(
+            &self.ledger,
             Kind::Command,
-            self.pid,
             RUNS_AGAIN,
             &mut |line| crate::output::note(line),
-        )?;
+            || self.require_no_connection("a place in the core ledger"),
+        )
+        .map(Some)
+    }
+
+    /// The use of <kind> that the process's holders of <slot> share: the one
+    /// that is open, or a new one taken once <check> passes and the gate
+    /// opens, with <say> told <waiting> while the gate is closed.
+    fn share(
+        &self,
+        slot: &Mutex<Weak<Use>>,
+        kind: Kind,
+        waiting: &str,
+        say: &mut dyn FnMut(&str),
+        check: impl FnOnce() -> Result<()>,
+    ) -> Result<Arc<Use>> {
+        let mut shared = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(open) = shared.upgrade() {
+            return Ok(open);
+        }
+        check()?;
+        let (gate, _) = pass(&self.places, kind, self.pid, waiting, say)?;
         let taken = Arc::new(take(
             &self.places,
-            Kind::Command,
+            kind,
             gate,
             self.pid,
             &self.what,
             &self.since,
         )?);
         *shared = Arc::downgrade(&taken);
-        Ok(Some(taken))
+        Ok(taken)
     }
 
     /// A use for one connection, waiting at the gate while an install runs;
@@ -470,27 +485,10 @@ impl PerConnection {
         if self.holding.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(open) = shared.upgrade() {
-            return Ok(Some(ConnectionUse { held: open }));
-        }
-        let (gate, _) = pass(
-            &self.places,
-            Kind::Connection,
-            self.pid,
-            WAITS_FOR_MOVE,
-            say,
-        )?;
-        let taken = Arc::new(take(
-            &self.places,
-            Kind::Connection,
-            gate,
-            self.pid,
-            &self.what,
-            &self.since,
-        )?);
-        *shared = Arc::downgrade(&taken);
-        Ok(Some(ConnectionUse { held: taken }))
+        let held = self.share(&self.shared, Kind::Connection, WAITS_FOR_MOVE, say, || {
+            Ok(())
+        })?;
+        Ok(Some(ConnectionUse { held }))
     }
 
     /// Fails when this process has a store connection open. A command that

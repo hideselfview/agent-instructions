@@ -1354,36 +1354,14 @@ pub fn pick_host(
     if candidates.is_empty() {
         fail!("no host can take the job: {}", skipped.join("; "));
     }
-    let capacities: Vec<crate::reservations::Capacity> = candidates
+    let hosts: Vec<(Host, u32)> = candidates
         .iter()
-        .map(|(host, probe)| crate::reservations::Capacity {
-            host: host.name.clone(),
-            cores: probe.cores,
-        })
+        .map(|(host, probe)| (host.clone(), probe.cores))
         .collect();
-    let Some(reservation) = crate::reservations::reserve(
-        places,
-        &crate::reservations::Ask {
-            job: crate::reservations::Job::Cargo,
-            priority,
-            what,
-            hosts: &capacities,
-            preferred: None,
-            simulators: 0,
-            available: &|name| {
-                let (host, _) = candidates
-                    .iter()
-                    .find(|(host, _)| host.name == name)
-                    .expect("the ledger asks only for the hosts it was given");
-                crate::host_memory::available_kib(ssh, host)
-            },
-        },
-        &|words| note(words),
-        &crate::lock::takeover_stopped,
-    )?
-    else {
-        fail!("stopped while waiting for cores");
-    };
+    let reservation =
+        crate::cargo_place::reserve_among(places, ssh, &hosts, (priority, what), None, &|words| {
+            note(words)
+        })?;
     let (host, probe) = candidates
         .into_iter()
         .find(|(host, _)| host.name == reservation.host)

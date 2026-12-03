@@ -497,40 +497,27 @@ pub fn choose(
     say: &dyn Fn(String),
 ) -> Result<(Choice, reservations::Reservation)> {
     let (candidates, why) = candidates(places, ssh, floor_kib, placing)?;
-    let capacities: Vec<reservations::Capacity> = candidates
-        .iter()
-        .map(|(host, probe)| reservations::Capacity {
-            host: host.name.clone(),
-            cores: probe.as_ref().map_or(host.cores, |probe| probe.cores),
-        })
-        .collect();
     let preferred = match placing.wanted {
         Wanted::Warm(warm) => Some(warm.host),
         Wanted::Named(_) | Wanted::Room => None,
     };
-    let Some(reserved) = reservations::reserve(
+    let hosts: Vec<(Host, u32)> = candidates
+        .iter()
+        .map(|(host, probe)| {
+            (
+                host.clone(),
+                probe.as_ref().map_or(host.cores, |probe| probe.cores),
+            )
+        })
+        .collect();
+    let reserved = reserve_among(
         places,
-        &reservations::Ask {
-            job: reservations::Job::Cargo,
-            priority: placing.priority,
-            what: placing.what,
-            hosts: &capacities,
-            preferred,
-            simulators: 0,
-            memory: &|name| {
-                let (host, _) = candidates
-                    .iter()
-                    .find(|(host, _)| host.name == name)
-                    .expect("the ledger asks only for the hosts it was given");
-                crate::host_memory::read(ssh, host)
-            },
-        },
+        ssh,
+        &hosts,
+        (placing.priority, placing.what),
+        preferred,
         say,
-        &crate::lock::takeover_stopped,
-    )?
-    else {
-        fail!("stopped while waiting for cores");
-    };
+    )?;
     let at = candidates
         .iter()
         .position(|(host, _)| host.name == reserved.host)
@@ -541,6 +528,52 @@ pub fn choose(
         _ => Choice::Here(why),
     };
     Ok((choice, reserved))
+}
+
+/// Reserves a cargo job's cores and memory on one of <hosts>, each with the
+/// cores it has, waiting in line for room (reservations.rs): the preferred
+/// host while it has room for the whole job, else the host with the most
+/// unreserved cores. <priority> and <what> say where the job stands in line
+/// and name it for the lines that say who holds cores.
+pub fn reserve_among(
+    places: &Places,
+    ssh: &Ssh,
+    hosts: &[(Host, u32)],
+    (priority, what): (reservations::Priority, &str),
+    preferred: Option<&str>,
+    say: &dyn Fn(String),
+) -> Result<reservations::Reservation> {
+    let capacities: Vec<reservations::Capacity> = hosts
+        .iter()
+        .map(|(host, cores)| reservations::Capacity {
+            host: host.name.clone(),
+            cores: *cores,
+        })
+        .collect();
+    let reserved = reservations::reserve(
+        places,
+        &reservations::Ask {
+            job: reservations::Job::Cargo,
+            priority,
+            what,
+            hosts: &capacities,
+            preferred,
+            simulators: 0,
+            memory: &|name| {
+                let (host, _) = hosts
+                    .iter()
+                    .find(|(host, _)| host.name == name)
+                    .expect("the ledger asks only for the hosts it was given");
+                crate::host_memory::read(ssh, host)
+            },
+        },
+        say,
+        &crate::lock::takeover_stopped,
+    )?;
+    match reserved {
+        Some(reserved) => Ok(reserved),
+        None => fail!("stopped while waiting for cores"),
+    }
 }
 
 /// The hosts that can take a command, each with its probe unless it is this
