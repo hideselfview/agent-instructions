@@ -477,7 +477,7 @@ async fn a_board_reads_elements_with_area_inside_its_frame_and_overflow_clips() 
 }
 
 #[tokio::test]
-async fn an_ios_board_keeps_the_rows_a_scroll_container_clips_inside_its_frame() {
+async fn an_ios_board_lists_no_row_a_scroll_container_clips() {
     let root = fixture::tree(&[(
         "fixture.scrolled",
         r#"<x-dc><helmet><style>body{margin:0;font:16px/20px sans-serif}</style></helmet>
@@ -507,11 +507,49 @@ async fn an_ios_board_keeps_the_rows_a_scroll_container_clips_inside_its_frame()
             .await
         }
     };
-    assert_eq!(
-        labels(Platform::Ios).await,
-        ["First row", "Second row", "Third row"]
-    );
+    assert_eq!(labels(Platform::Ios).await, ["First row", "Second row"]);
     assert_eq!(labels(Platform::Mac).await, ["First row", "Second row"]);
+}
+
+#[tokio::test]
+async fn an_element_is_shown_only_when_half_of_it_shows() {
+    let root = fixture::tree(&[(
+        "fixture.slivers",
+        r#"<x-dc><helmet><style>body{margin:0;font:16px/20px sans-serif}button{display:block;height:20px;padding:0;border:0}</style></helmet>
+<div style="height:50px;overflow:hidden">
+  <button>First</button><button>Second</button><button>Half shown</button>
+</div>
+<div style="height:44px;overflow:hidden">
+  <button>Other first</button><button>Other second</button><button>Sliver</button>
+</div>
+</x-dc>"#,
+    )]);
+    let elements = fixture::with_browser(root.path(), async |server, chrome| {
+        let page = chrome.new_page().await.unwrap();
+        let url = server.board_url("fixture.slivers");
+        let rendered = render(&page, "fixture.slivers", &url, Frame { w: 300, h: 120 })
+            .await
+            .unwrap();
+        elements(&page, rendered.frame, None, Platform::Ios)
+            .await
+            .unwrap()
+    })
+    .await;
+    let labels: Vec<_> = elements
+        .iter()
+        .filter(|e| e.role == Role::Button)
+        .filter_map(|e| e.label.as_deref())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "First",
+            "Second",
+            "Half shown",
+            "Other first",
+            "Other second",
+        ]
+    );
 }
 
 #[tokio::test]

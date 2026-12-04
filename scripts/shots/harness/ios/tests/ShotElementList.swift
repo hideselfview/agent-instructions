@@ -159,6 +159,16 @@ struct ShotElementList: Encodable {
             box.maxX > area.minX && box.minX < area.maxX
             && box.maxY > area.minY && box.minY < area.maxY
         guard overlaps, !isScrollIndicator(node) else { return }
+        // An element that fits in `area` is shown only when at least half of
+        // its height is, as the boards count it, so a sliver of a row at a
+        // bar's edge is no row on either side. A taller element can never
+        // show whole, so any part of it shows. A text's lines clip one by
+        // one, so any part of a text shows.
+        if node.elementType != .staticText, box.height <= area.height,
+            area.intersection(box).height < box.height / 2
+        {
+            return
+        }
         let passed =
             scrollAreas.contains(node.elementType)
             ? area.intersection(box) : area

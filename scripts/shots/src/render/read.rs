@@ -730,6 +730,18 @@ const GEOMETRY: &str = concat!(
   if (!seen) {
     return {visibility: 'clipped'};
   }
+  // An element (a row, say) that fits in the room its clipping ancestors
+  // leave counts as shown only when at least half of its height shows, as
+  // the iOS element list counts it, so a sliver of a row at a bar's edge is
+  // no row on either side. An element taller than that room can never show
+  // whole, so any part of it shows. A text's lines clip one by one, so any
+  // part of a text shows.
+  const room = isText ? null
+    : visible({left: rect.left, right: rect.right, top: -1e9, bottom: 1e9}, clippingParent(element, style));
+  if (rect.height > 0 && room && rect.height <= room.bottom - room.top
+      && seen.bottom - seen.top < rect.height / 2) {
+    return {visibility: 'clipped'};
+  }
   const clippedPartly = rect.width - (seen.right - seen.left) > 0.5
     || rect.height - (seen.bottom - seen.top) > 0.5;
   const cover = clippedPartly ? 'covered' : coverOf(element, seen);
