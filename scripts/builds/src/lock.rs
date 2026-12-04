@@ -763,25 +763,33 @@ impl<T: Clone> Asked<'_, T> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Room {
     free: u32,
+    /// The fewest cores a step starts with on the host
+    /// (`reservations::Capacity::least`).
+    least: u32,
     admits: bool,
     pressure: crate::host_memory::Pressure,
 }
 
 impl Room {
-    /// The room of a host of <cores> cores with <free> of them unreserved and
-    /// the memory pressure <pressure>.
-    fn of(cores: u32, free: u32, pressure: crate::host_memory::Pressure) -> Room {
+    /// The room of <host>, with <free> of its cores unreserved and the memory
+    /// pressure <pressure>.
+    fn of(
+        host: &crate::reservations::Capacity,
+        free: u32,
+        pressure: crate::host_memory::Pressure,
+    ) -> Room {
         Room {
             free,
-            admits: free >= cores || pressure == crate::host_memory::Pressure::Normal,
+            least: host.least(crate::reservations::LEAST),
+            admits: free >= host.cores || pressure == crate::host_memory::Pressure::Normal,
             pressure,
         }
     }
 
     /// Whether a step starts on the host now: it has the fewest cores a step
-    /// starts with (`reservations::LEAST`) and admits a step.
+    /// starts with there and admits a step.
     fn fits(&self) -> bool {
-        self.free >= crate::reservations::LEAST && self.admits
+        self.free >= self.least && self.admits
     }
 
     /// The words that say what the host has, after "it has".
@@ -801,15 +809,13 @@ impl Rooms<'_> {
         let places = self.places;
         self.ask(host, |ssh, known| {
             let probe = host::probe(places, ssh, known)?;
-            crate::reservations::unreserved(
-                places,
-                &[crate::reservations::Capacity {
-                    host: known.name.clone(),
-                    cores: probe.cores,
-                }],
-            )
-            .map(|rooms| Room::of(probe.cores, rooms[0].1, probe.memory.pressure))
-            .map_err(|error| error.text())
+            let capacity = crate::reservations::Capacity {
+                host: known.name.clone(),
+                cores: probe.cores,
+            };
+            crate::reservations::unreserved(places, std::slice::from_ref(&capacity))
+                .map(|rooms| Room::of(&capacity, rooms[0].1, probe.memory.pressure))
+                .map_err(|error| error.text())
         })
     }
 }
