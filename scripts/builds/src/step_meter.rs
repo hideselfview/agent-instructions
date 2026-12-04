@@ -172,7 +172,9 @@ pub trait Reader {
     /// The CPU seconds <pid> used itself, those of the children it waited
     /// for, and its footprint in bytes; None when it has ended.
     fn usage(&self, pid: i32) -> Option<Usage>;
-    fn args(&self, pid: i32) -> Option<Vec<String>>;
+    /// The arguments of <pid>: None when it has ended, and an error that
+    /// names it when it still runs and its arguments do not read.
+    fn args(&self, pid: i32) -> std::result::Result<Option<Vec<String>>, String>;
     fn environment(&self, pid: i32) -> Option<Vec<OsString>>;
 }
 
@@ -202,8 +204,8 @@ impl Reader for Here {
         })
     }
 
-    fn args(&self, pid: i32) -> Option<Vec<String>> {
-        crate::procs::args(pid)
+    fn args(&self, pid: i32) -> std::result::Result<Option<Vec<String>>, String> {
+        crate::procs::live_args(pid)
     }
 
     fn environment(&self, pid: i32) -> Option<Vec<OsString>> {
@@ -250,6 +252,9 @@ pub struct Meter {
     peak: u64,
     warm: Vec<WarmPeak>,
     looked: bool,
+    /// Why the meter could not tell where each process whose arguments did
+    /// not read counts, by the process, until a later look reads them.
+    unread: HashMap<Key, String>,
 }
 
 impl Meter {
@@ -271,23 +276,26 @@ impl Meter {
             peak: 0,
             warm,
             looked: false,
+            unread: HashMap::new(),
         }
     }
 
     /// Which figures <process>, one of this user's processes that may run
-    /// for the step outside its tree, counts in.
-    fn kind_of(&self, process: &Process, reader: &dyn Reader) -> Kind {
-        // A process of this user whose arguments do not read has ended
-        // since the listing.
-        let Some(args) = reader.args(process.pid) else {
-            return Kind::Outside;
+    /// for the step outside its tree, counts in; an error when it still runs
+    /// and its arguments do not read.
+    fn kind_of(&self, process: &Process, reader: &dyn Reader) -> std::result::Result<Kind, String> {
+        // A process that ended since the listing counts in nothing more.
+        let Some(args) = reader.args(process.pid)? else {
+            return Ok(Kind::Outside);
         };
         let names = |word: &str| args.iter().any(|arg| arg.contains(word));
         if process.name == "launchd_sim" {
-            return match self.watch.simulators.iter().position(|id| names(id)) {
-                Some(at) => Kind::Warm(at),
-                None => Kind::Outside,
-            };
+            return Ok(
+                match self.watch.simulators.iter().position(|id| names(id)) {
+                    Some(at) => Kind::Warm(at),
+                    None => Kind::Outside,
+                },
+            );
         }
         // The kernel hides the environment of Apple's own programs, which
         // carry no reservation then.
@@ -297,7 +305,7 @@ impl Meter {
         });
         if self.watch.gradle && DAEMON_WORDS.iter().any(|word| names(word)) && reservation.is_some()
         {
-            return Kind::Warm(self.watch.simulators.len());
+            return Ok(Kind::Warm(self.watch.simulators.len()));
         }
         let own = reservation.is_some_and(|id| id.to_string_lossy() == self.watch.reservation);
         let from_checkout = args.first().is_some_and(|program| {
@@ -306,11 +314,11 @@ impl Meter {
                 .iter()
                 .any(|top| Path::new(program).starts_with(top))
         });
-        if own || from_checkout {
+        Ok(if own || from_checkout {
             Kind::Step
         } else {
             Kind::Outside
-        }
+        })
     }
 
     /// Reads the processes once and adds what they show to the figures.
@@ -328,11 +336,18 @@ impl Meter {
             let key = (process.pid, process.started);
             let kind = match self.kinds.get(&key) {
                 Some(kind) => *kind,
-                None => {
-                    let kind = self.kind_of(process, reader);
-                    self.kinds.insert(key, kind);
-                    kind
-                }
+                None => match self.kind_of(process, reader) {
+                    Ok(kind) => {
+                        self.unread.remove(&key);
+                        self.kinds.insert(key, kind);
+                        kind
+                    }
+                    // The next look reads it again.
+                    Err(why) => {
+                        self.unread.insert(key, why);
+                        continue;
+                    }
+                },
             };
             match kind {
                 Kind::Step => roots[0].push(process.pid),
@@ -407,6 +422,14 @@ impl Meter {
         Ok(())
     }
 
+    /// Why the figures may leave out a process: for each process whose
+    /// arguments did not read at any look while it ran, the error.
+    pub fn unread(&self) -> Vec<&str> {
+        let mut said: Vec<&str> = self.unread.values().map(String::as_str).collect();
+        said.sort_unstable();
+        said
+    }
+
     /// The figures so far.
     pub fn measured(&self) -> Measured {
         let live: f64 = self
@@ -455,6 +478,9 @@ pub fn start(watch: Watch) -> Result<Running> {
             // The last look comes after the step's root ended and the hold
             // waited for it, so the root's time is in the hold's.
             meter.look(&Here)?;
+            for why in meter.unread() {
+                crate::output::note(format!("the step's figures may leave out a process: {why}"));
+            }
             Ok(meter.measured())
         })
         .context(|| "starting the step's meter".to_string())?;

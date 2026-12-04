@@ -12,6 +12,8 @@ struct Host {
     usage: HashMap<i32, Usage>,
     args: HashMap<i32, Vec<String>>,
     environment: HashMap<i32, Vec<OsString>>,
+    /// The running processes whose arguments do not read.
+    unreadable: HashSet<i32>,
 }
 
 impl Host {
@@ -65,11 +67,15 @@ impl Reader for Host {
         self.usage.get(&pid).copied()
     }
 
-    fn args(&self, pid: i32) -> Option<Vec<String>> {
-        self.list
+    fn args(&self, pid: i32) -> std::result::Result<Option<Vec<String>>, String> {
+        if self.unreadable.contains(&pid) {
+            return Err(format!("process {pid} still runs"));
+        }
+        Ok(self
+            .list
             .iter()
             .any(|process| process.pid == pid)
-            .then(|| self.args.get(&pid).cloned().unwrap_or_default())
+            .then(|| self.args.get(&pid).cloned().unwrap_or_default()))
     }
 
     fn environment(&self, pid: i32) -> Option<Vec<OsString>> {
@@ -195,6 +201,32 @@ fn processes_launchd_started_for_the_step_count_and_keep_their_time() {
             warm: Vec::new(),
         }
     );
+}
+
+/// A process launchd started whose arguments do not read while it runs
+/// counts from the look that reads them, and one that never reads is the
+/// reason the figures may leave it out.
+#[test]
+fn a_process_whose_arguments_do_not_read_counts_once_they_read() {
+    let mut host = hold();
+    host.run(500, 1, "bae", SINCE + 2, 4.0, 3 * GB);
+    host.with_args(
+        500,
+        &["/w/side-1/bae-macos/.build/bae.app/Contents/MacOS/bae"],
+    );
+    host.run(501, 1, "bae", SINCE + 2, 1.0, GB);
+    host.with_args(
+        501,
+        &["/w/side-1/bae-macos/.build/bae.app/Contents/MacOS/bae"],
+    );
+    host.unreadable.extend([500, 501]);
+    let mut meter = Meter::new(watch(&[], false));
+    meter.look(&host).unwrap();
+    assert_eq!(meter.measured().cpu_ms, 0);
+    host.unreadable.remove(&500);
+    meter.look(&host).unwrap();
+    assert_eq!(meter.measured().cpu_ms, 4000);
+    assert_eq!(meter.unread(), ["process 501 still runs"]);
 }
 
 /// A step's host after the step began: a Gradle daemon that a job of builds
