@@ -29,7 +29,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::*;
-use crate::review::files::{Patch, git_prefix_args, hunk_ranges};
+use crate::derive::merge_base;
+use crate::review::files::{LineRange, Patch, git_prefix_args, hunk_ranges};
 
 /// A commit of origin/main whose hunks the landing undoes.
 struct Undone {
@@ -41,11 +42,10 @@ struct Undone {
 
 /// One hunk of a diff with no context lines.
 struct Hunk {
-    /// The lines the hunk replaces, from the first, in the old file.
-    old_start: i64,
-    old_count: i64,
-    /// The first line the hunk adds, in the new file.
-    new_start: i64,
+    /// The lines the hunk replaces, in the old file.
+    old: LineRange,
+    /// The lines the hunk puts in their place, in the new file.
+    new: LineRange,
     removed: Vec<String>,
     added: Vec<String>,
 }
@@ -81,10 +81,6 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     crate::app_config::run_git(dir, args)
 }
 
-fn merge_base(dir: &Path, one: &str, two: &str) -> Result<String> {
-    Ok(git(dir, &["merge-base", one, two])?.trim().to_string())
-}
-
 /// The files and hunks of the diff that `git <verb> <args>` prints, run with
 /// no context lines and the path prefixes the patch parser reads.
 fn file_hunks(dir: &Path, verb: &str, args: &[&str]) -> Result<Vec<FileHunks>> {
@@ -110,9 +106,8 @@ fn file_hunks(dir: &Path, verb: &str, args: &[&str]) -> Result<Vec<FileHunks>> {
                     fail!("git printed a hunk header builds cannot read: {line:?}");
                 };
                 hunks.push(Hunk {
-                    old_start: old.start,
-                    old_count: old.count,
-                    new_start: new.start,
+                    old,
+                    new,
                     removed: Vec::new(),
                     added: Vec::new(),
                 });
@@ -197,7 +192,7 @@ fn began(dir: &Path, start: &Start, base: &str) -> Result<String> {
         ],
     )?;
     match reflog.lines().last() {
-        Some(oldest) => merge_base(dir, oldest, "origin/main"),
+        Some(oldest) => merge_base(dir, oldest),
         None => Ok(base.to_string()),
     }
 }
@@ -206,7 +201,7 @@ fn began(dir: &Path, start: &Start, base: &str) -> Result<String> {
 /// hunks of (module comment), oldest first, whatever their messages say.
 fn undone(dir: &Path, start: &Start, shas: &[String]) -> Result<Vec<Undone>> {
     let tip = shas.last().expect("a landing names a commit");
-    let base = merge_base(dir, tip, "origin/main")?;
+    let base = merge_base(dir, tip)?;
     let began = began(dir, start, &base)?;
     let window: Vec<String> = git(
         dir,
@@ -248,7 +243,7 @@ fn undone(dir: &Path, start: &Start, shas: &[String]) -> Result<Vec<Undone>> {
         if commits.is_empty() {
             continue;
         }
-        let has_old = file.hunks.iter().any(|hunk| hunk.old_count > 0);
+        let has_old = file.hunks.iter().any(|hunk| hunk.old.count > 0);
         let blamed = if has_old {
             blame(dir, &began, &base, &file.old)?
         } else {
@@ -263,7 +258,7 @@ fn undone(dir: &Path, start: &Start, shas: &[String]) -> Result<Vec<Undone>> {
         let removed: HashSet<i64> = file
             .hunks
             .iter()
-            .flat_map(|hunk| hunk.old_start..hunk.old_start + hunk.old_count)
+            .flat_map(|hunk| hunk.old.start..hunk.old.start + hunk.old.count)
             .collect();
         let added: Vec<&str> = file
             .hunks
@@ -283,7 +278,7 @@ fn undone(dir: &Path, start: &Start, shas: &[String]) -> Result<Vec<Undone>> {
             let mut count = 0;
             for theirs in file_hunks(dir, "show", &args)? {
                 for hunk in &theirs.hunks {
-                    let added_by_it = hunk.new_start..hunk.new_start + hunk.added.len() as i64;
+                    let added_by_it = hunk.new.start..hunk.new.start + hunk.new.count;
                     let still_there: Vec<i64> = blamed
                         .iter()
                         .filter(|line| {
