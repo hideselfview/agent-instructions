@@ -84,6 +84,7 @@
 //! waits for its child. A holder removes the variable from any child it does
 //! not wait for. For the same reason install refuses to run under a holder.
 
+use std::convert::Infallible;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -293,28 +294,53 @@ fn pass(
     waiting: &str,
     say: &mut dyn FnMut(&str),
 ) -> Result<(File, bool)> {
-    let path = kind.gate(places);
-    let gate = open(&path)?;
-    let was_open = pass_lock(&gate, &path, libc::LOCK_SH, || {
-        let waiter = locked_use(kind.waiters(places), pid)?;
-        say(waiting);
-        Ok(waiter)
-    })?;
-    Ok((gate, was_open))
+    let Ok(passed) =
+        pass_unless_covered::<Infallible>(places, kind, pid, (waiting, say), || Ok(None))?;
+    Ok(passed)
 }
 
-fn pass_lock(
+/// `pass`, unless the gate is closed and <covered> gives what covers this
+/// process, such as the pid of an ancestor whose use covers it: then it
+/// returns that, holding no lock and waiting for nothing.
+fn pass_unless_covered<C>(
+    places: &Places,
+    kind: Kind,
+    pid: u32,
+    (waiting, say): (&str, &mut dyn FnMut(&str)),
+    covered: impl FnOnce() -> Result<Option<C>>,
+) -> Result<std::result::Result<(File, bool), C>> {
+    let path = kind.gate(places);
+    let gate = open(&path)?;
+    let passed = pass_lock(&gate, &path, libc::LOCK_SH, || {
+        if let Some(cover) = covered()? {
+            return Ok(Err(cover));
+        }
+        let waiter = locked_use(kind.waiters(places), pid)?;
+        say(waiting);
+        Ok(Ok(waiter))
+    })?;
+    Ok(passed.map(|was_open| (gate, was_open)))
+}
+
+/// Takes <how> on <file>, the lock at <path>: at once when it is free, and
+/// otherwise after <register_waiter> registers the wait, holding the use it
+/// returns while it waits. Returns whether the lock was free, or, holding no
+/// lock, what <register_waiter> returned in place of a use.
+fn pass_lock<C>(
     file: &File,
     path: &Path,
     how: libc::c_int,
-    register_waiter: impl FnOnce() -> Result<Use>,
-) -> Result<bool> {
+    register_waiter: impl FnOnce() -> Result<std::result::Result<Use, C>>,
+) -> Result<std::result::Result<bool, C>> {
     if try_lock(file, how, path)? {
-        return Ok(true);
+        return Ok(Ok(true));
     }
-    let _waiter = register_waiter()?;
+    let _waiter = match register_waiter()? {
+        Ok(waiter) => waiter,
+        Err(cover) => return Ok(Err(cover)),
+    };
     lock(file, how, path)?;
-    Ok(false)
+    Ok(Ok(false))
 }
 
 /// Takes a use of <kind> for process <pid>, which runs `builds <what>` since
@@ -418,9 +444,7 @@ pub fn enter_state(
     since: &str,
     say: &mut dyn FnMut(&str),
 ) -> Result<StateEntry> {
-    let path = Kind::State.gate(places);
-    let gate = open(&path)?;
-    if !try_lock(&gate, libc::LOCK_SH, &path)? {
+    let covered = || {
         let processes = crate::procs::Processes::read()?;
         let ancestors: Vec<i32> = processes
             .ancestry(pid as i32)
@@ -428,13 +452,13 @@ pub fn enter_state(
             .skip(1)
             .map(|process| process.pid)
             .collect();
-        if let Some(holder) = state_use_of(places, &ancestors)? {
-            return Ok(StateEntry::Covered(holder));
-        }
-        let _waiter = locked_use(Kind::State.waiters(places), pid)?;
-        say(WAITS_FOR_STATE);
-        lock(&gate, libc::LOCK_SH, &path)?;
-    }
+        state_use_of(places, &ancestors)
+    };
+    let gate = match pass_unless_covered(places, Kind::State, pid, (WAITS_FOR_STATE, say), covered)?
+    {
+        Ok((gate, _)) => gate,
+        Err(holder) => return Ok(StateEntry::Covered(holder)),
+    };
     require_this_format(places)?;
     Ok(StateEntry::Use(take(
         places,
@@ -977,10 +1001,10 @@ pub fn begin(places: &Places, say: &mut dyn FnMut(String)) -> Result<Installing>
     let path = install_lock(places);
     let pid = std::process::id();
     let file = open(&path)?;
-    pass_lock(&file, &path, libc::LOCK_EX, || {
+    let Ok(_was_free) = pass_lock(&file, &path, libc::LOCK_EX, || {
         let waiter = locked_use(install_waiters(places), pid)?;
         say("another builds install runs: waiting for it".to_string());
-        Ok(waiter)
+        Ok(Ok::<_, Infallible>(waiter))
     })?;
     let owner_records = installers(places);
     // Health reads Handoff between taking the lock and registering its owner.
