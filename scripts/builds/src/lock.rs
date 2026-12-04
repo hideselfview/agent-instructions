@@ -620,35 +620,46 @@ impl Held {
             lane,
         };
         let mut hosts = Hosts::new(at);
-        let (ticket, lock, checkout) = match (ticket, own) {
-            (Some(ticket), _) => {
-                queue.wait_for_turn(&ticket.name)?;
-                let wait = Wait::Line(&ticket.name);
-                let Taken::Locked(lock, checkout) =
-                    take_free_lock(at, &takes, &queue, wait, owner.as_ref(), &mut hosts)?
-                else {
-                    unreachable!("a build in the line is never told its owned checkout changed");
-                };
-                (Some(ticket), lock, checkout)
-            }
-            (None, Some(own)) => {
-                // The checkout may have gone while the build stopped.
-                match take_free_lock(
-                    at,
-                    &takes,
-                    &queue,
-                    Wait::Owned(&own),
-                    owner.as_ref(),
-                    &mut hosts,
-                )? {
-                    Taken::Locked(lock, checkout) => (None, lock, checkout),
-                    Taken::OwnerChanged | Taken::Lent => {
-                        acquire(at, &takes, None, owner.as_ref(), &mut hosts)?
+        // The stopped build waits for a checkout again, as one that has not
+        // started (install_gate.rs `while_queued`).
+        let (ticket, lock, checkout) =
+            crate::install_gate::while_queued(|queued| match (ticket, own) {
+                (Some(ticket), _) => {
+                    queue.wait_for_turn(&ticket.name, queued)?;
+                    let wait = Wait::Line(&ticket.name);
+                    let Taken::Locked(lock, checkout) = take_free_lock(
+                        at,
+                        &takes,
+                        (&queue, queued),
+                        wait,
+                        owner.as_ref(),
+                        &mut hosts,
+                    )?
+                    else {
+                        unreachable!(
+                            "a build in the line is never told its owned checkout changed"
+                        );
+                    };
+                    Ok((Some(ticket), lock, checkout))
+                }
+                (None, Some(own)) => {
+                    // The checkout may have gone while the build stopped.
+                    match take_free_lock(
+                        at,
+                        &takes,
+                        (&queue, queued),
+                        Wait::Owned(&own),
+                        owner.as_ref(),
+                        &mut hosts,
+                    )? {
+                        Taken::Locked(lock, checkout) => Ok((None, lock, checkout)),
+                        Taken::OwnerChanged | Taken::Lent => {
+                            acquire(at, &takes, None, (owner.as_ref(), queued), &mut hosts)
+                        }
                     }
                 }
-            }
-            (None, None) => unreachable!("a build with no place is in its agent's checkout"),
-        };
+                (None, None) => unreachable!("a build with no place is in its agent's checkout"),
+            })?;
         let held = Held {
             _guard: checkout_guard(&places, &repo, &checkout)?,
             lock,
@@ -1047,7 +1058,7 @@ enum Taken {
 fn take_free_lock(
     at: RepoLane,
     takes: &Takes,
-    queue: &Queue,
+    (queue, queued): (&Queue, &crate::install_gate::Queued),
     wait: Wait,
     owner: Option<&Owner>,
     hosts: &mut Hosts,
@@ -1068,7 +1079,7 @@ fn take_free_lock(
             lane.word()
         ))?;
         // The round's reads take a state use, which ends before the pause.
-        let round = crate::install_gate::queued_round()?;
+        let round = queued.round()?;
         let Usable {
             ordered, skipped, ..
         } = usable(at, takes, hosts)?;
@@ -1353,7 +1364,7 @@ fn acquire(
     at: RepoLane,
     takes: &Takes,
     grows: Option<Growth>,
-    owner: Option<&Owner>,
+    (owner, queued): (Option<&Owner>, &crate::install_gate::Queued),
     hosts: &mut Hosts,
 ) -> Result<(Option<Ticket>, File, String)> {
     let RepoLane {
@@ -1362,7 +1373,7 @@ fn acquire(
     let queue = Queue::of(places, repo, lane);
     loop {
         // The round's reads take a state use, which ends before each wait.
-        let mut round = crate::install_gate::queued_round()?;
+        let mut round = queued.round()?;
         let mut lost_its_own = false;
         let owns = match owner {
             Some(owner) => {
@@ -1397,7 +1408,7 @@ fn acquire(
         };
         if let Some(own) = own {
             round = None;
-            match take_free_lock(at, takes, &queue, Wait::Owned(&own), owner, hosts)? {
+            match take_free_lock(at, takes, (&queue, queued), Wait::Owned(&own), owner, hosts)? {
                 Taken::Locked(lock, checkout) => return Ok((None, lock, checkout)),
                 Taken::OwnerChanged => continue,
                 // The build joins the line below, where it counts as waiting.
@@ -1405,7 +1416,7 @@ fn acquire(
             }
         }
         if round.is_none() {
-            round = crate::install_gate::queued_round()?;
+            round = queued.round()?;
         }
         // The person's build, and a running agent whose checkout builds
         // took, wait for no build of an agent that has its own.
@@ -1424,10 +1435,10 @@ fn acquire(
             }
         }
         drop(round);
-        queue.wait_for_turn(&ticket.name)?;
+        queue.wait_for_turn(&ticket.name, queued)?;
         let name = ticket.name.clone();
         let Taken::Locked(lock, checkout) =
-            take_free_lock(at, takes, &queue, Wait::Line(&name), owner, hosts)?
+            take_free_lock(at, takes, (&queue, queued), Wait::Line(&name), owner, hosts)?
         else {
             unreachable!("a build in the line is never told its owned checkout changed");
         };
@@ -1760,8 +1771,9 @@ fn take_in(
     let mut hosts = Hosts::new(at);
     // A lane that waits for a checkout has not started: an install that
     // changes the state's format waits for none (install_gate.rs).
-    let (ticket, lock, checkout) =
-        crate::install_gate::while_queued(|| acquire(at, &takes, grows, owner, &mut hosts))?;
+    let (ticket, lock, checkout) = crate::install_gate::while_queued(|queued| {
+        acquire(at, &takes, grows, (owner, queued), &mut hosts)
+    })?;
     let held = Held {
         _guard: checkout_guard(places, repo, &checkout)?,
         lock,

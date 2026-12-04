@@ -707,14 +707,21 @@ impl Queue {
     /// Waits until a free checkout <mine> may use is left once the tickets
     /// ahead of it have taken theirs (`may_go`). Fails once this process got
     /// a stop signal (lock.rs `refuse_when_stopped`).
-    pub fn wait_for_turn(&self, mine: &str) -> Result<()> {
-        self.wait_for_turn_with(mine, || {})
+    /// A lane's reads take a state use for each round (install_gate.rs
+    /// `while_queued`), as <queued> says, which ends before it waits.
+    pub fn wait_for_turn(&self, mine: &str, queued: &crate::install_gate::Queued) -> Result<()> {
+        self.wait_for_turn_with(mine, queued, || {})
     }
 
     /// `wait_for_turn`, calling <after_read> once the order is read and the
     /// waits on the tickets ahead started, before the process waits for an
     /// event: where a signal must not be lost.
-    fn wait_for_turn_with(&self, mine: &str, mut after_read: impl FnMut()) -> Result<()> {
+    fn wait_for_turn_with(
+        &self,
+        mine: &str,
+        queued: &crate::install_gate::Queued,
+        mut after_read: impl FnMut(),
+    ) -> Result<()> {
         route_repoint_signal();
         // Before the first read: a signal sent for a change this read
         // misses is counted from here on.
@@ -732,9 +739,7 @@ impl Queue {
                     "waited for its turn in {}",
                     self.dir.display()
                 ))?;
-                // A queued lane's reads take a state use, which ends before
-                // it waits (install_gate.rs `while_queued`).
-                let round = crate::install_gate::queued_round()?;
+                let round = queued.round()?;
                 let order = self.order()?;
                 let Some(at) = order.iter().position(|name| name == mine) else {
                     fail!(

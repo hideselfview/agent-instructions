@@ -614,7 +614,7 @@ fn a_format_install_waits_for_a_running_lane_and_not_a_queued_one() {
         "10:00:00",
         lane_state_use(&places, 32),
     );
-    let failed = while_queued(|| {
+    let failed = while_queued(|_| {
         let (events, heard) = channel();
         let installing = places.clone();
         let install = std::thread::spawn(move || {

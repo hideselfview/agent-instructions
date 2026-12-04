@@ -195,7 +195,7 @@ fn a_dead_ticket_in_line_lets_no_one_past_the_holder() {
     let waiting = queue.clone();
     let name = last.name.clone();
     std::thread::spawn(move || {
-        waiting.wait_for_turn(&name).unwrap();
+        waiting.wait_for_turn(&name, &Default::default()).unwrap();
         done.send(()).unwrap();
     });
     assert!(
@@ -228,7 +228,7 @@ fn a_signal_between_reading_the_order_and_waiting_is_not_lost() {
     std::thread::spawn(move || {
         let mut sent = false;
         waiting
-            .wait_for_turn_with(&name, || {
+            .wait_for_turn_with(&name, &Default::default(), || {
                 // The order changes and its signal comes in the gap: the wait
                 // on the second ticket is already started, no event waited
                 // for yet.
@@ -300,13 +300,17 @@ fn as_many_waiters_as_slots_go_at_once_and_the_next_goes_when_any_of_them_leaves
     let (first, _) = queue.join(Where::Anywhere).unwrap();
     let (second, _) = queue.join(Where::Anywhere).unwrap();
     let (third, _) = queue.join(Where::Anywhere).unwrap();
-    queue.wait_for_turn(&first.name).unwrap();
-    queue.wait_for_turn(&second.name).unwrap();
+    queue
+        .wait_for_turn(&first.name, &Default::default())
+        .unwrap();
+    queue
+        .wait_for_turn(&second.name, &Default::default())
+        .unwrap();
     let (done, finished) = channel();
     let waiting = queue.clone();
     let name = third.name.clone();
     std::thread::spawn(move || {
-        waiting.wait_for_turn(&name).unwrap();
+        waiting.wait_for_turn(&name, &Default::default()).unwrap();
         done.send(()).unwrap();
     });
     assert!(
@@ -497,7 +501,9 @@ fn a_dead_ticket_of_an_earlier_builds_is_dropped_and_lets_the_waiter_go() {
     let queue = queue(&scratch);
     plant_dead(&queue, "85902-1-hosts");
     let (mine, _) = queue.join(Where::Anywhere).unwrap();
-    queue.wait_for_turn(&mine.name).unwrap();
+    queue
+        .wait_for_turn(&mine.name, &Default::default())
+        .unwrap();
     assert_eq!(queue.order().unwrap(), vec![mine.name.clone()]);
     assert!(!queue.ticket_path("85902-1-hosts").exists());
     drop(mine);
@@ -510,7 +516,9 @@ fn an_order_entry_with_no_ticket_file_is_dropped() {
     std::fs::create_dir_all(&queue.dir).unwrap();
     queue.write_order(&["85902-1-hosts".to_string()]).unwrap();
     let (mine, _) = queue.join(Where::Anywhere).unwrap();
-    queue.wait_for_turn(&mine.name).unwrap();
+    queue
+        .wait_for_turn(&mine.name, &Default::default())
+        .unwrap();
     assert_eq!(queue.order().unwrap(), vec![mine.name.clone()]);
     drop(mine);
 }
@@ -527,7 +535,7 @@ fn a_live_ticket_of_an_earlier_builds_is_a_build_to_wait_behind() {
     let name = mine.name.clone();
     std::thread::spawn(move || {
         let result = waiting
-            .wait_for_turn_with(&name, || {
+            .wait_for_turn_with(&name, &Default::default(), || {
                 let _ = reached.send(());
             })
             .map_err(|_| "wait failed");

@@ -457,21 +457,16 @@ fn state_use_of(places: &Places, pids: &[i32]) -> Result<Option<i32>> {
     Ok(None)
 }
 
-/// An app build lane's state use, which the lane gives up while it waits in
-/// its lane's queue for an app checkout (`while_queued`).
-struct LaneState {
+/// Who an app build lane is, for the state uses it takes: the lane <what>
+/// of process <pid>, started at the local time <since>.
+struct LaneId {
     places: Places,
     pid: u32,
     what: String,
     since: String,
-    /// The use the lane holds once it has a checkout; None while it waits.
-    life: Option<Use>,
-    /// The use of the round of reads a waiting lane makes now, which the
-    /// round's parts share (`queued_round`).
-    round: Weak<Use>,
 }
 
-impl LaneState {
+impl LaneId {
     /// A state use of the lane's, waiting at the gate while an install runs.
     /// Fails when that install changed the format, which this lane's program
     /// cannot read: the lane has not started a step, and the app build runs
@@ -501,6 +496,17 @@ impl LaneState {
     }
 }
 
+/// An app build lane's state use, held while the lane has a checkout.
+struct LaneState {
+    id: LaneId,
+    _life: Use,
+}
+
+/// The state use of this process when it is an app build lane that has a
+/// checkout or has not yet asked for one; empty while it waits for one
+/// (`while_queued`) and in every other process. main.rs takes the use when
+/// the lane starts, and the lane's wait for a checkout, deep in lock.rs,
+/// gives it up and takes it back.
 static LANE_STATE: Mutex<Option<LaneState>> = Mutex::new(None);
 
 /// The lane's state use as `keep_lane_state` keeps it, which ends when this
@@ -527,59 +533,53 @@ pub fn keep_lane_state(
     life: Use,
 ) -> LaneStateKept {
     *LANE_STATE.lock().unwrap_or_else(PoisonError::into_inner) = Some(LaneState {
-        places,
-        pid,
-        what: what.to_string(),
-        since: since.to_string(),
-        life: Some(life),
-        round: Weak::new(),
+        id: LaneId {
+            places,
+            pid,
+            what: what.to_string(),
+            since: since.to_string(),
+        },
+        _life: life,
     });
     LaneStateKept(())
 }
 
-/// Runs <wait>, an app build lane's wait in its queue for a checkout, without
-/// the lane's state use, so that an install that changes the state's format
-/// waits for no lane that has not started a step: the lane takes a use only
-/// for each round of reads it makes meanwhile (`queued_round`). Once <wait>
-/// returns, the lane takes its use again (`LaneState::enter`). Runs <wait>
-/// alone in a process that is no lane.
-pub fn while_queued<T>(wait: impl FnOnce() -> Result<T>) -> Result<T> {
-    let gave_up = LANE_STATE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_mut()
-        .map(|lane| drop(lane.life.take()))
-        .is_some();
-    if !gave_up {
-        return wait();
+/// A wait for an app checkout (`while_queued`): a lane's, which holds no
+/// state use but for each round of reads (`round`), or a wait of a process
+/// that is no lane, which holds whatever uses it took.
+#[derive(Default)]
+pub struct Queued(Option<LaneId>);
+
+impl Queued {
+    /// A state use for one round of reads of a lane that waits for a
+    /// checkout (`LaneId::enter`), which the caller drops before it waits.
+    /// None for a process that is no lane.
+    pub fn round(&self) -> Result<Option<Use>> {
+        self.0.as_ref().map(LaneId::enter).transpose()
     }
-    let waited = wait()?;
-    let mut lane_state = LANE_STATE.lock().unwrap_or_else(PoisonError::into_inner);
-    let lane = lane_state
-        .as_mut()
-        .expect("the lane keeps its state while it runs");
-    lane.life = Some(lane.enter()?);
-    Ok(waited)
 }
 
-/// A state use for one round of reads that a lane makes while it waits for
-/// a checkout (`while_queued`), shared by the round's parts
-/// (`LaneState::enter`). None for a lane that holds its use and for a
-/// process that is no lane. A lane drops the use before it waits.
-pub fn queued_round() -> Result<Option<Arc<Use>>> {
-    let mut lane_state = LANE_STATE.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(lane) = lane_state.as_mut() else {
-        return Ok(None);
+/// Runs <wait>, a wait for an app checkout. For an app build lane it runs
+/// without the lane's state use, so that an install that changes the state's
+/// format waits for no lane that has not started a step: the lane takes a use
+/// only for each round of reads it makes meanwhile (`Queued::round`). Once
+/// <wait> returns, the lane takes its use again (`LaneId::enter`).
+pub fn while_queued<T>(wait: impl FnOnce(&Queued) -> Result<T>) -> Result<T> {
+    let held = LANE_STATE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let Some(LaneState { id, _life: life }) = held else {
+        return wait(&Queued::default());
     };
-    if lane.life.is_some() {
-        return Ok(None);
-    }
-    if let Some(round) = lane.round.upgrade() {
-        return Ok(Some(round));
-    }
-    let round = Arc::new(lane.enter()?);
-    lane.round = Arc::downgrade(&round);
-    Ok(Some(round))
+    drop(life);
+    let queued = Queued(Some(id));
+    let waited = wait(&queued)?;
+    let id = queued.0.expect("a lane's wait names the lane");
+    let life = id.enter()?;
+    *LANE_STATE.lock().unwrap_or_else(PoisonError::into_inner) =
+        Some(LaneState { id, _life: life });
+    Ok(waited)
 }
 
 /// The connection uses of one process: the first open connection takes the
