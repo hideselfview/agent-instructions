@@ -116,6 +116,18 @@ extern "C" fn end_on(signal: libc::c_int) {
     pass_on(signal);
 }
 
+/// The start of the name of a job of the checkout <checkout> of <repo>, for
+/// each step of its build.
+pub fn job_prefix(repo: &str, checkout: &str) -> String {
+    format!("{repo}'s {checkout}, step ")
+}
+
+/// The name of the job that runs <step> of the build of <checkout> of <repo>,
+/// as the core ledger and the dashboard name it.
+fn job_what(repo: &str, checkout: &str, step: &str) -> String {
+    job_prefix(repo, checkout) + step
+}
+
 /// Makes each of `STOP_SIGNALS` end this process's build: the handler records
 /// the signal and passes it on to the group of the command that runs.
 pub fn end_on_stop_signals() {
@@ -383,7 +395,7 @@ impl Held {
         let Some(window) = crate::window_lock::take_access(
             &self.places,
             host_name,
-            &format!("{}'s {}, step {step}", self.repo, self.checkout),
+            &job_what(&self.repo, &self.checkout, step),
             access,
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),
@@ -469,7 +481,7 @@ impl Held {
                 None => crate::reservations::Priority::Normal,
             }
         };
-        let what = format!("{}'s {}, step {step}", self.repo, self.checkout);
+        let what = job_what(&self.repo, &self.checkout, step);
         // A step of the person's run books the run's `--cores`, except one
         // that runs in the simulator, which books for each device.
         let flagged;
@@ -524,7 +536,7 @@ impl Held {
             host_of(&self.checkout),
             (self.devices()?, booted),
             wanted,
-            &format!("{}'s {}, step {step}", self.repo, self.checkout),
+            &job_what(&self.repo, &self.checkout, step),
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),
         )
@@ -544,7 +556,7 @@ impl Held {
             in_order: false,
         }
         .take(
-            &format!("{}'s {}, step {step}", self.repo, self.checkout),
+            &job_what(&self.repo, &self.checkout, step),
             crate::host_lock::Access::Shared,
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),

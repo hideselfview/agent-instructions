@@ -149,10 +149,21 @@ fn queued(from: &str, command: &str) -> Queued {
 
 const SIDE_5: &str = "/d/bae-worktrees/side-5";
 
-/// A page with no core ledger and no item that names a builder.
+/// A page with no core ledger and no item that names a builder, with the
+/// side worktrees the tests' locks start in.
 fn quiet() -> Cores<'static> {
     static NONE: std::sync::LazyLock<(Running, std::collections::HashMap<String, String>)> =
-        std::sync::LazyLock::new(Default::default);
+        std::sync::LazyLock::new(|| {
+            let folders = [2, 5, 6, 16]
+                .map(|n| {
+                    (
+                        format!("bae/side-{n}"),
+                        format!("/d/bae-worktrees/side-{n}"),
+                    )
+                })
+                .into();
+            (Running::new(), folders)
+        });
     Cores {
         jobs: &[],
         running: &NONE.0,
@@ -169,6 +180,25 @@ fn running_in_side_5() -> Running {
             agent: Some("e69a062e".into()),
         },
     )])
+}
+
+#[test]
+fn a_holder_that_started_in_no_listed_checkout_fails_the_page() {
+    let page = repo(
+        vec![checkout("app-1", Some("mac"), None)],
+        vec![running(
+            lock("app-1", 32, "bae/side-99", &[]),
+            25,
+            7,
+            ("macos-tests", 4),
+        )],
+        vec![],
+    );
+    let text = build(&page, &quiet()).unwrap_err().text();
+    assert!(
+        text.contains("bae/side-99"),
+        "the error names the label: {text}"
+    );
 }
 
 #[test]
@@ -314,7 +344,7 @@ fn a_lock_only_leftover_processes_hold_is_stuck_and_a_running_build_is_not() {
     // when no build program has started yet and however long it has held it.
     let building = repo(
         vec![checkout("app-13", Some("mac"), None)],
-        vec![lock("app-13", 37 * 60, "/d/bae-worktrees/side-2", &[])],
+        vec![lock("app-13", 37 * 60, "bae/side-2", &[])],
         Vec::new(),
     );
     assert!(matches!(
@@ -360,7 +390,7 @@ fn how_of(wait: Option<ItemWait>) -> String {
 fn branch_built_by(command: &str) -> Option<String> {
     let mut app = checkout("app-1", Some("mac"), Some("mac-components-shots"));
     app.activity.processes = vec![process("xcodebuild")];
-    let mut held = lock("app-1", 3, "/d/bae-worktrees/side-5", &[]);
+    let mut held = lock("app-1", 3, "bae/side-5", &[]);
     held.holder.as_mut().unwrap().command = command.into();
     match build(&repo(vec![app], vec![held], vec![]), &quiet())
         .unwrap()
@@ -397,12 +427,7 @@ fn a_lane_names_the_branch_of_the_build_that_runs_not_the_one_checked_out_before
 
 #[test]
 fn a_branch_with_a_running_or_queued_app_build_is_found_in_its_lane() {
-    let mut held = running(
-        lock("app-1", 31, "/d/bae-worktrees/side-5", &[]),
-        25,
-        6,
-        ("macos", 4),
-    );
+    let mut held = running(lock("app-1", 31, "bae/side-5", &[]), 25, 6, ("macos", 4));
     held.holder.as_mut().unwrap().command = "builds app-build bae mac-alerts macos".into();
     let page = repo(
         vec![checkout("app-1", Some("mac"), None)],
@@ -530,7 +555,7 @@ fn the_lanes_real_queue_and_command_lines_name_each_waiting_branch() {
             commit: None,
         })
         .collect();
-    let mut held = lock("app-1", 27, "/d/bae-worktrees/side-16", &[]);
+    let mut held = lock("app-1", 27, "bae/side-16", &[]);
     held.holder.as_mut().unwrap().command = line("reads-auto-picks", "macos macos-tests");
     let page = repo(
         vec![checkout("app-1", Some("mac"), None)],
@@ -627,7 +652,7 @@ fn a_lane_has_a_row_for_each_checkout_here_and_for_each_on_another_mac() {
             checkout("app-14", Some("mac"), None),
             checkout("app-1", Some("mac"), None),
         ],
-        vec![remote, lock("app-1", 6, "/d/bae-worktrees/side-5", &[])],
+        vec![remote, lock("app-1", 6, "bae/side-5", &[])],
         Vec::new(),
     );
     let lanes = build(&page, &quiet()).unwrap();
@@ -653,8 +678,8 @@ fn a_checkout_builds_added_says_why_and_the_lane_lists_what_builds_removed() {
     let mut page = repo(
         Vec::new(),
         vec![
-            lock("m1:mac-1", 4, "/d/bae-worktrees/side-5", &[]),
-            lock("m1:builds-mac-1", 2, "/d/bae-worktrees/side-6", &[]),
+            lock("m1:mac-1", 4, "bae/side-5", &[]),
+            lock("m1:builds-mac-1", 2, "bae/side-6", &[]),
         ],
         Vec::new(),
     );
@@ -685,7 +710,7 @@ fn a_checkout_builds_added_says_why_and_the_lane_lists_what_builds_removed() {
 fn a_lane_with_checkouts_and_no_record_fails_the_page() {
     let mut page = repo(
         Vec::new(),
-        vec![lock("m1:mac-1", 4, "/d/bae-worktrees/side-5", &[])],
+        vec![lock("m1:mac-1", 4, "bae/side-5", &[])],
         Vec::new(),
     );
     page.lanes.clear();

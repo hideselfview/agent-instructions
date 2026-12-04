@@ -309,39 +309,49 @@ impl Cores<'_> {
     }
 }
 
-/// What a holder of a lock builds now, as a row says it.
+/// What a holder of a lock builds now, as a row says it. A row of a checkout
+/// on this Mac gives <local>, the start of the names of its jobs
+/// (`lock::job_prefix`), and the holder's place must be a checkout the page
+/// lists; a row of another Mac gives none, and names only the worktree.
 fn now_of(
     cores: &Cores,
-    step_of: &str,
+    local: Option<&str>,
     holder: Option<&Holder>,
     programs: Vec<Program>,
     cpu: f64,
     memory: u64,
-) -> Now {
-    match holder {
+) -> Result<Now> {
+    Ok(match holder {
         None => Now::Idle,
         Some(holder) if !holder.driver_running => Now::Stuck {
             minutes: holder.minutes,
             running: holder.running.iter().map(|r| plain_command(r)).collect(),
         },
         Some(holder) => {
-            let folder = holder
-                .started_from
-                .as_deref()
-                .and_then(|from| cores.folders.get(from));
+            let (builder, step) = match (holder.started_from.as_deref(), local) {
+                (None, _) => (None, None),
+                (Some(from), Some(prefix)) => {
+                    let Some(folder) = cores.folders.get(from) else {
+                        crate::fail!(
+                            "the lock's holder started in {from}, which is no checkout the page lists"
+                        );
+                    };
+                    (
+                        Some(Box::new(super::core_jobs::builder(cores.running, folder))),
+                        cores.step(folder, prefix).map(Box::new),
+                    )
+                }
+                (Some(from), None) => (
+                    Some(Box::new(Builder {
+                        worktree: from.rsplit('/').next().unwrap_or(from).to_string(),
+                        item: None,
+                    })),
+                    None,
+                ),
+            };
             Now::Building {
-                builder: holder.started_from.as_deref().map(|from| {
-                    Box::new(match folder {
-                        Some(folder) => super::core_jobs::builder(cores.running, folder),
-                        None => Builder {
-                            worktree: from.rsplit('/').next().unwrap_or(from).to_string(),
-                            item: None,
-                        },
-                    })
-                }),
-                step: folder
-                    .and_then(|folder| cores.step(folder, step_of))
-                    .map(Box::new),
+                builder,
+                step,
                 branch: branch_of(&holder.command),
                 run: holder.run.clone(),
                 programs,
@@ -349,7 +359,7 @@ fn now_of(
                 memory,
             }
         }
-    }
+    })
 }
 
 /// The programs of <processes>, each counted.
@@ -368,14 +378,14 @@ fn programs_of<'a>(names: impl Iterator<Item = &'a str>) -> Vec<Program> {
 }
 
 /// The row of the app checkout <c>.
-fn local_row(repo: &RepoPage, cores: &Cores, c: &CheckoutPage, lane: &str) -> AppBuild {
+fn local_row(repo: &RepoPage, cores: &Cores, c: &CheckoutPage, lane: &str) -> Result<AppBuild> {
     let holder = repo
         .locks
         .iter()
         .find(|l| l.lane.word() == lane && l.checkout == c.name)
         .and_then(|l| l.holder.as_ref());
     let programs = programs_of(c.activity.processes.iter().map(|p| p.name.as_str()));
-    AppBuild {
+    Ok(AppBuild {
         checkout: c.name.clone(),
         checked_out: match &c.branch {
             Some(branch) => branch.clone(),
@@ -392,18 +402,18 @@ fn local_row(repo: &RepoPage, cores: &Cores, c: &CheckoutPage, lane: &str) -> Ap
         added_by_builds: None,
         now: now_of(
             cores,
-            &format!("{}'s {}, ", repo.name, c.name),
+            Some(&crate::lock::job_prefix(&repo.name, &c.name)),
             holder,
             programs,
             c.activity.cpu,
             c.activity.memory,
-        ),
-    }
+        )?,
+    })
 }
 
 /// The row of the checkout <lock> is for on another Mac: only the lock and
 /// its holder are known here.
-fn remote_row(cores: &Cores, lock: &LockHealth) -> AppBuild {
+fn remote_row(cores: &Cores, lock: &LockHealth) -> Result<AppBuild> {
     let programs = lock
         .holder
         .as_ref()
@@ -416,7 +426,7 @@ fn remote_row(cores: &Cores, lock: &LockHealth) -> AppBuild {
             programs_of(names.iter().map(String::as_str))
         })
         .unwrap_or_default();
-    AppBuild {
+    Ok(AppBuild {
         checkout: lock.checkout.clone(),
         checked_out: match lock.holder.as_ref().and_then(|h| h.app_head.as_ref()) {
             Some(head) => format!("detached at {}", head.chars().take(7).collect::<String>()),
@@ -425,15 +435,8 @@ fn remote_row(cores: &Cores, lock: &LockHealth) -> AppBuild {
         disk_kib: None,
         remote: true,
         added_by_builds: None,
-        now: now_of(
-            cores,
-            &format!("{}'s {}, ", lock.repo, lock.checkout),
-            lock.holder.as_ref(),
-            programs,
-            0.0,
-            0,
-        ),
-    }
+        now: now_of(cores, None, lock.holder.as_ref(), programs, 0.0, 0)?,
+    })
 }
 
 /// Who waits for the lane <lane> of <repo>, next first.
@@ -490,7 +493,7 @@ pub fn build(repo: &RepoPage, cores: &Cores) -> Result<Vec<AppLane>> {
             .iter()
             .filter(|c| c.live && c.app_checkout && c.app_lane.as_deref() == Some(word))
             .map(|c| local_row(repo, cores, c, word))
-            .collect();
+            .collect::<Result<_>>()?;
         checkouts.sort_by(|a, b| a.checkout.cmp(&b.checkout));
         checkouts.extend(
             repo.locks
@@ -498,7 +501,8 @@ pub fn build(repo: &RepoPage, cores: &Cores) -> Result<Vec<AppLane>> {
                 .filter(|l| {
                     l.lane.word() == word && crate::app_remote::split(&l.checkout).is_some()
                 })
-                .map(|l| remote_row(cores, l)),
+                .map(|l| remote_row(cores, l))
+                .collect::<Result<Vec<_>>>()?,
         );
         if checkouts.is_empty() {
             continue;
