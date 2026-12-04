@@ -149,7 +149,9 @@ fn stop_unused_devices(
     let booted = crate::simulator::booted(&mut run, &log)?;
     let leased = booted
         .iter()
-        .filter(|device| !free.contains(&device.name))
+        .filter(|device| {
+            crate::simulator::device_number(&device.name).is_some() && !free.contains(&device.name)
+        })
         .count();
     let mut warm: Vec<_> = booted
         .iter()
