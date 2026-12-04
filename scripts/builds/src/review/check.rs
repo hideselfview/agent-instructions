@@ -45,7 +45,7 @@ pub enum LineKind {
     Context { before: i64, after: i64 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
     Before,
     After,
@@ -268,7 +268,7 @@ fn quote_sites(patch: &DiffFile, side: Side, code: &str) -> Vec<(i64, bool)> {
         .collect()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Position {
     pub side: Side,
     pub line: i64,
@@ -280,7 +280,7 @@ pub struct QuoteSite<'a> {
     pub source: FilePosition<&'a str>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FilePosition<Path> {
     pub path: Path,
     pub position: Position,
@@ -321,6 +321,7 @@ fn quote_matches<'a>(
         return Err("it quotes no code".to_string());
     }
     let named = named_patches(files, file)?;
+    let mut seen = std::collections::HashSet::new();
     let mut found = QuoteMatches {
         file: named[0].path.as_str(),
         changed: Vec::new(),
@@ -335,7 +336,7 @@ fn quote_matches<'a>(
                         path,
                         position: Position { side, line },
                     };
-                    if !found.changed.contains(&site) {
+                    if seen.insert(site) {
                         found.changed.push(site);
                     }
                 } else {
