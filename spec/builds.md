@@ -341,6 +341,13 @@ The spec uses these words:
   builds holds the step and says why. For a system dialog, builds also notifies
   the person on this Mac every 5 minutes and puts a your-step question first on
   the stack, which closes when the dialog ends.
+- When a host lacks a setting that UI tests need (Automation Mode without a
+  password, developer mode, or its user in the \_developer group), the reading
+  that gives `builds health` its line for the setting also puts a your-step
+  question first on the stack of each project, with the effect slows-agents,
+  that names the host and the command that turns the setting on. The question
+  closes when a later reading shows the setting on. A reading that fails changes
+  nothing.
 - A shots run of a branch compares the app's shots with the boards and fails
   only on the pairs the branch makes worse than its merge base with origin/main.
   A scene the branch adds lists its findings without failing.

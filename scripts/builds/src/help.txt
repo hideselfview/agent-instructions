@@ -1178,8 +1178,10 @@ while enabling automation mode", and the test class runs no tests:
 
 `builds host setup` turns on the ones that are off when a person is at this
 terminal to type the password, and otherwise fails and names the commands.
-`builds health` lists each host that lacks one, with the commands. In the same
-way, setup turns off Spotlight's indexing of a Mac's build volume (`sudo
+`builds health` lists each host that lacks one, with the commands, and in the
+same reading puts a your-step question first on each project's stack (effect
+slows-agents) that names the host and the command for each setting that is off;
+the question closes when a reading shows the setting on. In the same way, setup turns off Spotlight's indexing of a Mac's build volume (`sudo
 mdutil -i off /Volumes/Builds`), stops macOS's history of the build volume's
 file changes (a no_log file in /Volumes/Builds/.fseventsd), and leaves the Mac with the one iOS
 simulator runtime its Xcode builds for, so every host draws ios shots alike.

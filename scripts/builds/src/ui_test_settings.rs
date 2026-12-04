@@ -37,14 +37,14 @@ pub enum Setting {
 }
 
 impl Setting {
-    const ALL: [Setting; 3] = [
+    pub const ALL: [Setting; 3] = [
         Setting::AutomationMode,
         Setting::DeveloperMode,
         Setting::DeveloperGroup,
     ];
 
     /// The setting in words, for <user>.
-    fn what(self, user: &str) -> String {
+    pub fn what(self, user: &str) -> String {
         match self {
             Setting::AutomationMode => "Automation Mode without a password".to_string(),
             Setting::DeveloperMode => "developer mode".to_string(),

@@ -2332,6 +2332,17 @@ fn report(
     // written or removed one.
     let refusals = crate::host::refusals(&tool.places)?;
     let installed = crate::host_installed::read_all_installed(&tool.places, &ssh, &hosts);
+    // The stack gets a question for each setting this reading finds off, from
+    // the reading that prints health's line for it.
+    if let Err(error) = crate::host_setting_stack::reconcile(&tool.places, &installed, tool.now) {
+        health.findings.push(Finding::new(
+            FindingKind::Host,
+            Advice::said(format!(
+                "builds could not put a missing UI test setting on the stack, or close its question: {}",
+                error.text()
+            )),
+        ));
+    }
     health.findings.extend(host_findings(
         &tool.places.home,
         &scanned,

@@ -141,6 +141,7 @@ mod host_platform;
 mod host_room;
 mod host_sample;
 mod host_scan;
+mod host_setting_stack;
 mod host_setup;
 mod inbox;
 mod install;
