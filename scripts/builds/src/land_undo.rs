@@ -243,8 +243,8 @@ fn undone(dir: &Path, start: &Start, shas: &[String]) -> Result<Vec<Undone>> {
         if commits.is_empty() {
             continue;
         }
-        let has_old = file.hunks.iter().any(|hunk| hunk.old.count > 0);
-        let blamed = if has_old {
+        // A file the net change adds has no line at the base to blame.
+        let blamed = if boards::exists_in(dir, &base, &file.old)? {
             blame(dir, &began, &base, &file.old)?
         } else {
             Vec::new()

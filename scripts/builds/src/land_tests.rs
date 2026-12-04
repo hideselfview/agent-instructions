@@ -408,6 +408,33 @@ fn a_rebased_branch_that_changes_some_lines_of_a_landed_hunk_lands() {
 }
 
 #[test]
+fn a_rebased_branch_that_only_adds_a_line_a_landing_replaced_lands() {
+    let (f, one, two) = shared_lines("land-undo-adds-only");
+    let a = commit_file(
+        &one,
+        "shared.txt",
+        "one\ntwo from a\nthree\nfour\nfive\nsix\n",
+        "a rewrites two",
+    );
+    assert_eq!(run_land(&f, &one, &[&a], Cues::default()).0, 0);
+    commit_file(&two, "b.txt", "b\n", "add b");
+    git_out(&two, &["fetch", "-q", "origin"]);
+    git_out(&two, &["rebase", "-q", "origin/main"]);
+    let b = commit_file(
+        &two,
+        "shared.txt",
+        "one\ntwo from a\nthree\nfour\nfive\nsix\ntwo\n",
+        "b adds two at the end",
+    );
+    let (code, out, _) = run_land(&f, &two, &[], Cues::default());
+    assert_eq!(
+        code, 0,
+        "the base still has a's line, so b undoes nothing:\n{out}"
+    );
+    assert_eq!(main_of(&f), b);
+}
+
+#[test]
 fn a_refused_landing_whose_reset_fails_stays_on_the_result_and_says_so() {
     // The check takes the worktree's index lock and fails, so the reset after
     // the refusal fails too.
