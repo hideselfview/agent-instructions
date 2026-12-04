@@ -984,7 +984,7 @@ fn taking_a_recorded_checkout_out_again_takes_it_from_the_agent_that_got_it() {
     })
     .unwrap_err();
     let owners = crate::app_owner::read(&tool.places, "demo", Lane::MAC).unwrap();
-    assert_eq!(owners.checkout_of(&agent), None);
+    assert_eq!(owners.checkouts_of(&agent), Vec::<&str>::new());
     let said = crate::app_owner::take_notice(&tool.places, "demo", Lane::MAC, &agent)
         .unwrap()
         .unwrap();

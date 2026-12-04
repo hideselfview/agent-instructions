@@ -573,13 +573,20 @@ by hand. Every side worktree builds host output only. A
 worktree's name says what it is: side-N for a side worktree, any other name
 for an app checkout.
 
-Each agent's Claude Code session keeps one app checkout in each lane it
-builds in. Its first `builds app-build` in a lane, from a side worktree, takes
-a checkout from the lane's pool, and its later builds in the lane run there
-without waiting in the queue, as incremental builds. While the agent's
-checkout is busy with another of its builds, its build waits for that build
-and says so. When another build used the checkout meanwhile, the next build
-says so. When the session ends, the checkout goes back to the pool, and a
+A build runs on a Mac with room for its steps: at least 2 cores that no step
+has booked, and a memory pressure level that lets a new step start (CORES).
+Each agent's Claude Code session keeps one app checkout in each lane on each
+Mac it builds on, so each Mac keeps the agent's build output and every build
+there is incremental. Its first `builds app-build` in a lane, from a side
+worktree, takes a checkout from the lane's pool, and its later builds in the
+lane run in its checkout on a Mac with room, without waiting in the queue.
+When the Mac of every checkout it keeps has no room and another Mac has room
+and a free checkout of the pool that no waiting build needs, the build takes
+that checkout and the agent keeps it too, and the build says so. Otherwise
+the build waits in the agent's checkout on the Mac with the most room. While
+that checkout is busy with another of the agent's builds, its build waits for
+that build and says so. When another build used the checkout meanwhile, the
+next build says so. When the session ends, the checkout goes back to the pool, and a
 fresh agent that takes over the items takes a checkout of its own. A build
 from a folder that is no side worktree, such as the main checkout, or from a
 shell that no Claude Code session started, keeps none. A lane holds at most 4

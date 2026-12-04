@@ -679,7 +679,21 @@ impl Queue {
     /// A ticket takes what its own where allows, and the tickets that may
     /// take any checkout are counted as taking the ones <mine> needs.
     fn may_go(&self, mine: &str, ahead: &[String]) -> Result<bool> {
-        let allowed = allowed_of(mine)?;
+        self.admits_behind(&allowed_of(mine)?, ahead)
+    }
+
+    /// Whether a build with no place in the line, which may use the
+    /// checkouts <allowed> lets in, finds a free one left once every waiter
+    /// in the line has taken one (`may_go`): only then does it take a free
+    /// checkout of the pool, so it goes ahead of no waiter. The caller holds
+    /// the guard.
+    pub fn leaves_free(&self, allowed: &Where) -> Result<bool> {
+        self.admits_behind(allowed, &self.order()?)
+    }
+
+    /// Whether a build that may use what <allowed> lets in finds a free
+    /// checkout once each waiter among <ahead> has taken one.
+    fn admits_behind(&self, allowed: &Where, ahead: &[String]) -> Result<bool> {
         let locks = self.locks()?;
         let mut admission = Admission::read(&locks);
         for name in ahead {
@@ -687,7 +701,7 @@ impl Queue {
                 admission.count(&waiter.allowed);
             }
         }
-        Ok(admission.admits(&locks, &allowed))
+        Ok(admission.admits(&locks, allowed))
     }
 
     /// Waits until a free checkout <mine> may use is left once the tickets

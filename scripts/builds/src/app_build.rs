@@ -59,8 +59,8 @@
 //! A lane's checkout can be on a host (app_remote.rs): the lock and the queue
 //! stay here, and the host's checkout is switched to the commit and runs the
 //! steps through `builds remote step`, with the same time limits and
-//! takeovers. A lane's build takes the free lock of the less loaded host's
-//! checkout first (lock.rs). After each `--test` or `--shots` run on a host,
+//! takeovers. A lane's build takes a checkout on a host with room for a step
+//! first, its agent's own there when it has one (lock.rs `place_owned`). After each `--test` or `--shots` run on a host,
 //! the `results` lines of `.app-build` name the folders copied back here.
 //!
 //! A lane reads the environment that draws its shots (the macOS and Xcode

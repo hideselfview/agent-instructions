@@ -33,8 +33,8 @@
 //! the `--test` picks (`path_picks`), each in the lane whose `sources` declare
 //! it.
 //!
-//! The lane's process (app_build.rs) then picks the checkout: the free one on
-//! the less loaded host, `here`-only steps staying on this Mac (lock.rs).
+//! The lane's process (app_build.rs) then picks the checkout: one on a host
+//! with room for a step, `here`-only steps staying on this Mac (lock.rs).
 
 use std::collections::HashSet;
 use std::path::Path;

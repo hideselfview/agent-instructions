@@ -32,7 +32,7 @@ pub fn end_session(scratch: &Scratch, name: &str) {
 }
 
 #[test]
-fn an_owner_has_the_checkout_it_was_given_and_no_other_does() {
+fn an_owner_has_one_checkout_on_each_host_and_no_other_owner_has_it() {
     let scratch = Scratch::new("owner-give");
     let places = scratch.places();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
@@ -41,8 +41,8 @@ fn an_owner_has_the_checkout_it_was_given_and_no_other_does() {
     give(&places, "demo", Lane::MAC, &first, "app-1").unwrap();
     give(&places, "demo", Lane::MAC, &second, "app-2").unwrap();
     let owners = read(&places, "demo", Lane::MAC).unwrap();
-    assert_eq!(owners.checkout_of(&first), Some("app-1"));
-    assert_eq!(owners.checkout_of(&second), Some("app-2"));
+    assert_eq!(owners.checkouts_of(&first), vec!["app-1"]);
+    assert_eq!(owners.checkouts_of(&second), vec!["app-2"]);
     assert_eq!(owners.owner_of("app-1"), Some(&first));
     assert!(owners.reserves("app-2") && !owners.reserves("app-3"));
     assert_eq!(
@@ -55,6 +55,11 @@ fn an_owner_has_the_checkout_it_was_given_and_no_other_does() {
             .text()
             .contains("already has app-1")
     );
+    give(&places, "demo", Lane::MAC, &first, "m1:app-4").unwrap();
+    let owners = read(&places, "demo", Lane::MAC).unwrap();
+    assert_eq!(owners.checkouts_of(&first), vec!["app-1", "m1:app-4"]);
+    assert_eq!(owners.checkout_on(&first, "m1"), Some("m1:app-4"));
+    assert_eq!(owners.checkout_on(&second, "m1"), None);
 }
 
 #[test]

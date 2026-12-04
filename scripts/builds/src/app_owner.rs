@@ -1,8 +1,11 @@
-//! Which app checkout of a lane belongs to which agent. The first app build
-//! that an agent runs in a lane takes a checkout out of the lane's shared
-//! pool (lock.rs), and from then on every build of that agent in the lane runs
-//! there, so each build after the first is an incremental one, and no other
-//! build takes that checkout.
+//! Which app checkouts of a lane belong to which agent. An agent owns at most
+//! one checkout of a lane on each host. The first app build that an agent
+//! runs on a host takes a checkout there out of the lane's shared pool
+//! (lock.rs), and from then on the agent's builds that run on that host run
+//! there, so each of them after the first is an incremental one, and no other
+//! build takes that checkout. A build runs on the host with room for it
+//! (lock.rs `Room`), so an agent whose builds went to both Macs keeps a
+//! checkout with its build output on each.
 //!
 //! The owner is the agent's live Claude Code session (claude_sessions.rs),
 //! named by the session id that Claude Code gives the shells it starts
@@ -92,12 +95,20 @@ pub struct Owners {
 }
 
 impl Owners {
-    /// The checkout <owner> has.
-    pub fn checkout_of(&self, owner: &Owner) -> Option<&str> {
+    /// The checkouts <owner> has, at most one on each host.
+    pub fn checkouts_of(&self, owner: &Owner) -> Vec<&str> {
         self.owned
             .iter()
-            .find(|owned| owned.owner == *owner)
+            .filter(|owned| owned.owner == *owner)
             .map(|owned| owned.checkout.as_str())
+            .collect()
+    }
+
+    /// The checkout <owner> has on the host <host>.
+    pub fn checkout_on(&self, owner: &Owner, host: &str) -> Option<&str> {
+        self.checkouts_of(owner)
+            .into_iter()
+            .find(|checkout| crate::app_remote::host_of(checkout) == host)
     }
 
     /// The owner of <checkout>.
@@ -260,13 +271,13 @@ fn write(places: &Places, repo: &str, lane: Lane, owners: &Owners) -> Result<()>
     crate::whole_file::write(&file, text)
 }
 
-/// Gives <checkout> to <owner>, which has none in the lane. The caller holds
-/// the lane's queue guard.
+/// Gives <checkout> to <owner>, which has none in the lane on the checkout's
+/// host. The caller holds the lane's queue guard.
 pub fn give(places: &Places, repo: &str, lane: Lane, owner: &Owner, checkout: &str) -> Result<()> {
     let mut owners = read(places, repo, lane)?;
-    if let Some(has) = owners.checkout_of(owner) {
+    if let Some(has) = owners.checkout_on(owner, crate::app_remote::host_of(checkout)) {
         fail!(
-            "{} already has {has} in {repo}'s {} lane",
+            "{} already has {has} in {repo}'s {} lane on its host",
             owner.worktree.display(),
             lane.word()
         );

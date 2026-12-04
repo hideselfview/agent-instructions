@@ -491,7 +491,7 @@ fn removing_a_checkout_an_agent_owns_tells_the_agent_why() {
     };
     take_out(&world.places, "demo", Lane::ANDROID, &lock, Some(removal)).unwrap();
     let owners = crate::app_owner::read(&world.places, "demo", Lane::ANDROID).unwrap();
-    assert_eq!(owners.checkout_of(&agent), None);
+    assert_eq!(owners.checkouts_of(&agent), Vec::<&str>::new());
     let said = crate::app_owner::take_notice(&world.places, "demo", Lane::ANDROID, &agent)
         .unwrap()
         .unwrap();

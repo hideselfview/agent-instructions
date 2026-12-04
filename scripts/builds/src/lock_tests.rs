@@ -379,12 +379,13 @@ fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
     let ssh = ssh_with_load(&scratch.dir.join("ssh"), "0.00");
     let entries = || vec!["app-2".to_string(), "m1:app-1".to_string()];
     let ordered = |ssh: &Ssh| {
-        let mut loads = Loads {
+        let mut rooms = Rooms {
             places: &places,
             ssh,
             asked: HashMap::new(),
         };
-        by_load(&mut loads, entries())
+        let (ordered, skipped, _) = by_room(&mut rooms, entries());
+        (ordered, skipped)
     };
     let (first, skipped) = ordered(&ssh);
     assert_eq!(first, vec!["app-2", "m1:app-1"]);
@@ -845,8 +846,8 @@ mod owners {
         assert!(
             crate::app_owner::read(&places, "demo", Lane::MAC)
                 .unwrap()
-                .checkout_of(&agent)
-                .is_some()
+                .checkouts_of(&agent)
+                == vec!["app-1"]
         );
         assert_eq!(
             crate::app_owner::take_notice(&places, "demo", Lane::MAC, &agent).unwrap(),
@@ -909,7 +910,7 @@ mod owners {
         );
         // The owner keeps it.
         let owners = crate::app_owner::read(&places, "demo", Lane::MAC).unwrap();
-        assert_eq!(owners.checkout_of(&owner), Some("app-1"));
+        assert_eq!(owners.checkouts_of(&owner), vec!["app-1"]);
         free.send(()).unwrap();
         held.release();
     }
@@ -1011,12 +1012,102 @@ mod owner_fallbacks {
         )
         .unwrap();
         // A build that may run only on this Mac cannot use a checkout on a
-        // host, so it runs in the pool's checkout here and the agent keeps
-        // the one it owns.
+        // host, so it runs in the pool's checkout here, which the agent then
+        // owns as its checkout on this Mac, and the agent keeps the one it
+        // owns on the host.
         assert_eq!(here.checkout, "app-2");
-        assert_ne!(owned_checkout, "app-2");
         let owners = crate::app_owner::read(&places, "demo", Lane::ANDROID).unwrap();
-        assert_eq!(owners.checkout_of(&agent), Some(owned_checkout.as_str()));
+        assert_eq!(
+            owners.checkouts_of(&agent),
+            vec![owned_checkout.as_str(), "app-2"]
+        );
+    }
+
+    /// An ssh whose hosts, this Mac's stand-in among them, each say they have
+    /// 4 cores and the memory pressure level <level>.
+    fn ssh_with_pressure(dir: &std::path::Path, level: u8) -> Ssh {
+        let answer = crate::testing::probe_answer("0.00")
+            .replace("cores=1", "cores=4")
+            .replace(
+                "memory_pressure_level=1",
+                &format!("memory_pressure_level={level}"),
+            );
+        let ssh = crate::testing::ssh_program(dir, &answer);
+        crate::testing::stand_in_top(dir);
+        ssh
+    }
+
+    /// The agent's first build on the host m1, which leaves the agent owning
+    /// m1:app-1, with the lane's set then naming <entries>.
+    fn owning_on_m1(scratch: &Scratch, entries: &str) -> (Places, Owner) {
+        let places = places_with_host(scratch, "m1:app-1\n");
+        let ssh = ssh_with_pressure(&scratch.dir.join("first"), 1);
+        let agent = owner_in(scratch, "agent");
+        let first = take_where_owning(
+            &places,
+            &ssh,
+            "demo",
+            Lane::ANDROID,
+            Where::Anywhere,
+            0,
+            Some(&agent),
+        )
+        .unwrap();
+        assert_eq!(first.checkout, "m1:app-1");
+        first.release();
+        std::fs::write(places.app_checkouts_file("demo", Lane::ANDROID), entries).unwrap();
+        (places, agent)
+    }
+
+    #[test]
+    fn an_agents_build_runs_on_a_host_with_room_when_its_checkouts_host_has_none() {
+        let scratch = Scratch::new("lock-owner-room");
+        let (places, agent) = owning_on_m1(&scratch, "m1:app-1\napp-2\n");
+        // m1 runs a step and its memory pressure reads warning, so it admits
+        // no other step; this Mac runs none.
+        let ssh = ssh_with_pressure(&scratch.dir.join("warning"), 2);
+        let _busy = crate::reservations::Reservation::in_ledger_for_test(&places, "m1", 1);
+        let moved = take_where_owning(
+            &places,
+            &ssh,
+            "demo",
+            Lane::ANDROID,
+            Where::Anywhere,
+            0,
+            Some(&agent),
+        )
+        .unwrap();
+        assert_eq!(moved.checkout, "app-2");
+        moved.release();
+        // The agent keeps its checkout with its build output on each host.
+        let owners = crate::app_owner::read(&places, "demo", Lane::ANDROID).unwrap();
+        assert_eq!(owners.checkouts_of(&agent), vec!["m1:app-1", "app-2"]);
+    }
+
+    #[test]
+    fn an_agents_build_stays_in_its_checkout_when_the_host_with_room_has_no_free_checkout() {
+        let scratch = Scratch::new("lock-owner-no-free");
+        let (places, agent) = owning_on_m1(&scratch, "m1:app-1\napp-2\n");
+        let ssh = ssh_with_pressure(&scratch.dir.join("warning"), 2);
+        let _busy = crate::reservations::Reservation::in_ledger_for_test(&places, "m1", 1);
+        // Another build holds this Mac's checkout.
+        let other = take_where(&places, &ssh, "demo", Lane::ANDROID, Where::Here, 0).unwrap();
+        assert_eq!(other.checkout, "app-2");
+        let stayed = take_where_owning(
+            &places,
+            &ssh,
+            "demo",
+            Lane::ANDROID,
+            Where::Anywhere,
+            0,
+            Some(&agent),
+        )
+        .unwrap();
+        assert_eq!(stayed.checkout, "m1:app-1");
+        stayed.release();
+        other.release();
+        let owners = crate::app_owner::read(&places, "demo", Lane::ANDROID).unwrap();
+        assert_eq!(owners.checkouts_of(&agent), vec!["m1:app-1"]);
     }
 }
 

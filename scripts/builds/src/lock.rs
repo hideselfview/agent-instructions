@@ -722,15 +722,15 @@ fn checkout_guard(places: &Places, repo: &str, checkout: &str) -> Result<Option<
 }
 
 /// What each host answered to one question, asked once for each when a build
-/// first needs it: its load average per core (`Loads`), or why it cannot
-/// draw a window scene (`Screens`).
+/// first needs it: its room for a step (`Rooms`), or why it cannot draw a
+/// window scene (`Screens`).
 struct Asked<'a, T> {
     places: &'a Places,
     ssh: &'a Ssh,
     asked: HashMap<String, std::result::Result<T, String>>,
 }
 
-type Loads<'a> = Asked<'a, u32>;
+type Rooms<'a> = Asked<'a, Room>;
 type Screens<'a> = Asked<'a, Option<crate::host_display::WaitReason>>;
 
 impl<T: Clone> Asked<'_, T> {
@@ -755,10 +755,49 @@ impl<T: Clone> Asked<'_, T> {
     }
 }
 
-impl Loads<'_> {
-    /// <host>'s cores that no reservation holds (reservations.rs), or what
-    /// went wrong asking whether it answers.
-    fn of(&mut self, host: &str) -> std::result::Result<u32, String> {
+/// What a host has for a build's next step now: the cores that no
+/// reservation holds there, and whether the host admits a new step, which it
+/// does while no step holds cores there or its memory pressure reads normal.
+/// This mirrors how reservations.rs admits a step, so a build goes where its
+/// steps start, not where they wait.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    free: u32,
+    admits: bool,
+    pressure: crate::host_memory::Pressure,
+}
+
+impl Room {
+    /// The room of a host of <cores> cores with <free> of them unreserved and
+    /// the memory pressure <pressure>.
+    fn of(cores: u32, free: u32, pressure: crate::host_memory::Pressure) -> Room {
+        Room {
+            free,
+            admits: free >= cores || pressure == crate::host_memory::Pressure::Normal,
+            pressure,
+        }
+    }
+
+    /// Whether a step starts on the host now: it has the fewest cores a step
+    /// starts with (`reservations::LEAST`) and admits a step.
+    fn fits(&self) -> bool {
+        self.free >= crate::reservations::LEAST && self.admits
+    }
+
+    /// The words that say what the host has, after "it has".
+    fn words(&self) -> String {
+        format!(
+            "{} cores unreserved and its memory pressure is {}",
+            self.free,
+            self.pressure.word()
+        )
+    }
+}
+
+impl Rooms<'_> {
+    /// <host>'s room for a step (`Room`), or what went wrong asking whether
+    /// it answers. The one place a build reads how much room a host has.
+    fn of(&mut self, host: &str) -> std::result::Result<Room, String> {
         let places = self.places;
         self.ask(host, |ssh, known| {
             let probe = host::probe(places, ssh, known)?;
@@ -769,7 +808,7 @@ impl Loads<'_> {
                     cores: probe.cores,
                 }],
             )
-            .map(|rooms| rooms[0].1)
+            .map(|rooms| Room::of(probe.cores, rooms[0].1, probe.memory.pressure))
             .map_err(|error| error.text())
         })
     }
@@ -821,44 +860,54 @@ impl Screens<'_> {
     }
 }
 
-/// <entries> in the order a build tries their locks: the checkouts on the
-/// host with the most unreserved cores first (the order recorded breaks
-/// a tie), with no asking when every entry is on this Mac. An entry whose host
-/// does not answer is left out, and named in the second list.
-fn by_load(loads: &mut Loads, entries: Vec<String>) -> (Vec<String>, Vec<String>) {
+/// <entries> in the order a build tries their locks: the checkouts on a host
+/// with room for a step (`Room::fits`) first, then by the host's unreserved
+/// cores, most first (the order recorded breaks a tie), with no asking when
+/// every entry is on this Mac. An entry whose host does not answer is left
+/// out, and named in the second list. The third list has the room of each
+/// host asked.
+fn by_room(
+    rooms: &mut Rooms,
+    entries: Vec<String>,
+) -> (Vec<String>, Vec<String>, HashMap<String, Room>) {
     if entries
         .iter()
         .all(|entry| crate::app_remote::split(entry).is_none())
     {
-        return (entries, Vec::new());
+        return (entries, Vec::new(), HashMap::new());
     }
     let mut ranked = Vec::new();
     let mut skipped = Vec::new();
+    let mut asked = HashMap::new();
     for entry in entries {
         let host = host_of(&entry).to_string();
-        match loads.of(&host) {
-            Ok(load) => ranked.push((load, entry)),
+        match rooms.of(&host) {
+            Ok(room) => {
+                ranked.push((room, entry));
+                asked.insert(host, room);
+            }
             Err(error) => skipped.push(format!("{entry} (host {host}: {error})")),
         }
     }
-    ranked.sort_by_key(|(room, _)| std::cmp::Reverse(*room));
+    ranked.sort_by_key(|(room, _)| std::cmp::Reverse((room.fits(), room.free)));
     (
         ranked.into_iter().map(|(_, entry)| entry).collect(),
         skipped,
+        asked,
     )
 }
 
-/// What a build asks hosts, each question once for each host: their load
-/// (`Loads`) and whether they can draw (`Screens`).
+/// What a build asks hosts, each question once for each host: their room
+/// (`Rooms`) and whether they can draw (`Screens`).
 struct Hosts<'a> {
-    loads: Loads<'a>,
+    rooms: Rooms<'a>,
     screens: Screens<'a>,
 }
 
 impl<'a> Hosts<'a> {
     fn new(at: RepoLane<'a>) -> Hosts<'a> {
         Hosts {
-            loads: Loads {
+            rooms: Rooms {
                 places: at.places,
                 ssh: at.ssh,
                 asked: HashMap::new(),
@@ -874,11 +923,34 @@ impl<'a> Hosts<'a> {
 
 /// The checkouts that can take a build, and why the others cannot.
 struct Usable {
-    /// The lane's checkouts <takes> lets in, the less loaded host's first,
-    /// less those on a host that refuses the lane's builds or cannot draw a
-    /// build's window scenes.
+    /// The lane's checkouts <takes> lets in, those on a host with room for a
+    /// step first (`by_room`), less those on a host that refuses the lane's
+    /// builds or cannot draw a build's window scenes.
     ordered: Vec<String>,
     skipped: Vec<String>,
+    /// The room of each host of `ordered` that builds asked; none when every
+    /// checkout is on this Mac, where the build has no other host to go to.
+    rooms: HashMap<String, Room>,
+}
+
+impl Usable {
+    /// Whether <entry>'s host has room for a step now. A host builds did not
+    /// ask has none, since a build moves only to a host it knows has room.
+    fn fits(&self, entry: &str) -> bool {
+        self.rooms
+            .get(host_of(entry))
+            .is_some_and(|room| room.fits())
+    }
+
+    /// What <entry>'s host has, for a note, once some host of `ordered` fits:
+    /// then builds asked every host of `ordered` (`by_room`).
+    fn room_words(&self, entry: &str) -> String {
+        let room = self
+            .rooms
+            .get(host_of(entry))
+            .expect("builds asks every host of `ordered` once one is on a host");
+        format!("{} has {}", host::place(host_of(entry)), room.words())
+    }
 }
 
 /// The checkouts of the lane that can take a build with <takes>, read from
@@ -919,7 +991,7 @@ fn usable(at: RepoLane, takes: &Takes, hosts: &mut Hosts) -> Result<Usable> {
     } else {
         (checkouts, Vec::new())
     };
-    let (ordered, mut skipped) = by_load(&mut hosts.loads, checkouts);
+    let (ordered, mut skipped, rooms) = by_room(&mut hosts.rooms, checkouts);
     skipped.extend(undrawn);
     skipped.extend(on_broken.iter().map(|entry| {
         format!(
@@ -935,7 +1007,11 @@ fn usable(at: RepoLane, takes: &Takes, hosts: &mut Hosts) -> Result<Usable> {
             skipped.join("; ")
         );
     }
-    Ok(Usable { ordered, skipped })
+    Ok(Usable {
+        ordered,
+        skipped,
+        rooms,
+    })
 }
 
 /// Fails when <own>, the checkout an agent owns, is not among the lane's
@@ -984,7 +1060,8 @@ enum Wait<'a> {
     /// of the pool, or for its agent's checkout when the agent has come to
     /// own one since the build joined.
     Line(&'a str),
-    /// With no place in the line, for the one checkout its agent owns.
+    /// With no place in the line, for this checkout of its agent's, which
+    /// `place_owned` picked.
     Owned(&'a str),
 }
 
@@ -1002,20 +1079,21 @@ enum Taken {
 }
 
 /// Takes the first free lock among the lane's app checkouts <allowed> lets in,
-/// the less loaded host's first and none on a host recorded as refusing the
-/// lane's app builds (`host::refusing_builds_of`),
+/// those on a host with room first (`by_room`) and none on a host recorded as
+/// refusing the lane's app builds (`host::refusing_builds_of`),
 /// waiting for one to free when the builds ahead
 /// have not yet taken theirs or a stopped build is still going down; returns
 /// it with the checkout's name. The lane's queue lets in as many as there are
 /// locks, so a lock is free within moments. The build asks the hosts for
-/// their load outside the queue's guard, then reads the set again and takes
+/// their room outside the queue's guard, then reads the set again and takes
 /// the lock under the guard.
 ///
 /// A checkout an agent owns (app_owner.rs) is taken by that agent's builds
 /// alone. A build that <wait> says waits for its agent's checkout waits for
-/// that lock and no other. A build in the line takes the agent's checkout when
-/// the agent owns one that can take the build, and otherwise a checkout of
-/// the pool, which it then owns when the agent owns none.
+/// that lock and no other. A build in the line takes the agent's checkout on
+/// the host with the most room when the agent owns one that can take the
+/// build, and otherwise a checkout of the pool, which it then owns when the
+/// agent owns none on that checkout's host.
 fn take_free_lock(
     at: RepoLane,
     takes: &Takes,
@@ -1039,15 +1117,28 @@ fn take_free_lock(
             "waited for a free app checkout of {repo}'s {} lane",
             lane.word()
         ))?;
-        let Usable { ordered, skipped } = usable(at, takes, hosts)?;
+        let Usable {
+            ordered, skipped, ..
+        } = usable(at, takes, hosts)?;
         let left_the_line;
         {
             let _guard = queue.guard()?;
             left_the_line = queue.drop_gone()?;
             let set = places.app_checkouts_of(repo, lane)?;
             let owners = app_owner::read(places, repo, lane)?;
-            let own = owner.and_then(|owner| owners.checkout_of(owner));
-            check_in_set(at, own, &set)?;
+            let owns = owner.map_or_else(Vec::new, |owner| owners.checkouts_of(owner));
+            for own in &owns {
+                check_in_set(at, Some(own), &set)?;
+            }
+            // The agent's checkout this build may take: the one it planned,
+            // or in the line the one on the host with the most room.
+            let own = match wait {
+                Wait::Owned(planned) => owns.iter().find(|own| **own == planned).copied(),
+                Wait::Line(_) => ordered
+                    .iter()
+                    .find_map(|entry| owns.iter().find(|own| *own == entry).copied())
+                    .or_else(|| owns.first().copied()),
+            };
             let usable_own = own.filter(|own| ordered.iter().any(|entry| entry == own));
             // A build in the line that passes over its agent's checkout says
             // why, or plans again when the checkout changed meanwhile.
@@ -1114,11 +1205,14 @@ fn take_free_lock(
                                 "{checkout}'s agent ended while this build planned: this build runs in it as in a checkout of the pool"
                             ));
                         }
-                    } else if let (Some(owner), None) = (owner, own) {
+                    } else if let Some(owner) = owner
+                        && owners.checkout_on(owner, host_of(checkout)).is_none()
+                    {
                         app_owner::give(places, repo, lane, owner, checkout)?;
                         note(format!(
-                            "{checkout} is now this agent's app checkout of {repo}'s {} lane: its builds there run in it until its items end",
-                            lane.word()
+                            "{checkout} is now this agent's app checkout of {repo}'s {} lane on {}: its builds that run there run in it until its items end",
+                            lane.word(),
+                            host::place(host_of(checkout))
                         ));
                     }
                     return Ok(Taken::Locked(lock, checkout.clone()));
@@ -1175,8 +1269,125 @@ fn take_free_lock(
     }
 }
 
-/// Takes a lock for a build that has no place yet: <owner>'s checkout when it
-/// owns one that can take the build, with no place in the line, and otherwise
+/// Where `place_owned` puts the build of an agent that owns checkouts of the
+/// lane.
+enum Placed {
+    /// It took this free checkout of the pool on a host with room, which the
+    /// agent now owns.
+    Took(File, String),
+    /// It waits for this checkout of the agent's.
+    Own(String),
+    /// None of the agent's checkouts can take the build: it takes a place in
+    /// the line.
+    Line,
+    /// One of the agent's checkouts left the lane's set while the build
+    /// planned: it plans again.
+    Changed,
+}
+
+/// Where the build of <owner>, which owns the checkouts <owns> of the lane,
+/// runs, given what the hosts have (<can>). A build runs on a host with room
+/// for a step (`Room::fits`), so that it starts there, and in the agent's
+/// checkout on that host when it has one, where it builds incrementally:
+///
+///   - the agent's checkout on a host with room, a free one before one its
+///     other build holds;
+///   - else, when another host has room and a free checkout of the pool that
+///     no build in the line needs, that checkout, which the agent then owns
+///     beside its others;
+///   - else the agent's checkout on the host with the most room, where the
+///     build waits for its steps' cores as before.
+///
+/// An owned checkout that cannot take the build at all, because it is on a
+/// host that cannot draw or the build may run only on this Mac, leaves the
+/// build to the line, which says why.
+fn place_owned(
+    at: RepoLane,
+    takes: &Takes,
+    queue: &Queue,
+    owner: &Owner,
+    owns: &[String],
+    can: &Usable,
+) -> Result<Placed> {
+    let RepoLane {
+        places, repo, lane, ..
+    } = at;
+    // The agent's checkouts that can take the build, the one on the host
+    // with the most room first.
+    let ranked: Vec<&String> = can
+        .ordered
+        .iter()
+        .filter(|entry| owns.contains(entry))
+        .collect();
+    if ranked.is_empty() {
+        for own in owns {
+            match skip_note(at, takes, own, &can.skipped) {
+                Some(text) => note(text),
+                // The checkout changed while the build planned.
+                None => return Ok(Placed::Changed),
+            }
+        }
+        return Ok(Placed::Line);
+    }
+    let roomy: Vec<&&String> = ranked.iter().filter(|own| can.fits(own)).collect();
+    let free = |entry: &str| -> Result<bool> {
+        Ok(!crate::flock::is_held(
+            &places.app_lock_file(repo, lane, entry),
+        )?)
+    };
+    for own in &roomy {
+        if free(own)? {
+            return Ok(Placed::Own(own.to_string()));
+        }
+    }
+    if let Some(own) = roomy.first() {
+        return Ok(Placed::Own(own.to_string()));
+    }
+    let best = ranked[0];
+    let Some(roomier) = can.ordered.iter().find(|entry| can.fits(entry)) else {
+        return Ok(Placed::Own(best.clone()));
+    };
+    {
+        let _guard = queue.guard()?;
+        queue.drop_gone()?;
+        let set = places.app_checkouts_of(repo, lane)?;
+        let owners = app_owner::read(places, repo, lane)?;
+        for entry in &can.ordered {
+            let host_name = host_of(entry);
+            if !can.fits(entry)
+                || !set.contains(entry)
+                || owners.reserves(entry)
+                || owners.checkout_on(owner, host_name).is_some()
+                || !queue.leaves_free(&Where::on_host(host_name))?
+            {
+                continue;
+            }
+            let file = places.app_lock_file(repo, lane, entry);
+            if let Some(lock) = crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
+                app_owner::give(places, repo, lane, owner, entry)?;
+                note(format!(
+                    "{best}, this agent's app checkout of {repo}'s {} lane, is on a host with no room for a step ({}): this build runs in {entry} ({}), which is now this agent's checkout on {} beside {best}",
+                    lane.word(),
+                    can.room_words(best),
+                    can.room_words(entry),
+                    host::place(host_name)
+                ));
+                return Ok(Placed::Took(lock, entry.clone()));
+            }
+        }
+    }
+    note(format!(
+        "{best}, this agent's app checkout of {repo}'s {} lane, is on a host with no room for a step ({}), and {} has room but no free checkout of the lane that no waiting build needs: this build waits in {best}",
+        lane.word(),
+        can.room_words(best),
+        host::place(host_of(roomier))
+    ));
+    Ok(Placed::Own(best.clone()))
+}
+
+/// Takes a lock for a build that has no place yet: when <owner> owns
+/// checkouts that can take the build, one of them or a free checkout on a
+/// host with room, with no place in the line (`place_owned`), and otherwise
 /// a checkout of the pool after a place in the line. Returns the build's
 /// ticket, if it took a place, with the lock and the checkout's name.
 fn acquire(
@@ -1192,7 +1403,7 @@ fn acquire(
     let queue = Queue::of(places, repo, lane);
     loop {
         let mut lost_its_own = false;
-        let own = match owner {
+        let owns = match owner {
             Some(owner) => {
                 let _guard = queue.guard()?;
                 lost_its_own = app_owner::took_checkout_from(places, repo, lane, owner)?;
@@ -1202,30 +1413,26 @@ fn acquire(
                 // Read with the set under the one guard, so a checkout that
                 // the owners name and the set lacks is a record gone wrong.
                 let owners = app_owner::read(places, repo, lane)?;
-                let own = owners.checkout_of(owner);
-                check_in_set(at, own, &places.app_checkouts_of(repo, lane)?)?;
-                own.map(str::to_string)
+                let owns = owners.checkouts_of(owner);
+                let set = places.app_checkouts_of(repo, lane)?;
+                for own in &owns {
+                    check_in_set(at, Some(own), &set)?;
+                }
+                owns.into_iter().map(str::to_string).collect()
             }
-            None => None,
+            None => Vec::new(),
         };
-        // An owned checkout that cannot take this build, because it is on a
-        // host that cannot draw or the build may run only on this Mac, leaves
-        // the build to the pool for this build alone.
-        let own = match own {
-            Some(own) => {
+        let own = match owner {
+            Some(owner) if !owns.is_empty() => {
                 let can = usable(at, takes, hosts)?;
-                if can.ordered.contains(&own) {
-                    Some(own)
-                } else {
-                    match skip_note(at, takes, &own, &can.skipped) {
-                        Some(text) => note(text),
-                        // The checkout changed while the build planned.
-                        None => continue,
-                    }
-                    None
+                match place_owned(at, takes, &queue, owner, &owns, &can)? {
+                    Placed::Took(lock, checkout) => return Ok((None, lock, checkout)),
+                    Placed::Own(own) => Some(own),
+                    Placed::Line => None,
+                    Placed::Changed => continue,
                 }
             }
-            None => None,
+            _ => None,
         };
         if let Some(own) = own {
             match take_free_lock(at, takes, &queue, Wait::Owned(&own), owner, hosts)? {
@@ -1443,11 +1650,12 @@ pub fn take_where<'a>(
 }
 
 /// `take` with <allowed>: with `Where::Anywhere`, the checkouts on hosts too,
-/// the one on the less loaded host first.
+/// those on a host with room for a step first (`by_room`).
 /// A build that may take a checkout on a host and has to wait adds one on a
 /// host whose free disk stays above <growth>'s floor (lane_size.rs). A build of
-/// <owner>, an agent, runs in the checkout the agent owns, which the agent's
-/// first build in the lane takes from the pool (app_owner.rs).
+/// <owner>, an agent, runs on a host with room in the checkout the agent owns
+/// there, which the agent's first build on that host takes from the pool
+/// (app_owner.rs, `place_owned`).
 pub fn take_where_owning<'a>(
     places: &Places,
     ssh: &Ssh,
@@ -1510,8 +1718,8 @@ pub fn take_drawing_owning<'a>(
 /// the hosts when the build may add a checkout on one; None when it never
 /// does. <at> is who builds and <started> the agent whose build it is, if
 /// any, and the time the build starts, in seconds since 1970. A build of an
-/// agent that owns a checkout takes no place in the line: it waits only for
-/// that checkout's lock.
+/// agent whose checkouts can take it takes no place in the line: it waits
+/// only for the lock of the checkout `place_owned` picks.
 fn take_in(
     at: RepoLane,
     takes: Takes,
