@@ -35,6 +35,8 @@ pub struct Facts {
     /// The mean share of the CPU in use over the last 15 minutes and how
     /// many samples it comes from; None when the stores hold none.
     pub cpu: Option<(u32, usize)>,
+    /// Whether the host measured no CPU use when health asked it just now.
+    pub cpu_unmeasured: bool,
     /// How many simulator boots a step waited for in the last 15 minutes.
     pub boot_waits: usize,
     /// Why some of the stores' rows are missing from `cpu` and `boot_waits`:
@@ -99,6 +101,9 @@ pub fn line(reading: &Reading) -> String {
     let cpu = match facts.cpu {
         Some((percent, _)) => {
             format!("CPU use {percent}% over 15 minutes (target {CPU_TARGET}%)")
+        }
+        None if facts.cpu_unmeasured => {
+            format!("CPU use not measured: the host gave no figure just now (target {CPU_TARGET}%)")
         }
         None if facts.unread.is_empty() => {
             format!("CPU use not recorded yet (target {CPU_TARGET}%)")
@@ -175,6 +180,7 @@ pub fn readings(
             cpu: recent.cpu.get(&host.name).copied(),
             boot_waits: recent.boot_waits.get(&host.name).copied().unwrap_or(0),
             unread: recent.unread.clone(),
+            cpu_unmeasured: probe.cpu_used_percent.is_none(),
             booted,
             top,
         }));

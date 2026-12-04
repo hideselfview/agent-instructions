@@ -18,6 +18,7 @@ pub fn facts(name: &str, load_15: f64, free_percent: u32, pressure: Pressure) ->
         cpu: Some((61, 28)),
         boot_waits: 1,
         unread: Vec::new(),
+        cpu_unmeasured: false,
         booted: vec!["builds-1".to_string(), "builds-2".to_string()],
         top: Ok(vec![
             Top {
@@ -72,4 +73,15 @@ fn a_host_has_room_with_two_cores_left_and_memory_at_rest() {
     assert!(facts("m1", 12.0, 50, Pressure::Normal).has_room());
     assert!(!facts("m1", 12.5, 50, Pressure::Normal).has_room());
     assert!(!facts("m1", 4.0, 50, Pressure::Warning).has_room());
+}
+
+#[test]
+fn a_host_that_measured_no_cpu_use_says_so_beside_the_missing_record() {
+    let mut host = facts("local", 9.8, 50, Pressure::Normal);
+    host.cpu = None;
+    host.cpu_unmeasured = true;
+    assert!(
+        line(&Reading::Answered(host))
+            .contains("CPU use not measured: the host gave no figure just now (target 70%)")
+    );
 }

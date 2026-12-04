@@ -509,10 +509,14 @@ The spec uses these words:
   with room for 2 cores or more is a needs-action line that names the Mac and
   the items; a Mac with room and no ready work is a needs-action line that says
   the queue is empty and how many items wait in the backlog for the person to
-  start. The person's target for the build Macs (decision #1221) is that, while
-  an item is ready or a build waits, each Mac's CPU use over the last 15 minutes
-  stays at 70% or more and no simulator step waits on a boot; a Mac that misses
-  either is a needs-action line that names the Mac and the numbers.
+  start. When builds could not read the lists, that Mac's line says so and names
+  what it could not read, and says no queue is empty. When builds could not read
+  a store, or a host gave no CPU figure, the Macs lines say which figure they
+  lack instead of showing none. The person's target for the build Macs (decision
+  #1221) is that, while an item is ready or a build waits, each Mac's CPU use
+  over the last 15 minutes stays at 70% or more and no simulator step waits on a
+  boot; a Mac that misses either is a needs-action line that names the Mac and
+  the numbers.
 - After those lines, `builds health` lists what else is stuck or needs acting
   on: work that has not moved for 30 minutes (not the design session's items,
   which the coordinator never takes), disk under the floor, junk shells,

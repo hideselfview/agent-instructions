@@ -141,9 +141,7 @@ pub fn checkout_label(path: &str) -> Option<String> {
         let repo = part.strip_suffix("-worktrees")?;
         Some(format!("{repo}/{}", parts.get(at + 1)?))
     });
-    let volume = parts.windows(4).find_map(|w| {
-        (w[0] == "Volumes" && w[1] == "Builds").then(|| format!("{}/{}", w[2], w[3]))
-    });
+    let volume = under_builds_root(&parts);
     let main = parts
         .windows(3)
         .find_map(|w| (w[0] == "dev" && !w[1].contains('.')).then(|| format!("{}/main", w[1])));
@@ -209,11 +207,22 @@ fn owner_of(by_pid: &HashMap<i32, &Row>, row: &Row, cwds: &HashMap<i32, String>)
     Some(Owner::Other)
 }
 
+/// The checkout (`repo/checkout`) that <parts>, the parts of a path, name under
+/// a builds root: `/Volumes/Builds`, or a folder named `REMOTE_ROOT` or
+/// `LINUX_ROOT`, which a remote host keeps in its home.
+fn under_builds_root(parts: &[&str]) -> Option<String> {
+    let at = parts.iter().enumerate().find_map(|(at, part)| {
+        let root = [crate::host::REMOTE_ROOT, crate::host::LINUX_ROOT].contains(part)
+            || (*part == "Builds" && at > 0 && parts[at - 1] == "Volumes");
+        root.then_some(at)
+    })?;
+    Some(format!("{}/{}", parts.get(at + 1)?, parts.get(at + 2)?))
+}
+
 /// The checkout (`repo/checkout`) of a builds root that the program of
 /// <command> runs from, as an app that a step launched does: launchd, not the
 /// step, is its parent, so only its path says whose it is. A builds root is
-/// <local_root> (this Mac's), `/Volumes/Builds`, or a folder named
-/// `REMOTE_ROOT` or `LINUX_ROOT`, which a remote host keeps in its home.
+/// <local_root> (this Mac's) or one that `under_builds_root` names.
 fn checkout_under(command: &str, local_root: Option<&Path>) -> Option<String> {
     let program = Path::new(command.split_whitespace().next()?);
     let name = |part: Option<std::path::Component>| part?.as_os_str().to_str().map(str::to_string);
@@ -221,13 +230,12 @@ fn checkout_under(command: &str, local_root: Option<&Path>) -> Option<String> {
         let mut parts = rest.components();
         return Some(format!("{}/{}", name(parts.next())?, name(parts.next())?));
     }
-    let parts: Vec<&str> = program.iter().filter_map(|part| part.to_str()).collect();
-    let at = parts.iter().enumerate().find_map(|(at, part)| {
-        let root = [crate::host::REMOTE_ROOT, crate::host::LINUX_ROOT].contains(part)
-            || (*part == "Builds" && at > 0 && parts[at - 1] == "Volumes");
-        root.then_some(at)
-    })?;
-    Some(format!("{}/{}", parts.get(at + 1)?, parts.get(at + 2)?))
+    under_builds_root(
+        &program
+            .iter()
+            .filter_map(|part| part.to_str())
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// One of a host's busiest processes, with whose it is.

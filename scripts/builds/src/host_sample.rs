@@ -40,13 +40,21 @@ pub fn samples_of(answers: &[(Host, std::result::Result<Probe, String>)]) -> Vec
     answers
         .iter()
         .filter_map(|(host, probe)| match probe {
-            Ok(probe) => Some(Sample {
-                host: host.name.clone(),
-                cores: probe.cores,
-                load_1: probe.load[0],
-                cpu_used: probe.cpu_used_percent,
-                memory: probe.memory.pressure,
-            }),
+            Ok(probe) => {
+                if probe.cpu_used_percent.is_none() {
+                    crate::output::note(format!(
+                        "host {} measured no CPU use, so health has none of it recorded",
+                        host.name
+                    ));
+                }
+                Some(Sample {
+                    host: host.name.clone(),
+                    cores: probe.cores,
+                    load_1: probe.load[0],
+                    cpu_used: probe.cpu_used_percent,
+                    memory: probe.memory.pressure,
+                })
+            }
             Err(error) => {
                 crate::output::note(format!("host {} gave no sample: {error}", host.name));
                 None
