@@ -43,6 +43,19 @@ fn a_controls_label_joined_with_commas_reads_as_the_board_joins_it_with_spaces()
 }
 
 #[test]
+fn a_fields_own_commas_stay() {
+    let board = [element(
+        Role::Field,
+        Some("Appears on your profile, ratings"),
+        None,
+    )];
+    let mut shot = element(Role::Field, None, None);
+    shot.placeholder = Some("Appears on your profile, ratings".to_string());
+    assert_eq!(entries(&board)[0].words, "Appears on your profile, ratings");
+    assert_eq!(entries(&board)[0].words, entries(&[shot])[0].words);
+}
+
+#[test]
 fn a_texts_own_commas_stay() {
     let list = [element(Role::Text, Some("Hello, world"), None)];
     assert_eq!(entries(&list)[0].words, "Hello, world");

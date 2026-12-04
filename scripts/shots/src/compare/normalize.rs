@@ -42,10 +42,11 @@ impl Entry {
 /// The words an element is known by: its label, or for a field with none the
 /// placeholder it shows. SwiftUI joins the texts of a combined control with
 /// ", " where a board joins them with a space, so a control's label reads
-/// each ", " as a space, on both sides. A text keeps its own commas.
+/// each ", " as a space, on both sides. A text and a field keep their own
+/// commas: no platform joins their words.
 fn name(element: &Element) -> String {
     let label = element.label.as_deref().map(words).unwrap_or_default();
-    let label = if element.role == Role::Text {
+    let label = if matches!(element.role, Role::Text | Role::Field) {
         label
     } else {
         words(&label.replace(", ", " "))
