@@ -1936,15 +1936,14 @@ fn case_add(tool: &Tool, args: &Args) -> Result<()> {
 fn list_groups(tool: &Tool, args: &Args) -> Result<()> {
     args.exactly(0)?;
     let root = rules_root(args)?;
-    let groups = groups::Groups::load(&root)?;
-    let every = rules::load(&root, None)?;
-    groups::require_whole(&groups, &every)?;
     let changed: Vec<String> = args
         .values("changed")
         .into_iter()
         .map(str::to_string)
         .collect();
     if changed.is_empty() {
+        let groups = groups::Groups::load(&root)?;
+        groups::require_whole(&groups, &rules::load(&root, None)?)?;
         for group in &groups.groups {
             print_group(group, group.rules.iter().map(String::as_str));
         }
@@ -1952,6 +1951,7 @@ fn list_groups(tool: &Tool, args: &Args) -> Result<()> {
     }
     let project = args.require("project")?;
     let repo = args.require("repo")?;
+    // Material::load checks that the grouping is whole.
     let material = run::Material::load(&root, project)?;
     let design = material.with_translations(
         repo,
