@@ -505,17 +505,22 @@ fn unrendered_lines(
     Ok(lines)
 }
 
+/// The shots prefixes <drops> drop in <lane>: a dropped prefix needs no run,
+/// whether the branch's builds ran it or its board edit picks it.
+fn dropped_in(drops: &DroppedShots, lane: Lane) -> HashSet<&str> {
+    drops
+        .iter()
+        .filter(|(own, _)| *own == lane)
+        .flat_map(|(_, drops)| drops.iter().map(|drop| drop.prefix.as_str()))
+        .collect()
+}
+
 /// <boards>, each board's shots prefix with its lane, less the prefixes
-/// <drops> drop in that lane: a dropped prefix needs no run, whether the
-/// branch's builds ran it or its board edit picks it.
+/// <drops> drop in that lane.
 fn undropped_boards(boards: Vec<(Lane, String)>, drops: &DroppedShots) -> Vec<(Lane, String)> {
     boards
         .into_iter()
-        .filter(|(lane, prefix)| {
-            !drops
-                .iter()
-                .any(|(own, drops)| own == lane && drops.iter().any(|drop| &drop.prefix == prefix))
-        })
+        .filter(|(lane, prefix)| !dropped_in(drops, *lane).contains(prefix.as_str()))
         .collect()
 }
 
@@ -598,10 +603,7 @@ impl<'a> BranchBuilds<'a> {
                     return Ok(picks.reused_in(lane).map(str::to_string).collect());
                 }
                 let ran = records.shots_ran(lane, self.named, &self.commits, self.since)?;
-                let drops = drops
-                    .iter()
-                    .flat_map(|(own, drops)| drops.iter().filter(move |_| *own == lane));
-                let dropped: HashSet<&str> = drops.map(|drop| drop.prefix.as_str()).collect();
+                let dropped = dropped_in(&drops, lane);
                 Ok(ran
                     .into_iter()
                     .filter(|prefix| !dropped.contains(prefix.as_str()))

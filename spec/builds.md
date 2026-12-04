@@ -376,7 +376,8 @@ The spec uses these words:
   a decision, which the item cites.
 - `builds land` takes a branch that edits a board only when a passing app build
   of the branch ran the shots of each board it edits, in each lane that has
-  them.
+  them, except a shots prefix that an agent dropped for the branch with
+  `builds app-build --drop-shots`.
 - A board edit that draws a component state that no row of the component's
   preview shows adds that row to the preview (decision #391).
 - Nothing publishes the designs to claude.ai until the person asks.
