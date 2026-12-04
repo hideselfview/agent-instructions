@@ -4,12 +4,13 @@ use crate::testing::Scratch;
 #[test]
 fn reads_the_lines_the_script_prints() {
     let memory =
-        Memory::parse("memory_free_percent=61\nswap_used_mib=12.50\nmemory_pressure_level=2\n")
+        Memory::parse("memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=12.50\nmemory_pressure_level=2\n")
             .unwrap();
     assert_eq!(
         memory,
         Memory {
             free_percent: 61,
+            total_bytes: 16_000_000_000,
             swap_used_mib: 12.5,
             pressure: Pressure::Warning,
         }
@@ -37,15 +38,17 @@ fails_to_parse! {
     an_answer_with_no_free_share_fails:
         "swap_used_mib=0\nmemory_pressure_level=1\n",
     an_answer_with_no_swap_fails:
-        "memory_free_percent=61\nmemory_pressure_level=1\n",
+        "memory_free_percent=61\nmemory_bytes=16000000000\nmemory_pressure_level=1\n",
     an_answer_with_no_pressure_level_fails:
-        "memory_free_percent=61\nswap_used_mib=0\n",
+        "memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\n",
     an_empty_pressure_level_fails:
-        "memory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=\n",
+        "memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=\n",
     an_empty_free_share_fails:
-        "memory_free_percent=\nswap_used_mib=0\nmemory_pressure_level=1\n",
+        "memory_free_percent=\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=1\n",
+    an_answer_with_no_memory_size_fails:
+        "memory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=1\n",
     an_empty_swap_fails:
-        "memory_free_percent=61\nswap_used_mib=\nmemory_pressure_level=1\n",
+        "memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=\nmemory_pressure_level=1\n",
 }
 
 /// The script turns the unit of `vm.swapusage` into MiB, and reads the
@@ -92,10 +95,13 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
     ] {
         program(
             "sysctl",
-            &format!("case \"$2\" in kern.*) echo 4;; *) echo '{swap}';; esac"),
+            &format!(
+                "case \"$2\" in kern.*) echo 4;; hw.*) echo 16000000000;; *) echo '{swap}';; esac"
+            ),
         );
         let memory = Memory::parse(&run()).unwrap();
         assert_eq!(memory.free_percent, 37);
+        assert_eq!(memory.total_bytes, 16_000_000_000);
         assert_eq!(memory.pressure, Pressure::Critical);
         assert_eq!(memory.swap_used_mib, mib, "{swap}");
     }
@@ -105,7 +111,7 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
 /// value, so health says the host's answer cannot be read.
 #[test]
 fn an_unknown_pressure_level_fails_naming_the_value() {
-    let fault = Memory::parse("memory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=3\n")
+    let fault = Memory::parse("memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=3\n")
         .unwrap_err()
         .text();
     assert!(fault.contains("\"3\""), "{fault}");

@@ -27,6 +27,10 @@ pub(crate) fn matches(chosen: &str) -> String {
     )
 }
 
+/// What the memory script prints on a host with 32 GiB.
+const MEMORY_SAID: &str =
+    "memory_free_percent=80\nmemory_bytes=34359738368\nswap_used_mib=0\nmemory_pressure_level=1\n";
+
 fn device(udid: &str, name: &str, device_type: &str, runtime: &str) -> Device {
     Device {
         udid: udid.to_string(),
@@ -313,24 +317,17 @@ fn setup_deletes_the_devices_numbered_past_the_hosts_count_and_leaves_the_others
     );
 }
 
-/// One test for each host: a device for each share of its cores and of its
-/// memory, the fewer of the two, and at least one.
-macro_rules! keeps_devices {
-    ($($name:ident: ($cores:expr, $gib:expr) => $devices:expr,)*) => {
-        $(
-            #[test]
-            fn $name() {
-                assert_eq!(device_count($cores, ($gib as u64) << 30), $devices);
-            }
-        )*
-    };
-}
-
-keeps_devices! {
-    m1_with_10_cores_and_16_gib_keeps_one_device: (10, 16) => 1,
-    a_mac_with_14_cores_and_48_gib_keeps_three_devices: (14, 48) => 3,
-    a_host_with_4_cores_and_64_gib_keeps_one_device: (4, 64) => 1,
-    a_host_with_2_cores_and_8_gib_keeps_one_device: (2, 8) => 1,
+/// A device for each share of a host's cores and of its memory, the fewer of
+/// the two, and at least one.
+#[test]
+fn a_host_keeps_a_device_for_each_share_of_its_cores_and_memory_and_at_least_one() {
+    for (cores, gib, devices) in [(10, 16, 1), (14, 48, 3), (4, 64, 1), (2, 8, 1)] {
+        assert_eq!(
+            device_count(cores, gib << 30),
+            devices,
+            "{cores} cores, {gib} GiB"
+        );
+    }
 }
 
 /// A host whose Xcode has the iOS SDK 24B8118 and chose the runtime build
@@ -356,7 +353,7 @@ fn set_up_host(
             IMAGES => "{}".to_string(),
             DEVICES => r#"{"devices": {}}"#.to_string(),
             RUNTIMES => runtimes_after.to_string(),
-            crate::host_memory::TOTAL => format!("{}\n", 32u64 << 30),
+            script if script.ends_with(crate::host_memory::SCRIPT) => MEMORY_SAID.to_string(),
             "xcrun simctl runtime match set 'iphoneos27.2' '24B8117'" => {
                 *chosen.borrow_mut() = "24B8117".to_string();
                 String::new()
@@ -476,7 +473,7 @@ esac
             RUNTIMES => runtimes(&[("iOS", "27.2", "24B8117")]),
             MATCHES => matches("24B8117"),
             DEVICES => devices.clone(),
-            crate::host_memory::TOTAL => format!("{}\n", 32u64 << 30),
+            script if script.ends_with(crate::host_memory::SCRIPT) => MEMORY_SAID.to_string(),
             INDEX => INDEX_SAID.to_string(),
             IMAGES => format!(
                 r#"{{"NEW": {{"identifier": "NEW", "build": "24B8117", "runtimeIdentifier": "{RUNTIME}", "platformIdentifier": "{PHONES}"}}}}"#

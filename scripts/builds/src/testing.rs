@@ -543,7 +543,7 @@ pub fn ssh_program(dir: &Path, body: &str) -> crate::host::Ssh {
 /// a probe, as a `printf` command.
 pub fn probe_answer(load: &str) -> String {
     format!(
-        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n'"
+        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_bytes=16000000000\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n'"
     )
 }
 

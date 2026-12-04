@@ -38,7 +38,7 @@ use std::path::Path;
 #[test]
 fn reads_what_a_host_prints() {
     let probe = parse_probe(
-        "os=Linux\narch=x86_64\ncores=10\nload=1.50 1.20 1.10 \nfree_kib=447000000\nmemory_free_percent=61\nswap_used_mib=12.50\nmemory_pressure_level=2\nprocs=300\nmax_procs=8000\n",
+        "os=Linux\narch=x86_64\ncores=10\nload=1.50 1.20 1.10 \nfree_kib=447000000\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=12.50\nmemory_pressure_level=2\nprocs=300\nmax_procs=8000\n",
     )
     .unwrap();
     assert_eq!(
@@ -53,6 +53,7 @@ fn reads_what_a_host_prints() {
             free_kib: 447_000_000,
             memory: Memory {
                 free_percent: 61,
+                total_bytes: 16_000_000_000,
                 swap_used_mib: 12.5,
                 pressure: Pressure::Warning,
             },
@@ -70,7 +71,7 @@ fn reads_what_a_host_prints() {
     assert!(parse_probe("cores=10\n").is_err());
     assert!(parse_probe("cores=10\nload=1.50\nfree_kib=4\n").is_err());
     let refusing = parse_probe(
-        "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\nfree_kib=4\nmemory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\ngit_fails=You have not agreed to the Xcode license agreements. \n",
+        "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\nfree_kib=4\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\ngit_fails=You have not agreed to the Xcode license agreements. \n",
     )
     .unwrap();
     assert_eq!(
@@ -82,7 +83,7 @@ fn reads_what_a_host_prints() {
 #[test]
 fn a_probe_reads_what_a_host_has_of_cargo_nextest() {
     use crate::cargo_program::Has;
-    let said = "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\nfree_kib=4\nmemory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\n";
+    let said = "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\nfree_kib=4\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\n";
     assert_eq!(parse_probe(said).unwrap().nextest, Has::Nothing);
     assert_eq!(
         parse_probe(&format!("{said}nextest=0.9.143\n"))
@@ -160,7 +161,7 @@ fn a_nextest_run_passes_over_a_host_without_the_pinned_cargo_nextest() {
 #[test]
 fn a_probe_reads_what_a_host_has_of_node() {
     use crate::cargo_program::Has;
-    let said = "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\nfree_kib=4\nmemory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\n";
+    let said = "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\nfree_kib=4\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\n";
     assert_eq!(parse_probe(said).unwrap().node, Has::Nothing);
     assert_eq!(
         parse_probe(&format!("{said}node=22.17.0\n")).unwrap().node,
@@ -593,7 +594,7 @@ fn output_of_requires_a_successful_exit() {
 #[test]
 fn a_probe_reads_what_a_host_has_of_cargo_mutants() {
     use crate::cargo_program::Has;
-    let said = "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\nfree_kib=4\nmemory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\n";
+    let said = "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\nfree_kib=4\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\n";
     assert_eq!(parse_probe(said).unwrap().mutants, Has::Nothing);
     assert_eq!(
         parse_probe(&format!("{said}mutants=27.1.0\nnextest=0.9.143\n"))

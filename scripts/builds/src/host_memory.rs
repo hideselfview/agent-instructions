@@ -1,7 +1,8 @@
 //! A host's memory, which the probe script (host.rs) reads: the kernel's
 //! memory pressure level, which `read` reads to decide whether a host admits
 //! a new job (reservations.rs), and the free share and swap in use, which
-//! health and the host samples only report.
+//! health and the host samples only report, and its size, a fixed fact of the
+//! host that sets how many simulator devices it keeps (simulator.rs).
 
 use crate::fail;
 use crate::fail::Result;
@@ -46,6 +47,8 @@ pub struct Memory {
     /// The share of memory free, 0 to 100: the share `memory_pressure` calls
     /// free on macOS, and MemAvailable's share of MemTotal on Linux.
     pub free_percent: u32,
+    /// The memory the host has, in bytes.
+    pub total_bytes: u64,
     /// The swap in use, in MiB.
     pub swap_used_mib: f64,
     pub pressure: Pressure,
@@ -64,11 +67,12 @@ pub struct Memory {
 pub const SCRIPT: &str = r#"case "$os" in
 Darwin)
   echo memory_free_percent=$(memory_pressure | awk '/free percentage/{gsub("%","",$NF); print $NF}')
+  echo memory_bytes=$(sysctl -n hw.memsize)
   echo memory_pressure_level=$(sysctl -n kern.memorystatus_vm_pressure_level)
   echo swap_used_mib=$(sysctl -n vm.swapusage | awk '{for(i=1;i<=NF;i++) if($i=="used"){v=$(i+2); u=substr(v,length(v)); n=substr(v,1,length(v)-1)+0; if(u=="G")n*=1024; else if(u=="K")n/=1024; printf "%.2f", n}}')
   ;;
 *)
-  awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{st=$2} /^SwapFree:/{sf=$2} END{p=int(a*100/t); l=1; if(p<10)l=2; if(p<5)l=4; print "memory_free_percent=" p; print "memory_pressure_level=" l; printf "swap_used_mib=%.2f\n", (st-sf)/1024}' /proc/meminfo
+  awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{st=$2} /^SwapFree:/{sf=$2} END{p=int(a*100/t); l=1; if(p<10)l=2; if(p<5)l=4; print "memory_free_percent=" p; print "memory_bytes=" t*1024; print "memory_pressure_level=" l; printf "swap_used_mib=%.2f\n", (st-sf)/1024}' /proc/meminfo
   ;;
 esac"#;
 
@@ -85,6 +89,10 @@ impl Memory {
         let Ok(free_percent) = free.parse::<u32>() else {
             fail!("the host's free memory is not a percentage: {free:?}");
         };
+        let size = value("memory_bytes")?;
+        let Ok(total_bytes) = size.parse::<u64>() else {
+            fail!("the host's memory is not a number of bytes: {size:?}");
+        };
         let swap = value("swap_used_mib")?;
         let Ok(swap_used_mib) = swap.parse::<f64>() else {
             fail!("the host's swap in use is not a number of MiB: {swap:?}");
@@ -93,6 +101,7 @@ impl Memory {
         let pressure = Pressure::parse(level)?;
         Ok(Memory {
             free_percent,
+            total_bytes,
             swap_used_mib,
             pressure,
         })
@@ -113,24 +122,18 @@ impl Memory {
     pub fn at_rest() -> Memory {
         Memory {
             free_percent: 80,
+            total_bytes: 32 << 30,
             swap_used_mib: 0.0,
             pressure: Pressure::Normal,
         }
     }
 }
 
-/// The command that prints a host's memory in bytes.
-pub const TOTAL: &str = "sysctl -n hw.memsize";
-
-/// The memory of a host in bytes, a fixed fact of the host like its cores,
-/// which <run> reads by running a script on the host and returning what it
-/// printed.
+/// The memory of a host in bytes, which <run> reads by running the memory
+/// script on the host and returning what it printed.
 pub fn total_bytes(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<u64> {
-    let said = run(TOTAL, "reading the host's memory")?;
-    let Ok(bytes) = said.trim().parse::<u64>() else {
-        fail!("`{TOTAL}` printed {said:?}, not a number of bytes");
-    };
-    Ok(bytes)
+    let script = format!("{}\n{SCRIPT}", crate::host_platform::SCRIPT);
+    Ok(Memory::parse(&run(&script, "reading the host's memory")?)?.total_bytes)
 }
 
 /// The memory pressure level of <host> now, which a host that admits a new
