@@ -1019,8 +1019,8 @@ times`), less its device and Gradle daemons, and a job with no record, a
 cargo, 2 GB for any other). Each warm thing books its own size on its host:
 a device that a job runs in books the most a device used while a step ran,
 a booted device that no job runs in books the most a device used before a
-step began, and the Gradle daemons book the most they used, once for each
-daemon that runs or each job that uses them, whichever is more. The memory
+step began, and the Gradle and Kotlin daemons of builds book the most they
+used together, once while one of them runs or a job uses them. The memory
 builds can book on a host is its memory less what macOS and the person's own
 apps use now, which builds reads on the host each time a job looks for room
 (`builds host memory-here`). A host where no job holds cores, and the
@@ -1163,7 +1163,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       last three on this Mac. builds runs `setup-here` on a host itself,
       which stamps the host's state with this builds' format first, and
       `memory-here`, which prints the host's memory, the memory macOS and the
-      person's own apps use now, and how many of builds' Gradle daemons run
+      person's own apps use now, and whether builds' Gradle daemons run
       (CORES).
       `list` asks every host for its OS, load per core, reserved and total
       cores, memory, free disk,

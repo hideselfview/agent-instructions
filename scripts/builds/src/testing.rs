@@ -287,7 +287,7 @@ pub fn host_builds(home: &Path, body: &str) {
         crate::awake::HOLD_COMMAND,
         crate::held_connection::HELD
     );
-    let memory = "[ \"$1 $2\" != 'host memory-here' ] || { printf 'memory_total=16000000000\\nmemory_reserve=0\\ngradle_daemons=0\\n'; exit 0; }";
+    let memory = "[ \"$1 $2\" != 'host memory-here' ] || { printf 'memory_total=16000000000\\nmemory_reserve=0\\ngradle_running=0\\n'; exit 0; }";
     std::fs::write(&program, format!("#!/bin/sh\n{hold}\n{memory}\n{body}\n")).expect("writable");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("the fake builds can be made runnable");
@@ -547,7 +547,7 @@ pub fn ssh_program(dir: &Path, body: &str) -> crate::host::Ssh {
 /// daemon.
 pub fn probe_answer(load: &str) -> String {
     format!(
-        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_bytes=16000000000\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\nmemory_total=16000000000\\nmemory_reserve=0\\ngradle_daemons=0\\n'"
+        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_bytes=16000000000\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\nmemory_total=16000000000\\nmemory_reserve=0\\ngradle_running=0\\n'"
     )
 }
 

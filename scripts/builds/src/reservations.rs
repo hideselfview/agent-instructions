@@ -1335,8 +1335,9 @@ impl<'a> HostNow<'a> {
     /// The memory booked on the host, with <extra> besides its
     /// reservations: each one's own memory, a running device's size for each
     /// device one runs in, an idle device's size for each booted device none
-    /// runs in, and the Gradle daemons' size for each daemon that runs or
-    /// each holder that uses them, whichever is more.
+    /// runs in, and the Gradle daemons' size once while one of them runs or
+    /// a holder uses them: the step meter measures the daemons of builds on
+    /// a host together.
     fn booked(&self, extra: Option<Load>) -> u64 {
         let loads: Vec<Load> = self
             .held
@@ -1358,7 +1359,11 @@ impl<'a> HostNow<'a> {
         loads.iter().map(|load| load.memory).sum::<u64>()
             + warm.device_running * running.len() as u64
             + warm.device_idle * idle
-            + warm.gradle * users.max(u64::from(self.memory.measured.gradle_daemons))
+            + if users > 0 || self.memory.measured.gradle_running {
+                warm.gradle
+            } else {
+                0
+            }
     }
 
     /// Whether the memory booked with <load> fits: no reservation holds

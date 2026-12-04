@@ -7,8 +7,8 @@
 //! less the peaks of the simulator device and the Gradle daemons it used,
 //! which book theirs as warm things. On each host a simulator device books
 //! the most a device used while a step ran in it, and while no step runs in
-//! it the most a booted device used before a step began; the Gradle daemons
-//! book the most they used while a step ran. Each reads the last `RECENT`
+//! it the most a booted device used before a step began; the Gradle and
+//! Kotlin daemons book the most they used together while a step ran. Each reads the last `RECENT`
 //! measured steps on the host that used the thing.
 //!
 //! A job builds has no record of books the size measured by hand on

@@ -52,7 +52,7 @@ pub const MARKER: &str = "builds step usage: ";
 pub const GRADLE_VARIABLE: &str = "BUILDS_USES_GRADLE";
 
 /// The names in a Gradle or Kotlin daemon's arguments.
-const DAEMON_WORDS: [&str; 2] = ["GradleDaemon", "KotlinCompileDaemon"];
+pub const DAEMON_WORDS: [&str; 2] = ["GradleDaemon", "KotlinCompileDaemon"];
 
 /// The memory of a warm thing during one step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,7 +1,7 @@
 //! A host's memory as its record books it (reservations.rs): the memory it
 //! has, and the reserve that macOS and the person's own apps use, which
-//! builds reads live on the host each time a job asks for room, and the
-//! Gradle daemons of builds that run there.
+//! builds reads live on the host each time a job asks for room, and whether
+//! builds' Gradle daemons run there.
 //!
 //! The reserve is the memory in use less what builds' own processes use: the
 //! processes whose environment carries a reservation (job_signal.rs), which
@@ -30,8 +30,9 @@ pub struct Measured {
     /// The memory that macOS and the person's own apps use now: the memory
     /// in use less builds' own.
     pub reserve: u64,
-    /// The Gradle daemons of builds that run on the host.
-    pub gradle_daemons: u32,
+    /// Whether a Gradle or Kotlin daemon of builds runs on the host: the
+    /// processes the step meter measures as the daemons (step_meter.rs).
+    pub gradle_running: bool,
 }
 
 impl Measured {
@@ -43,8 +44,10 @@ impl Measured {
     /// The lines `builds host memory-here` prints.
     fn lines(&self) -> String {
         format!(
-            "memory_total={}\nmemory_reserve={}\ngradle_daemons={}\n",
-            self.total, self.reserve, self.gradle_daemons
+            "memory_total={}\nmemory_reserve={}\ngradle_running={}\n",
+            self.total,
+            self.reserve,
+            u8::from(self.gradle_running)
         )
     }
 
@@ -59,13 +62,16 @@ impl Measured {
         Ok(Measured {
             total: number("memory_total")?,
             reserve: number("memory_reserve")?,
-            gradle_daemons: number("gradle_daemons")? as u32,
+            gradle_running: match number("gradle_running")? {
+                0 => false,
+                1 => true,
+                other => fail!(
+                    "`builds host memory-here` printed {other} for gradle_running, which is 0 or 1"
+                ),
+            },
         })
     }
 }
-
-/// The name in a Gradle daemon's arguments.
-const GRADLE_DAEMON: &str = "GradleDaemon";
 
 /// This host's memory now, with <places>' root, which keeps the data of
 /// builds' simulator devices.
@@ -74,7 +80,7 @@ pub fn here(places: &Places) -> Result<Measured> {
     let devices = device_ids(places)?;
     let processes = crate::procs::Processes::read()?;
     let mut roots = Vec::new();
-    let mut gradle_daemons = 0;
+    let mut gradle_running = false;
     for process in &processes.list {
         let builds_job = crate::procs::environment(process.pid).is_some_and(|environment| {
             crate::procs::environment_value(&environment, crate::job_signal::VARIABLE).is_some()
@@ -82,8 +88,12 @@ pub fn here(places: &Places) -> Result<Measured> {
         let args = || crate::procs::args(process.pid).unwrap_or_default();
         if builds_job {
             roots.push(process.pid);
-            if args().iter().any(|arg| arg.contains(GRADLE_DAEMON)) {
-                gradle_daemons += 1;
+            if args().iter().any(|arg| {
+                crate::step_meter::DAEMON_WORDS
+                    .iter()
+                    .any(|word| arg.contains(word))
+            }) {
+                gradle_running = true;
             }
         } else if process.name == "launchd_sim"
             && args()
@@ -101,7 +111,7 @@ pub fn here(places: &Places) -> Result<Measured> {
     Ok(Measured {
         total,
         reserve: used.saturating_sub(builds),
-        gradle_daemons,
+        gradle_running,
     })
 }
 
@@ -152,11 +162,11 @@ pub fn of(places: &Places, ssh: &crate::host::Ssh, host: &crate::host::Host) -> 
 }
 
 /// This Mac's memory under a test's stand-in system: 64 GiB, none of it
-/// reserved, with no Gradle daemon.
+/// reserved, with no Gradle daemon running.
 const STAND_IN: Measured = Measured {
     total: 64 << 30,
     reserve: 0,
-    gradle_daemons: 0,
+    gradle_running: false,
 };
 
 #[cfg(target_os = "macos")]

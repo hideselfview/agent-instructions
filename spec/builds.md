@@ -198,12 +198,14 @@ The spec uses these words:
   Gradle daemons, and a job with no record, such as a cargo run, books a size
   measured by hand. Each simulator device and the Gradle daemons book the most
   they used on that host while they are up: a device a job runs in books what a
-  device used while a step ran, and a booted device no job runs in books what a
-  device used before a step began. The memory builds can book on a host is its
-  memory less what macOS and the person's own apps use at the moment builds
-  looks for room. A host where no job holds cores, and the person's own job,
-  start whatever the memory. `builds host list` shows each host's booked and
-  bookable memory, and each holder's cores, memory and things.
+  device used while a step ran, a booted device no job runs in books what a
+  device used before a step began, and the Gradle and Kotlin daemons book what
+  they used together, once while one of them runs or a job uses them. The memory
+  builds can book on a host is its memory less what macOS and the person's own
+  apps use at the moment builds looks for room. A host where no job holds cores,
+  and the person's own job, start whatever the memory. `builds host list` shows
+  each host's booked and bookable memory, and each holder's cores, memory and
+  things.
 - Every job that builds runs for an agent (a cargo run, an app build step and
   the processes of the simulator devices it uses) runs 5 nice values below the
   process that started it, on this Mac and on a host, so the control processes

@@ -78,7 +78,7 @@ fn window(
                     measured: crate::host_room::Measured {
                         total: 64 << 30,
                         reserve: 0,
-                        gradle_daemons: 0,
+                        gradle_running: false,
                     },
                     warm: crate::bookings::Warm::default(),
                 })

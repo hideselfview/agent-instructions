@@ -19,7 +19,7 @@ fn host_memory(bookable: u64) -> HostMemory {
         measured: Measured {
             total: bookable * GB,
             reserve: 0,
-            gradle_daemons: 0,
+            gradle_running: false,
         },
         warm: crate::bookings::Warm::default(),
     }
@@ -494,8 +494,8 @@ fn now_of<'a>(
 
 /// A host's booked memory is each job's own, a running device's size for
 /// each device a job runs in, an idle device's size for each booted device
-/// no job runs in, and a Gradle daemon's size for each job that uses the
-/// daemons; a stop of idle things books nothing.
+/// no job runs in, and the Gradle daemons' size once while jobs use them; a
+/// stop of idle things books nothing.
 #[test]
 fn the_booked_memory_counts_jobs_devices_and_daemons() {
     let host = capacity("mac", 14);
@@ -504,6 +504,7 @@ fn the_booked_memory_counts_jobs_devices_and_daemons() {
         reserved: vec![
             held(4, 2, &["builds-1"], false),
             held(2, 3, &[], true),
+            held(1, 1, &[], true),
             Held {
                 uses: Use::Upkeep,
                 ..held(0, 0, &["builds-3"], true)
@@ -519,7 +520,8 @@ fn the_booked_memory_counts_jobs_devices_and_daemons() {
     );
     assert_eq!(
         now.booked(None),
-        5 * GB + warm.device_running + 2 * warm.device_idle + warm.gradle
+        6 * GB + warm.device_running + 2 * warm.device_idle + warm.gradle,
+        "two jobs that use the Gradle daemons book them once"
     );
 }
 
