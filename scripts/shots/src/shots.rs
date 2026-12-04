@@ -210,9 +210,9 @@ pub(crate) struct Bounds {
 }
 
 impl Bounds {
-    /// The smallest box that holds every box of <boxes>; none for no boxes.
-    pub(crate) fn union(boxes: impl IntoIterator<Item = Bounds>) -> Option<Bounds> {
-        boxes.into_iter().reduce(|a, b| {
+    /// The smallest box that holds <first> and every box of <rest>.
+    pub(crate) fn union(first: Bounds, rest: impl IntoIterator<Item = Bounds>) -> Bounds {
+        rest.into_iter().fold(first, |a, b| {
             let (left, top) = (a.x.min(b.x), a.y.min(b.y));
             let right = (a.x + a.width).max(b.x + b.width);
             let bottom = (a.y + a.height).max(b.y + b.height);

@@ -28,10 +28,10 @@ impl Entry {
     /// The box of the element, with the boxes of what was folded into it:
     /// the shot draws all of them as one.
     pub(crate) fn bounds(&self, list: &[Element]) -> Bounds {
-        let boxes = std::iter::once(&self.index)
-            .chain(&self.folded)
-            .map(|i| list[*i].bounds);
-        Bounds::union(boxes).expect("an entry has its own element")
+        Bounds::union(
+            list[self.index].bounds,
+            self.folded.iter().map(|i| list[*i].bounds),
+        )
     }
 
     pub(crate) fn key(&self) -> (Role, String) {

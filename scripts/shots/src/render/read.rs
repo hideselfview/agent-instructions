@@ -352,22 +352,20 @@ struct Run<'a> {
     texts: Vec<&'a Raw>,
 }
 
-/// The inline runs among the children of `node`. A text without a box, or a
-/// child that is neither text nor link, ends a run; a text that no word is in
-/// stays in the run.
+/// The inline runs among the children of `node`. A text or link without a
+/// box, or a child that is neither text nor link, ends a run; a text that no
+/// word is in stays in the run.
 fn inline_runs<'a>(node: &'a Raw, by_id: &HashMap<&str, &'a Raw>) -> Vec<Run<'a>> {
     let mut runs = Vec::new();
-    let mut members: Vec<&'a Raw> = Vec::new();
+    let mut members: Vec<(&'a Raw, &'a Geometry)> = Vec::new();
     let children = node
         .children
         .iter()
         .filter_map(|c| by_id.get(c.as_str()).copied());
     for child in children.map(Some).chain([None]) {
-        let member = child.filter(|c| {
-            !c.ignored
-                && c.geometry.is_some()
-                && matches!(c.chrome_role.as_str(), "StaticText" | "link")
-        });
+        let member = child
+            .filter(|c| !c.ignored && matches!(c.chrome_role.as_str(), "StaticText" | "link"))
+            .and_then(|c| Some((c, c.geometry.as_ref()?)));
         match member {
             Some(member) => members.push(member),
             None => {
@@ -379,35 +377,39 @@ fn inline_runs<'a>(node: &'a Raw, by_id: &HashMap<&str, &'a Raw>) -> Vec<Run<'a>
     runs
 }
 
-fn run_of<'a>(members: &[&'a Raw]) -> Option<Run<'a>> {
-    let is_text = |m: &&Raw| m.chrome_role == "StaticText";
-    let spoken = |m: &&Raw| nonempty(m.name.as_ref().map(|n| n.text.as_str())).is_some();
-    let template = members.iter().find(|m| is_text(m) && spoken(m))?;
+fn run_of<'a>(members: &[(&'a Raw, &'a Geometry)]) -> Option<Run<'a>> {
+    let is_text = |m: &(&Raw, &Geometry)| m.0.chrome_role == "StaticText";
+    let spoken =
+        |m: &(&Raw, &Geometry)| nonempty(m.0.name.as_ref().map(|n| n.text.as_str())).is_some();
+    let (template, template_geometry) = *members.iter().find(|m| is_text(m) && spoken(m))?;
     if !members.iter().any(|m| !is_text(m) && spoken(m)) {
         return None;
     }
     let sentence = words(
         &members
             .iter()
-            .filter_map(|m| m.name.as_ref().map(|n| n.text.as_str()))
+            .filter_map(|(m, _)| m.name.as_ref().map(|n| n.text.as_str()))
             .collect::<String>(),
     );
-    let mut geometry = template.geometry.clone()?;
-    geometry.bounds = Bounds::union(
-        members
-            .iter()
-            .filter_map(|m| m.geometry.as_ref().map(|g| g.bounds)),
-    )?;
-    let mut text = (*template).clone();
+    let mut geometry = template_geometry.clone();
+    let [(first, first_geometry), rest @ ..] = members else {
+        return None;
+    };
+    geometry.bounds = Bounds::union(first_geometry.bounds, rest.iter().map(|(_, g)| g.bounds));
+    let mut text = template.clone();
     text.name = Some(Name {
         text: sentence,
         origin: Origin::Computed,
     });
     Some(Run {
-        first: members.first()?.id.as_str(),
+        first: first.id.as_str(),
         text,
         geometry,
-        texts: members.iter().copied().filter(is_text).collect(),
+        texts: members
+            .iter()
+            .map(|m| m.0)
+            .filter(|m| m.chrome_role == "StaticText")
+            .collect(),
     })
 }
 
