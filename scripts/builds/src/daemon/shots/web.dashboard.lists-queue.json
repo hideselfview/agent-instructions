@@ -5568,6 +5568,7 @@
      ],
      "board": {
       "waiting": 19,
+      "no_coordinator": false,
       "works": [
        {
         "title": "Publish S3 large uploads by copy",
@@ -5896,6 +5897,7 @@
      "works": [],
      "board": {
       "waiting": 0,
+      "no_coordinator": false,
       "works": []
      },
      "has_designs": false

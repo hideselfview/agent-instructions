@@ -1279,6 +1279,7 @@
      "works": [],
      "board": {
       "waiting": 0,
+      "no_coordinator": false,
       "works": []
      },
      "has_designs": true
