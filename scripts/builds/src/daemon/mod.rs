@@ -246,7 +246,11 @@ pub fn cmd_dashboard(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         tool.rules.clone(),
         runs,
     )?;
-    coordinators::start(tool.program.clone(), model.clone())?;
+    coordinators::start(
+        tool.program.clone(),
+        tool.places.home.clone(),
+        model.clone(),
+    )?;
     card_recorder::start(model.clone())?;
     let questions = model.clone();
     std::thread::Builder::new()

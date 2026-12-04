@@ -57,6 +57,42 @@ pub fn write_run_at(home: &Path, caller: &str, now: i64) -> Result<()> {
     crate::readings_file::write_value(&run_file(home, caller), &now)
 }
 
+/// The folder of the times the daemon's health runs sent each coordinator
+/// its report, one file for each coordinator's session.
+fn sent_dir(home: &Path) -> PathBuf {
+    home.join("Library/Caches/builds/health-sent")
+}
+
+/// Records <now> as the time builds sent the coordinator whose session is
+/// <session> its report. Only `--to-coordinators` writes it: a text run of
+/// the same session is not a report that went out.
+pub fn write_sent_at(home: &Path, session: &str, now: i64) -> Result<()> {
+    crate::readings_file::write_value(&sent_dir(home).join(format!("{session}.json")), &now)
+}
+
+/// When builds last sent any coordinator its report, seconds since 1970;
+/// None when it sent none. Fails when a record cannot be read.
+pub fn newest_sent_at(home: &Path) -> Result<Option<i64>> {
+    use crate::fail::Context;
+    let dir = sent_dir(home);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => crate::fail!("reading {}: {error}", dir.display()),
+    };
+    let mut newest = None;
+    for entry in entries {
+        let path = entry
+            .context(|| format!("reading {}", dir.display()))?
+            .path();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            let at: i64 = crate::readings_file::read_value(&path)?;
+            newest = newest.max(Some(at));
+        }
+    }
+    Ok(newest.filter(|at| *at > 0))
+}
+
 /// Marks in <out>, the lines of the report, each of the needs-action lines
 /// <printed> whose key is not among <earlier>, the keys of the caller's last
 /// run. A caller with no earlier run has every line marked.

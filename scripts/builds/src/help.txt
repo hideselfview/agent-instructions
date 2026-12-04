@@ -1320,7 +1320,8 @@ STATUS, HEALTH AND THE DASHBOARD
       place of printing it, when the report has a far line or a needs-action
       line, and marks the lines that the coordinator's last report did not
       have; when nothing needs action it sends nothing. The dashboard runs
-      it every 5 minutes.
+      it every 5 minutes, and a dashboard that restarts runs it 5 minutes
+      after the last report that went out.
   {coordinator listen}
       Registers this session as project P's coordinator, replacing any
       earlier one. While the session runs, builds sends it the health report
