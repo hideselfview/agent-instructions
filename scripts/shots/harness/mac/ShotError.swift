@@ -17,6 +17,9 @@ enum ShotError: Error, CustomStringConvertible {
     /// `after` is why the scene was not captured, when it was not.
     case windowsLeftUp(String, [String], after: (any Error)?)
     case noScreen(String)
+    /// The scene never reached the state its shot is taken in; `waitingFor`
+    /// is the wait that ran out.
+    case sceneNeverSettled(String, waitingFor: String)
     /// The sheet's captures with and without its shadow show its window at
     /// two sizes, so the shadow cannot be placed.
     case sheetShadowUnplaced(String)
@@ -66,6 +69,11 @@ enum ShotError: Error, CustomStringConvertible {
             "scene \(id)'s sheet has no one wholly opaque box in its "
                 + "captures with and without its shadow, so its shadow cannot "
                 + "be placed"
+        case .sceneNeverSettled(let id, let waitingFor):
+            "scene \(id) was still waiting for \(waitingFor) when its "
+                + "time ran out (\(HangGuard.duration) for a wait, "
+                + "\(HangGuard.sceneDuration) for all of them), so no shot "
+                + "was taken"
         case .noScreen(let id):
             "ScreenCaptureKit shares no shot display for scene \(id)'s window"
         case .noContentView(let id):

@@ -6,4 +6,9 @@
 /// machine.
 enum HangGuard {
     static let duration: Duration = .seconds(45)
+
+    /// How long one scene's settle may take in all, over its waits, each of
+    /// which has `duration`: a settle that starts a wait again each time the
+    /// scene's state flips ends here.
+    static let sceneDuration: Duration = .seconds(90)
 }

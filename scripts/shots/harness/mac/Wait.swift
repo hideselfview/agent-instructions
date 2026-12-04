@@ -17,6 +17,10 @@ enum Wait {
         let file: StaticString
         let line: UInt
 
+        /// A scene's settle that used up `HangGuard.sceneDuration` between
+        /// its waits.
+        static let scene = TimedOut(file: #filePath, line: #line)
+
         var description: String {
             "the wait at \(file):\(line) was still waiting after \(HangGuard.duration)"
         }
