@@ -131,9 +131,9 @@ on the same branch (decision #604 in project builds), and so does each cleanup
 of a series you find one after another as you work, with no review, record or
 landing between them. The branch gets one review, run with `--item N` for each
 item, and one `builds land` that names each item with `--done N`. Each commit still holds one concern
-(~/.claude/CLAUDE.md, Commits). The agent compares the full set of boards, or
-runs the full test suite of the code it changed, once after the batch's last
-commit, and before then checks only what each change touches. The app build
+(~/.claude/CLAUDE.md, Commits). The agent checks each change with spot tests
+of what it touches (~/.claude/CLAUDE.md, "Check with spot tests"), and runs no
+full set of boards and no full test suite. The app build
 runs last (WHAT AN IMPLEMENTING AGENT DOES, step 9). A fix waits for the batch
 only while the agent still works on its other fixes or the next cleanup of its
 series, never for work that nobody has started.
@@ -153,13 +153,15 @@ BUILDS):
     the test classes and the shots of the screens the change touches (--test
     <Class>, --shots mac.welcome.), and CI runs the full suites.
   - A full run (`--all-shots <app>`) runs every shot of one lane with
-    the installed shots program. It has two uses:
+    the installed shots program, and only board matching uses one:
     - Board matching measures each lane with one, on a commit of origin/main,
       at each step of a round that measures, to list every scene that differs
       from its board. The coordinator runs these, never an implementing agent
       (the board-matching skill, Measurements).
-    - An agent that changes the shots program runs one, so that `builds
-      shots check-program` can check its change against the cached run.
+    - An agent that changes the shots program runs none. It checks a change
+      to the comparison with `builds shots check-program` against a cached
+      run, and a change to the capture with `--shots` on a few scenes that
+      use what it changed.
 
 
 PLAN, BRIEF, EXECUTE
@@ -295,8 +297,8 @@ WHAT AN IMPLEMENTING AGENT DOES
      again, until no confirmed finding is open. When a confirmed finding looks
      wrong, dispute it once (`builds review dispute`) instead of fixing it.
   9. Run the branch's app build last, so that no later commit makes it run
-     again (decision #634 in project builds): after the full comparison of
-     boards on a design branch, and after the fixes of the review's confirmed
+     again (decision #634 in project builds): after the comparison of the
+     boards a design branch changes, and after the fixes of the review's confirmed
      findings. The review may run while the agent compares the boards.
      - `builds app-build <repo> <branch>` picks the steps, lane and host
        (BUILDS).

@@ -215,3 +215,12 @@ request, report what you skipped, and name any known hook failure first.
 **CI checks `main` as a whole.** Most commits get no run of their own, on
 purpose. Run the hook and the tests of what you touched; don't treat a skipped
 run as a gap or a failure. When a run on `main` fails, fix it then.
+
+**Check with spot tests, not whole runs.** Check each change with the fewest,
+smallest runs that show it works: one test by name, the shots of the screens it
+touches, a few scenes for a change to a harness. Never run a whole suite or
+every shot to check your own work, and never repeat a run that already passed on
+the same commits. A whole run takes time and cores that every other agent waits
+for. When a spot test misses a mistake, a later fix costs minutes; runs nobody
+needed cost hours each day. The coordinator's board-matching measurements are
+the one kind of run that takes every shot.
