@@ -85,29 +85,40 @@ pub fn here(places: &Places) -> Result<Measured> {
         let builds_job = crate::procs::environment(process.pid).is_some_and(|environment| {
             crate::procs::environment_value(&environment, crate::job_signal::VARIABLE).is_some()
         });
-        let args = || crate::procs::args(process.pid).unwrap_or_default();
+        if !builds_job && process.name != "launchd_sim" {
+            continue;
+        }
+        // A process that ended since the listing uses no memory.
+        let Some(args) =
+            crate::procs::live_args(process.pid).map_err(crate::fail::Fail::Message)?
+        else {
+            continue;
+        };
         if builds_job {
             roots.push(process.pid);
-            if args().iter().any(|arg| {
+            if args.iter().any(|arg| {
                 crate::step_meter::DAEMON_WORDS
                     .iter()
                     .any(|word| arg.contains(word))
             }) {
                 gradle_running = true;
             }
-        } else if process.name == "launchd_sim"
-            && args()
-                .iter()
-                .any(|arg| devices.iter().any(|udid| arg.contains(udid.as_str())))
+        } else if args
+            .iter()
+            .any(|arg| devices.iter().any(|udid| arg.contains(udid.as_str())))
         {
             roots.push(process.pid);
         }
     }
-    let builds: u64 = processes
-        .descendants_parents_first(roots.into_iter())
-        .into_iter()
-        .filter_map(|pid| crate::procs::usage(pid).map(|(_, bytes)| bytes))
-        .sum();
+    let mut builds = 0;
+    for pid in processes.descendants_parents_first(roots.into_iter()) {
+        match crate::procs::usage(pid) {
+            Some((_, bytes)) => builds += bytes,
+            // A process that ended since the listing uses no memory.
+            None if !crate::procs::runs(pid) => {}
+            None => fail!("builds cannot read the memory of process {pid}, which still runs"),
+        }
+    }
     Ok(Measured {
         total,
         reserve: used.saturating_sub(builds),
