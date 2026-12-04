@@ -570,10 +570,9 @@ enum Reads {
     Whole,
     /// One file, with its new text around the hunks.
     File(FileDiff),
-    /// Whole files of a diff whose prompt passes the reviewer's limit
-    /// (`split_to_fit`), the commit messages among them when the group reads
-    /// them.
-    Part(Vec<FileDiff>),
+    /// Some of the files of a diff that passes the reviewer's input limit, as
+    /// diff text.
+    Part(String),
 }
 
 impl Reads {
@@ -581,15 +580,6 @@ impl Reads {
         match self {
             Reads::File(file) => Some(file),
             Reads::Whole | Reads::Part(_) => None,
-        }
-    }
-
-    /// The files a unit reads alone: none for the whole diff.
-    fn files(&self) -> &[FileDiff] {
-        match self {
-            Reads::File(file) => std::slice::from_ref(file),
-            Reads::Part(files) => files,
-            Reads::Whole => &[],
         }
     }
 }
@@ -651,15 +641,10 @@ fn units_of<'a>(
     units
 }
 
-/// <unit>, or, when it reads the whole diff and its prompt passes <limit>
-/// bytes, one unit for each part of its files that fits: every part gets the
-/// group's rules, the project's instructions and the brief, and builds sizes
-/// each part as though it listed every open finding the group holds. A file
-/// whose diff passes the room alone is a part of its own, which fails when
-/// builds asks it (`too_large`).
+/// <unit>, or, when it reads the whole diff and its prompt passes the
+/// reviewer's input limit, one unit for each part of its files that fits.
 fn split_to_fit<'a>(
     unit: Unit<'a>,
-    limit: usize,
     diffs: &[Diff],
     views: &[GroupView<'_>],
     project_text: &str,
@@ -670,16 +655,18 @@ fn split_to_fit<'a>(
     }
     let (diff, view) = (&diffs[unit.diff], &views[unit.diff]);
     let prompt_of = |text: &str| prompt_for(&unit, view, &view.held, project_text, brief, text, "");
-    if prompt_of(&diff.text_for(unit.group)).bytes() <= limit {
+    let whole = prompt_of(&diff.text_for(unit.group));
+    if whole.system.len() + whole.message.len() <= split::INPUT_LIMIT {
         return vec![unit];
     }
-    let room = limit.saturating_sub(prompt_of("").bytes());
-    let mut files: Vec<FileDiff> = diff.patch.files().cloned().collect();
-    files.extend(diff.commit_messages_for(unit.group).map(|m| m.file()));
-    if files.is_empty() {
-        return vec![unit];
+    let bare = prompt_of("");
+    let room = split::INPUT_LIMIT.saturating_sub(bare.system.len() + bare.message.len());
+    let messages = diff.commit_messages_for(unit.group).map(|m| m.file());
+    let mut texts: Vec<&str> = diff.patch.files().map(|file| file.text.as_str()).collect();
+    if let Some(messages) = &messages {
+        texts.push(&messages.text);
     }
-    split::by_file(files, room)
+    split::by_file(&texts, room)
         .into_iter()
         .map(|part| Unit {
             group: unit.group,
@@ -688,32 +675,6 @@ fn split_to_fit<'a>(
             reads: Reads::Part(part),
         })
         .collect()
-}
-
-/// Why <parts>, the prompt of a unit that reads <files>, cannot go to a
-/// reviewer of <model>: it passes <limit> bytes, and <bare> gives the bytes
-/// of it that are not the diff. None when the prompt fits.
-fn too_large(
-    parts: &prompt::Parts,
-    bare: impl FnOnce() -> usize,
-    files: &[FileDiff],
-    model: &str,
-    limit: usize,
-) -> Option<String> {
-    let size = parts.bytes();
-    if size <= limit {
-        return None;
-    }
-    let bare = bare();
-    let names: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
-    let what = match names.as_slice() {
-        [] => "the whole diff".to_string(),
-        [one] => format!("the diff of {one}"),
-        _ => format!("the diffs of {}", names.join(", ")),
-    };
-    Some(format!(
-        "the prompt for {what} is {size} bytes, more than the {limit} bytes builds sends {model} in one prompt, and {bare} bytes of it are not the diff. builds splits a group's diff only between files, so no reviewer of this group can read {what}"
-    ))
 }
 
 /// What the reviewer of <unit> is told, given the <text> of the diff and the
@@ -864,10 +825,8 @@ fn judges_code(
 /// Asks the reviewers of <picked> and checks what comes back: one per group,
 /// except that a group that lists sites gets one per changed file its rule
 /// covers by either path of a rename, each given that file's diff and its new
-/// text around the hunks, and a group whose prompt passes its reviewer's
-/// limit gets one per part of its files that fits (`split_to_fit`). A group's
-/// diff includes a design or capture file only when a rule of the group
-/// covers it (`view_of`).
+/// text around the hunks. A group's diff includes a design or capture file
+/// only when a rule of the group covers it (`view_of`).
 /// Each call also gets the findings of <open> in its group's rules, and
 /// closes each one whose problem the code no longer has. A group that holds
 /// findings of <open> also reads uncovered code in the diff and receives
@@ -989,33 +948,22 @@ pub fn ask_groups(
         }
         None => None,
     };
-    // The most bytes of prompt each group's reviewer reads, by its model's
-    // context.
-    let limits: Vec<usize> = picked
-        .iter()
-        .enumerate()
-        .map(|(at, (group, _))| {
-            split::prompt_limit(reviewers[at].select(&group.model).context_tokens())
-        })
-        .collect();
     let units: Vec<Unit> = units
         .into_iter()
         .flatten()
-        .flat_map(|unit| {
-            let limit = limits[unit.diff];
-            split_to_fit(unit, limit, &diffs, &views, &material.project_text, brief)
-        })
+        .flat_map(|unit| split_to_fit(unit, &diffs, &views, &material.project_text, brief))
         .collect();
-    // Each open finding of a group is listed in one of its units: the one
-    // that reads the finding's own file, else the group's first. A unit that
-    // reads some of the files asks only its own findings, and the reviewer
-    // opens any other file a fix changed.
+    // Each open finding of a group is listed in one of its units: the one on
+    // the finding's own file, else the group's first. A unit that reads one
+    // file asks only its own findings, and the reviewer opens any other file a
+    // fix changed.
     let mut owned: Vec<Vec<&Finding>> = vec![Vec::new(); units.len()];
     for (at, view) in views.iter().enumerate() {
         let mine = || (0..units.len()).filter(|&i| units[i].diff == at);
         for &finding in &view.held {
             let on_file = mine().find(|&i| {
-                units[i].reads.files().iter().any(|file| {
+                let file = units[i].reads.file();
+                file.is_some_and(|file| {
                     file.paths()
                         .iter()
                         .any(|path| names_file(path, &finding.file))
@@ -1040,36 +988,21 @@ pub fn ask_groups(
                     }
                 }
             }
-            Reads::Part(files) => (
-                files.iter().map(|file| file.text.as_str()).collect(),
-                String::new(),
-            ),
+            Reads::Part(text) => (text.clone(), String::new()),
             Reads::Whole => (read.text_for(group), String::new()),
         };
         let names = prompt::answer_names(group, unit.members);
         let view = &views[unit.diff];
-        let prompt_of = |text: &str, context: &str| {
-            prompt_for(
-                unit,
-                view,
-                &owned[at],
-                &material.project_text,
-                brief,
-                text,
-                context,
-            )
-        };
-        let parts = prompt_of(&text_diff, &context);
+        let parts = prompt_for(
+            unit,
+            view,
+            &owned[at],
+            &material.project_text,
+            brief,
+            &text_diff,
+            &context,
+        );
         let selected = reviewer.select(&group.model);
-        if let Some(why) = too_large(
-            &parts,
-            || prompt_of("", "").bytes(),
-            unit.reads.files(),
-            &selected.model_name(),
-            limits[unit.diff],
-        ) {
-            return bare_call(reviewer, group, unit.members, Some(why));
-        }
         let setup = prompt::setup(group, unit.members, &selected);
         let given_ids: Vec<i64> = owned[at].iter().map(|f| f.id).collect();
         let exchange_of = |parts: &prompt::Parts,

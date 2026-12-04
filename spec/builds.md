@@ -297,15 +297,9 @@ The spec uses these words:
 ## Review
 
 - Each implementing agent reviews its branch with `builds review` before it
-  lands it. One reviewer for each group of rules reads the committed changes
-  since the last review, or several when the changes do not fit one reviewer's
-  prompt. A rebase that keeps every line the branch changes keeps its review.
-- When a group's changes do not fit one reviewer's prompt, builds splits them
-  between files and gives the parts to as many reviewers as they need. Each
-  reviewer reads whole files' changes, with the group's rules, the project's
-  instructions and the brief, and builds records their answers as the group's
-  one answer. When one file's changes alone do not fit one prompt, the group
-  fails with a message that names the file.
+  lands it. One reviewer per group of rules reads the committed changes since
+  the last review. A rebase that keeps every line the branch changes keeps its
+  review.
 - A reviewer reads the definitions of what the changed lines call and the
   callers of each function the change adds or changes, and judges whether the
   change fits them. It raises a finding on the changed line when a value the
@@ -319,10 +313,9 @@ The spec uses these words:
 - A change that only moves or renames code, regenerates files or applies a
   codemod lands with no reviewer once its agent names the check that covers it,
   while its net change stays the same.
-- A group whose reviewer calls each read some of the changed files lists each
-  open finding in one call only: the call that reads the finding's own file, or
-  the group's first call when none does. The reviewer opens any other file a fix
-  changed.
+- A group that reads one file per reviewer call lists each open finding in one
+  call only: the call on the finding's own file, or the group's first call when
+  the change has none. The reviewer opens any other file a fix changed.
 - A reviewer must give each open finding it holds exactly one verdict. When its
   answer gives a finding none or two, builds keeps the verdicts that are right
   and asks the same reviewer once more about only those findings, dropping both

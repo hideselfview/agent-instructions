@@ -2178,145 +2178,29 @@ fn a_branch_of_any_size_is_reviewed_and_asks_no_one() {
     assert!(demo.store.load().unwrap().questions.is_empty());
 }
 
-/// The bytes of prompt the fake reviewer, a Claude, reads.
-fn claude_limit() -> usize {
-    split::prompt_limit(1_000_000)
-}
-
-/// Commits, in <side>, each named file with <lines> lines of code, the
-/// first of which names the file (`first_line`).
-fn commit_files(side: &Path, files: &[(&str, usize)]) {
-    for (name, lines) in files {
-        let text = format!("{}\n{}", first_line(name), "let x = 1;\n".repeat(*lines));
-        std::fs::write(side.join(name), text).unwrap();
-        crate::testing::git(side, &["add", name]);
-    }
-    crate::testing::git(side, &["commit", "-q", "-m", "big files"]);
-}
-
-/// The first line of <file> that `commit_files` writes.
-fn first_line(file: &str) -> String {
-    format!("let file = \"{file}\";")
-}
-
-/// The answer of rule-a that finds the first line of <file>.
-fn first_line_found(file: &str) -> serde_json::Value {
-    serde_json::json!({"rules": [{"rule": "rule-a", "verdict": "finding", "findings": [{
-        "clause": BAD.0, "file": file, "line": 1, "code": first_line(file), "problem": BAD.4
-    }]}]})
-}
-
-/// The alpha prompts the fake reviewer read, each with the first file of
-/// its diff.
-fn alpha_prompts(fake: &Fake) -> Vec<(String, String)> {
-    fake.prompts()
-        .into_iter()
-        .filter(|(group, _)| group == "alpha")
-        .map(|(_, text)| {
-            let file = text
-                .lines()
-                .find_map(|line| line.strip_prefix("+++ b/"))
-                .unwrap()
-                .to_string();
-            (file, text)
-        })
-        .collect()
-}
-
 #[test]
-fn a_group_whose_diff_passes_the_limit_reads_it_in_parts_and_records_one_call() {
+fn a_group_whose_input_passes_the_limit_reads_the_files_in_parts() {
     let demo = demo("review-over-limit");
     let fake = fake(&demo.scratch.dir);
     let side = demo.add_side(1, "agent", "work");
-    // Each file's diff is 600,000 bytes: the two do not fit one prompt.
-    commit_files(&side, &[("a.rs", 50_000), ("b.rs", 50_000)]);
-    for file in ["a.rs", "b.rs"] {
-        fake.answer_task(&format!("alpha-{file}"), first_line_found(file));
+    for name in ["a.rs", "b.rs"] {
+        std::fs::write(side.join(name), "let x = 1;\n".repeat(400_000)).unwrap();
+        crate::testing::git(&side, &["add", name]);
     }
-    let stamp = stamp();
-    let mut inputs = fake.inputs(&demo, &side, "k", &stamp);
-    inputs.brief = Some(crate::lists::spec_check::Brief {
-        name: "plans/brief.md".to_string(),
-        text: "The brief's own words.".to_string(),
-    });
-    let reviewed = review(&inputs).unwrap();
-    let prompts = alpha_prompts(&fake);
-    let files: Vec<&str> = prompts.iter().map(|(file, _)| file.as_str()).collect();
-    assert_eq!(files, ["a.rs", "b.rs"]);
-    for (_, text) in &prompts {
-        assert!(text.len() < claude_limit(), "{}", text.len());
-        assert_eq!(text.matches("diff --git").count(), 1);
-        assert!(text.contains("Never do the bad thing here."));
-        assert!(text.contains("Demo project facts."));
-        assert!(text.contains("The brief's own words."));
-    }
-    let conn = demo.store.open_existing().unwrap();
-    let landing = reviewed.landing.unwrap();
-    let runs = landing::review_runs(&conn, landing).unwrap();
-    assert_eq!(runs.len(), 1);
-    let calls = record::calls_of_run(&conn, runs[0].id).unwrap();
-    assert_eq!(calls.len(), 1, "{}", reviewed.text);
-    assert_eq!(calls[0].failure, None);
-    let found: Vec<String> = findings_of(&demo, landing)
-        .into_iter()
-        .map(|finding| finding.file)
-        .collect();
-    assert_eq!(found, ["a.rs", "b.rs"]);
-}
-
-#[test]
-fn an_open_finding_goes_only_to_the_part_that_reads_its_file() {
-    let demo = demo("review-over-limit-open");
-    let fake = fake(&demo.scratch.dir);
-    let side = demo.add_side(1, "agent", "work");
-    commit_files(&side, &[("a.rs", 50_000), ("b.rs", 50_000)]);
-    fake.answer_task("alpha-a.rs", closing("rule-a", &[]));
-    fake.answer_task("alpha-b.rs", first_line_found("b.rs"));
-    let landing = run_review(&demo, &fake, &side, "k").landing.unwrap();
-    let finding = findings_of(&demo, landing)[0].id;
-    settle_as(&demo, finding, "confirmed", "real");
-    fake.prompts();
-    fake.answer_task("alpha-b.rs", closing("rule-a", &[finding]));
-    let again = run_review(&demo, &fake, &side, "k");
-    let listed: Vec<(String, bool)> = alpha_prompts(&fake)
-        .into_iter()
-        .map(|(file, text)| (file, text.contains(&format!("- Finding {finding} "))))
-        .collect();
-    assert_eq!(
-        listed,
-        [("a.rs".to_string(), false), ("b.rs".to_string(), true)]
-    );
-    assert!(
-        again.text.contains(&format!("closed finding {finding}")),
-        "{}",
-        again.text
-    );
-}
-
-#[test]
-fn a_file_too_large_for_one_prompt_fails_its_group_and_names_the_file() {
-    let demo = demo("review-file-over-limit");
-    let fake = fake(&demo.scratch.dir);
-    let side = demo.add_side(1, "agent", "work");
-    // The diff of huge.rs is 1,080,000 bytes, more than the whole limit.
-    commit_files(&side, &[("huge.rs", 90_000), ("small.rs", 10)]);
+    crate::testing::git(&side, &["commit", "-q", "-m", "two big files"]);
     let reviewed = run_review(&demo, &fake, &side, "k");
-    let files: Vec<String> = alpha_prompts(&fake)
+    assert!(reviewed.landing.is_some(), "{}", reviewed.text);
+    let alpha: Vec<String> = fake
+        .prompts()
         .into_iter()
-        .map(|(file, _)| file)
+        .filter(|(group, _)| group == "alpha")
+        .map(|(_, text)| text)
         .collect();
-    assert_eq!(files, ["small.rs"]);
-    assert!(
-        reviewed
-            .text
-            .contains("the prompt for the diff of huge.rs is ")
-            && reviewed
-                .text
-                .contains(&format!("more than the {} bytes", claude_limit())),
-        "{}",
-        reviewed.text
-    );
-    assert!(reviewed.refusal.is_some());
+    assert_eq!(alpha.len(), 2);
+    for text in &alpha {
+        assert!(text.len() < split::INPUT_LIMIT, "{}", text.len());
+        assert_eq!(text.matches("diff --git").count(), 1);
+    }
 }
 
 #[test]

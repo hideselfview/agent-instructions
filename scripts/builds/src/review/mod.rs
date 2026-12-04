@@ -26,8 +26,7 @@
 //! `run` reviews the worktree's net change past BASE (default `origin/main`)
 //! before it lands. builds review reads no diff more than once. Each change
 //! gets one review. The groups whose rules cover a changed path each get one
-//! `claude -p`, or one for each part of a diff too large for one prompt
-//! (`run::split_to_fit`). The run
+//! `claude -p`. The run
 //! records the net change it read under the change's KEY, then says what
 //! `builds land` would say of the branch's commits (`landing.rs`), and exits
 //! 1 unless land would take them. The change's landing names the run of its
