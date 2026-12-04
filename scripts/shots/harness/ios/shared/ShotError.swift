@@ -10,6 +10,9 @@ enum ShotError: Error, CustomStringConvertible {
     case offScreen(String, CGSize, CGSize)
     /// The shots host app showed no mark for what the UI test waited on.
     case noMark(String)
+    /// The shots host app ended, such as by a crash, before it showed a mark
+    /// for what the UI test waited on.
+    case hostEnded(String)
     /// The shots host app said why it could not list the scenes or show a
     /// scene.
     case hostFailed(String, String)
@@ -45,6 +48,8 @@ enum ShotError: Error, CustomStringConvertible {
         case .noMark(let what):
             "the shots host app showed no mark for \(what) within "
                 + "\(HangGuard.duration)"
+        case .hostEnded(let what):
+            "the shots host app ended before it showed a mark for \(what)"
         case .hostFailed(let what, let why):
             "the shots host app could not show \(what): \(why)"
         case .pngEncodingFailed(let id):

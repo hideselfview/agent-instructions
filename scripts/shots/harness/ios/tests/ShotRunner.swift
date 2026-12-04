@@ -20,7 +20,7 @@ enum ShotRunner {
     /// asks for. One launch of the host lists the scenes of this capture's
     /// share, then shows each in turn, and the capture tells the host to go
     /// on once it has written a scene's shot or recorded its failure. When
-    /// the host shows no mark for a scene, which a crash or a hang leaves,
+    /// the host ends or shows no mark for a scene, as after a crash or a hang,
     /// the capture launches the host again for the scenes it has not shown.
     /// Every scene of the share is attempted, and any failure fails the
     /// capture with the full list, so a broken scene is never a silent skip.
@@ -37,27 +37,44 @@ enum ShotRunner {
             $0.key.hasPrefix(ShotLaunch.variablePrefix)
         }
         var failures: [String] = []
+        // The scenes a launch after the first is for: those the host had
+        // not shown when it stopped answering.
+        var unshown: [String]?
         while true {
             host.launchEnvironment = launching
             host.launch()
-            let listing = try mark(
-                ShotLaunch.listed,
-                failed: ShotLaunch.listingFailed,
-                of: host,
-                for: "the list of scenes"
-            )
+            let listing: XCUIElement
+            do {
+                listing = try mark(
+                    ShotLaunch.listed,
+                    failed: ShotLaunch.listingFailed,
+                    of: host,
+                    for: "the list of scenes"
+                )
+            }
+            catch {
+                guard let unshown else { throw error }
+                failures += unshown.map {
+                    "\($0): the shots host app, launched again for it, "
+                        + "listed no scenes: \(error)"
+                }
+                break
+            }
             let ids = listing.label.split(separator: "\n").map(String.init)
             next()
-            var unshown: [String] = []
+            unshown = []
             scenes: for (index, id) in ids.enumerated() {
                 do {
                     try shoot(id, of: host, into: request.out)
                 }
                 catch let error as ShotError {
                     failures.append("\(id): \(error)")
-                    if case .noMark = error {
+                    switch error {
+                    case .noMark, .hostEnded:
                         unshown = Array(ids[(index + 1)...])
                         break scenes
+                    default:
+                        break
                     }
                 }
                 catch {
@@ -65,8 +82,8 @@ enum ShotRunner {
                 }
                 next()
             }
-            guard !unshown.isEmpty else { break }
-            launching = ShotRequest.selecting(unshown, in: launching)
+            guard let rest = unshown, !rest.isEmpty else { break }
+            launching = ShotRequest.selecting(rest, in: launching)
         }
         host.terminate()
         guard failures.isEmpty else { throw Failed(failures: failures) }
@@ -116,9 +133,9 @@ enum ShotRunner {
             )
     }
 
-    /// Tells the host, through `ShotLaunch.next`, that the capture is done
-    /// with what it shows.
-    private static func next() {
+    /// Tells the host, through `ShotLaunch.next`, that the capture, or a
+    /// test that drives the host itself, is done with what it shows.
+    static func next() {
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),
             CFNotificationName(ShotLaunch.next as CFString),
@@ -129,8 +146,9 @@ enum ShotRunner {
     }
 
     /// The mark `identifier` of `host`, once it shows; throws what the host
-    /// says when it shows the mark `failed` instead, or when it shows
-    /// neither within the hang guard. `what` names what the mark answers.
+    /// says when it shows the mark `failed` instead, when the host ends, or
+    /// when it shows neither within the hang guard. `what` names what the
+    /// mark answers.
     private static func mark(
         _ identifier: String,
         failed: String,
@@ -145,7 +163,20 @@ enum ShotRunner {
                 )
             )
             .firstMatch
-        guard mark.waitForExistence(timeout: HangGuard.seconds) else {
+        // One wait for either: XCTest polls a block predicate as often as
+        // it polls an element's existence.
+        let answered = NSPredicate { _, _ in
+            mark.exists || host.state == .notRunning
+        }
+        _ = XCTWaiter()
+            .wait(
+                for: [
+                    XCTNSPredicateExpectation(predicate: answered, object: nil)
+                ],
+                timeout: HangGuard.seconds
+            )
+        guard mark.exists else {
+            if host.state == .notRunning { throw ShotError.hostEnded(what) }
             throw ShotError.noMark(what)
         }
         guard mark.identifier == identifier else {

@@ -263,13 +263,7 @@ final class ShotRunnerTests: XCTestCase {
             host.descendants(matching: .any)[ShotLaunch.listed]
                 .waitForExistence(timeout: HangGuard.seconds)
         )
-        CFNotificationCenterPostNotification(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            CFNotificationName(ShotLaunch.next as CFString),
-            nil,
-            nil,
-            true
-        )
+        ShotRunner.next()
         XCTAssertTrue(
             host.keyboards.firstMatch.waitForExistence(timeout: 10),
             "the scene shows the system keyboard"

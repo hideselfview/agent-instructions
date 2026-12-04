@@ -28,7 +28,7 @@ enum ShotRenderer {
         // once, as `shotStill` makes SwiftUI's: the screenshot shows what
         // the screen draws, partway through an animation or not.
         UIView.setAnimationsEnabled(false)
-        let next = ShotNext()
+        ShotNext.listen()
         let keyboard = ShotKeyboard()
         let share: [ShotScene]
         let boardSizes: ShotBoardSizes
@@ -58,7 +58,7 @@ enum ShotRenderer {
                 on: windowScene
             )
         )
-        await next.heard()
+        await ShotNext.heard()
         shown.takeDown()
         for scene in share {
             let answer = Task {
@@ -71,7 +71,7 @@ enum ShotRenderer {
                     keeping: shown
                 )
             }
-            await next.heard()
+            await ShotNext.heard()
             // The UI test may be done before the answer is, such as when a
             // tap found nothing to tap.
             answer.cancel()
