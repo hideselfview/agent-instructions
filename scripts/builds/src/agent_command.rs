@@ -453,7 +453,8 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
 /// Reads the agent's stream until its process ends: checks what Claude Code
 /// started against <model>, records the context of each turn, then records
 /// the end of process <number>, prints the agent's last result whole and
-/// the exit status, and fails with the status when it is not 0.
+/// the exit status, tells the coordinator when the end stopped items that
+/// did not land (`tell_ended`), and fails with the status when it is not 0.
 fn drive(
     tool: &Tool,
     store: &Store,
@@ -506,7 +507,6 @@ fn drive(
     };
     let ended = record_ending(
         places,
-        &tool.sessions(),
         store,
         session,
         &ending,
@@ -514,7 +514,6 @@ fn drive(
         |ending| hand_to_installed(places, &store.project, session, &Handed::End(ending)),
     );
     read?;
-    ended?;
     match &report {
         Some(report) => {
             let _ = writeln!(out, "{}", report.text);
@@ -524,6 +523,9 @@ fn drive(
         }
     }
     let _ = writeln!(out, "agent {session} ended with exit status {status}");
+    if let Some(ended) = ended? {
+        tell_ended(places, &tool.sessions(), store, &ended)?;
+    }
     if status != 0 {
         return Err(Fail::Exit(status));
     }
@@ -550,7 +552,25 @@ struct Ending {
 /// (`item_command::work_to_keep`).
 struct ItemStop {
     id: Id,
+    /// The item's number and title, as the coordinator reads them.
+    named: String,
     kept: Vec<crate::lists::kept_work::KeptWork>,
+}
+
+/// What the end of an agent stops: its items that still run, and the
+/// worktrees the agent worked in.
+struct Stops {
+    items: Vec<ItemStop>,
+    places: Vec<Place>,
+}
+
+/// An agent that ended with items that did not land, which builds stopped.
+struct Ended {
+    session: String,
+    /// The stopped items' numbers and titles.
+    items: Vec<String>,
+    /// The worktrees the agent worked in.
+    places: Vec<Place>,
 }
 
 /// Who writes what the end of <session> changes in the lists.
@@ -571,17 +591,21 @@ fn plan_stops(
     store: &Store,
     session: &str,
     stamp: &crate::lists::Stamp,
-) -> Result<Vec<ItemStop>> {
+) -> Result<Stops> {
+    let none = Stops {
+        items: Vec::new(),
+        places: Vec::new(),
+    };
     let lists = store.load()?;
     let agents = {
         let conn = db::open(&store.database(), db::Make::Never)?;
         agent_record::read_all(&conn)?
     };
     let Some(agent) = agents.iter().find(|agent| agent.session == session) else {
-        return Ok(Vec::new());
+        return Ok(none);
     };
     if !matches!(agent.work, Work::Implementing { .. }) {
-        return Ok(Vec::new());
+        return Ok(none);
     }
     let running = crate::claude_sessions::running_sessions(places)?;
     let own = agent.work.places();
@@ -615,10 +639,17 @@ fn plan_stops(
                 &ids[..=at],
                 stamp,
             )?;
-            stops.push(ItemStop { id: item.id, kept });
+            stops.push(ItemStop {
+                id: item.id,
+                named: item.named(None),
+                kept,
+            });
         }
     }
-    Ok(stops)
+    Ok(Stops {
+        items: stops,
+        places: own.to_vec(),
+    })
 }
 
 /// Records <turn> of <session> in the write <conn> is in: the context, and
@@ -664,40 +695,35 @@ fn apply_ending(
 
 /// Records <ending> of <session> in <store>, stops the agent's items that
 /// still run, then removes the claim of each worktree they keep, as `item
-/// stop` does, and tells the project's coordinator of the items it stopped
-/// (`tell_ended`).
+/// stop` does. Gives the agent when it stopped items, for `tell_ended`.
 fn write_ending(
     places: &Places,
-    sessions: &crate::inbox::Sessions,
     store: &Store,
     session: &str,
     ending: &Ending,
-) -> Result<()> {
+) -> Result<Option<Ended>> {
     let stamp = ending_stamp(session, ending.at);
     let stops = plan_stops(places, store, session, &stamp)?;
     let stopped = store.write(&stamp, &format!("agent {session} ended"), |conn| {
-        apply_ending(conn, session, ending, &stops)
+        apply_ending(conn, session, ending, &stops.items)
     })?;
-    for stop in stops.iter().filter(|stop| stopped.contains(&stop.id)) {
+    let mut items = Vec::new();
+    for stop in stops.items.iter().filter(|stop| stopped.contains(&stop.id)) {
         note(format!("stopped {}: its agent ended", stop.id));
         crate::lists::item_command::remove_claims(stop.id, &stop.kept, false)?;
+        items.push(stop.named.clone());
     }
-    if !stopped.is_empty() {
-        tell_ended(places, sessions, store, session, &stopped)?;
-    }
-    Ok(())
+    Ok((!items.is_empty()).then(|| Ended {
+        session: session.to_string(),
+        items,
+        places: stops.places,
+    }))
 }
 
 /// What builds tells the coordinator when agent <session> ended with
 /// <items> that did not land: the agent's worktrees <places>, and its last
 /// message <last>, which its log holds.
-fn ended_text(
-    session: &str,
-    items: &[&crate::lists::Item],
-    places: &[Place],
-    last: Option<&str>,
-) -> String {
-    let items: Vec<String> = items.iter().map(|item| item.named(None)).collect();
+fn ended_text(session: &str, items: &[String], places: &[Place], last: Option<&str>) -> String {
     let worked: Vec<String> = places
         .iter()
         .map(|place| format!("{} on branch {}", place.worktree, place.branch))
@@ -713,39 +739,37 @@ fn ended_text(
     )
 }
 
-/// Tells the coordinator of <store>'s project that agent <session> ended
-/// and builds stopped <stopped>, its items that did not land, with the
-/// agent's last message.
+/// Tells the coordinator of <store>'s project that agent <ended> ended
+/// with items that did not land, which builds stopped, with the agent's
+/// last message. builds recorded the end before, so a failure here says
+/// that the end stands.
 fn tell_ended(
     places: &Places,
     sessions: &crate::inbox::Sessions,
     store: &Store,
-    session: &str,
-    stopped: &[Id],
+    ended: &Ended,
 ) -> Result<()> {
-    let lists = store.load()?;
-    let db = store.open_existing()?;
-    let Some(agent) = agent_record::read(&db, session)? else {
-        fail!(
-            "project {} records no agent {session}, whose end builds recorded",
+    let session = &ended.session;
+    let told = (|| {
+        let log = places.agents().join(session).join(agent_launch::LOG_FILE);
+        let last = crate::agent_stream::last_result(&log)?;
+        let text = ended_text(session, &ended.items, &ended.places, last.as_deref());
+        let running = crate::claude_sessions::running_sessions(places)?;
+        crate::coordinator::tell(
+            &*store.open_existing()?,
+            &store.project,
+            sessions,
+            &running,
+            &text,
+        )
+    })()
+    .context(|| {
+        format!(
+            "builds recorded the end of agent {session} and stopped {}, but could not tell the coordinator of project {}",
+            ended.items.join(", "),
             store.project
-        );
-    };
-    let items = stopped
-        .iter()
-        .map(|id| match lists.item(*id) {
-            Some(item) => Ok(item),
-            None => fail!(
-                "project {} has no item {id}, which builds stopped",
-                store.project
-            ),
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let log = places.agents().join(session).join(agent_launch::LOG_FILE);
-    let last = crate::agent_stream::last_result(&log)?;
-    let text = ended_text(session, &items, agent.work.places(), last.as_deref());
-    let running = crate::claude_sessions::running_sessions(places)?;
-    let told = crate::coordinator::tell(&db, &store.project, sessions, &running, &text)?;
+        )
+    })?;
     note(match told {
         crate::coordinator::Told::Sent(
             crate::inbox::Sent::Delivered | crate::inbox::Sent::Queued,
@@ -768,23 +792,28 @@ fn tell_ended(
 /// Records <ending> in <store>. A store that an install moved to another
 /// schema while this command ran (<install_ran>) is one this program cannot
 /// write, so <hand_off> gives the ending to the installed program, which
-/// writes it. A store of another schema that no install moved fails when
-/// opened.
+/// writes it and tells the coordinator. A store of another schema that no
+/// install moved fails when opened. Gives the agent when this program
+/// stopped its items, for `tell_ended`.
 fn record_ending(
     places: &Places,
-    sessions: &crate::inbox::Sessions,
     store: &Store,
     session: &str,
     ending: &Ending,
     install_ran: impl FnOnce() -> Result<bool>,
     hand_off: impl FnOnce(&Ending) -> Result<()>,
-) -> Result<()> {
+) -> Result<Option<Ended>> {
+    let mut ended = None;
     crate::install_gate::write_after_start(
         &store.database(),
         install_ran,
-        || write_ending(places, sessions, store, session, ending),
+        || {
+            ended = write_ending(places, store, session, ending)?;
+            Ok(())
+        },
         || hand_off(ending),
-    )
+    )?;
+    Ok(ended)
 }
 
 /// Records <tokens> as the context of <session>'s agent in <store>. The
@@ -842,7 +871,7 @@ fn hand_to_installed(places: &Places, project: &str, session: &str, handed: &Han
                     arguments.extend(["--window".into(), window.to_string().into()]);
                 }
             }
-            format!("the end of agent {session}")
+            format!("the end of agent {session}, or tell its coordinator")
         }
         Handed::Context(tokens) => {
             arguments.extend(["--context".into(), tokens.to_string().into()]);
@@ -875,7 +904,8 @@ fn number_flag<T: std::str::FromStr>(args: &Args, name: &str) -> Result<Option<T
 /// `builds agent record`: records what an older builds program handed over
 /// because an install moved the store: the end of a process (--number, --at
 /// and --status, all or none, with --context and --window for the agent's
-/// last turn), or the context of a turn alone (--context).
+/// last turn), which it tells the coordinator of as `drive` does, or the
+/// context of a turn alone (--context).
 pub fn record(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     let [session] = args.exactly(1)? else {
         unreachable!("exactly one")
@@ -901,7 +931,10 @@ pub fn record(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
                 status,
                 turn,
             };
-            write_ending(&tool.places, &tool.sessions(), &store, session, &ending)
+            match write_ending(&tool.places, &store, session, &ending)? {
+                Some(ended) => tell_ended(&tool.places, &tool.sessions(), &store, &ended),
+                None => Ok(()),
+            }
         }
         (
             (None, None, None),

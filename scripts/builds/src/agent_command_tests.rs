@@ -308,7 +308,10 @@ fn the_end_of_an_agent_stops_no_item_that_landed() {
     .unwrap();
     let stamp = ending_stamp(&session, 1);
     let stops = plan_stops(&demo.tool.places, &demo.store, &session, &stamp).unwrap();
-    assert_eq!(stops.iter().map(|stop| stop.id.0).collect::<Vec<_>>(), [1]);
+    assert_eq!(
+        stops.items.iter().map(|stop| stop.id.0).collect::<Vec<_>>(),
+        [1]
+    );
 }
 
 #[test]
@@ -332,7 +335,10 @@ fn the_end_of_an_agent_stops_no_item_another_running_agent_has() {
     record_running(&demo, other, &demo.scratch.dir.join("other.sock"));
     let stamp = ending_stamp(&session, 1);
     let stops = plan_stops(&demo.tool.places, &demo.store, &session, &stamp).unwrap();
-    assert_eq!(stops.iter().map(|stop| stop.id.0).collect::<Vec<_>>(), [1]);
+    assert_eq!(
+        stops.items.iter().map(|stop| stop.id.0).collect::<Vec<_>>(),
+        [1]
+    );
 }
 
 #[test]
@@ -361,7 +367,6 @@ fn an_ending_that_meets_a_store_an_install_moved_goes_to_the_installed_program()
     let mut handed = false;
     record_ending(
         &demo.tool.places,
-        &demo.tool.sessions(),
         &demo.store,
         &session,
         &ending,
@@ -373,13 +378,7 @@ fn an_ending_that_meets_a_store_an_install_moved_goes_to_the_installed_program()
                 .unwrap()
                 .pragma_update(None, "user_version", stamp)
                 .unwrap();
-            write_ending(
-                &demo.tool.places,
-                &demo.tool.sessions(),
-                &demo.store,
-                &session,
-                ending,
-            )
+            write_ending(&demo.tool.places, &demo.store, &session, ending).map(|_| ())
         },
     )
     .unwrap();
@@ -414,7 +413,6 @@ fn an_ending_that_meets_another_schema_with_no_install_fails() {
     };
     let result = record_ending(
         &demo.tool.places,
-        &demo.tool.sessions(),
         &demo.store,
         &session,
         &ending,
