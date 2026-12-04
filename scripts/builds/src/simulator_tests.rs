@@ -148,8 +148,10 @@ fn a_run_with_no_device_type_fails_on_a_host_with_no_device_of_builds() {
             other => panic!("builds touched a device: {other}"),
         })
     };
+    let scratch = crate::testing::Scratch::new("simulator-none-of-builds");
     let error = ready_as_it_is(
         &mut run,
+        &Log::new(&scratch.places(), "local", "a test"),
         &BuildsRoot::here(std::path::Path::new("/V")),
         "builds-1",
     )
@@ -164,6 +166,7 @@ fn a_run_with_no_device_type_fails_on_a_host_with_no_device_of_builds() {
 
 #[test]
 fn ready_names_a_runtime_that_runs_no_device_of_the_type() {
+    let scratch = crate::testing::Scratch::new("simulator-no-type");
     let mut run = |script: &str, _: &str| -> Result<String> {
         Ok(match script {
             RUNTIMES => runtimes(&[("iOS", "27.2", "23C55")]),
@@ -174,6 +177,7 @@ fn ready_names_a_runtime_that_runs_no_device_of_the_type() {
     assert_eq!(
         ready(
             &mut run,
+            &Log::new(&scratch.places(), "local", "a test"),
             &BuildsRoot::here(std::path::Path::new("/V")),
             "builds-1",
             PAD
@@ -188,6 +192,7 @@ fn ready_names_a_runtime_that_runs_no_device_of_the_type() {
 
 #[test]
 fn ready_refuses_a_runtime_that_is_not_the_build_the_hosts_xcode_chose() {
+    let scratch = crate::testing::Scratch::new("simulator-other-build");
     let mut run = |script: &str, _: &str| -> Result<String> {
         Ok(match script {
             RUNTIMES => runtimes(&[("iOS", "27.2", "24B91016s")]),
@@ -197,6 +202,7 @@ fn ready_refuses_a_runtime_that_is_not_the_build_the_hosts_xcode_chose() {
     };
     let unusable = ready(
         &mut run,
+        &Log::new(&scratch.places(), "local", "a test"),
         &BuildsRoot::here(std::path::Path::new("/V")),
         "builds-1",
         PHONE,
@@ -533,7 +539,14 @@ fn a_device_builds_creates_keeps_its_data_in_the_builds_root_and_deleting_it_del
         ),
     );
     assert_eq!(
-        ready(&mut run, &root, "builds-2", PHONE).unwrap(),
+        ready(
+            &mut run,
+            &Log::new(&scratch.places(), "local", "a test"),
+            &root,
+            "builds-2",
+            PHONE
+        )
+        .unwrap(),
         Ok("NEW".to_string())
     );
     let data = scratch.places().root.join(DATA_FOLDER);
@@ -563,7 +576,14 @@ fn a_second_step_uses_the_device_the_first_left_booted_with_no_boot() {
         ),
     );
     assert_eq!(
-        ready(&mut run, &root, "builds-1", PHONE).unwrap(),
+        ready(
+            &mut run,
+            &Log::new(&scratch.places(), "local", "a test"),
+            &root,
+            "builds-1",
+            PHONE
+        )
+        .unwrap(),
         Ok("WARM".to_string())
     );
     assert!(!scratch.places().home.join("booted-WARM").exists());
@@ -580,7 +600,14 @@ fn a_device_that_is_shut_down_is_booted() {
         ),
     );
     assert_eq!(
-        ready(&mut run, &root, "builds-1", PHONE).unwrap(),
+        ready(
+            &mut run,
+            &Log::new(&scratch.places(), "local", "a test"),
+            &root,
+            "builds-1",
+            PHONE
+        )
+        .unwrap(),
         Ok("COLD".to_string())
     );
     assert!(scratch.places().home.join("booted-COLD").exists());
@@ -592,7 +619,10 @@ fn the_booted_devices_are_the_ones_the_listing_says_are() {
         r#"{{"devices": {{"{RUNTIME}": [{{"udid": "A", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}", "state": "Booted"}}, {{"udid": "B", "name": "builds-2", "deviceTypeIdentifier": "{PHONE}", "state": "Shutdown"}}]}}}}"#
     );
     let mut run = |_: &str, _: &str| -> Result<String> { Ok(said.clone()) };
-    assert_eq!(names(&booted(&mut run).unwrap()), ["builds-1"]);
+    let scratch = crate::testing::Scratch::new("simulator-booted");
+    let places = scratch.places();
+    let log = Log::new(&places, "local", "a test");
+    assert_eq!(names(&booted(&mut run, &log).unwrap()), ["builds-1"]);
 }
 
 #[test]
@@ -606,7 +636,13 @@ fn a_run_with_no_device_type_boots_the_leased_device_as_it_is() {
         ),
     );
     assert_eq!(
-        ready_as_it_is(&mut run, &root, "builds-2").unwrap(),
+        ready_as_it_is(
+            &mut run,
+            &Log::new(&scratch.places(), "local", "a test"),
+            &root,
+            "builds-2"
+        )
+        .unwrap(),
         Ok("OURS".to_string())
     );
     assert!(scratch.places().home.join("booted-OURS").exists());
@@ -623,7 +659,13 @@ fn a_run_with_no_device_type_creates_the_leased_device_of_the_type_of_another_of
         ),
     );
     assert_eq!(
-        ready_as_it_is(&mut run, &root, "builds-2").unwrap(),
+        ready_as_it_is(
+            &mut run,
+            &Log::new(&scratch.places(), "local", "a test"),
+            &root,
+            "builds-2"
+        )
+        .unwrap(),
         Ok("NEW".to_string())
     );
     let home = scratch.places().home;
@@ -648,11 +690,24 @@ fn a_run_fails_naming_its_device_when_the_devices_data_is_in_the_home_folder() {
         device: "builds-1".to_string(),
     };
     assert_eq!(
-        ready(&mut run, &root, "builds-1", PHONE).unwrap(),
+        ready(
+            &mut run,
+            &Log::new(&scratch.places(), "local", "a test"),
+            &root,
+            "builds-1",
+            PHONE
+        )
+        .unwrap(),
         Err(in_home.clone())
     );
     assert_eq!(
-        ready_as_it_is(&mut run, &root, "builds-1").unwrap(),
+        ready_as_it_is(
+            &mut run,
+            &Log::new(&scratch.places(), "local", "a test"),
+            &root,
+            "builds-1"
+        )
+        .unwrap(),
         Err(in_home.clone())
     );
     assert!(device_folder(&scratch, "ONE").join("data").is_dir());
@@ -736,9 +791,15 @@ fn a_create_that_prints_no_device_id_fails_naming_what_simctl_printed_and_moves_
         let scratch = crate::testing::Scratch::new("simulator-create-no-id");
         let (root, mut run) = fake_host(&scratch, r#"{"devices": {}}"#.to_string());
         std::fs::write(scratch.places().home.join("create-says"), said).unwrap();
-        let error = ready(&mut run, &root, "builds-1", PHONE)
-            .unwrap_err()
-            .text();
+        let error = ready(
+            &mut run,
+            &Log::new(&scratch.places(), "local", "a test"),
+            &root,
+            "builds-1",
+            PHONE,
+        )
+        .unwrap_err()
+        .text();
         assert!(
             error.contains(&format!(
                 "xcrun simctl create printed '{}', which is no device id",

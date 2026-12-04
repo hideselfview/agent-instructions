@@ -984,17 +984,19 @@ trait StepRunner {
     fn scenes(&mut self, count: &[String]) -> Result<usize>;
 
     /// Makes the checkout's host's simulator device <device>, the one the
-    /// run leased, of <device_type> and boots it (simulator.rs `ready`): its
-    /// id, or why the host cannot run it.
+    /// run leased, of <device_type> and boots it (simulator.rs `ready`),
+    /// writing each change of a device to <log>: its id, or why the host
+    /// cannot run it.
     fn ready_simulator(
         &mut self,
+        log: &crate::simulator_log::Log,
         device: &str,
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>>;
 
     /// The names of the checkout's host's simulator devices that are booted
-    /// (simulator.rs `booted`).
-    fn booted_simulators(&mut self) -> Result<Vec<String>>;
+    /// (simulator.rs `booted`), compared with what <log> last saw.
+    fn booted_simulators(&mut self, log: &crate::simulator_log::Log) -> Result<Vec<String>>;
 
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
     /// <simulator> when given, watching for a line of `HOST_FAULTS` when
@@ -1086,6 +1088,7 @@ impl StepRunner for LocalSteps<'_> {
 
     fn ready_simulator(
         &mut self,
+        log: &crate::simulator_log::Log,
         device: &str,
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
@@ -1094,17 +1097,21 @@ impl StepRunner for LocalSteps<'_> {
             &mut |script, what| {
                 crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
             },
+            log,
             &self.root,
             device,
             device_type,
         )
     }
 
-    fn booted_simulators(&mut self) -> Result<Vec<String>> {
+    fn booted_simulators(&mut self, log: &crate::simulator_log::Log) -> Result<Vec<String>> {
         let system = self.system;
-        crate::simulator::booted(&mut |script, what| {
-            crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
-        })
+        crate::simulator::booted(
+            &mut |script, what| {
+                crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
+            },
+            log,
+        )
         .map(|devices| crate::simulator::names(&devices))
     }
 
@@ -1178,6 +1185,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
 
     fn ready_simulator(
         &mut self,
+        log: &crate::simulator_log::Log,
         device: &str,
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
@@ -1185,15 +1193,16 @@ impl StepRunner for RemoteSteps<'_, '_> {
         let root = remote.builds_root();
         crate::simulator::ready(
             &mut |script, what| remote.on_host(script, what),
+            log,
             &root,
             device,
             device_type,
         )
     }
 
-    fn booted_simulators(&mut self) -> Result<Vec<String>> {
+    fn booted_simulators(&mut self, log: &crate::simulator_log::Log) -> Result<Vec<String>> {
         let remote = &mut *self.remote;
-        crate::simulator::booted(&mut |script, what| remote.on_host(script, what))
+        crate::simulator::booted(&mut |script, what| remote.on_host(script, what), log)
             .map(|devices| crate::simulator::names(&devices))
     }
 
@@ -1297,11 +1306,12 @@ fn run_steps_with(
         // device and runs.
         let mut simulator: Option<(crate::simulator_lock::Lease, String)> = None;
         if let Some(device_type) = &step.simulator {
-            let booted = runner.booted_simulators()?;
+            let log = held.simulator_log(&step.name);
+            let booted = runner.booted_simulators(&log)?;
             let Some(lease) = held.take_simulator(&step.name, &booted)? else {
                 return Ok(Ended::Stopped);
             };
-            match runner.ready_simulator(&lease.device(), device_type)? {
+            match runner.ready_simulator(&log, &lease.device(), device_type)? {
                 Ok(udid) => {
                     note(format!(
                         "step {} runs in the simulator device {} ({udid})",

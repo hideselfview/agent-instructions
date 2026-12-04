@@ -214,6 +214,13 @@ The spec uses these words:
   step waits for the host. No other job's need for memory shuts one down. When
   the daemon cannot shut one down, the dashboard's top bar names the host and
   shows the error until a later round succeeds.
+- builds logs every create, boot, shutdown and delete of its simulator devices
+  on each host, with what asked for it: builds, with the job and the reason, or
+  another process. Another process, such as xcodebuild, which shuts a device
+  down and boots it again when its test process dies, tells builds nothing, so
+  the builds daemon compares each host's devices with the states it saw last,
+  every round, and logs each change that builds did not make, with the state it
+  found and the run that leased the device then.
 - Each checkout builds into its own folders on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.

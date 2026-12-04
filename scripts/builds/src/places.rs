@@ -315,6 +315,22 @@ impl Places {
             .join(format!("{host}.{device}"))
     }
 
+    /// The log of each change of <host>'s simulator devices
+    /// (simulator_log.rs).
+    pub fn app_simulator_log_file(&self, host: &str) -> PathBuf {
+        self.root
+            .join(".app-simulators")
+            .join(format!("{host}.log"))
+    }
+
+    /// The states builds last saw of <host>'s simulator devices, and the
+    /// devices it changes now (simulator_log.rs).
+    pub fn app_simulator_seen_file(&self, host: &str) -> PathBuf {
+        self.root
+            .join(".app-simulators")
+            .join(format!("{host}.seen"))
+    }
+
     /// <lane>'s locks for <repo>: <root>/<repo>/app.locks for the mac lane.
     pub fn app_locks_dir(&self, repo: &str, lane: Lane) -> PathBuf {
         self.root.join(repo).join(lane.locks_dir_name())

@@ -219,6 +219,7 @@ mod shots_program;
 mod side_git;
 mod simulator;
 mod simulator_lock;
+mod simulator_log;
 mod simulator_run;
 mod sizes;
 mod sleeps;

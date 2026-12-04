@@ -37,7 +37,8 @@ pub fn cmd_simulator(
         crate::procs::cores() as u32,
         crate::host_memory::total_bytes(&mut run)?,
     );
-    let booted = crate::simulator::names(&crate::simulator::booted(&mut run)?);
+    let log = crate::simulator_log::Log::new(places, crate::host::LOCAL, &what);
+    let booted = crate::simulator::names(&crate::simulator::booted(&mut run, &log)?);
     let Some(lease) = crate::simulator_lock::take(
         places,
         crate::host::LOCAL,
@@ -53,9 +54,9 @@ pub fn cmd_simulator(
     let root = crate::simulator::BuildsRoot::here(&places.root);
     let ready = match &device_type {
         Some(device_type) => {
-            crate::simulator::ready(&mut run, &root, &lease.device(), device_type)?
+            crate::simulator::ready(&mut run, &log, &root, &lease.device(), device_type)?
         }
-        None => crate::simulator::ready_as_it_is(&mut run, &root, &lease.device())?,
+        None => crate::simulator::ready_as_it_is(&mut run, &log, &root, &lease.device())?,
     };
     let udid = match ready {
         Ok(udid) => udid,

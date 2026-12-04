@@ -1211,6 +1211,13 @@ simctl runtime list`, `xcrun simctl runtime delete`, `xcrun simctl delete`);
 `builds host setup` does that on a host. builds names its own devices
 `builds-1`, `builds-2` and on, and never touches another device: those are
 the person's.
+builds writes each create, boot, shutdown and delete of its devices to
+/Volumes/Builds/.app-simulators/<host>.log, with the process and the job that
+asked and why. Another process, such as xcodebuild, tells builds nothing of its
+changes, so the builds daemon compares each host's devices with the states it
+saw last, every round, and writes each change that builds did not make, with
+the state it found and the run that leased the device then. Read the log when a
+device boots or shuts down and no step asked for it.
 
 Never run `cargo sweep --time` or `--maxsize`: APFS doesn't refresh access
 times, so sweep deletes the builds needed next. `cargo sweep --installed`

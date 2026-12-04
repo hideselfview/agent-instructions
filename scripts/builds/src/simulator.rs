@@ -46,6 +46,7 @@ use serde::Deserialize;
 use crate::fail;
 use crate::fail::Result;
 use crate::host::sh_quote;
+use crate::simulator_log::{Change, Log};
 
 /// The cores a host needs for each device builds keeps on it: a device used
 /// 3.4 cores at a scene's launch on 2026-11-29. A job books fewer.
@@ -405,9 +406,11 @@ pub fn plan(devices: &[Device], name: &str, runtime: &str, device_type: &str) ->
 /// Makes the host's device <name>, the device the run leased, of
 /// <device_type> on its one iOS runtime, the build its Xcode chose, and
 /// boots it unless it is booted, with <run>, which runs a script on the host and returns what it
-/// printed. Returns the device's id, or why the host cannot run it.
+/// printed, writing each change of a device to <log>. Returns the device's
+/// id, or why the host cannot run it.
 pub fn ready(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    log: &Log,
     root: &BuildsRoot,
     name: &str,
     device_type: &str,
@@ -422,15 +425,15 @@ pub fn ready(
             device_type: device_type.to_string(),
         }));
     }
-    let devices = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
+    let devices = read_devices(run, log)?;
     let plan = plan(&devices, name, &runtime.identifier, device_type);
     for udid in &plan.delete {
         delete(
             run,
+            log,
             root,
-            &devices,
-            udid,
-            &format!("deleting the simulator device {name} builds replaces"),
+            listed(&devices, udid),
+            "its device type or runtime is not the one the run needs",
         )?;
     }
     let (udid, booted) = match plan.device {
@@ -441,15 +444,23 @@ pub fn ready(
             let booted = devices.iter().any(|one| one.udid == udid && one.booted);
             (udid, booted)
         }
-        UseOrCreate::Create => (create(run, root, name, device_type, &runtime)?, false),
+        UseOrCreate::Create => (
+            create(
+                run,
+                log,
+                root,
+                (name, device_type, &runtime),
+                "the host has no device of that name, type and runtime",
+            )?,
+            false,
+        ),
     };
     // A device a step left booted is the host's warm device: the next step
     // that leases it skips the boot.
     if booted {
         crate::output::note(format!("simulator {name} already booted"));
     } else {
-        crate::output::note(format!("simulator {name} boots"));
-        boot(run, name, &udid)?;
+        boot(run, log, name, &udid)?;
     }
     Ok(Ok(udid))
 }
@@ -488,55 +499,72 @@ fn is_linked(
     Ok(said.trim() == "linked")
 }
 
-/// Deletes the device <udid>, one of <devices>, and its data in the builds
-/// root, with <run> as for `ready`; <what> says why. A warm device is booted,
-/// and `simctl delete` fails on one, so it shuts down first.
+/// The device of <devices> whose id is <udid>, which the caller found in
+/// them.
+fn listed<'a>(devices: &'a [Device], udid: &str) -> &'a Device {
+    devices
+        .iter()
+        .find(|device| device.udid == udid)
+        .expect("the id is of a listed device")
+}
+
+/// Deletes <device> and its data in the builds root, with <run> as for
+/// `ready`, because of <why>, writing each change to <log>. A warm device is
+/// booted, and `simctl delete` fails on one, so it shuts down first.
 fn delete(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    log: &Log,
     root: &BuildsRoot,
-    devices: &[Device],
-    udid: &str,
-    what: &str,
+    device: &Device,
+    why: &str,
 ) -> Result<()> {
-    if devices
-        .iter()
-        .any(|device| device.udid == udid && device.booted)
-    {
-        shut_down(run, udid)?;
+    if device.booted {
+        shut_down(
+            run,
+            log,
+            (&device.name, &device.udid),
+            &format!(
+                "builds deletes it, since {why}, and `simctl delete` fails on a booted device"
+            ),
+        )?;
     }
-    run(
-        &root.script(
-            &sh_quote(udid),
-            r#"xcrun simctl delete "$udid" && rm -rf "$data""#,
-        ),
-        what,
-    )?;
-    Ok(())
+    log.change(Change::Delete, (&device.name, &device.udid), why, || {
+        run(
+            &root.script(
+                &sh_quote(&device.udid),
+                r#"xcrun simctl delete "$udid" && rm -rf "$data""#,
+            ),
+            &format!("deleting the simulator device {}", device.name),
+        )
+        .map(|_| ())
+    })
 }
 
 /// Creates the device <name> of <device_type> on <runtime> with <run> as
-/// for `ready`, with its data in the builds root, and returns its id. When
+/// for `ready`, because of <why>, writing the change to <log>, with its data
+/// in the builds root, and returns its id. When
 /// the data cannot move there, the script deletes the device again and
 /// fails, so a device builds creates always keeps its data there. The script
 /// also checks that `simctl create` printed one device id, before it moves
 /// anything, and fails naming what it printed.
 fn create(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    log: &Log,
     root: &BuildsRoot,
-    name: &str,
-    device_type: &str,
-    runtime: &Runtime,
+    (name, device_type, runtime): (&str, &str, &Runtime),
+    why: &str,
 ) -> Result<String> {
-    let said = run(
-        &root.script(
-            &format!(
-                "$(xcrun simctl create {} {} {})",
-                sh_quote(name),
-                sh_quote(device_type),
-                sh_quote(&runtime.identifier)
-            ),
-            &format!(
-                r#"case "$udid" in
+    log.create(name, why, || {
+        let said = run(
+            &root.script(
+                &format!(
+                    "$(xcrun simctl create {} {} {})",
+                    sh_quote(name),
+                    sh_quote(device_type),
+                    sh_quote(&runtime.identifier)
+                ),
+                &format!(
+                    r#"case "$udid" in
 '' | *[[:space:]]*)
   echo "xcrun simctl create printed '$udid', which is no device id" >&2
   exit 1
@@ -549,11 +577,12 @@ else
   rm -rf "$data"
   exit 1
 fi"#
+                ),
             ),
-        ),
-        &format!("creating the simulator device {name}"),
-    )?;
-    Ok(said.trim().to_string())
+            &format!("creating the simulator device {name}"),
+        )?;
+        Ok(said.trim().to_string())
+    })
 }
 
 /// Boots the host's device <name>, the device the run leased, as app builds
@@ -565,6 +594,7 @@ fi"#
 /// devices, naming the app build that makes them.
 pub fn ready_as_it_is(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    log: &Log,
     root: &BuildsRoot,
     name: &str,
 ) -> Result<std::result::Result<String, Unusable>> {
@@ -572,7 +602,7 @@ pub fn ready_as_it_is(
         Ok(runtime) => runtime,
         Err(unusable) => return Ok(Err(unusable)),
     };
-    let devices = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
+    let devices = read_devices(run, log)?;
     let ours: Vec<&Device> = devices
         .iter()
         .filter(|device| {
@@ -587,20 +617,71 @@ pub fn ready_as_it_is(
             device.udid.clone()
         }
         None => match ours.first() {
-            Some(other) => create(run, root, name, &other.device_type, &runtime)?,
+            Some(other) => create(
+                run,
+                log,
+                root,
+                (name, &other.device_type, &runtime),
+                "the host has no device of that name",
+            )?,
             None => fail!(
                 "the host has no simulator device of builds on {}: an app build that runs tests or shots in the simulator makes them, such as `builds app-build <repo> <ref> --test <Class>` of an ios change",
                 runtime.name
             ),
         },
     };
-    boot(run, name, &udid)?;
+    if !devices
+        .iter()
+        .any(|device| device.udid == udid && device.booted)
+    {
+        boot(run, log, name, &udid)?;
+    }
     Ok(Ok(udid))
 }
 
-/// The host's devices that are booted, with <run> as for `ready`.
-pub fn booted(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<Vec<Device>> {
-    let listed = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
+/// The command that lists a host's simulator devices as `DEVICES` does when
+/// the host has Xcode's simulator, and prints nothing on a host with none,
+/// such as a Linux host.
+const DEVICES_IF_ANY: &str =
+    "if xcrun --find simctl >/dev/null 2>&1; then xcrun simctl list devices --json; fi";
+
+/// The host's devices, with <run> as for `ready`, compared with the states
+/// that <log> last saw; None for a host with no simulator.
+pub fn read_devices_if_any(
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    log: &Log,
+) -> Result<Option<Vec<Device>>> {
+    let read_at = std::time::SystemTime::now();
+    let said = run(DEVICES_IF_ANY, "reading the host's simulator devices")?;
+    if said.trim().is_empty() {
+        return Ok(None);
+    }
+    compared(log, &said, read_at).map(Some)
+}
+
+/// The host's devices, with <run> as for `ready`, compared with the states
+/// that <log> last saw (simulator_log.rs).
+pub fn read_devices(
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    log: &Log,
+) -> Result<Vec<Device>> {
+    let read_at = std::time::SystemTime::now();
+    let said = run(DEVICES, "reading the host's simulator devices")?;
+    compared(log, &said, read_at)
+}
+
+/// The devices in <said>, what `DEVICES` printed at <read_at>, once <log>
+/// has compared them with the states it last saw.
+fn compared(log: &Log, said: &str, read_at: std::time::SystemTime) -> Result<Vec<Device>> {
+    let listed = devices(said)?;
+    log.saw(&listed, read_at)?;
+    Ok(listed)
+}
+
+/// The host's devices that are booted, with <run> as for `ready`, compared
+/// with the states that <log> last saw.
+pub fn booted(run: &mut dyn FnMut(&str, &str) -> Result<String>, log: &Log) -> Result<Vec<Device>> {
+    let listed = read_devices(run, log)?;
     Ok(listed.into_iter().filter(|device| device.booted).collect())
 }
 
@@ -609,33 +690,53 @@ pub fn names(devices: &[Device]) -> Vec<String> {
     devices.iter().map(|device| device.name.clone()).collect()
 }
 
-/// Boots the device <name>, whose id is <udid>, and returns once it has
-/// booted and its `launchd_sim` runs `NICE` below where it started, with <run>
-/// as for `ready`.
-fn boot(run: &mut dyn FnMut(&str, &str) -> Result<String>, name: &str, udid: &str) -> Result<()> {
+/// Boots the device <name>, whose id is <udid> and which is shut down, for
+/// the run that leased it, and returns once it has booted and its
+/// `launchd_sim` runs `NICE` below where it started, with <run> as for
+/// `ready`, writing the change to <log>.
+fn boot(
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    log: &Log,
+    name: &str,
+    udid: &str,
+) -> Result<()> {
     // The device's processes start under its `launchd_sim`, which launchd
     // starts, so they take its priority and not the step's: it runs
     // `NICE` below where it started (reservations.rs `NICE`; renice -n adds to
     // the current value), and the processes it starts later inherit that.
-    run(
-        &format!(
-            "xcrun simctl bootstatus {udid} -b && renice -n {} -p $(pgrep -f '[l]aunchd_sim.*'{udid})",
-            crate::reservations::NICE,
-            udid = sh_quote(udid)
-        ),
-        &format!("booting the simulator device {name}"),
-    )?;
-    Ok(())
+    log.change(
+        Change::Boot,
+        (name, udid),
+        "the run leased it and found it shut down",
+        || {
+            run(
+                &format!(
+                    "xcrun simctl bootstatus {udid} -b && renice -n {} -p $(pgrep -f '[l]aunchd_sim.*'{udid})",
+                    crate::reservations::NICE,
+                    udid = sh_quote(udid)
+                ),
+                &format!("booting the simulator device {name}"),
+            )
+            .map(|_| ())
+        },
+    )
 }
 
-/// Shuts down the device <udid>, a warm device that no step has used for
-/// `simulator_lock::stop_idle`, with <run> as for `ready`.
-pub fn shut_down(run: &mut dyn FnMut(&str, &str) -> Result<String>, udid: &str) -> Result<()> {
-    run(
-        &format!("xcrun simctl shutdown {}", sh_quote(udid)),
-        &format!("shutting down the simulator device {udid}"),
-    )?;
-    Ok(())
+/// Shuts down the device <name>, whose id is <udid>, because of <why>, with
+/// <run> as for `ready`, writing the change to <log>.
+pub fn shut_down(
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    log: &Log,
+    (name, udid): (&str, &str),
+    why: &str,
+) -> Result<()> {
+    log.change(Change::ShutDown, (name, udid), why, || {
+        run(
+            &format!("xcrun simctl shutdown {}", sh_quote(udid)),
+            &format!("shutting down the simulator device {name}"),
+        )
+        .map(|_| ())
+    })
 }
 
 /// The command that lists a host's simulator runtime disk images.
@@ -816,7 +917,8 @@ pub fn set_up(
         &choice.sdk_build,
     )?;
     let count = device_count(cores, crate::host_memory::total_bytes(run)?);
-    let devices = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
+    let log = Log::new(places, name, "`builds host setup`");
+    let devices = read_devices(run, &log)?;
     let plan = setup_plan(
         &images(&run(IMAGES, "reading the host's simulator runtime images")?)?,
         &devices,
@@ -840,10 +942,10 @@ pub fn set_up(
     for udid in &plan.delete_devices {
         delete(
             run,
+            &log,
             root,
-            &devices,
-            udid,
-            "deleting a simulator device of another iOS runtime",
+            listed(&devices, udid),
+            "it runs on another iOS runtime, which setup deletes",
         )?;
     }
     for image in &plan.delete_images {
@@ -855,10 +957,10 @@ pub fn set_up(
     for udid in &plan.retire_devices {
         delete(
             run,
+            &log,
             root,
-            &devices,
-            udid,
-            "deleting a simulator device builds no longer keeps",
+            listed(&devices, udid),
+            "builds no longer keeps a device of that number on the host",
         )?;
     }
     if !plan.retire_devices.is_empty() {
@@ -936,15 +1038,18 @@ pub fn set_up(
             Ok(_lease) => {
                 delete(
                     run,
+                    &log,
                     root,
-                    &devices,
-                    &device.udid,
-                    &format!(
-                        "deleting the simulator device {} to create it with its data on the build volume",
-                        device.name
-                    ),
+                    device,
+                    "setup creates it again with its data on the build volume",
                 )?;
-                create(run, root, &device.name, &device.device_type, &runtime)?;
+                create(
+                    run,
+                    &log,
+                    root,
+                    (&device.name, &device.device_type, &runtime),
+                    "setup moves its data to the build volume",
+                )?;
                 moved.push(device.name.clone());
             }
             Err(holder) => held.push(format!("{} ({holder} leases it)", device.name)),

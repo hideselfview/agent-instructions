@@ -89,6 +89,19 @@ pub fn try_take(
     )
 }
 
+/// What the run that leases <host>'s device <device> runs, when one that
+/// still lives leases it.
+pub fn holder(places: &Places, host: &str, device: &str) -> Result<Option<String>> {
+    crate::host_lock::HostLock {
+        file: places.app_simulator_lock_file(host, device),
+        host,
+        resource: "simulator device",
+        descriptor: crate::host_lock::Descriptor::Inherited,
+        in_order: false,
+    }
+    .holder()
+}
+
 /// How long a host's last booted device stays warm with no run to lease it,
 /// where the others stay for `host_lock::IDLE`: the next run of the person's
 /// day usually comes within the hour.
@@ -110,7 +123,10 @@ fn kept_for_the_hour(
     (!crate::host_lock::is_idle(*since, now, KEPT_IDLE)).then_some(name.as_str())
 }
 
-/// Stops what <host> kept warm as of <now>, reaching it with <ssh>: the
+/// Compares <host>'s simulator devices with the states builds last saw of
+/// them, which writes each change that another process made to the host's
+/// simulator log (simulator_log.rs), and then stops what <host> kept warm as
+/// of <now>, reaching it with <ssh>: the
 /// booted devices of builds that no run has leased for `host_lock::IDLE`,
 /// past as many as simulator steps wait for and past the host's last booted
 /// device, which stays for `KEPT_IDLE`, and the Gradle and Kotlin daemons of
@@ -137,6 +153,16 @@ pub fn stop_idle(
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
     };
+    let log = crate::simulator_log::Log::new(places, &host.name, "the builds daemon");
+    if crate::simulator::read_devices_if_any(&mut run, &log)?.is_none() {
+        return crate::lock::stop_idle_gradle(
+            places,
+            &host.name,
+            now,
+            waiting(Job::Gradle)?,
+            &mut run,
+        );
+    }
     // Every device no run leases, with its last release and its lock, held
     // until the loop ends so no run leases it meanwhile.
     let mut free = Vec::new();
@@ -151,7 +177,7 @@ pub fn stop_idle(
     }
     let idle = |since| crate::host_lock::is_idle(since, now, crate::host_lock::IDLE);
     if free.iter().any(|(_, since, ..)| idle(*since)) {
-        let booted = crate::simulator::booted(&mut run)?;
+        let booted = crate::simulator::booted(&mut run, &log)?;
         let leased_booted = booted.iter().any(|device| leased.contains(&device.name));
         let mut warm: Vec<_> = booted
             .iter()
@@ -171,8 +197,21 @@ pub fn stop_idle(
             .iter()
             .filter(|(device, since)| idle(*since) && Some(device.name.as_str()) != kept);
         let mut stopped = Vec::new();
-        for (device, _) in stopping.skip(waiting(Job::Simulator)?) {
-            crate::simulator::shut_down(&mut run, &device.udid)?;
+        for (device, since) in stopping.skip(waiting(Job::Simulator)?) {
+            crate::simulator::shut_down(
+                &mut run,
+                &log,
+                (&device.name, &device.udid),
+                &format!(
+                    "no run has leased it since {}",
+                    crate::text::local_second(
+                        since
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .expect("a lock's last release is after 1970")
+                            .as_secs() as i64
+                    )
+                ),
+            )?;
             stopped.push(device.name.as_str());
         }
         // A device that is not booted, or that this stopped, is not looked at

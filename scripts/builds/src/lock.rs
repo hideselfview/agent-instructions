@@ -517,6 +517,16 @@ impl Held {
         crate::simulator::BuildsRoot::here(&self.places.root)
     }
 
+    /// The log of the changes of this checkout's host's simulator devices,
+    /// for <step> of this build (simulator_log.rs).
+    pub fn simulator_log(&self, step: &str) -> crate::simulator_log::Log<'_> {
+        crate::simulator_log::Log::new(
+            &self.places,
+            host_of(&self.checkout),
+            &job_what(&self.repo, &self.checkout, step),
+        )
+    }
+
     /// Leases one of the simulator devices of this checkout's host for
     /// <step>, one named in <booted> first, waiting while other runs lease
     /// every one (simulator_lock.rs `take`). None when a takeover or an
