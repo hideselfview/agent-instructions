@@ -1254,6 +1254,7 @@
     "locks": [],
     "queues": [],
     "findings": [],
+    "hosts": [],
     "leftover": [],
     "reserved_cores": []
    },
