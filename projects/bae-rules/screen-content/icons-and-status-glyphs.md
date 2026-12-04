@@ -4,7 +4,6 @@ paths:
   - bae-macos/**
   - BaeKit/**
   - bae-android/**
-  - bae-bridge/loc/catalog.toml
 blocking: true
 design: true
 ---

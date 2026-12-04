@@ -5,9 +5,6 @@ paths:
   - BaeKit/**/*.swift
   - bae-android/**/*.kt
   - bae-bridge/src/**/*.rs
-  - bae-bridge/loc/catalog.toml
-  - '**/*.xcstrings'
-  - bae-android/**/strings.xml
 blocking: false
 ---
 
