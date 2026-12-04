@@ -224,7 +224,7 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .cores-list { margin: 0 16px 8px; font: 12px var(--mono); }
 .cores-title { font-weight: 600; }
 .core-job { display: flex; gap: 12px; flex-wrap: wrap; }
-.core-step { color: var(--bad); }
+.core-job.waiting .core-step { color: var(--bad); }
 .core-what { color: var(--muted); overflow-wrap: anywhere; }
 .lane-now .procs { font: 12px var(--mono); overflow-wrap: anywhere; }
 .lane-now .step { font: 500 12px var(--mono); overflow-wrap: anywhere; }
@@ -790,13 +790,13 @@ function stepWords(step) {
   if (step.state === "running") return "runs on " + step.cores + " cores of " + step.host;
   return "waits " + step.minutes + "m for " + step.cores + " cores on " + step.hosts.join(" or ");
 }
-// Every job that waits for cores, in line order.
+// Every job of the core ledger, those that wait first.
 function coresView() {
-  const rows = state.core_waits.map(job => h("div", {class: "core-job"},
+  const rows = state.core_jobs.map(job => h("div", {class: "core-job" + (job.step.state === "waiting" ? " waiting" : "")},
     h("span", {class: "core-step"}, stepWords(job.step)),
     h("span", {class: "core-who"}, builderWords(job.builder, job.worktree || "no worktree")),
     h("span", {class: "core-what"}, job.what)));
-  document.getElementById("cores").replaceChildren(...(rows.length ? [h("div", {class: "cores-list"}, h("div", {class: "cores-title"}, "Waiting for cores"), ...rows)] : []));
+  document.getElementById("cores").replaceChildren(...(rows.length ? [h("div", {class: "cores-list"}, h("div", {class: "cores-title"}, "Jobs for cores"), ...rows)] : []));
 }
 function checkoutNow(ab) {
   const now = ab.now, run = now.run;

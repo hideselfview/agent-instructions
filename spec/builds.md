@@ -391,9 +391,10 @@ The spec uses these words:
 - The dashboard, at http://127.0.0.1:7787/, shows the hosts' load and disk, each
   repo's lanes and worktrees, and the lists. A lane card names the agent,
   worktree and branch of the build that holds a checkout and says whether its
-  step runs or waits for cores, and a list names every job that waits for cores
-  with the same fields, the cores it asks for, the hosts that can take it and
-  how long it has waited. Its buttons that change state work only from this Mac.
+  step runs or waits for cores, and a list names every job of the core ledger,
+  those that wait for cores first, with the same fields, the cores it asks for
+  or holds, and for a waiting job the hosts that can take it and how long it has
+  waited. Its buttons that change state work only from this Mac.
 
 ## Disk
 

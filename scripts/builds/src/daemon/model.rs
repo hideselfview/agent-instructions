@@ -1617,8 +1617,16 @@ impl Model {
         let running = super::core_jobs::running_items(&self.places, &loaded)?;
         let ledger = crate::reservations::read(&self.places)?;
         let core_jobs = super::core_jobs::jobs(&ledger, &running, crate::job_claim::now_nanos());
-        let core_waits = super::core_jobs::waiting(&core_jobs);
+        let folders: std::collections::HashMap<String, String> = repos
+            .iter()
+            .flat_map(|repo| {
+                repo.checkouts
+                    .iter()
+                    .map(move |c| (format!("{}/{}", repo.name, c.name), c.path.clone()))
+            })
+            .collect();
         let cores = super::app_builds::Cores {
+            folders: &folders,
             jobs: &core_jobs,
             running: &running,
         };
@@ -1660,7 +1668,7 @@ impl Model {
             compile_cache: state.compile_cache,
             compile_cache_error: state.compile_cache_error,
             warm_stop_errors: state.warm_stop_errors,
-            core_waits,
+            core_jobs,
             repos,
         })
     }
@@ -2170,8 +2178,9 @@ pub struct Page {
     /// The hosts whose idle devices or daemons could not be stopped, each
     /// with what went wrong.
     pub warm_stop_errors: Vec<(String, String)>,
-    /// The jobs of the core ledger that wait for cores, in line order.
-    pub core_waits: Vec<super::core_jobs::CoreJob>,
+    /// Every job of the core ledger: those that wait for cores first, in line
+    /// order, then those that run.
+    pub core_jobs: Vec<super::core_jobs::CoreJob>,
     pub repos: Vec<RepoPage>,
 }
 

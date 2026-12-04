@@ -151,10 +151,12 @@ const SIDE_5: &str = "/d/bae-worktrees/side-5";
 
 /// A page with no core ledger and no item that names a builder.
 fn quiet() -> Cores<'static> {
-    static NONE: std::sync::LazyLock<Running> = std::sync::LazyLock::new(Running::new);
+    static NONE: std::sync::LazyLock<(Running, std::collections::HashMap<String, String>)> =
+        std::sync::LazyLock::new(Default::default);
     Cores {
         jobs: &[],
-        running: &NONE,
+        running: &NONE.0,
+        folders: &NONE.1,
     }
 }
 
@@ -192,7 +194,7 @@ fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
         // 25 minutes for the lock, ran `macos`, and started `macos-tests` 4
         // minutes ago.
         vec![running(
-            lock("app-1", 32, "/d/bae-worktrees/side-5", &[]),
+            lock("app-1", 32, "bae/side-5", &[]),
             25,
             7,
             ("macos-tests", 4),
@@ -202,20 +204,36 @@ fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
             queued("/d/bae-main", "builds build-app bae mac"),
         ],
     );
-    let jobs = [CoreJob {
-        what: "bae's app-1, step macos-tests".into(),
-        worktree: Some(SIDE_5.into()),
-        builder: Some(builder(&running_in_side_5(), SIDE_5)),
-        step: Step::Waiting {
-            hosts: vec!["m1".into()],
-            cores: 4,
-            minutes: 3,
+    // A build names the checkout it started from by its label, and the ledger
+    // names the worktree by its folder. A cargo run of the same worktree is a
+    // job of its own, not the step of the lane's build.
+    let jobs = [
+        CoreJob {
+            what: "builds cargo test in /d/bae-worktrees/side-5".into(),
+            worktree: Some(SIDE_5.into()),
+            builder: Some(builder(&running_in_side_5(), SIDE_5)),
+            step: Step::Running {
+                host: "local".into(),
+                cores: 2,
+            },
         },
-    }];
+        CoreJob {
+            what: "bae's app-1, step macos-tests".into(),
+            worktree: Some(SIDE_5.into()),
+            builder: Some(builder(&running_in_side_5(), SIDE_5)),
+            step: Step::Waiting {
+                hosts: vec!["m1".into()],
+                cores: 4,
+                minutes: 3,
+            },
+        },
+    ];
     let running_items = running_in_side_5();
+    let folders = std::collections::HashMap::from([("bae/side-5".to_string(), SIDE_5.to_string())]);
     let cores = Cores {
         jobs: &jobs,
         running: &running_items,
+        folders: &folders,
     };
     let lanes = build(&page, &cores).unwrap();
     assert_eq!(lanes.len(), 1);

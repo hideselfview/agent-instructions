@@ -105,14 +105,6 @@ pub fn jobs(ledger: &Ledger, running: &Running, now: u128) -> Vec<CoreJob> {
     waiting.chain(running).collect()
 }
 
-/// The jobs of <all> that wait for cores, in line order.
-pub fn waiting(all: &[CoreJob]) -> Vec<CoreJob> {
-    all.iter()
-        .filter(|job| matches!(job.step, Step::Waiting { .. }))
-        .cloned()
-        .collect()
-}
-
 /// The item that runs in each worktree of the lists <loaded>, with the agent
 /// that holds it, from the agent records of its project's store. Fails when
 /// a project's lists or agent records cannot be read.

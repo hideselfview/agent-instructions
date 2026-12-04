@@ -287,16 +287,20 @@ fn started_from(repo: &RepoPage, from: Option<&str>) -> Option<String> {
 pub struct Cores<'a> {
     pub jobs: &'a [CoreJob],
     pub running: &'a Running,
+    /// The folder of each checkout by its label, `bae/side-3`, which is how a
+    /// build names the checkout it started from.
+    pub folders: &'a std::collections::HashMap<String, String>,
 }
 
 impl Cores<'_> {
-    /// Where the step of <from> stands in the ledger: waiting when any job of
-    /// the worktree waits, else running.
-    fn step(&self, from: &str) -> Option<Step> {
+    /// Where the step of the build that <step_of> names stands in the
+    /// ledger, for the build that started from <from>: waiting when a job of
+    /// its worktree waits, else running.
+    fn step(&self, folder: &str, step_of: &str) -> Option<Step> {
         let mut of = self
             .jobs
             .iter()
-            .filter(|job| job.worktree.as_deref() == Some(from));
+            .filter(|job| job.worktree.as_deref() == Some(folder) && job.what.starts_with(step_of));
         let first = of.next()?;
         let waiting = std::iter::once(first)
             .chain(of)
@@ -308,6 +312,7 @@ impl Cores<'_> {
 /// What a holder of a lock builds now, as a row says it.
 fn now_of(
     cores: &Cores,
+    step_of: &str,
     holder: Option<&Holder>,
     programs: Vec<Program>,
     cpu: f64,
@@ -319,22 +324,31 @@ fn now_of(
             minutes: holder.minutes,
             running: holder.running.iter().map(|r| plain_command(r)).collect(),
         },
-        Some(holder) => Now::Building {
-            builder: holder
+        Some(holder) => {
+            let folder = holder
                 .started_from
                 .as_deref()
-                .map(|from| Box::new(super::core_jobs::builder(cores.running, from))),
-            step: holder
-                .started_from
-                .as_deref()
-                .and_then(|from| cores.step(from))
-                .map(Box::new),
-            branch: branch_of(&holder.command),
-            run: holder.run.clone(),
-            programs,
-            cpu,
-            memory,
-        },
+                .and_then(|from| cores.folders.get(from));
+            Now::Building {
+                builder: holder.started_from.as_deref().map(|from| {
+                    Box::new(match folder {
+                        Some(folder) => super::core_jobs::builder(cores.running, folder),
+                        None => Builder {
+                            worktree: from.rsplit('/').next().unwrap_or(from).to_string(),
+                            item: None,
+                        },
+                    })
+                }),
+                step: folder
+                    .and_then(|folder| cores.step(folder, step_of))
+                    .map(Box::new),
+                branch: branch_of(&holder.command),
+                run: holder.run.clone(),
+                programs,
+                cpu,
+                memory,
+            }
+        }
     }
 }
 
@@ -376,7 +390,14 @@ fn local_row(repo: &RepoPage, cores: &Cores, c: &CheckoutPage, lane: &str) -> Ap
         disk_kib: c.total_kib,
         remote: false,
         added_by_builds: None,
-        now: now_of(cores, holder, programs, c.activity.cpu, c.activity.memory),
+        now: now_of(
+            cores,
+            &format!("{}'s {}, ", repo.name, c.name),
+            holder,
+            programs,
+            c.activity.cpu,
+            c.activity.memory,
+        ),
     }
 }
 
@@ -404,7 +425,14 @@ fn remote_row(cores: &Cores, lock: &LockHealth) -> AppBuild {
         disk_kib: None,
         remote: true,
         added_by_builds: None,
-        now: now_of(cores, lock.holder.as_ref(), programs, 0.0, 0),
+        now: now_of(
+            cores,
+            &format!("{}'s {}, ", lock.repo, lock.checkout),
+            lock.holder.as_ref(),
+            programs,
+            0.0,
+            0,
+        ),
     }
 }
 
