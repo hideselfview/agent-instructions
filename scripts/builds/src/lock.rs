@@ -1308,7 +1308,7 @@ enum Placed {
 ///     no build in the line needs, that checkout, which the agent then owns
 ///     beside its others;
 ///   - else the agent's checkout on the host with the most room, where the
-///     build waits for its steps' cores as before.
+///     build waits there for its steps' cores.
 ///
 /// An owned checkout that cannot take the build at all, because it is on a
 /// host that cannot draw or the build may run only on this Mac, leaves the
