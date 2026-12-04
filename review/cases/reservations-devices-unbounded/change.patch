@@ -1,0 +1,275 @@
+From ae63f58fb576d047f7088a91b84add2fb15688af Mon Sep 17 00:00:00 2001
+From: Dmitry Minkovsky <dminkovsky@gmail.com>
+Date: Thu, 3 Dec 2026 19:30:45 -0500
+Subject: [PATCH] Give a shots step extra devices only from cores no waiting
+ job can use
+
+An idle host gave a step every device its cores held, so a cargo run
+queued beside it waited for them. A waiting record now holds the cores
+its job asks for, and the cores of the jobs behind a step in line are
+left out of the extra devices it takes. The ledger format is 5.
+
+spec/builds.md now says a step takes each other device only from free
+cores no waiting job there can use (it said: whose cores the host has
+free), and that a host keeps one device for each 4 of its cores.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ scripts/builds/src/help.txt              |  5 ++-
+ scripts/builds/src/install_gate.rs       |  2 +-
+ scripts/builds/src/reservations.rs       | 48 +++++++++++++++++------
+ scripts/builds/src/reservations_tests.rs | 50 +++++++++++++++++++-----
+ spec/builds.md                           |  7 ++--
+ 5 files changed, 84 insertions(+), 28 deletions(-)
+
+diff --git a/scripts/builds/src/help.txt b/scripts/builds/src/help.txt
+index 74689b95e..de3d93f20 100644
+--- a/scripts/builds/src/help.txt
++++ b/scripts/builds/src/help.txt
+@@ -979,8 +979,9 @@ it finds the step's reservation by the process it descends from, and fails,
+ naming the reservation and `BUILDS_CORES`, when a script between them dropped
+ or changed the variable.
+ A simulator or shots step starts once a host has the cores of one device free,
+-and takes each other device it may boot whose cores the host has free when
+-builds places it. A step shuts down the devices it booted when it ends.
++and takes each other device it may boot only from the host's free cores that no
++waiting job there can use. A host keeps one device for each 4 of its cores, and
++at least one. A step shuts down the devices it booted when it ends.
+ 
+ builds books no memory for a job. A host admits a new job only while macOS's
+ memory pressure level on it reads normal, the level that counts compressed and
+diff --git a/scripts/builds/src/install_gate.rs b/scripts/builds/src/install_gate.rs
+index aa75f87f2..b49d1eeda 100644
+--- a/scripts/builds/src/install_gate.rs
++++ b/scripts/builds/src/install_gate.rs
+@@ -102,7 +102,7 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
+ /// files of the app lanes and the other files a running builds reads that
+ /// another builds process writes. A change of any raises it, and `builds
+ /// install` then waits for every state use before it moves them.
+-pub const FORMAT: u32 = 4;
++pub const FORMAT: u32 = 5;
+ 
+ /// The install generation an app build passes to each lane it starts.
+ const LANE_GENERATION: &str = "BUILDS_APP_BUILD_GENERATION";
+diff --git a/scripts/builds/src/reservations.rs b/scripts/builds/src/reservations.rs
+index c14648cd2..d4b1edec6 100644
+--- a/scripts/builds/src/reservations.rs
++++ b/scripts/builds/src/reservations.rs
+@@ -406,11 +406,14 @@ impl Ask<'_> {
+         self.simulators.min(1)
+     }
+ 
+-    /// The devices the job takes on a host where it got <cores> cores: the
+-    /// most they cover, up to `simulators`, and at least `fewest_devices`.
+-    fn devices(&self, cores: u32) -> usize {
++    /// The devices the job takes on a host where it got <cores> cores, of
++    /// which <spare> are cores that no job waiting there can use: the first
++    /// device, and each other one that the cores left after it cover from
++    /// the spare ones, up to `simulators`, and at least `fewest_devices`.
++    fn devices(&self, cores: u32, spare: u32) -> usize {
++        let others = cores.min(spare).saturating_sub(self.per_device()) / self.per_device();
+         self.simulators
+-            .min((cores / self.per_device()) as usize)
++            .min(1 + others as usize)
+             .max(self.fewest_devices())
+     }
+ }
+@@ -695,6 +698,8 @@ pub struct Waiter {
+     pub priority: Priority,
+     pub job: Job,
+     pub what: String,
++    /// The cores it asks for, before a host's own cores cap them.
++    pub cores: u32,
+     /// The hosts that can take it.
+     pub hosts: Vec<String>,
+ }
+@@ -871,8 +876,9 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
+                     suspension,
+                 });
+             }
+-            (Name::Waiting { joined, number }, [priority, job, what, hosts]) => {
+-                let (Some(job), Some(priority)) = (Job::parse(job), Priority::parse(priority))
++            (Name::Waiting { joined, number }, [priority, job, cores, what, hosts]) => {
++                let (Some(job), Some(priority), Ok(cores)) =
++                    (Job::parse(job), Priority::parse(priority), cores.parse())
+                 else {
+                     fail!("{} is not a waiting job: {text:?}", path.display());
+                 };
+@@ -882,6 +888,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
+                     number,
+                     priority,
+                     job,
++                    cores,
+                     what: what.to_string(),
+                     hosts: hosts.split(',').map(str::to_string).collect(),
+                 });
+@@ -949,16 +956,19 @@ struct Room<'a> {
+     /// Whether the host admits a job now: no job holds a reservation there,
+     /// or its memory pressure is normal.
+     admits: bool,
++    /// The unreserved cores that no job behind the ask in line can use: those
++    /// the host has left after the cores that each such job takes there.
++    spare: u32,
+ }
+ 
+ /// What each host of <ask> that no job ahead in line waits for (<taken>)
+-/// has for the job, given the reservations of <ledger> and the memory
+-/// pressure of each host (<pressures>).
++/// has for the job, given the reservations of <ledger>, the jobs <behind> the
++/// ask in line, and the memory pressure of each host (<pressures>).
+ fn rooms<'a>(
+     ask: &'a Ask,
+     ledger: &Ledger,
+     pressures: &HashMap<String, Pressure>,
+-    taken: &[&str],
++    (taken, behind): (&[&str], &[&Waiter]),
+ ) -> Vec<Room<'a>> {
+     let reserved = ledger.reserved_on();
+     ask.hosts
+@@ -976,6 +986,13 @@ fn rooms<'a>(
+                 free,
+                 cores: free >= host.least(ask.cores(ask.fewest_devices())),
+                 admits: used.is_none() || normal,
++                spare: free.saturating_sub(
++                    behind
++                        .iter()
++                        .filter(|waiter| waiter.hosts.contains(&host.host))
++                        .map(|waiter| host.request(waiter.cores))
++                        .sum(),
++                ),
+             }
+         })
+         .collect()
+@@ -1016,7 +1033,7 @@ fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32, usize)> {
+                     _ => Some(next),
+                 })
+         })?;
+-    let devices = ask.devices(*got);
++    let devices = ask.devices(*got, room.spare);
+     Some((
+         room.host.host.clone(),
+         (*got).min(ask.cores(devices)),
+@@ -1061,6 +1078,7 @@ fn bump(ask: &Ask, ledger: &Ledger, rooms: &[Room]) -> Option<((String, u32, usi
+         free: room.free + gained,
+         cores: true,
+         admits: true,
++        spare: room.spare + gained,
+     };
+     let placed = place(ask, std::slice::from_ref(&adjusted))?;
+     Some((placed, victims.into_iter().cloned().collect()))
+@@ -1437,9 +1455,10 @@ fn reserve_polling(
+     crate::whole_file::write(
+         &waiting,
+         format!(
+-            "{}\t{}\t{}\t{}\n",
++            "{}\t{}\t{}\t{}\t{}\n",
+             ask.standing.priority.word(),
+             ask.job.word(),
++            ask.cores(ask.fewest_devices()),
+             field(ask.what),
+             hosts.join(",")
+         ),
+@@ -1471,7 +1490,12 @@ fn reserve_polling(
+                 .iter()
+                 .flat_map(|waiter| waiter.hosts.iter().map(String::as_str))
+                 .collect();
+-            let rooms = rooms(ask, &ledger, &pressures, &taken);
++            let behind: Vec<&Waiter> = ledger
++                .waiting
++                .iter()
++                .filter(|waiter| waiter.order() > mine)
++                .collect();
++            let rooms = rooms(ask, &ledger, &pressures, (&taken, &behind));
+             // Read under the ledger's lock, which `pause::set` takes too, so
+             // a job that waits in line when builds is paused books nothing.
+             // A person's job runs through the pause.
+diff --git a/scripts/builds/src/reservations_tests.rs b/scripts/builds/src/reservations_tests.rs
+index 3cbe02352..c4266be97 100644
+--- a/scripts/builds/src/reservations_tests.rs
++++ b/scripts/builds/src/reservations_tests.rs
+@@ -487,7 +487,7 @@ fn a_host_admits_a_job_only_at_normal_pressure() {
+     };
+     let admits = |ledger: &Ledger, pressure: Pressure| {
+         let pressures = HashMap::from([("mac".to_string(), pressure)]);
+-        rooms(&asked, ledger, &pressures, &[])[0].admits
++        rooms(&asked, ledger, &pressures, (&[], &[]))[0].admits
+     };
+     assert!(admits(&running, Pressure::Normal));
+     assert!(!admits(&running, Pressure::Warning));
+@@ -563,16 +563,46 @@ fn a_step_reserves_the_cores_of_each_simulator_device_it_may_boot() {
+     assert_eq!((held.cores, held.devices), (3 * JOB_CORES, 3));
+ }
+ 
+-/// A shots step that may boot three devices, on a host whose other cores
+-/// beside a cargo run's 4 cover two, starts with those two.
+-#[test]
+-fn a_simulator_step_starts_with_the_devices_its_free_cores_cover() {
+-    let scratch = Scratch::new("cores-some-devices");
++/// A cargo run that waits behind every job placed now: its record in the
++/// ledger, which a test wrote.
++fn queue_cargo(places: &Places, host: &str) {
++    let dir = dir_of(places);
++    std::fs::create_dir_all(&dir).unwrap();
++    std::fs::write(
++        dir.join(format!(
++            "waiting.{:040}.{}.0",
++            u128::MAX,
++            std::process::id()
++        )),
++        format!("normal\tcargo\t4\ta test\t{host}\n"),
++    )
++    .unwrap();
++}
++
++/// The devices that a shots step of three takes on a host of <cores> cores
++/// that <held> cargo runs hold, with a cargo run queued when <queued> is set.
++fn shots_devices(name: &str, cores: u32, held: usize, queued: bool) -> usize {
++    let scratch = Scratch::new(name);
+     let places = scratch.places();
+-    let hosts = [capacity("mac", 12)];
+-    let _cargo = take(&places, &ask(Job::Cargo, &hosts, None));
+-    let held = take_at_once(&places, &hosts, (Job::Simulator, 3), Pressure::Normal);
+-    assert_eq!((held.cores, held.devices), (2 * JOB_CORES, 2));
++    let hosts = [capacity("mac", cores)];
++    let _running: Vec<_> = (0..held)
++        .map(|_| take(&places, &ask(Job::Cargo, &hosts, None)))
++        .collect();
++    if queued {
++        queue_cargo(&places, "mac");
++    }
++    take_at_once(&places, &hosts, (Job::Simulator, 3), Pressure::Normal).devices
++}
++
++/// A shots step takes extra devices only from cores that no waiting job can
++/// use: an idle host with nothing queued gives all three, a queued cargo run
++/// keeps its cores, and a host with two cargo runs gives the one device its
++/// free cores hold.
++#[test]
++fn a_shots_step_takes_extra_devices_only_from_cores_no_waiting_job_can_use() {
++    assert_eq!(shots_devices("devices-idle", 14, 0, false), 3);
++    assert_eq!(shots_devices("devices-queued", 14, 0, true), 2);
++    assert_eq!(shots_devices("devices-busy", 14, 2, false), 1);
+ }
+ 
+ /// A job books its number of cores, and a simulator job books it for each
+diff --git a/spec/builds.md b/spec/builds.md
+index 4507630aa..ddb6a1d76 100644
+--- a/spec/builds.md
++++ b/spec/builds.md
+@@ -151,9 +151,10 @@ The spec uses these words:
+   can run there only while the host's pressure level reads normal. Jobs that
+   wait start in line order, and no job takes a host that a job ahead of it waits
+   for. A simulator or shots step starts once its host has the cores of one
+-  device free, and takes each other device it may boot whose cores the host has
+-  free when builds places it, so it never waits in line for devices it can run
+-  without.
++  device free, and takes each other device it may boot only from the host's free
++  cores that no waiting job there can use, so extra devices fill a host that
++  would sit idle and never hold other work back. A host keeps one device for
++  each 4 of its cores, and at least one.
+ - `builds pause --why TEXT` holds every new job and `builds resume` ends the
+   hold. While builds is paused, each cargo run, app build step and other job
+   that asks for cores, except the person's own job (below), waits on its host
+-- 
+2.54.0 (Apple Git-157)
+

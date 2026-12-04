@@ -1,0 +1,7 @@
+project = "builds"
+repo = "agent-instructions"
+clean_for = []
+
+[[finding]]
+rule = "a-change-fits-the-code-it-calls-and-the-code-that-calls-it"
+file = "scripts/builds/src/reservations.rs"
