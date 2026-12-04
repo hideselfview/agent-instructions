@@ -1389,7 +1389,12 @@ fn run_steps_with(
             Err(_) => StepResult::Failed(read.failure()),
         };
         let mut record = timer.finish(&step.name, kind, result);
-        record.usage = step_usage(&step.name, &usage, &reservation.host, simulator.as_ref());
+        record.usage = step_usage(
+            &step.name,
+            &usage,
+            &reservation.host,
+            simulator.as_ref().map(|(lease, _)| lease),
+        );
         if let Some(used) = &record.usage {
             note(format!(
                 "step {} took {}, {}",
@@ -1479,22 +1484,22 @@ fn run_steps_with(
 }
 
 /// What step <name> used, from the figures its hold printed to <usage>, on
-/// <host> in the leased simulator device <simulator> (its lease and id);
-/// None when the hold printed none, such as for a step that ran past its
-/// limit, or figures that do not read, which the function says.
+/// <host> in the leased simulator device <simulator>; None when the hold
+/// printed none, such as for a step that ran past its limit, or figures that
+/// do not read, which the function says.
 fn step_usage(
     name: &str,
     usage: &crate::app_build_step_usage::UsageRead,
     host: &str,
-    simulator: Option<&(crate::simulator_lock::Lease, String)>,
+    simulator: Option<&crate::simulator_lock::Lease>,
 ) -> Option<crate::app_build_step_usage::StepUsage> {
-    let devices: Vec<(String, String)> = simulator
-        .map(|(lease, udid)| (lease.device(), udid.clone()))
-        .into_iter()
-        .collect();
-    let read = usage
-        .measured()?
-        .and_then(|measured| crate::app_build_step_usage::StepUsage::of(measured, host, &devices));
+    let read = usage.measured()?.and_then(|measured| {
+        crate::app_build_step_usage::StepUsage::of(
+            measured,
+            host,
+            simulator.map(crate::simulator_lock::Lease::device),
+        )
+    });
     match read {
         Ok(used) => Some(used),
         Err(why) => {

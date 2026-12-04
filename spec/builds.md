@@ -242,11 +242,11 @@ The spec uses these words:
 - builds records, for each step of an app build, the host it ran on, its wall
   time, and the CPU time and the most physical memory (footprint) of every
   process the step starts, which it reads each second: the step's own processes,
-  the app under test and its test runner, the simulator devices the step runs in
-  and the Gradle daemons it uses. For each simulator device and for the Gradle
-  daemons, builds also records the memory they used when the step began and the
-  most they used while it ran. The app build prints these figures after each
-  step, and `builds item times` shows them beside each step.
+  the app under test and its test runner, the simulator device the step runs in
+  and the Gradle daemons it uses. For the device and for the Gradle daemons,
+  builds also records the memory they used when the step began and the most they
+  used while it ran. The app build prints these figures after each step, and
+  `builds item times` shows them beside each step.
 - A test or step that runs past the time the repo's `.app-build` gives it fails
   the build. A wait of 3 seconds or more inside a test shows as a stall, even
   when the test passes.

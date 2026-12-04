@@ -34,7 +34,7 @@ const BEFORE_STEP_USAGE_STAMP: i64 = 1_567_075_959;
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 534_330_381;
+const SCHEMA_STAMP: i64 = 1_223_515_117;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array

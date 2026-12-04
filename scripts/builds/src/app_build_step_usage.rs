@@ -1,6 +1,6 @@
 //! What each step of an app build used (app_build_step_usage.sql): the host
 //! it ran on, the CPU time and the most memory of every process it started,
-//! and the memory of each simulator device and of the Gradle daemons it used,
+//! and the memory of the simulator device and of the Gradle daemons it used,
 //! when it began and at most while it ran. The `builds programs hold` that
 //! runs the step measures it on the step's host and prints the figures as the
 //! step's last line (step_meter.rs).
@@ -22,23 +22,14 @@ use crate::fail;
 use crate::fail::Result;
 use crate::hook_stats::seconds;
 use crate::lock::EachLine;
-use crate::step_meter::{Measured, Watched};
+use crate::step_meter::{Measured, WarmMemory};
 use crate::text::human_bytes;
 
-/// The memory of a warm thing during one step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WarmUse {
-    /// Its memory when the step began; None when it did not run then.
-    pub idle_bytes: Option<u64>,
-    /// The most memory it had at once while the step ran.
-    pub peak_bytes: u64,
-}
-
-/// A simulator device a step ran in, by its name, with its memory.
+/// The simulator device a step ran in, by its name, with its memory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceUse {
     pub device: String,
-    pub memory: WarmUse,
+    pub memory: WarmMemory,
 }
 
 /// What one step used.
@@ -47,53 +38,46 @@ pub struct StepUsage {
     /// The host the step ran on (`local` for this Mac).
     pub host: String,
     pub cpu_ms: u64,
-    /// The most memory the step's processes, its devices and daemons
+    /// The most memory the step's processes, its device and daemons
     /// included, had at once.
     pub peak_bytes: u64,
-    pub devices: Vec<DeviceUse>,
+    /// None for a step in no simulator device.
+    pub device: Option<DeviceUse>,
     /// The Gradle daemons' memory; None for a step that did not use them.
-    pub gradle: Option<WarmUse>,
+    pub gradle: Option<WarmMemory>,
 }
 
 impl StepUsage {
-    /// The usage of a step that ran on <host> in the simulator devices
-    /// <devices> (each a name and its id), from what its hold <measured>.
-    /// Fails when the hold measured a device the step did not lease.
+    /// The usage of a step that ran on <host> in the simulator device named
+    /// <device>, from what its hold <measured>. Fails when the hold measured
+    /// a device and the step leased none, or the other way round.
     pub fn of(
         measured: Measured,
         host: &str,
-        devices: &[(String, String)],
+        device: Option<String>,
     ) -> std::result::Result<StepUsage, String> {
-        let mut usage = StepUsage {
+        let device = match (device, measured.simulator) {
+            (Some(device), Some(memory)) => Some(DeviceUse { device, memory }),
+            (None, None) => None,
+            (Some(device), None) => {
+                return Err(format!(
+                    "the step leased the simulator device {device} and its hold measured no device"
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(
+                    "the step's hold measured a simulator device and the step leased none"
+                        .to_string(),
+                );
+            }
+        };
+        Ok(StepUsage {
             host: host.to_string(),
             cpu_ms: measured.cpu_ms,
             peak_bytes: measured.peak_bytes,
-            devices: Vec::new(),
-            gradle: None,
-        };
-        for warm in measured.warm {
-            let memory = WarmUse {
-                idle_bytes: warm.idle_bytes,
-                peak_bytes: warm.peak_bytes,
-            };
-            match warm.thing {
-                Watched::Simulator(id) => {
-                    let Some((device, _)) = devices.iter().find(|(_, udid)| *udid == id) else {
-                        return Err(format!(
-                            "the step's hold measured the simulator device {id}, which the step did not lease"
-                        ));
-                    };
-                    usage.devices.push(DeviceUse {
-                        device: device.clone(),
-                        memory,
-                    });
-                }
-                Watched::Gradle => usage.gradle = Some(memory),
-            }
-        }
-        // In the order the store reads them back.
-        usage.devices.sort_by(|a, b| a.device.cmp(&b.device));
-        Ok(usage)
+            device,
+            gradle: measured.gradle,
+        })
     }
 
     /// The figures in words: `412.3s of CPU and at most 6.1G of memory on m1;
@@ -106,9 +90,10 @@ impl StepUsage {
             self.host
         );
         let named = self
-            .devices
-            .iter()
+            .device
+            .as_ref()
             .map(|device| (device.device.as_str(), device.memory))
+            .into_iter()
             .chain(self.gradle.map(|gradle| ("the Gradle daemons", gradle)));
         for (thing, memory) in named {
             let before = match memory.idle_bytes {
@@ -164,61 +149,81 @@ fn read_back(value: i64) -> Result<u64> {
     }
 }
 
+/// The stored memory of a warm thing, from its columns: None when the step
+/// did not use it, which leaves its peak NULL.
+fn warm_read_back(idle: Option<i64>, peak: Option<i64>) -> Result<Option<WarmMemory>> {
+    match peak {
+        Some(peak) => Ok(Some(WarmMemory {
+            idle_bytes: idle.map(read_back).transpose()?,
+            peak_bytes: read_back(peak)?,
+        })),
+        None => Ok(None),
+    }
+}
+
 /// Writes what each measured step of <steps> used, as the steps of run
 /// <run_id>, by their position.
 pub fn record(tx: &Transaction, run_id: i64, steps: &[StepRecord]) -> Result<()> {
-    let mut step = tx
+    let mut insert = tx
         .prepare(
-            "INSERT INTO app_build_step_usage (run_id, position, host, cpu_ms, peak_bytes, gradle_idle_bytes, gradle_peak_bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        )
-        .sql()?;
-    let mut device = tx
-        .prepare(
-            "INSERT INTO app_build_step_devices (run_id, position, device, idle_bytes, peak_bytes) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO app_build_step_usage (run_id, position, host, cpu_ms, peak_bytes, device, device_idle_bytes, device_peak_bytes, gradle_idle_bytes, gradle_peak_bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )
         .sql()?;
     for (position, record) in steps.iter().enumerate() {
         let Some(usage) = &record.usage else {
             continue;
         };
-        let gradle_idle = usage.gradle.and_then(|gradle| gradle.idle_bytes);
-        step.execute(params![
-            run_id,
-            position as i64,
-            usage.host,
-            stored(usage.cpu_ms)?,
-            stored(usage.peak_bytes)?,
-            gradle_idle.map(stored).transpose()?,
-            usage
-                .gradle
-                .map(|gradle| stored(gradle.peak_bytes))
-                .transpose()?,
-        ])
-        .sql()?;
-        for used in &usage.devices {
-            device
-                .execute(params![
-                    run_id,
-                    position as i64,
-                    used.device,
-                    used.memory.idle_bytes.map(stored).transpose()?,
-                    stored(used.memory.peak_bytes)?,
-                ])
-                .sql()?;
-        }
+        let device = usage.device.as_ref();
+        let device_memory = device.map(|device| device.memory);
+        insert
+            .execute(params![
+                run_id,
+                position as i64,
+                usage.host,
+                stored(usage.cpu_ms)?,
+                stored(usage.peak_bytes)?,
+                device.map(|device| device.device.as_str()),
+                device_memory
+                    .and_then(|memory| memory.idle_bytes)
+                    .map(stored)
+                    .transpose()?,
+                device_memory
+                    .map(|memory| stored(memory.peak_bytes))
+                    .transpose()?,
+                usage
+                    .gradle
+                    .and_then(|gradle| gradle.idle_bytes)
+                    .map(stored)
+                    .transpose()?,
+                usage
+                    .gradle
+                    .map(|gradle| stored(gradle.peak_bytes))
+                    .transpose()?,
+            ])
+            .sql()?;
     }
     Ok(())
 }
 
-/// A stored step row: position, host, CPU, peak, and the Gradle daemons'
-/// memory before and at most.
-type StoredStep = (u32, String, i64, i64, Option<i64>, Option<i64>);
+/// A stored row: position, host, CPU, peak, the device's name, its memory
+/// before and at most, and the Gradle daemons' memory before and at most.
+type StoredStep = (
+    u32,
+    String,
+    i64,
+    i64,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
 
 /// What each measured step of run <run_id> used, by its position.
 pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, StepUsage>> {
     let rows: Vec<StoredStep> = db
         .prepare(
-            "SELECT position, host, cpu_ms, peak_bytes, gradle_idle_bytes, gradle_peak_bytes
+            "SELECT position, host, cpu_ms, peak_bytes, device, device_idle_bytes, device_peak_bytes, gradle_idle_bytes, gradle_peak_bytes
              FROM app_build_step_usage WHERE run_id = ?1",
         )
         .sql()?
@@ -230,19 +235,34 @@ pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, StepUsage>> {
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
             ))
         })
         .sql()?
         .collect::<std::result::Result<_, _>>()
         .sql()?;
     let mut found = HashMap::new();
-    for (position, host, cpu_ms, peak_bytes, gradle_idle, gradle_peak) in rows {
-        let gradle = match gradle_peak {
-            Some(peak) => Some(WarmUse {
-                idle_bytes: gradle_idle.map(read_back).transpose()?,
-                peak_bytes: read_back(peak)?,
-            }),
-            None => None,
+    for (
+        position,
+        host,
+        cpu_ms,
+        peak_bytes,
+        device,
+        device_idle,
+        device_peak,
+        gradle_idle,
+        gradle_peak,
+    ) in rows
+    {
+        // The table's checks keep a device's name and its peak together.
+        let device = match (device, warm_read_back(device_idle, device_peak)?) {
+            (Some(device), Some(memory)) => Some(DeviceUse { device, memory }),
+            (None, None) => None,
+            _ => fail!(
+                "step {position} of run {run_id} has a device's name without its memory, or memory without a name"
+            ),
         };
         found.insert(
             position,
@@ -250,34 +270,10 @@ pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, StepUsage>> {
                 host,
                 cpu_ms: read_back(cpu_ms)?,
                 peak_bytes: read_back(peak_bytes)?,
-                devices: Vec::new(),
-                gradle,
+                device,
+                gradle: warm_read_back(gradle_idle, gradle_peak)?,
             },
         );
-    }
-    let devices: Vec<(u32, String, Option<i64>, i64)> = db
-        .prepare(
-            "SELECT position, device, idle_bytes, peak_bytes FROM app_build_step_devices
-             WHERE run_id = ?1 ORDER BY position, device",
-        )
-        .sql()?
-        .query_map([run_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })
-        .sql()?
-        .collect::<std::result::Result<_, _>>()
-        .sql()?;
-    for (position, device, idle, peak) in devices {
-        let Some(usage) = found.get_mut(&position) else {
-            fail!("run {run_id} has a device row for step {position}, which has no usage row");
-        };
-        usage.devices.push(DeviceUse {
-            device,
-            memory: WarmUse {
-                idle_bytes: idle.map(read_back).transpose()?,
-                peak_bytes: read_back(peak)?,
-            },
-        });
     }
     Ok(found)
 }

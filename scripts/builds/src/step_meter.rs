@@ -54,14 +54,13 @@ pub const GRADLE_VARIABLE: &str = "BUILDS_USES_GRADLE";
 /// The names in a Gradle or Kotlin daemon's arguments.
 const DAEMON_WORDS: [&str; 2] = ["GradleDaemon", "KotlinCompileDaemon"];
 
-/// A warm thing a step uses.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Watched {
-    /// A simulator device, by its id.
-    Simulator(String),
-    /// The Gradle and Kotlin daemons of builds.
-    Gradle,
+/// The memory of a warm thing during one step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WarmMemory {
+    /// Its memory when the step began; None when it did not run then.
+    pub idle_bytes: Option<u64>,
+    /// The most memory it had at once while the step ran.
+    pub peak_bytes: u64,
 }
 
 /// What a step used, as its hold measured it.
@@ -71,17 +70,10 @@ pub struct Measured {
     /// The most memory the step's processes, its warm things' included, had
     /// at once.
     pub peak_bytes: u64,
-    pub warm: Vec<WarmMeasured>,
-}
-
-/// What one warm thing used during a step.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WarmMeasured {
-    pub thing: Watched,
-    /// Its memory when the step began; None when it did not run then.
-    pub idle_bytes: Option<u64>,
-    /// The most memory it had at once while the step ran.
-    pub peak_bytes: u64,
+    /// The simulator device's memory; None for a step that leased none.
+    pub simulator: Option<WarmMemory>,
+    /// The Gradle daemons' memory; None for a step that does not use them.
+    pub gradle: Option<WarmMemory>,
 }
 
 impl Measured {
@@ -113,8 +105,8 @@ pub struct Watch {
     pub reservation: String,
     /// The step's checkout, as given and with its links resolved.
     pub checkout: Vec<PathBuf>,
-    /// The ids of the simulator devices the step leased.
-    pub simulators: Vec<String>,
+    /// The id of the simulator device the step leased.
+    pub simulator: Option<String>,
     pub gradle: bool,
     /// When the step began, seconds since 1970.
     pub since: i64,
@@ -139,7 +131,7 @@ impl Watch {
             return Ok(None);
         };
         // A step that leases no simulator device has no such variable.
-        let simulators = text(crate::simulator::VARIABLE)?.into_iter().collect();
+        let simulator = text(crate::simulator::VARIABLE)?;
         let real = std::fs::canonicalize(checkout)
             .context(|| format!("resolving {}", checkout.display()))?;
         let mut paths = vec![checkout.to_path_buf()];
@@ -152,17 +144,10 @@ impl Watch {
             uid: unsafe { libc::getuid() },
             reservation,
             checkout: paths,
-            simulators,
+            simulator,
             gradle: text(GRADLE_VARIABLE)?.as_deref() == Some("1"),
             since,
         }))
-    }
-
-    fn things(&self) -> Vec<Watched> {
-        let devices = self.simulators.iter().cloned().map(Watched::Simulator);
-        devices
-            .chain(self.gradle.then_some(Watched::Gradle))
-            .collect()
     }
 }
 
@@ -217,8 +202,8 @@ impl Reader for Here {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Step,
-    /// The warm thing at this index of the watch's things.
-    Warm(usize),
+    Simulator,
+    Gradle,
     Outside,
 }
 
@@ -234,23 +219,19 @@ struct Tracked {
     last: f64,
 }
 
-#[derive(Clone, Debug)]
-struct WarmPeak {
-    idle: Option<u64>,
-    peak: u64,
-}
-
 /// The figures of one step so far.
 pub struct Meter {
     watch: Watch,
-    things: Vec<Watched>,
     kinds: HashMap<Key, Kind>,
     tracked: HashMap<Key, Tracked>,
     /// The CPU seconds of counted processes that ended under a parent the
     /// meter does not count.
     kept: f64,
     peak: u64,
-    warm: Vec<WarmPeak>,
+    /// The memory of the simulator device and of the Gradle daemons, each
+    /// None when the step does not use it.
+    simulator: Option<WarmMemory>,
+    gradle: Option<WarmMemory>,
     looked: bool,
     /// Why the meter could not tell where each process whose arguments did
     /// not read counts, by the process, until a later look reads them.
@@ -259,22 +240,18 @@ pub struct Meter {
 
 impl Meter {
     pub fn new(watch: Watch) -> Meter {
-        let things = watch.things();
-        let warm = vec![
-            WarmPeak {
-                idle: None,
-                peak: 0
-            };
-            things.len()
-        ];
+        let unseen = WarmMemory {
+            idle_bytes: None,
+            peak_bytes: 0,
+        };
         Meter {
+            simulator: watch.simulator.is_some().then_some(unseen),
+            gradle: watch.gradle.then_some(unseen),
             watch,
-            things,
             kinds: HashMap::new(),
             tracked: HashMap::new(),
             kept: 0.0,
             peak: 0,
-            warm,
             looked: false,
             unread: HashMap::new(),
         }
@@ -290,12 +267,10 @@ impl Meter {
         };
         let names = |word: &str| args.iter().any(|arg| arg.contains(word));
         if process.name == "launchd_sim" {
-            return Ok(
-                match self.watch.simulators.iter().position(|id| names(id)) {
-                    Some(at) => Kind::Warm(at),
-                    None => Kind::Outside,
-                },
-            );
+            return Ok(match &self.watch.simulator {
+                Some(id) if names(id) => Kind::Simulator,
+                _ => Kind::Outside,
+            });
         }
         // The kernel hides the environment of Apple's own programs, which
         // carry no reservation then.
@@ -305,7 +280,7 @@ impl Meter {
         });
         if self.watch.gradle && DAEMON_WORDS.iter().any(|word| names(word)) && reservation.is_some()
         {
-            return Ok(Kind::Warm(self.watch.simulators.len()));
+            return Ok(Kind::Gradle);
         }
         let own = reservation.is_some_and(|id| id.to_string_lossy() == self.watch.reservation);
         let from_checkout = args.first().is_some_and(|program| {
@@ -324,8 +299,9 @@ impl Meter {
     /// Reads the processes once and adds what they show to the figures.
     pub fn look(&mut self, reader: &dyn Reader) -> Result<()> {
         let processes = reader.processes()?;
-        let mut roots: Vec<Vec<i32>> = vec![Vec::new(); 1 + self.things.len()];
-        roots[0].push(self.watch.root);
+        // The roots of the step's own processes, of the device's and of the
+        // Gradle daemons'.
+        let mut roots: [Vec<i32>; 3] = [vec![self.watch.root], Vec::new(), Vec::new()];
         for process in &processes.list {
             let candidate = process.ppid == 1
                 || (self.watch.gradle && process.name == "java")
@@ -351,7 +327,8 @@ impl Meter {
             };
             match kind {
                 Kind::Step => roots[0].push(process.pid),
-                Kind::Warm(at) => roots[1 + at].push(process.pid),
+                Kind::Simulator => roots[1].push(process.pid),
+                Kind::Gradle => roots[2].push(process.pid),
                 Kind::Outside => {}
             }
         }
@@ -375,13 +352,18 @@ impl Meter {
             }
         };
         self.peak = self.peak.max(counted.iter().map(footprint).sum());
-        for (at, group) in groups[1..].iter().enumerate() {
+        let first = !self.looked;
+        for (warm, group) in [&mut self.simulator, &mut self.gradle]
+            .into_iter()
+            .zip(&groups[1..])
+        {
+            // A warm thing the step does not use has no figures.
+            let Some(warm) = warm else { continue };
             let held: u64 = group.iter().map(footprint).sum();
-            let warm = &mut self.warm[at];
-            if !self.looked && !group.is_empty() {
-                warm.idle = Some(held);
+            if first && !group.is_empty() {
+                warm.idle_bytes = Some(held);
             }
-            warm.peak = warm.peak.max(held);
+            warm.peak_bytes = warm.peak_bytes.max(held);
         }
         let mut now: HashMap<Key, Tracked> = HashMap::new();
         for pid in &counted {
@@ -440,16 +422,8 @@ impl Meter {
         Measured {
             cpu_ms: ((self.kept + live).max(0.0) * 1000.0).round() as u64,
             peak_bytes: self.peak,
-            warm: self
-                .things
-                .iter()
-                .zip(&self.warm)
-                .map(|(thing, warm)| WarmMeasured {
-                    thing: thing.clone(),
-                    idle_bytes: warm.idle,
-                    peak_bytes: warm.peak,
-                })
-                .collect(),
+            simulator: self.simulator,
+            gradle: self.gradle,
         }
     }
 }

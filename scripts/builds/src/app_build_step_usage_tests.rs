@@ -2,101 +2,77 @@ use super::*;
 use crate::app_timing::{DATABASE, RunRecord, StepKind, StepResult};
 use crate::lane::Lane;
 use crate::run_end::RunEnd;
-use crate::step_meter::WarmMeasured;
 use crate::testing::Scratch;
 
 const GB: u64 = 1 << 30;
 
-fn devices() -> Vec<(String, String)> {
-    vec![
-        ("builds-2".to_string(), "BBB".to_string()),
-        ("builds-1".to_string(), "AAA".to_string()),
-    ]
-}
-
-fn warm(thing: Watched, idle_bytes: Option<u64>, peak_bytes: u64) -> WarmMeasured {
-    WarmMeasured {
-        thing,
+fn memory(idle_bytes: Option<u64>, peak_bytes: u64) -> WarmMemory {
+    WarmMemory {
         idle_bytes,
         peak_bytes,
     }
 }
 
-/// The figures of a step that ran on m1 in two devices and used the Gradle
-/// daemons, which did not run as it began.
-fn on_m1() -> StepUsage {
-    StepUsage::of(
-        Measured {
-            cpu_ms: 412_300,
-            peak_bytes: 13 * GB,
-            warm: vec![
-                warm(Watched::Simulator("BBB".to_string()), Some(5 * GB), 6 * GB),
-                warm(Watched::Simulator("AAA".to_string()), Some(4 * GB), 5 * GB),
-                warm(Watched::Gradle, None, GB),
-            ],
-        },
-        "m1",
-        &devices(),
-    )
-    .unwrap()
+/// What the hold of a step measured that ran in a device and used the
+/// Gradle daemons, which did not run as it began.
+fn measured() -> Measured {
+    Measured {
+        cpu_ms: 412_300,
+        peak_bytes: 13 * GB,
+        simulator: Some(memory(Some(4 * GB), 5 * GB)),
+        gradle: Some(memory(None, GB)),
+    }
 }
 
-/// Each measured device goes by the name of the lease whose id the hold
-/// measured, in name order, and the Gradle daemons by themselves.
+fn on_m1() -> StepUsage {
+    StepUsage::of(measured(), "m1", Some("builds-1".to_string())).unwrap()
+}
+
+/// The measured device goes by the name of the device the step leased.
 #[test]
-fn a_step_names_each_device_it_measured_by_its_lease() {
+fn a_step_names_the_device_it_measured_by_its_lease() {
     assert_eq!(
         on_m1(),
         StepUsage {
             host: "m1".to_string(),
             cpu_ms: 412_300,
             peak_bytes: 13 * GB,
-            devices: vec![
-                DeviceUse {
-                    device: "builds-1".to_string(),
-                    memory: WarmUse {
-                        idle_bytes: Some(4 * GB),
-                        peak_bytes: 5 * GB,
-                    },
-                },
-                DeviceUse {
-                    device: "builds-2".to_string(),
-                    memory: WarmUse {
-                        idle_bytes: Some(5 * GB),
-                        peak_bytes: 6 * GB,
-                    },
-                },
-            ],
-            gradle: Some(WarmUse {
-                idle_bytes: None,
-                peak_bytes: GB,
+            device: Some(DeviceUse {
+                device: "builds-1".to_string(),
+                memory: memory(Some(4 * GB), 5 * GB),
             }),
+            gradle: Some(memory(None, GB)),
         }
     );
 }
 
-/// A device the step did not lease has no name to record, so the figures
-/// are refused with its id.
+/// A device the hold measured for a step that leased none is refused.
 #[test]
-fn a_device_the_step_did_not_lease_is_refused() {
+fn a_measured_device_the_step_did_not_lease_is_refused() {
+    assert!(StepUsage::of(measured(), "m1", None).is_err());
+}
+
+/// A device the step leased and its hold did not measure is refused, with
+/// the device's name.
+#[test]
+fn a_leased_device_its_hold_did_not_measure_is_refused() {
     let said = StepUsage::of(
         Measured {
-            cpu_ms: 1,
-            peak_bytes: 1,
-            warm: vec![warm(Watched::Simulator("CCC".to_string()), None, 1)],
+            simulator: None,
+            ..measured()
         },
-        "local",
-        &devices(),
+        "m1",
+        Some("builds-2".to_string()),
     )
     .unwrap_err();
-    assert!(said.contains("CCC"), "{said}");
+    assert!(said.contains("builds-2"), "{said}");
 }
 
 #[test]
 fn the_words_give_the_steps_figures_and_each_warm_things() {
     assert_eq!(
         on_m1().words(),
-        "412.3s of CPU and at most 13.0G of memory on m1; builds-1 4.0G before the step, at most 5.0G; builds-2 5.0G before the step, at most 6.0G; the Gradle daemons not running before the step, at most 1.0G"
+        "412.3s of CPU and at most 13.0G of memory on m1; builds-1 4.0G before the step, at most 5.0G; the Gradle daemons not running before the step, at most 1.0G"
     );
 }
 
@@ -106,15 +82,10 @@ fn the_words_give_the_steps_figures_and_each_warm_things() {
 fn a_read_keeps_the_figures_the_hold_printed() {
     let read = UsageRead::default();
     assert_eq!(read.measured(), None);
-    let measured = Measured {
-        cpu_ms: 5,
-        peak_bytes: GB,
-        warm: Vec::new(),
-    };
     let each = read.each_line();
     each("** BUILD SUCCEEDED **");
-    each(&measured.line());
-    assert_eq!(read.measured(), Some(Ok(measured)));
+    each(&measured().line());
+    assert_eq!(read.measured(), Some(Ok(measured())));
 }
 
 #[test]
@@ -137,7 +108,7 @@ fn a_run_read_back_holds_what_each_step_used() {
         host: "local".to_string(),
         cpu_ms: 3,
         peak_bytes: 2 * GB,
-        devices: Vec::new(),
+        device: None,
         gradle: None,
     };
     let run = RunRecord {

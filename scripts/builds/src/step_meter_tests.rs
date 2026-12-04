@@ -83,13 +83,13 @@ impl Reader for Host {
     }
 }
 
-fn watch(simulators: &[&str], gradle: bool) -> Watch {
+fn watch(simulator: Option<&str>, gradle: bool) -> Watch {
     Watch {
         root: ROOT,
         uid: ME,
         reservation: "r7".to_string(),
         checkout: vec![PathBuf::from("/w/side-1")],
-        simulators: simulators.iter().map(|id| id.to_string()).collect(),
+        simulator: simulator.map(str::to_string),
         gradle,
         since: SINCE,
     }
@@ -110,7 +110,7 @@ fn the_step_tree_counts_once_as_its_processes_end() {
     let mut host = hold();
     host.run(101, ROOT, "xcodebuild", SINCE, 1.0, 2 * GB);
     host.run(102, 101, "clang", SINCE + 1, 0.5, GB);
-    let mut meter = Meter::new(watch(&[], false));
+    let mut meter = Meter::new(watch(None, false));
     meter.look(&host).unwrap();
     assert_eq!(meter.measured().cpu_ms, 1500);
     host.end(102);
@@ -126,7 +126,8 @@ fn the_step_tree_counts_once_as_its_processes_end() {
         Measured {
             cpu_ms: 3000,
             peak_bytes: 3 * GB,
-            warm: Vec::new(),
+            simulator: None,
+            gradle: None,
         }
     );
 }
@@ -150,7 +151,7 @@ fn a_leased_device_counts_from_the_first_look_and_another_not_at_all() {
     );
     host.run(400, 1, "Safari", SINCE - 60, 5.0, GB);
     host.with_args(400, &["/Applications/Safari.app/Contents/MacOS/Safari"]);
-    let mut meter = Meter::new(watch(&["AAA"], false));
+    let mut meter = Meter::new(watch(Some("AAA"), false));
     meter.look(&host).unwrap();
     host.run(201, 200, "SpringBoard", SINCE - 600, 12.0, 5 * GB);
     host.run(202, 200, "bae", SINCE + 5, 3.0, GB);
@@ -162,11 +163,11 @@ fn a_leased_device_counts_from_the_first_look_and_another_not_at_all() {
         Measured {
             cpu_ms: 5000,
             peak_bytes: GB / 2 + 6 * GB,
-            warm: vec![WarmMeasured {
-                thing: Watched::Simulator("AAA".to_string()),
+            simulator: Some(WarmMemory {
                 idle_bytes: Some(GB / 2 + 4 * GB),
                 peak_bytes: GB / 2 + 6 * GB,
-            }],
+            }),
+            gradle: None,
         }
     );
 }
@@ -189,7 +190,7 @@ fn processes_launchd_started_for_the_step_count_and_keep_their_time() {
     host.run(502, 1, "sccache", SINCE + 2, 7.0, GB);
     host.with_args(502, &["sccache"]);
     host.with_environment(502, &["BUILDS_RESERVATION=r8"]);
-    let mut meter = Meter::new(watch(&[], false));
+    let mut meter = Meter::new(watch(None, false));
     meter.look(&host).unwrap();
     host.end(500);
     meter.look(&host).unwrap();
@@ -198,7 +199,8 @@ fn processes_launchd_started_for_the_step_count_and_keep_their_time() {
         Measured {
             cpu_ms: 5000,
             peak_bytes: 4 * GB,
-            warm: Vec::new(),
+            simulator: None,
+            gradle: None,
         }
     );
 }
@@ -220,7 +222,7 @@ fn a_process_whose_arguments_do_not_read_counts_once_they_read() {
         &["/w/side-1/bae-macos/.build/bae.app/Contents/MacOS/bae"],
     );
     host.unreadable.extend([500, 501]);
-    let mut meter = Meter::new(watch(&[], false));
+    let mut meter = Meter::new(watch(None, false));
     meter.look(&host).unwrap();
     assert_eq!(meter.measured().cpu_ms, 0);
     host.unreadable.remove(&500);
@@ -234,7 +236,7 @@ fn a_process_whose_arguments_do_not_read_counts_once_they_read() {
 /// carries none.
 fn gradle_measured(gradle: bool) -> Measured {
     let mut host = hold();
-    let mut meter = Meter::new(watch(&[], gradle));
+    let mut meter = Meter::new(watch(None, gradle));
     meter.look(&host).unwrap();
     for (pid, environment) in [(600, &["BUILDS_RESERVATION=r1"][..]), (601, &[][..])] {
         host.run(pid, 1, "java", SINCE + 3, 20.0, 3 * GB);
@@ -257,11 +259,11 @@ fn a_gradle_step_counts_the_daemons_of_builds_only() {
         Measured {
             cpu_ms: 20_000,
             peak_bytes: 3 * GB,
-            warm: vec![WarmMeasured {
-                thing: Watched::Gradle,
+            simulator: None,
+            gradle: Some(WarmMemory {
                 idle_bytes: None,
                 peak_bytes: 3 * GB,
-            }],
+            }),
         }
     );
 }
@@ -274,7 +276,8 @@ fn a_step_without_gradle_counts_no_daemon() {
         Measured {
             cpu_ms: 0,
             peak_bytes: 0,
-            warm: Vec::new(),
+            simulator: None,
+            gradle: None,
         }
     );
 }
@@ -287,11 +290,11 @@ fn the_figures_read_back_from_their_line() {
     let measured = Measured {
         cpu_ms: 12_345,
         peak_bytes: 5 * GB,
-        warm: vec![WarmMeasured {
-            thing: Watched::Simulator("AAA".to_string()),
+        simulator: Some(WarmMemory {
             idle_bytes: Some(GB),
             peak_bytes: 2 * GB,
-        }],
+        }),
+        gradle: None,
     };
     assert_eq!(
         Measured::in_line(&format!("partial output{}", measured.line())),
@@ -317,7 +320,7 @@ fn a_look_here_reads_the_memory_of_the_roots_child() {
         uid: unsafe { libc::getuid() },
         reservation: "none".to_string(),
         checkout: Vec::new(),
-        simulators: Vec::new(),
+        simulator: None,
         gradle: false,
         since: crate::app_timing::now(),
     });
