@@ -140,7 +140,8 @@ struct ShotElementList: Encodable {
     /// Adds `node` and the nodes it holds to `elements`, as children of
     /// `holder`, which is nil for the window. A node whose box lies wholly
     /// outside `area`, the shot's frame cut down by the scroll area that
-    /// holds the node, is a row scrolled out of view or clipped, and goes
+    /// holds the node and cut by the bars over it (`uncovered`), is a row
+    /// scrolled out of view, clipped or under a bar, and goes
     /// with what it holds. A node that VoiceOver reaches as one element is
     /// added without what it holds. A node but the window whose frame is
     /// none of `reached`, the frames of what VoiceOver reaches, and that
@@ -169,7 +170,9 @@ struct ShotElementList: Encodable {
                 try add(
                     child,
                     holder: held,
-                    in: passed,
+                    in: scrollAreas.contains(child.elementType)
+                        ? uncovered(passed, of: child, among: node.children)
+                        : passed,
                     origin: origin,
                     reached: reached,
                     to: &elements
@@ -179,6 +182,39 @@ struct ShotElementList: Encodable {
         let holdsKept = elements.count > held.index + 1
         let isReached = reached.contains { same($0, box) }
         if holder != nil, !isReached, !holdsKept { elements.removeLast() }
+    }
+
+    /// The part of `area` that the scroll view `scroll` shows to a person.
+    /// A sibling of the scroll view that lies over its lower half, is at
+    /// least three quarters as wide and is no scroll indicator is a bar
+    /// that hides the box behind it, as a mini player hides the rows
+    /// scrolled under it. The bottom edge moves up to the bar's top edge,
+    /// which is where the boards clip the rows: a board's tree leaves out
+    /// the rows behind the bar, so the list does. The scroll view's box
+    /// already starts below a bar at the top of the screen, so no bar moves
+    /// the top edge.
+    private static func uncovered(
+        _ area: CGRect,
+        of scroll: XCUIElementSnapshot,
+        among siblings: [XCUIElementSnapshot]
+    ) -> CGRect {
+        let box = scroll.frame
+        var bottom = area.maxY
+        for sibling in siblings
+        where !scrollAreas.contains(sibling.elementType)
+            && !isScrollIndicator(sibling)
+            && sibling.frame.width >= box.width * 0.75
+            && sibling.frame.minY >= box.midY && sibling.frame.minY < bottom
+            && sibling.frame.height < box.height
+        {
+            bottom = sibling.frame.minY
+        }
+        return CGRect(
+            x: area.minX,
+            y: area.minY,
+            width: area.width,
+            height: max(0, bottom - area.minY)
+        )
     }
 
     /// Whether `a` and `b` are one frame: each edge within half a point,
