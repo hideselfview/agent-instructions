@@ -629,6 +629,9 @@ fn a_job_books_the_number_in_its_booking_for_itself_and_for_each_device() {
             .iter()
             .all(|held| held.from == "`--cores 1`")
     );
+    // The 10 cores left start a cargo run that arrives later at once.
+    let later = take_at_once(&places, &hosts, (Job::Cargo, 0), Pressure::Normal);
+    assert_eq!(later.cores, JOB_CORES);
 }
 
 /// A job asked while builds is paused says so and books nothing; it books

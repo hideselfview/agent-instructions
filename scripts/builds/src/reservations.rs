@@ -435,12 +435,12 @@ impl Ask<'_> {
         self.simulators.min(1)
     }
 
-    /// The devices the job takes on a host where it got <cores> cores, of
-    /// which <spare> are cores that no job waiting there can use: the first
-    /// device, and each other one that the cores left after it cover from
-    /// the spare ones, up to `simulators`, and at least `fewest_devices`.
-    fn devices(&self, cores: u32, spare: u32) -> usize {
-        let others = cores.min(spare).saturating_sub(self.per_device()) / self.per_device();
+    /// The devices the job takes on a host with <spare> cores that no job
+    /// waiting there can use: the first device, and each other one that the
+    /// spare cores left after it cover, up to `simulators`, and at least
+    /// `fewest_devices`. The job then books those devices' cores, no more.
+    fn devices(&self, spare: u32) -> usize {
+        let others = spare.saturating_sub(self.per_device()) / self.per_device();
         self.simulators
             .min(1 + others as usize)
             .max(self.fewest_devices())
@@ -1067,42 +1067,36 @@ fn rooms<'a>(
 /// Where <ask> goes, out of <rooms>: the host, the cores reserved on it and
 /// the devices the job takes. A host has room when it has
 /// `Capacity::least` cores unreserved and admits the job (`Room::admits`),
-/// and the job reserves what it asks for or the host's unreserved cores when
-/// they are fewer, and then the devices those cores cover (`Ask::devices`),
-/// and no more cores than those devices ask for. The choice: the preferred host when it has room for
-/// the whole request, else the host with the most unreserved cores (the
+/// and the job takes the devices the host's spare cores cover
+/// (`Ask::devices`) and reserves those devices' cores, or the host's
+/// unreserved cores when they are fewer. The choice: the preferred host when
+/// it has room for the whole request, else the host with the most unreserved cores (the
 /// first of those in the order of the hosts on a tie). None when no host has
 /// room.
 fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32, usize)> {
-    let fitting: Vec<(&Room, u32)> = rooms
+    let fitting: Vec<&Room> = rooms
         .iter()
         .filter(|room| room.cores && room.admits)
-        .map(|room| {
-            (
-                room,
-                room.host.request(ask.cores(ask.simulators)).min(room.free),
-            )
-        })
         .collect();
-    let (room, got) = fitting
+    let room = fitting
         .iter()
-        .find(|(room, got)| {
+        .find(|room| {
             Some(room.host.host.as_str()) == ask.preferred
-                && *got == room.host.request(ask.cores(ask.simulators))
+                && room.free >= room.host.request(ask.cores(ask.simulators))
         })
         .or_else(|| {
             // The first of the hosts with the most free cores.
             fitting
                 .iter()
-                .fold(None, |best: Option<&(&Room, u32)>, next| match best {
-                    Some(best) if best.0.free >= next.0.free => Some(best),
+                .fold(None, |best: Option<&&Room>, next| match best {
+                    Some(best) if best.free >= next.free => Some(best),
                     _ => Some(next),
                 })
         })?;
-    let devices = ask.devices(*got, room.spare);
+    let devices = ask.devices(room.spare);
     Some((
         room.host.host.clone(),
-        (*got).min(ask.cores(devices)),
+        room.host.request(ask.cores(devices)).min(room.free),
         devices,
     ))
 }
