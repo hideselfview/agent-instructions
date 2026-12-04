@@ -64,6 +64,68 @@ impl Change {
     }
 }
 
+/// When each boot and shutdown of a device that <text>, a host's log, says
+/// happened, in seconds since 1970, in the log's order. A line of builds' own
+/// change counts when it succeeded; a line of another process counts each
+/// change it names. Creations, deletions, failed attempts and the line that
+/// begins the watch are no boot or shutdown.
+fn state_changes(text: &str) -> Vec<i64> {
+    let mut at = Vec::new();
+    for line in text.lines() {
+        let Some(when) = line.get(..19).and_then(crate::text::local_second_epoch) else {
+            continue;
+        };
+        let Some((_, said)) = line.split_once("): ") else {
+            continue;
+        };
+        let changes = if said.starts_with("builds booted it for ")
+            || said.starts_with("builds shut it down for ")
+        {
+            1
+        } else if let Some(other) = said.strip_prefix("another process, such as xcodebuild, ") {
+            let done = other.split(": builds found").next().unwrap_or(other);
+            done.matches("booted it").count() + done.matches("shut it down").count()
+        } else {
+            0
+        };
+        at.extend(std::iter::repeat_n(when, changes));
+    }
+    at
+}
+
+/// Each host that has a simulator log, by name, and when its devices booted
+/// or shut down at or after <since>, in seconds since 1970.
+pub fn state_changes_since(places: &Places, since: i64) -> Result<Vec<(String, Vec<i64>)>> {
+    let folder = places
+        .app_simulator_log_file("any")
+        .parent()
+        .expect("a log file has a folder")
+        .to_path_buf();
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).context(|| format!("reading {}", folder.display())),
+    };
+    let mut hosts = Vec::new();
+    for entry in entries {
+        let entry = entry.context(|| format!("reading {}", folder.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(host) = name.strip_suffix(".log") else {
+            continue;
+        };
+        let file = entry.path();
+        let text =
+            std::fs::read_to_string(&file).context(|| format!("reading {}", file.display()))?;
+        let at = state_changes(&text)
+            .into_iter()
+            .filter(|at| *at >= since)
+            .collect();
+        hosts.push((host.to_string(), at));
+    }
+    hosts.sort();
+    Ok(hosts)
+}
+
 /// What builds last knew of one device.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Known {

@@ -475,7 +475,12 @@ The spec uses these words:
      host's memory pressure, and the rates of landings, start to landing, review
      turnaround and rounds, the share of findings confirmed, app builds and
      their failure rate and queue wait, test and hook failures, the share of
-     in-flight time in each card state, and the load on each host's cores.
+     in-flight time in each card state, the load on each host's cores, the
+     balance of load between the hosts (far when one host's median load this
+     hour is at least 1.5 for each core while another host's is at most 0.6,
+     with each host's usual beside it), and each host's simulator boots and
+     shutdowns this hour (far when there is more than one and at least twice the
+     usual).
   2. Now: one line for each project: its items in flight, its builds waiting,
      the questions that wait on the person, and the items landed this hour
      against the usual hour.

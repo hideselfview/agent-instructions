@@ -1340,7 +1340,10 @@ STATUS, HEALTH AND THE DASHBOARD
       judge, the questions that wait on you, each app lane's builds waiting
       and running, each host's memory pressure, and the rates of landings,
       the time from start to landing, reviews, app builds, test and hook
-      failures, the time work spends in each state and the load on each host.
+      failures, the time work spends in each state, the load on each host, the
+      balance of load between hosts (one host at 1.5 load for each core or more
+      this hour while another is at 0.6 or less) and each host's simulator boots
+      and shutdowns this hour (more than one, from the host's simulator log).
       Every usual value is the median of the
       last 14 days of what builds records (`builds waits` shows part of it). A
       measure is far from its usual value when it is at least twice the usual

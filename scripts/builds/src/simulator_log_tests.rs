@@ -174,3 +174,26 @@ fn a_device_that_appears_or_goes_is_logged_as_created_or_deleted() {
     );
     assert!(said[2].ends_with("; no run leased it"), "{}", said[2]);
 }
+
+#[test]
+fn boots_and_shutdowns_are_read_from_a_log_and_nothing_else() {
+    let text = "\
+2026-12-04 02:49:59 m1: builds began to watch its simulator devices: builds-1 (A1) booted
+2026-12-04 12:29:06 local builds-1 (A1): builds booted it for bae's ios-1, because the run found it shut down
+2026-12-04 12:35:38 local builds-1 (A1): builds shut it down for the builds daemon (process 1), because x
+2026-12-04 12:36:00 local builds-1 (A1): builds created it for bae's ios-1, because x
+2026-12-04 12:37:00 local builds-2: builds tried to boot it for bae's ios-1, because x, and failed: no
+2026-12-04 12:38:00 local builds-2 (A2): another process, such as xcodebuild, shut it down and booted it: builds found it booted at 2026-12-04 12:38:00
+";
+    let changes = state_changes(text);
+    let at = |time: &str| crate::text::local_second_epoch(time).unwrap();
+    assert_eq!(
+        changes,
+        vec![
+            at("2026-12-04 12:29:06"),
+            at("2026-12-04 12:35:38"),
+            at("2026-12-04 12:38:00"),
+            at("2026-12-04 12:38:00"),
+        ]
+    );
+}

@@ -19,7 +19,8 @@ use crate::health_outcomes::{
     stack_measure, usual_gap,
 };
 use crate::health_rates::{
-    Clock, count_measure, hour_count, median_measure, share_measure, state_measure, time_measure,
+    Clock, balance_measure, churn_measure, count_measure, hour_count, median_measure,
+    share_measure, state_measure, time_measure,
 };
 use crate::health_since::{Happened, since_line};
 use crate::lists::derive::item_times;
@@ -486,11 +487,22 @@ pub fn read(
             &happened(&project, since_from, &running)?,
         ));
         hosts.extend(memory_measures(&crate::host_sample::latest(&project.conn)?));
+        hosts.extend(balance_measure(
+            &crate::host_sample::host_loads_since(&project.conn, from)?,
+            clock,
+        ));
     }
     sections.push(Section {
         title: "app lanes".to_string(),
         measures: lane_measures(&lanes(places, health, now)?),
     });
+    for (host, changes) in crate::simulator_log::state_changes_since(places, from)? {
+        hosts.push(churn_measure(
+            &format!("{host}: simulator devices booted or shut down"),
+            &changes,
+            clock,
+        ));
+    }
     hosts.sort_by(|a, b| a.text.cmp(&b.text));
     hosts.dedup_by(|a, b| a.text == b.text);
     sections.push(Section {
