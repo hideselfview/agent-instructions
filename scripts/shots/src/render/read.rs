@@ -291,6 +291,13 @@ fn read<'a>(
             Some(name) => nonempty(Some(&name.text)),
             None => None,
         };
+        let label = match (
+            role,
+            node.geometry.as_ref().and_then(|g| g.spoken.as_deref()),
+        ) {
+            (Role::Text, Some(spoken)) => nonempty(Some(spoken)).or(label),
+            _ => label,
+        };
         let inside_control = folded;
         let mut next_parent = parent;
         let mut next_folded = folded;
@@ -496,7 +503,7 @@ struct Clipping {
 #[serde(tag = "visibility", rename_all = "snake_case")]
 enum Measurement {
     Clipped,
-    Visible(Geometry),
+    Visible(Box<Geometry>),
 }
 
 /// What a visible DOM node reports about its box and its font.
@@ -514,6 +521,10 @@ pub(crate) struct Geometry {
     /// the number of a slider or progress bar. Chrome's accessibility tree
     /// gives only the number.
     value_text: Option<String>,
+    /// For a text: the `aria-label` of the element that has the text as its
+    /// only content, which a screen reader speaks in place of the drawn
+    /// words. An element with a role speaks as that role, so it gives none.
+    spoken: Option<String>,
     /// The DOM node says it is the current one (`aria-current`, any value but
     /// `false`). Chrome's accessibility tree has no selected state for a
     /// button, where the Mac marks the open row of a sidebar selected.
@@ -734,6 +745,9 @@ const GEOMETRY: &str = concat!(
       : (this.tagName === 'INPUT' || this.tagName === 'TEXTAREA') ? this.value
       : this.getAttribute('role') === 'textbox' ? typed(this) : null,
     value_text: !isText ? this.getAttribute('aria-valuetext') || null : null,
+    spoken: isText && element && !element.hasAttribute('role')
+      && element.childNodes.length === 1
+      ? element.getAttribute('aria-label') || null : null,
     current: !isText && this.hasAttribute('aria-current')
       && this.getAttribute('aria-current') !== 'false',
     in_selected: element !== null
@@ -1059,7 +1073,7 @@ async fn gather(
                     {
                         raw.value = Some(text);
                     }
-                    raw.geometry = Some(geometry);
+                    raw.geometry = Some(*geometry);
                 }
                 Err(why) => raw.no_box = Some(why),
             }

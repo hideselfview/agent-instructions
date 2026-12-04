@@ -25,6 +25,7 @@ fn node(id: &str, role: &str, children: &[&str]) -> Raw {
             placeholder: None,
             field_value: None,
             value_text: None,
+            spoken: None,
             current: false,
             in_selected: false,
             component: None,
@@ -1385,4 +1386,35 @@ async fn chromes_inline_links_read_as_one_text_and_a_link_each() {
         "{elements:?}"
     );
     assert!(elements[0].bounds.width > elements[1].bounds.width + elements[2].bounds.width);
+}
+
+#[tokio::test]
+async fn a_text_reads_as_the_aria_label_of_the_element_that_draws_it() {
+    let root = fixture::tree(&[(
+        "fixture.spoken",
+        r#"<x-dc><helmet><style>body{margin:0;font:16px/20px sans-serif}</style></helmet>
+<div><span aria-label="16-bit / 44.1 kHz">16&#8209;bit&nbsp;/&nbsp;44.1&nbsp;kHz</span></div>
+<div aria-label="Spoken whole">Drawn <b>mixed</b></div>
+<div>Plain words</div>
+</x-dc>"#,
+    )]);
+    let elements = fixture::with_browser(root.path(), async |server, chrome| {
+        let page = chrome.new_page().await.unwrap();
+        let url = server.board_url("fixture.spoken");
+        let rendered = render(&page, "fixture.spoken", &url, Frame { w: 400, h: 200 })
+            .await
+            .unwrap();
+        elements(&page, rendered.frame, None, Platform::Mac)
+            .await
+            .unwrap()
+    })
+    .await;
+    let texts: Vec<_> = elements
+        .iter()
+        .filter(|e| e.role == Role::Text)
+        .map(|e| e.label.as_deref().unwrap_or_default())
+        .collect();
+    assert_eq!(texts[0], "16-bit / 44.1 kHz", "{elements:#?}");
+    assert!(!texts.iter().any(|t| t.contains('\u{2011}')), "{texts:?}");
+    assert!(texts.contains(&"Plain words"), "{texts:?}");
 }
