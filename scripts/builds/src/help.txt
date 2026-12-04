@@ -988,9 +988,9 @@ memory pressure level on it reads normal, the level that counts compressed and
 swappable memory, and holds new jobs while it reads warning or critical. A
 host where no job runs, and the person's job, start whatever the level. builds finds a job's processes by its
 reservation, which the job's commands carry in `BUILDS_RESERVATION`. Every
-job runs at nice +5, and the `launchd_sim` of each simulator device it boots
-too, so the control processes keep their CPU share; the person's job runs at
-nice 0.
+job runs 5 nice values below the process that started it, and the
+`launchd_sim` of each simulator device it boots too, so the control processes
+keep their CPU share; the person's job keeps its starter's nice value.
 
 A job for which no host has 2 unreserved cores and a normal memory pressure
 waits, says so each minute (the wait does not count against a step's time

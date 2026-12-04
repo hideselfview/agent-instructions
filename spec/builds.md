@@ -191,16 +191,16 @@ The spec uses these words:
   whatever the level. `builds host list` shows each host's pressure level with
   its free share and swap.
 - Every job that builds runs for an agent (a cargo run, an app build step and
-  the processes of the simulator devices it uses) runs at nice +5, on this Mac
-  and on a host, so the control processes (the agents' sessions,
-  `builds health`, the dashboard daemon and ssh) keep their share of the CPU
-  when a host is oversubscribed; builds' jobs run one notch below the default
-  priority. When builds boots a simulator device it sets the device's
+  the processes of the simulator devices it uses) runs 5 nice values below the
+  process that started it, on this Mac and on a host, so the control processes
+  (the agents' sessions, `builds health`, the dashboard daemon and ssh) keep
+  their share of the CPU when a host is oversubscribed, whatever nice value they
+  run at themselves. When builds boots a simulator device it lowers the device's
   `launchd_sim`, which launchd starts and whose processes inherit its priority,
-  to +5, whoever boots it, since the device stays booted for later steps. The
-  processes of the person's own job run at the normal priority. builds does not
-  use macOS's background class, which confines a process to the efficiency
-  cores.
+  by 5 nice values, whoever boots it, since the device stays booted for later
+  steps. The processes of the person's own job run at the normal priority.
+  builds does not use macOS's background class, which confines a process to the
+  efficiency cores.
 - A step leaves the devices it booted booted, and its Gradle daemon and Kotlin
   daemon running. The next step that leases a booted device skips the boot, and
   a step leases a booted device before any other. The builds daemon shuts down a

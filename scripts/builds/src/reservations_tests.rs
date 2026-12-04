@@ -1179,14 +1179,17 @@ fn a_job_that_stands_still_starts_no_command_until_it_goes_on() {
     waiting.join().unwrap();
 }
 
-/// A job's process runs at nice +5 once it holds its reservation, and the
-/// words that start its host commands say so; the person's job is not
-/// lowered. A test runs in a process of its own, so lowering it hurts no other
-/// test, and nextest may have started it at +5 already, so the person's job is
-/// told by its words and by the nice value it leaves as it was.
+/// A job's process runs 5 nice values below the process that started it once
+/// it holds its reservation, whatever that process runs at, and the words that
+/// start its host commands say so; the person's job is not lowered. A test
+/// runs in a process of its own, so lowering it hurts no other test, and the
+/// test starts from nice 5, where an agent's session runs.
 #[test]
-fn a_job_runs_at_nice_5_and_the_persons_job_is_left_as_it_is() {
+fn a_job_runs_5_below_its_starter_and_the_persons_job_is_left_as_it_is() {
     let nice = || unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+    if nice() < 5 {
+        assert_eq!(unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 5) }, 0);
+    }
     let scratch = Scratch::new("nice-person");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
@@ -1201,6 +1204,6 @@ fn a_job_runs_at_nice_5_and_the_persons_job_is_left_as_it_is() {
         (before, vec!["x".into()])
     );
     let second = take(&places, &ask(Job::Cargo, &hosts, None));
-    assert_eq!(nice(), before.max(NICE));
+    assert_eq!(nice(), before + NICE);
     assert_eq!(second.niced(vec!["x".into()]), ["nice", "-n", "5", "x"]);
 }

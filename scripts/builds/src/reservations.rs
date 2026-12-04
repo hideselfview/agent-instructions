@@ -144,30 +144,33 @@ impl Booking {
     }
 }
 
-/// The nice value of the processes of every job builds runs for an agent, so
-/// that the control processes (the agents' sessions, `builds health`, the
-/// dashboard daemon and ssh) keep their share of the CPU on an oversubscribed
-/// host. Not macOS's background class, which confines a process to the
-/// efficiency cores.
+/// How many nice values the processes of every job builds runs for an agent
+/// run below the process that started them, so that the control processes
+/// (the agents' sessions, `builds health`, the dashboard daemon and ssh) keep
+/// their share of the CPU on an oversubscribed host, whatever nice value they
+/// run at themselves. Not macOS's background class, which confines a process
+/// to the efficiency cores.
 pub const NICE: libc::c_int = 5;
 
-/// Lowers this process to `NICE`, which every process it starts inherits, and
-/// leaves it as it is when it runs at `NICE` or lower in priority already.
-/// Says so when the system refuses, since the job then outranks the control
-/// processes.
+/// Lowers this process by `NICE`, once, which every process it starts
+/// inherits. Says so when the system refuses, since the job then outranks the
+/// control processes.
 fn lower_priority() {
-    // SAFETY: getpriority and setpriority read and set this process's nice
-    // value.
-    let refused = unsafe {
-        libc::getpriority(libc::PRIO_PROCESS, 0) < NICE
-            && libc::setpriority(libc::PRIO_PROCESS, 0, NICE) != 0
-    };
-    if refused {
-        note(format!(
-            "builds could not lower its priority to nice {NICE}: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
+    static LOWERED: std::sync::Once = std::sync::Once::new();
+    LOWERED.call_once(|| {
+        // SAFETY: getpriority and setpriority read and set this process's nice
+        // value.
+        let refused = unsafe {
+            let now = libc::getpriority(libc::PRIO_PROCESS, 0);
+            libc::setpriority(libc::PRIO_PROCESS, 0, now + NICE) != 0
+        };
+        if refused {
+            note(format!(
+                "builds could not lower its priority by {NICE}: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+    });
 }
 
 /// The variable that tells the commands of a step, and the `builds cargo` runs
@@ -456,7 +459,7 @@ pub struct Reservation {
     /// When the job's commands stood still while a person's job had its
     /// cores.
     suspended: Arc<Suspended>,
-    /// Whether the job runs at `NICE` (`lower_priority`): every job but the
+    /// Whether the job runs `NICE` below its starter (`lower_priority`): every job but the
     /// person's.
     lowered: bool,
     /// Set when the job ends, which tells `watch` to end.
@@ -483,7 +486,8 @@ impl Reservation {
     }
 
     /// The words <command> that start a command on a host, under `nice -n 5`
-    /// for a job that runs at that nice value, as they are for the person's.
+    /// for a job that runs that far below its starter, and as they are for the
+    /// person's.
     pub fn niced(&self, command: Vec<String>) -> Vec<String> {
         if !self.lowered {
             return command;
