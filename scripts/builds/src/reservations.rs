@@ -516,6 +516,15 @@ impl Ask<'_> {
         self.job
             .asked_cores(self.standing.person, self.booking.cores)
     }
+
+    /// What the job asks a host for.
+    fn need(&self) -> Need {
+        Need {
+            cores: self.cores(),
+            memory: self.memory,
+            things: self.things,
+        }
+    }
 }
 
 /// The locks of the things a reservation holds, which it lets go before it
@@ -1678,10 +1687,14 @@ impl<'a> HostNow<'a> {
     /// idle devices book: the host shuts its idle devices down for memory
     /// (`yields_idle_devices`), the job has the cores it starts with and
     /// none of its things is held against it (`waits_for`), its memory does
-    /// not fit, and it could fit with the devices it could have shut down
-    /// (`idle_to_shut_down`) gone. A device that shuts down frees at most
-    /// what its processes use, so a job that would not fit with all of that
-    /// freed has no device shut down.
+    /// not fit, and it might fit with the devices it could have shut down
+    /// (`idle_to_shut_down`) gone: it would fit if they freed all their
+    /// processes' footprint. A shutdown frees only what the device adds to
+    /// the memory in use, its compressed pages at their compressed size, and
+    /// the bookable memory falls by the rest (`idle_memory`), which no
+    /// reading tells apart for one device before it shuts down; so the job
+    /// looks again after each shutdown, and has no device shut down only when
+    /// it would not fit even with all of their footprint freed.
     fn waits_for_idle_memory(&self, need: Need) -> bool {
         if !self.yields_idle_devices()
             || self.free < self.host.least(need.cores)
@@ -1708,13 +1721,15 @@ impl<'a> HostNow<'a> {
 
     /// Whether <waiter> runs in the simulator and would start there now on a
     /// booted device that no job runs in: the host has room for it with that
-    /// device (`has_room`), and no job ahead of it in <waiting> keeps it off
+    /// device (`has_room`), none of its things is held against it
+    /// (`waits_for`), and no job ahead of it in <waiting> keeps it off
     /// (`kept_by`).
     fn runs_on_an_idle_device(&self, waiter: &Waiter, waiting: &[Waiter]) -> bool {
         waiter.things.simulator
             && waiter.hosts.contains(&self.host.host)
             && self.idle_device_to_take().is_some()
             && self.has_room(waiter.need())
+            && self.waits_for(waiter.things) == Things::default()
             && !waiting
                 .iter()
                 .filter(|ahead| ahead.order() < waiter.order())
@@ -1904,11 +1919,7 @@ fn place(
     hosts: &[&HostNow],
     wanted: &HashMap<String, u32>,
 ) -> Result<std::result::Result<Placed, Unrecorded>> {
-    let need = Need {
-        cores: ask.cores(),
-        memory: ask.memory,
-        things: ask.things,
-    };
+    let need = ask.need();
     let mut fitting: Vec<&HostNow> = hosts
         .iter()
         .copied()
@@ -2396,11 +2407,7 @@ fn reserve_stopping_within(
     // after any reading wakes the next wait, and a lock that a pass watches
     // keeps its one watching thread through the later passes.
     let change = crate::lock_wake::Change::start(&dir)?;
-    let need = Need {
-        cores: ask.cores(),
-        memory: ask.memory,
-        things: ask.things,
-    };
+    let need = ask.need();
     loop {
         let memories = read_memories(ask)?;
         // Read for a job that may book more than it asks for alone.
@@ -2617,7 +2624,13 @@ fn hold_to_shut_down(
                     crate::simulator_lock::LeaseFor::Look,
                 ) {
                     Ok(Ok(lease)) => Some(Ok((*now, device, lease))),
-                    Ok(Err(_)) => None,
+                    Ok(Err(holder)) => {
+                        note(format!(
+                            "{}: {}'s idle simulator device {} is not shut down to make room, since {holder} leases it outside builds' record",
+                            ask.what, now.host.host, device.name
+                        ));
+                        None
+                    }
                     Err(error) => Some(Err(error)),
                 }
             })
@@ -2635,14 +2648,19 @@ fn hold_to_shut_down(
             ..Holds::default()
         },
     )?;
-    let idle = match device.idle_since {
-        Some(at) => format!(
+    let idle = match device
+        .idle_since
+        .map(|at| at.duration_since(std::time::UNIX_EPOCH))
+    {
+        Some(Ok(since)) => format!(
             "it has been idle longest: no run has used it since {}",
-            crate::text::local_second(
-                at.duration_since(std::time::UNIX_EPOCH)
-                    .map(|elapsed| elapsed.as_secs() as i64)
-                    .unwrap_or(0)
-            )
+            crate::text::local_second(since.as_secs() as i64)
+        ),
+        Some(Err(_)) => format!(
+            "it has been idle longest: its lease file {} gives a last use before 1970",
+            places
+                .app_simulator_lock_file(&now.host.host, &device.name)
+                .display()
         ),
         None => "no run has leased it".to_string(),
     };
@@ -2871,10 +2889,19 @@ pub fn room(
 /// book some of it.
 struct Shown<'a> {
     host: &'a Capacity,
-    memory: Option<(u64, u64)>,
+    /// None when the host's memory did not read.
+    memory: Option<MemoryShown>,
+}
+
+/// What a host's line says of the memory it read.
+struct MemoryShown {
+    booked: u64,
+    bookable: u64,
     /// Each device no job runs in whose processes run, with what they use
-    /// now, and the memory of the devices builds has not seen yet.
-    idle: (Vec<(String, u64)>, u64),
+    /// now.
+    idle: Vec<(String, u64)>,
+    /// The memory of the devices builds has not seen yet.
+    unseen: u64,
 }
 
 impl<'a> Shown<'a> {
@@ -2882,13 +2909,15 @@ impl<'a> Shown<'a> {
         let running = now.running_devices();
         Shown {
             host: now.host,
-            memory: Some((now.booked(&[]), now.memory.measured.bookable())),
-            idle: (
-                now.idle_devices(&running)
+            memory: Some(MemoryShown {
+                booked: now.booked(&[]),
+                bookable: now.memory.measured.bookable(),
+                idle: now
+                    .idle_devices(&running)
                     .map(|(name, bytes)| (name.to_string(), bytes))
                     .collect(),
-                now.unseen_memory,
-            ),
+                unseen: now.unseen_memory,
+            }),
         }
     }
 }
@@ -2949,14 +2978,19 @@ fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
                         }
                     )
                 })
-                .chain(shown.idle.0.iter().map(|(name, bytes)| {
-                    format!("{name}: idle, {}", crate::text::human_bytes(*bytes))
-                }))
-                .chain((shown.idle.1 > 0).then(|| {
-                    format!(
-                        "devices builds has not seen yet: {}",
-                        crate::text::human_bytes(shown.idle.1)
-                    )
+                .chain(shown.memory.iter().flat_map(|memory| {
+                    memory
+                        .idle
+                        .iter()
+                        .map(|(name, bytes)| {
+                            format!("{name}: idle, {}", crate::text::human_bytes(*bytes))
+                        })
+                        .chain((memory.unseen > 0).then(|| {
+                            format!(
+                                "devices builds has not seen yet: {}",
+                                crate::text::human_bytes(memory.unseen)
+                            )
+                        }))
                 }))
                 .collect();
             format!(
@@ -2964,11 +2998,11 @@ fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
                 host.host,
                 reserved.get(&host.host).copied().unwrap_or(0),
                 host.cores,
-                match shown.memory {
-                    Some((booked, bookable)) => format!(
+                match &shown.memory {
+                    Some(memory) => format!(
                         " and {} of its {} of bookable memory booked",
-                        crate::text::human_bytes(booked),
-                        crate::text::human_bytes(bookable)
+                        crate::text::human_bytes(memory.booked),
+                        crate::text::human_bytes(memory.bookable)
                     ),
                     None => String::new(),
                 },
@@ -3011,14 +3045,7 @@ pub fn lines(
             ),
             Err(error) => format!(
                 "{}, and its memory did not read: {}",
-                describe(
-                    &ledger,
-                    &[Shown {
-                        host,
-                        memory: None,
-                        idle: (Vec::new(), 0),
-                    }],
-                ),
+                describe(&ledger, &[Shown { host, memory: None }],),
                 error.text()
             ),
         };

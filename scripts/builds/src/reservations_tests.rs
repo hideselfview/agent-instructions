@@ -1678,6 +1678,39 @@ fn a_job_short_of_memory_lets_a_simulator_step_use_an_idle_device_before_one_shu
         now.kept_by(&compile, waiting_here(2, 1, 1, false).need()),
         "a later job that uses no device stays behind"
     );
+    let windows_held = Ledger {
+        reserved: vec![
+            ledger.reserved[0].clone(),
+            Held {
+                host: crate::host::LOCAL.to_string(),
+                named: Named {
+                    window: Some(Access::Exclusive),
+                    ..Named::default()
+                },
+                ..held(0, 0, &[], false)
+            },
+        ],
+        waiting: Vec::new(),
+    };
+    let behind_windows = this_mac_with_two_idle_devices(&host, &windows_held);
+    let window_step = Waiter {
+        things: Things {
+            simulator: true,
+            window: Some(Access::Exclusive),
+            ..Things::default()
+        },
+        ..step.clone()
+    };
+    let with_window_step = [compile.clone(), window_step];
+    assert_eq!(
+        names(behind_windows.devices_to_shut_down(
+            compile.need(),
+            compile.order(),
+            &with_window_step
+        )),
+        ["builds-2", "builds-1"],
+        "a step that waits for the windows starts on no device, so it keeps none booted"
+    );
     let huge = waiting_here(1, 4, 40, false);
     assert!(
         now.devices_to_shut_down(huge.need(), huge.order(), std::slice::from_ref(&huge))

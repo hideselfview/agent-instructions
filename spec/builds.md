@@ -271,12 +271,15 @@ The spec uses these words:
   builds first lets each waiting simulator step that can start on such a device
   start there, ahead of the job in line. Only when none can does builds shut
   down, for the job, the device that no run has used for longest, writing why to
-  the simulator log, and then look again. builds shuts down no device for a job
-  that would not fit with all of them shut down. When the daemon cannot shut one
-  down, the dashboard's top bar names the host and shows the error until a later
-  round succeeds. When it cannot read the hosts or the lanes' builds, it shuts
-  nothing down, and the top bar shows that error for every host until a later
-  round reads them.
+  the simulator log, and the job then looks again. builds shuts down no device
+  for a job that would not fit even if those devices freed all the memory their
+  processes use. A device that shuts down frees only what macOS counts it using,
+  its compressed memory at its compressed size, so a job may still lack room
+  after one shuts down, and then the next one shuts down. When the daemon cannot
+  shut one down, the dashboard's top bar names the host and shows the error
+  until a later round succeeds. When it cannot read the hosts or the lanes'
+  builds, it shuts nothing down, and the top bar shows that error for every host
+  until a later round reads them.
 - builds logs every create, boot, shutdown and delete of its simulator devices
   on each host, with what asked for it: builds, with the job and the reason, or
   another process. Another process, such as xcodebuild, which shuts a device
