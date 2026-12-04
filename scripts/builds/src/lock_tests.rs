@@ -1085,6 +1085,43 @@ mod owner_fallbacks {
     }
 
     #[test]
+    fn an_agents_build_whose_checkout_with_room_is_lent_runs_in_its_checkout_on_the_other_host() {
+        let scratch = Scratch::new("lock-owner-lent-other");
+        let (places, agent) = owning_on_m1(&scratch, "m1:app-1\napp-2\n");
+        {
+            let _guard = Queue::of(&places, "demo", Lane::ANDROID).guard().unwrap();
+            crate::app_owner::give(&places, "demo", Lane::ANDROID, &agent, "app-2").unwrap();
+        }
+        let ssh = ssh_with_pressure(&scratch.dir.join("warning"), 2);
+        let _busy = crate::reservations::Reservation::in_ledger_for_test(&places, "m1", 1);
+        // A build of no agent finds no checkout of the pool, so it runs in
+        // the agent's app-2, lent.
+        let lent = take_where(&places, &ssh, "demo", Lane::ANDROID, Where::Here, 0).unwrap();
+        assert_eq!(lent.checkout, "app-2");
+        let (taken, got) = channel();
+        let thread_places = places.clone();
+        std::thread::spawn(move || {
+            let held = take_where_owning(
+                &thread_places,
+                &ssh,
+                "demo",
+                Lane::ANDROID,
+                Where::Anywhere,
+                0,
+                Some(&agent),
+            )
+            .unwrap();
+            taken.send(held.checkout.clone()).unwrap();
+            held.release();
+        });
+        assert_eq!(
+            got.recv_timeout(Duration::from_secs(30)).unwrap(),
+            "m1:app-1"
+        );
+        lent.release();
+    }
+
+    #[test]
     fn an_agents_build_stays_in_its_checkout_when_the_host_with_room_has_no_free_checkout() {
         let scratch = Scratch::new("lock-owner-no-free");
         let (places, agent) = owning_on_m1(&scratch, "m1:app-1\napp-2\n");

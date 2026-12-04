@@ -1134,9 +1134,15 @@ fn take_free_lock(
             // or in the line the one on the host with the most room.
             let own = match wait {
                 Wait::Owned(planned) => owns.iter().find(|own| **own == planned).copied(),
+                // A checkout lent to another agent's build stays that build's,
+                // so the build passes over it to the agent's next one.
                 Wait::Line(_) => ordered
                     .iter()
-                    .find_map(|entry| owns.iter().find(|own| *own == entry).copied())
+                    .find_map(|entry| {
+                        owns.iter()
+                            .find(|own| *own == entry && owners.lent_to(own).is_none())
+                            .copied()
+                    })
                     .or_else(|| owns.first().copied()),
             };
             let usable_own = own.filter(|own| ordered.iter().any(|entry| entry == own));
