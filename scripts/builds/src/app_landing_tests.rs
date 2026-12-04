@@ -1206,23 +1206,3 @@ fn a_board_edit_needs_a_build_that_passed_the_shots_of_its_board() {
         []
     );
 }
-
-/// A board edit picks the shots of its board, and a drop of that prefix
-/// removes the pick too.
-#[test]
-fn a_dropped_prefix_is_not_required_for_the_board_edit_that_picks_it() {
-    let drop = |prefix: &str| Drop {
-        prefix: prefix.into(),
-        by: "agent-1".into(),
-        why: "app work follows".into(),
-    };
-    let boards = vec![
-        (Lane::MAC, "mac.seek.".to_string()),
-        (Lane::MAC, "mac.nowplaying.".to_string()),
-    ];
-    let drops = vec![(Lane::MAC, vec![drop("mac.seek.")])];
-    assert_eq!(
-        undropped_boards(boards, &drops),
-        [(Lane::MAC, "mac.nowplaying.".to_string())]
-    );
-}

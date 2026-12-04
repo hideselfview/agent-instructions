@@ -365,7 +365,7 @@ The spec uses these words:
 - Before it fetches anything, land refuses: uncommitted changes, an unclaimed
   worktree, a branch with unreviewed changes, unsettled or open findings, an app
   change no app build covers, and a board edit whose shots no passing app build
-  of the branch ran, less the shots prefixes dropped for the branch.
+  of the branch ran.
 - Land runs the whole-tree checks and the compile check on the result, and
   pushes nothing when one fails. When origin/main moves meanwhile, land fetches
   and tries again.
@@ -379,8 +379,7 @@ The spec uses these words:
   a decision, which the item cites.
 - `builds land` takes a branch that edits a board only when a passing app build
   of the branch ran the shots of each board it edits, in each lane that has
-  them, except a shots prefix that an agent dropped for the branch with
-  `builds app-build --drop-shots`.
+  them.
 - A board edit that draws a component state that no row of the component's
   preview shows adds that row to the preview (decision #391).
 - Nothing publishes the designs to claude.ai until the person asks.

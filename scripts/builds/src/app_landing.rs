@@ -505,25 +505,6 @@ fn unrendered_lines(
     Ok(lines)
 }
 
-/// The shots prefixes <drops> drop in <lane>: a dropped prefix needs no run,
-/// whether the branch's builds ran it or its board edit picks it.
-fn dropped_in(drops: &DroppedShots, lane: Lane) -> HashSet<&str> {
-    drops
-        .iter()
-        .filter(|(own, _)| *own == lane)
-        .flat_map(|(_, drops)| drops.iter().map(|drop| drop.prefix.as_str()))
-        .collect()
-}
-
-/// <boards>, each board's shots prefix with its lane, less the prefixes
-/// <drops> drop in that lane.
-fn undropped_boards(boards: Vec<(Lane, String)>, drops: &DroppedShots) -> Vec<(Lane, String)> {
-    boards
-        .into_iter()
-        .filter(|(lane, prefix)| !dropped_in(drops, *lane).contains(prefix.as_str()))
-        .collect()
-}
-
 /// The branch whose own app builds can cover its changed paths.
 pub struct BranchBuilds<'a> {
     top: &'a Path,
@@ -577,12 +558,11 @@ impl<'a> BranchBuilds<'a> {
             ShotsToCover::Build(_) => Vec::new(),
         };
         // A landing needs the shots of each board and component it edits; a
-        // build's requested comparisons name the shots it ran.
+        // build's requested comparisons name the shots it ran. A drop never
+        // removes a board edit's shots: a board lands only with its shots
+        // passing.
         let boards = match shots {
-            ShotsToCover::Landing => {
-                let boards = self.board_shots(config, changed, records, declarations)?;
-                undropped_boards(boards, &drops)
-            }
+            ShotsToCover::Landing => self.board_shots(config, changed, records, declarations)?,
             ShotsToCover::Build(_) => Vec::new(),
         };
         // A landing needs the classes the changed paths name; a build's
@@ -603,7 +583,10 @@ impl<'a> BranchBuilds<'a> {
                     return Ok(picks.reused_in(lane).map(str::to_string).collect());
                 }
                 let ran = records.shots_ran(lane, self.named, &self.commits, self.since)?;
-                let dropped = dropped_in(&drops, lane);
+                let drops = drops
+                    .iter()
+                    .flat_map(|(own, drops)| drops.iter().filter(move |_| *own == lane));
+                let dropped: HashSet<&str> = drops.map(|drop| drop.prefix.as_str()).collect();
                 Ok(ran
                     .into_iter()
                     .filter(|prefix| !dropped.contains(prefix.as_str()))
