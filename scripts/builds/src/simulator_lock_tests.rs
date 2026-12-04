@@ -70,3 +70,36 @@ fn the_last_booted_device_stays_for_an_hour_and_the_others_do_not() {
     );
     assert_eq!(kept_for_the_hour(&warm, true, start + minutes(12)), None);
 }
+
+/// The stop shuts down each device unleased for the idle time but the one
+/// kept for the hour, and leaves as many booted devices as simulator steps
+/// wait for, counting the devices that stay anyway, then the idle ones
+/// released last.
+#[test]
+fn the_stop_leaves_a_booted_device_for_each_step_that_waits() {
+    let minutes = |count: u64| std::time::Duration::from_secs(count * 60);
+    let start = std::time::SystemTime::UNIX_EPOCH + minutes(10_000);
+    let warm = [
+        ("builds-1".to_string(), start),
+        ("builds-2".to_string(), start + minutes(1)),
+        ("builds-3".to_string(), start + minutes(2)),
+        ("builds-4".to_string(), start + minutes(20)),
+    ];
+    let now = start + minutes(25);
+    assert_eq!(
+        to_stop(&warm, true, 0, now),
+        ["builds-3", "builds-2", "builds-1"]
+    );
+    assert_eq!(
+        to_stop(&warm, true, 1, now),
+        ["builds-3", "builds-2", "builds-1"],
+        "builds-4, not idle yet, takes the waiting step"
+    );
+    assert_eq!(to_stop(&warm, true, 3, now), ["builds-1"]);
+    let later = start + minutes(35);
+    assert_eq!(
+        to_stop(&warm, false, 0, later),
+        ["builds-3", "builds-2", "builds-1"],
+        "builds-4, released last, stays for the hour"
+    );
+}

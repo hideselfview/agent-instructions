@@ -833,8 +833,8 @@ fn a_job_waits_for_a_lock_held_outside_the_record_until_it_frees() {
 }
 
 /// The stop of idle things holds the devices and the Gradle lock no job
-/// holds, names them in the record, and books nothing; it holds no device
-/// while a job waits for one.
+/// holds, names them in the record, books nothing, and says why it left
+/// each other device.
 #[test]
 fn the_stop_of_idle_things_holds_what_no_job_holds() {
     let scratch = Scratch::new("things-upkeep");
@@ -842,7 +842,13 @@ fn the_stop_of_idle_things_holds_what_no_job_holds() {
     let hosts = [capacity("mac", 14)];
     let running = take(&places, &in_simulator(&hosts, &roomy));
     let devices = ["builds-1", "builds-2"].map(String::from);
-    let stop = hold_free(&places, "mac", "the stop", &devices, true).unwrap();
+    let upkeep = hold_free(&places, "mac", "the stop", &devices, true).unwrap();
+    assert_eq!(
+        upkeep.left,
+        [("builds-1".to_string(), Left::Reserved("a test".to_string()))]
+    );
+    assert_eq!(upkeep.device_waiters, 0);
+    let stop = upkeep.hold;
     assert_eq!(
         stop.devices()
             .iter()

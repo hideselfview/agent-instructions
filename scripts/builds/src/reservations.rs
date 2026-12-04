@@ -2261,21 +2261,41 @@ fn things_words(things: Things) -> String {
     }
 }
 
-/// Holds the things of <host> that the builds daemon's stop of idle devices
-/// and daemons (<what>) looks at, when no job holds or waits for them: each
-/// of the <devices> that no reservation holds and no other process leases,
-/// and the Gradle lock exclusively when <gradle> says so. It holds no device
-/// while a job waits for one there, and not the Gradle lock while a job uses
-/// the daemons or waits for them. The reservation, of `Use::Upkeep`, names
-/// what it holds, books nothing, and lets each lock go as it drops, keeping
-/// the time of its last use.
+/// Why `hold_free` left one of the devices it looked at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Left {
+    /// A reservation holds it: what its job runs.
+    Reserved(String),
+    /// A process outside the ledger leases it, such as a run whose builds
+    /// process ended while the processes it started still run.
+    Leased,
+}
+
+/// What `hold_free` holds, and what it found.
+pub struct Upkeep {
+    /// The reservation that holds the free things.
+    pub hold: Reservation,
+    /// Each device it left, with why.
+    pub left: Vec<(String, Left)>,
+    /// How many simulator jobs wait for the host.
+    pub device_waiters: usize,
+}
+
+/// Holds the things of <host> that <what>, the builds daemon's stop of idle
+/// devices and daemons or setup's move of a device, looks at, when no job
+/// holds them: each of the <devices> that no reservation holds and no other
+/// process leases, and the Gradle lock exclusively when <gradle> says so,
+/// but not while a job uses the daemons or waits for them. The reservation,
+/// of `Use::Upkeep`, names what it holds, books nothing, and lets each lock
+/// go as it drops, keeping the time of its last use. A simulator job that
+/// waits meanwhile waits for the devices it holds rather than start one.
 pub fn hold_free(
     places: &Places,
     host: &str,
     what: &str,
     devices: &[String],
     gradle: bool,
-) -> Result<Reservation> {
+) -> Result<Upkeep> {
     let (dir, lock) = open(places)?;
     let ledger = read_locked(&dir, &lock)?;
     let wanted = |thing: fn(&Things) -> bool| {
@@ -2294,20 +2314,25 @@ pub fn hold_free(
         crate::host_lock::Release::Looked,
     );
     let mut holds = Holds::default();
-    if !wanted(|things| things.simulator) {
-        for device in devices {
-            if held_here
-                .iter()
-                .any(|held| held.named.devices.contains(device))
-            {
-                continue;
-            }
-            if let Ok(lease) = crate::simulator_lock::try_take(places, host, device, what, looked)?
-            {
-                holds.devices.push(lease);
-            }
+    let mut left = Vec::new();
+    for device in devices {
+        if let Some(held) = held_here
+            .iter()
+            .find(|held| held.named.devices.contains(device))
+        {
+            left.push((device.clone(), Left::Reserved(held.what.clone())));
+            continue;
+        }
+        match crate::simulator_lock::try_take(places, host, device, what, looked)? {
+            Ok(lease) => holds.devices.push(lease),
+            Err(_) => left.push((device.clone(), Left::Leased)),
         }
     }
+    let device_waiters = ledger
+        .waiting
+        .iter()
+        .filter(|waiter| waiter.things.simulator && waiter.hosts.iter().any(|name| name == host))
+        .count();
     if gradle
         && !wanted(|things| things.gradle)
         && !held_here.iter().any(|held| held.named.gradle)
@@ -2331,21 +2356,25 @@ pub fn hold_free(
         named: holds.named(None),
         what: what.to_string(),
         worktree: None,
-        from: "the stop of idle devices and daemons".to_string(),
+        from: "an upkeep hold, which books no cores".to_string(),
         priority: Priority::Normal,
         started: crate::job_claim::now_nanos(),
         suspension: None,
     };
     crate::whole_file::write(&path, held.record())?;
-    Ok(Reservation {
-        path,
-        host: host.to_string(),
-        cores: 0,
-        holds,
-        suspended: Arc::new(Suspended::default()),
-        lowered: false,
-        ending: Arc::new(AtomicBool::new(false)),
-        watcher: None,
+    Ok(Upkeep {
+        hold: Reservation {
+            path,
+            host: host.to_string(),
+            cores: 0,
+            holds,
+            suspended: Arc::new(Suspended::default()),
+            lowered: false,
+            ending: Arc::new(AtomicBool::new(false)),
+            watcher: None,
+        },
+        left,
+        device_waiters,
     })
 }
 

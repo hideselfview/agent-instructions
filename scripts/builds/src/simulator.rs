@@ -970,21 +970,29 @@ pub fn set_up(
         if is_linked(run, root, &device.name, &device.udid)? {
             continue;
         }
-        let hold = crate::reservations::hold_free(
+        // Held until the device is made again, at the end of this pass.
+        let upkeep = crate::reservations::hold_free(
             places,
             name,
             "`builds host setup`, which moves the device's data to the build volume",
             std::slice::from_ref(&device.name),
             false,
         )?;
-        if hold.devices().is_empty() {
-            held.push(
-                match crate::simulator_lock::holder(places, name, &device.name)? {
-                    Some(holder) => format!("{} ({holder} leases it)", device.name),
-                    // `hold_free` leaves every device while a run waits for one.
-                    None => format!("{} (a run waits for a device)", device.name),
-                },
-            );
+        if let Some((_, left)) = upkeep.left.first() {
+            held.push(match left {
+                crate::reservations::Left::Reserved(what) => {
+                    format!("{} ({what} leases it)", device.name)
+                }
+                crate::reservations::Left::Leased => {
+                    match crate::simulator_lock::holder(places, name, &device.name)? {
+                        Some(holder) => format!("{} ({holder} leases it)", device.name),
+                        None => format!(
+                            "{} (processes of a run whose builds process ended lease it)",
+                            device.name
+                        ),
+                    }
+                }
+            });
             continue;
         }
         delete(

@@ -88,20 +88,46 @@ fn kept_for_the_hour(
     (!crate::host_lock::is_idle(*since, now, KEPT_IDLE)).then_some(name.as_str())
 }
 
+/// The devices of <warm>, the booted devices no run leases (name, last
+/// release), that the stop shuts down as of <now>: each one unleased for
+/// `host_lock::IDLE`, past the one `kept_for_the_hour` keeps and past as
+/// many as <waiters> simulator steps wait for, the ones released last. Each
+/// waiting step takes a booted device, so the devices that stay anyway count
+/// toward them.
+fn to_stop(
+    warm: &[(String, std::time::SystemTime)],
+    leased_booted: bool,
+    waiters: usize,
+    now: std::time::SystemTime,
+) -> Vec<&str> {
+    let idle = |since| crate::host_lock::is_idle(since, now, crate::host_lock::IDLE);
+    let kept = kept_for_the_hour(warm, leased_booted, now);
+    let (mut idle_warm, staying): (Vec<_>, Vec<_>) = warm
+        .iter()
+        .partition(|(name, since)| idle(*since) && Some(name.as_str()) != kept);
+    idle_warm.sort_by_key(|(_, since)| std::cmp::Reverse(*since));
+    idle_warm
+        .into_iter()
+        .skip(waiters.saturating_sub(staying.len()))
+        .map(|(name, _)| name.as_str())
+        .collect()
+}
+
 /// Compares <host>'s simulator devices with the states builds last saw of
 /// them, which writes each change that another process made to the host's
 /// simulator log (simulator_log.rs), and then stops what <host> kept warm as
 /// of <now>, reaching it with <ssh>: the booted devices of builds that no
 /// run has leased for `host_lock::IDLE`, past the host's last booted device,
-/// which stays for `KEPT_IDLE`, and the Gradle and Kotlin daemons of builds
-/// when no step has used them for that long. A lease and a Gradle step touch
-/// their lock file as they end (host_lock.rs `Held`), so a lock's time is its
-/// last use. The stop holds the devices and the daemons in the host's record
-/// while it acts (reservations.rs `hold_free`), which leaves the devices
-/// while a step waits for one and the daemons while a step uses or waits
-/// for them, and touches the lock of a device it stopped, of a device that
-/// is not booted and of the daemons at <now>, so the next look at each is
-/// the idle time later.
+/// which stays for `KEPT_IDLE`, and past as many booted devices as
+/// simulator steps wait for the host, the ones leased last, and the Gradle
+/// and Kotlin daemons of builds when no step has used them for that long.
+/// A lease and a Gradle step touch their lock file as they end (host_lock.rs
+/// `Held`), so a lock's time is its last use. The stop holds the devices and
+/// the daemons in the host's record while it acts (reservations.rs
+/// `hold_free`), which leaves the daemons while a step uses or waits for
+/// them, and touches the lock of a device it stopped, of a device that is
+/// not booted and of the daemons at <now>, so the next look at each is the
+/// idle time later.
 pub fn stop_idle(
     places: &Places,
     ssh: &crate::host::Ssh,
@@ -121,7 +147,8 @@ pub fn stop_idle(
             .collect(),
         None => Vec::new(),
     };
-    let hold = crate::reservations::hold_free(places, &host.name, what, &names, true)?;
+    let upkeep = crate::reservations::hold_free(places, &host.name, what, &names, true)?;
+    let hold = &upkeep.hold;
     let mut free = Vec::new();
     for lease in hold.devices() {
         free.push((lease.device(), lease.last_used()?));
@@ -146,11 +173,11 @@ pub fn stop_idle(
             .iter()
             .map(|(device, since)| (device.name.clone(), *since))
             .collect();
-        let kept = kept_for_the_hour(&times, leased_booted, now);
+        let stopping = to_stop(&times, leased_booted, upkeep.device_waiters, now);
         let mut stopped = Vec::new();
         for (device, since) in warm
             .iter()
-            .filter(|(device, since)| idle(*since) && Some(device.name.as_str()) != kept)
+            .filter(|(device, _)| stopping.contains(&device.name.as_str()))
         {
             crate::simulator::shut_down(
                 &mut run,
