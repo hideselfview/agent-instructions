@@ -246,11 +246,8 @@ pub enum AppWait {
 pub struct OwnedWaiter {
     pub pid: i32,
     pub checkout: String,
-    /// The cores its first step books; None for a build of a builds that
-    /// wrote the record without them, before an install changed the state's
-    /// format. Such a build fails when it next reads the line
-    /// (install_gate.rs `LaneId::enter`), so it runs no step.
-    pub cores: Option<u32>,
+    /// The cores its first step books.
+    pub cores: u32,
 }
 
 /// The record that a build waits for the checkout its agent owns; dropping it
@@ -529,7 +526,7 @@ impl Queue {
         Self::line_file(&self.checkout_wait_file(ticket))
     }
 
-    pub(crate) fn owned_wait_file(&self, pid: u32, number: u64) -> PathBuf {
+    fn owned_wait_file(&self, pid: u32, number: u64) -> PathBuf {
         self.dir.join(format!(".{pid}-{number}.owned"))
     }
 
@@ -572,15 +569,14 @@ impl Queue {
             let path = entry.path();
             let text =
                 std::fs::read_to_string(&path).context(|| format!("reading {}", path.display()))?;
-            let (checkout, cores) = match text.split_once('\t') {
-                Some((checkout, cores)) => match cores.parse() {
-                    Ok(cores) => (checkout, Some(cores)),
-                    Err(_) => fail!(
-                        "{} is no record of a build's wait: {cores:?} is not the cores its first step books",
-                        path.display()
-                    ),
-                },
-                None => (text.as_str(), None),
+            let Some((checkout, Ok(cores))) = text
+                .split_once('\t')
+                .map(|(checkout, cores)| (checkout, cores.parse()))
+            else {
+                fail!(
+                    "{} is no record of a build's wait: it does not hold a checkout and the cores its first step books",
+                    path.display()
+                );
             };
             found.push(OwnedWaiter {
                 pid,
@@ -714,6 +710,37 @@ impl Queue {
             self.write_order(&order)?;
         }
         self.unlink(name)
+    }
+
+    /// Takes every build out of the line, with the records of its wait, and
+    /// returns their processes. Install runs this when it changes the state's
+    /// format (`drop_waiters_for_format_change`).
+    fn drop_waiters(&self) -> Result<Vec<i32>> {
+        let _guard = self.guard()?;
+        let order = self.order()?;
+        let mut pids = pids_in(&order);
+        for name in &order {
+            self.unlink(name)?;
+        }
+        self.write_order(&[])?;
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(pids),
+            Err(error) => fail!("reading {}: {error}", self.dir.display()),
+        };
+        for entry in entries {
+            let entry = entry.context(|| format!("reading {}", self.dir.display()))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(rest) = name
+                .strip_prefix('.')
+                .and_then(|rest| rest.strip_suffix(".owned"))
+            else {
+                continue;
+            };
+            pids.extend(pid_of(rest));
+            crate::whole_file::remove_if_present(&entry.path())?;
+        }
+        Ok(pids)
     }
 
     /// Whether the build behind <mine>, with the tickets <ahead> in front of
@@ -1064,6 +1091,24 @@ pub fn repoint(places: &Places, repo: &str, lane: Lane) -> Result<()> {
     )
 }
 
+/// Takes every build out of every lane's line, with the records of its wait,
+/// and tells each one's process to read the line again. Install runs this
+/// when it changes the state's format, once every use of the state has ended
+/// (install_gate.rs): each build still in a line then is a lane of the
+/// earlier builds that waits for an app checkout, which holds no use and
+/// wrote its records in the earlier format. The lane fails when it next reads
+/// the line (install_gate.rs `LaneId::enter`), so it needs no place, and no
+/// builds of the new format reads its records.
+pub fn drop_waiters_for_format_change(places: &Places) -> Result<()> {
+    for repo in places.repo_folder_names()? {
+        for lane in crate::repo_lanes::with_files(places, &repo)? {
+            let pids = Queue::of(places, &repo, lane).drop_waiters()?;
+            signal_all(&pids, libc::SIGUSR1)?;
+        }
+    }
+    Ok(())
+}
+
 /// `builds queue <repo> [--lane <lane>] [top <pid>]`.
 pub fn cmd_queue(places: &Places, args: &crate::args::Args) -> Result<()> {
     let lane = args.value("lane")?;
@@ -1198,4 +1243,4 @@ fn command_of(pid: i32) -> String {
 
 #[cfg(test)]
 #[path = "queue_tests.rs"]
-pub(crate) mod tests;
+mod tests;

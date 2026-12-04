@@ -91,18 +91,3 @@ fn a_waiting_build_counts_its_first_steps_cores_once_on_each_host_it_may_take_an
         ])
     );
 }
-
-/// A ticket and a wait record of a builds from before an install changed
-/// the state's format, whose names and text this builds cannot read, fail
-/// no reading of the lane: their builds fail when they next read the line.
-#[test]
-fn an_earlier_builds_ticket_and_wait_fail_no_reading_of_the_lane() {
-    let scratch = crate::testing::Scratch::new("lane-demand-earlier");
-    let places = scratch.places();
-    let queue = crate::queue::Queue::of(&places, "demo", Lane::MAC);
-    std::fs::create_dir_all(queue.ticket_path("x").parent().unwrap()).unwrap();
-    let pid = std::process::id();
-    let _ticket = crate::queue::tests::plant_live_named(&queue, format!("{pid}-1-anywhere"));
-    std::fs::write(queue.owned_wait_file(pid, 2), "builds-mac-1").unwrap();
-    assert_eq!(lane_builds(&places, "demo", Lane::MAC).unwrap(), []);
-}

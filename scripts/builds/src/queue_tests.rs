@@ -402,7 +402,7 @@ fn plant_live(queue: &Queue, pid: i32, allowed: Where) -> Ticket {
 }
 
 /// `plant_live` with the whole name given, as an earlier builds named it.
-pub(crate) fn plant_live_named(queue: &Queue, name: String) -> Ticket {
+fn plant_live_named(queue: &Queue, name: String) -> Ticket {
     let _guard = queue.guard().unwrap();
     let ticket = Ticket::locked(name.clone(), &queue.ticket_path(&name)).unwrap();
     let mut order = queue.order().unwrap();
@@ -610,7 +610,7 @@ fn a_build_that_waits_for_its_agents_checkout_counts_as_waiting() {
         queue.waiting().unwrap(),
         vec![(me, Where::Here), (me, Where::On("m1".to_string()))]
     );
-    let cores: Vec<(String, Option<u32>)> = queue
+    let cores: Vec<(String, u32)> = queue
         .owned_waits()
         .unwrap()
         .into_iter()
@@ -618,36 +618,37 @@ fn a_build_that_waits_for_its_agents_checkout_counts_as_waiting() {
         .collect();
     assert_eq!(
         cores,
-        [
-            ("app-1".to_string(), Some(2)),
-            ("m1:app-2".to_string(), Some(9))
-        ]
+        [("app-1".to_string(), 2), ("m1:app-2".to_string(), 9)]
     );
     drop(local);
     drop(remote);
     assert!(queue.waiting().unwrap().is_empty());
 }
 
-/// The record of a build of an earlier builds, which named only the
-/// checkout, still names the waiter and its checkout, with no cores.
+/// An install that changes the state's format takes every waiting build of
+/// the earlier builds out of the line, whatever shape its records have, so
+/// that no reader of the new format meets them.
 #[test]
-fn an_earlier_builds_wait_for_its_agents_checkout_names_no_cores() {
-    let scratch = Scratch::new("queue-owned-wait-earlier");
-    let queue = queue_with(&scratch, &["app-1"]);
+fn a_format_change_takes_every_earlier_waiter_and_its_records_out_of_the_line() {
+    let scratch = Scratch::new("queue-format-change");
+    let queue = queue_with(&scratch, &["app-1", "m1:app-2"]);
     std::fs::create_dir_all(&queue.dir).unwrap();
-    std::fs::write(queue.owned_wait_file(std::process::id(), 1), "app-1").unwrap();
-    assert_eq!(
-        queue.owned_waits().unwrap(),
-        [OwnedWaiter {
-            pid: std::process::id() as i32,
-            checkout: "app-1".to_string(),
-            cores: None,
-        }]
-    );
-    assert_eq!(
-        queue.waiting().unwrap(),
-        [(std::process::id() as i32, Where::Here)]
-    );
+    let ticket = plant_live_named(&queue, "20-1-anywhere".to_string());
+    queue
+        .record_checkout_wait(&ticket.name, &["app-1".to_string()])
+        .unwrap();
+    std::fs::write(queue.owned_wait_file(30, 1), "m1:app-2").unwrap();
+    let mut pids = queue.drop_waiters().unwrap();
+    pids.sort();
+    assert_eq!(pids, [20, 30]);
+    assert!(queue.order().unwrap().is_empty());
+    let left: Vec<String> = std::fs::read_dir(&queue.dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "order" && name != ".next")
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    drop(ticket);
 }
 
 #[test]

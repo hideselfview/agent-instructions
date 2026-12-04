@@ -125,16 +125,8 @@ fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>
         if found.contains_key(&pid) {
             continue;
         }
-        // A name this builds cannot read is a ticket of a builds from before
-        // an install changed the state's format, whose build fails when it
-        // next reads the line (install_gate.rs `LaneId::enter`) and so uses
-        // nothing.
-        let (Ok(allowed), Ok(cores)) = (
-            crate::queue::allowed_of(&ticket),
-            crate::queue::cores_of(&ticket),
-        ) else {
-            continue;
-        };
+        let allowed = crate::queue::allowed_of(&ticket)?;
+        let cores = crate::queue::cores_of(&ticket)?;
         let may_take = entries
             .iter()
             .filter(|entry| allowed.allows(entry))
@@ -143,13 +135,9 @@ fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>
         found.insert(pid, (may_take, Some(cores)));
     }
     for waiter in queue.owned_waits()? {
-        // A wait of a builds from before the format changed uses nothing
-        // (`OwnedWaiter::cores`).
-        if let Some(cores) = waiter.cores {
-            found
-                .entry(waiter.pid)
-                .or_insert((vec![waiter.checkout], Some(cores)));
-        }
+        found
+            .entry(waiter.pid)
+            .or_insert((vec![waiter.checkout], Some(waiter.cores)));
     }
     let mut builds = Vec::new();
     for (pid, (checkouts, waits)) in found {

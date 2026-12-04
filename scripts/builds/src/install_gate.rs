@@ -59,8 +59,10 @@
 //! state, and a folder with no such file is in format 1. An install that
 //! changes `FORMAT` also closes the state gate, after the commands gate and
 //! before the connections gate, and waits for every state use, which
-//! includes each running app build lane. One that keeps `FORMAT` waits for
-//! none, so an ordinary install waits for no lane or job. A command that
+//! includes each running app build lane, and takes each lane that waits in
+//! its queue out of it (queue.rs `drop_waiters_for_format_change`). One that
+//! keeps `FORMAT` waits for none, so an ordinary install waits for no lane or
+//! job. A command that
 //! passes the state gate fails when the stamp differs from its program's
 //! `FORMAT`, so no process reads a stored file in a shape it does not know.
 //!

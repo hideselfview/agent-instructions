@@ -465,6 +465,9 @@ fn replace_program(
     // of the stored state.
     let closed = installing.close(!keeps_format, say)?;
     crate::migrate::migrate_stores(places)?;
+    if !keeps_format {
+        crate::queue::drop_waiters_for_format_change(places)?;
+    }
     crate::install_gate::stamp_this_format(places)?;
     put()?;
     drop(closed);

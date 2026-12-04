@@ -617,19 +617,21 @@ The spec uses these words:
   build lane holds one for its whole life, except while it waits in its queue
   for an app checkout: a queued lane has not started, takes a use only for each
   round of reads, and fails once it gets its checkout when an install changed
-  the format meanwhile, asking for the app build again. So an install that
-  changes the format waits only for the lanes that run a step, and the hook
-  runs, reviews and landings that wait for the install wait no longer than those
-  steps take. A builds command that a lane's step runs, such as its
-  `builds cargo`, runs under the lane's use and never waits for an install that
-  waits for the lane, even when a script cleared its environment. The
-  diagnostics `builds health`, `status` and `du` hold none, so they can show
-  what an install waits for, and they fail on a state in another format. An
-  install that changes the format waits for every such use, and a process that
-  starts meanwhile waits for the install. An install that keeps the format waits
-  for none, so an ordinary install waits for no lane or job. A process that
-  finds the state in another format than its own fails and says to run the
-  command again. An install moves each host to the format too:
-  `builds host setup-here`, which install runs on a host, stamps the host's
-  state with the program's format before it reads any state, so a host whose
-  state has the earlier format takes the new builds.
+  the format meanwhile, asking for the app build again. An install that changes
+  the format takes each queued lane out of its queue, with the records of its
+  wait, and wakes it, so the lane fails at once and no builds of the new format
+  reads records of the earlier one. So an install that changes the format waits
+  only for the lanes that run a step, and the hook runs, reviews and landings
+  that wait for the install wait no longer than those steps take. A builds
+  command that a lane's step runs, such as its `builds cargo`, runs under the
+  lane's use and never waits for an install that waits for the lane, even when a
+  script cleared its environment. The diagnostics `builds health`, `status` and
+  `du` hold none, so they can show what an install waits for, and they fail on a
+  state in another format. An install that changes the format waits for every
+  such use, and a process that starts meanwhile waits for the install. An
+  install that keeps the format waits for none, so an ordinary install waits for
+  no lane or job. A process that finds the state in another format than its own
+  fails and says to run the command again. An install moves each host to the
+  format too: `builds host setup-here`, which install runs on a host, stamps the
+  host's state with the program's format before it reads any state, so a host
+  whose state has the earlier format takes the new builds.
