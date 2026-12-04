@@ -81,8 +81,7 @@ pub fn here(places: &Places) -> Result<Measured> {
     let processes = crate::procs::Processes::read()?;
     // builds runs as this user, and the processes of another account, such
     // as its own Simulator, neither read nor count as builds'.
-    // SAFETY: getuid cannot fail.
-    let uid = unsafe { libc::getuid() };
+    let uid = places.uid;
     let own = |pid: i32| processes.get(pid).is_some_and(|process| process.uid == uid);
     let mut roots = Vec::new();
     let mut gradle_running = false;
