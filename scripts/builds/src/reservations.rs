@@ -820,8 +820,9 @@ pub struct Named {
 /// What a reservation holds its host's things for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Use {
-    /// A job runs with them.
-    Run,
+    /// A job runs with them, and books <memory> for its own processes
+    /// (bookings.rs).
+    Run { memory: u64 },
     /// The builds daemon looks at idle devices and daemons to stop them
     /// (simulator_lock.rs `stop_idle`): it books nothing of its own, and each
     /// device it holds stays booked as it was.
@@ -829,17 +830,25 @@ pub enum Use {
 }
 
 impl Use {
-    fn word(self) -> &'static str {
+    /// Its fields in a record: its word, then the memory a run books (empty
+    /// for upkeep).
+    fn fields(self) -> (&'static str, String) {
         match self {
-            Use::Run => "run",
-            Use::Upkeep => "upkeep",
+            Use::Run { memory } => ("run", memory.to_string()),
+            Use::Upkeep => ("upkeep", String::new()),
         }
     }
 
-    fn parse(word: &str) -> Option<Use> {
-        [Use::Run, Use::Upkeep]
-            .into_iter()
-            .find(|uses| uses.word() == word)
+    /// The use that <word> and <memory>, `fields`', name; None for fields
+    /// that name none.
+    fn parse(word: &str, memory: &str) -> Option<Use> {
+        match (word, memory) {
+            ("run", memory) => Some(Use::Run {
+                memory: memory.parse().ok()?,
+            }),
+            ("upkeep", "") => Some(Use::Upkeep),
+            _ => None,
+        }
     }
 }
 
@@ -880,8 +889,6 @@ pub struct Held {
     pub id: String,
     pub host: String,
     pub cores: u32,
-    /// The memory its job's own processes book (bookings.rs).
-    pub memory: u64,
     /// What it holds its things for.
     pub uses: Use,
     /// The things it holds.
@@ -903,12 +910,13 @@ impl Held {
     /// The text of its record in the ledger, whose last field is the
     /// suspension (`suspension_in`).
     fn record(&self) -> String {
+        let (uses, memory) = self.uses.fields();
         format!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             self.host,
             self.cores,
-            self.memory,
-            self.uses.word(),
+            memory,
+            uses,
             self.named.devices.join(","),
             if self.named.gradle { "1" } else { "" },
             access_word(self.named.window),
@@ -1113,15 +1121,13 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     suspension,
                 ],
             ) => {
-                let (Ok(cores), Ok(memory), Ok(started)) =
-                    (cores.parse(), memory.parse(), started.parse())
-                else {
+                let (Ok(cores), Ok(started)) = (cores.parse(), started.parse()) else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
                 let (Some(priority), Some(suspension), Some(uses), Some(window)) = (
                     Priority::parse(priority),
                     Suspension::parse(suspension),
-                    Use::parse(uses),
+                    Use::parse(uses, memory),
                     parse_access(window),
                 ) else {
                     fail!("{} is not a reservation: {text:?}", path.display());
@@ -1131,7 +1137,6 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     id: id_of(&path),
                     host: host.to_string(),
                     cores,
-                    memory,
                     uses,
                     named: Named {
                         devices: names_in(devices),
@@ -1275,11 +1280,14 @@ struct Load<'a> {
 impl Held {
     /// What it books; nothing for a stop of idle things (`Use::Upkeep`).
     fn load(&self) -> Option<Load<'_>> {
-        (self.uses == Use::Run).then_some(Load {
-            memory: self.memory,
-            devices: &self.named.devices,
-            gradle: self.named.gradle,
-        })
+        match self.uses {
+            Use::Run { memory } => Some(Load {
+                memory,
+                devices: &self.named.devices,
+                gradle: self.named.gradle,
+            }),
+            Use::Upkeep => None,
+        }
     }
 }
 
@@ -1401,7 +1409,7 @@ impl<'a> HostNow<'a> {
     /// job waits for rather than start a device of its own.
     fn stop_holds_booted(&self) -> bool {
         self.held.iter().any(|held| {
-            held.uses == Use::Upkeep
+            matches!(held.uses, Use::Upkeep)
                 && held.named.devices.iter().any(|device| {
                     self.devices
                         .iter()
@@ -1442,7 +1450,7 @@ impl<'a> HostNow<'a> {
                 && self
                     .held
                     .iter()
-                    .any(|held| held.uses == Use::Upkeep && held.named.gradle),
+                    .any(|held| matches!(held.uses, Use::Upkeep) && held.named.gradle),
             window,
         }
     }
@@ -1514,7 +1522,7 @@ fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Resul
                 if !now
                     .held
                     .iter()
-                    .any(|held| held.uses == Use::Upkeep && held.named.gradle)
+                    .any(|held| matches!(held.uses, Use::Upkeep) && held.named.gradle)
                 {
                     unrecorded.push((file, libc::LOCK_SH));
                 }
@@ -2129,8 +2137,7 @@ fn reserve_stopping_within(
                         id,
                         host: host.clone(),
                         cores,
-                        memory: ask.memory,
-                        uses: Use::Run,
+                        uses: Use::Run { memory: ask.memory },
                         named: holds.named(ask.things.window),
                         what: ask.what.to_string(),
                         worktree: ask.worktree.map(str::to_string),
@@ -2299,7 +2306,6 @@ pub fn hold_free(
         id: format!("{pid}.{number}"),
         host: host.to_string(),
         cores: 0,
-        memory: 0,
         uses: Use::Upkeep,
         named: holds.named(None),
         what: what.to_string(),
@@ -2428,11 +2434,11 @@ fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
                         "{}: {}{}{}",
                         held.what,
                         match held.uses {
-                            Use::Run => format!(
+                            Use::Run { memory } => format!(
                                 "{} from {}, {}",
                                 crate::text::counted(held.cores as usize, "core", "cores"),
                                 held.from,
-                                crate::text::human_bytes(held.memory)
+                                crate::text::human_bytes(memory)
                             ),
                             Use::Upkeep => "no cores".to_string(),
                         },

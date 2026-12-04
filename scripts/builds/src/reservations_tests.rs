@@ -452,8 +452,9 @@ fn held(cores: u32, memory: u64, devices: &[&str], gradle: bool) -> Held {
         id: "1.0".to_string(),
         host: "mac".to_string(),
         cores,
-        memory: memory * GB,
-        uses: Use::Run,
+        uses: Use::Run {
+            memory: memory * GB,
+        },
         named: Named {
             devices: devices.iter().map(|name| name.to_string()).collect(),
             gradle,
@@ -798,8 +799,8 @@ fn the_stop_of_idle_things_holds_what_no_job_holds() {
         .find(|held| held.uses == Use::Upkeep)
         .unwrap();
     assert_eq!(
-        (record.memory, &record.named.devices, record.named.gradle),
-        (0, &vec!["builds-2".to_string()], true)
+        (&record.named.devices, record.named.gradle),
+        (&vec!["builds-2".to_string()], true)
     );
     drop((stop, running));
 }
