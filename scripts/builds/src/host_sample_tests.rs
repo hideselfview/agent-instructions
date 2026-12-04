@@ -133,8 +133,8 @@ fn the_newest_sample_of_each_host_and_the_load_for_each_core_are_read_back() {
         ]
     );
     assert_eq!(
-        loads_since(&db, 1_500).unwrap(),
-        [(2_000, 2_000)],
+        host_loads_since(&db, 1_500).unwrap(),
+        [("m1".to_string(), 2_000, 2_000)],
         "20 of load on 10 cores is 2 for each core"
     );
 }

@@ -724,6 +724,11 @@ nothing the person must act on needs no message to them.
 
 The coordinator's job at a check is to keep work moving. Health prints, in
 this order:
+  - The Macs: one line for each build Mac, every time: its load against its
+    cores, the cores builds has booked there, its memory pressure and free
+    memory, its booted simulator devices, and its three busiest processes with
+    what each belongs to ("not builds" when no build step or agent does). Read
+    them beside what builds thinks the Macs do.
   - Far from usual: one line for each measure far from its usual value, with
     the usual value beside it. A measure at its usual value prints nothing.
   - Now: one line for each project: its items in flight, its builds waiting,

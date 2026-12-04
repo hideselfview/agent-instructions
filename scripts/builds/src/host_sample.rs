@@ -130,21 +130,6 @@ pub fn latest(db: &Connection) -> Result<Vec<(String, String)>> {
     rows.map(|row| row.sql()).collect()
 }
 
-/// The samples taken at or after <since> as (when, 1-minute load per core in
-/// thousandths), oldest first.
-pub fn loads_since(db: &Connection, since: i64) -> Result<Vec<(i64, i64)>> {
-    let mut statement = db
-        .prepare(
-            "SELECT at, CAST(load_1 * 1000 / cores AS INTEGER) FROM host_sample \
-             WHERE at >= ?1 ORDER BY at",
-        )
-        .sql()?;
-    let rows = statement
-        .query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))
-        .sql()?;
-    rows.map(|row| row.sql()).collect()
-}
-
 /// The samples taken at or after <since> as (host, when, 1-minute load per
 /// core in thousandths), oldest first.
 pub fn host_loads_since(db: &Connection, since: i64) -> Result<Vec<(String, i64, i64)>> {

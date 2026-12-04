@@ -19,8 +19,7 @@ use crate::health_outcomes::{
     stack_measure, usual_gap,
 };
 use crate::health_rates::{
-    Clock, balance_measure, churn_measure, count_measure, hour_count, median_measure,
-    share_measure, state_measure, time_measure,
+    Clock, count_measure, hour_count, median_measure, share_measure, state_measure, time_measure,
 };
 use crate::health_since::{Happened, since_line};
 use crate::lists::derive::item_times;
@@ -374,14 +373,32 @@ fn rates(
         true,
     ));
     out.push(state_measure(stretches, clock));
-    out.push(median_measure(
-        "host load for each core",
-        &crate::host_sample::loads_since(db, from)?,
-        clock,
-        &|thousandths| format!("{:.2}", thousandths as f64 / 1000.0),
-        &|now, usual| usual.is_some_and(|usual| now >= usual * 2 && now - usual >= 1000),
-    ));
     Ok(out)
+}
+
+/// The load for each core of each host in <rows> (host, when, load in
+/// thousandths) against that host's own usual, one measure for each host.
+fn host_load_measures(rows: &[(String, i64, i64)], clock: Clock) -> Vec<Measure> {
+    let mut names: Vec<&String> = rows.iter().map(|(host, _, _)| host).collect();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|host| {
+            let own: Vec<(i64, i64)> = rows
+                .iter()
+                .filter(|(name, _, _)| name == host)
+                .map(|(_, at, load)| (*at, *load))
+                .collect();
+            median_measure(
+                &format!("{host}: load for each core"),
+                &own,
+                clock,
+                &|thousandths| format!("{:.2}", thousandths as f64 / 1000.0),
+                &|now, usual| usual.is_some_and(|usual| now >= usual * 2 && now - usual >= 1000),
+            )
+        })
+        .collect()
 }
 
 /// The views at <now>. <since_from> is when the caller's last run was, or
@@ -411,6 +428,8 @@ pub fn read(
         .collect();
     let (mut sections, mut now_lines, mut since_lines) = (Vec::new(), Vec::new(), Vec::new());
     let mut hosts = Vec::new();
+    // Every store has the same host samples, so the first store's are read.
+    let mut host_loads = None;
     for loaded in loaded.iter().flatten() {
         let Ok(lists) = &loaded.lists else {
             continue;
@@ -487,22 +506,15 @@ pub fn read(
             &happened(&project, since_from, &running)?,
         ));
         hosts.extend(memory_measures(&crate::host_sample::latest(&project.conn)?));
-        hosts.extend(balance_measure(
-            &crate::host_sample::host_loads_since(&project.conn, from)?,
-            clock,
-        ));
+        if host_loads.is_none() {
+            host_loads = Some(crate::host_sample::host_loads_since(&project.conn, from)?);
+        }
     }
     sections.push(Section {
         title: "app lanes".to_string(),
         measures: lane_measures(&lanes(places, health, now)?),
     });
-    for (host, changes) in crate::simulator_log::state_changes_since(places, from)? {
-        hosts.push(churn_measure(
-            &format!("{host}: simulator devices booted or shut down"),
-            &changes,
-            clock,
-        ));
-    }
+    hosts.extend(host_load_measures(&host_loads.unwrap_or_default(), clock));
     hosts.sort_by(|a, b| a.text.cmp(&b.text));
     hosts.dedup_by(|a, b| a.text == b.text);
     sections.push(Section {

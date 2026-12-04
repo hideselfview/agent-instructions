@@ -1327,7 +1327,10 @@ STATUS, HEALTH AND THE DASHBOARD
       How work is moving, and what is stuck, within a minute. It exits 1
       when a measure is far from its usual value or something else needs
       acting on, and never runs sudo. It prints, in this order: one line for
-      each measure far from its usual value, with the usual value beside it
+      each build Mac, every time (its load against its cores, the cores builds
+      has booked there, its memory pressure and free memory, its booted
+      simulator devices, and its three busiest processes with what each belongs
+      to); one line for each measure far from its usual value, with the usual value beside it
       (a measure at its usual value prints nothing); one line for each
       project about now (its items in flight, its builds waiting, the questions
       that wait on you, and the items landed this hour against the usual
@@ -1340,10 +1343,8 @@ STATUS, HEALTH AND THE DASHBOARD
       judge, the questions that wait on you, each app lane's builds waiting
       and running, each host's memory pressure, and the rates of landings,
       the time from start to landing, reviews, app builds, test and hook
-      failures, the time work spends in each state, the load on each host, the
-      balance of load between hosts (one host at 1.5 load for each core or more
-      this hour while another is at 0.6 or less) and each host's simulator boots
-      and shutdowns this hour (more than one, from the host's simulator log).
+      failures, the time work spends in each state and the load on each host
+      against that host's own usual.
       Every usual value is the median of the
       last 14 days of what builds records (`builds waits` shows part of it). A
       measure is far from its usual value when it is at least twice the usual

@@ -207,6 +207,57 @@ fn owner_of(by_pid: &HashMap<i32, &Row>, row: &Row, cwds: &HashMap<i32, String>)
     Some(Owner::Other)
 }
 
+/// One of a host's busiest processes, with whose it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Top {
+    /// The share of a core it used since the host's previous reading.
+    pub percent: f64,
+    /// The program's file name.
+    pub program: String,
+    /// "builds app-build bae ... (bae/ios-1)", "an agent's shell", "a test
+    /// binary" or "not builds".
+    pub owner: String,
+}
+
+/// The <count> processes of <rows> that used the most CPU, each with what it
+/// belongs to. A working folder is not read, so a checkout shows only when
+/// the process's command line or an ancestor's names it.
+pub fn top_by_cpu(rows: &[Row], count: usize) -> Vec<Top> {
+    let by_pid: HashMap<i32, &Row> = rows.iter().map(|r| (r.pid, r)).collect();
+    let mut used: Vec<(&Row, f64)> = rows
+        .iter()
+        .filter(|row| !row.zombie)
+        .filter_map(|row| Some((row, row.cpu_percent?)))
+        .collect();
+    used.sort_by(|a, b| b.1.total_cmp(&a.1));
+    used.into_iter()
+        .take(count)
+        .map(|(row, percent)| {
+            let at = |checkout: &Option<String>| {
+                checkout
+                    .as_ref()
+                    .map_or(String::new(), |checkout| format!(" ({checkout})"))
+            };
+            let owner = match owner_of(&by_pid, row, &HashMap::new()) {
+                Some(Owner::Builds {
+                    command, checkout, ..
+                }) => {
+                    let command: String = command.chars().take(60).collect();
+                    format!("builds {command}{}", at(&checkout))
+                }
+                Some(Owner::Agent { checkout, .. }) => format!("an agent's shell{}", at(&checkout)),
+                Some(Owner::Test { checkout }) => format!("a test binary{}", at(&checkout)),
+                Some(Owner::System { .. }) | Some(Owner::Other) | None => "not builds".to_string(),
+            };
+            Top {
+                percent,
+                program: basename(row.command.split_whitespace().next().unwrap_or("")).to_string(),
+                owner,
+            }
+        })
+        .collect()
+}
+
 fn minutes(seconds: i64) -> i64 {
     seconds / 60
 }

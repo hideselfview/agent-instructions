@@ -229,3 +229,34 @@ fn a_host_under_memory_pressure_prints_a_far_line() {
         ["hosts: m1: memory pressure warning; usual normal"]
     );
 }
+
+/// Each host's load is set against that host's own usual, so the laptop far
+/// over its usual is a far line and m1 at its usual is none.
+#[test]
+fn each_hosts_load_is_set_against_its_own_usual() {
+    let now = 1_800_000_000;
+    let clock = Clock {
+        now,
+        midnight: now - 3 * 3600,
+        history_from: now - 10 * crate::text::DAY,
+    };
+    let mut rows = Vec::new();
+    for back in 1..=9 {
+        let at = now - back * crate::text::DAY - 60;
+        rows.push(("local".to_string(), at, 1_000));
+        rows.push(("m1".to_string(), at, 500));
+    }
+    rows.push(("local".to_string(), now - 60, 4_000));
+    rows.push(("m1".to_string(), now - 60, 500));
+    let measures = host_load_measures(&rows, clock);
+    let far: Vec<&str> = measures
+        .iter()
+        .filter(|measure| measure.far)
+        .map(|measure| measure.text.as_str())
+        .collect();
+    assert_eq!(
+        far,
+        ["local: load for each core: 4.00 this hour (usual 1.00), 4.00 today (usual 1.00)"]
+    );
+    assert_eq!(measures.len(), 2);
+}

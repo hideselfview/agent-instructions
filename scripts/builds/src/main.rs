@@ -111,6 +111,7 @@ mod handed_runs;
 mod health;
 mod health_actions;
 mod health_fix;
+mod health_hosts;
 mod health_log;
 mod health_new;
 mod health_outcomes;

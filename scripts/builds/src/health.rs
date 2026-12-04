@@ -195,6 +195,10 @@ pub struct Health {
     /// The views of how work moves (`health_outcomes_read`); None until
     /// `attach_outcomes` reads them.
     pub outcomes: Option<crate::health_outcomes_read::Outcomes>,
+    /// One line for each build Mac about what it does now
+    /// (`health_hosts`); empty until `builds health` reads the hosts.
+    #[serde(default)]
+    pub hosts: Vec<String>,
 }
 
 impl Health {
@@ -1245,6 +1249,7 @@ pub fn assess(
         findings,
         leftover,
         outcomes: None,
+        hosts: Vec::new(),
     }
 }
 
@@ -2242,8 +2247,8 @@ fn report(
     let mut scans = Vec::new();
     let mut busy = Vec::new();
     let mut process_limits = Vec::new();
-    for ((host, probe), processes) in hosts.iter().zip(probes).zip(processes) {
-        if let Ok(probe) = &probe {
+    for ((host, probe), processes) in hosts.iter().zip(&probes).zip(processes) {
+        if let Ok(probe) = probe {
             process_limits.extend(processes.limit_finding(host, probe.processes));
             let place = crate::host::place(&host.name);
             match crate::run_tmp::sweep(&tool.places, &ssh, host, &holders) {
@@ -2278,6 +2283,7 @@ fn report(
     }
     timing.done("sweep run folders");
     let mut scanned = Scanned::judge(&tool.places, scans, &holders, tool.now);
+    let host_lines = crate::health_hosts::lines(&tool.places, &hosts, &probes, &scanned.scans);
     let stops =
         crate::health_fix::stop_orphans(std::mem::take(&mut scanned.orphans), &|host, script| {
             crate::host::output_at(
@@ -2306,6 +2312,16 @@ fn report(
         crate::health_log::routine(&tool.places.home, tool.now, line);
     }
     timing.done("finish health");
+    match host_lines {
+        Ok(lines) => health.hosts = lines,
+        Err(error) => health.findings.push(Finding::new(
+            FindingKind::Host,
+            Advice::said(format!(
+                "hosts: builds cannot read what the Macs do now: {}",
+                error.text()
+            )),
+        )),
+    }
     health.findings.extend(claim_findings(release_failures));
     health.findings.extend(dashboard_finding(dashboard));
     health.findings.extend(
@@ -2435,11 +2451,14 @@ fn for_caller(
             tool.now,
         );
     }
-    let mut out = health
-        .outcomes
-        .as_ref()
-        .map(|outcomes| outcomes.lines())
-        .unwrap_or_default();
+    let mut out = health.hosts.clone();
+    out.extend(
+        health
+            .outcomes
+            .as_ref()
+            .map(|outcomes| outcomes.lines())
+            .unwrap_or_default(),
+    );
     let mut rest = lines(&health);
     let printed = crate::health_actions::lines(&listed(&health.findings));
     crate::health_new::mark(&mut rest, &printed, &earlier);

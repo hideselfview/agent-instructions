@@ -465,26 +465,28 @@ The spec uses these words:
 
 - The coordinator's job at a health check is to keep work moving.
   `builds health` prints a report that reads whole, in this order:
-  1. Far from usual: one line for each measure far from its usual value, with
+  1. The Macs: one line for each build Mac, printed every time, whatever is far
+     from usual: its load against its cores, the cores builds has booked there,
+     its memory pressure and free memory, its booted simulator devices, and its
+     three busiest processes, each with what it belongs to (a build step, an
+     agent's shell, a test binary, or "not builds"), so a reader sees what the
+     Macs do beside what builds thinks they do.
+  2. Far from usual: one line for each measure far from its usual value, with
      the measure beside its usual value. A measure at its usual value prints
      nothing. Items that share a worktree are one line that names the worktree
      and its items. The measures are each item in flight (its age, its
      worktree's time since the last write and the last commit, its commits
      waiting), the findings and disputes that wait for the judge, the questions
      that wait on the person, each app lane's builds waiting and running, each
-     host's memory pressure, and the rates of landings, start to landing, review
-     turnaround and rounds, the share of findings confirmed, app builds and
-     their failure rate and queue wait, test and hook failures, the share of
-     in-flight time in each card state, the load on each host's cores, the
-     balance of load between the hosts (far when one host's median load this
-     hour is at least 1.5 for each core while another host's is at most 0.6,
-     with each host's usual beside it), and each host's simulator boots and
-     shutdowns this hour (far when there is more than one and at least twice the
-     usual).
-  2. Now: one line for each project: its items in flight, its builds waiting,
+     host's memory pressure, each host's load for each core, and the rates of
+     landings, start to landing, review turnaround and rounds, the share of
+     findings confirmed, app builds and their failure rate and queue wait, test
+     and hook failures, the share of in-flight time in each card state, and the
+     load on each host's cores.
+  3. Now: one line for each project: its items in flight, its builds waiting,
      the questions that wait on the person, and the items landed this hour
      against the usual hour.
-  3. Since the last check: one line for each project, about what changed since
+  4. Since the last check: one line for each project, about what changed since
      the same caller's last run (the last hour for a caller with none): the
      items that landed, how many landings, app builds and test runs failed, and
      each agent that ended without landing.
