@@ -133,7 +133,11 @@ internal object ElementList {
             from = at + 1
         }
         val elements = org.json.JSONArray()
-        listed.forEach { it.json.put("parent", it.parent?.let(listed::indexOf) ?: JSONObject.NULL) }
+        // A text left out for its links (listLinks) hands its children to the nearest listed ancestor.
+        listed.forEach { item ->
+            val above = generateSequence(item.parent) { it.parent }.firstOrNull { it in listed }
+            item.json.put("parent", above?.let(listed::indexOf) ?: JSONObject.NULL)
+        }
         listed.forEach { elements.put(it.json) }
         return JSONObject()
             .put("board", board)
