@@ -1862,15 +1862,19 @@ INSTALLING
       started before goes on with its own builds. A lane that has not started
       when the stores move asks you to run `builds app-build` again. When the
       install also changes the format of the stored state (the core ledger,
-      the hosts file, and the app lanes' run and lock files), it waits for
-      every app build lane that runs a step, cargo run, remote run and lock,
-      and a process that starts meanwhile waits for it; an install that keeps
-      the format waits for none of them. A lane that waits in its queue for an
-      app checkout counts as not started: the install waits for none. An
-      install that changes the format takes each queued lane out of its queue,
-      with the records of its wait, and wakes it. The lane then fails at its
-      next round of reads of the line, before it gets any checkout, and asks
-      you to run `builds app-build` again.
+      the hosts file, and the app lanes' run and lock files), it first waits
+      for every app build lane that runs a step, while only an app build lane
+      that starts meanwhile waits for it: hook runs, reviews, landings and
+      every other command go on with the earlier builds. Once no lane runs a
+      step, it waits as above, and for each cargo run, remote run and lock
+      too, and a process that starts meanwhile waits for it; an install that
+      keeps the format waits for none of them. A lane that waits in its queue
+      for an app checkout counts as not started: the install waits for none.
+      An install that changes the format takes each queued lane out of its
+      queue, with the records of its wait, and wakes it. The lane then fails
+      at its next round of reads of the line, before it gets any checkout,
+      and asks you to run `builds app-build` again, as a lane that waited to
+      start does.
       A builds command that a lane's step runs, such as its `builds cargo`,
       never waits for an install that waits for the lane. When a host cannot take the install,
       builds installs on every other host, fails naming that host, and

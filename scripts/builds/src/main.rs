@@ -523,8 +523,9 @@ fn failure_code(command: &str) -> u8 {
 /// written that record, then ends it before it fast-forwards the main
 /// checkout, whose post-merge hook may run an install (land.rs).
 /// The state use a command holds for its life (install_gate.rs
-/// `enter_state`): its own, or an app build lane's, which it gives up while it
-/// waits in its queue, and which the command passes down to that wait.
+/// `enter_state`), or an app build lane's use (`enter_lane`), which the lane
+/// gives up while it waits in its queue, and which the command passes down to
+/// that wait.
 enum StateHeld {
     Command { _held: install_gate::Use },
     Lane(std::sync::Arc<install_gate::LaneState>),
@@ -547,25 +548,26 @@ fn enter_stores(
         None
     };
     // A lane reads the state of the app lanes for its whole life, but while
-    // it waits in its queue (install_gate.rs `while_queued`).
+    // it waits in its queue (install_gate.rs `while_queued`), and holds a
+    // lane's use, which an install that changes the format waits for with
+    // only the lanes gate closed.
     let state = if (command.reads_state() || parent_generation.is_some())
         && std::env::var_os(install_gate::STATE_VARIABLE).is_none()
     {
-        let (held, holder) =
-            match install_gate::enter_state(&places, pid, &what, &since, &mut |line| {
+        let (held, holder) = match parent_generation {
+            Some(_) => match install_gate::enter_lane(places.clone(), pid, &what, &since)? {
+                install_gate::LaneEntry::Lane(lane) => (Some(StateHeld::Lane(lane)), pid as i32),
+                install_gate::LaneEntry::Covered(holder) => (None, holder),
+            },
+            None => match install_gate::enter_state(&places, pid, &what, &since, &mut |line| {
                 output::note(line)
             })? {
-                install_gate::StateEntry::Use(held) => (
-                    Some(match parent_generation {
-                        Some(_) => StateHeld::Lane(std::sync::Arc::new(
-                            install_gate::LaneState::new(places.clone(), pid, &what, &since, held),
-                        )),
-                        None => StateHeld::Command { _held: held },
-                    }),
-                    pid as i32,
-                ),
+                install_gate::StateEntry::Use(held) => {
+                    (Some(StateHeld::Command { _held: held }), pid as i32)
+                }
                 install_gate::StateEntry::Covered(holder) => (None, holder),
-            };
+            },
+        };
         // SAFETY: no other thread runs yet, so none reads the environment
         // while set_var writes it. Every builds command this one starts runs
         // under the state use.

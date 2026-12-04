@@ -462,7 +462,8 @@ fn replace_program(
     // No builds command uses the stores from closing the gates until the new
     // program is on PATH, so none writes a store of another schema. Install
     // waits for each app build lane and job only when it changes the format
-    // of the stored state.
+    // of the stored state, and for the lanes first, while every other command
+    // runs on the earlier builds (install_gate.rs `Installing::close`).
     let closed = installing.close(!keeps_format, say)?;
     crate::migrate::migrate_stores(places)?;
     if !keeps_format {
@@ -814,19 +815,21 @@ mod tests {
         );
     }
 
-    /// An app build lane's state use, held for its life, for process <pid>.
-    fn lane(places: &crate::places::Places, pid: u32) -> crate::install_gate::Use {
-        match crate::install_gate::enter_state(
-            places,
+    /// An app build lane's use, held for its life, for process <pid>.
+    fn lane(
+        places: &crate::places::Places,
+        pid: u32,
+    ) -> std::sync::Arc<crate::install_gate::LaneState> {
+        match crate::install_gate::enter_lane(
+            places.clone(),
             pid,
             "app-build demo --lane mac",
             "10:00:00",
-            &mut |line| panic!("the gate is open: {line}"),
         )
         .unwrap()
         {
-            crate::install_gate::StateEntry::Use(held) => held,
-            crate::install_gate::StateEntry::Covered(holder) => {
+            crate::install_gate::LaneEntry::Lane(held) => held,
+            crate::install_gate::LaneEntry::Covered(holder) => {
                 panic!("process {holder} covers the lane")
             }
         }
@@ -885,7 +888,7 @@ mod tests {
         assert_eq!(next(&events), Event::Put);
         assert_eq!(next(&events), Event::Done);
         install.join().unwrap();
-        assert!(places.install_dir().join("state/21").exists());
+        assert!(places.install_dir().join("lanes/21").exists());
         drop(held);
     }
 

@@ -52,10 +52,10 @@
 //!
 //! The ledger is part of the state that `builds install` moves when it
 //! changes the format of the state (`install_gate::FORMAT`). Each process that
-//! reads or writes the ledger holds a state use of the install gate
-//! (install_gate.rs) for its life, so such an install waits for every job
-//! that waits for or holds a record, and a job that begins meanwhile waits at
-//! the gate.
+//! reads or writes the ledger holds a state use or a lane's use of the
+//! install gate (install_gate.rs) for its life, so such an install waits for
+//! every job that waits for or holds a record, and a job that begins
+//! meanwhile waits at the gate.
 //!
 //! Waiting jobs go by priority (`Priority`: the person's builds, then those of
 //! items placed first, then the rest), and within a priority in the order they
