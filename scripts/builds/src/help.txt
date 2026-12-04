@@ -476,7 +476,8 @@ CARGO_INCREMENTAL=1.
 In a side worktree, `builds cargo` runs test, clippy, check, doc and nextest
 run|list on the host where it finishes first: the host that ran the checkout's
 last run of the same subcommand while that host has room, else the host with
-the most unreserved cores (CORES). It sends the checkout's HEAD plus its
+the most unreserved cores (CORES; another host before this Mac on a tie). It
+sends the checkout's HEAD plus its
 working tree (staged and unstaged edits, deletions and untracked files),
 prints the same output and exits with the same status. One line on stderr
 names the host, and one names each host it skipped and why. The host's cargo gets

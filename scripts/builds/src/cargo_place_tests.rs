@@ -389,6 +389,23 @@ fn the_host_with_the_most_unreserved_cores_and_the_clone_runs_it() {
     assert!(why.contains("gone is unreachable"), "{why}");
 }
 
+/// With the same unreserved cores on this Mac and on m1, the run goes to m1,
+/// so that both Macs take work at once.
+#[test]
+fn a_tie_in_unreserved_cores_goes_to_the_other_host() {
+    let (r, _main, _side) = remote("place-tie", true, RECORDING_BUILDS);
+    let places = r.scratch.places();
+    let cores = Host::local().cores;
+    let file = host::hosts_file(&places);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, format!("m1 user@m1 {cores}\n")).unwrap();
+    let Choice::On(picked, _, _) = chosen(&places, &r.ssh, Wanted::Room, Runs::Cargo).unwrap()
+    else {
+        panic!("expected m1");
+    };
+    assert_eq!(picked.name, "m1");
+}
+
 /// A run goes to the host that ran the checkout's last run of its
 /// subcommand, whose build folder holds that build, while that host has room
 /// for it, even when another host has more unreserved cores.

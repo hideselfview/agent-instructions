@@ -11,7 +11,7 @@
 //! changed since that host's last build of it. A
 //! command that no host ran for the checkout before, or whose host cannot
 //! take it now, goes to whichever reachable host has the most unreserved cores
-//! (reservations.rs; this Mac wins a tie), and waits in line when none has
+//! (reservations.rs; another host wins a tie against this Mac), and waits in line when none has
 //! room for the run's cores. The host
 //! builds what a build here would: the checkout's HEAD plus its working tree
 //! (`What::Working`), in a worktree of its own clone with a warm `target`
@@ -549,8 +549,13 @@ pub fn reserve_among(
     preferred: Option<&str>,
     say: &dyn Fn(String),
 ) -> Result<reservations::Reservation> {
-    let capacities: Vec<reservations::Capacity> = hosts
-        .iter()
+    // Both Macs take work at once: on a tie in unreserved cores the job goes
+    // to another host before this Mac, which is the person's own
+    // (reservations.rs `Ask::hosts` breaks a tie by order).
+    let mut ordered: Vec<&(Host, u32)> = hosts.iter().collect();
+    ordered.sort_by_key(|(host, _)| host.target.is_none());
+    let capacities: Vec<reservations::Capacity> = ordered
+        .into_iter()
         .map(|(host, cores)| reservations::Capacity {
             host: host.name.clone(),
             cores: *cores,

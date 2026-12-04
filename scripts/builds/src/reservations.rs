@@ -500,8 +500,9 @@ pub struct Ask<'a> {
     pub what: &'a str,
     /// The worktree the job is for, which the dashboard names beside the job.
     pub worktree: Option<&'a str>,
-    /// The hosts that can take the job, in the order that breaks a tie: this
-    /// Mac first.
+    /// The hosts that can take the job, in the order that breaks a tie: a
+    /// cargo run and a remote job list the hosts other than this Mac first, as
+    /// a step's build does.
     pub hosts: &'a [Capacity],
     /// The host the job prefers while it has room for the job: the warm host
     /// of a cargo run, the host of an agent's own checkout.
