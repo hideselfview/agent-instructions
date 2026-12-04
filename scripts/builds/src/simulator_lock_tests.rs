@@ -34,80 +34,6 @@ fn two_runs_at_once_on_one_host_lease_two_devices() {
 }
 
 #[test]
-fn a_run_that_splits_leases_every_free_device_up_to_the_ones_it_wants() {
-    let scratch = Scratch::new("simulator-split");
-    let places = scratch.places();
-    let other = take(
-        &places,
-        "m1",
-        (3, &[]),
-        "other's ios-2, step test",
-        &|_| (),
-        &|| false,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(other.device(), "builds-1");
-    let split = take_up_to(
-        &places,
-        "m1",
-        (3, &[]),
-        3,
-        "demo's ios-1, step shots",
-        &|_| (),
-        &|| false,
-    )
-    .unwrap()
-    .unwrap();
-    let devices: Vec<String> = split.iter().map(Lease::device).collect();
-    assert_eq!(devices, ["builds-2", "builds-3"]);
-    drop(other);
-    let again = take_up_to(
-        &places,
-        "m1",
-        (3, &[]),
-        1,
-        "third's ios-3, step shots",
-        &|_| (),
-        &|| false,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(again.len(), 1);
-    assert_eq!(again[0].device(), "builds-1");
-}
-
-#[test]
-fn a_run_that_splits_waits_for_one_device_and_takes_no_more_than_it_wants() {
-    let scratch = Scratch::new("simulator-split-two");
-    let places = scratch.places();
-    let split = take_up_to(
-        &places,
-        "m1",
-        (3, &[]),
-        2,
-        "demo's ios-1, step shots",
-        &|_| (),
-        &|| false,
-    )
-    .unwrap()
-    .unwrap();
-    let devices: Vec<String> = split.iter().map(Lease::device).collect();
-    assert_eq!(devices, ["builds-1", "builds-2"]);
-    let rest = take(
-        &places,
-        "m1",
-        (3, &[]),
-        "other's ios-2, step test",
-        &|_| (),
-        &|| false,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(rest.device(), "builds-3");
-}
-
-#[test]
 fn a_run_waits_while_every_device_is_leased_and_names_their_runs() {
     let scratch = Scratch::new("simulator-all-leased");
     let places = scratch.places();
@@ -259,13 +185,6 @@ fn a_run_leases_a_booted_free_device_before_any_other() {
         .unwrap()
         .unwrap();
     assert_eq!(next.device(), "builds-1");
-    let split = take_up_to(&places, "m1", (4, &booted), 3, "c", &|_| (), &|| false)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        split.iter().map(Lease::device).collect::<Vec<_>>(),
-        ["builds-2", "builds-4"]
-    );
 }
 
 /// A lease records its end in its lock file, and a lock is idle once it has

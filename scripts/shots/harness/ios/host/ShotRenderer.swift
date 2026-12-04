@@ -10,8 +10,8 @@ import UIKit
 @MainActor
 enum ShotRenderer {
     /// Answers the launch on `windowScene`, as `environment` asks for it
-    /// (`ShotLaunch`): lists the scenes of `scenes` that make the launch's
-    /// share, then shows each of them in turn, drawn in `look` and settled.
+    /// (`ShotLaunch`): lists the scenes of `scenes` the request selects,
+    /// then shows each of them in turn, drawn in `look` and settled.
     /// After each answer it waits for the UI test's `next`, then takes down
     /// the windows of the answer, which `shown` keeps meanwhile, and goes
     /// on. A scene starts from nothing the scene before it left: a window
@@ -30,11 +30,11 @@ enum ShotRenderer {
         UIView.setAnimationsEnabled(false)
         ShotNext.listen()
         let keyboard = ShotKeyboard()
-        let share: [ShotScene]
+        let selected: [ShotScene]
         let boardSizes: ShotBoardSizes
         do {
             let request = try ShotRequest(environment)
-            share = try request.share(of: scenes, id: \.id)
+            selected = try request.selected(of: scenes, id: \.id)
             boardSizes = try ShotBoardSizes(contentsOf: request.boardSizes)
         }
         catch {
@@ -52,7 +52,7 @@ enum ShotRenderer {
         shown.keep(
             ShotMark.show(
                 ShotLaunch.listed,
-                saying: { share.map(\.id).joined(separator: "\n") },
+                saying: { selected.map(\.id).joined(separator: "\n") },
                 value: nil,
                 at: nil,
                 on: windowScene
@@ -60,7 +60,7 @@ enum ShotRenderer {
         )
         await ShotNext.heard()
         shown.takeDown()
-        for scene in share {
+        for scene in selected {
             let answer = Task {
                 await self.answer(
                     scene,

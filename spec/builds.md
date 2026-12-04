@@ -138,27 +138,25 @@ The spec uses these words:
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
 - Each cargo run, each `builds remote run` job and each step of an app build
-  books 1, 2 or 4 cores (the person's own job, below, books other numbers), and
-  the same number for each device a simulator or shots step boots, up to the
-  host's devices. The repo's `.app-build` lists the number for each kind of job
-  (`cores` lines), or the agent passes `--cores N` for a job the repo does not
-  list; builds refuses a job with neither and books no default. A cargo run that
-  a step started runs inside the step's booking, and fails when it finds that
-  booking without `BUILDS_CORES`. A cargo run books its cores only once it can
-  compile: it first takes a lock on its checkout's build folder, which it keeps
-  until cargo reports it has compiled, so a run that waits for another run's
-  compile in the same folder books no cores while it waits. `builds host list`
-  shows each booking's number and the line or flag that gave it. A step starts
-  once its host has 2 cores free and macOS's memory pressure level on the host
-  reads normal. No host leaves 2 or more cores free while a job that can run
-  there waits, and a job can run there only while the host's pressure level
-  reads normal. Jobs that wait start in line order, and no job takes a host that
-  a job ahead of it waits for. A simulator or shots step starts once its host
-  has the cores of one device free, and takes each other device it may boot only
-  from the host's free cores that no waiting job there can use, so extra devices
-  fill a host that would sit idle and never hold other work back. A host keeps
-  one device for each 4 of its cores and each 16 GB of its memory, whichever
-  gives fewer, and at least one, so a host with 10 cores and 16 GB keeps 1.
+  books 1, 2 or 4 cores (the person's own job, below, books other numbers). The
+  repo's `.app-build` lists the number for each kind of job (`cores` lines), or
+  the agent passes `--cores N` for a job the repo does not list; builds refuses
+  a job with neither and books no default. A cargo run that a step started runs
+  inside the step's booking, and fails when it finds that booking without
+  `BUILDS_CORES`. A cargo run books its cores only once it can compile: it first
+  takes a lock on its checkout's build folder, which it keeps until cargo
+  reports it has compiled, so a run that waits for another run's compile in the
+  same folder books no cores while it waits. `builds host list` shows each
+  booking's number and the line or flag that gave it. A step starts once its
+  host has 2 cores free and macOS's memory pressure level on the host reads
+  normal. No host leaves 2 or more cores free while a job that can run there
+  waits, and a job can run there only while the host's pressure level reads
+  normal. Jobs that wait start in line order, and no job takes a host that a job
+  ahead of it waits for. A simulator or shots step leases one of its host's
+  simulator devices, whatever the number of its scenes. A host keeps one device
+  for each 4 of its cores and each 16 GB of its memory, whichever gives fewer,
+  and at least one, so a host with 10 cores and 16 GB keeps 1, and runs of
+  different builds use the host's devices at the same time.
 - `builds pause --why TEXT` holds every new job and `builds resume` ends the
   hold. While builds is paused, each cargo run, app build step and other job
   that asks for cores, except the person's own job (below), waits on its host
@@ -172,20 +170,20 @@ The spec uses these words:
   `builds app-build ... --person` and `builds cargo --person ...` mark one
   command as the person's, for each step it runs, until it ends; the dashboard's
   shots runs pass it too. The job books its kind's number, or with `--cores N`
-  any number up to its host's cores, and a simulator or shots step books 1 core
-  for each device. It takes the cores its host has free, and for the rest builds
-  suspends the process trees of the fewest other jobs whose cores cover them,
-  those of the lowest priority and the newest first, never a job of the person's
-  own. The person's job starts once each of them stands still, and fails, naming
-  the job, when one has not stopped starting commands within 30 seconds or its
-  processes cannot be stopped. It waits in line as any job does when the jobs it
-  may suspend do not cover its cores. When it ends, builds continues them where
-  they stopped; the time a job stood still does not count against its step's
-  time limit, and no agent sees a failure or retries. A simulator or app under
-  test that launchd started is outside the step's tree and keeps running. A
-  person's job runs while builds is paused, since the pause holds the agents'
-  work and never the person's live build. `builds host list` and the dashboard
-  show each suspended job and the job it waits for.
+  any number up to its host's cores, and a simulator or shots step books 1 core.
+  It takes the cores its host has free, and for the rest builds suspends the
+  process trees of the fewest other jobs whose cores cover them, those of the
+  lowest priority and the newest first, never a job of the person's own. The
+  person's job starts once each of them stands still, and fails, naming the job,
+  when one has not stopped starting commands within 30 seconds or its processes
+  cannot be stopped. It waits in line as any job does when the jobs it may
+  suspend do not cover its cores. When it ends, builds continues them where they
+  stopped; the time a job stood still does not count against its step's time
+  limit, and no agent sees a failure or retries. A simulator or app under test
+  that launchd started is outside the step's tree and keeps running. A person's
+  job runs while builds is paused, since the pause holds the agents' work and
+  never the person's live build. `builds host list` and the dashboard show each
+  suspended job and the job it waits for.
 - builds books no memory for a job. A host admits a new job while macOS's memory
   pressure level on it reads normal, and holds new jobs while it reads warning
   or critical, since that level counts the compressed and swappable memory that
@@ -254,13 +252,13 @@ The spec uses these words:
 - A shots run of a branch compares the app's shots with the boards and fails
   only on the pairs the branch makes worse than its merge base with origin/main.
   A scene the branch adds lists its findings without failing.
-- An iOS shots run launches the shots host app once on each simulator device it
-  uses. The app shows the device's share of the scenes one after another. Before
-  it shows the next scene, it closes the scene's windows, drops the scene's view
-  state and dressing, and waits for the keyboard to go down, so no shot contains
-  anything of the scene before it. A scene that fails gives its reason and the
-  run goes on to the next scene. When the app stops answering, the run launches
-  it again for the scenes it has not shown.
+- An iOS shots run uses one simulator device and launches the shots host app on
+  it once. The app shows the run's scenes one after another. Before it shows the
+  next scene, it closes the scene's windows, drops the scene's view state and
+  dressing, and waits for the keyboard to go down, so no shot contains anything
+  of the scene before it. A scene that fails gives its reason and the run goes
+  on to the next scene. When the app stops answering, the run launches it again
+  for the scenes it has not shown.
 - No agent draws a board or takes a shot itself: it asks builds for the picture
   with `builds shots picture`.
 - `builds land` refuses a branch that changes an app until a passing app build

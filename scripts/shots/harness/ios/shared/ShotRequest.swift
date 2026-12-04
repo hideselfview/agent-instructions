@@ -12,42 +12,6 @@ struct ShotRequest {
     let selection: [String]?
     /// The file of the component scenes' board sizes.
     let boardSizes: URL
-    /// The part of the selected scenes this capture takes, when several
-    /// captures share the selection (`BUILDS_SHOTS_SLICE`): nil for all.
-    let slice: Slice?
-
-    /// Part `part` of `parts`, counted from 1: the scenes whose place in the
-    /// selection, counted from 0, leaves `part - 1` when divided by `parts`.
-    /// Slices of one selection take every scene between them, each in one.
-    struct Slice {
-        let part: Int
-        let parts: Int
-
-        /// The slice `text` gives, `<part>/<parts>`.
-        init(_ text: String) throws {
-            let numbers =
-                text.split(
-                    separator: "/",
-                    omittingEmptySubsequences: false
-                )
-                .map { Int($0) }
-            guard numbers.count == 2, let part = numbers[0],
-                let parts = numbers[1], part >= 1, part <= parts
-            else {
-                throw ShotError.slice(text)
-            }
-            self.part = part
-            self.parts = parts
-        }
-
-        /// The members of `scenes` in this slice.
-        func of<Scene>(_ scenes: [Scene]) -> [Scene] {
-            scenes.enumerated()
-                .filter { $0.offset % parts == part - 1 }
-                .map(\.element)
-        }
-    }
-
     /// The request `environment` holds.
     init(_ environment: [String: String]) throws {
         func value(_ name: String) -> String? {
@@ -63,35 +27,27 @@ struct ShotRequest {
         self.boardSizes = URL(fileURLWithPath: boardSizes)
         selection = value("BUILDS_SHOTS_SELECT")
             .map { $0.split(separator: ",").map(String.init) }
-        slice = try value("BUILDS_SHOTS_SLICE").map(Slice.init)
     }
 
     /// The scenes of `scenes`, each named by `id`, that this capture
-    /// takes, in their order: those the selection picks, or all of them,
-    /// and of those the slice's part when the request names one. An entry
-    /// of the selection that picks none fails.
-    func share<Scene>(
+    /// takes, in their order: those the selection picks, or all of them. An
+    /// entry of the selection that picks none fails.
+    func selected<Scene>(
         of scenes: [Scene],
         id: (Scene) -> String
     ) throws -> [Scene] {
-        let selected: [Scene]
-        if let selection {
-            for entry in selection
-            where !scenes.contains(where: { Self.picks(entry, id($0)) }) {
-                throw ShotError.unknownSelection(entry)
-            }
-            selected = scenes.filter { scene in
-                selection.contains { Self.picks($0, id(scene)) }
-            }
+        guard let selection else { return scenes }
+        for entry in selection
+        where !scenes.contains(where: { Self.picks(entry, id($0)) }) {
+            throw ShotError.unknownSelection(entry)
         }
-        else {
-            selected = scenes
+        return scenes.filter { scene in
+            selection.contains { Self.picks($0, id(scene)) }
         }
-        return slice?.of(selected) ?? selected
     }
 
     /// `environment` asking for scenes `ids` alone: a selection of each
-    /// whole id, and no slice.
+    /// whole id.
     static func selecting(
         _ ids: [String],
         in environment: [String: String]
@@ -99,7 +55,6 @@ struct ShotRequest {
         var asking = environment
         asking["BUILDS_SHOTS_SELECT"] = ids.map { "=\($0)" }
             .joined(separator: ",")
-        asking["BUILDS_SHOTS_SLICE"] = nil
         return asking
     }
 

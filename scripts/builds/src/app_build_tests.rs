@@ -2814,21 +2814,18 @@ fn the_signal_handler_reads_a_pid_slot_for_each_of_three_lanes() {
     assert_eq!(read[2].load(Ordering::SeqCst), 42);
 }
 
-/// A step runs with its reservation's cores and id, and a run in several
-/// simulator devices gets the first in `BUILDS_SIMULATOR` and all of them in
-/// `BUILDS_SIMULATORS`.
+/// A step runs with its reservation's cores and id, and a run in a simulator
+/// device gets its id in `BUILDS_SIMULATOR`.
 #[test]
-fn a_step_runs_with_its_reservation_and_all_its_simulator_devices() {
+fn a_step_runs_with_its_reservation_and_its_simulator_device() {
     let reservation =
         crate::reservations::Reservation::for_test(PathBuf::from("reserved.7.2"), "local", 2);
-    let two = ["A1".to_string(), "B2".to_string()];
     assert_eq!(
-        step_variables(&reservation, &two),
+        step_variables(&reservation, Some("A1")),
         [
             ("BUILDS_CORES", "2".to_string()),
             ("BUILDS_RESERVATION", "7.2".to_string()),
             ("BUILDS_SIMULATOR", "A1".to_string()),
-            ("BUILDS_SIMULATORS", "A1,B2".to_string()),
         ]
     );
 }
@@ -2839,7 +2836,7 @@ fn a_step_in_no_simulator_device_names_none() {
     let reservation =
         crate::reservations::Reservation::for_test(PathBuf::from("reserved.7.2"), "local", 2);
     assert_eq!(
-        step_variables(&reservation, &[]),
+        step_variables(&reservation, None),
         [
             ("BUILDS_CORES", "2".to_string()),
             ("BUILDS_RESERVATION", "7.2".to_string()),

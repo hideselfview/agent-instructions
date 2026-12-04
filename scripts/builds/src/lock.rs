@@ -460,17 +460,14 @@ impl Held {
     }
 
     /// Reserves the cores of <booking> for <job> on this checkout's host for
-    /// <step>, with those of one device and of each other one of the
-    /// <simulators> it may boot that the host has free, waiting in line while
-    /// the host has too few cores unreserved or its memory pressure is not
-    /// normal (reservations.rs). None when a takeover or an install stopped this
+    /// <step>, waiting in line while the host has too few cores unreserved or
+    /// its memory pressure is not normal (reservations.rs). None when a takeover or an install stopped this
     /// build while it waited.
     pub fn take_cores(
         &self,
         step: &str,
         job: crate::reservations::Job,
         booking: &crate::reservations::Booking,
-        simulators: usize,
     ) -> Result<Option<crate::reservations::Reservation>> {
         let host = self.host()?;
         let priority = if self.takes.first {
@@ -483,7 +480,7 @@ impl Held {
         };
         let what = job_what(&self.repo, &self.checkout, step);
         // A step of the person's run books the run's `--cores`, except one
-        // that runs in the simulator, which books for each device.
+        // that runs in the simulator, which books for its device.
         let flagged;
         let booking = match self.person.and_then(|person| person.cores) {
             Some(cores) if job != crate::reservations::Job::Simulator => {
@@ -506,7 +503,6 @@ impl Held {
                     cores: host.cores,
                 }],
                 preferred: None,
-                simulators: crate::reservations::simulators_asked(simulators, || self.devices())?,
                 pressure: &|_| crate::host_memory::read(&self.ssh, &host),
                 stopper: &|_| stopper.clone(),
             },
@@ -521,21 +517,19 @@ impl Held {
         crate::simulator::BuildsRoot::here(&self.places.root)
     }
 
-    /// Leases up to <wanted> of the simulator devices of this checkout's host
-    /// for <step>, those named in <booted> first: one, waiting while other runs lease every one, and each
-    /// other that is free (simulator_lock.rs `take_up_to`). None when a
-    /// takeover or an install stopped this build while it waited.
+    /// Leases one of the simulator devices of this checkout's host for
+    /// <step>, one named in <booted> first, waiting while other runs lease
+    /// every one (simulator_lock.rs `take`). None when a takeover or an
+    /// install stopped this build while it waited.
     pub fn take_simulator(
         &self,
         step: &str,
-        wanted: usize,
         booted: &[String],
-    ) -> Result<Option<Vec<crate::simulator_lock::Lease>>> {
-        crate::simulator_lock::take_up_to(
+    ) -> Result<Option<crate::simulator_lock::Lease>> {
+        crate::simulator_lock::take(
             &self.places,
             host_of(&self.checkout),
             (self.devices()?, booted),
-            wanted,
             &job_what(&self.repo, &self.checkout, step),
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),

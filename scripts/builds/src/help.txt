@@ -813,7 +813,7 @@ installed program and says so.
       host app compiles (its shots test calls
       `ShotRunner.capture(XCUIApplication())`), and `shared`, which both
       compile. The UI test launches the host app once, and the app shows
-      the scenes of the test's share one after another, each in a window of
+      the run's scenes one after another, each in a window of
       its own, so a scene builds its stores in its stage, and a dressing that
       writes what outlives its scene, such as a preferences suite, writes it
       whole each time. A scene that shows what a tap opens names the element
@@ -909,11 +909,10 @@ installed program and says so.
       every shot), BUILDS_SHOTS_BOARD_SIZES (a JSON file of each selected
       component scene's board size in points) and BUILDS_SHOTS_WINDOWS=1
       (take the shots that take the keyboard focus too); on mac also
-      BUILDS_SHOTS_DISPLAY, the tool that leases the shot display; and, for a
-      run in several simulator devices, BUILDS_SIMULATORS, with
-      BUILDS_SHOTS_SLICE (`<part>/<parts>`) for the ios UI test of each
-      part. On mac and ios each variable is also set with TEST_RUNNER_ in
-      front.
+      BUILDS_SHOTS_DISPLAY, the tool that leases the shot display. On mac
+      and ios each variable is also set with TEST_RUNNER_ in front. An ios
+      run uses one simulator device, whose id the step gives in
+      BUILDS_SIMULATOR.
   {build-app}
       The person's own build: checks out <ref> (default origin/main) in a
       clean app checkout of the lane, runs the lane's build, and for mac
@@ -968,9 +967,7 @@ CORES
 Each host's cores are its capacity, and every `builds cargo` and `builds lake`
 run and every step of an app build reserves some of them before it starts: 1, 2
 or 4, the number that the repo's `.app-build` lists for the job's kind (`cores`
-lines, APP BUILDS) or that the caller passes with `--cores N`, and the same
-number for each device that a simulator or shots step may boot (at most the
-host's cores). builds refuses a job that has neither, before it reserves
+lines, APP BUILDS) or that the caller passes with `--cores N`. builds refuses a job that has neither, before it reserves
 anything, and says to add the line or pass the flag; it books no default.
 builds runs the job on a host with at least 2 unreserved cores (or all the
 cores of a host that has fewer) and macOS's memory pressure level on the host
@@ -986,10 +983,10 @@ A `builds cargo` run takes a lock on its checkout's build folder before it
 books cores, and keeps the lock until cargo reports it has compiled, so a run
 that waits for another run's compile in the same folder books no cores while it
 waits and says so.
-A simulator or shots step starts once a host has the cores of one device free,
-and takes each other device it may boot only from the host's free cores that no
-waiting job there can use. A host keeps one device for each 4 of its cores and
-each 16 GB of its memory, whichever gives fewer, and at least one.
+A simulator or shots step leases one of the host's simulator devices, whatever
+the number of its scenes. A host keeps one device for each 4 of its cores and
+each 16 GB of its memory, whichever gives fewer, and at least one, so runs of
+different builds can use the host's devices at the same time.
 
 builds books no memory for a job. A host admits a new job only while macOS's
 memory pressure level on it reads normal, the level that counts compressed and
@@ -1016,7 +1013,7 @@ gave its cores) and what waits.
 as the person's, for each step it runs, until it ends; the dashboard's shots
 runs pass it. The job starts at once when other jobs can free its cores: it books its kind's number of cores, or
 with `--cores N` any number up to its host's cores (more than 4 only with
-`--person`), and a simulator or shots step books 1 core for each device. It
+`--person`), and a simulator or shots step books 1 core. It
 takes the cores its host has free, and for the rest builds suspends the
 process trees of the fewest other jobs whose cores cover them, those of the
 lowest priority and the newest first, never a job of the person's own. The job

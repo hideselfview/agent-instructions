@@ -34,7 +34,8 @@ fn device_file(places: &Places, host: &str, number: usize) -> std::path::PathBuf
 }
 
 /// Leases one of <host>'s <devices> simulator devices for the run <what>
-/// describes: the first free one. While every one is leased, `take` gives
+/// describes: the first free one, one named in <booted> before any other.
+/// While every one is leased, `take` gives
 /// <announce> the words that name the runs that lease them, then waits for
 /// the first to free. Returns None when <stopped> says a takeover stopped
 /// this build while it waited.
@@ -68,42 +69,6 @@ fn booted_first(devices: usize, booted: &[String]) -> Vec<usize> {
     let (warm, cold): (Vec<usize>, Vec<usize>) =
         (1..=devices).partition(|number| booted.contains(&device_name(*number)));
     [warm, cold].concat()
-}
-
-/// Leases up to <wanted> of <host>'s <devices> simulator devices for the run
-/// <what> describes, for a run that splits its work across them: the first
-/// free one as `take` does, a booted one before any other, waiting while
-/// every one is leased, then each other that no run leases, in the same order,
-/// without waiting. The leases are in
-/// device order and number at least one. None when <stopped> says a
-/// takeover stopped this build while it waited.
-pub fn take_up_to(
-    places: &Places,
-    host: &str,
-    (devices, booted): (usize, &[String]),
-    wanted: usize,
-    what: &str,
-    announce: &dyn Fn(&str),
-    stopped: &dyn Fn() -> bool,
-) -> Result<Option<Vec<Lease>>> {
-    let Some(first) = take(places, host, (devices, booted), what, announce, stopped)? else {
-        return Ok(None);
-    };
-    let mut leases = vec![first];
-    for number in booted_first(devices, booted) {
-        if leases.len() >= wanted {
-            break;
-        }
-        let name = device_name(number);
-        if leases.iter().any(|lease| lease.device == name) {
-            continue;
-        }
-        if let Ok(lease) = try_take(places, host, &name, what)? {
-            leases.push(lease);
-        }
-    }
-    leases.sort_by_key(|lease| (lease.device.len(), lease.device.clone()));
-    Ok(Some(leases))
 }
 
 /// Leases <host>'s device <device> for the step <what> describes when no

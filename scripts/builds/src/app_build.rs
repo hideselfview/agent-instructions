@@ -997,7 +997,7 @@ trait StepRunner {
     fn booted_simulators(&mut self) -> Result<Vec<String>>;
 
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
-    /// <simulators> when given, watching for a line of `HOST_FAULTS` when
+    /// <simulator> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
     /// reader. The step runs with the cores of its <reservation> in `BUILDS_CORES` and the
     /// reservation's id, which marks its processes (job_signal.rs).
@@ -1007,17 +1007,16 @@ trait StepRunner {
         step: &Step,
         limit: Duration,
         kind: StepKind,
-        simulators: &[String],
+        simulator: Option<&str>,
         reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> Result<Within>;
 }
 
-/// The job a step is, which sets the memory it reserves and whether its
-/// cores count for each device: a step in the simulator or one that takes
-/// shots books its cores for each device, one of the android lane is
-/// Gradle's, and any other is xcodebuild's.
+/// The job a step is: a step in the simulator or one that takes shots is a
+/// simulator job, one of the android lane is Gradle's, and any other is
+/// xcodebuild's.
 fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
     use crate::reservations::Job;
     if step.simulator.is_some() || kind == StepKind::Shots {
@@ -1027,29 +1026,21 @@ fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
     }
 }
 
-/// The variables a step runs with, given its <reservation> and the ids of
-/// the simulator devices <simulators> it uses. The cores go in
+/// The variables a step runs with, given its <reservation> and the id of
+/// the simulator device <simulator> it uses. The cores go in
 /// `BUILDS_CORES`, which the command passes to the build tool it starts
 /// (xcodebuild's `-jobs`, Gradle's `--max-workers`, the test threads), and
-/// within which the step's `builds cargo` runs compile. The first device goes
-/// in `BUILDS_SIMULATOR` and all of them, comma separated, in
-/// `BUILDS_SIMULATORS`; a command that splits its work takes a part of it in
-/// each. With the reservation's id, they tell the host which processes are
-/// the step's (job_signal.rs).
+/// within which the step's `builds cargo` runs compile. The device goes in
+/// `BUILDS_SIMULATOR`. With the reservation's id, they tell the host which
+/// processes are the step's (job_signal.rs).
 fn step_variables(
     reservation: &crate::reservations::Reservation,
-    simulators: &[String],
+    simulator: Option<&str>,
 ) -> Vec<(&'static str, String)> {
-    let devices = simulators.first().map(|first| {
-        [
-            (crate::simulator::VARIABLE, first.clone()),
-            (crate::simulator::VARIABLES, simulators.join(",")),
-        ]
-    });
     reservation
         .variables()
         .into_iter()
-        .chain(devices.into_iter().flatten())
+        .chain(simulator.map(|udid| (crate::simulator::VARIABLE, udid.to_string())))
         .collect()
 }
 
@@ -1116,7 +1107,7 @@ impl StepRunner for LocalSteps<'_> {
         step: &Step,
         limit: Duration,
         kind: StepKind,
-        simulators: &[String],
+        simulator: Option<&str>,
         reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
@@ -1140,7 +1131,7 @@ impl StepRunner for LocalSteps<'_> {
             keep,
             self.xcode_settings,
             self.checkout,
-            &step_variables(reservation, simulators),
+            &step_variables(reservation, simulator),
             self.programs,
         );
         if kind == StepKind::Shots {
@@ -1200,7 +1191,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
         step: &Step,
         limit: Duration,
         kind: StepKind,
-        simulators: &[String],
+        simulator: Option<&str>,
         reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
@@ -1210,7 +1201,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
             step,
             limit,
             kind,
-            simulators,
+            simulator,
             reservation,
             self.with,
             fault,
@@ -1275,22 +1266,10 @@ fn run_steps_with(
             }
             None => step.limit(),
         };
-        // A run in the simulator leases one of the host's devices while it
-        // readies the device and runs. A run that takes shots wants one for
-        // each scene it takes, and the lane's capture command splits the
-        // scenes among the ones it leases (`BUILDS_SIMULATORS`).
-        let wanted = match (&step.simulator, scene_count) {
-            (None, _) => 0,
-            (Some(_), Some(count)) if takes_pictures(step) => count.max(1),
-            (Some(_), _) => 1,
-        };
-        // The step's cores, and a device's for one device and for each other
-        // one up to <wanted> that the host has free, are reserved on the
-        // checkout's host while the step runs, and its commands get the cores
-        // in `BUILDS_CORES` and the reservation's id, by which the host finds
-        // the step's processes.
-        let Some(reservation) =
-            held.take_cores(&step.name, job_of(step, kind), &step.booking, wanted)?
+        // The step's cores are reserved on the checkout's host while the step
+        // runs, and its commands get the cores in `BUILDS_CORES` and the
+        // reservation's id, by which the host finds the step's processes.
+        let Some(reservation) = held.take_cores(&step.name, job_of(step, kind), &step.booking)?
         else {
             return Ok(Ended::Stopped);
         };
@@ -1302,30 +1281,30 @@ fn run_steps_with(
         } else {
             None
         };
-        let mut simulators: Vec<(crate::simulator_lock::Lease, String)> = Vec::new();
+        // A run in the simulator, a shots run among them whatever the number
+        // of its scenes, leases one of the host's devices while it readies the
+        // device and runs.
+        let mut simulator: Option<(crate::simulator_lock::Lease, String)> = None;
         if let Some(device_type) = &step.simulator {
             let booted = runner.booted_simulators()?;
-            let Some(leases) = held.take_simulator(&step.name, reservation.devices, &booted)?
-            else {
+            let Some(lease) = held.take_simulator(&step.name, &booted)? else {
                 return Ok(Ended::Stopped);
             };
-            for lease in leases {
-                match runner.ready_simulator(&lease.device(), device_type)? {
-                    Ok(udid) => {
-                        note(format!(
-                            "step {} runs in the simulator device {} ({udid})",
-                            step.name,
-                            lease.device()
-                        ));
-                        simulators.push((lease, udid));
-                    }
-                    Err(unusable) => {
-                        return Ok(Ended::HostFault(AppFault::Simulator, unusable.words()));
-                    }
+            match runner.ready_simulator(&lease.device(), device_type)? {
+                Ok(udid) => {
+                    note(format!(
+                        "step {} runs in the simulator device {} ({udid})",
+                        step.name,
+                        lease.device()
+                    ));
+                    simulator = Some((lease, udid));
+                }
+                Err(unusable) => {
+                    return Ok(Ended::HostFault(AppFault::Simulator, unusable.words()));
                 }
             }
         }
-        let udids: Vec<String> = simulators.iter().map(|(_, udid)| udid.clone()).collect();
+        let udid = simulator.as_ref().map(|(_, udid)| udid.as_str());
         lock::refuse_when_stopped(&format!("was to start step {}", step.name))?;
         note(format!("step {}", step.name));
         held.runs(&step.name)?;
@@ -1345,7 +1324,7 @@ fn run_steps_with(
             step,
             limit,
             kind,
-            &udids,
+            udid,
             &reservation,
             watch.then_some(&found),
             &each,
@@ -1598,7 +1577,7 @@ struct StepsWith<'a> {
 }
 
 /// Runs <step> (of <kind>) in the checkout on a host under the build's
-/// programs there, in the simulator devices <simulators> when given, watching for a line of `HOST_FAULTS` in <fault> and
+/// programs there, in the simulator device <simulator> when given, watching for a line of `HOST_FAULTS` in <fault> and
 /// giving each line to <read>; <with> gives what it runs with. A shots run
 /// compares with its before run, which the run copies to a temporary
 /// file on the host and deletes after, and keeps its findings here. Then
@@ -1612,7 +1591,7 @@ fn run_remote_step(
     step: &Step,
     limit: Duration,
     kind: StepKind,
-    simulators: &[String],
+    simulator: Option<&str>,
     reservation: &crate::reservations::Reservation,
     with: &StepsWith,
     fault: Option<&Found>,
@@ -1657,7 +1636,7 @@ fn run_remote_step(
             ]
         })
         .unwrap_or_default();
-    variables.extend(step_variables(reservation, simulators));
+    variables.extend(step_variables(reservation, simulator));
     let held = reservation.niced(with_variables(held, &variables));
     let kept = lock::Captured::default();
     let keep = keep_for(kind, &kept, fault, read, reservation);

@@ -573,7 +573,6 @@ pub fn reserve_among(
             worktree,
             hosts: &capacities,
             preferred,
-            simulators: 0,
             pressure: &|name| crate::host_memory::read(ssh, asked_host(name)),
             stopper: &|name| crate::job_signal::Over::on(places, ssh, asked_host(name)),
         },

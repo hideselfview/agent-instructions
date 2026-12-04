@@ -17,12 +17,12 @@ enum ShotRunner {
     }
 
     /// Captures the scenes of the shots host app `host` that `environment`
-    /// asks for. One launch of the host lists the scenes of this capture's
-    /// share, then shows each in turn, and the capture tells the host to go
+    /// asks for. One launch of the host lists the scenes the request
+    /// selects, then shows each in turn, and the capture tells the host to go
     /// on once it has written a scene's shot or recorded its failure. When
     /// the host ends or shows no mark for a scene, as after a crash or a hang,
     /// the capture launches the host again for the scenes it has not shown.
-    /// Every scene of the share is attempted, and any failure fails the
+    /// Every selected scene is attempted, and any failure fails the
     /// capture with the full list, so a broken scene is never a silent skip.
     static func capture(
         _ host: XCUIApplication,

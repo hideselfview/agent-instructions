@@ -398,10 +398,6 @@ pub struct Ask<'a> {
     /// The host the job prefers while it has room for the job: the warm host
     /// of a cargo run, the host of an agent's own checkout.
     pub preferred: Option<&'a str>,
-    /// The most simulator devices the job may boot. It starts with one, and
-    /// reserves the cores of each other one that the host has free when the
-    /// job is placed.
-    pub simulators: usize,
     /// The memory pressure level of the host of each name in <hosts> now
     /// (host_memory.rs `read`), which the job reads again each time it looks
     /// for room.
@@ -411,46 +407,16 @@ pub struct Ask<'a> {
     pub stopper: &'a (dyn Fn(&str) -> Arc<dyn Stopper> + Sync),
 }
 
-/// The most simulator devices a step asks for (`Ask::simulators`) when it
-/// <wanted> that many, which is one for each scene it takes: no more than
-/// the host keeps (<kept>, read only for a step that boots any), so that a
-/// step with many scenes books the cores of the devices the host has, not of
-/// the scenes.
-pub fn simulators_asked(wanted: usize, kept: impl FnOnce() -> Result<usize>) -> Result<usize> {
-    if wanted == 0 {
-        return Ok(0);
-    }
-    Ok(wanted.min(kept()?))
-}
-
 impl Ask<'_> {
-    /// The cores the job asks for with <devices> devices: its booking for
-    /// each one a simulator job boots.
-    fn cores(&self, devices: usize) -> u32 {
-        match self.job {
-            Job::Simulator => self.per_device() * devices.max(1) as u32,
-            _ => self.booking.cores,
-        }
-    }
-
-    /// The cores each simulator device of the job takes. A person's job takes
-    /// one: the device and the app under test run outside the step's
-    /// processes, so no other job can suspend them for the cores.
-    fn per_device(&self) -> u32 {
-        if self.standing.person {
+    /// The cores the job asks for: its booking, or for a person's job in the
+    /// simulator one, since the device and the app under test run outside
+    /// the step's processes, so no other job can suspend them for the cores.
+    fn cores(&self) -> u32 {
+        if self.job == Job::Simulator && self.standing.person {
             1
         } else {
             self.booking.cores
         }
-    }
-
-    /// The devices the job takes on a host with <spare> cores that no job
-    /// waiting there can use: the first device, and each other one that the
-    /// spare cores left after it cover, up to `simulators`. The job then books
-    /// those devices' cores, no more.
-    fn devices(&self, spare: u32) -> usize {
-        let others = spare.saturating_sub(self.per_device()) / self.per_device();
-        self.simulators.min(1 + others as usize)
     }
 }
 
@@ -461,8 +427,6 @@ pub struct Reservation {
     path: PathBuf,
     pub host: String,
     pub cores: u32,
-    /// The simulator devices whose cores the job holds.
-    pub devices: usize,
     /// When the job's commands stood still while a person's job had its
     /// cores.
     suspended: Arc<Suspended>,
@@ -533,7 +497,6 @@ impl Reservation {
             path,
             host: host.to_string(),
             cores,
-            devices: 0,
             lowered: false,
             suspended: Arc::new(Suspended::default()),
             ending: Arc::new(AtomicBool::new(false)),
@@ -1048,19 +1011,16 @@ struct Room<'a> {
     /// Whether the host admits a job now: no job holds a reservation there,
     /// or its memory pressure is normal.
     admits: bool,
-    /// The unreserved cores that no job behind the ask in line can use: those
-    /// the host has left after the cores that each such job takes there.
-    spare: u32,
 }
 
 /// What each host of <ask> that no job ahead in line waits for (<taken>)
-/// has for the job, given the reservations of <ledger>, the jobs <behind> the
-/// ask in line, and the memory pressure of each host (<pressures>).
+/// has for the job, given the reservations of <ledger> and the memory
+/// pressure of each host (<pressures>).
 fn rooms<'a>(
     ask: &'a Ask,
     ledger: &Ledger,
     pressures: &HashMap<String, Pressure>,
-    (taken, behind): (&[&str], &[&Waiter]),
+    taken: &[&str],
 ) -> Vec<Room<'a>> {
     let reserved = ledger.reserved_on();
     ask.hosts
@@ -1076,30 +1036,21 @@ fn rooms<'a>(
             Room {
                 host,
                 free,
-                cores: free >= host.least(ask.cores(1)),
+                cores: free >= host.least(ask.cores()),
                 admits: used.is_none() || normal,
-                spare: free.saturating_sub(
-                    behind
-                        .iter()
-                        .filter(|waiter| waiter.hosts.contains(&host.host))
-                        .map(|waiter| host.request(waiter.cores))
-                        .sum(),
-                ),
             }
         })
         .collect()
 }
 
-/// Where <ask> goes, out of <rooms>: the host, the cores reserved on it and
-/// the devices the job takes. A host has room when it has
-/// `Capacity::least` cores unreserved and admits the job (`Room::admits`),
-/// and the job takes the devices the host's spare cores cover
-/// (`Ask::devices`) and reserves those devices' cores, or the host's
-/// unreserved cores when they are fewer. The choice: the preferred host when
+/// Where <ask> goes, out of <rooms>: the host and the cores reserved on it. A
+/// host has room when it has `Capacity::least` cores unreserved and admits
+/// the job (`Room::admits`), and the job reserves the cores it asks for, or
+/// the host's unreserved cores when they are fewer. The choice: the preferred host when
 /// it has room for the whole request, else the host with the most unreserved cores (the
 /// first of those in the order of the hosts on a tie). None when no host has
 /// room.
-fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32, usize)> {
+fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32)> {
     let fitting: Vec<&Room> = rooms
         .iter()
         .filter(|room| room.cores && room.admits)
@@ -1108,7 +1059,7 @@ fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32, usize)> {
         .iter()
         .find(|room| {
             Some(room.host.host.as_str()) == ask.preferred
-                && room.free >= room.host.request(ask.cores(ask.simulators))
+                && room.free >= room.host.request(ask.cores())
         })
         .or_else(|| {
             // The first of the hosts with the most free cores.
@@ -1119,11 +1070,9 @@ fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32, usize)> {
                     _ => Some(next),
                 })
         })?;
-    let devices = ask.devices(room.spare);
     Some((
         room.host.host.clone(),
-        room.host.request(ask.cores(devices)).min(room.free),
-        devices,
+        room.host.request(ask.cores()).min(room.free),
     ))
 }
 
@@ -1134,11 +1083,11 @@ fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32, usize)> {
 /// cores. The cores the job gets are `place`'s, on that host with the
 /// suspended jobs' cores counted as free. None when no host has the cores the
 /// other jobs could free.
-fn bump(ask: &Ask, ledger: &Ledger, rooms: &[Room]) -> Option<((String, u32, usize), Vec<Held>)> {
+fn bump(ask: &Ask, ledger: &Ledger, rooms: &[Room]) -> Option<((String, u32), Vec<Held>)> {
     type Key = (usize, bool, std::cmp::Reverse<u32>);
     let mut best: Option<(&Room, Vec<&Held>, Key)> = None;
     for room in rooms {
-        let want = room.host.request(ask.cores(1));
+        let want = room.host.request(ask.cores());
         let deficit = want.saturating_sub(room.free);
         let victims = if deficit == 0 {
             Vec::new()
@@ -1164,7 +1113,6 @@ fn bump(ask: &Ask, ledger: &Ledger, rooms: &[Room]) -> Option<((String, u32, usi
         free: room.free + gained,
         cores: true,
         admits: true,
-        spare: room.spare + gained,
     };
     let placed = place(ask, std::slice::from_ref(&adjusted))?;
     Some((placed, victims.into_iter().cloned().collect()))
@@ -1444,7 +1392,6 @@ impl Reservation {
         dir: &Path,
         path: PathBuf,
         held: &Held,
-        devices: usize,
         stopper: Arc<dyn Stopper>,
         what: &str,
     ) -> Reservation {
@@ -1481,7 +1428,6 @@ impl Reservation {
             path,
             host: held.host.clone(),
             cores: held.cores,
-            devices,
             lowered,
             suspended,
             ending,
@@ -1550,7 +1496,7 @@ fn reserve_polling(
             "{}\t{}\t{}\t{}\t{}\t{}\n",
             ask.standing.priority.word(),
             ask.job.word(),
-            ask.cores(1),
+            ask.cores(),
             field(ask.what),
             field(ask.worktree.unwrap_or("")),
             hosts.join(",")
@@ -1583,12 +1529,7 @@ fn reserve_polling(
                 .iter()
                 .flat_map(|waiter| waiter.hosts.iter().map(String::as_str))
                 .collect();
-            let behind: Vec<&Waiter> = ledger
-                .waiting
-                .iter()
-                .filter(|waiter| waiter.order() > mine)
-                .collect();
-            let rooms = rooms(ask, &ledger, &pressures, (&taken, &behind));
+            let rooms = rooms(ask, &ledger, &pressures, &taken);
             // Read under the ledger's lock, which `pause::set` takes too, so
             // a job that waits in line when builds is paused books nothing.
             // A person's job runs through the pause.
@@ -1600,7 +1541,7 @@ fn reserve_polling(
             } else {
                 place(ask, &rooms).map(|placed| (placed, Vec::new()))
             };
-            if let Some(((host, cores, devices), victims)) = chosen {
+            if let Some(((host, cores), victims)) = chosen {
                 let path = dir.join(format!("reserved.{pid}.{number}"));
                 let id = format!("{pid}.{number}");
                 // The suspended jobs first: a failure on the way leaves marks
@@ -1629,7 +1570,7 @@ fn reserve_polling(
                 };
                 crate::whole_file::write(&path, held.record())?;
                 let reservation =
-                    Reservation::start(&dir, path, &held, devices, (ask.stopper)(&host), ask.what);
+                    Reservation::start(&dir, path, &held, (ask.stopper)(&host), ask.what);
                 booked = Some((reservation, victims));
                 exits = Vec::new();
                 for_pressure = false;
@@ -1650,7 +1591,7 @@ fn reserve_polling(
                             crate::text::counted(
                                 ask.hosts
                                     .iter()
-                                    .map(|host| host.least(ask.cores(1)))
+                                    .map(|host| host.least(ask.cores()))
                                     .min()
                                     .unwrap_or(1) as usize,
                                 "core",

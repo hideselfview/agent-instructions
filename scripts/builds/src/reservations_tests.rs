@@ -32,7 +32,6 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         worktree: None,
         hosts,
         preferred,
-        simulators: 0,
         pressure: &calm,
         stopper: &|_| Recording::standing_by(),
     }
@@ -47,17 +46,11 @@ fn take(places: &Places, ask: &Ask) -> Reservation {
         .expect("nothing stopped the wait")
 }
 
-/// The reservation of <job>, which may boot <simulators> devices, on hosts
+/// The reservation of <job> on hosts
 /// under <pressure>, taken without a wait: a wait fails the test.
-fn take_at_once(
-    places: &Places,
-    hosts: &[Capacity],
-    (job, simulators): (Job, usize),
-    pressure: Pressure,
-) -> Reservation {
+fn take_at_once(places: &Places, hosts: &[Capacity], job: Job, pressure: Pressure) -> Reservation {
     let pressure = |_: &str| Ok(pressure);
     let mut asked = ask(job, hosts, None);
-    asked.simulators = simulators;
     asked.pressure = &pressure;
     reserve_polling(
         places,
@@ -450,7 +443,6 @@ fn a_person_job_runs_on_a_host_under_pressure() {
         &hosts,
         &|_| Recording::standing_by(),
         Standing::of(Priority::Normal, true),
-        0,
         Pressure::Critical,
     );
     assert_eq!(held.host, "mac");
@@ -480,7 +472,7 @@ fn a_host_admits_a_job_only_at_normal_pressure() {
     };
     let admits = |ledger: &Ledger, pressure: Pressure| {
         let pressures = HashMap::from([("mac".to_string(), pressure)]);
-        rooms(&asked, ledger, &pressures, (&[], &[]))[0].admits
+        rooms(&asked, ledger, &pressures, &[])[0].admits
     };
     assert!(admits(&running, Pressure::Normal));
     assert!(!admits(&running, Pressure::Warning));
@@ -496,7 +488,7 @@ fn a_host_at_normal_pressure_starts_every_job_its_cores_cover_at_once() {
     let places = scratch.places();
     let hosts = [capacity("mac", 12)];
     let held: Vec<Reservation> = (0..3)
-        .map(|_| take_at_once(&places, &hosts, (Job::Cargo, 0), Pressure::Normal))
+        .map(|_| take_at_once(&places, &hosts, Job::Cargo, Pressure::Normal))
         .collect();
     assert_eq!(read(&places).unwrap().reserved_on()["mac"], 12);
     drop(held);
@@ -547,71 +539,20 @@ fn a_host_whose_memory_cannot_be_read_fails_the_wait() {
     assert!(read(&places).unwrap().waiting.is_empty());
 }
 
+/// A simulator job books its booking once, for its one device, whatever the
+/// host has free.
 #[test]
-fn a_step_reserves_the_cores_of_each_simulator_device_it_may_boot() {
-    let scratch = Scratch::new("cores-devices");
+fn a_simulator_step_books_its_cores_once_for_its_one_device() {
+    let scratch = Scratch::new("cores-device");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
-    let held = take_at_once(&places, &hosts, (Job::Simulator, 3), Pressure::Normal);
-    assert_eq!((held.cores, held.devices), (3 * JOB_CORES, 3));
+    let held = take_at_once(&places, &hosts, Job::Simulator, Pressure::Normal);
+    assert_eq!(held.cores, JOB_CORES);
 }
 
-/// A cargo run that waits behind every job placed now: its record in the
-/// ledger, which a test wrote.
-fn queue_cargo(places: &Places, host: &str) {
-    let dir = dir_of(places);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join(format!(
-            "waiting.{:040}.{}.0",
-            u128::MAX,
-            std::process::id()
-        )),
-        format!("normal\tcargo\t4\ta test\t\t{host}\n"),
-    )
-    .unwrap();
-}
-
-/// The devices that a shots step of three takes on a host of <cores> cores
-/// that <held> cargo runs hold, with a cargo run queued when <queued> is set.
-fn shots_devices(name: &str, cores: u32, held: usize, queued: bool) -> usize {
-    let scratch = Scratch::new(name);
-    let places = scratch.places();
-    let hosts = [capacity("mac", cores)];
-    let _running: Vec<_> = (0..held)
-        .map(|_| take(&places, &ask(Job::Cargo, &hosts, None)))
-        .collect();
-    if queued {
-        queue_cargo(&places, "mac");
-    }
-    take_at_once(&places, &hosts, (Job::Simulator, 3), Pressure::Normal).devices
-}
-
-/// A shots step takes extra devices only from cores that no waiting job can
-/// use: an idle host with nothing queued gives all three, a queued cargo run
-/// keeps its cores, and a host with two cargo runs gives the one device its
-/// free cores hold.
-macro_rules! shots_devices_are {
-    ($($name:ident: ($held:expr, $queued:expr) => $devices:expr,)*) => {
-        $(
-            #[test]
-            fn $name() {
-                assert_eq!(shots_devices(stringify!($name), 14, $held, $queued), $devices);
-            }
-        )*
-    };
-}
-
-shots_devices_are! {
-    an_idle_host_gives_a_shots_step_three_devices: (0, false) => 3,
-    a_queued_cargo_run_keeps_its_cores_from_a_shots_step: (0, true) => 2,
-    two_cargo_runs_leave_a_shots_step_the_one_device_its_cores_hold: (2, false) => 1,
-}
-
-/// A job books its number of cores, and a simulator job books it for each
-/// device it boots.
+/// A job books its number of cores.
 #[test]
-fn a_job_books_the_number_in_its_booking_for_itself_and_for_each_device() {
+fn a_job_books_the_number_in_its_booking() {
     let scratch = Scratch::new("cores-booking");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
@@ -621,9 +562,7 @@ fn a_job_books_the_number_in_its_booking_for_itself_and_for_each_device() {
     assert_eq!(take(&places, &asked).cores, 1);
     let mut shots = ask(Job::Simulator, &hosts, None);
     shots.booking = &one;
-    shots.simulators = 3;
-    let held = take(&places, &shots);
-    assert_eq!((held.cores, held.devices), (3, 3));
+    assert_eq!(take(&places, &shots).cores, 1);
     let ledger = read(&places).unwrap();
     assert!(
         ledger
@@ -631,40 +570,9 @@ fn a_job_books_the_number_in_its_booking_for_itself_and_for_each_device() {
             .iter()
             .all(|held| held.from == "`--cores 1`")
     );
-    // The 10 cores left start a cargo run that arrives later at once.
-    let later = take_at_once(&places, &hosts, (Job::Cargo, 0), Pressure::Normal);
+    // The 12 cores left start a cargo run that arrives later at once.
+    let later = take_at_once(&places, &hosts, Job::Cargo, Pressure::Normal);
     assert_eq!(later.cores, JOB_CORES);
-}
-
-/// The devices and cores that a shots step of <scenes> scenes books with
-/// `cores shots ios 1` on this Mac, which has 14 cores and keeps 3 devices.
-fn shots_step_books(scenes: usize) -> (usize, u32) {
-    let scratch = Scratch::new("cores-scenes");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let one = Booking::listed("shots", "ios", 1).unwrap();
-    let mut shots = ask(Job::Simulator, &hosts, None);
-    shots.booking = &one;
-    shots.simulators = simulators_asked(scenes, || Ok(3)).unwrap();
-    let held = take(&places, &shots);
-    (held.devices, held.cores)
-}
-
-/// A shots step books the cores of the devices its host keeps, not of its
-/// scenes.
-#[test]
-fn a_shots_step_of_14_scenes_books_the_3_devices_its_host_keeps() {
-    assert_eq!(shots_step_books(14), (3, 3));
-}
-
-#[test]
-fn a_shots_step_of_2_scenes_books_2_devices() {
-    assert_eq!(shots_step_books(2), (2, 2));
-}
-
-#[test]
-fn a_step_that_takes_no_pictures_does_not_read_its_hosts_devices() {
-    assert_eq!(simulators_asked(0, || panic!("read")).unwrap(), 0);
 }
 
 /// A job asked while builds is paused says so and books nothing; it books
@@ -1030,9 +938,9 @@ fn only_a_person_job_books_other_numbers_of_cores() {
     assert_eq!(person.cores, 6);
 }
 
-/// A person's simulator step books one core for each device.
+/// A person's simulator step books one core, for its device.
 #[test]
-fn a_person_simulator_step_books_one_core_for_each_device() {
+fn a_person_simulator_step_books_one_core() {
     let scratch = Scratch::new("bump-simulator");
     let places = scratch.places();
     let hosts = [capacity("mac", 8)];
@@ -1043,25 +951,21 @@ fn a_person_simulator_step_books_one_core_for_each_device() {
         &hosts,
         &stopper,
         Standing::of(Priority::Normal, true),
-        2,
         Pressure::Normal,
     );
-    assert_eq!((held.cores, held.devices), (2, 2));
+    assert_eq!(held.cores, 1);
 }
 
-/// A simulator job of <simulators> devices at <standing>, on hosts under
-/// <pressure>.
+/// A simulator job at <standing>, on hosts under <pressure>.
 fn take_with(
     places: &Places,
     hosts: &[Capacity],
     stopper: &(dyn Fn(&str) -> Arc<dyn crate::job_signal::Stopper> + Sync),
     standing: Standing,
-    simulators: usize,
     pressure: Pressure,
 ) -> Reservation {
     let pressure = |_: &str| Ok(pressure);
     let mut asked = ask(Job::Simulator, hosts, None);
-    asked.simulators = simulators;
     asked.pressure = &pressure;
     asked.standing = standing;
     asked.stopper = stopper;

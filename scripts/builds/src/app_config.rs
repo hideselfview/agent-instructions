@@ -21,10 +21,9 @@
 //! A `cores <kind> <name> <N>` line says how many cores (1, 2 or 4) the jobs of
 //! a kind book while they run (reservations.rs `Booking`): `cores step
 //! <step>` for a step, `cores test <app>[:<program>]` for the runs of a test
-//! line, `cores shots <app>` for each device a run of the app's `shots` line
-//! may boot, and `cores cargo <subcommand>`, `cores lake <subcommand>` and
-//! `cores remote <program>` for the commands that book cores for a job in the
-//! repo. Every `step`, `test` and `shots` line needs its `cores` line, and a
+//! line, `cores shots <app>` for a run of the app's `shots` line, and `cores
+//! cargo <subcommand>`, `cores lake <subcommand>` and `cores remote
+//! <program>` for the commands that book cores for a job in the repo. Every `step`, `test` and `shots` line needs its `cores` line, and a
 //! job with no line books nothing and is refused (`Config::booking`).
 //!
 //! An `app <name> <platform>` line names an app and its platform, which the
@@ -668,8 +667,7 @@ pub struct Step {
     /// True for a step a `ci-only` line names: only CI runs it, and
     /// `builds app-build` refuses it.
     pub ci_only: bool,
-    /// The cores the step books, for each device it boots (its `cores step`
-    /// line, or the `cores test` or `cores shots` line of the line that runs
+    /// The cores the step books (its `cores step` line, or the `cores test` or `cores shots` line of the line that runs
     /// it).
     pub booking: crate::reservations::Booking,
     /// The device type of the host's iOS simulator device that the step's

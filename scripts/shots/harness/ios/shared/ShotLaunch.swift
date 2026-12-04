@@ -2,8 +2,8 @@ import CoreGraphics
 
 /// What the UI test and the shots host app say to each other. The UI test
 /// launches the host once with the checker's `BUILDS_SHOTS_*` variables. The
-/// host answers with a mark that lists the scenes of its share, then shows
-/// each of those scenes in turn, answering each with its marks: an
+/// host answers with a mark that lists the scenes the request selects, then
+/// shows each of those scenes in turn, answering each with its marks: an
 /// accessibility element of a window of its own, which no alert or sheet of
 /// the scene hides, and which the element list leaves out. After each
 /// answer, the host waits for the UI test to post `next`, then takes down
@@ -13,9 +13,8 @@ enum ShotLaunch {
     static let variablePrefix = "BUILDS_SHOTS_"
 
     /// The identifier of the mark that lists the scenes the launch shows,
-    /// in the order it shows them: those the request selects, of the
-    /// request's slice when it names one. The mark's label gives their ids,
-    /// one a line.
+    /// in the order it shows them: those the request selects. The mark's
+    /// label gives their ids, one a line.
     static let listed = "builds.shots.listed"
 
     /// The identifier of the mark that says why the host could not list the

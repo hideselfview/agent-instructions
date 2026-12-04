@@ -3,9 +3,9 @@ import UIKit
 
 /// The shots host app: an app target that the app's repo builds only for its
 /// shots, which compiles the app's views, its scenes and this harness. The
-/// UI test's `ShotRunner` launches it once on each simulator device, and the
-/// launch lists the scenes of the device's share, then shows each of them in
-/// turn, answering each with its marks (`ShotLaunch`).
+/// UI test's `ShotRunner` launches it once, and the launch lists the scenes
+/// the request selects, then shows each of them in turn, answering each with
+/// its marks (`ShotLaunch`).
 ///
 /// The app's `@main` type calls `ShotHost.main(<scenes>, in: <look>)`. The
 /// target's Info.plist declares a scene manifest
