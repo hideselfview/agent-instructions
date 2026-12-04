@@ -248,6 +248,7 @@ fn a_capturing_run_keeps_what_the_command_printed_on_both_streams() {
                 line_with: None,
                 each_line: None,
                 suspended: None,
+                overrun: None,
             }
         ),
         Err(Fail::Exit(4))
@@ -273,6 +274,7 @@ fn a_watching_run_keeps_the_first_line_that_holds_the_text() {
                 line_with: Some((&["plugin failed"], &found)),
                 each_line: None,
                 suspended: None,
+                overrun: None,
             },
         );
         found.lock().unwrap().clone()
@@ -310,6 +312,7 @@ fn a_reading_run_gives_each_line_to_its_reader() {
             line_with: None,
             each_line: Some(&each),
             suspended: None,
+            overrun: None,
         },
     )
     .unwrap();
@@ -657,6 +660,7 @@ fn a_command_that_keeps_printing_runs_past_its_limit_and_one_gone_quiet_does_not
         line_with: None,
         each_line: Some(&each),
         suspended: None,
+        overrun: None,
     };
     let mut printing = Command::new("sh");
     printing.args([
@@ -1388,4 +1392,39 @@ fn a_build_that_drives_the_ui_takes_a_host_whose_automation_mode_asks_for_no_pas
     let held = take(&asking);
     assert_eq!(held.checkout, "m2:app-2", "m2 needs no password");
     held.release();
+}
+
+/// A command that keeps printing is stopped once the run's overrun watch names
+/// an overrun, after the sample, and the watch says why.
+#[test]
+fn an_overrun_stops_a_command_that_keeps_printing_after_its_sample() {
+    let mut start = Command::new("sh");
+    start.args(["-c", "while true; do echo busy; sleep 0.1; done"]);
+    let watch = OverrunWatch::new(Some(Arc::new(|| Some("a test ran long".to_string()))));
+    let keep = Keep {
+        overrun: Some(Arc::new(Overrun::new(&watch, || "sampled".to_string()))),
+        ..Keep::default()
+    };
+    let within = run_in_group_keeping(start, "sh", Some(Duration::from_secs(60)), keep).unwrap();
+    assert!(matches!(within, Within::TimedOut));
+    assert_eq!(
+        watch.stopped(),
+        Some(Stopped::Overrun("a test ran long; sampled".to_string()))
+    );
+}
+
+/// A command that goes quiet for its limit is sampled before it is stopped,
+/// and the watch keeps the sample's words.
+#[test]
+fn a_quiet_command_is_sampled_before_it_is_stopped() {
+    let mut start = Command::new("sh");
+    start.args(["-c", "sleep 30"]);
+    let watch = OverrunWatch::new(None);
+    let keep = Keep {
+        overrun: Some(Arc::new(Overrun::new(&watch, || "sampled".to_string()))),
+        ..Keep::default()
+    };
+    let within = run_in_group_keeping(start, "sh", Some(Duration::from_millis(300)), keep).unwrap();
+    assert!(matches!(within, Within::TimedOut));
+    assert_eq!(watch.stopped(), Some(Stopped::Quiet("sampled".to_string())));
 }

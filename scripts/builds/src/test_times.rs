@@ -29,6 +29,11 @@ use crate::lock::EachLine;
 /// How long an idle wait or an event wait may last before the run reports it.
 pub const STALL_SECONDS: f64 = 3.0;
 
+/// How far past its limit a test that has not ended runs before the run is
+/// stopped: the time xcodebuild may take to print the line that ends a test
+/// that is within its limit, which `breaches` then reads.
+pub const OVERRUN_MARGIN: Duration = Duration::from_secs(30);
+
 /// How many of the slowest tests and steps a report lists.
 const LISTED: usize = 5;
 
@@ -95,6 +100,8 @@ impl TestTime {
 /// The test that has started and not ended.
 struct Running {
     name: String,
+    /// When this process read the start line.
+    started: std::time::Instant,
     /// Each activity's start, in seconds since the test started.
     activities: Vec<(f64, String)>,
 }
@@ -115,6 +122,11 @@ pub struct TestTimes(Arc<Mutex<Read>>);
 impl TestTimes {
     /// Reads one line, without its newline.
     pub fn line(&self, text: &str) {
+        self.line_at(text, std::time::Instant::now());
+    }
+
+    /// `line`, with <now> the time the line came.
+    fn line_at(&self, text: &str, now: std::time::Instant) {
         let mut read = self.0.lock().expect("no panic holding it");
         let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{200b}');
         match swift_testing_end(text) {
@@ -133,6 +145,7 @@ impl TestTimes {
                 CaseLine::Started(name) => {
                     read.running = Some(Running {
                         name,
+                        started: now,
                         activities: Vec::new(),
                     });
                 }
@@ -171,6 +184,32 @@ impl TestTimes {
     /// came.
     pub fn unread(&self) -> Vec<String> {
         self.0.lock().expect("no panic holding it").unread.clone()
+    }
+
+    /// The test that began and has not ended, when it has run past its limit
+    /// by `OVERRUN_MARGIN`: a test that waits on something that never comes
+    /// prints nothing more, and the run's own limit on quiet is longer than
+    /// the time any test of the line may take. Only the run's output tells
+    /// when a test began, so a kind of run that prints no start line (Swift
+    /// Testing, nextest, a JUnit report) is never named here.
+    pub fn overrun(&self, limits: &TestLimits) -> Option<String> {
+        self.overrun_at(limits, std::time::Instant::now())
+    }
+
+    /// `overrun` as of <now>.
+    fn overrun_at(&self, limits: &TestLimits, now: std::time::Instant) -> Option<String> {
+        let read = self.0.lock().expect("no panic holding it");
+        let running = read.running.as_ref()?;
+        let limit = limits.for_test(&running.name);
+        let ran = now.saturating_duration_since(running.started);
+        (ran > limit + OVERRUN_MARGIN).then(|| {
+            format!(
+                "{} began {:.0} s ago and has not ended, past the limit of {} a test",
+                running.name,
+                ran.as_secs_f64(),
+                show_duration(limit)
+            )
+        })
     }
 
     /// The tests the step ran, in the order they ended.

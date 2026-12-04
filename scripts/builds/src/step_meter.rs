@@ -94,17 +94,89 @@ impl Measured {
     }
 }
 
-/// What a step's hold watches.
+/// Which processes are a step's: those of its user that carry its reservation
+/// or run a program from its checkout.
 #[derive(Clone, Debug)]
-pub struct Watch {
-    /// The hold's pid, the root of the step's tree.
-    pub root: i32,
+pub struct StepId {
     /// The user whose processes the step's are.
     pub uid: u32,
     /// The step's reservation id (job_signal.rs).
     pub reservation: String,
     /// The step's checkout, as given and with its links resolved.
     pub checkout: Vec<PathBuf>,
+}
+
+impl StepId {
+    /// The step with <reservation> in <checkout>, run by this user. Fails
+    /// when the checkout's links do not resolve.
+    pub fn new(reservation: String, checkout: &Path) -> Result<StepId> {
+        let real = std::fs::canonicalize(checkout)
+            .context(|| format!("resolving {}", checkout.display()))?;
+        let mut paths = vec![checkout.to_path_buf()];
+        if real != checkout {
+            paths.push(real);
+        }
+        Ok(StepId {
+            // SAFETY: getuid reads this process's user and cannot fail.
+            uid: unsafe { libc::getuid() },
+            reservation,
+            checkout: paths,
+        })
+    }
+
+    /// Whether a process of the user whose environment carries <reservation>
+    /// (None when it reads none) and whose arguments are <args> is the step's.
+    fn owns(&self, reservation: Option<&std::ffi::OsStr>, args: &[String]) -> bool {
+        reservation.is_some_and(|id| id.to_string_lossy() == self.reservation)
+            || args.first().is_some_and(|program| {
+                self.checkout
+                    .iter()
+                    .any(|top| Path::new(program).starts_with(top))
+            })
+    }
+
+    /// The pids of the step's processes now, apart from builds' own, and why
+    /// each process of the user whose arguments did not read is not among
+    /// them: each process that carries the step's reservation or runs a
+    /// program from its checkout, and everything below them, parents first.
+    /// The step's hold is not among them, since the hold is a builds process.
+    pub fn processes(&self, reader: &dyn Reader) -> Result<(Vec<i32>, Vec<String>)> {
+        let processes = reader.processes()?;
+        let mut roots = Vec::new();
+        let mut unread = Vec::new();
+        for process in &processes.list {
+            if process.uid != self.uid {
+                continue;
+            }
+            match reader.args(process.pid) {
+                Ok(Some(args)) => {
+                    let environment = reader.environment(process.pid);
+                    let reservation = environment.as_deref().and_then(|environment| {
+                        crate::procs::environment_value(environment, crate::job_signal::VARIABLE)
+                    });
+                    if self.owns(reservation, &args) {
+                        roots.push(process.pid);
+                    }
+                }
+                Ok(None) => {}
+                Err(why) => unread.push(why),
+            }
+        }
+        let pids = processes
+            .descendants_parents_first(roots.into_iter())
+            .into_iter()
+            .filter(|pid| processes.get(*pid).is_some_and(|p| p.name != "builds"))
+            .collect();
+        Ok((pids, unread))
+    }
+}
+
+/// What a step's hold watches.
+#[derive(Clone, Debug)]
+pub struct Watch {
+    /// The hold's pid, the root of the step's tree.
+    pub root: i32,
+    pub step: StepId,
     /// The id of the simulator device the step leased.
     pub simulator: Option<String>,
     pub gradle: bool,
@@ -132,18 +204,9 @@ impl Watch {
         };
         // A step that leases no simulator device has no such variable.
         let simulator = text(crate::simulator::VARIABLE)?;
-        let real = std::fs::canonicalize(checkout)
-            .context(|| format!("resolving {}", checkout.display()))?;
-        let mut paths = vec![checkout.to_path_buf()];
-        if real != checkout {
-            paths.push(real);
-        }
         Ok(Some(Watch {
             root,
-            // SAFETY: getuid reads this process's user and cannot fail.
-            uid: unsafe { libc::getuid() },
-            reservation,
-            checkout: paths,
+            step: StepId::new(reservation, checkout)?,
             simulator,
             gradle: text(GRADLE_VARIABLE)?.as_deref() == Some("1"),
             since,
@@ -284,14 +347,7 @@ impl Meter {
         {
             return Ok(Kind::Gradle);
         }
-        let own = reservation.is_some_and(|id| id.to_string_lossy() == self.watch.reservation);
-        let from_checkout = args.first().is_some_and(|program| {
-            self.watch
-                .checkout
-                .iter()
-                .any(|top| Path::new(program).starts_with(top))
-        });
-        Ok(if own || from_checkout {
+        Ok(if self.watch.step.owns(reservation, &args) {
             Kind::Step
         } else {
             Kind::Outside
@@ -308,7 +364,7 @@ impl Meter {
             let candidate = process.ppid == 1
                 || (self.watch.gradle && process.name == "java")
                 || process.name == "launchd_sim";
-            if process.uid != self.watch.uid || process.pid == self.watch.root || !candidate {
+            if process.uid != self.watch.step.uid || process.pid == self.watch.root || !candidate {
                 continue;
             }
             let key = (process.pid, process.started);

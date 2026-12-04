@@ -86,9 +86,11 @@ impl Reader for Host {
 fn watch(simulator: Option<&str>, gradle: bool) -> Watch {
     Watch {
         root: ROOT,
-        uid: ME,
-        reservation: "r7".to_string(),
-        checkout: vec![PathBuf::from("/w/side-1")],
+        step: StepId {
+            uid: ME,
+            reservation: "r7".to_string(),
+            checkout: vec![PathBuf::from("/w/side-1")],
+        },
         simulator: simulator.map(str::to_string),
         gradle,
         since: SINCE,
@@ -316,10 +318,7 @@ fn a_look_here_reads_the_memory_of_the_roots_child() {
         .unwrap();
     let mut meter = Meter::new(Watch {
         root: std::process::id() as i32,
-        // SAFETY: getuid reads this process's user and cannot fail.
-        uid: unsafe { libc::getuid() },
-        reservation: "none".to_string(),
-        checkout: Vec::new(),
+        step: StepId::new("none".to_string(), &std::env::temp_dir()).unwrap(),
         simulator: None,
         gradle: false,
         since: crate::app_timing::now(),

@@ -308,6 +308,17 @@ The spec uses these words:
 - A test or step that runs past the time the repo's `.app-build` gives it fails
   the build. A wait of 3 seconds or more inside a test shows as a stall, even
   when the test passes.
+- An XCTest test that has begun and has not ended 30 seconds after its
+  `.app-build` time stops the step while the step still prints (the output of
+  Swift Testing, nextest and JUnit runs shows no test beginning, so only the
+  quiet limit stops a hung test of those): builds samples the step's processes,
+  kills the step's process group, names the test, and fails the build, so a test
+  that waits on something that never comes does not hold the lane until the
+  step's quiet limit. A step that prints nothing for its limit is stopped the
+  same way, with the sample.
+- A Mac shots scene that waits on something that never comes fails within 90
+  seconds, and its failure names the scene and what it waited for, and the run
+  goes on to the next scene.
 - A build may run tests that open windows on this Mac, where they show on the
   person's screen (decision #485 of project builds).
 - A build never runs a step that opens windows or drives the UI (XCTest UI

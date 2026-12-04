@@ -269,6 +269,11 @@ pub fn cmd_programs(
     args: &crate::args::Args,
 ) -> Result<()> {
     let home = &places.home;
+    if let [sample] = args.positional()
+        && sample == "sample"
+    {
+        return sample_step(places, args);
+    }
     let [_hold, _dashes, command @ ..] = args.positional() else {
         fail!("{}", crate::command::Command::Programs.usage_text());
     };
@@ -308,6 +313,107 @@ pub fn cmd_programs(
         None => {}
     }
     std::process::exit(crate::fail::exit_code(status))
+}
+
+/// How long `sample` watches each process.
+const SAMPLE_SECONDS: &str = "3";
+
+/// `builds programs sample --reservation ID --checkout PATH`: runs `sample`
+/// on each process the step with that reservation in that checkout has now,
+/// in parallel, writes each report to a file in `hangs` in this host's builds
+/// root, and prints each file's path on a line. A process it could not read
+/// or sample prints `failed: <why>`. A build that stops a hung step runs it
+/// first, on the step's host, so the report shows where each process waited.
+fn sample_step(places: &crate::places::Places, args: &crate::args::Args) -> Result<()> {
+    let reservation = args.require("reservation")?;
+    let checkout = args.require("checkout")?;
+    let out = places.root.join(SAMPLES_FOLDER);
+    let step = crate::step_meter::StepId::new(reservation.to_string(), Path::new(checkout))?;
+    let (processes, unread) = step.processes(&crate::step_meter::Here)?;
+    std::fs::create_dir_all(&out).context(|| format!("making {}", out.display()))?;
+    let now = crate::app_timing::now();
+    let mut running = Vec::new();
+    for pid in processes {
+        let file = out.join(format!("hung-step-{reservation}-{now}-{pid}.txt"));
+        let child = std::process::Command::new("/usr/bin/sample")
+            .arg(pid.to_string())
+            .arg(SAMPLE_SECONDS)
+            .arg("-file")
+            .arg(&file)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .context(|| format!("running sample on process {pid}"))?;
+        running.push((pid, file, child));
+    }
+    for why in unread {
+        crate::output::answer(format!("{SAMPLE_FAILED}{why}\n"));
+    }
+    for (pid, file, mut child) in running {
+        let status = child
+            .wait()
+            .context(|| format!("waiting for sample of process {pid}"))?;
+        if status.success() && file.exists() {
+            crate::output::answer(format!("{}\n", file.display()));
+        } else {
+            crate::output::answer(format!(
+                "{SAMPLE_FAILED}sample of process {pid} ended with {status}\n"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What a line of `sample_step`'s output starts with for a process it could
+/// not read or sample.
+const SAMPLE_FAILED: &str = "failed: ";
+
+/// The folder of a host's builds root where `builds programs sample` writes
+/// its reports.
+pub const SAMPLES_FOLDER: &str = "hangs";
+
+/// The command that samples, with the builds in the folder <there>, the
+/// processes of the step with <reservation> in <checkout>.
+pub fn sample_words(there: &str, reservation: &str, checkout: &str) -> Vec<String> {
+    [
+        &format!("{there}/builds"),
+        "programs",
+        "sample",
+        "--reservation",
+        reservation,
+        "--checkout",
+        checkout,
+    ]
+    .iter()
+    .map(|word| word.to_string())
+    .collect()
+}
+
+/// What a sample of a hung step says for the build's message: the files it
+/// kept and each process it could not sample, or why it could not run.
+pub fn sample_said(ran: std::result::Result<String, String>) -> String {
+    let printed = match ran {
+        Ok(printed) => printed,
+        Err(why) => return format!("sampling its processes failed: {why}"),
+    };
+    let (failed, files): (Vec<&str>, Vec<&str>) = printed
+        .lines()
+        .filter(|line| !line.is_empty())
+        .partition(|line| line.starts_with(SAMPLE_FAILED));
+    let mut said = Vec::new();
+    if !files.is_empty() {
+        said.push(format!(
+            "samples of its processes are in {}",
+            files.join(", ")
+        ));
+    }
+    for line in &failed {
+        said.push(line.trim_start_matches(SAMPLE_FAILED).to_string());
+    }
+    if said.is_empty() {
+        said.push("the step had no process to sample".to_string());
+    }
+    said.join("; ")
 }
 
 /// <command>, run under the `builds programs hold` of the folder <there>.

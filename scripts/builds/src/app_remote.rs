@@ -566,6 +566,34 @@ impl<'a> RemoteApp<'a> {
         self.checkout.run_in_group(start, name, limit, keep)
     }
 
+    /// What samples the processes of the step with <reservation> on the host,
+    /// for a run that stops the step as hung (`lock::Overrun`): it runs
+    /// `builds programs sample` there and says where the reports are, or why
+    /// there are none.
+    pub fn sampler(
+        &mut self,
+        pinned: &crate::programs::Pinned,
+        reservation: &str,
+    ) -> Result<impl Fn() -> String + Send + Sync + use<>> {
+        let there = self.programs_on_host(pinned)?;
+        let worktree = self.locate()?;
+        let (ssh, host) = (self.ssh().clone(), self.host.clone());
+        let script = shell_line(&crate::programs::sample_words(
+            &there,
+            reservation,
+            &worktree,
+        ));
+        Ok(move || {
+            let said = crate::programs::sample_said(crate::host::output_at(
+                &ssh,
+                &host,
+                &script,
+                "sampling the hung step",
+            ));
+            format!("on host {}, {said}", host.name)
+        })
+    }
+
     /// <command>, run under the build's builds <pinned> on the host:
     /// `<folder>/builds programs hold -- <command>`, where <folder> is the
     /// host's folder of its version (programs.rs). The function copies the

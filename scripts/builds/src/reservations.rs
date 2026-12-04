@@ -566,12 +566,18 @@ pub struct Reservation {
 }
 
 impl Reservation {
+    /// The id that marks the job's processes in their environment
+    /// (job_signal.rs).
+    pub fn id(&self) -> String {
+        id_of(&self.path)
+    }
+
     /// The variables that give the job's commands its cores (`VARIABLE`) and
     /// mark its processes as the job's (job_signal.rs `VARIABLE`).
     pub fn variables(&self) -> [(&'static str, String); 2] {
         [
             (VARIABLE, self.cores.to_string()),
-            (crate::job_signal::VARIABLE, id_of(&self.path)),
+            (crate::job_signal::VARIABLE, self.id()),
         ]
     }
 

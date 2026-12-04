@@ -1963,7 +1963,75 @@ pub struct Keep<'a> {
     /// When the job's commands stood still, which the command's time limit
     /// leaves out of its quiet time.
     pub suspended: Option<Arc<crate::reservations::Suspended>>,
+    /// What stops the command while it still prints.
+    pub overrun: Option<Arc<Overrun>>,
 }
+
+/// Why a run stopped its command, with the words of the sample it took first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// The watch named an overrun: a test that began and has not ended within
+    /// its limit.
+    Overrun(String),
+    /// The command printed nothing for its limit.
+    Quiet(String),
+}
+
+/// What a run asks while its command prints, and what it records when it
+/// stops the command. The caller keeps a clone to read `stopped` after the
+/// run.
+#[derive(Clone)]
+pub struct OverrunWatch {
+    /// Names the overrun once there is one; None for a command with no
+    /// time of its work to check.
+    pub check: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
+    stopped: Arc<Mutex<Option<Stopped>>>,
+}
+
+impl OverrunWatch {
+    pub fn new(check: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>) -> OverrunWatch {
+        OverrunWatch {
+            check,
+            stopped: Arc::default(),
+        }
+    }
+
+    /// Why the run stopped the command; None when it did not.
+    pub fn stopped(&self) -> Option<Stopped> {
+        self.stopped
+            .lock()
+            .expect("no thread panicked holding it")
+            .clone()
+    }
+
+    fn stop(&self, why: Stopped) {
+        *self.stopped.lock().expect("no thread panicked holding it") = Some(why);
+    }
+}
+
+/// An `OverrunWatch` with what a run calls when it names an overrun: `sample`
+/// keeps where the command's processes wait and says where, and the run then
+/// stops the command's group as it does for a quiet one.
+pub struct Overrun {
+    watch: OverrunWatch,
+    sample: Box<dyn Fn() -> String + Send + Sync>,
+}
+
+impl Overrun {
+    pub fn new(
+        watch: &OverrunWatch,
+        sample: impl Fn() -> String + Send + Sync + 'static,
+    ) -> Overrun {
+        Overrun {
+            watch: watch.clone(),
+            sample: Box::new(sample),
+        }
+    }
+}
+
+/// How often a run asks its `Overrun` whether the command has run past its
+/// time.
+const OVERRUN_EVERY: Duration = Duration::from_secs(1);
 
 impl Keep<'_> {
     fn anything(&self) -> bool {
@@ -2177,6 +2245,7 @@ fn run_group(
     let (ended, over) = channel::<()>();
     let timed_out = Arc::new(AtomicBool::new(false));
     let suspended = keep.suspended.clone();
+    let overrun = keep.overrun.clone();
     let watcher = limit.map(|limit| {
         let timed_out = timed_out.clone();
         let last_output = last_output.clone();
@@ -2191,10 +2260,27 @@ fn run_group(
                     None => last.elapsed(),
                 };
                 let Some(left) = limit.checked_sub(quiet).filter(|left| !left.is_zero()) else {
+                    if let Some(overrun) = &overrun {
+                        overrun.watch.stop(Stopped::Quiet((overrun.sample)()));
+                    }
                     break;
                 };
-                if over.recv_timeout(left) != Err(RecvTimeoutError::Timeout) {
+                let wait = match &overrun {
+                    Some(overrun) if overrun.watch.check.is_some() => left.min(OVERRUN_EVERY),
+                    _ => left,
+                };
+                if over.recv_timeout(wait) != Err(RecvTimeoutError::Timeout) {
                     return Ok(());
+                }
+                if let Some(overrun) = &overrun
+                    && let Some(check) = &overrun.watch.check
+                    && let Some(what) = check()
+                {
+                    let sampled = (overrun.sample)();
+                    overrun
+                        .watch
+                        .stop(Stopped::Overrun(format!("{what}; {sampled}")));
+                    break;
                 }
             }
             timed_out.store(true, Ordering::SeqCst);

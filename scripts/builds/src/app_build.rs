@@ -885,19 +885,24 @@ fn refused_after(said: &str) -> AppFault {
 /// What a step's run keeps of its output: all of it for a shots run, whose
 /// findings the shots cache holds (<all>), the first line saying the host
 /// failed the step when the lane watches for one (<fault>), and each line
-/// for <read>.
+/// for <read>. The run also stops the step once <overrun> names an overrun,
+/// and when it printed nothing for its limit, after <sample> has kept where
+/// the step's processes wait.
 fn keep_for<'a>(
     kind: StepKind,
     all: &'a lock::Captured,
     fault: Option<&'a Found>,
     read: &'a lock::EachLine,
     reservation: &crate::reservations::Reservation,
+    overrun: &lock::OverrunWatch,
+    sample: impl Fn() -> String + Send + Sync + 'static,
 ) -> Keep<'a> {
     Keep {
         all: (kind == StepKind::Shots).then_some(all),
         line_with: fault.map(|found| (HOST_FAULT_TEXTS, found)),
         each_line: Some(read),
         suspended: Some(reservation.suspended()),
+        overrun: Some(Arc::new(lock::Overrun::new(overrun, sample))),
     }
 }
 
@@ -1006,7 +1011,9 @@ trait StepRunner {
     /// <simulator> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
     /// reader. The step runs with the cores of its <reservation> in `BUILDS_CORES` and the
-    /// reservation's id, which marks its processes (job_signal.rs).
+    /// reservation's id, which marks its processes (job_signal.rs). With
+    /// <overrun>, the run stops the step once the watch names an overrun,
+    /// after it has kept a sample of the step's processes.
     #[allow(clippy::too_many_arguments)]
     fn run(
         &mut self,
@@ -1017,6 +1024,7 @@ trait StepRunner {
         reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
+        overrun: &lock::OverrunWatch,
     ) -> Result<Within>;
 }
 
@@ -1167,10 +1175,25 @@ impl StepRunner for LocalSteps<'_> {
         reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
+        overrun: &lock::OverrunWatch,
     ) -> Result<Within> {
         let (top, shots) = (self.top, self.shots);
         let kept = lock::Captured::default();
-        let keep = keep_for(kind, &kept, fault, read, reservation);
+        let sampler = {
+            let (system, id) = (self.system.clone(), reservation.id());
+            let script = crate::app_remote::shell_line(&crate::programs::sample_words(
+                &self.programs.to_string_lossy(),
+                &id,
+                &top.to_string_lossy(),
+            ));
+            move || {
+                crate::programs::sample_said(
+                    crate::host::output_here(&system, &script, "sampling the hung step")
+                        .map_err(|error| error.text()),
+                )
+            }
+        };
+        let keep = keep_for(kind, &kept, fault, read, reservation, overrun, sampler);
         let (mut command, _writing) = if takes_pictures(step) {
             (shots.local_command(step), Some(shots.writing()?))
         } else {
@@ -1287,6 +1310,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
         reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
+        overrun: &lock::OverrunWatch,
     ) -> Result<Within> {
         // A step that booked this Mac's record runs in the checkout's copy
         // here (`device_host`).
@@ -1303,7 +1327,16 @@ impl StepRunner for RemoteSteps<'_, '_> {
                 system: &system,
                 programs: with.programs.dir(),
             }
-            .run(step, limit, kind, simulator, reservation, fault, read);
+            .run(
+                step,
+                limit,
+                kind,
+                simulator,
+                reservation,
+                fault,
+                read,
+                overrun,
+            );
             let top = copy.top.clone();
             return bring_back(ran, || {
                 copy_results(&top, with.results, &self.remote.local_folder())
@@ -1319,6 +1352,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
             self.with,
             fault,
             read,
+            overrun,
         )
     }
 }
@@ -1429,6 +1463,19 @@ fn run_steps_with(
             timed(text);
             measured(text);
         });
+        // A test that began and has not ended within its limit stops the
+        // step while it still prints, which the quiet limit never does. Every
+        // step has the watch, which samples a step stopped for its quiet.
+        let check = step
+            .tests
+            .as_ref()
+            .and_then(|run| run.limits.clone())
+            .map(|limits| {
+                let times = times.clone();
+                Arc::new(move || times.overrun(&limits))
+                    as Arc<dyn Fn() -> Option<String> + Send + Sync>
+            });
+        let overrun = lock::OverrunWatch::new(check);
         let outcome = runner.run(
             step,
             limit,
@@ -1437,6 +1484,7 @@ fn run_steps_with(
             &reservation,
             watch.then_some(&found),
             &each,
+            &overrun,
         );
         // How well a test run ran, which its reader then says, and the limits
         // a `test-time` line sets for it.
@@ -1533,6 +1581,18 @@ fn run_steps_with(
             Ok(Within::Ran(Ran::Finished)) => {}
             Ok(Within::Ran(Ran::Stopped)) => return Ok(Ended::Stopped),
             Ok(Within::TimedOut) => {
+                let stopped = overrun
+                    .stopped()
+                    .expect("a run that timed out recorded why with its watch");
+                let quiet = match stopped {
+                    lock::Stopped::Overrun(said) => {
+                        fail!(
+                            "step {} was stopped, with its process group killed, for a test past its time: {said}; the lock goes to the next build",
+                            step.name,
+                        );
+                    }
+                    lock::Stopped::Quiet(sample) => sample,
+                };
                 let hint = if pick_kind_of(&step.name).is_some() {
                     String::new()
                 } else {
@@ -1542,9 +1602,10 @@ fn run_steps_with(
                     )
                 };
                 fail!(
-                    "step {} printed nothing for its limit of {} and its process group was killed; the lock goes to the next build{hint}",
+                    "step {} printed nothing for its limit of {} and its process group was killed ({}); the lock goes to the next build{hint}",
                     step.name,
                     show_duration(limit),
+                    quiet,
                 );
             }
             Err(Fail::Exit(code)) => {
@@ -1749,6 +1810,7 @@ fn run_remote_step(
     with: &StepsWith,
     fault: Option<&Found>,
     read: &lock::EachLine,
+    overrun: &lock::OverrunWatch,
 ) -> Result<Within> {
     let StepsWith { results, shots, .. } = *with;
     let store = takes_pictures(step).then_some(shots);
@@ -1796,7 +1858,8 @@ fn run_remote_step(
     ));
     let held = reservation.niced(with_variables(held, &variables));
     let kept = lock::Captured::default();
-    let keep = keep_for(kind, &kept, fault, read, reservation);
+    let sampler = remote.sampler(with.programs, &reservation.id())?;
+    let keep = keep_for(kind, &kept, fault, read, reservation, overrun, sampler);
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
     let taken = with
         .project

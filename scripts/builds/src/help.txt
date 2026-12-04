@@ -689,7 +689,16 @@ test run and fix a test that runs badly.
 
 builds stops a step that prints nothing for its limit, and the build fails. A
 test line's run has 10 minutes without output, and a shots run 20 minutes and
-6 seconds for each scene it takes. SIGTERM, SIGINT or SIGHUP stops an app
+6 seconds for each scene it takes. A test line with a `test-time` line is also
+stopped while it prints: once a test the output shows begun has not ended 30
+seconds after its time (an XCTest run prints each start; Swift Testing, nextest
+and JUnit runs print none), builds names the test and stops the step. Before it
+kills a step that way, or for its quiet limit, builds runs `sample` on each
+process of the step on the step's host, and the build prints the path of each
+report, in the `hangs` folder of that host's builds root. `builds programs
+sample --reservation ID --checkout PATH` takes that sample. A Mac shots scene waits at
+most 45 seconds for each thing and 90 seconds in all, and a scene that waits
+longer fails by its id and what it waited for. SIGTERM, SIGINT or SIGHUP stops an app
 build, a build-app or a lock: each stops its steps, puts the checkout back on
 its commit, and exits saying which signal stopped it.
 

@@ -329,3 +329,43 @@ fn the_report_names_an_xctest_test_whose_start_line_was_not_read() {
         "a run that prints no steps is not named"
     );
 }
+
+fn limits(seconds: u64) -> TestLimits {
+    TestLimits {
+        per_test: Duration::from_secs(seconds),
+        per_step: None,
+        own: Vec::new(),
+    }
+}
+
+/// A test that began and has not ended is named once it runs past its limit
+/// and the margin, and not before.
+#[test]
+fn a_test_that_has_not_ended_is_an_overrun_past_its_limit_and_the_margin() {
+    let times = TestTimes::default();
+    let began = std::time::Instant::now();
+    times.line_at(
+        "Test Case '-[baeUITests.LibraryTests testScroll]' started.",
+        began,
+    );
+    let within = began + Duration::from_secs(10) + OVERRUN_MARGIN;
+    assert_eq!(times.overrun_at(&limits(10), within), None);
+    let said = times
+        .overrun_at(&limits(10), within + Duration::from_secs(5))
+        .expect("past the limit and the margin");
+    assert!(
+        said.starts_with("baeUITests.LibraryTests testScroll began ")
+            && said.contains("has not ended, past the limit of 10s a test"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_test_that_ended_is_no_overrun() {
+    let times = TestTimes::default();
+    for line in SCROLL.lines() {
+        times.line(line);
+    }
+    let later = std::time::Instant::now() + Duration::from_secs(3600);
+    assert_eq!(times.overrun_at(&limits(10), later), None);
+}
