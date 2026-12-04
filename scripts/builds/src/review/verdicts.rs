@@ -66,11 +66,7 @@ impl Tip {
     fn of(worktree: &Worktree, lists: &Lists) -> Tip {
         let branch = worktree.branch.map(|name| format!("branch:{name}"));
         let repo = worktree.repo;
-        let globs = (
-            lists.design_places.get(repo),
-            lists.design_sources.get(repo),
-            lists.spec_files.get(repo),
-        );
+        let globs = Globs::of(lists, repo);
         let states = lists
             .review_states
             .iter()
