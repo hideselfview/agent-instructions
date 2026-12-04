@@ -342,8 +342,9 @@ enum ShotRenderer {
     /// builds from a read it makes itself, which no store publishes, is
     /// named in `isDrawn`, read from the laid-out tree.
     ///
-    /// The whole settle has `HangGuard.sceneDuration`, and a wait that runs
-    /// out of its own time fails with the scene's id and what it waited for.
+    /// The whole settle has `HangGuard.sceneDuration`: each wait ends at the
+    /// settle's end when that comes before its own, and the failure names the
+    /// scene and the wait that ran out.
     private static func settle(
         scene: ShotScene,
         host: NSView,
@@ -354,18 +355,24 @@ enum ShotRenderer {
         var waitingFor = ""
         do {
             while true {
-                if ContinuousClock.now >= end { throw Wait.TimedOut.scene }
                 waitingFor = "the scene to say what it shows has arrived"
-                try await Wait.until { isReady() }
+                try await Wait.until(by: end) { isReady() }
                 waitingFor =
                     "the scene's view to draw what it builds from a read"
-                try await Wait.untilLaidOut(host) { isDrawn(host) }
+                try await Wait.untilLaidOut(host, by: end) { isDrawn(host) }
                 waitingFor = "the frames of the scene's view to stop moving"
-                try await Wait.untilSteady {
+                try await Wait.untilSteady(by: end) {
                     host.layoutSubtreeIfNeeded()
                     return frames(below: host)
                 }
                 if isReady(), isDrawn(host) { return }
+                if ContinuousClock.now >= end {
+                    throw Wait.TimedOut(file: #filePath, line: #line)
+                }
+                // Coming to rest asked for more, which the next pass waits for
+                // within the same end.
+                waitingFor =
+                    "the scene to stay ready and drawn once its frames stopped moving"
             }
         }
         catch is Wait.TimedOut {

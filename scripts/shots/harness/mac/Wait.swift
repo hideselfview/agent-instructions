@@ -17,10 +17,6 @@ enum Wait {
         let file: StaticString
         let line: UInt
 
-        /// A scene's settle that used up `HangGuard.sceneDuration` between
-        /// its waits.
-        static let scene = TimedOut(file: #filePath, line: #line)
-
         var description: String {
             "the wait at \(file):\(line) was still waiting after \(HangGuard.duration)"
         }
@@ -28,7 +24,8 @@ enum Wait {
         var errorDescription: String? { description }
     }
 
-    /// Return once `condition` holds. It is read under observation tracking,
+    /// Return once `condition` holds, or fail at `deadline` when one is given
+    /// and sooner than the hang guard. It is read under observation tracking,
     /// so it holds only what is observable or what `notices` tell of.
     /// Observation starts tracking what a condition read only once the whole
     /// condition has run, so what changes off the main thread tells of each
@@ -39,6 +36,7 @@ enum Wait {
     @MainActor
     static func until(
         notices: [Notice] = [],
+        by deadline: ContinuousClock.Instant? = nil,
         file: StaticString = #filePath,
         line: UInt = #line,
         _ condition: @MainActor () throws -> Bool
@@ -46,7 +44,7 @@ enum Wait {
         let wake = Wake()
         let listeners = notices.map { $0.listen { wake.fire() } }
         defer { for listener in listeners { listener.stop() } }
-        let end = ContinuousClock.now.advanced(by: HangGuard.duration)
+        let end = HangGuard.end(by: deadline)
         while true {
             var holds = false
             var failure: (any Error)?
@@ -165,11 +163,12 @@ extension Wait {
     @MainActor
     static func untilLaidOut(
         _ host: NSView,
+        by deadline: ContinuousClock.Instant? = nil,
         file: StaticString = #filePath,
         line: UInt = #line,
         _ condition: @MainActor () throws -> Bool
     ) async throws {
-        let end = ContinuousClock.now.advanced(by: HangGuard.duration)
+        let end = HangGuard.end(by: deadline)
         while true {
             host.layoutSubtreeIfNeeded()
             if try condition() { return }
@@ -230,11 +229,12 @@ extension Wait {
     /// its end.
     @MainActor
     static func untilSteady<Value: Equatable>(
+        by deadline: ContinuousClock.Instant? = nil,
         file: StaticString = #filePath,
         line: UInt = #line,
         _ value: @MainActor () async throws -> Value
     ) async throws {
-        let end = ContinuousClock.now.advanced(by: HangGuard.duration)
+        let end = HangGuard.end(by: deadline)
         var last = try await value()
         while true {
             try await nextIdle(

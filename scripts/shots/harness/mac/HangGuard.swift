@@ -11,4 +11,14 @@ enum HangGuard {
     /// which has `duration`: a settle that starts a wait again each time the
     /// scene's state flips ends here.
     static let sceneDuration: Duration = .seconds(90)
+
+    /// When a wait that starts now ends: after `duration`, or at `deadline`
+    /// when that comes first.
+    static func end(by deadline: ContinuousClock.Instant?)
+        -> ContinuousClock.Instant
+    {
+        let own = ContinuousClock.now.advanced(by: duration)
+        guard let deadline else { return own }
+        return min(own, deadline)
+    }
 }
