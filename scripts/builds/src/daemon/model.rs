@@ -1002,7 +1002,8 @@ impl Model {
             &held,
             crate::review::verdicts::Judging::Worker(&self.review_reads, &self.review_queries),
         )?;
-        let models = crate::health::model_findings(&machine.agents, &places, &loaded);
+        let agents = crate::model_tier::still_running(&machine.agents, &places);
+        let models = crate::health::model_findings(&agents, &places, &loaded);
         let mut health = assess(
             now,
             disk,

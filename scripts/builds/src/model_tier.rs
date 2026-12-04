@@ -143,6 +143,29 @@ pub fn findings(agents: &[Agent], places: &[Place], lists: &[&Lists]) -> Vec<Adv
     lines
 }
 
+/// The <agents> whose process still runs as read, in the place it was read
+/// in. A reading of the machine is seconds or minutes old when health judges
+/// it against the lists, and an agent that ended since then must not show as
+/// the model of an item that took its folder after.
+pub fn still_running(agents: &[Agent], places: &[Place]) -> Vec<Agent> {
+    agents
+        .iter()
+        .filter(|agent| {
+            match crate::procs::live_args(agent.pid) {
+                Ok(Some(argv)) if argv != agent.argv => return false,
+                Ok(None) => return false,
+                // Arguments that cannot be read of a process that runs: the
+                // working folder below still says whose it is.
+                Ok(Some(_)) | Err(_) => {}
+            }
+            crate::procs::cwd(agent.pid)
+                .and_then(|cwd| crate::procs::place_of(places, &cwd))
+                .is_some_and(|place| place == agent.place)
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether process <pid> is a `builds agent run` or `resume`.
 fn starts_agent(pid: i32) -> bool {
     match crate::procs::live_args(pid) {

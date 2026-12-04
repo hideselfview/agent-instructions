@@ -178,6 +178,41 @@ fn model_findings_judge_the_agents_a_machine_read() {
     assert!(crate::health::model_findings(&[], &places(), &loaded).is_empty());
 }
 
+#[test]
+fn an_agent_that_ended_since_the_reading_is_no_agent_now() {
+    let here = std::env::current_dir().unwrap();
+    let place = Place {
+        label: "bae/side-1".into(),
+        repo: "bae".into(),
+        top: here.clone(),
+        root: here,
+    };
+    let own = std::process::id() as i32;
+    let argv = crate::procs::live_args(own).unwrap().unwrap();
+    let mut ended = std::process::Command::new("true").spawn().unwrap();
+    let dead = ended.id() as i32;
+    ended.wait().unwrap();
+    let running = Agent {
+        pid: own,
+        provider: Provider::Claude,
+        place: 0,
+        argv,
+    };
+    let finished = Agent {
+        pid: dead,
+        ..running.clone()
+    };
+    // A later process that took the pid has other arguments.
+    let reused = Agent {
+        argv: vec!["claude".into(), "--other".into()],
+        ..running.clone()
+    };
+    assert_eq!(
+        still_running(&[running.clone(), finished, reused], &[place]),
+        [running]
+    );
+}
+
 fn process(pid: i32, ppid: i32, name: &str) -> crate::procs::Process {
     crate::procs::Process {
         pid,
