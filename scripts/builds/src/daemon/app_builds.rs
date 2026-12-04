@@ -5,7 +5,7 @@
 use serde::Serialize;
 
 use super::cards::{ItemWait, QueuedBuild};
-use super::core_jobs::{Builder, CoreJob, Step};
+use super::core_jobs::{Builder, CoreJob, Running, Step};
 use super::model::{CheckoutPage, RepoPage};
 use crate::fail::Result;
 use crate::health::{Holder, LockHealth};
@@ -286,20 +286,10 @@ fn started_from(repo: &RepoPage, from: Option<&str>) -> Option<String> {
 /// The jobs of the core ledger, and how to name who a worktree's job is for.
 pub struct Cores<'a> {
     pub jobs: &'a [CoreJob],
-    pub builder_of: &'a dyn Fn(&str) -> Option<Builder>,
+    pub running: &'a Running,
 }
 
 impl Cores<'_> {
-    /// Who builds in <from>, the worktree a build started from: the item
-    /// that runs there, else the worktree alone.
-    fn builder(&self, from: &str) -> Builder {
-        (self.builder_of)(from).unwrap_or_else(|| Builder {
-            agent: None,
-            worktree: from.rsplit('/').next().unwrap_or(from).to_string(),
-            branch: None,
-        })
-    }
-
     /// Where the step of <from> stands in the ledger: waiting when any job of
     /// the worktree waits, else running.
     fn step(&self, from: &str) -> Option<Step> {
@@ -333,7 +323,7 @@ fn now_of(
             builder: holder
                 .started_from
                 .as_deref()
-                .map(|from| Box::new(cores.builder(from))),
+                .map(|from| Box::new(super::core_jobs::builder(cores.running, from))),
             step: holder
                 .started_from
                 .as_deref()

@@ -1326,9 +1326,8 @@
          "now": {
           "state": "building",
           "builder": {
-           "agent": null,
            "worktree": "spinner-role",
-           "branch": null
+           "item": null
           },
           "step": null,
           "branch": "spinner-role",
@@ -1360,9 +1359,8 @@
          "now": {
           "state": "building",
           "builder": {
-           "agent": null,
            "worktree": "mac-742",
-           "branch": null
+           "item": null
           },
           "step": null,
           "branch": "mac-742",
@@ -1443,9 +1441,8 @@
          "now": {
           "state": "building",
           "builder": {
-           "agent": null,
            "worktree": "android-scrim",
-           "branch": null
+           "item": null
           },
           "step": null,
           "branch": "android-scrim",

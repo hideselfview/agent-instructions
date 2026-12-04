@@ -2,24 +2,51 @@
 //! each with the agent, worktree and branch it is for, and whether it runs
 //! or waits for cores. The ledger is the one that `builds host list` reads.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::lists::store::{Loaded, Store};
+use crate::fail;
+use crate::fail::Result;
+use crate::lists::store::Store;
 use crate::places::Places;
 use crate::reservations::Ledger;
+
+type Snapshot = std::result::Result<Vec<crate::lists::store::Loaded>, String>;
+
+/// The item that runs in a worktree.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunningItem {
+    /// The branch the item runs on.
+    pub branch: String,
+    /// The first eight characters of the session of the agent that holds the
+    /// item; None when no agent holds it.
+    pub agent: Option<String>,
+}
 
 /// Who a job is for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Builder {
-    /// The first eight characters of the session of the agent that holds the
-    /// item running in the worktree; None when no agent holds one.
-    pub agent: Option<String>,
     /// The worktree's folder name.
     pub worktree: String,
-    /// The branch of the item running there, else None.
-    pub branch: Option<String>,
+    /// The item that runs there; None when no item does.
+    pub item: Option<RunningItem>,
+}
+
+/// The items that run in each worktree, by the worktree's path.
+pub type Running = HashMap<String, RunningItem>;
+
+/// Who builds in <worktree>.
+pub fn builder(running: &Running, worktree: &str) -> Builder {
+    Builder {
+        worktree: Path::new(worktree)
+            .file_name()
+            .map_or(worktree.to_string(), |name| {
+                name.to_string_lossy().to_string()
+            }),
+        item: running.get(worktree).cloned(),
+    }
 }
 
 /// Where a job stands in the ledger.
@@ -50,12 +77,12 @@ pub struct CoreJob {
 
 /// The ledger's jobs, waiting ones first in line order, then running ones,
 /// each with its builder, at <now> nanoseconds since 1970.
-pub fn jobs(
-    ledger: &Ledger,
-    builder_of: &dyn Fn(&str) -> Option<Builder>,
-    now: u128,
-) -> Vec<CoreJob> {
-    let of = |worktree: &Option<String>| worktree.as_deref().and_then(builder_of);
+pub fn jobs(ledger: &Ledger, running: &Running, now: u128) -> Vec<CoreJob> {
+    let of = |worktree: &Option<String>| {
+        worktree
+            .as_deref()
+            .map(|worktree| builder(running, worktree))
+    };
     let waiting = ledger.waiting.iter().map(|waiter| CoreJob {
         what: waiter.what.clone(),
         worktree: waiter.worktree.clone(),
@@ -86,44 +113,45 @@ pub fn waiting(all: &[CoreJob]) -> Vec<CoreJob> {
         .collect()
 }
 
-/// The agent, worktree and branch of the item that runs in <worktree>, from
-/// the lists <loaded> and the agent records of the project's store.
-pub fn builder_of(places: &Places, loaded: &[Loaded], worktree: &str) -> Option<Builder> {
-    let name = Path::new(worktree)
-        .file_name()?
-        .to_string_lossy()
-        .to_string();
+/// The item that runs in each worktree of the lists <loaded>, with the agent
+/// that holds it, from the agent records of its project's store. Fails when
+/// a project's lists or agent records cannot be read.
+pub fn running_items(places: &Places, loaded: &Snapshot) -> Result<Running> {
+    let loaded = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) => fail!("the lists could not be read: {error}"),
+    };
+    let mut running = Running::new();
     for project in loaded {
-        let Ok(lists) = &project.lists else { continue };
-        let Some(item) = lists
-            .items
-            .iter()
-            .find(|item| item.running.iter().any(|run| run.worktree == worktree))
-        else {
-            continue;
+        let lists = match &project.lists {
+            Ok(lists) => lists,
+            Err(error) => fail!(
+                "the lists of {} could not be read: {error}",
+                project.project
+            ),
         };
-        let branch = item
-            .running
-            .iter()
-            .find(|run| run.worktree == worktree)
-            .map(|run| run.branch.clone());
-        let agent = Store::named(places, &project.project)
-            .and_then(|store| store.open_existing())
-            .and_then(|conn| crate::agent_record::read_all(&conn))
-            .ok()
-            .and_then(|agents| {
-                agents
-                    .into_iter()
-                    .find(|agent| agent.items.contains(&item.id.0))
-            })
-            .map(|agent| agent.session.chars().take(8).collect());
-        return Some(Builder {
-            agent,
-            worktree: name,
-            branch,
-        });
+        if lists.items.iter().all(|item| item.running.is_empty()) {
+            continue;
+        }
+        let agents = crate::agent_record::read_all(
+            &*Store::named(places, &project.project)?.open_existing()?,
+        )?;
+        for item in &lists.items {
+            for run in &item.running {
+                running.insert(
+                    run.worktree.clone(),
+                    RunningItem {
+                        branch: run.branch.clone(),
+                        agent: agents
+                            .iter()
+                            .find(|agent| agent.items.contains(&item.id.0))
+                            .map(|agent| agent.session.chars().take(8).collect()),
+                    },
+                );
+            }
+        }
     }
-    None
+    Ok(running)
 }
 
 #[cfg(test)]

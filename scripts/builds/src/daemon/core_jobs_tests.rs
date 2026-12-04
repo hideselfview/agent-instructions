@@ -24,14 +24,14 @@ fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
     )
     .unwrap();
     let ledger = crate::reservations::read(&places).unwrap();
-    let builder_of = |worktree: &str| {
-        (worktree == "/d/side-25").then(|| Builder {
+    let running = Running::from([(
+        "/d/side-25".to_string(),
+        RunningItem {
+            branch: "lightbox-no-toolbar".into(),
             agent: Some("e69a062e".into()),
-            worktree: "side-25".into(),
-            branch: Some("lightbox-no-toolbar".into()),
-        })
-    };
-    let listed = jobs(&ledger, &builder_of, now);
+        },
+    )]);
+    let listed = jobs(&ledger, &running, now);
     let steps: Vec<Step> = listed.iter().map(|job| job.step.clone()).collect();
     assert_eq!(
         steps,
@@ -47,9 +47,16 @@ fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
             }
         ]
     );
-    assert!(
-        listed
-            .iter()
-            .all(|job| job.builder.as_ref().and_then(|b| b.agent.as_deref()) == Some("e69a062e"))
-    );
+    for job in &listed {
+        let builder = job.builder.as_ref().unwrap();
+        let item = builder.item.as_ref().unwrap();
+        assert_eq!(
+            (
+                builder.worktree.as_str(),
+                item.agent.as_deref(),
+                item.branch.as_str()
+            ),
+            ("side-25", Some("e69a062e"), "lightbox-no-toolbar")
+        );
+    }
 }

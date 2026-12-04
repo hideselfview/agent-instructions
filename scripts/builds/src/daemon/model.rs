@@ -1614,18 +1614,13 @@ impl Model {
             repo.checkouts.push(checkout);
         }
         let (_, loaded) = self.lists.current();
-        let loaded: &[crate::lists::store::Loaded] = match &*loaded {
-            Ok(loaded) => loaded,
-            Err(_) => &[],
-        };
-        let builder_of =
-            |worktree: &str| super::core_jobs::builder_of(&self.places, loaded, worktree);
+        let running = super::core_jobs::running_items(&self.places, &loaded)?;
         let ledger = crate::reservations::read(&self.places)?;
-        let core_jobs = super::core_jobs::jobs(&ledger, &builder_of, crate::job_claim::now_nanos());
+        let core_jobs = super::core_jobs::jobs(&ledger, &running, crate::job_claim::now_nanos());
         let core_waits = super::core_jobs::waiting(&core_jobs);
         let cores = super::app_builds::Cores {
             jobs: &core_jobs,
-            builder_of: &builder_of,
+            running: &running,
         };
         for repo in &mut repos {
             repo.app_builds = super::app_builds::build(repo, &cores)?;

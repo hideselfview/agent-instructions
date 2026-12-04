@@ -782,7 +782,8 @@ function hours(minutes) {
 // Who a core-ledger job is for: its agent, worktree and branch.
 function builderWords(builder, none) {
   if (!builder) return none;
-  return [builder.agent ? "agent " + builder.agent : null, builder.worktree, builder.branch].filter(Boolean).join(" · ");
+  const item = builder.item;
+  return [item && item.agent ? "agent " + item.agent : null, builder.worktree, item ? item.branch : null].filter(Boolean).join(" · ");
 }
 // Where a job stands in the core ledger.
 function stepWords(step) {

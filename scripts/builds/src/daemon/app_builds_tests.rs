@@ -1,5 +1,6 @@
 use super::*;
 use crate::claim::Claim;
+use crate::daemon::core_jobs::{RunningItem, builder};
 use crate::daemon::model::{Activity, ProcessPage};
 use crate::health::{Holder, LaneQueue, LockHealth, Queued};
 use crate::holder_run::StepTime;
@@ -146,21 +147,26 @@ fn queued(from: &str, command: &str) -> Queued {
     }
 }
 
+const SIDE_5: &str = "/d/bae-worktrees/side-5";
+
 /// A page with no core ledger and no item that names a builder.
 fn quiet() -> Cores<'static> {
+    static NONE: std::sync::LazyLock<Running> = std::sync::LazyLock::new(Running::new);
     Cores {
         jobs: &[],
-        builder_of: &|_| None,
+        running: &NONE,
     }
 }
 
-/// The builder the lists name for the worktree of side-5.
-fn builder_of_side_5(worktree: &str) -> Option<Builder> {
-    (worktree == "/d/bae-worktrees/side-5").then(|| Builder {
-        agent: Some("e69a062e".into()),
-        worktree: "side-5".into(),
-        branch: Some("mac-alerts-branch".into()),
-    })
+/// The items the lists say run: one in side-5, held by an agent.
+fn running_in_side_5() -> Running {
+    Running::from([(
+        SIDE_5.to_string(),
+        RunningItem {
+            branch: "mac-alerts-branch".into(),
+            agent: Some("e69a062e".into()),
+        },
+    )])
 }
 
 #[test]
@@ -198,17 +204,18 @@ fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
     );
     let jobs = [CoreJob {
         what: "bae's app-1, step macos-tests".into(),
-        worktree: Some("/d/bae-worktrees/side-5".into()),
-        builder: builder_of_side_5("/d/bae-worktrees/side-5"),
+        worktree: Some(SIDE_5.into()),
+        builder: Some(builder(&running_in_side_5(), SIDE_5)),
         step: Step::Waiting {
             hosts: vec!["m1".into()],
             cores: 4,
             minutes: 3,
         },
     }];
+    let running_items = running_in_side_5();
     let cores = Cores {
         jobs: &jobs,
-        builder_of: &builder_of_side_5,
+        running: &running_items,
     };
     let lanes = build(&page, &cores).unwrap();
     assert_eq!(lanes.len(), 1);
@@ -218,7 +225,7 @@ fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
     assert_eq!(
         lane.now,
         Now::Building {
-            builder: builder_of_side_5("/d/bae-worktrees/side-5").map(Box::new),
+            builder: Some(Box::new(builder(&running_items, SIDE_5))),
             step: Some(Box::new(Step::Waiting {
                 hosts: vec!["m1".into()],
                 cores: 4,
