@@ -16,7 +16,7 @@ use crate::places::Places;
 const LOCK: &str = "cargo-run.lock";
 
 /// Takes the lock on <checkout>'s build folder, waiting while another run
-/// has it and saying so with <say> (rust_toolchain.rs `wait_for`), then books with <book> and returns what
+/// has it and saying so with <say> (flock.rs `wait_for`), then books with <book> and returns what
 /// it booked. The lock passes to <watch>, which drops it once cargo has
 /// compiled, or when the run ends.
 pub fn before<T>(
@@ -33,7 +33,7 @@ pub fn before<T>(
 
 fn take(root: &Path, say: &dyn Fn(String)) -> Result<File> {
     std::fs::create_dir_all(root).context(|| format!("making {}", root.display()))?;
-    crate::rust_toolchain::wait_for(
+    crate::flock::wait_for(
         &root.join(LOCK),
         libc::LOCK_EX,
         "compiles in the same build folder, so this run books no cores meanwhile",
