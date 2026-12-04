@@ -161,15 +161,13 @@ pub fn of(places: &Places, ssh: &crate::host::Ssh, host: &crate::host::Host) -> 
         return here(places);
     }
     let what = format!("reading the memory of {}", crate::host::place(&host.name));
-    match crate::host::output_at(
+    Measured::parse(&crate::host_setup::run_builds_there(
+        places,
         ssh,
         host,
-        "exec \"$HOME/.local/bin/builds\" host memory-here",
+        "host memory-here",
         &what,
-    ) {
-        Ok(said) => Measured::parse(&said),
-        Err(error) => fail!("{error}"),
-    }
+    )?)
 }
 
 /// This Mac's memory under a test's stand-in system: 64 GiB, none of it
