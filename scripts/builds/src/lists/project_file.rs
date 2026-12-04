@@ -74,32 +74,20 @@ const UNREAD_HEADING: &str = "## Paths no review reads";
 /// file has no such section. Fails on a list line in any other form, and on a
 /// section that names no folder.
 pub fn unread_folders(path: &Path, text: &str) -> Result<BTreeMap<String, Vec<String>>> {
-    let mut folders: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let Some(lines) = section(text, UNREAD_HEADING) else {
-        return Ok(folders);
-    };
-    for line in lines {
-        let Some(entry) = line.strip_prefix("- ") else {
-            continue;
-        };
-        let Some((repo, folder)) = unread_entry(entry.trim_end()) else {
-            fail!(
-                "{}: `{line}` under `{UNREAD_HEADING}` is not a line of the form - `repo:folder/`",
-                path.display()
-            );
-        };
-        folders
-            .entry(repo.to_string())
-            .or_default()
-            .push(folder.to_string());
-    }
-    if folders.is_empty() {
-        fail!(
-            "{}: `{UNREAD_HEADING}` names no folder; name each as - `repo:folder/`, or remove the section",
-            path.display()
-        );
-    }
-    Ok(folders)
+    repo_lines(
+        path,
+        text,
+        UNREAD_HEADING,
+        "`repo:folder/`",
+        "folder",
+        |value| {
+            let folder = value.strip_suffix('/')?;
+            let is_folder = folder
+                .split('/')
+                .all(|part| !matches!(part, "" | "." | ".."));
+            is_folder.then(|| Ok(folder.to_string()))
+        },
+    )
 }
 
 /// The heading of the section that names the files of translated text.
@@ -114,55 +102,68 @@ const TRANSLATIONS_HEADING: &str = "## Translation files";
 /// any other form, on a glob builds cannot read, and on a section that names
 /// no glob.
 pub fn translation_globs(path: &Path, text: &str) -> Result<BTreeMap<String, Vec<String>>> {
-    let mut globs: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let Some(lines) = section(text, TRANSLATIONS_HEADING) else {
-        return Ok(globs);
+    repo_lines(
+        path,
+        text,
+        TRANSLATIONS_HEADING,
+        "`repo:glob`",
+        "glob",
+        |glob| {
+            (!glob.is_empty()).then(|| match crate::lists::design_paths::glob_fault(glob) {
+                Some(fault) => Err(fault),
+                None => Ok(glob.to_string()),
+            })
+        },
+    )
+}
+
+/// Per repo, the values of the list lines ``- `repo:value` `` of the section
+/// <heading> of <text>, the project file at <path>, as <value> reads each:
+/// None for a value not of the section's <form>, or the fault of a value
+/// builds cannot use. Other lines of the section are prose. Empty when the
+/// file has no such section. Fails on a list line in any other form, on a
+/// value <value> faults, and on a section that names no <noun>.
+fn repo_lines(
+    path: &Path,
+    text: &str,
+    heading: &str,
+    form: &str,
+    noun: &str,
+    value: impl Fn(&str) -> Option<std::result::Result<String, String>>,
+) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut values: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let Some(lines) = section(text, heading) else {
+        return Ok(values);
     };
     for line in lines {
         let Some(entry) = line.strip_prefix("- ") else {
             continue;
         };
-        let entry = entry.trim_end();
-        let Some((repo, glob)) = entry
+        let read = entry
+            .trim_end()
             .strip_prefix('`')
             .and_then(|entry| entry.strip_suffix('`'))
             .and_then(|entry| entry.split_once(':'))
-            .filter(|(repo, glob)| !repo.is_empty() && !glob.is_empty())
-        else {
+            .filter(|(repo, _)| !repo.is_empty())
+            .and_then(|(repo, entry)| Some((repo, value(entry)?)));
+        let Some((repo, read)) = read else {
             fail!(
-                "{}: `{line}` under `{TRANSLATIONS_HEADING}` is not a line of the form - `repo:glob`",
+                "{}: `{line}` under `{heading}` is not a line of the form - {form}",
                 path.display()
             );
         };
-        if let Some(fault) = crate::lists::design_paths::glob_fault(glob) {
-            fail!(
-                "{}: under `{TRANSLATIONS_HEADING}`, {fault}",
-                path.display()
-            );
+        match read {
+            Ok(read) => values.entry(repo.to_string()).or_default().push(read),
+            Err(fault) => fail!("{}: under `{heading}`, {fault}", path.display()),
         }
-        globs
-            .entry(repo.to_string())
-            .or_default()
-            .push(glob.to_string());
     }
-    if globs.is_empty() {
+    if values.is_empty() {
         fail!(
-            "{}: `{TRANSLATIONS_HEADING}` names no glob; name each as - `repo:glob`, or remove the section",
+            "{}: `{heading}` names no {noun}; name each as - {form}, or remove the section",
             path.display()
         );
     }
-    Ok(globs)
-}
-
-/// The repo and the folder, without its last slash, of `` `repo:folder/` ``.
-fn unread_entry(entry: &str) -> Option<(&str, &str)> {
-    let entry = entry.strip_prefix('`')?.strip_suffix('`')?;
-    let (repo, folder) = entry.split_once(':')?;
-    let folder = folder.strip_suffix('/')?;
-    let is_folder = folder
-        .split('/')
-        .all(|part| !matches!(part, "" | "." | ".."));
-    (!repo.is_empty() && is_folder).then_some((repo, folder))
+    Ok(values)
 }
 
 /// The first paragraph after the title heading, its lines joined with
