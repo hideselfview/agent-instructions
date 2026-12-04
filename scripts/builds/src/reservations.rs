@@ -430,20 +430,13 @@ impl Ask<'_> {
         }
     }
 
-    /// The fewest devices the job starts with: one for a job that boots any.
-    fn fewest_devices(&self) -> usize {
-        self.simulators.min(1)
-    }
-
     /// The devices the job takes on a host with <spare> cores that no job
     /// waiting there can use: the first device, and each other one that the
-    /// spare cores left after it cover, up to `simulators`, and at least
-    /// `fewest_devices`. The job then books those devices' cores, no more.
+    /// spare cores left after it cover, up to `simulators`. The job then books
+    /// those devices' cores, no more.
     fn devices(&self, spare: u32) -> usize {
         let others = spare.saturating_sub(self.per_device()) / self.per_device();
-        self.simulators
-            .min(1 + others as usize)
-            .max(self.fewest_devices())
+        self.simulators.min(1 + others as usize)
     }
 }
 
@@ -1050,7 +1043,7 @@ fn rooms<'a>(
             Room {
                 host,
                 free,
-                cores: free >= host.least(ask.cores(ask.fewest_devices())),
+                cores: free >= host.least(ask.cores(1)),
                 admits: used.is_none() || normal,
                 spare: free.saturating_sub(
                     behind
@@ -1112,7 +1105,7 @@ fn bump(ask: &Ask, ledger: &Ledger, rooms: &[Room]) -> Option<((String, u32, usi
     type Key = (usize, bool, std::cmp::Reverse<u32>);
     let mut best: Option<(&Room, Vec<&Held>, Key)> = None;
     for room in rooms {
-        let want = room.host.request(ask.cores(ask.fewest_devices()));
+        let want = room.host.request(ask.cores(1));
         let deficit = want.saturating_sub(room.free);
         let victims = if deficit == 0 {
             Vec::new()
@@ -1524,7 +1517,7 @@ fn reserve_polling(
             "{}\t{}\t{}\t{}\t{}\n",
             ask.standing.priority.word(),
             ask.job.word(),
-            ask.cores(ask.fewest_devices()),
+            ask.cores(1),
             field(ask.what),
             hosts.join(",")
         ),
@@ -1622,7 +1615,7 @@ fn reserve_polling(
                             crate::text::counted(
                                 ask.hosts
                                     .iter()
-                                    .map(|host| host.least(ask.cores(ask.fewest_devices())))
+                                    .map(|host| host.least(ask.cores(1)))
                                     .min()
                                     .unwrap_or(1) as usize,
                                 "core",
