@@ -826,14 +826,13 @@ impl Screens<'_> {
             match cannot {
                 Ok(None) => drawing.push(entry),
                 Ok(Some(reason)) => {
-                    let fix = match reason {
-                        crate::host_display::WaitReason::LidClosed => {
-                            "open its lid or attach a display".to_string()
-                        }
-                        _ => format!("run `builds host setup {host}`"),
+                    let (fix, run) = crate::host_display::fix(&host, &reason);
+                    let fix = match run {
+                        Some(command) => format!("{fix} `{command}`"),
+                        None => fix,
                     };
                     closed.push(format!(
-                        "{entry} (on host {host}, {}, so it cannot run this build's window steps; {fix})",
+                        "{entry} (on host {host}, {}, so it cannot run this build's window steps. {fix})",
                         reason.words()
                     ));
                     waiting.push(entry);

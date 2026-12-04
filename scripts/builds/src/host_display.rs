@@ -747,7 +747,7 @@ pub fn finding(
 }
 
 /// What the person does on host <name> about <reason>, and the command that does it when one does.
-fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
+pub fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
     let at = place(name);
     match reason {
         WaitReason::ScreenLocked => (format!("Unlock the screen on {at}."), None),
