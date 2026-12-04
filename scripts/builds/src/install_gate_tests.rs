@@ -636,8 +636,8 @@ fn a_format_install_waits_for_a_running_lane_and_not_a_queued_one() {
     .unwrap_err()
     .text();
     assert!(
-        failed.contains("while this lane waited")
-            && failed.contains("run `builds app-build` again"),
+        failed.contains("while this command waited")
+            && failed.contains("run `builds app-build demo --lane"),
         "{failed}"
     );
 }
@@ -775,8 +775,8 @@ fn a_format_install_holds_no_command_but_a_lane_while_a_lane_runs() {
     install.join().unwrap();
     let failed = starter.join().unwrap();
     assert!(
-        failed.contains("while this lane waited")
-            && failed.contains("run `builds app-build` again"),
+        failed.contains("while this command waited")
+            && failed.contains("run `builds app-build demo --lane"),
         "{failed}"
     );
 }

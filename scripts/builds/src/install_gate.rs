@@ -397,7 +397,7 @@ const RUNS_AGAIN: &str =
 const WAITS_FOR_STATE: &str =
     "builds install moves the stored state: this command waits until it finishes";
 
-const WAITS_FOR_LANES: &str = "builds install waits for the app build lanes that run, then moves the stored state: this lane waits until it finishes";
+const WAITS_FOR_LANES: &str = "builds install waits for the app build lanes that run, then moves the stored state: this command waits until it finishes";
 
 const WAITS_FOR_MOVE: &str =
     "builds install moves the stores: this command waits until it finishes";
@@ -539,7 +539,8 @@ impl LaneId {
         let found = format_of(&self.places)?;
         if found != FORMAT {
             fail!(
-                "builds install moved the stored state to format {found} while this lane waited, and this lane's builds reads format {FORMAT}: run `builds app-build` again"
+                "builds install moved the stored state to format {found} while this command waited, and this command's builds reads format {FORMAT}: run `builds {}` again",
+                self.what
             );
         }
         take(

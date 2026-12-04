@@ -690,7 +690,8 @@ fn an_install_leaves_a_waiting_or_running_app_build_to_build_once() {
         .join("home/Library/Application Support/builds/install");
     let uses = |kind: &str| match std::fs::read_dir(install.join(kind)) {
         Ok(entries) => entries.count(),
-        Err(_) => 0,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(error) => panic!("reading the {kind} uses: {error}"),
     };
     assert_eq!(uses("commands"), 0, "the app build holds no command use");
     std::fs::create_dir_all(&install).unwrap();
@@ -763,7 +764,8 @@ fn a_waiting_lock_holds_no_use_and_a_running_lock_holds_a_lane_use() {
         .join("home/Library/Application Support/builds/install");
     let uses = |kind: &str| match std::fs::read_dir(install.join(kind)) {
         Ok(entries) => entries.count(),
-        Err(_) => 0,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(error) => panic!("reading the {kind} uses: {error}"),
     };
     volume.lock("H");
     volume.until_logged("start H");
