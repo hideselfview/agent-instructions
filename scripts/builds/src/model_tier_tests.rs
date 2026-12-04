@@ -207,10 +207,9 @@ fn an_agent_that_ended_since_the_reading_is_no_agent_now() {
         argv: vec!["claude".into(), "--other".into()],
         ..running.clone()
     };
-    assert_eq!(
-        still_running(&[running.clone(), finished, reused], &[place]),
-        [running]
-    );
+    let (agents, unread) = still_running(&[running.clone(), finished, reused], &[place]);
+    assert_eq!(agents, [running]);
+    assert!(unread.is_empty(), "{unread:?}");
 }
 
 fn process(pid: i32, ppid: i32, name: &str) -> crate::procs::Process {

@@ -962,9 +962,10 @@ impl Model {
     /// Judges health now from the last reading of the processes, with each
     /// claim read from its file now: a command that just wrote a claim
     /// (`note --state held`) asks for health next, before the next reading.
-    /// None before the first reading. This function never reads the
-    /// processes: a reading takes seconds on a loaded machine, longer than a
-    /// command waits.
+    /// None before the first reading. This function reads no new list of
+    /// the processes, which takes seconds on a loaded machine, longer than a
+    /// command waits; it only checks that each agent of the reading still
+    /// runs (`model_tier::still_running`).
     pub fn health_now(&self) -> crate::fail::Result<Option<Health>> {
         let (inputs, sample) = {
             let state = self.state.lock().expect("no panic holding it");
@@ -980,7 +981,7 @@ impl Model {
     /// <inputs>, and the claims as their files say now.
     fn judge(&self, inputs: HealthInputs, now: i64, sample: Sample) -> crate::fail::Result<Health> {
         let Sample {
-            machine,
+            mut machine,
             places,
             disk,
         } = sample;
@@ -1002,7 +1003,8 @@ impl Model {
             &held,
             crate::review::verdicts::Judging::Worker(&self.review_reads, &self.review_queries),
         )?;
-        let agents = crate::model_tier::still_running(&machine.agents, &places);
+        let (agents, unread_agents) = crate::model_tier::still_running(&machine.agents, &places);
+        machine.unread.extend(unread_agents);
         let models = crate::health::model_findings(&agents, &places, &loaded);
         let mut health = assess(
             now,

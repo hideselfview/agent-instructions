@@ -144,26 +144,33 @@ pub fn findings(agents: &[Agent], places: &[Place], lists: &[&Lists]) -> Vec<Adv
 }
 
 /// The <agents> whose process still runs as read, in the place it was read
-/// in. A reading of the machine is seconds or minutes old when health judges
-/// it against the lists, and an agent that ended since then must not show as
-/// the model of an item that took its folder after.
-pub fn still_running(agents: &[Agent], places: &[Place]) -> Vec<Agent> {
-    agents
-        .iter()
-        .filter(|agent| {
-            match crate::procs::live_args(agent.pid) {
-                Ok(Some(argv)) if argv != agent.argv => return false,
-                Ok(None) => return false,
-                // Arguments that cannot be read of a process that runs: the
-                // working folder below still says whose it is.
-                Ok(Some(_)) | Err(_) => {}
+/// in, and a line for each process that runs but whose arguments or working
+/// folder builds cannot read. A reading of the machine is seconds or minutes
+/// old when health judges it against the lists, and an agent that ended since
+/// then must not show as the model of an item that took its folder after.
+pub fn still_running(agents: &[Agent], places: &[Place]) -> (Vec<Agent>, Vec<String>) {
+    let mut running = Vec::new();
+    let mut unread = Vec::new();
+    for agent in agents {
+        match crate::procs::live_args(agent.pid) {
+            Ok(Some(argv)) if argv == agent.argv => {}
+            Ok(_) => continue,
+            Err(error) => {
+                unread.push(format!(
+                    "{error}, so health cannot tell whether the agent still runs"
+                ));
+                continue;
             }
-            crate::procs::cwd(agent.pid)
-                .and_then(|cwd| crate::procs::place_of(places, &cwd))
-                .is_some_and(|place| place == agent.place)
-        })
-        .cloned()
-        .collect()
+        }
+        match crate::procs::live_place_of_process(places, agent.pid) {
+            Ok(Some(place)) if place == agent.place => running.push(agent.clone()),
+            Ok(_) => {}
+            Err(error) => unread.push(format!(
+                "{error}, so health cannot tell which worktree the agent works in"
+            )),
+        }
+    }
+    (running, unread)
 }
 
 /// Whether process <pid> is a `builds agent run` or `resume`.
