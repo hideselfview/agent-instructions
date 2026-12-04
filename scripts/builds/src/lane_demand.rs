@@ -1,7 +1,9 @@
-//! Which app builds will use each host's warm things: its booted simulator
-//! devices and its Gradle and Kotlin daemons. The builds daemon keeps a warm
-//! thing up while a build that runs or waits in a lane's queue will use it,
-//! and stops it once none will (simulator_lock.rs `stop_unused`).
+//! What the app builds that run or wait in the lanes' queues will use on
+//! each host. The builds daemon keeps a warm thing, a booted simulator device
+//! or the Gradle and Kotlin daemons, up while such a build will use it, and
+//! stops it once none will (simulator_lock.rs `stop_unused`). A step that
+//! starts leaves the cores that the waiting builds will need when they take a
+//! checkout (`queued`, reservations.rs `start_cores`).
 //!
 //! A lane's build holds or waits for a ticket in the lane's queue (queue.rs),
 //! and its process's command line says what it runs (app_build.rs
@@ -36,13 +38,9 @@ pub struct Uses {
 
 /// The demand on each host by name; a host no build will use is absent.
 pub fn read(places: &Places) -> Result<BTreeMap<String, Demand>> {
-    let mut builds = Vec::new();
-    for repo in places.repo_folder_names()? {
-        for lane in crate::repo_lanes::with_files(places, &repo)? {
-            builds.extend(lane_builds(places, &repo, lane)?);
-        }
-    }
-    demand_of(&builds, &|host| crate::host::keeps_simulators(places, host))
+    demand_of(&all_builds(places)?, &|host| {
+        crate::host::keeps_simulators(places, host)
+    })
 }
 
 /// One build in a lane's queue: what it uses and the app checkouts it holds
@@ -51,16 +49,48 @@ pub fn read(places: &Places) -> Result<BTreeMap<String, Demand>> {
 pub struct LaneBuild {
     pub uses: Uses,
     pub checkouts: Vec<String>,
+    /// Whether it waits for a checkout, holding none.
+    pub waits: bool,
 }
 
-/// The builds of <repo>'s <lane> that hold or wait for a ticket and will use
-/// a warm thing.
+/// The builds of every repo's lanes.
+fn all_builds(places: &Places) -> Result<Vec<LaneBuild>> {
+    let mut builds = Vec::new();
+    for repo in places.repo_folder_names()? {
+        for lane in crate::repo_lanes::with_files(places, &repo)? {
+            builds.extend(lane_builds(places, &repo, lane)?);
+        }
+    }
+    Ok(builds)
+}
+
+/// How many builds wait for a checkout that they may take on each host, by
+/// name; a host no waiting build may take is absent.
+pub fn queued(places: &Places) -> Result<BTreeMap<String, usize>> {
+    Ok(queued_of(&all_builds(places)?))
+}
+
+/// `queued` of <builds>: a waiting build counts once on each host of the
+/// checkouts it may take.
+pub fn queued_of(builds: &[LaneBuild]) -> BTreeMap<String, usize> {
+    let mut queued: BTreeMap<String, usize> = BTreeMap::new();
+    for build in builds.iter().filter(|build| build.waits) {
+        let hosts: std::collections::BTreeSet<&str> = build
+            .checkouts
+            .iter()
+            .map(|entry| crate::app_remote::host_of(entry))
+            .collect();
+        for host in hosts {
+            *queued.entry(host.to_string()).or_default() += 1;
+        }
+    }
+    queued
+}
+
+/// The builds of <repo>'s <lane> that hold or wait for a ticket.
 fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>> {
     let platform = crate::app_platform::of(lane);
     let gradle = crate::reservations::Job::of_lane(lane) == crate::reservations::Job::Gradle;
-    if !platform.uses_simulator() && !gradle {
-        return Ok(Vec::new());
-    }
     let queue = crate::queue::Queue::of(places, repo, lane);
     let entries = places.app_checkouts_of(repo, lane)?;
     let mut holders = BTreeMap::new();
@@ -87,10 +117,8 @@ fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>
             device: platform.uses_simulator() && picks,
             gradle,
         };
-        if !uses.device && !uses.gradle {
-            continue;
-        }
-        let checkouts = match holders.get(&pid) {
+        let held = holders.get(&pid);
+        let checkouts = match held {
             Some(entry) => vec![entry.clone()],
             None => {
                 let allowed = crate::queue::allowed_of(&ticket)?;
@@ -101,7 +129,11 @@ fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>
                     .collect()
             }
         };
-        builds.push(LaneBuild { uses, checkouts });
+        builds.push(LaneBuild {
+            uses,
+            checkouts,
+            waits: held.is_none(),
+        });
     }
     Ok(builds)
 }
@@ -142,5 +174,5 @@ pub fn demand_of(
 }
 
 #[cfg(test)]
-#[path = "warm_demand_tests.rs"]
+#[path = "lane_demand_tests.rs"]
 mod tests;

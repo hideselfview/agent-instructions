@@ -157,6 +157,14 @@ The spec uses these words:
   only for a thing another job holds that the later job does not use, such as
   the windows, and still has the cores and the memory it needs there with the
   later job running.
+- A step of an app build that starts while its host would leave cores idle books
+  more than its number: the host's free cores that no waiting job and no build
+  that waits for an app checkout there will need, counting 4 cores for each such
+  build, up to the most cores the step's recorded runs kept busy (its CPU time
+  over its time). A step with no record books its number. The step's tools run
+  with the cores it booked, since cargo, xcodebuild and Gradle fix their
+  parallelism when they start, and a job that comes later waits for its cores as
+  any job does: no running step gives cores back.
 - builds keeps one record for each host of its cores, its memory, each of its
   simulator devices by name, its Gradle daemons and its windows, and of who
   holds each. A job asks the record once for everything it needs (its cores, its

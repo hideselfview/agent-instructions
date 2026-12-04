@@ -499,6 +499,15 @@ impl Held {
             &crate::reservations::Ask {
                 job,
                 booking: &booking,
+                busy_at_most: match self.person {
+                    Some(_) => None,
+                    None => crate::bookings::busy_cores(
+                        &self.places,
+                        &self.repo,
+                        self.lane.word(),
+                        step,
+                    )?,
+                },
                 memory: need.memory,
                 things: need.things,
                 standing: crate::reservations::Standing::of(priority, self.person.is_some()),

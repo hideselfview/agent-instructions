@@ -41,6 +41,7 @@ pub fn cmd_simulator(
         &crate::reservations::Ask {
             job,
             booking: &crate::reservations::Booking::none("`builds simulator run`"),
+            busy_at_most: None,
             memory: crate::bookings::by_hand(job),
             things: crate::reservations::Things {
                 simulator: true,

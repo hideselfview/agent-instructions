@@ -11,7 +11,8 @@
 //! `-jobs` and Gradle's `--max-workers`. No load average decides anything.
 //!
 //! A host admits a job when it has `LEAST` cores unreserved (the job
-//! reserves up to the number it asks for), when the memory booked there with
+//! reserves up to the number it asks for, or more for a step that its
+//! recorded runs show can use the cores no one else will need, `start_cores`), when the memory booked there with
 //! the job's still fits in the memory the host can book, and when each thing
 //! the job uses is free. The memory the host can book is its memory less the
 //! reserve that macOS and the person's own apps use, which builds reads live
@@ -107,6 +108,10 @@ use crate::places::Places;
 /// The numbers of cores a job may book: the person wants every job to book
 /// few, so that jobs progress across tasks.
 pub const BOOKABLE: [u32; 3] = [1, 2, 4];
+
+/// The cores that a build that waits for an app checkout will need on a host
+/// it may take: as many as a step books at most.
+const QUEUED_BUILD_CORES: u32 = BOOKABLE[2];
 
 /// The cores a job books, and where the number came from, for the lines that
 /// name each booking.
@@ -456,6 +461,13 @@ pub struct Ask<'a> {
     pub standing: Standing,
     /// The cores the job books.
     pub booking: &'a Booking,
+    /// The most cores the job's kind kept busy in its recorded runs
+    /// (bookings.rs `busy_cores`): a job that starts on a host whose
+    /// unreserved cores pass what it asks for and what the other waiting jobs
+    /// and the builds that wait for an app checkout there will need books
+    /// the rest too, up to this many (`start_cores`). None for a job with no
+    /// record, which books what it asks for.
+    pub busy_at_most: Option<u32>,
     /// The memory the job's own processes book (bookings.rs).
     pub memory: u64,
     /// The things of its host the job uses.
@@ -1640,6 +1652,7 @@ fn place(
     places: &Places,
     ask: &Ask,
     hosts: &[&HostNow],
+    wanted: &HashMap<String, u32>,
 ) -> Result<std::result::Result<Placed, Unrecorded>> {
     let need = Need {
         cores: ask.cores(),
@@ -1660,9 +1673,10 @@ fn place(
     for now in fitting {
         match take_things(places, ask, now, true)? {
             Taken::All(holds) => {
+                let others = wanted.get(&now.host.host).copied().unwrap_or(0);
                 return Ok(Ok(Placed {
                     host: now.host.host.clone(),
-                    cores: now.host.request(ask.cores()).min(now.free),
+                    cores: start_cores(now, ask, others),
                     holds,
                     victims: Vec::new(),
                 }));
@@ -1671,6 +1685,21 @@ fn place(
         }
     }
     Ok(Err(unrecorded))
+}
+
+/// The cores <ask> reserves on <now>'s host: what it asks for, or the host's
+/// unreserved cores when they are fewer, and, for a job whose recorded runs
+/// kept more busy (`Ask::busy_at_most`), the unreserved cores past those and
+/// the <wanted> cores that the other waiting jobs and the builds that wait
+/// for an app checkout will need there, up to that many. A job that comes
+/// later waits for its cores as any job does: no running job shrinks.
+fn start_cores(now: &HostNow, ask: &Ask, wanted: u32) -> u32 {
+    let asked = now.host.request(ask.cores()).min(now.free);
+    let Some(most) = ask.busy_at_most else {
+        return asked;
+    };
+    let spare = now.free.saturating_sub(asked).saturating_sub(wanted);
+    asked + spare.min(most.saturating_sub(asked))
 }
 
 /// Where a person's <ask> goes, and which running jobs it suspends to start
@@ -2120,6 +2149,11 @@ fn reserve_stopping_within(
     let change = crate::lock_wake::Change::start(&dir)?;
     loop {
         let memories = read_memories(ask)?;
+        // Read for a job that may book more than it asks for alone.
+        let queued = match ask.busy_at_most {
+            Some(_) => crate::lane_demand::queued(places)?,
+            None => std::collections::BTreeMap::new(),
+        };
         let exits: Vec<i32>;
         let unrecorded: Unrecorded;
         let booked: Option<(Reservation, Vec<Held>)>;
@@ -2155,7 +2189,21 @@ fn reserve_stopping_within(
                     None => Err(Vec::new()),
                 }
             } else {
-                place(places, ask, &open)?
+                let wanted: HashMap<String, u32> = now
+                    .iter()
+                    .map(|now| {
+                        let name = &now.host.host;
+                        let waiting: u32 = ledger
+                            .waiting
+                            .iter()
+                            .filter(|waiter| waiter.order() != mine && waiter.hosts.contains(name))
+                            .map(|waiter| now.host.request(waiter.cores))
+                            .sum();
+                        let builds = queued.get(name).copied().unwrap_or(0) as u32;
+                        (name.clone(), waiting + builds * QUEUED_BUILD_CORES)
+                    })
+                    .collect();
+                place(places, ask, &open, &wanted)?
             };
             match chosen {
                 Ok(Placed {

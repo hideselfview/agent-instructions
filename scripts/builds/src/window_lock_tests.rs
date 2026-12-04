@@ -60,6 +60,7 @@ fn window(
         &crate::reservations::Ask {
             job: Job::Xcodebuild,
             booking: &crate::reservations::Booking::none("a test"),
+            busy_at_most: None,
             memory: 0,
             things: Things {
                 window: Some(access),

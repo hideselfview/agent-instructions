@@ -80,7 +80,7 @@ fn to_stop(warm: &[String], leased: usize, wanted: usize) -> Vec<&str> {
 /// that no build will use, reaching it with <ssh>: the booted devices of
 /// builds past as many as <demand> counts builds that will use one there,
 /// or as simulator steps wait for the host when more do, and the Gradle and
-/// Kotlin daemons of builds when no build will use them (warm_demand.rs).
+/// Kotlin daemons of builds when no build will use them (lane_demand.rs).
 /// The stop holds the devices and the daemons in the host's record while it
 /// acts (reservations.rs `hold_free`), which leaves the daemons while a step
 /// uses or waits for them. The stop of the devices and the stop of the
@@ -89,7 +89,7 @@ pub fn stop_unused(
     places: &Places,
     ssh: &crate::host::Ssh,
     host: &crate::host::Host,
-    demand: crate::warm_demand::Demand,
+    demand: crate::lane_demand::Demand,
 ) -> Result<()> {
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)

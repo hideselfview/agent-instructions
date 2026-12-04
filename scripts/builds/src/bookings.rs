@@ -120,6 +120,33 @@ pub fn step(places: &Places, repo: &str, lane: &str, step: &str, job: Job) -> Re
     Ok(own.into_iter().max().unwrap_or_else(|| by_hand(job)))
 }
 
+/// The most cores the step <step> of <repo>'s <lane> lane kept busy in its
+/// latest measured runs: its CPU time over its time, rounded up. None when it
+/// has no measured run.
+pub fn busy_cores(places: &Places, repo: &str, lane: &str, step: &str) -> Result<Option<u32>> {
+    let busy = latest(
+        places,
+        &format!(
+            "SELECT r.started_at, u.cpu_ms, s.wall_ms
+             FROM app_build_step_usage u
+             JOIN app_build_steps s ON s.run_id = u.run_id AND s.position = u.position
+             JOIN app_build_runs r ON r.id = u.run_id
+             WHERE r.repo = ?1 AND r.lane = ?2 AND s.name = ?3 AND s.wall_ms > 0
+             ORDER BY r.started_at DESC LIMIT {RECENT}"
+        ),
+        &[&repo, &lane, &step],
+        |row| {
+            let cpu: i64 = row.get(1)?;
+            let wall: i64 = row.get(2)?;
+            Ok((
+                row.get(0)?,
+                (cpu.max(0) as u64).div_ceil(wall as u64) as u32,
+            ))
+        },
+    )?;
+    Ok(busy.into_iter().max())
+}
+
 /// The memory each warm thing of <host> books: the most each used in the
 /// latest measured steps on the host that used it, or its `Default` size
 /// when no step measured it there.

@@ -827,7 +827,7 @@ impl Model {
             // When the hosts or the builds cannot be read, no stop ran, and
             // the page keeps the errors it has.
             match crate::host::all(&self.places)
-                .and_then(|hosts| Ok((hosts, crate::warm_demand::read(&self.places)?)))
+                .and_then(|hosts| Ok((hosts, crate::lane_demand::read(&self.places)?)))
             {
                 Ok((hosts, demand)) => {
                     let mut warm_stop_errors = Vec::new();

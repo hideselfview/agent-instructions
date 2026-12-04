@@ -999,7 +999,12 @@ builds runs the job on a host with at least 2 unreserved cores (or all the
 cores of a host that has fewer) and the memory the job books unbooked
 (below), reserving as many cores as the job asks for or the host has free,
 whichever is fewer, so no host keeps 2 cores idle while a job that can run
-there waits for it. The job runs capped to the cores it reserved: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
+there waits for it. A step of an app build that starts on a host with more
+free cores than that books the rest too, up to the most cores its recorded
+runs kept busy (its CPU time over its time), less the cores that the other
+waiting jobs and the builds that wait for an app checkout there will need
+(4 for each such build); a step with no record, and every cargo run, books
+only its number. A job that comes later waits for its cores as any job does. The job runs capped to the cores it reserved: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
 commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
 the test threads. A `builds cargo` run inside a step reserves nothing more:
 it finds the step's reservation by the process it descends from, and fails,

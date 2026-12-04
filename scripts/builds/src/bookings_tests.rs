@@ -119,3 +119,27 @@ fn bookings_are_the_most_each_used_in_the_records() {
         "another lane's step has no record"
     );
 }
+
+/// A step's cap on the cores it books at start is the most cores its
+/// recorded runs kept busy, rounded up; a step with no record has none.
+#[test]
+fn a_steps_busy_cores_are_the_most_its_runs_kept_busy() {
+    let scratch = Scratch::new("bookings-busy");
+    let places = scratch.places();
+    assert_eq!(
+        busy_cores(&places, "bae", "ios", "ios-tests").unwrap(),
+        None
+    );
+    // Each recorded step ran 1 ms: its CPU time in ms is the cores it kept
+    // busy.
+    let busy = |cpu_ms| StepUsage {
+        cpu_ms,
+        ..used("m1", 1, (1, 1), 1)
+    };
+    record(&places, "one", 1_000_000, vec![("ios-tests", busy(3))]);
+    record(&places, "two", 1_000_100, vec![("ios-tests", busy(6))]);
+    assert_eq!(
+        busy_cores(&places, "bae", "ios", "ios-tests").unwrap(),
+        Some(6)
+    );
+}

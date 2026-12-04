@@ -952,6 +952,7 @@ pub fn reserve_here(
         &crate::reservations::Ask {
             job: crate::reservations::Job::Cargo,
             booking,
+            busy_at_most: None,
             memory: crate::bookings::by_hand(crate::reservations::Job::Cargo),
             things: crate::reservations::Things::default(),
             standing,
@@ -1135,6 +1136,7 @@ mod tests {
             &crate::reservations::Ask {
                 job: crate::reservations::Job::Xcodebuild,
                 booking: &booking,
+                busy_at_most: None,
                 memory: 0,
                 things: crate::reservations::Things::default(),
                 standing: crate::reservations::Standing::waits(

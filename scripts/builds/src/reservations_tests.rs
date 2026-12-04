@@ -47,6 +47,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
     Ask {
         job,
         booking: &BOOKING,
+        busy_at_most: None,
         memory: GB,
         things: Things::default(),
         standing: Standing::waits(Priority::Normal),
@@ -1491,4 +1492,54 @@ fn a_job_runs_5_below_its_starter_and_the_persons_job_is_left_as_it_is() {
     let second = take(&places, &ask(Job::Cargo, &hosts, None));
     assert_eq!(nice(), before + NICE);
     assert_eq!(second.niced(vec!["x".into()]), ["nice", "-n", "5", "x"]);
+}
+
+/// A job that uses the windows alone, as a run that opens them does.
+fn windows_run(hosts: &[Capacity]) -> Ask<'_> {
+    Ask {
+        things: Things {
+            window: Some(Access::Exclusive),
+            ..Things::default()
+        },
+        ..ask(Job::Xcodebuild, hosts, None)
+    }
+}
+
+/// A step that starts on a host where no other job waits books the host's
+/// unreserved cores up to the most its recorded runs kept busy; a step with
+/// no record books what it asks for.
+#[test]
+fn a_step_on_an_idle_host_books_the_cores_its_runs_kept_busy() {
+    let scratch = Scratch::new("cores-idle");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let usual = take_at_once(&places, &ask(Job::Xcodebuild, &hosts, None));
+    assert_eq!(usual.cores, JOB_CORES);
+    drop(usual);
+    let busy = Ask {
+        busy_at_most: Some(9),
+        ..ask(Job::Xcodebuild, &hosts, None)
+    };
+    assert_eq!(take_at_once(&places, &busy).cores, 9);
+}
+
+/// A step that starts while another job waits for the host books what it
+/// asks for: the waiting job will need the rest of the unreserved cores.
+#[test]
+fn a_step_that_starts_while_a_job_waits_books_its_usual_cores() {
+    let scratch = Scratch::new("cores-waiter");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 10)];
+    let holder = take_at_once(&places, &windows_run(&hosts));
+    // The second run waits for the windows the first holds.
+    let (waiter, started) = start_waiting(&places, &hosts, windows_run);
+    let busy = Ask {
+        busy_at_most: Some(9),
+        ..ask(Job::Xcodebuild, &hosts, None)
+    };
+    let step = take_at_once(&places, &busy);
+    assert_eq!(step.cores, JOB_CORES);
+    drop((step, holder));
+    started.recv_timeout(Duration::from_secs(30)).unwrap();
+    drop(waiter.join().unwrap());
 }

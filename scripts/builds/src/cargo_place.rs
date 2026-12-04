@@ -568,6 +568,7 @@ pub fn reserve_among(
         &reservations::Ask {
             job: reservations::Job::Cargo,
             booking,
+            busy_at_most: None,
             memory: crate::bookings::by_hand(reservations::Job::Cargo),
             things,
             standing,
