@@ -66,7 +66,7 @@ impl Setting {
     }
 
     /// The key of the line `SCRIPT` prints for the setting.
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Setting::AutomationMode => "ui_automation",
             Setting::DeveloperMode => "ui_developer_mode",
@@ -77,7 +77,7 @@ impl Setting {
     /// Whether <said>, the line `SCRIPT` printed for the setting, says the
     /// setting is on. Anything else, a tool that is not there included,
     /// counts as off.
-    fn on_in(self, said: &str) -> bool {
+    pub fn on_in(self, said: &str) -> bool {
         match self {
             Setting::AutomationMode => said.contains("DOES NOT REQUIRE user authentication"),
             Setting::DeveloperMode => said.contains("enabled") && !said.contains("disabled"),
@@ -115,13 +115,29 @@ impl UiTestSettings {
     }
 }
 
+/// The lines a Mac runs to print `ui_automation=`, what `automationmodetool`
+/// says about Automation Mode (`Setting::AutomationMode`), or `failed: <what
+/// the shell said>` when it cannot run the tool. The display
+/// reading (host_display.rs) prints it too.
+macro_rules! automation_script {
+    () => {
+        r#"said=$(automationmodetool 2>&1); status=$?
+if [ $status -ge 126 ]; then echo "ui_automation=failed: $(printf '%s\n' "$said" | head -n 1)"; else echo "ui_automation=$(printf '%s\n' "$said" | tr '\n' ' ')"; fi"#
+    };
+}
+pub(crate) use automation_script;
+
 /// Runs on a host, and on this Mac, to print what `parse` reads: the user,
 /// then one line per setting that holds all its tool printed. Each tool only
 /// reads.
-pub const SCRIPT: &str = r#"echo "ui_user=$(id -un)"
-echo "ui_automation=$(/usr/bin/automationmodetool 2>&1 | tr '\n' ' ')"
+pub const SCRIPT: &str = concat!(
+    r#"echo "ui_user=$(id -un)"
+"#,
+    automation_script!(),
+    r#"
 echo "ui_developer_mode=$(/usr/sbin/DevToolsSecurity -status 2>&1 | tr '\n' ' ')"
-echo "ui_developer_group=$(/usr/sbin/dseditgroup -o checkmember -m "$(id -un)" _developer 2>&1 | tr '\n' ' ')""#;
+echo "ui_developer_group=$(/usr/sbin/dseditgroup -o checkmember -m "$(id -un)" _developer 2>&1 | tr '\n' ' ')""#
+);
 
 /// Reads what `SCRIPT` printed, among other lines.
 pub fn parse(text: &str) -> Result<UiTestSettings> {

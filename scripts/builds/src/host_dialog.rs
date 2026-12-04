@@ -361,7 +361,10 @@ pub fn observations_of(
     scans
         .iter()
         .filter_map(|(host, scan)| match &scan.as_ref().ok()?.display {
-            Ok(Some(display)) => Some(Observation::of(&host.name, &display.reasons(false))),
+            Ok(Some(display)) => Some(Observation::of(
+                &host.name,
+                &display.reasons(crate::host_display::Windows::default()),
+            )),
             _ => None,
         })
         .collect()

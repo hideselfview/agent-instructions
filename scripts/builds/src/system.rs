@@ -46,6 +46,9 @@ pub enum Program {
     SystemProfiler,
     /// The app in front on a Mac's screen (host_display.rs `SCRIPT`).
     Lsappinfo,
+    /// Whether Automation Mode asks a Mac for a password (host_display.rs
+    /// `SCRIPT`, ui_test_settings.rs). Run with no arguments, it only reads.
+    Automationmodetool,
     /// The log of a Mac's sleeps (sleeps.rs).
     Pmset,
     /// Holds a host's display awake while a step opens windows
@@ -74,7 +77,7 @@ pub enum Program {
 }
 
 impl Program {
-    pub const ALL: [Program; 19] = [
+    pub const ALL: [Program; 20] = [
         Program::Ssh,
         Program::Claude,
         Program::Codex,
@@ -83,6 +86,7 @@ impl Program {
         Program::Ioreg,
         Program::SystemProfiler,
         Program::Lsappinfo,
+        Program::Automationmodetool,
         Program::Pmset,
         Program::Caffeinate,
         Program::Defaults,
@@ -107,6 +111,7 @@ impl Program {
             Program::Ioreg => "ioreg",
             Program::SystemProfiler => "system_profiler",
             Program::Lsappinfo => "lsappinfo",
+            Program::Automationmodetool => "automationmodetool",
             Program::Pmset => "pmset",
             Program::Caffeinate => "caffeinate",
             Program::Defaults => "defaults",

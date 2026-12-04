@@ -122,6 +122,10 @@ esac"#,
     );
     scratch.stand_in("osascript", "exit 0");
     scratch.stand_in(
+        "automationmodetool",
+        "echo 'This device DOES NOT REQUIRE user authentication to enable Automation Mode.'",
+    );
+    scratch.stand_in(
         "pgrep",
         r#"case "$2" in UserNotificationCenter) echo 812;; *) exit 1;; esac"#,
     );
@@ -201,6 +205,7 @@ esac"#,
                 pid: 812,
             },
             login_dialogs: vec![],
+            automation: true,
             alerts: vec![crate::host_display::Alert {
                 name: "UserNotificationCenter".to_string(),
                 pid: 812,

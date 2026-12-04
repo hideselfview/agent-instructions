@@ -134,7 +134,7 @@ pub fn cmd(places: &Places, system: &System, args: &Args) -> Result<()> {
     let ready = crate::host_display::hold(
         &system.ssh(&places.root),
         &host,
-        false,
+        crate::host_display::Windows::default(),
         &|_| Ok(()),
         &|_| Ok(()),
     )?;

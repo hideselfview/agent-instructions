@@ -12,7 +12,7 @@ const WORKTREE: &str = "/d/bae-worktrees/side-1";
 /// loginwindow's low-memory panel on the screen when <panel> is set.
 fn lines(panel: bool) -> String {
     format!(
-        "lid=open\nscreen_locked=\"IOConsoleLocked\" = No \nfront_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=43839 \nlogin_dialogs={}\nalerts=\n",
+        "lid=open\nscreen_locked=\"IOConsoleLocked\" = No \nfront_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=43839 \nlogin_dialogs={}\nui_automation=This device DOES NOT REQUIRE user authentication to enable Automation Mode. \nalerts=\n",
         if panel { "392x458+261+433" } else { "" }
     )
 }
@@ -20,7 +20,10 @@ fn lines(panel: bool) -> String {
 /// What reading <lines> shows of host m1's dialogs.
 fn shown(lines: &str) -> Vec<Observation> {
     let display = parse(lines).unwrap().unwrap();
-    vec![Observation::of("m1", &display.reasons(false))]
+    vec![Observation::of(
+        "m1",
+        &display.reasons(crate::host_display::Windows::default()),
+    )]
 }
 
 fn build() -> HeldBuild {
@@ -168,7 +171,7 @@ fn a_dialog_that_holds_no_step_tells_nobody() {
 #[test]
 fn an_alert_with_no_item_for_the_build_still_asks() {
     let (demo, store, id) = Demo::new("dialog-alert-no-item");
-    let alert = "lid=open\nscreen_locked=\"IOConsoleLocked\" = No \nfront_app=\"UserNotificationCenter\" ASN:0x0-0x1a01a: (in front) pid = 812 \nlogin_dialogs=\nalerts=UserNotificationCenter:812 \n";
+    let alert = "lid=open\nscreen_locked=\"IOConsoleLocked\" = No \nfront_app=\"UserNotificationCenter\" ASN:0x0-0x1a01a: (in front) pid = 812 \nlogin_dialogs=\nui_automation=This device DOES NOT REQUIRE user authentication to enable Automation Mode. \nalerts=UserNotificationCenter:812 \n";
     let mut elsewhere = build();
     elsewhere.worktree = Some("/d/other".to_string());
     demo.see(&shown(alert), &[elsewhere], NOON + 100);

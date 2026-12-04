@@ -7,8 +7,9 @@
 //!
 //! - `WaitReason`: the person fixes it at the Mac, so builds holds the step
 //!   and waits, naming the reason: a locked screen, a system alert in front,
-//!   a dialog of loginwindow on the screen, a closed lid with no display when no host left can draw, and a Chrome
-//!   that cannot start.
+//!   a dialog of loginwindow on the screen, a closed lid with no display when
+//!   no host left can draw, an Automation Mode that asks for a password when
+//!   no host left has it off, and a Chrome that cannot start.
 //! - `MoveReason`: builds records the host and runs the lane on another
 //!   host: an Xcode that cannot start, and UI tests that time out turning on
 //!   automation mode (host.rs `Refused`).
@@ -107,6 +108,8 @@ fi
 /// - `front_app=`, lsappinfo's name and pid of the front app, on one line.
 /// - `login_dialogs=`, every on-screen window of loginwindow
 ///   (`login_dialogs_script!`).
+/// - `ui_automation=`, what `automationmodetool` says about Automation Mode
+///   (ui_test_settings.rs).
 /// - `alerts=`, every running system alert (`ALERTS_SCRIPT`).
 ///
 /// A program that fails makes its line say so, `<key>=failed: <what it
@@ -132,6 +135,8 @@ if said=$(ioreg -n Root -d1 2>&1); then echo "screen_locked=$(printf '%s\n' "$sa
 echo "front_app=$(lsappinfo info -only name,pid "$(lsappinfo front)" 2>&1 | tr '\n' ' ')"
 "#,
     login_dialogs_script!(),
+    crate::ui_test_settings::automation_script!(),
+    "\n",
     alerts_script!()
 );
 
@@ -198,6 +203,22 @@ pub struct Display {
     pub login_dialogs: Vec<LoginDialog>,
     /// Every running system alert, in front or not.
     pub alerts: Vec<Alert>,
+    /// Whether Automation Mode turns on without asking for a password. When
+    /// it does not, the first UI test of a run makes macOS ask for one on the
+    /// screen, and the run waits for it.
+    pub automation: bool,
+}
+
+/// What a step does with the host's windows, which decides the reasons the
+/// host gives for not running it (`Display::reasons`). The default step
+/// opens none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Windows {
+    /// It draws window scenes, which need a display.
+    pub draws: bool,
+    /// It drives the UI through XCTest, which needs Automation Mode without a
+    /// password.
+    pub drives_ui: bool,
 }
 
 /// Why a host cannot run a step that opens windows, by what builds does
@@ -230,6 +251,9 @@ pub enum WaitReason {
     /// Its lid is closed and it lists no other display, so macOS makes no
     /// display for the shot renderer to draw window scenes on.
     LidClosed,
+    /// Automation Mode asks for a password there, so XCTest shows a password
+    /// prompt on the screen and the step waits for it.
+    AutomationNeedsPassword,
     /// Chrome, which draws the boards a shots run compares, cannot start
     /// there: on a Mac, its window server does not answer (host_chrome.rs).
     /// <why> is what `builds shots chrome` said.
@@ -283,6 +307,9 @@ impl WaitReason {
                 dialog.words()
             ),
             WaitReason::LidClosed => "its lid is closed and it lists no other display".to_string(),
+            WaitReason::AutomationNeedsPassword => {
+                "Automation Mode asks it for a password".to_string()
+            }
             WaitReason::ChromeCannotStart { why } => {
                 format!("Chrome cannot start there, since the window server does not answer: {why}")
             }
@@ -345,9 +372,10 @@ impl Wait {
 
 impl Display {
     /// The reasons the host cannot run a step that opens windows. A closed
-    /// lid counts only when <draws>: a step that draws window scenes needs a
-    /// display, and other steps run without one.
-    pub fn reasons(&self, draws: bool) -> Vec<WaitReason> {
+    /// lid counts only when the step draws window scenes (`Windows`), which
+    /// need a display, and a password for Automation Mode only when it drives
+    /// the UI.
+    pub fn reasons(&self, windows: Windows) -> Vec<WaitReason> {
         let mut reasons = Vec::new();
         if self.locked {
             reasons.push(WaitReason::ScreenLocked);
@@ -379,8 +407,11 @@ impl Display {
                 dialog: dialog.clone(),
             });
         }
-        if draws && self.lid == (Lid::Closed { screens: 0 }) {
+        if windows.draws && self.lid == (Lid::Closed { screens: 0 }) {
             reasons.push(WaitReason::LidClosed);
+        }
+        if windows.drives_ui && !self.automation {
+            reasons.push(WaitReason::AutomationNeedsPassword);
         }
         reasons
     }
@@ -395,6 +426,8 @@ pub fn parse(text: &str) -> std::result::Result<Option<Display>, String> {
     let front = answer_value(text, "front_app");
     let alerts = answer_value(text, "alerts");
     let login_dialogs = answer_value(text, "login_dialogs");
+    let automation_key = crate::ui_test_settings::Setting::AutomationMode.key();
+    let automation = answer_value(text, automation_key);
     if lid.is_none() && locked.is_none() && front.is_none() {
         return Ok(None);
     }
@@ -408,7 +441,18 @@ pub fn parse(text: &str) -> std::result::Result<Option<Display>, String> {
         front: parse_front_app(front.ok_or_else(|| missing("front_app"))?)?,
         login_dialogs: parse_login_dialogs(login_dialogs.ok_or_else(|| missing("login_dialogs"))?)?,
         alerts: parse_alerts(alerts.ok_or_else(|| missing("alerts"))?)?,
+        automation: parse_automation(automation.ok_or_else(|| missing(automation_key))?)?,
     }))
+}
+
+/// Whether the `ui_automation` line <line> says Automation Mode turns on
+/// without a password; an error that quotes the line when the shell could not
+/// run the tool.
+fn parse_automation(line: &str) -> std::result::Result<bool, String> {
+    if line.starts_with("failed:") {
+        return Err(format!("automationmodetool said: {line:?}"));
+    }
+    Ok(crate::ui_test_settings::Setting::AutomationMode.on_in(line))
 }
 
 /// The windows that the `login_dialogs` line <line> names, each
@@ -645,15 +689,15 @@ pub fn wait_until_ready(
 
 /// `wait_until_ready` with <host>'s own display: holds a step while the
 /// reading (`read`) gives a reason, waiting between readings for the display
-/// to change, or `WAIT_SECONDS` seconds to pass (`wait`). A closed lid is a
-/// reason only when <draws> (`Display::reasons`). <watch> gets the reasons of
+/// to change, or `WAIT_SECONDS` seconds to pass (`wait`). <windows> says
+/// which reasons count (`Display::reasons`). <watch> gets the reasons of
 /// each reading, the one that ends the hold included, so it runs at least
 /// every `WAIT_SECONDS` seconds while the hold lasts; its failure fails the
 /// hold.
 pub fn hold(
     ssh: &Ssh,
     host: &Host,
-    draws: bool,
+    windows: Windows,
     watch: &dyn Fn(&[WaitReason]) -> Result<()>,
     record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
 ) -> Result<bool> {
@@ -662,7 +706,7 @@ pub fn hold(
         host,
         &|| {
             let reading = read(ssh, host)?;
-            let reasons = reading.display.reasons(draws);
+            let reasons = reading.display.reasons(windows);
             *seen.borrow_mut() = Some(reading);
             watch(&reasons).map_err(|fail| fail.text())?;
             Ok(reasons)
@@ -722,6 +766,12 @@ fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
         WaitReason::LidClosed => (
             format!("Open the lid of {at}, or attach a display to it."),
             None,
+        ),
+        WaitReason::AutomationNeedsPassword => (
+            format!(
+                "Close the password prompt on {at}, then turn Automation Mode on without a password, from a terminal on {at} (the command runs sudo), with"
+            ),
+            Some(format!("builds host setup {name}")),
         ),
         WaitReason::ChromeCannotStart { .. } => (
             format!("The build goes on once the window server on {at} answers."),
@@ -798,7 +848,7 @@ pub fn findings(
                 continue;
             }
         };
-        for reason in display.reasons(false) {
+        for reason in display.reasons(Windows::default()) {
             // The alerts that run change between the lane's record and the
             // scan, so a held step's reason counts by its kind.
             if held.iter().any(|(held_host, held_reason)| {

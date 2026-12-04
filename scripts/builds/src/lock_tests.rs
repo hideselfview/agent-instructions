@@ -369,7 +369,7 @@ fn a_build_that_runs_here_never_takes_a_checkout_on_a_host() {
         },
         Takes {
             allowed: Where::Here,
-            screen: false,
+            windows: Default::default(),
             first: false,
             need: STEP,
         },
@@ -481,15 +481,27 @@ fn a_holder_records_how_long_it_waited_and_the_step_it_runs() {
 /// and the lid lines <lids> gives the host's target, `lid=open` for a target
 /// it does not name.
 fn ssh_with_lids(dir: &std::path::Path, lids: &[(&str, &str)]) -> Ssh {
+    ssh_with_display(dir, lids, &[])
+}
+
+/// `ssh_with_lids`, and the hosts <asking> name, whose Automation Mode asks
+/// for a password.
+fn ssh_with_display(dir: &std::path::Path, lids: &[(&str, &str)], asking: &[&str]) -> Ssh {
     let arms: String = lids
         .iter()
         .map(|(target, lid)| format!("  *' {target} '*) lid='{lid}';;\n"))
+        .collect();
+    let asks: String = asking
+        .iter()
+        .map(|target| {
+            format!("  *' {target} '*) automation='This device REQUIRES user authentication.';;\n")
+        })
         .collect();
     let probe = crate::testing::probe_answer("0.00");
     crate::testing::ssh_program(
         dir,
         &format!(
-            "lid='lid=open\\n'\ncase \" $* \" in\n{arms}esac\n{probe}\nprintf \"$lid\"\nprintf '%s\\n' 'screen_locked=\"IOConsoleLocked\" = No' 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\nprintf 'login_dialogs=\\n'\nprintf 'alerts=\\n'\n"
+            "lid='lid=open\\n'\nautomation='This device DOES NOT REQUIRE user authentication to enable Automation Mode.'\ncase \" $* \" in\n{arms}{asks}esac\n{probe}\nprintf \"$lid\"\nprintf '%s\\n' 'screen_locked=\"IOConsoleLocked\" = No' 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\nprintf 'login_dialogs=\\n'\nprintf 'ui_automation=%s\\n' \"$automation\"\nprintf 'alerts=\\n'\n"
         ),
     )
 }
@@ -506,14 +518,21 @@ fn a_build_that_draws_takes_a_host_whose_lid_is_closed_only_when_no_other_can_dr
         &scratch.dir.join("closed"),
         &[("user@m1", "lid=closed\\nscreens=0\\n")],
     );
-    let held = take_drawing_owning(
+    let held = take_windows_owning(
         &places,
         &closed,
         "demo",
         Lane::ANDROID,
         Where::Anywhere,
         0,
-        (Waiter::default(), STEP),
+        (
+            Waiter::default(),
+            STEP,
+            crate::host_display::Windows {
+                draws: true,
+                ..Default::default()
+            },
+        ),
     )
     .unwrap();
     assert_eq!(held.checkout, "m1:app-1", "no host left can draw");
@@ -526,14 +545,21 @@ fn a_build_that_draws_takes_a_host_whose_lid_is_closed_only_when_no_other_can_dr
         "m1:app-1\nm2:app-2\n",
     )
     .unwrap();
-    let held = take_drawing_owning(
+    let held = take_windows_owning(
         &places,
         &closed,
         "demo",
         Lane::ANDROID,
         Where::Anywhere,
         0,
-        (Waiter::default(), STEP),
+        (
+            Waiter::default(),
+            STEP,
+            crate::host_display::Windows {
+                draws: true,
+                ..Default::default()
+            },
+        ),
     )
     .unwrap();
     assert_eq!(held.checkout, "m2:app-2", "m2 can draw");
@@ -548,14 +574,21 @@ fn a_build_that_draws_takes_this_macs_checkout_without_asking_about_a_lid() {
         &scratch.dir.join("closed"),
         &[("user@m1", "lid=closed\\nscreens=0\\n")],
     );
-    let held = take_drawing_owning(
+    let held = take_windows_owning(
         &places,
         &closed,
         "demo",
         Lane::ANDROID,
         Where::Anywhere,
         0,
-        (Waiter::default(), STEP),
+        (
+            Waiter::default(),
+            STEP,
+            crate::host_display::Windows {
+                draws: true,
+                ..Default::default()
+            },
+        ),
     )
     .unwrap();
     assert_eq!(held.checkout, "app-2");
@@ -571,14 +604,21 @@ fn a_build_that_draws_takes_a_host_with_its_lid_open_or_another_display() {
         ("external", "lid=closed\\nscreens=1\\n"),
     ] {
         let ssh = ssh_with_lids(&scratch.dir.join(name), &[("user@m1", screen)]);
-        let held = take_drawing_owning(
+        let held = take_windows_owning(
             &places,
             &ssh,
             "demo",
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            (Waiter::default(), STEP),
+            (
+                Waiter::default(),
+                STEP,
+                crate::host_display::Windows {
+                    draws: true,
+                    ..Default::default()
+                },
+            ),
         )
         .unwrap();
         assert_eq!(held.checkout, "m1:app-1", "{name}");
@@ -1308,4 +1348,44 @@ fn a_step_of_the_persons_run_asks_for_the_runs_cores() {
     assert_eq!(cores(Job::Xcodebuild, None), (4, 4));
     assert_eq!(cores(Job::Xcodebuild, person), (8, 8));
     assert_eq!(cores(Job::Simulator, person), (4, 1));
+}
+
+/// A build that drives the UI takes a host whose Automation Mode needs no
+/// password over one whose does, and takes that one when no other host can
+/// (host_display.rs `WaitReason::AutomationNeedsPassword`).
+#[test]
+fn a_build_that_drives_the_ui_takes_a_host_whose_automation_mode_asks_for_no_password() {
+    let scratch = Scratch::new("lock-automation");
+    let places = places_with_host(&scratch, "m1:app-1\n");
+    let asking = ssh_with_display(&scratch.dir.join("asking"), &[], &["user@m1"]);
+    let drives_ui = crate::host_display::Windows {
+        drives_ui: true,
+        ..Default::default()
+    };
+    let take = |ssh: &Ssh| {
+        take_windows_owning(
+            &places,
+            ssh,
+            "demo",
+            Lane::ANDROID,
+            Where::Anywhere,
+            0,
+            (Waiter::default(), STEP, drives_ui),
+        )
+        .unwrap()
+    };
+    let held = take(&asking);
+    assert_eq!(held.checkout, "m1:app-1", "no host left can run it");
+    held.release();
+
+    let ssh = ssh_with_load(&scratch.dir.join("add-m2"), "0.00");
+    crate::host::add(&places, &ssh, "m2", "user@m2").unwrap();
+    std::fs::write(
+        places.app_checkouts_file("demo", Lane::ANDROID),
+        "m1:app-1\nm2:app-2\n",
+    )
+    .unwrap();
+    let held = take(&asking);
+    assert_eq!(held.checkout, "m2:app-2", "m2 needs no password");
+    held.release();
 }

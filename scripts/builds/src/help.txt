@@ -713,13 +713,20 @@ A lane holds a step, and keeps its checkout and its place, while its host
 cannot run the step, and prints why:
 
   - "waiting for host <name> to show windows, since <reason>": the screen is
-    locked, a system alert or a loginwindow dialog covers the apps, or, for
-    shots shown in a window, the lid is closed with no display attached. For
+    locked, a system alert or a loginwindow dialog covers the apps, Automation
+    Mode asks the host for a password (`builds host setup <name>` fixes
+    that), or, for shots shown in a window, the lid is closed with no display
+    attached. For
     an alert or a dialog, builds also posts a notification with a sound on
     this Mac every 5 minutes and puts a your-step question first on the stack,
     which closes itself when the dialog ends.
   - "waiting for Chrome to start on host <name>": the host's window server
     does not answer.
+
+A build whose steps open windows or drive the UI takes no host that cannot run
+them (a closed lid with no display, for shots shown in a window, or an
+Automation Mode that asks for a password, for a step that drives the UI) while
+another host can; when none can, it takes one and holds its window steps there.
 
 `builds health` lists each held step. A host whose Xcode cannot start, whose
 UI tests time out turning on automation mode, or that has no iOS simulator

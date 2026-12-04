@@ -3067,9 +3067,14 @@ fn build_lane(
     )?;
     // A shots run that selects a scene shown in its window draws it on a
     // display of the host's.
-    let draws = steps
-        .iter()
-        .any(|step| step.window.is_some() && takes_pictures(step));
+    let windows = crate::host_display::Windows {
+        draws: steps
+            .iter()
+            .any(|step| step.window.is_some() && takes_pictures(step)),
+        // Only a mac step holds for a host's display (`Held::hold_display`).
+        drives_ui: crate::app_platform::of(lane).opens_windows()
+            && steps.iter().any(|step| step.window.is_some()),
+    };
     let owner = request.owner;
     let here = |reason: &str, room| {
         crate::lane_size::place_on_this_mac(tool, &ssh, repo, lane, floor_kib, (reason, room))
@@ -3087,10 +3092,18 @@ fn build_lane(
         owner,
         lane: tool.lane_state.as_deref(),
     };
-    let mut held = if draws {
-        lock::take_drawing_owning(places, &ssh, repo, lane, allowed, growth, (waiter, need))?
-    } else {
+    let mut held = if windows == crate::host_display::Windows::default() {
         lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, (waiter, need))?
+    } else {
+        lock::take_windows_owning(
+            places,
+            &ssh,
+            repo,
+            lane,
+            allowed,
+            growth,
+            (waiter, need, windows),
+        )?
     };
     held.worktree = process_worktree()?;
     held.person = request.of.person;

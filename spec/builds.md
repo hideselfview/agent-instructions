@@ -310,11 +310,17 @@ The spec uses these words:
   when the test passes.
 - A build may run tests that open windows on this Mac, where they show on the
   person's screen (decision #485 of project builds).
+- A build never runs a step that opens windows or drives the UI (XCTest UI
+  tests, shots shown in a window) on a host whose Automation Mode asks for a
+  password, because macOS then shows a password prompt on that Mac's screen and
+  the step waits for it. Such a build takes a host that needs no password, and
+  when none does, it takes one and holds its window steps there. `builds health`
+  names each host to set up with `builds host setup`.
 - While a host cannot run a step (its screen is locked, a system dialog covers
-  the apps, or Chrome cannot start), builds holds the step and says why. For a
-  system dialog, builds also notifies the person on this Mac every 5 minutes and
-  puts a your-step question first on the stack, which closes when the dialog
-  ends.
+  the apps, Automation Mode asks it for a password, or Chrome cannot start),
+  builds holds the step and says why. For a system dialog, builds also notifies
+  the person on this Mac every 5 minutes and puts a your-step question first on
+  the stack, which closes when the dialog ends.
 - A shots run of a branch compares the app's shots with the boards and fails
   only on the pairs the branch makes worse than its merge base with origin/main.
   A scene the branch adds lists its findings without failing.

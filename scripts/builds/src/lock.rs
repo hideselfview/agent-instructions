@@ -355,13 +355,14 @@ impl StepAsk<'_> {
     }
 }
 
-/// Which checkouts a build takes: where it may run, and whether it draws
-/// window scenes, so that it takes a host that can when one can
-/// (host_display.rs `WaitReason::LidClosed`). This Mac always can.
+/// Which checkouts a build takes: where it may run, and what its steps do
+/// with windows, so that it takes a host that can run them when one can
+/// (host_display.rs `WaitReason::LidClosed` and `AutomationNeedsPassword`).
+/// This Mac always has a display to draw on.
 #[derive(Clone)]
 struct Takes {
     allowed: Where,
-    screen: bool,
+    windows: crate::host_display::Windows,
     /// Whether the build goes in front of the lane's waiting builds: the
     /// person's own build does (`take_first`).
     first: bool,
@@ -428,8 +429,12 @@ impl Held {
             return Ok(true);
         }
         let host = self.host()?;
-        // This Mac always draws window scenes (`Takes`).
-        let draws = self.takes.screen && host.target.is_some();
+        // A step that runs here is a step that opens windows, and this Mac
+        // always draws window scenes (`Takes`).
+        let windows = crate::host_display::Windows {
+            draws: self.takes.windows.draws && host.target.is_some(),
+            drives_ui: true,
+        };
         let held = crate::host_dialog::HeldBuild {
             host: host.name.clone(),
             repo: self.repo.clone(),
@@ -441,7 +446,7 @@ impl Held {
         crate::host_display::hold(
             &self.ssh,
             &host,
-            draws,
+            windows,
             &|reasons| {
                 crate::host_dialog::reconcile(
                     &self.places,
@@ -775,36 +780,60 @@ impl Rooms<'_> {
 }
 
 impl Screens<'_> {
-    /// <entries> that can draw a window scene, and the others, each with why
-    /// not. An entry on this Mac can, and no question is asked for it. When
-    /// none can, the entries whose lid is closed come back in the first list:
-    /// the build takes one and holds its window steps until the host can
-    /// draw (host_display.rs `WaitReason`).
-    fn split(&mut self, entries: Vec<String>) -> (Vec<String>, Vec<String>) {
+    /// <entries> that can run the window steps of a build with <windows>, and
+    /// the others, each with why not: a closed lid with no display, for a
+    /// step that draws, and an Automation Mode that asks for a password, for
+    /// a step that drives the UI. An entry on this Mac has a display, and
+    /// when the build drives no UI no question is asked for it. When none can,
+    /// the entries that cannot come back in the first list: the build takes
+    /// one and holds its window steps until the host can (host_display.rs
+    /// `WaitReason`).
+    fn split(
+        &mut self,
+        entries: Vec<String>,
+        windows: crate::host_display::Windows,
+    ) -> (Vec<String>, Vec<String>) {
         let mut drawing = Vec::new();
         let mut waiting = Vec::new();
         let mut closed = Vec::new();
         let mut unanswered = Vec::new();
         for entry in entries {
-            if crate::app_remote::split(&entry).is_none() {
+            let remote = crate::app_remote::split(&entry).is_some();
+            let host_windows = crate::host_display::Windows {
+                draws: windows.draws && remote,
+                ..windows
+            };
+            if host_windows == crate::host_display::Windows::default() {
                 drawing.push(entry);
                 continue;
             }
             let host = host_of(&entry).to_string();
-            let lid = self.ask(&host, |ssh, known| {
+            let cannot = self.ask(&host, |ssh, known| {
                 crate::host_display::read(ssh, known).map(|reading| {
                     reading
                         .display
-                        .reasons(true)
+                        .reasons(host_windows)
                         .into_iter()
-                        .find(|reason| *reason == crate::host_display::WaitReason::LidClosed)
+                        .find(|reason| {
+                            matches!(
+                                reason,
+                                crate::host_display::WaitReason::LidClosed
+                                    | crate::host_display::WaitReason::AutomationNeedsPassword
+                            )
+                        })
                 })
             });
-            match lid {
+            match cannot {
                 Ok(None) => drawing.push(entry),
                 Ok(Some(reason)) => {
+                    let fix = match reason {
+                        crate::host_display::WaitReason::LidClosed => {
+                            "open its lid or attach a display".to_string()
+                        }
+                        _ => format!("run `builds host setup {host}`"),
+                    };
                     closed.push(format!(
-                        "{entry} (on host {host}, {}, so it cannot draw shots; open its lid or attach a display)",
+                        "{entry} (on host {host}, {}, so it cannot run this build's window steps; {fix})",
                         reason.words()
                     ));
                     waiting.push(entry);
@@ -859,7 +888,7 @@ fn by_room(
 }
 
 /// What a build asks hosts, each question once for each host: their room
-/// (`Rooms`) and whether they can draw (`Screens`).
+/// (`Rooms`) and whether they can run window steps (`Screens`).
 struct Hosts<'a> {
     rooms: Rooms<'a>,
     screens: Screens<'a>,
@@ -923,7 +952,7 @@ fn usable(at: RepoLane, takes: &Takes, hosts: &mut Hosts) -> Result<Usable> {
         places, repo, lane, ..
     } = at;
     let Takes {
-        allowed, screen, ..
+        allowed, windows, ..
     } = takes;
     let checkouts: Vec<String> = places
         .app_checkouts_of(repo, lane)?
@@ -947,9 +976,9 @@ fn usable(at: RepoLane, takes: &Takes, hosts: &mut Hosts) -> Result<Usable> {
     let (on_broken, checkouts): (Vec<String>, Vec<String>) = checkouts
         .into_iter()
         .partition(|entry| cause_on(entry).is_some());
-    // A build that draws window scenes takes no host that cannot.
-    let (checkouts, undrawn) = if *screen {
-        hosts.screens.split(checkouts)
+    // A build with window steps takes no host that cannot run them.
+    let (checkouts, undrawn) = if *windows != crate::host_display::Windows::default() {
+        hosts.screens.split(checkouts, *windows)
     } else {
         (checkouts, Vec::new())
     };
@@ -1528,7 +1557,7 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
         },
         Takes {
             allowed: Where::Here,
-            screen: false,
+            windows: Default::default(),
             first: false,
             // A build on this Mac alone asks no host for room.
             need: crate::reservations::Need::default(),
@@ -1608,7 +1637,7 @@ pub fn take_first<'a>(
         },
         Takes {
             allowed,
-            screen: false,
+            windows: Default::default(),
             first: true,
             // `builds build-app` books no cores or memory of its own.
             need: crate::reservations::Need::default(),
@@ -1675,7 +1704,7 @@ pub fn take_where_owning<'a>(
         },
         Takes {
             allowed,
-            screen: false,
+            windows: Default::default(),
             first: false,
             need,
         },
@@ -1684,19 +1713,23 @@ pub fn take_where_owning<'a>(
     )
 }
 
-/// `take_where_owning` for a build that draws window scenes (a `--shots` run
-/// of a shots line that passes `--windows`): the checkouts <allowed> lets in,
-/// less the hosts whose lid is closed with no display (host_display.rs) while
-/// another can draw them. When none can, it takes one of those, and its
-/// window steps wait until the host can draw.
-pub fn take_drawing_owning<'a>(
+/// `take_where_owning` for a build whose steps open <windows> (a `--shots`
+/// run of a shots line that passes `--windows` draws, and a UI test drives
+/// the UI): the checkouts <allowed> lets in, less the hosts that cannot run
+/// them (host_display.rs `WaitReason`) while another can. When none can, it
+/// takes one of those, and its window steps wait until the host can.
+pub fn take_windows_owning<'a>(
     places: &Places,
     ssh: &Ssh,
     repo: &str,
     lane: Lane,
     allowed: Where,
     growth: impl Into<Growth<'a>>,
-    (waiter, need): (Waiter, crate::reservations::Need),
+    (waiter, need, windows): (
+        Waiter,
+        crate::reservations::Need,
+        crate::host_display::Windows,
+    ),
 ) -> Result<Held> {
     take_in(
         RepoLane {
@@ -1707,7 +1740,7 @@ pub fn take_drawing_owning<'a>(
         },
         Takes {
             allowed,
-            screen: true,
+            windows,
             first: false,
             need,
         },

@@ -329,7 +329,7 @@ fn locked_ssh(dir: &std::path::Path, locked: u32) -> Ssh {
     crate::testing::ssh_program(
         dir,
         &format!(
-            "case \"$*\" in\n*PPID*) echo x >> '{count}.waits' ;;\n*IOConsoleLocked*)\n  n=$(cat '{count}' 2>/dev/null || echo 0)\n  echo $((n + 1)) > '{count}'\n  echo lid=open\n  echo login_dialogs=\n  echo alerts=\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  if [ \"$n\" -lt {locked} ]; then echo 'screen_locked=\"IOConsoleLocked\" = Yes'; else echo 'screen_locked=\"IOConsoleLocked\" = No'; fi ;;\n*) {probe} ;;\nesac\n",
+            "case \"$*\" in\n*PPID*) echo x >> '{count}.waits' ;;\n*IOConsoleLocked*)\n  n=$(cat '{count}' 2>/dev/null || echo 0)\n  echo $((n + 1)) > '{count}'\n  echo lid=open\n  echo login_dialogs=\n  echo \"ui_automation=This device DOES NOT REQUIRE user authentication to enable Automation Mode.\"\n  echo alerts=\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  if [ \"$n\" -lt {locked} ]; then echo 'screen_locked=\"IOConsoleLocked\" = Yes'; else echo 'screen_locked=\"IOConsoleLocked\" = No'; fi ;;\n*) {probe} ;;\nesac\n",
             count = count.display(),
             probe = crate::testing::probe_answer("0.00")
         ),
@@ -375,7 +375,7 @@ fn closed_lid_ssh(dir: &std::path::Path, open: &std::path::Path, waiting: &std::
     crate::testing::ssh_program(
         dir,
         &format!(
-            "case \"$*\" in\n*PPID*) echo held > '{waiting}'; while [ ! -e '{open}' ]; do sleep 0.05; done ;;\n*AppleClamshellState*)\n  if [ -e '{open}' ]; then echo lid=open; else echo lid=closed; echo screens=0; fi\n  echo 'screen_locked=\"IOConsoleLocked\" = No'\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  echo login_dialogs=\n  echo alerts= ;;\n*) {probe} ;;\nesac\n",
+            "case \"$*\" in\n*PPID*) echo held > '{waiting}'; while [ ! -e '{open}' ]; do sleep 0.05; done ;;\n*AppleClamshellState*)\n  if [ -e '{open}' ]; then echo lid=open; else echo lid=closed; echo screens=0; fi\n  echo 'screen_locked=\"IOConsoleLocked\" = No'\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  echo login_dialogs=\n  echo \"ui_automation=This device DOES NOT REQUIRE user authentication to enable Automation Mode.\"\n  echo alerts= ;;\n*) {probe} ;;\nesac\n",
             open = open.display(),
             waiting = waiting.display(),
             probe = crate::testing::probe_answer("0.00")
@@ -401,14 +401,21 @@ fn health_names_a_window_step_that_a_closed_lid_holds() {
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     let ssh = closed_lid_ssh(&scratch.dir.join("ssh"), &open, &waiting);
     crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
-    let held = crate::lock::take_drawing_owning(
+    let held = crate::lock::take_windows_owning(
         &places,
         &ssh,
         "demo",
         Lane::MAC,
         Where::Anywhere,
         0,
-        (Waiter::default(), crate::reservations::Need::default()),
+        (
+            Waiter::default(),
+            crate::reservations::Need::default(),
+            crate::host_display::Windows {
+                draws: true,
+                ..Default::default()
+            },
+        ),
     )
     .unwrap();
     assert_eq!(held.checkout, "m1:mac-1", "no host left can draw");
@@ -492,6 +499,10 @@ fn the_mac_lane_holds_a_window_step_while_this_macs_screen_is_locked() {
     scratch.stand_in("lsappinfo", r#"echo '"LSDisplayName"="Terminal" "pid"=1'"#);
     scratch.stand_in("osascript", "exit 0");
     scratch.stand_in("pgrep", "exit 1");
+    scratch.stand_in(
+        "automationmodetool",
+        "echo 'This device DOES NOT REQUIRE user authentication to enable Automation Mode.'",
+    );
     scratch.stand_in(
         "ioreg",
         &format!(

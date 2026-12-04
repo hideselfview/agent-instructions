@@ -24,6 +24,11 @@ fn reading(change: &[(&str, &str)]) -> String {
             r#""LSDisplayName"="Terminal" "pid"=43839 "#.to_string(),
         ),
         ("login_dialogs", String::new()),
+        (
+            "ui_automation",
+            "This device DOES NOT REQUIRE user authentication to enable Automation Mode. "
+                .to_string(),
+        ),
         ("alerts", String::new()),
     ];
     for (key, value) in change {
@@ -120,13 +125,19 @@ fn each_reason_says_what_builds_does_about_it() {
 /// window scenes.
 #[test]
 fn a_reading_gives_each_reason_it_finds() {
-    assert_eq!(display(&[]).reasons(true), []);
     assert_eq!(
-        display(&[("screen_locked", r#""IOConsoleLocked" = Yes"#)]).reasons(false),
+        display(&[]).reasons(Windows {
+            draws: true,
+            ..Windows::default()
+        }),
+        []
+    );
+    assert_eq!(
+        display(&[("screen_locked", r#""IOConsoleLocked" = Yes"#)]).reasons(Windows::default()),
         [WaitReason::ScreenLocked]
     );
     assert_eq!(
-        display(&[("front_app", ALERT)]).reasons(false),
+        display(&[("front_app", ALERT)]).reasons(Windows::default()),
         [WaitReason::SystemAlert {
             front: alert("UserNotificationCenter", 812),
             behind: vec![]
@@ -140,7 +151,7 @@ fn a_reading_gives_each_reason_it_finds() {
                 "SecurityAgent:90 UserNotificationCenter:812 CoreServicesUIAgent:7"
             ),
         ])
-        .reasons(false),
+        .reasons(Windows::default()),
         [WaitReason::SystemAlert {
             front: alert("UserNotificationCenter", 812),
             behind: vec![alert("SecurityAgent", 90), alert("CoreServicesUIAgent", 7)],
@@ -148,12 +159,12 @@ fn a_reading_gives_each_reason_it_finds() {
         "the one in front first, then each other that runs"
     );
     assert_eq!(
-        display(&[("alerts", "SecurityAgent:90")]).reasons(false),
+        display(&[("alerts", "SecurityAgent:90")]).reasons(Windows::default()),
         [],
         "an alert process that is not in front holds nothing"
     );
     assert_eq!(
-        display(&[("login_dialogs", "392x458+261+433")]).reasons(false),
+        display(&[("login_dialogs", "392x458+261+433")]).reasons(Windows::default()),
         [WaitReason::LoginWindowDialog {
             dialog: LoginDialog {
                 width: 392,
@@ -169,16 +180,33 @@ fn a_reading_gives_each_reason_it_finds() {
             ("screen_locked", r#""IOConsoleLocked" = Yes"#),
             ("login_dialogs", "1512x982+0+0"),
         ])
-        .reasons(false),
+        .reasons(Windows::default()),
         [WaitReason::ScreenLocked],
         "the lock screen is loginwindow's window, which the lock names"
     );
     let closed = display(&[("lid", "closed"), ("screens", "0")]);
-    assert_eq!(closed.reasons(true), [WaitReason::LidClosed]);
-    assert_eq!(closed.reasons(false), [], "a step that draws no scene");
+    assert_eq!(
+        closed.reasons(Windows {
+            draws: true,
+            ..Windows::default()
+        }),
+        [WaitReason::LidClosed]
+    );
+    assert_eq!(
+        closed.reasons(Windows::default()),
+        [],
+        "a step that draws no scene"
+    );
     for (lid, screens) in [("closed", "1"), ("none", ""), ("open", "")] {
         let lines: &[(&str, &str)] = &[("lid", lid), ("screens", screens)];
-        assert_eq!(display(lines).reasons(true), [], "{lid} {screens}");
+        assert_eq!(
+            display(lines).reasons(Windows {
+                draws: true,
+                ..Windows::default()
+            }),
+            [],
+            "{lid} {screens}"
+        );
     }
 }
 
@@ -248,6 +276,10 @@ fn the_script_reads_the_display_with_the_systems_programs() {
         r#"case "$1" in front) echo ASN:0x0-0x1a01a;; *) echo '"LSDisplayName"="bae"'; echo '"pid"=93913';; esac"#,
     );
     scratch.stand_in(
+        "automationmodetool",
+        "echo 'This device DOES NOT REQUIRE user authentication to enable Automation Mode.'",
+    );
+    scratch.stand_in(
         "osascript",
         r#"case "$*" in *loginwindow*) echo '392x458+261+433';; *) exit 1;; esac"#,
     );
@@ -271,6 +303,7 @@ fn the_script_reads_the_display_with_the_systems_programs() {
                 x: 261,
                 y: 433
             }],
+            automation: true,
             alerts: vec![
                 alert("UserNotificationCenter", 812),
                 alert("UserNotificationCenter", 813),
@@ -286,6 +319,7 @@ fn the_script_reads_the_display_with_the_systems_programs() {
 fn a_pgrep_that_fails_fails_the_reading() {
     let scratch = Scratch::new("display-pgrep-fails");
     scratch.stand_in("ioreg", r#"echo '"IOConsoleLocked" = No'"#);
+    scratch.stand_in("automationmodetool", "exit 0");
     scratch.stand_in("lsappinfo", r#"echo '"LSDisplayName"="bae" "pid"=1'"#);
     scratch.stand_in("osascript", "exit 0");
     scratch.stand_in("pgrep", "echo 'pgrep: sysctl error' >&2; exit 3");
@@ -586,6 +620,10 @@ fn host_programs(scratch: &Scratch, locked_readings: u32) {
         ),
     );
     scratch.stand_in(
+        "automationmodetool",
+        "echo 'This device DOES NOT REQUIRE user authentication to enable Automation Mode.'",
+    );
+    scratch.stand_in(
         "ioreg",
         &format!(
             "case \"$*\" in *AppleClamshellState*) echo '\"AppleClamshellState\" = No'; exit;; esac\nn=$(cat {d}/readings 2>/dev/null || echo 0)\necho $((n + 1)) > {d}/readings\nif [ \"$n\" -lt {locked_readings} ]; then echo '\"IOConsoleLocked\" = Yes'; else echo '\"IOConsoleLocked\" = No'; fi",
@@ -736,5 +774,33 @@ fn the_login_dialogs_line_reads_windows_and_a_failed_osascript_fails_it() {
         }
         .words(),
         "a dialog of loginwindow (392 x 458 points at 261, 433) covers the apps"
+    );
+}
+
+/// A host whose Automation Mode asks for a password gives a reason only to a
+/// step that drives the UI, and a reading that says nothing of Automation
+/// Mode is no reading.
+#[test]
+fn a_reading_gives_a_reason_for_a_password_only_to_a_step_that_drives_the_ui() {
+    let asks = display(&[(
+        "ui_automation",
+        "This device REQUIRES user authentication. ",
+    )]);
+    assert!(!asks.automation);
+    assert_eq!(asks.reasons(Windows::default()), []);
+    assert_eq!(
+        asks.reasons(Windows {
+            drives_ui: true,
+            ..Windows::default()
+        }),
+        [WaitReason::AutomationNeedsPassword]
+    );
+    let text = reading(&[]).replace("ui_automation", "ui_other");
+    assert!(parse(&text).unwrap_err().contains("no ui_automation line"));
+    let failed = reading(&[("ui_automation", "failed: sh: automationmodetool: not found")]);
+    assert!(
+        parse(&failed)
+            .unwrap_err()
+            .contains("automationmodetool said")
     );
 }
