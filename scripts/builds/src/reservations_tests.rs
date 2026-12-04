@@ -290,18 +290,26 @@ fn a_reservation_of_a_process_that_ended_counts_for_nothing() {
 fn the_lines_say_each_hosts_reserved_and_total_cores_and_who_waits() {
     let scratch = Scratch::new("cores-lines");
     let places = scratch.places();
-    let hosts = [capacity("mac", 8)];
+    let hosts = [capacity("mac", 8), capacity("m2", 4)];
     std::fs::create_dir_all(places.install_dir()).unwrap();
     crate::install_gate::stamp_this_format(&places).unwrap();
+    let memory_of = |host: &str| match host {
+        "mac" => roomy(host),
+        _ => crate::fail!("m2 does not answer"),
+    };
     assert_eq!(
-        lines(&places, &hosts).unwrap(),
-        ["mac has 0 of 8 cores reserved"]
+        lines(&places, &hosts, &memory_of).unwrap(),
+        [
+            "mac has 0 of 8 cores reserved and 0M of its 64.0G of bookable memory booked",
+            "m2 has 0 of 4 cores reserved, and its memory did not read: m2 does not answer"
+        ]
     );
-    let held = take(&places, &ask(Job::Cargo, &hosts, None));
-    let said = lines(&places, &hosts).unwrap();
+    let held = take(&places, &ask(Job::Cargo, &hosts[..1], None));
     assert_eq!(
-        said,
-        ["mac has 4 of 8 cores reserved (a test: 4 cores from `--cores 4`, 1.0G)"]
+        lines(&places, &hosts[..1], &memory_of).unwrap(),
+        [
+            "mac has 4 of 8 cores reserved and 1.0G of its 64.0G of bookable memory booked (a test: 4 cores from `--cores 4`, 1.0G)"
+        ]
     );
     drop(held);
 }
@@ -1113,7 +1121,7 @@ fn a_person_job_on_a_full_host_suspends_the_newest_job_and_resumes_it_at_its_end
     assert!(rec.sent().contains(&(victim.clone(), Action::Stop)));
     assert!(!rec.sent().iter().any(|(id, _)| *id == spared));
     // `host list` says what the suspended job waits for.
-    let lines = lines(&places, &hosts).unwrap().join("\n");
+    let lines = lines(&places, &hosts, &roomy).unwrap().join("\n");
     assert!(lines.contains("suspended until a test ends"), "{lines}");
     drop(person);
     assert!(rec.wait_for(&victim, Action::Continue));

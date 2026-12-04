@@ -2537,23 +2537,37 @@ fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
 }
 
 /// The lines that say, for each of <hosts>, how many of its cores are
-/// reserved, what holds them and its things, and which jobs wait for it:
-/// for `builds host list` and health.
-pub fn lines(places: &Places, hosts: &[Capacity]) -> Result<Vec<String>> {
-    // The commands that print it (`health`, `host list`) hold no state use, so
-    // they fail on a ledger that an install moved.
+/// reserved, how much of the memory builds can book there is booked, with
+/// the memory <memory_of> reads, what holds them and its things, and which
+/// jobs wait for it: for `builds host list`. A host whose memory does not
+/// read says why in its line.
+pub fn lines(
+    places: &Places,
+    hosts: &[Capacity],
+    memory_of: &(dyn Fn(&str) -> Result<HostMemory> + Sync),
+) -> Result<Vec<String>> {
+    // The command that prints it (`host list`) holds no state use, so it
+    // fails on a ledger that an install moved.
     crate::install_gate::require_this_format(places)?;
-    let dir = dir_of(places);
-    if !dir.is_dir() {
-        return Ok(hosts
-            .iter()
-            .map(|host| format!("{} has 0 of {} cores reserved", host.host, host.cores))
-            .collect());
-    }
-    let ledger = read(places)?;
+    let ledger = if dir_of(places).is_dir() {
+        read(places)?
+    } else {
+        Ledger::default()
+    };
+    let memories = crate::checkout::parallel_map(hosts, |host| memory_of(&host.host));
     let mut lines = Vec::new();
-    for host in hosts {
-        let mut line = describe(&ledger, &[Shown { host, memory: None }]);
+    for (host, memory) in hosts.iter().zip(memories) {
+        let mut line = match memory {
+            Ok(memory) => describe(
+                &ledger,
+                &[Shown::of(&HostNow::of(places, host, &ledger, memory)?)],
+            ),
+            Err(error) => format!(
+                "{}, and its memory did not read: {}",
+                describe(&ledger, &[Shown { host, memory: None }]),
+                error.text()
+            ),
+        };
         let waiting: Vec<String> = ledger
             .waiting
             .iter()
