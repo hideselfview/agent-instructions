@@ -34,7 +34,10 @@
 //! A command that reads the files that builds processes write for each
 //! other (the core ledger and the hosts file, the `.run` and lock files of
 //! the app lanes) also holds a state use for its life, and so does each
-//! app build lane (`enter_state`).
+//! app build lane (`enter_state`), except while it waits in its queue for an
+//! app checkout: a queued lane takes a state use only for each round of
+//! reads (`while_queued`), so an install that changes the format waits for
+//! no lane that has not started a step.
 //!
 //! Install first takes the install lock, which it holds until its program
 //! is on PATH, so a second install waits for it, and no install moves a
@@ -74,7 +77,9 @@
 //!
 //! A builds command that runs under a parent's use (`BUILDS_USE` in its
 //! environment names the holder) takes none of its own, and one that runs
-//! under a parent's state use (`BUILDS_STATE_USE`) takes no state use.
+//! under a parent's state use (`BUILDS_STATE_USE`, or an ancestor's use that
+//! a closed gate finds when a script cleared the environment) takes no state
+//! use.
 //! Waiting at a gate would deadlock: install waits for the holder, which
 //! waits for its child. A holder removes the variable from any child it does
 //! not wait for. For the same reason install refuses to run under a holder.
@@ -385,21 +390,196 @@ pub fn enter_for_life(
     }
 }
 
+/// How a command that reads the stored state entered it.
+#[derive(Debug)]
+pub enum StateEntry {
+    /// It holds a state use of its own.
+    Use(Use),
+    /// It found the gate closed while the process named here, one of its
+    /// ancestors, held a state use: it runs under that use.
+    Covered(i32),
+}
+
 /// Passes the state gate and takes a use for the life of the command <what>
 /// of process <pid>, started at the local time <since>, which reads the stored
 /// state; gives <say> the line that says it waits at the closed gate. Fails
 /// when the state has another format than this program's (`FORMAT`): an
 /// install moved it while the command waited.
+///
+/// A command that finds the gate closed while one of its ancestors holds a
+/// state use runs under that use and waits for nothing: the install waits for
+/// the ancestor, which waits for the command. An ancestor names its use in
+/// `STATE_VARIABLE` too, but a script that a step runs may clear the
+/// environment, as bae's Mac build does before its `builds cargo`.
 pub fn enter_state(
     places: &Places,
     pid: u32,
     what: &str,
     since: &str,
     say: &mut dyn FnMut(&str),
-) -> Result<Use> {
-    let (gate, _) = pass(places, Kind::State, pid, WAITS_FOR_STATE, say)?;
+) -> Result<StateEntry> {
+    let path = Kind::State.gate(places);
+    let gate = open(&path)?;
+    if !try_lock(&gate, libc::LOCK_SH, &path)? {
+        let processes = crate::procs::Processes::read()?;
+        let ancestors: Vec<i32> = processes
+            .ancestry(pid as i32)
+            .iter()
+            .skip(1)
+            .map(|process| process.pid)
+            .collect();
+        if let Some(holder) = state_use_of(places, &ancestors)? {
+            return Ok(StateEntry::Covered(holder));
+        }
+        let _waiter = locked_use(Kind::State.waiters(places), pid)?;
+        say(WAITS_FOR_STATE);
+        lock(&gate, libc::LOCK_SH, &path)?;
+    }
     require_this_format(places)?;
-    take(places, Kind::State, gate, pid, what, since)
+    Ok(StateEntry::Use(take(
+        places,
+        Kind::State,
+        gate,
+        pid,
+        what,
+        since,
+    )?))
+}
+
+/// The first of <pids> that holds a state use.
+fn state_use_of(places: &Places, pids: &[i32]) -> Result<Option<i32>> {
+    let dir = Kind::State.uses(places);
+    for pid in pids {
+        if crate::flock::is_held(&dir.join(pid.to_string()))? {
+            return Ok(Some(*pid));
+        }
+    }
+    Ok(None)
+}
+
+/// An app build lane's state use, which the lane gives up while it waits in
+/// its lane's queue for an app checkout (`while_queued`).
+struct LaneState {
+    places: Places,
+    pid: u32,
+    what: String,
+    since: String,
+    /// The use the lane holds once it has a checkout; None while it waits.
+    life: Option<Use>,
+    /// The use of the round of reads a waiting lane makes now, which the
+    /// round's parts share (`queued_round`).
+    round: Weak<Use>,
+}
+
+impl LaneState {
+    /// A state use of the lane's, waiting at the gate while an install runs.
+    /// Fails when that install changed the format, which this lane's program
+    /// cannot read: the lane has not started a step, and the app build runs
+    /// again with the installed builds.
+    fn enter(&self) -> Result<Use> {
+        let (gate, _) = pass(
+            &self.places,
+            Kind::State,
+            self.pid,
+            WAITS_FOR_STATE,
+            &mut |line| crate::output::note(line),
+        )?;
+        let found = format_of(&self.places)?;
+        if found != FORMAT {
+            fail!(
+                "builds install moved the stored state to format {found} while this lane waited for an app checkout, and this lane's builds reads format {FORMAT}: run `builds app-build` again"
+            );
+        }
+        take(
+            &self.places,
+            Kind::State,
+            gate,
+            self.pid,
+            &self.what,
+            &self.since,
+        )
+    }
+}
+
+static LANE_STATE: Mutex<Option<LaneState>> = Mutex::new(None);
+
+/// The lane's state use as `keep_lane_state` keeps it, which ends when this
+/// value drops.
+pub struct LaneStateKept(());
+
+impl Drop for LaneStateKept {
+    fn drop(&mut self) {
+        LANE_STATE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+    }
+}
+
+/// Keeps <life>, the state use that the app build lane <what> of process
+/// <pid>, started at the local time <since>, took when it started, so that
+/// the lane can give it up while it waits for a checkout.
+pub fn keep_lane_state(
+    places: Places,
+    pid: u32,
+    what: &str,
+    since: &str,
+    life: Use,
+) -> LaneStateKept {
+    *LANE_STATE.lock().unwrap_or_else(PoisonError::into_inner) = Some(LaneState {
+        places,
+        pid,
+        what: what.to_string(),
+        since: since.to_string(),
+        life: Some(life),
+        round: Weak::new(),
+    });
+    LaneStateKept(())
+}
+
+/// Runs <wait>, an app build lane's wait in its queue for a checkout, without
+/// the lane's state use, so that an install that changes the state's format
+/// waits for no lane that has not started a step: the lane takes a use only
+/// for each round of reads it makes meanwhile (`queued_round`). Once <wait>
+/// returns, the lane takes its use again (`LaneState::enter`). Runs <wait>
+/// alone in a process that is no lane.
+pub fn while_queued<T>(wait: impl FnOnce() -> Result<T>) -> Result<T> {
+    let gave_up = LANE_STATE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+        .map(|lane| drop(lane.life.take()))
+        .is_some();
+    if !gave_up {
+        return wait();
+    }
+    let waited = wait()?;
+    let mut lane_state = LANE_STATE.lock().unwrap_or_else(PoisonError::into_inner);
+    let lane = lane_state
+        .as_mut()
+        .expect("the lane keeps its state while it runs");
+    lane.life = Some(lane.enter()?);
+    Ok(waited)
+}
+
+/// A state use for one round of reads that a lane makes while it waits for
+/// a checkout (`while_queued`), shared by the round's parts
+/// (`LaneState::enter`). None for a lane that holds its use and for a
+/// process that is no lane. A lane drops the use before it waits.
+pub fn queued_round() -> Result<Option<Arc<Use>>> {
+    let mut lane_state = LANE_STATE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(lane) = lane_state.as_mut() else {
+        return Ok(None);
+    };
+    if lane.life.is_some() {
+        return Ok(None);
+    }
+    if let Some(round) = lane.round.upgrade() {
+        return Ok(Some(round));
+    }
+    let round = Arc::new(lane.enter()?);
+    lane.round = Arc::downgrade(&round);
+    Ok(Some(round))
 }
 
 /// The connection uses of one process: the first open connection takes the

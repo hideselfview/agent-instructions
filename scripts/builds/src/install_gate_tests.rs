@@ -579,3 +579,105 @@ fn a_host_of_the_earlier_format_takes_the_new_builds_through_setup_here() {
     // A host in the new format moves again with no wait.
     crate::install::move_host_state(&places, &mut |line| panic!("the host waits: {line}")).unwrap();
 }
+
+/// A state use of the app build lane of process <pid>.
+fn lane_state_use(places: &Places, pid: u32) -> Use {
+    match enter_state(
+        places,
+        pid,
+        "app-build demo --lane mac main",
+        "10:00:00",
+        &mut |line| panic!("the gate is open: {line}"),
+    )
+    .unwrap()
+    {
+        StateEntry::Use(held) => held,
+        StateEntry::Covered(holder) => panic!("process {holder} covers the lane"),
+    }
+}
+
+/// An install that changes the state's format waits for a lane that runs a
+/// step, and for none that waits in its queue for a checkout. The queued lane
+/// then fails, asking for the app build again, since its program cannot read
+/// the moved state.
+#[test]
+fn a_format_install_waits_for_a_running_lane_and_not_a_queued_one() {
+    let scratch = Scratch::new("install-gate-queued-lane");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    stamp_this_format(&places).unwrap();
+    let running = lane_state_use(&places, 31);
+    let _kept = keep_lane_state(
+        places.clone(),
+        32,
+        "app-build demo --lane android main",
+        "10:00:00",
+        lane_state_use(&places, 32),
+    );
+    let failed = while_queued(|| {
+        let (events, heard) = channel();
+        let installing = places.clone();
+        let install = std::thread::spawn(move || {
+            let say = &mut |line| events.send(Event::Said(line)).unwrap();
+            let closed = begin(&installing, say).unwrap().close(true, say).unwrap();
+            events.send(Event::Done(true)).unwrap();
+            closed
+        });
+        let mut lines = Vec::new();
+        loop {
+            match next(&heard) {
+                Event::Said(line) if line.contains("process 31") => break,
+                Event::Said(line) => lines.push(line),
+                Event::Done(_) => panic!("the install waited for no running lane: {lines:?}"),
+            }
+        }
+        drop(running);
+        while let Event::Said(line) = next(&heard) {
+            lines.push(line);
+        }
+        assert!(
+            lines.iter().all(|line| !line.contains("process 32")),
+            "the install waited for the queued lane: {lines:?}"
+        );
+        // The install moves the state to another format, then opens the gates.
+        std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
+        drop(install.join().unwrap());
+        Ok(())
+    })
+    .unwrap_err()
+    .text();
+    assert!(
+        failed.contains("while this lane waited for an app checkout")
+            && failed.contains("run `builds app-build` again"),
+        "{failed}"
+    );
+}
+
+/// A builds command that a lane's step starts finds the state gate closed
+/// while the lane, its ancestor, holds a state use: it runs under that use
+/// and waits for nothing, though a script cleared its environment, since the
+/// install waits for the lane.
+#[test]
+fn a_command_under_a_lane_runs_at_a_closed_state_gate() {
+    let scratch = Scratch::new("install-gate-covered");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    stamp_this_format(&places).unwrap();
+    // The test's parent stands for the lane.
+    let lane = unsafe { libc::getppid() } as u32;
+    let _lane_use = lane_state_use(&places, lane);
+    let gate = crate::flock::lock_creating(&Kind::State.gate(&places), libc::LOCK_EX).unwrap();
+    let entered = enter_state(
+        &places,
+        std::process::id(),
+        "cargo build",
+        "10:01:00",
+        &mut |line| panic!("the command waited: {line}"),
+    )
+    .unwrap();
+    assert!(
+        matches!(entered, StateEntry::Covered(holder) if holder == lane as i32),
+        "{entered:?}"
+    );
+    drop(gate);
+}

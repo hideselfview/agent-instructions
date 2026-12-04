@@ -1058,6 +1058,8 @@ fn take_free_lock(
             "waited for a free app checkout of {repo}'s {} lane",
             lane.word()
         ))?;
+        // The round's reads take a state use, which ends before the pause.
+        let round = crate::install_gate::queued_round()?;
         let Usable {
             ordered, skipped, ..
         } = usable(at, takes, hosts)?;
@@ -1212,6 +1214,7 @@ fn take_free_lock(
             // The builds behind the ones that ended read the line again.
             queue::repoint(places, repo, lane)?;
         }
+        drop(round);
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -1349,6 +1352,8 @@ fn acquire(
     } = at;
     let queue = Queue::of(places, repo, lane);
     loop {
+        // The round's reads take a state use, which ends before each wait.
+        let mut round = crate::install_gate::queued_round()?;
         let mut lost_its_own = false;
         let owns = match owner {
             Some(owner) => {
@@ -1382,12 +1387,16 @@ fn acquire(
             _ => None,
         };
         if let Some(own) = own {
+            round = None;
             match take_free_lock(at, takes, &queue, Wait::Owned(&own), owner, hosts)? {
                 Taken::Locked(lock, checkout) => return Ok((None, lock, checkout)),
                 Taken::OwnerChanged => continue,
                 // The build joins the line below, where it counts as waiting.
                 Taken::Lent => {}
             }
+        }
+        if round.is_none() {
+            round = crate::install_gate::queued_round()?;
         }
         // The person's build, and a running agent whose checkout builds
         // took, wait for no build of an agent that has its own.
@@ -1405,6 +1414,7 @@ fn acquire(
                 )?)?;
             }
         }
+        drop(round);
         queue.wait_for_turn(&ticket.name)?;
         let name = ticket.name.clone();
         let Taken::Locked(lock, checkout) =
@@ -1739,7 +1749,10 @@ fn take_in(
     let queue = Queue::of(places, repo, lane);
     let waiting = Moment::now();
     let mut hosts = Hosts::new(at);
-    let (ticket, lock, checkout) = acquire(at, &takes, grows, owner, &mut hosts)?;
+    // A lane that waits for a checkout has not started: an install that
+    // changes the state's format waits for none (install_gate.rs).
+    let (ticket, lock, checkout) =
+        crate::install_gate::while_queued(|| acquire(at, &takes, grows, owner, &mut hosts))?;
     let held = Held {
         _guard: checkout_guard(places, repo, &checkout)?,
         lock,

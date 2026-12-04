@@ -813,7 +813,7 @@ mod tests {
 
     /// An app build lane's state use, held for its life, for process <pid>.
     fn lane(places: &crate::places::Places, pid: u32) -> crate::install_gate::Use {
-        crate::install_gate::enter_state(
+        match crate::install_gate::enter_state(
             places,
             pid,
             "app-build demo --lane mac",
@@ -821,6 +821,12 @@ mod tests {
             &mut |line| panic!("the gate is open: {line}"),
         )
         .unwrap()
+        {
+            crate::install_gate::StateEntry::Use(held) => held,
+            crate::install_gate::StateEntry::Covered(holder) => {
+                panic!("process {holder} covers the lane")
+            }
+        }
     }
 
     /// A scratch home whose stores have this program's schema.

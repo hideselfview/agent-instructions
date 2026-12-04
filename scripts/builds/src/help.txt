@@ -1788,9 +1788,13 @@ INSTALLING
       when the stores move asks you to run `builds app-build` again. When the
       install also changes the format of the stored state (the core ledger,
       the hosts file, and the app lanes' run and lock files), it waits for
-      every running app build lane, cargo run, remote run and lock, and a
-      process that starts meanwhile waits for it; an install that keeps the
-      format waits for none of them. When a host cannot take the install,
+      every app build lane that runs a step, cargo run, remote run and lock,
+      and a process that starts meanwhile waits for it; an install that keeps
+      the format waits for none of them. A lane that waits in its queue for an
+      app checkout counts as not started: the install waits for none, and the
+      lane asks you to run `builds app-build` again once it gets its checkout.
+      A builds command that a lane's step runs, such as its `builds cargo`,
+      never waits for an install that waits for the lane. When a host cannot take the install,
       builds installs on every other host, fails naming that host, and
       `builds health` lists it.
   {version}                   print `builds` and a hash of the sources this

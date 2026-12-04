@@ -732,6 +732,9 @@ impl Queue {
                     "waited for its turn in {}",
                     self.dir.display()
                 ))?;
+                // A queued lane's reads take a state use, which ends before
+                // it waits (install_gate.rs `while_queued`).
+                let round = crate::install_gate::queued_round()?;
                 let order = self.order()?;
                 let Some(at) = order.iter().position(|name| name == mine) else {
                     fail!(
@@ -774,6 +777,7 @@ impl Queue {
                     }
                 }
                 after_read();
+                drop(round);
                 if wake.wait()?.ready {
                     while let Some((from, locked)) = wake.message() {
                         let Some(found) = waiting.iter().position(|(started, _)| *started == from)
