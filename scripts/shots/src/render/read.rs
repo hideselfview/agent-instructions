@@ -20,7 +20,7 @@ use chromiumoxide::cdp::browser_protocol::accessibility::{
 use chromiumoxide::cdp::browser_protocol::dom::ResolveNodeParams;
 use chromiumoxide::cdp::js_protocol::runtime::{CallArgument, CallFunctionOnParams};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ReadError {
@@ -254,9 +254,27 @@ fn read<'a>(
 ) -> Result<(), ReadError> {
     let start_id = start.0.id.as_str();
     let mut pending = vec![start];
+    // The texts of inline runs that a run's one text stands for, and each
+    // run's text, to be listed before the run's first node.
+    let mut run_texts: HashSet<&str> = HashSet::new();
+    let mut run_starts: HashMap<&str, Raw> = HashMap::new();
     while let Some((node, parent, folded)) = pending.pop() {
         if node.id != start_id && is_window(node, platform) {
             windows.push_back((node, parent, folded));
+            continue;
+        }
+        if let Some(text) = run_starts.remove(node.id.as_str()) {
+            let geometry = text.geometry.as_ref().expect("a run's text has a box");
+            elements.push(element(
+                &text,
+                geometry,
+                Role::Text,
+                text.name.as_ref().map(|n| n.text.clone()),
+                parent,
+                platform,
+            ));
+        }
+        if run_texts.contains(node.id.as_str()) {
             continue;
         }
         let role = Role::for_node(node, platform);
@@ -302,6 +320,12 @@ fn read<'a>(
         if kept && role.is_control() && (label.is_some() || role == Role::Field) {
             next_folded = true;
         }
+        if !next_folded {
+            for run in inline_runs(node, by_id) {
+                run_texts.extend(run.texts.iter().map(|t| t.id.as_str()));
+                run_starts.insert(run.first, run.text);
+            }
+        }
         for child in node.children.iter().rev() {
             let child = by_id
                 .get(child.as_str())
@@ -310,6 +334,91 @@ fn read<'a>(
         }
     }
     Ok(())
+}
+
+/// An inline run of text with links in it, such as `by <a>A</a> and <a>B</a>`:
+/// the children of one node that are texts and links, with a link and some
+/// words among them. The shots read the run as one text of the whole
+/// sentence, then an element of role link for each link, as the Android
+/// harness reads a Compose text with link spans, and as the Mac and iOS
+/// harnesses do.
+struct Run<'a> {
+    /// The run's first node, before which the run's text is listed.
+    first: &'a str,
+    /// The run's text, whose name is the sentence's words and whose box
+    /// holds every part of the run.
+    text: Raw,
+    /// The texts the sentence stands for, which the list leaves out.
+    texts: Vec<&'a Raw>,
+}
+
+/// The inline runs among the children of `node`. A text without a box, or a
+/// child that is neither text nor link, ends a run; a text that no word is in
+/// stays in the run.
+fn inline_runs<'a>(node: &'a Raw, by_id: &HashMap<&str, &'a Raw>) -> Vec<Run<'a>> {
+    let mut runs = Vec::new();
+    let mut members: Vec<&'a Raw> = Vec::new();
+    let children = node
+        .children
+        .iter()
+        .filter_map(|c| by_id.get(c.as_str()).copied());
+    for child in children.map(Some).chain([None]) {
+        let member = child.filter(|c| {
+            !c.ignored
+                && c.geometry.is_some()
+                && matches!(c.chrome_role.as_str(), "StaticText" | "link")
+        });
+        match member {
+            Some(member) => members.push(member),
+            None => {
+                runs.extend(run_of(&members));
+                members.clear();
+            }
+        }
+    }
+    runs
+}
+
+fn run_of<'a>(members: &[&'a Raw]) -> Option<Run<'a>> {
+    let is_text = |m: &&Raw| m.chrome_role == "StaticText";
+    let spoken = |m: &&Raw| nonempty(m.name.as_ref().map(|n| n.text.as_str())).is_some();
+    let template = members.iter().find(|m| is_text(m) && spoken(m))?;
+    if !members.iter().any(|m| !is_text(m) && spoken(m)) {
+        return None;
+    }
+    let sentence = words(
+        &members
+            .iter()
+            .filter_map(|m| m.name.as_ref().map(|n| n.text.as_str()))
+            .collect::<String>(),
+    );
+    let boxes = members
+        .iter()
+        .filter_map(|m| m.geometry.as_ref().map(|g| g.bounds));
+    let (mut left, mut top) = (f64::INFINITY, f64::INFINITY);
+    let (mut right, mut bottom) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for b in boxes {
+        left = left.min(b.x);
+        top = top.min(b.y);
+        right = right.max(b.x + b.width);
+        bottom = bottom.max(b.y + b.height);
+    }
+    let mut text = (*template).clone();
+    text.name = Some(Name {
+        text: sentence,
+        origin: Origin::Computed,
+    });
+    text.geometry.as_mut()?.bounds = Bounds {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+    };
+    Some(Run {
+        first: members.first()?.id.as_str(),
+        text,
+        texts: members.iter().copied().filter(is_text).collect(),
+    })
 }
 
 fn element(

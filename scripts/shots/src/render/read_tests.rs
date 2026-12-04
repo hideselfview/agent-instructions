@@ -1259,3 +1259,101 @@ async fn an_android_texts_box_is_the_glyphs_room() {
     let one = find(&elements, Role::Text, "One line");
     assert!(one.bounds.height < 21.0, "{}", one.bounds.height);
 }
+
+fn at(mut node: Raw, x: f64, width: f64) -> Raw {
+    let geometry = node.geometry.as_mut().unwrap();
+    geometry.bounds = Bounds {
+        x,
+        y: 0.0,
+        width,
+        height: 10.0,
+    };
+    node
+}
+
+#[test]
+fn a_run_of_text_with_links_reads_as_one_text_then_a_link_for_each() {
+    let raw = vec![
+        node("1", "RootWebArea", &["2"]),
+        node("2", "generic", &["3", "4", "5", "6"]),
+        at(named(node("3", "StaticText", &[]), "by "), 0.0, 10.0),
+        at(node("4", "link", &["7"]), 10.0, 10.0),
+        at(named(node("5", "StaticText", &[]), " and "), 20.0, 20.0),
+        at(node("6", "link", &["8"]), 40.0, 10.0),
+        at(named(node("7", "StaticText", &[]), "A"), 10.0, 10.0),
+        at(named(node("8", "StaticText", &[]), "B"), 40.0, 10.0),
+    ];
+    let raw: Vec<Raw> = raw
+        .into_iter()
+        .map(|n| match n.id.as_str() {
+            "4" => named(n, "A"),
+            "6" => named(n, "B"),
+            _ => n,
+        })
+        .collect();
+    let elements = build(&raw, Platform::Android).unwrap();
+    let read: Vec<(Role, Option<&str>)> = elements
+        .iter()
+        .map(|e| (e.role, e.label.as_deref()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (Role::Text, Some("by A and B")),
+            (Role::Link, Some("A")),
+            (Role::Link, Some("B")),
+        ]
+    );
+    assert_eq!(elements[0].bounds.width, 50.0);
+    assert_eq!(elements[1].bounds.x, 10.0);
+    assert_eq!(elements[1].parent, elements[0].parent);
+    assert_eq!(elements[2].parent, elements[0].parent);
+}
+
+#[test]
+fn a_link_with_no_words_beside_it_reads_alone() {
+    let raw = vec![
+        node("1", "RootWebArea", &["2"]),
+        node("2", "generic", &["3"]),
+        named(node("3", "link", &["4"]), "A"),
+        named(node("4", "StaticText", &[]), "A"),
+    ];
+    let elements = build(&raw, Platform::Android).unwrap();
+    assert_eq!(elements.len(), 1);
+    assert_eq!(elements[0].role, Role::Link);
+}
+
+#[tokio::test]
+async fn chromes_inline_links_read_as_one_text_and_a_link_each() {
+    let root = fixture::tree(&[(
+        "fixture.credit-line",
+        r##"<x-dc><helmet><style>body{margin:0;font:16px/20px sans-serif}</style></helmet>
+<div style="position:absolute;left:10px;top:10px"><span>by <a href="#">A</a> and <a href="#">B</a></span></div>
+</x-dc>"##,
+    )]);
+    let elements = fixture::with_browser(root.path(), async |server, chrome| {
+        let page = chrome.new_page().await.unwrap();
+        let url = server.board_url("fixture.credit-line");
+        let rendered = render(&page, "fixture.credit-line", &url, Frame { w: 300, h: 60 })
+            .await
+            .unwrap();
+        elements(&page, rendered.frame, None, Platform::Android)
+            .await
+            .unwrap()
+    })
+    .await;
+    let read: Vec<(Role, Option<&str>)> = elements
+        .iter()
+        .map(|e| (e.role, e.label.as_deref()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (Role::Text, Some("by A and B")),
+            (Role::Link, Some("A")),
+            (Role::Link, Some("B")),
+        ],
+        "{elements:?}"
+    );
+    assert!(elements[0].bounds.width > elements[1].bounds.width + elements[2].bounds.width);
+}
