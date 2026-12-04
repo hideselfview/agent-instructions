@@ -11,6 +11,7 @@
 //! `<root>/.app-simulators/<host>.<device>`, so it frees when the run's last
 //! process exits, a run that dies among them.
 
+use crate::fail;
 use crate::fail::Result;
 use crate::host_lock::{Access, Descriptor, Held, Release};
 use crate::places::Places;
@@ -127,7 +128,8 @@ fn to_stop(
 /// `hold_free`), which leaves the daemons while a step uses or waits for
 /// them, and touches the lock of a device it stopped, of a device that is
 /// not booted and of the daemons at <now>, so the next look at each is the
-/// idle time later.
+/// idle time later. The stop of the devices and the stop of the daemons
+/// each run whether the other fails, and the errors of both return.
 pub fn stop_idle(
     places: &Places,
     ssh: &crate::host::Ssh,
@@ -137,8 +139,39 @@ pub fn stop_idle(
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
     };
-    let what = "the builds daemon's stop of idle simulator devices and Gradle daemons";
-    let log = crate::simulator_log::Log::new(places, &host.name, "the builds daemon");
+    let devices = stop_idle_devices(places, &host.name, now, &mut run);
+    let daemons = stop_idle_daemons(places, &host.name, now, &mut run);
+    match (devices, daemons) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Err(devices), Err(daemons)) => fail!("{}; {}", devices.text(), daemons.text()),
+    }
+}
+
+/// The Gradle and Kotlin daemons' part of `stop_idle`.
+fn stop_idle_daemons(
+    places: &Places,
+    host: &str,
+    now: std::time::SystemTime,
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+) -> Result<()> {
+    let what = "the builds daemon's stop of idle Gradle daemons";
+    let upkeep = crate::reservations::hold_free(places, host, what, &[], true)?;
+    match upkeep.hold.gradle() {
+        Some(gradle) => crate::lock::stop_idle_gradle(places, host, now, gradle, run),
+        None => Ok(()),
+    }
+}
+
+/// The simulator devices' part of `stop_idle`.
+fn stop_idle_devices(
+    places: &Places,
+    host: &str,
+    now: std::time::SystemTime,
+    mut run: &mut dyn FnMut(&str, &str) -> Result<String>,
+) -> Result<()> {
+    let what = "the builds daemon's stop of idle simulator devices";
+    let log = crate::simulator_log::Log::new(places, host, "the builds daemon");
     let names: Vec<String> = match crate::simulator::read_devices_if_any(&mut run, &log)? {
         Some(devices) => devices
             .into_iter()
@@ -147,7 +180,7 @@ pub fn stop_idle(
             .collect(),
         None => Vec::new(),
     };
-    let upkeep = crate::reservations::hold_free(places, &host.name, what, &names, true)?;
+    let upkeep = crate::reservations::hold_free(places, host, what, &names, false)?;
     let hold = &upkeep.hold;
     let mut free = Vec::new();
     for lease in hold.devices() {
@@ -201,14 +234,11 @@ pub fn stop_idle(
         for (name, since) in &free {
             let booted_now = booted.iter().any(|device| device.name == *name);
             if idle(*since) && (!booted_now || stopped.contains(&name.as_str())) {
-                crate::host_lock::touch(&places.app_simulator_lock_file(&host.name, name), now)?;
+                crate::host_lock::touch(&places.app_simulator_lock_file(host, name), now)?;
             }
         }
     }
-    match hold.gradle() {
-        Some(gradle) => crate::lock::stop_idle_gradle(places, &host.name, now, gradle, &mut run),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 #[cfg(test)]
