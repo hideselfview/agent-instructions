@@ -612,3 +612,53 @@ esac"#,
         "{unreachable}"
     );
 }
+
+#[test]
+fn the_busiest_processes_name_what_each_belongs_to() {
+    let root = Path::new("/Volumes/Builds");
+    let rows = [
+        row(1, 0, 0, 1.0, 1.0, 9999, "/sbin/launchd"),
+        row(
+            2,
+            1,
+            501,
+            0.5,
+            1.0,
+            60,
+            "/usr/local/bin/builds app-build bae main macos-tests",
+        ),
+        row(3, 2, 501, 300.0, 1.0, 60, "/usr/bin/xcodebuild test"),
+        row(
+            4,
+            1,
+            501,
+            120.0,
+            1.0,
+            60,
+            "/Applications/Chrome.app/Contents/MacOS/Chrome",
+        ),
+        row(
+            5,
+            1,
+            501,
+            143.0,
+            1.0,
+            60,
+            "/Volumes/Builds/bae/builds-mac-3/build/bae.app/Contents/MacOS/bae",
+        ),
+    ];
+    let top = top_by_cpu(&rows, 4, root);
+    let owners: Vec<(&str, &str)> = top
+        .iter()
+        .map(|top| (top.program.as_str(), top.owner.as_str()))
+        .collect();
+    assert_eq!(
+        owners,
+        [
+            ("xcodebuild", "builds app-build bae main macos-tests"),
+            ("bae", "builds step's process (bae/builds-mac-3)"),
+            ("Chrome", "not builds"),
+            ("launchd", "not builds"),
+        ]
+    );
+}
