@@ -264,7 +264,7 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
             outcome: crate::run_end::RunEnd::Passed,
             load: None,
             steps: vec![crate::app_timing::StepRecord {
-                work: None,
+                work: "step build".into(),
                 at_merge_base: None,
                 name: "build".into(),
                 kind: crate::app_timing::StepKind::Step,
@@ -596,7 +596,7 @@ fn a_failed_shots_step_names_its_shots_in_the_cards_failures_and_totals() {
             outcome: crate::run_end::RunEnd::Failed,
             load: None,
             steps: vec![crate::app_timing::StepRecord {
-                work: None,
+                work: "shots mac".into(),
                 at_merge_base: None,
                 name: "shots mac.a.".into(),
                 kind: crate::app_timing::StepKind::Shots,

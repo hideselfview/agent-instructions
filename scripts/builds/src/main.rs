@@ -27,6 +27,7 @@ mod app_build_reused_shots;
 mod app_build_step_failure;
 mod app_build_step_shots;
 mod app_build_step_usage;
+mod app_build_step_work;
 mod app_clone;
 mod app_config;
 mod app_design_shots;

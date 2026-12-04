@@ -1416,7 +1416,7 @@ fn a_step_with_measured_runs_books_what_they_kept_busy() {
         steps: vec![crate::app_timing::StepRecord {
             name: "test".to_string(),
             kind: crate::app_timing::StepKind::Step,
-            work: Some("step test".to_string()),
+            work: "step test".to_string(),
             started_at: 1_000_000,
             wall_ms: 1_000,
             at_merge_base: None,

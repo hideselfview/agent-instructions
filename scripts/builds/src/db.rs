@@ -202,6 +202,10 @@ pub const OVER_CAP_PART: &str = include_str!("review/over_cap.sql");
 /// cap.
 pub const HOST_USAGE_PART: &str = include_str!("host_usage.sql");
 
+/// What work each app build step did (app_build_step_work.sql); the schema
+/// holds it after the hosts' CPU use.
+pub const APP_BUILD_STEP_WORK_PART: &str = include_str!("app_build_step_work.sql");
+
 /// Each part of the schema, in the order the schema holds them: the lists'
 /// tables, then the hook stats', then the app-build timings', then the review's, then the hook checks'
 /// starting loads, then the cargo runs', then
@@ -216,7 +220,7 @@ pub const HOST_USAGE_PART: &str = include_str!("host_usage.sql");
 /// review's cap, then the hosts' CPU use and the simulator boots a step waited for. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 53] = [
+const SCHEMA_PARTS: [&str; 54] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -270,6 +274,7 @@ const SCHEMA_PARTS: [&str; 53] = [
     COORDINATOR_PART,
     OVER_CAP_PART,
     HOST_USAGE_PART,
+    APP_BUILD_STEP_WORK_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -324,24 +329,11 @@ pub fn schema() -> String {
     SCHEMA.to_string()
 }
 
-/// The column of what work each app build step did, as app_timing.sql
-/// writes it.
-#[cfg(test)]
-const STEP_WORK_COLUMN: &str = "    -- What work the step did,";
-
 /// The schema as it was before builds recorded what work each app build step
-/// did: app_timing.sql without the `work` column, its comment included.
+/// did.
 #[cfg(test)]
 pub fn schema_before_step_work() -> String {
-    let text = schema();
-    let start = text
-        .find(STEP_WORK_COLUMN)
-        .expect("app_timing.sql has the work column");
-    let end = start
-        + text[start..]
-            .find("    PRIMARY KEY")
-            .expect("the work column comes before the steps' key");
-    format!("{}{}", &text[..start], &text[end..])
+    schema().replacen(&format!("\n{APP_BUILD_STEP_WORK_PART}"), "", 1)
 }
 
 /// The schema as it was before builds recorded the hosts' CPU use and the

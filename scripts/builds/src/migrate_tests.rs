@@ -201,9 +201,9 @@ fn a_store_from_before_host_usage_gains_its_tables() {
 }
 
 /// A store from before builds recorded what work each app build step did
-/// gains the column, which names the work of each step of `.app-build` it
-/// recorded and leaves NULL for a capture step, a test run and a shots run,
-/// and equals a fresh schema.
+/// gains the table, which names the work of each step of `.app-build` it
+/// recorded and of no capture step, test run or shots run, and equals a fresh
+/// schema.
 #[test]
 fn a_store_from_before_step_work_names_the_work_of_each_plain_step() {
     let scratch = Scratch::new("move-step-work");
@@ -231,15 +231,12 @@ fn a_store_from_before_step_work_names_the_work_of_each_plain_step() {
         db::schema_rows(&conn).unwrap(),
         db::schema_rows(&db::memory()).unwrap()
     );
-    let works: Vec<Option<String>> = conn
-        .prepare("SELECT work FROM app_build_steps ORDER BY position")
+    let works: Vec<(i64, String)> = conn
+        .prepare("SELECT position, work FROM app_build_step_work ORDER BY position")
         .unwrap()
-        .query_map([], |row| row.get(0))
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
         .unwrap()
         .collect::<std::result::Result<_, _>>()
         .unwrap();
-    assert_eq!(
-        works,
-        [Some("step ios-tests".to_string()), None, None, None]
-    );
+    assert_eq!(works, [(0, "step ios-tests".to_string())]);
 }

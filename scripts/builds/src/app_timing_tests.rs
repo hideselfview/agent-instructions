@@ -10,7 +10,7 @@ fn store(scratch: &Scratch) -> std::path::PathBuf {
 
 fn step(name: &str, kind: StepKind, at: i64, wall_ms: u64, result: StepResult) -> StepRecord {
     StepRecord {
-        work: None,
+        work: format!("work of {name}"),
         at_merge_base: None,
         name: name.to_string(),
         kind,
@@ -684,7 +684,7 @@ fn a_recorded_run_reads_back_whole() {
         RunEnd::Failed,
         vec![
             StepRecord {
-                work: Some("step android".to_string()),
+                work: "step android".to_string(),
                 ..step("android", StepKind::Step, NOW, 9_000, StepResult::Passed)
             },
             step(

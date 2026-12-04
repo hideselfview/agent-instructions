@@ -108,9 +108,9 @@ pub fn step(places: &Places, repo: &str, work: &str, job: Job) -> Result<u64> {
         &format!(
             "SELECT r.started_at, u.peak_bytes, u.device_peak_bytes, u.gradle_peak_bytes
              FROM app_build_step_usage u
-             JOIN app_build_steps s ON s.run_id = u.run_id AND s.position = u.position
+             JOIN app_build_step_work w ON w.run_id = u.run_id AND w.position = u.position
              JOIN app_build_runs r ON r.id = u.run_id
-             WHERE r.repo = ?1 AND s.work = ?2
+             WHERE r.repo = ?1 AND w.work = ?2
              ORDER BY r.started_at DESC LIMIT {RECENT}"
         ),
         &[&repo, &work],
@@ -157,8 +157,9 @@ pub fn busy(places: &Places, repo: &str, work: &str) -> Result<Option<Busy>> {
             "SELECT r.started_at, u.cpu_ms, s.wall_ms
              FROM app_build_step_usage u
              JOIN app_build_steps s ON s.run_id = u.run_id AND s.position = u.position
+             JOIN app_build_step_work w ON w.run_id = u.run_id AND w.position = u.position
              JOIN app_build_runs r ON r.id = u.run_id
-             WHERE r.repo = ?1 AND s.work = ?2 AND s.wall_ms > 0
+             WHERE r.repo = ?1 AND w.work = ?2 AND s.wall_ms > 0
              ORDER BY r.started_at DESC LIMIT {RECENT}"
         ),
         &[&repo, &work],

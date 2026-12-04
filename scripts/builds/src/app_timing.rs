@@ -136,9 +136,8 @@ pub struct StepRecord {
     /// the commit sets it.
     pub at_merge_base: Option<bool>,
     pub result: StepResult,
-    /// What work the step did (app_config.rs `Step::work`); None for a step
-    /// that builds recorded before it kept this.
-    pub work: Option<String>,
+    /// What work the step did (app_config.rs `Step::work`).
+    pub work: String,
     /// What a shots step used (app_build_step_shots.rs); None for any other
     /// step.
     pub shots: Option<crate::app_build_step_shots::ShotsUse>,
@@ -231,7 +230,7 @@ impl Timer {
             wall_ms: self.began.elapsed().as_millis() as u64,
             at_merge_base: None,
             result,
-            work: Some(work.to_string()),
+            work: work.to_string(),
             shots: None,
             usage: None,
         }
@@ -392,7 +391,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     let id = tx.last_insert_rowid();
     {
         let mut step = tx
-            .prepare("INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, at_merge_base, result, work) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
+            .prepare("INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, at_merge_base, result) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
             .context(what)?;
         for (position, s) in run.steps.iter().enumerate() {
             step.execute(params![
@@ -403,8 +402,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
                 s.started_at,
                 s.wall_ms as i64,
                 s.at_merge_base,
-                s.result.word(),
-                s.work
+                s.result.word()
             ])
             .context(what)?;
         }
@@ -412,6 +410,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     crate::app_build_step_failure::record(&tx, id, &run.steps)?;
     crate::app_build_step_shots::record(&tx, id, &run.steps)?;
     crate::app_build_step_usage::record(&tx, id, &run.steps)?;
+    crate::app_build_step_work::record(&tx, id, &run.steps)?;
     if let Some(base) = &run.base {
         crate::app_build_bases::record(&tx, id, base)?;
     }
@@ -426,16 +425,8 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
 }
 
 /// A step's columns as `read_run` reads them: name, kind, start, wall time,
-/// whether it ran at the merge base, result, and work.
-type StepRow = (
-    String,
-    String,
-    i64,
-    i64,
-    Option<bool>,
-    String,
-    Option<String>,
-);
+/// whether it ran at the merge base, and result.
+type StepRow = (String, String, i64, i64, Option<bool>, String);
 
 /// The one run the database at <path> records, as `record` wrote it: what a
 /// lane's run hands the installed builds when an install moved the stores
@@ -525,9 +516,10 @@ pub fn read_run(
     let mut said = crate::app_build_step_failure::read(&conn, id)?;
     let mut used = crate::app_build_step_shots::read(&conn, id)?;
     let mut measured = crate::app_build_step_usage::read(&conn, id)?;
+    let mut did = crate::app_build_step_work::read(&conn, id)?;
     let steps: Vec<StepRow> = conn
         .prepare(
-            "SELECT name, kind, started_at, wall_ms, at_merge_base, result, work FROM app_build_steps
+            "SELECT name, kind, started_at, wall_ms, at_merge_base, result FROM app_build_steps
              WHERE run_id = ?1 ORDER BY position",
         )
         .context(what)?
@@ -539,13 +531,12 @@ pub fn read_run(
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
-                row.get(6)?,
             ))
         })
         .context(what)?
         .collect::<std::result::Result<_, _>>()
         .context(what)?;
-    for (position, (name, kind, started_at, wall_ms, at_merge_base, result, work)) in
+    for (position, (name, kind, started_at, wall_ms, at_merge_base, result)) in
         steps.into_iter().enumerate()
     {
         let Some(kind) = StepKind::from_word(&kind) else {
@@ -562,6 +553,12 @@ pub fn read_run(
                     error.text()
                 ))
             })?;
+        let Some(work) = did.remove(&(position as u32)) else {
+            fail!(
+                "{}: step {name} of run {id} records no work",
+                path.display()
+            );
+        };
         run.steps.push(StepRecord {
             name,
             kind,

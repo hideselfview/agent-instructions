@@ -95,7 +95,7 @@ fn a_run_read_back_holds_what_each_step_used() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     drop(crate::db::open(&path, crate::db::Make::Allowed).unwrap());
     let step = |name: &str, usage: Option<StepUsage>| StepRecord {
-        work: None,
+        work: format!("step {name}"),
         name: name.to_string(),
         kind: StepKind::Step,
         started_at: 1_000_002,

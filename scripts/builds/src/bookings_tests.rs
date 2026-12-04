@@ -31,7 +31,7 @@ fn record(places: &Places, project: &str, started_at: i64, steps: Vec<(&str, Ste
             .into_iter()
             .enumerate()
             .map(|(at, (work, usage))| StepRecord {
-                work: Some(work.to_string()),
+                work: work.to_string(),
                 name: format!("{work} {started_at} {at}"),
                 kind: StepKind::Shots,
                 started_at,

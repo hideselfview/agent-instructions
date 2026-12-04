@@ -49,7 +49,7 @@ const BEFORE_HOST_USAGE_STAMP: i64 = 828_080_699;
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 1_742_550_229;
+const SCHEMA_STAMP: i64 = 724_448_396;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -177,16 +177,17 @@ pub fn move_store(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Adds the column of what work each app build step did, and fills it for
+/// Adds the table of what work each app build step did, and fills it for
 /// each step of `.app-build` that builds recorded before: a step of the
 /// `step` kind that is no lane's capture step did the work of its own name
-/// (app_build.rs `work_of`). A test run or a shots run keeps NULL, since its
-/// record names neither its test line's program nor whether it read its
-/// shots from the picture folder.
+/// (app_config.rs `parse_config`, which sets each such `Step::work`). A test
+/// run or a shots run gets no row, since its record names neither its test
+/// line's program nor whether it read its shots from the picture folder.
 fn add_step_work(tx: &rusqlite::Transaction) -> Result<()> {
+    tx.execute_batch(db::APP_BUILD_STEP_WORK_PART).sql()?;
     tx.execute_batch(
-        "ALTER TABLE app_build_steps ADD COLUMN work TEXT CHECK (work <> '');
-         UPDATE app_build_steps SET work = 'step ' || name
+        "INSERT INTO app_build_step_work (run_id, position, work)
+             SELECT run_id, position, 'step ' || name FROM app_build_steps
              WHERE kind = 'step' AND name NOT LIKE 'capture shots %';",
     )
     .sql()
