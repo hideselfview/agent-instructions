@@ -1000,17 +1000,44 @@ pub fn unreserved(places: &Places, hosts: &[Capacity]) -> Result<Vec<(String, u3
         .collect())
 }
 
-/// What one host of an ask has for its job, given what the reservations there
-/// hold and the host's memory pressure.
-struct Room<'a> {
-    host: &'a Capacity,
+/// What a host has for a job, given what the reservations there hold and the
+/// host's memory pressure: the one rule by which a host admits a job, which
+/// `reserve` places by and which an app build reads to pick the host it
+/// runs on (lock.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostRoom {
     /// The host's unreserved cores.
-    free: u32,
+    pub free: u32,
     /// Whether the unreserved cores reach `Capacity::least`.
-    cores: bool,
+    pub cores: bool,
     /// Whether the host admits a job now: no job holds a reservation there,
     /// or its memory pressure is normal.
-    admits: bool,
+    pub admits: bool,
+}
+
+impl HostRoom {
+    /// What <host> has for a job that asks for <asked> cores, while
+    /// reservations hold <reserved> of its cores (None when none holds any)
+    /// and its memory pressure reads <pressure>.
+    pub fn of(host: &Capacity, reserved: Option<u32>, pressure: Pressure, asked: u32) -> HostRoom {
+        let free = host.cores.saturating_sub(reserved.unwrap_or(0));
+        HostRoom {
+            free,
+            cores: free >= host.least(asked),
+            admits: reserved.is_none() || pressure == Pressure::Normal,
+        }
+    }
+
+    /// Whether the job starts on the host now.
+    pub fn starts(&self) -> bool {
+        self.cores && self.admits
+    }
+}
+
+/// What one host of an ask has for its job.
+struct Room<'a> {
+    host: &'a Capacity,
+    fit: HostRoom,
 }
 
 /// What each host of <ask> that no job ahead in line waits for (<taken>)
@@ -1027,17 +1054,17 @@ fn rooms<'a>(
         .iter()
         .filter(|host| !taken.contains(&host.host.as_str()))
         .map(|host| {
-            let used = reserved.get(&host.host);
-            let free = host.cores.saturating_sub(used.copied().unwrap_or(0));
-            let normal = pressures
+            let pressure = *pressures
                 .get(&host.host)
-                .expect("`read_pressures` reads every host of the ask")
-                == &Pressure::Normal;
+                .expect("`read_pressures` reads every host of the ask");
             Room {
                 host,
-                free,
-                cores: free >= host.least(ask.cores()),
-                admits: used.is_none() || normal,
+                fit: HostRoom::of(
+                    host,
+                    reserved.get(&host.host).copied(),
+                    pressure,
+                    ask.cores(),
+                ),
             }
         })
         .collect()
@@ -1051,28 +1078,25 @@ fn rooms<'a>(
 /// first of those in the order of the hosts on a tie). None when no host has
 /// room.
 fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32)> {
-    let fitting: Vec<&Room> = rooms
-        .iter()
-        .filter(|room| room.cores && room.admits)
-        .collect();
+    let fitting: Vec<&Room> = rooms.iter().filter(|room| room.fit.starts()).collect();
     let room = fitting
         .iter()
         .find(|room| {
             Some(room.host.host.as_str()) == ask.preferred
-                && room.free >= room.host.request(ask.cores())
+                && room.fit.free >= room.host.request(ask.cores())
         })
         .or_else(|| {
             // The first of the hosts with the most free cores.
             fitting
                 .iter()
                 .fold(None, |best: Option<&&Room>, next| match best {
-                    Some(best) if best.free >= next.free => Some(best),
+                    Some(best) if best.fit.free >= next.fit.free => Some(best),
                     _ => Some(next),
                 })
         })?;
     Some((
         room.host.host.clone(),
-        room.host.request(ask.cores()).min(room.free),
+        room.host.request(ask.cores()).min(room.fit.free),
     ))
 }
 
@@ -1088,7 +1112,7 @@ fn bump(ask: &Ask, ledger: &Ledger, rooms: &[Room]) -> Option<((String, u32), Ve
     let mut best: Option<(&Room, Vec<&Held>, Key)> = None;
     for room in rooms {
         let want = room.host.request(ask.cores());
-        let deficit = want.saturating_sub(room.free);
+        let deficit = want.saturating_sub(room.fit.free);
         let victims = if deficit == 0 {
             Vec::new()
         } else {
@@ -1100,7 +1124,7 @@ fn bump(ask: &Ask, ledger: &Ledger, rooms: &[Room]) -> Option<((String, u32), Ve
         let key = (
             victims.len(),
             Some(room.host.host.as_str()) != ask.preferred,
-            std::cmp::Reverse(room.free),
+            std::cmp::Reverse(room.fit.free),
         );
         if best.as_ref().is_none_or(|(_, _, at)| key < *at) {
             best = Some((room, victims, key));
@@ -1110,9 +1134,11 @@ fn bump(ask: &Ask, ledger: &Ledger, rooms: &[Room]) -> Option<((String, u32), Ve
     let gained: u32 = victims.iter().map(|held| held.cores).sum();
     let adjusted = Room {
         host: room.host,
-        free: room.free + gained,
-        cores: true,
-        admits: true,
+        fit: HostRoom {
+            free: room.fit.free + gained,
+            cores: true,
+            admits: true,
+        },
     };
     let placed = place(ask, std::slice::from_ref(&adjusted))?;
     Some((placed, victims.into_iter().cloned().collect()))
@@ -1603,7 +1629,7 @@ fn reserve_polling(
                 }
                 booked = None;
                 exits = ledger.reserved.iter().map(|held| held.pid).collect();
-                for_pressure = rooms.iter().any(|room| room.cores && !room.admits);
+                for_pressure = rooms.iter().any(|room| room.fit.cores && !room.fit.admits);
             }
         }
         if let Some((reservation, victims)) = booked {

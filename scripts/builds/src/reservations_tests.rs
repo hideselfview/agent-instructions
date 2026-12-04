@@ -472,7 +472,7 @@ fn a_host_admits_a_job_only_at_normal_pressure() {
     };
     let admits = |ledger: &Ledger, pressure: Pressure| {
         let pressures = HashMap::from([("mac".to_string(), pressure)]);
-        rooms(&asked, ledger, &pressures, &[])[0].admits
+        rooms(&asked, ledger, &pressures, &[])[0].fit.admits
     };
     assert!(admits(&running, Pressure::Normal));
     assert!(!admits(&running, Pressure::Warning));

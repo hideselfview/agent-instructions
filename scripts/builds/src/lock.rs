@@ -755,48 +755,29 @@ impl<T: Clone> Asked<'_, T> {
     }
 }
 
-/// What a host has for a build's next step now: the cores that no
-/// reservation holds there, and whether the host admits a new step, which it
-/// does while no step holds cores there or its memory pressure reads normal.
-/// This mirrors how reservations.rs admits a step, so a build goes where its
-/// steps start, not where they wait.
+/// What a host has for a build's next step now, by the rule reservations.rs
+/// admits a step on (`reservations::HostRoom`), with the host's memory
+/// pressure for the notes that name it. A build goes where its steps start,
+/// not where they wait.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Room {
-    free: u32,
-    /// The fewest cores a step starts with on the host
-    /// (`reservations::Capacity::least`).
-    least: u32,
-    admits: bool,
+    fit: crate::reservations::HostRoom,
     pressure: crate::host_memory::Pressure,
 }
 
 impl Room {
-    /// The room of <host>, with <free> of its cores unreserved and the memory
-    /// pressure <pressure>.
-    fn of(
-        host: &crate::reservations::Capacity,
-        free: u32,
-        pressure: crate::host_memory::Pressure,
-    ) -> Room {
-        Room {
-            free,
-            least: host.least(crate::reservations::LEAST),
-            admits: free >= host.cores || pressure == crate::host_memory::Pressure::Normal,
-            pressure,
-        }
-    }
-
-    /// Whether a step starts on the host now: it has the fewest cores a step
-    /// starts with there and admits a step.
+    /// Whether a step starts on the host now. A build picks its host before
+    /// it knows each step's booking, so it asks for the fewest cores any step
+    /// starts with (`reservations::LEAST`).
     fn fits(&self) -> bool {
-        self.free >= self.least && self.admits
+        self.fit.starts()
     }
 
     /// The words that say what the host has, after "it has".
     fn words(&self) -> String {
         format!(
             "{} cores unreserved and its memory pressure is {}",
-            self.free,
+            self.fit.free,
             self.pressure.word()
         )
     }
@@ -813,9 +794,17 @@ impl Rooms<'_> {
                 host: known.name.clone(),
                 cores: probe.cores,
             };
-            crate::reservations::unreserved(places, std::slice::from_ref(&capacity))
-                .map(|rooms| Room::of(&capacity, rooms[0].1, probe.memory.pressure))
-                .map_err(|error| error.text())
+            let ledger = crate::reservations::read(places).map_err(|error| error.text())?;
+            let pressure = probe.memory.pressure;
+            Ok(Room {
+                fit: crate::reservations::HostRoom::of(
+                    &capacity,
+                    ledger.reserved_on().get(&capacity.host).copied(),
+                    pressure,
+                    crate::reservations::LEAST,
+                ),
+                pressure,
+            })
         })
     }
 }
@@ -895,7 +884,7 @@ fn by_room(
             Err(error) => skipped.push(format!("{entry} (host {host}: {error})")),
         }
     }
-    ranked.sort_by_key(|(room, _)| std::cmp::Reverse((room.fits(), room.free)));
+    ranked.sort_by_key(|(room, _)| std::cmp::Reverse((room.fits(), room.fit.free)));
     (
         ranked.into_iter().map(|(_, entry)| entry).collect(),
         skipped,
