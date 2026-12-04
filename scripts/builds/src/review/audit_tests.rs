@@ -389,7 +389,7 @@ fn message_adding(file: &str) -> String {
 }
 
 #[test]
-fn the_diff_of_a_call_in_parts_is_each_parts_diff_once() {
+fn the_diff_of_a_call_is_each_messages_diff_once() {
     let messages = [
         message_adding("a.rs"),
         message_adding("b.rs"),

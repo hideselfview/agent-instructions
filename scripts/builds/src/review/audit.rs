@@ -503,8 +503,8 @@ pub(super) fn diff_read(
 }
 
 /// The diff a call's <messages> held, each message's diff once, in order: a
-/// call that read its diff in parts, one file or some files a message, or
-/// read it again in a later pass, read the diffs of its messages together.
+/// call that read one file a message, or read its diff again in a later
+/// pass, read the diffs of its messages together.
 /// Every message builds sends starts with its diff, so a message with none
 /// is a damaged stored text, and the call's diff is not known.
 fn diff_of_messages(messages: &[String]) -> std::result::Result<Diff, String> {

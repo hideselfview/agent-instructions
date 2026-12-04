@@ -2179,31 +2179,6 @@ fn a_branch_of_any_size_is_reviewed_and_asks_no_one() {
 }
 
 #[test]
-fn a_group_whose_input_passes_the_limit_reads_the_files_in_parts() {
-    let demo = demo("review-over-limit");
-    let fake = fake(&demo.scratch.dir);
-    let side = demo.add_side(1, "agent", "work");
-    for name in ["a.rs", "b.rs"] {
-        std::fs::write(side.join(name), "let x = 1;\n".repeat(400_000)).unwrap();
-        crate::testing::git(&side, &["add", name]);
-    }
-    crate::testing::git(&side, &["commit", "-q", "-m", "two big files"]);
-    let reviewed = run_review(&demo, &fake, &side, "k");
-    assert!(reviewed.landing.is_some(), "{}", reviewed.text);
-    let alpha: Vec<String> = fake
-        .prompts()
-        .into_iter()
-        .filter(|(group, _)| group == "alpha")
-        .map(|(_, text)| text)
-        .collect();
-    assert_eq!(alpha.len(), 2);
-    for text in &alpha {
-        assert!(text.len() < split::INPUT_LIMIT, "{}", text.len());
-        assert_eq!(text.matches("diff --git").count(), 1);
-    }
-}
-
-#[test]
 fn a_change_with_nothing_past_the_base_reviews_nothing() {
     let demo = demo("review-empty");
     let fake = fake(&demo.scratch.dir);

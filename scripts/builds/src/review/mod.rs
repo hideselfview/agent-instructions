@@ -100,7 +100,6 @@ mod rerun;
 pub mod rules;
 pub mod run;
 mod score;
-mod split;
 pub mod texts;
 pub mod verdicts;
 
