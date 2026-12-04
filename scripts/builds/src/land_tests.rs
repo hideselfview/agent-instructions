@@ -435,6 +435,35 @@ fn a_rebased_branch_that_only_adds_a_line_a_landing_replaced_lands() {
 }
 
 #[test]
+fn a_landing_that_leaves_the_commit_that_undoes_a_landed_hunk_on_the_branch_lands() {
+    let (f, one, two) = shared_lines("land-undo-left-on-branch");
+    let a = commit_file(
+        &one,
+        "shared.txt",
+        "one\ntwo\nthree\nfour\nfive\nsix\nseven from a\n",
+        "a adds seven",
+    );
+    assert_eq!(run_land(&f, &one, &[&a], Cues::default()).0, 0);
+    commit_file(&two, "b.txt", "b\n", "add b");
+    git_out(&two, &["fetch", "-q", "origin"]);
+    git_out(&two, &["rebase", "-q", "origin/main"]);
+    let first = head_of(&two);
+    commit_file(
+        &two,
+        "shared.txt",
+        "one\ntwo\nthree\nfour\nfive\nsix\n",
+        "b drops seven",
+    );
+    let last = commit_file(&two, "c.txt", "c\n", "add c");
+    let (code, out, _) = run_land(&f, &two, &[&first, &last], Cues::default());
+    assert_eq!(
+        code, 0,
+        "the commit that drops a's line stays on the branch:\n{out}"
+    );
+    assert!(git_out(&f.main, &["show", "origin/main:shared.txt"]).contains("seven from a"));
+}
+
+#[test]
 fn a_refused_landing_whose_reset_fails_stays_on_the_result_and_says_so() {
     // The check takes the worktree's index lock and fails, so the reset after
     // the refusal fails too.

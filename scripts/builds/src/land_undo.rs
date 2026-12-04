@@ -6,17 +6,19 @@
 //!
 //! The branch began at the oldest commit its reflog names, where that commit
 //! meets origin/main (their merge base). A detached HEAD, or a branch with no
-//! reflog, began at the base below. The landing's net change runs from the
-//! base, the commit where its last commit meets origin/main, to that last
-//! commit. Each commit of origin/main after the branch began, up to the base,
-//! landed after the branch began, and the net change undoes a hunk of it:
+//! reflog, began where the landing's last commit meets origin/main. Land picks
+//! each commit the landing names, so the landing's change is a run of
+//! consecutive named commits, or several runs when it leaves commits of the
+//! branch between them. Each commit of origin/main below a run's parent that
+//! landed after the branch began is a landed commit, and the run's change
+//! from that parent undoes a hunk of it:
 //!
 //!   - when it removes each line of the hunk that the commit added and the
-//!     base still has from it, whatever it puts in their place: a conflict
+//!     parent still has from it, whatever it puts in their place: a conflict
 //!     resolved to the branch's side replaces the landed lines with the
 //!     branch's own;
-//!   - when the base has no line the hunk added, and the net change adds back,
-//!     in order, the lines the hunk removed.
+//!   - when the parent has no line the hunk added, and the run adds back, in
+//!     order, the lines the hunk removed.
 //!
 //! Only lines with a letter or digit count, so a blank line or a lone brace
 //! neither makes a hunk nor keeps one from being undone, and a change to some
@@ -197,32 +199,86 @@ fn began(dir: &Path, start: &Start, base: &str) -> Result<String> {
     }
 }
 
+/// The landing's commits <shas> as runs of consecutive commits, each run as
+/// its first commit's parent and its last commit: land picks each named
+/// commit, so a commit of the branch that the landing does not name splits
+/// the runs around it.
+fn runs(dir: &Path, shas: &[String]) -> Result<Vec<(String, String)>> {
+    let mut runs: Vec<(String, String)> = Vec::new();
+    for sha in shas {
+        let parent = git(dir, &["rev-parse", &format!("{sha}^")])?
+            .trim()
+            .to_string();
+        match runs.last_mut() {
+            Some((_, last)) if *last == parent => *last = sha.clone(),
+            _ => runs.push((parent, sha.clone())),
+        }
+    }
+    Ok(runs)
+}
+
 /// The commits of origin/main that the landing of <shas> from <start> undoes
 /// hunks of (module comment), oldest first, whatever their messages say.
 fn undone(dir: &Path, start: &Start, shas: &[String]) -> Result<Vec<Undone>> {
     let tip = shas.last().expect("a landing names a commit");
-    let base = merge_base(dir, tip)?;
-    let began = began(dir, start, &base)?;
-    let window: Vec<String> = git(
+    let began = began(dir, start, &merge_base(dir, tip)?)?;
+    let since: Vec<String> = git(
         dir,
         &[
             "rev-list",
             "--reverse",
             "--no-merges",
-            &base,
+            "origin/main",
             &format!("^{began}"),
         ],
     )?
     .lines()
     .map(str::to_string)
     .collect();
-    if window.is_empty() {
-        return Ok(Vec::new());
-    }
-    let landed: HashSet<&str> = window.iter().map(String::as_str).collect();
+    let on_main: HashSet<&str> = since.iter().map(String::as_str).collect();
     let mut found: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-    for file in file_hunks(dir, "diff", &[&base, tip])? {
-        let since = format!("{began}..{base}");
+    for (parent, tip) in runs(dir, shas)? {
+        let below = git(
+            dir,
+            &["rev-list", "--no-merges", &parent, &format!("^{began}")],
+        )?;
+        let landed: HashSet<&str> = below
+            .lines()
+            .filter(|commit| on_main.contains(commit))
+            .collect();
+        if !landed.is_empty() {
+            undone_in_run(dir, &began, &parent, &tip, &landed, &mut found)?;
+        }
+    }
+    let mut undone = Vec::new();
+    for commit in since {
+        if let Some(files) = found.remove(&commit) {
+            let subject = git(dir, &["log", "-1", "--format=%s", &commit])?
+                .trim()
+                .to_string();
+            undone.push(Undone {
+                landed: commit,
+                subject,
+                files,
+            });
+        }
+    }
+    Ok(undone)
+}
+
+/// Adds to <found>, for each commit of <landed> (the commits of origin/main
+/// below <parent> that landed after the branch began at <began>), each file
+/// where the change from <parent> to <tip> undoes its hunks, with how many.
+fn undone_in_run(
+    dir: &Path,
+    began: &str,
+    parent: &str,
+    tip: &str,
+    landed: &HashSet<&str>,
+    found: &mut BTreeMap<String, BTreeMap<String, usize>>,
+) -> Result<()> {
+    for file in file_hunks(dir, "diff", &[parent, tip])? {
+        let since = format!("{began}..{parent}");
         let touching = git(
             dir,
             &[
@@ -243,9 +299,9 @@ fn undone(dir: &Path, start: &Start, shas: &[String]) -> Result<Vec<Undone>> {
         if commits.is_empty() {
             continue;
         }
-        // A file the net change adds has no line at the base to blame.
-        let blamed = if boards::exists_in(dir, &base, &file.old)? {
-            blame(dir, &began, &base, &file.old)?
+        // A file the run adds has no line at its parent to blame.
+        let blamed = if boards::exists_in(dir, parent, &file.old)? {
+            blame(dir, began, parent, &file.old)?
         } else {
             Vec::new()
         };
@@ -317,20 +373,7 @@ fn undone(dir: &Path, start: &Start, shas: &[String]) -> Result<Vec<Undone>> {
             }
         }
     }
-    let mut undone = Vec::new();
-    for commit in window {
-        if let Some(files) = found.remove(&commit) {
-            let subject = git(dir, &["log", "-1", "--format=%s", &commit])?
-                .trim()
-                .to_string();
-            undone.push(Undone {
-                landed: commit,
-                subject,
-                files,
-            });
-        }
-    }
-    Ok(undone)
+    Ok(())
 }
 
 /// Whether <message> names the landed commit <undone>: by its subject, or by

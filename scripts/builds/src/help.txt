@@ -1648,9 +1648,10 @@ can be reviewed again at once.
       read it with `builds item changes N` and land again); and a branch that edits a
       board whose shots no passing app build of the branch ran. The branch
       began at the oldest commit of its reflog. The landing undoes a hunk of
-      a commit that landed after that when it removes each line of the hunk
-      that the commit added and the landing's base still has, or adds back
-      the lines of a hunk whose added lines the base no longer has. A rebase
+      a commit that landed after that when a run of consecutive commits the
+      landing names removes each line of the hunk that the commit added and
+      the run's parent still has, or adds back the lines of a hunk whose
+      added lines the parent no longer has. A rebase
       whose conflict took the branch's old side makes such a landing. land
       names each such commit with its files, and takes the landing once one
       of its commit messages names each of them by its subject or by 7 or
