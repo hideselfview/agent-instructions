@@ -238,9 +238,7 @@ pub fn make_room(tool: &Tool, need_kib: u64) -> Result<()> {
     match crate::lock::run_in_group(cleanup, "builds cleanup")? {
         crate::lock::Ran::Finished => Ok(()),
         crate::lock::Ran::Stopped => {
-            fail!(
-                "a takeover or an install stopped the cleanup that made room for a new app checkout"
-            )
+            fail!("a takeover stopped the cleanup that made room for a new app checkout")
         }
     }
 }

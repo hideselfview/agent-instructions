@@ -92,7 +92,7 @@ static GROUP: AtomicI32 = AtomicI32::new(0);
 /// Whether this process holds, or waits to hold, its place in a queue and
 /// answers a stop.
 static QUEUED: AtomicBool = AtomicBool::new(false);
-/// A takeover or an install stopped, or is stopping, the build.
+/// A takeover stopped, or is stopping, the build.
 static STOPPED: AtomicBool = AtomicBool::new(false);
 /// The stop signal this process got (`STOP_SIGNALS`); 0 before it got one.
 static STOP_SIGNAL: AtomicI32 = AtomicI32::new(0);
@@ -181,7 +181,7 @@ pub fn refuse_when_stopped(waiting: &str) -> Result<()> {
     Ok(())
 }
 
-/// SIGUSR2: stops the build, for a takeover or an install. Outside the time
+/// SIGUSR2: stops the build, for a takeover. Outside the time
 /// between joining the queue and `Held::release` it does nothing.
 extern "C" fn stop(_: libc::c_int) {
     if !QUEUED.load(Ordering::SeqCst) {
@@ -204,7 +204,7 @@ pub fn signal_reported(signal: libc::c_int) {
     }
 }
 
-/// Did a takeover or an install stop this build (SIGUSR2)?
+/// Did a takeover stop this build (SIGUSR2)?
 pub fn takeover_stopped() -> bool {
     STOPPED.load(Ordering::SeqCst)
 }
@@ -228,8 +228,7 @@ pub fn cmd_lock(
         refuse_when_stopped(&format!("ran {command}"))?;
         match ran? {
             Ran::Finished => return Ok(()),
-            // Only a takeover stops it: it holds no use of the stores, so
-            // install never stops it.
+            // Only a takeover stops it; an install never stops it.
             Ran::Stopped => {
                 note(format!(
                     "{command} was stopped for a takeover; it runs again after it"
@@ -422,7 +421,7 @@ impl Held {
     /// Waits, in the mac lane, while the display of this checkout's host
     /// gives a reason it cannot show the windows of <step> (host_display.rs),
     /// recording that hold beside its lock (`holds`). Returns false when a
-    /// takeover or an install stopped this build while it waited. The step
+    /// takeover stopped this build while it waited. The step
     /// then asks for the window lock with the rest of what it needs (`take`).
     pub fn hold_display(&self, step: &str) -> Result<bool> {
         if !crate::app_platform::of(self.lane).opens_windows() {
@@ -468,7 +467,7 @@ impl Held {
 
     /// Asks this checkout's host's record for what <ask>'s step needs
     /// (`StepAsk::need`), and waits in line until the host has room and the
-    /// things (reservations.rs). None when a takeover or an install stopped
+    /// things (reservations.rs). None when a takeover stopped
     /// this build while it waited.
     pub fn take(&self, ask: StepAsk) -> Result<Option<crate::reservations::Reservation>> {
         self.take_on(ask, &self.host()?)
@@ -1870,7 +1869,7 @@ impl Drop for TerminalReturn {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ran {
     Finished,
-    /// A takeover or an install stopped it: it didn't finish and is to run
+    /// A takeover stopped it: it didn't finish and is to run
     /// again.
     Stopped,
 }
@@ -1885,7 +1884,7 @@ pub enum Within {
 
 /// Runs <start> in a process group of its own, passing SIGTERM, SIGINT and
 /// SIGHUP on to the whole group and recording them (`stop_signal`), and fails
-/// with its exit status, unless a takeover or an install stopped it.
+/// with its exit status, unless a takeover stopped it.
 pub fn run_in_group(start: Command, command: &str) -> Result<Ran> {
     match run_in_group_within(start, command, None)? {
         Within::Ran(ran) => Ok(ran),

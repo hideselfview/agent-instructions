@@ -340,8 +340,7 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
                 let copied = copy_out(&built_app(&mut site, built)?, &app, held.checkout_lock())?;
                 break (built.bundle.clone(), app, copied);
             }
-            // Only a takeover stops it: it holds no use of the stores, so
-            // install never stops it.
+            // Only a takeover stops it; an install never stops it.
             Within::Ran(lock::Ran::Stopped) => {
                 note(format!(
                     "the build was stopped for a takeover; building {commit} again after it"

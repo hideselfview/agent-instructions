@@ -984,9 +984,8 @@ pub fn takeover(places: &Places, repo: &str, pid: Option<i32>, lane: Option<Lane
 
 /// Stops the build of <pid>, which holds a lock of a lane: SIGUSR2, which
 /// lock.rs's handler answers by stopping the step that runs. A takeover
-/// stops the holder that joined last, and an install stops every holder that
-/// holds a use of the stores (install_gate.rs). A process that ended before
-/// the signal reached it lets its lock go by itself, so the stop says so and
+/// stops the holder that joined last; an install never stops a holder. A
+/// process that ended before the signal reached it lets its lock go by itself, so the stop says so and
 /// succeeds; any other failure fails it, since the build would run on.
 pub fn stop_holder(pid: i32) -> Result<()> {
     match Processes::read()?.get(pid) {
