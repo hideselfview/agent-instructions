@@ -138,10 +138,7 @@ pub fn busy_cores(places: &Places, repo: &str, lane: &str, step: &str) -> Result
         |row| {
             let cpu: i64 = row.get(1)?;
             let wall: i64 = row.get(2)?;
-            Ok((
-                row.get(0)?,
-                (cpu.max(0) as u64).div_ceil(wall as u64) as u32,
-            ))
+            Ok((row.get(0)?, (cpu as u64).div_ceil(wall as u64) as u32))
         },
     )?;
     Ok(busy.into_iter().max())

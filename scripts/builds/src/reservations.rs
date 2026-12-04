@@ -1646,8 +1646,9 @@ fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Resul
 /// tries the preferred host first when it has room for the whole request,
 /// then the hosts with room by their unreserved cores, the most first (the
 /// first in the order of the hosts on a tie), and goes to the first whose
-/// things it gets (`take_things`). Else the lock files of the things it
-/// waits for that processes outside the ledger hold.
+/// things it gets (`take_things`), with the cores `start_cores` gives it
+/// beside the <wanted> cores of each host. Else the lock files of the things
+/// it waits for that processes outside the ledger hold.
 fn place(
     places: &Places,
     ask: &Ask,
@@ -1673,10 +1674,9 @@ fn place(
     for now in fitting {
         match take_things(places, ask, now, true)? {
             Taken::All(holds) => {
-                let others = wanted.get(&now.host.host).copied().unwrap_or(0);
                 return Ok(Ok(Placed {
                     host: now.host.host.clone(),
-                    cores: start_cores(now, ask, others),
+                    cores: start_cores(now, ask, wanted[&now.host.host]),
                     holds,
                     victims: Vec::new(),
                 }));
