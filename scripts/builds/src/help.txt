@@ -1647,7 +1647,9 @@ can be reviewed again at once.
       change made after its take that no agent read (land prints the change;
       read it with `builds item changes N` and land again); and a branch that edits a
       board whose shots no passing app build of the branch ran. The branch
-      began at the oldest commit of its reflog. The landing undoes a hunk of
+      began at the oldest commit of its reflog; for a detached HEAD or an
+      empty reflog, land says it cannot tell and checks nothing. The landing
+      undoes a hunk of
       a commit that landed after that when a run of consecutive commits the
       landing names removes each line of the hunk that the commit added and
       the run's parent still has, or adds back the lines of a hunk whose

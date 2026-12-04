@@ -464,6 +464,20 @@ fn a_landing_that_leaves_the_commit_that_undoes_a_landed_hunk_on_the_branch_land
 }
 
 #[test]
+fn a_branch_with_no_reflog_lands_and_says_land_could_not_check_for_undone_work() {
+    let f = fixture("land-undo-no-reflog", "true\n", None);
+    let one = f.side(1, "a");
+    let a = commit_file(&one, "a.txt", "a\n", "add a");
+    git_out(&one, &["reflog", "expire", "--expire=all", "refs/heads/a"]);
+    let (code, out, _) = run_land(&f, &one, &[&a], Cues::default());
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("branch a has no reflog that says where it began"),
+        "{out}"
+    );
+}
+
+#[test]
 fn a_refused_landing_whose_reset_fails_stays_on_the_result_and_says_so() {
     // The check takes the worktree's index lock and fails, so the reset after
     // the refusal fails too.

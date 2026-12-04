@@ -5,8 +5,10 @@
 //! landing's change for it before it fetches anything.
 //!
 //! The branch began at the oldest commit its reflog names, where that commit
-//! meets origin/main (their merge base). A detached HEAD, or a branch with no
-//! reflog, began where the landing's last commit meets origin/main. Land picks
+//! meets origin/main (their merge base). A detached HEAD, or a branch whose
+//! reflog is empty (expired), gives no such commit, so land says that it
+//! cannot tell which landings came after the branch began, and checks
+//! nothing. Land picks
 //! each commit the landing names, so the landing's change is a run of
 //! consecutive named commits, or several runs when it leaves commits of the
 //! branch between them. Each commit of origin/main below a run's parent that
@@ -177,11 +179,11 @@ fn blame(dir: &Path, began: &str, base: &str, path: &str) -> Result<Vec<Blamed>>
 }
 
 /// The commit the branch began from (module comment): where the oldest commit
-/// of the branch's reflog meets origin/main, or <base> for a detached HEAD or
-/// a branch with no reflog.
-fn began(dir: &Path, start: &Start, base: &str) -> Result<String> {
+/// of the branch's reflog meets origin/main; None for a detached HEAD or a
+/// branch with no reflog.
+fn began(dir: &Path, start: &Start) -> Result<Option<String>> {
     let Start::Branch(branch) = start else {
-        return Ok(base.to_string());
+        return Ok(None);
     };
     let reflog = git(
         dir,
@@ -193,10 +195,11 @@ fn began(dir: &Path, start: &Start, base: &str) -> Result<String> {
             "--",
         ],
     )?;
-    match reflog.lines().last() {
-        Some(oldest) => merge_base(dir, oldest),
-        None => Ok(base.to_string()),
-    }
+    reflog
+        .lines()
+        .last()
+        .map(|oldest| merge_base(dir, oldest))
+        .transpose()
 }
 
 /// The landing's commits <shas> as runs of consecutive commits, each run as
@@ -217,11 +220,10 @@ fn runs(dir: &Path, shas: &[String]) -> Result<Vec<(String, String)>> {
     Ok(runs)
 }
 
-/// The commits of origin/main that the landing of <shas> from <start> undoes
-/// hunks of (module comment), oldest first, whatever their messages say.
-fn undone(dir: &Path, start: &Start, shas: &[String]) -> Result<Vec<Undone>> {
-    let tip = shas.last().expect("a landing names a commit");
-    let began = began(dir, start, &merge_base(dir, tip)?)?;
+/// The commits of origin/main that the landing of <shas>, whose branch began
+/// at <began>, undoes hunks of (module comment), oldest first, whatever their
+/// messages say.
+fn undone(dir: &Path, began: &str, shas: &[String]) -> Result<Vec<Undone>> {
     let since: Vec<String> = git(
         dir,
         &[
@@ -247,7 +249,7 @@ fn undone(dir: &Path, start: &Start, shas: &[String]) -> Result<Vec<Undone>> {
             .filter(|commit| on_main.contains(commit))
             .collect();
         if !landed.is_empty() {
-            undone_in_run(dir, &began, &parent, &tip, &landed, &mut found)?;
+            undone_in_run(dir, began, &parent, &tip, &landed, &mut found)?;
         }
     }
     let mut undone = Vec::new();
@@ -392,7 +394,7 @@ impl Landing<'_> {
     pub(super) fn check_undone(&self, out: &mut Report) -> Result<()> {
         let dir = &self.workdir;
         let shas = &self.request.shas;
-        let undone = undone(dir, &self.start, shas).map_err(|error| {
+        let read = |out: &mut Report, error: Fail| {
             refuse(
                 out,
                 format!(
@@ -400,7 +402,15 @@ impl Landing<'_> {
                     error.text()
                 ),
             )
-        })?;
+        };
+        let Some(began) = began(dir, &self.start).map_err(|error| read(out, error))? else {
+            out.say(format!(
+                "land did not check whether the landing undoes landed work: {} has no reflog that says where it began, so land cannot tell which landings came after it",
+                self.start.name()
+            ));
+            return Ok(());
+        };
+        let undone = undone(dir, &began, shas).map_err(|error| read(out, error))?;
         let mut messages = Vec::new();
         for sha in shas {
             messages.push(git(dir, &["log", "-1", "--format=%B", sha])?);
