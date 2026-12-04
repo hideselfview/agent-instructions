@@ -128,11 +128,12 @@ the query and the screen. Only a value that changes many times a second travels
 another way, on a keyed latest-value stream, and state that exists only on
 screen, such as hover or a drag in progress, stays in the view that controls it.
 The full rules are
-`projects/bae-rules/screen-reads/reactive-screens-read-plain-live-queries.md`
-and `projects/bae-rules/ui-views/native-views-draw-fast-changing-values.md`.
-Every plan, brief and review checks a change's reads and fast values against
-these rules. A plan that proposes a shape they forbid is wrong: raise it instead
-of building it.
+`projects/bae-rules/screen-reads/reactive-screens-read-plain-live-queries.md`,
+`projects/bae-rules/ui-views/native-views-draw-fast-changing-values.md` and
+`rules/ui-views/fast-updates-move-compositor-layers.md`, which says what a fast
+value's view may change on each frame. Every plan, brief and review checks a
+change's reads and fast values against these rules. A plan that proposes a shape
+they forbid is wrong: raise it instead of building it.
 
 ## Building and testing
 

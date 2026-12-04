@@ -23,7 +23,9 @@ Two kinds of value reach a screen outside its queries' rows:
 
 - A value that changes many times a second travels on a keyed latest-value
   stream, as a channel would carry it inside Rust
-  (`native-views-draw-fast-changing-values.md`).
+  (`native-views-draw-fast-changing-values.md`), and its view shows each value
+  by moving layers the compositor already holds
+  (`rules/ui-views/fast-updates-move-compositor-layers.md`).
   - The value lives in Rust's memory (playback position, transfer bytes, rates,
     levels), or a Rust watcher computes it from such a value and a live query's
     values ("A fast value computed with a live query's values").

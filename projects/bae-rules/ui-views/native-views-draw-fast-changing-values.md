@@ -52,6 +52,9 @@ stream's callback never moves to the main thread with each change:
 - The native view that draws a key reads that key's latest value on the
   display's frame callback while the key is active.
   - It shows the value if it changed, and stops when the key goes idle.
+  - It shows the value by moving layers the compositor already holds, and draws
+    text again only when its words change
+    (`rules/ui-views/fast-updates-move-compositor-layers.md`).
   - The display's frame callback says when to draw; a timer never stands in for
     it.
 - Only a key that starts or stops reaches the main thread, to start or stop the
@@ -63,26 +66,27 @@ bae's code for this is `LatestStream` and `FrameFollowing` in BaeKit (with an
 
 ### macOS and iOS
 
-The AppKit or UIKit view (or a `CALayer`) reads its key's latest value on each
-frame of its display link (`NSView.displayLink`, `CADisplayLink`) and sets it: a
-bar's fraction, a label's text, a ring's `strokeEnd`. SwiftUI places the view
+The AppKit or UIKit view reads its key's latest value on each frame of its
+display link (`NSView.displayLink`, `CADisplayLink`) and shows it through its
+layers: a fill layer's width, a ring's `strokeEnd`, or a label's text when its
+words change. It never draws the value in `draw(_:)`. SwiftUI places the view
 once through a representable and passes it only the key's source. `updateNSView`
 handles configuration (colors, the key the stream is for), never the value.
-`TransferRingNSView`, `TransferReadoutNSView` and `StreamLabelNSView` follow
-this pattern.
+`TransferRingNSView` follows this pattern.
 
 ### Android
 
-A Compose value read during composition recomposes on every change. Draw it in a
+A Compose value read during composition recomposes on every change. Show it in a
 View (through `AndroidView`) that reads the key's latest value on a
-`Choreographer` frame callback while the key is active, or in a draw lambda
-(`Modifier.drawBehind`, `graphicsLayer`) that the frame callback invalidates.
+`Choreographer` frame callback while the key is active and sets its children's
+`translationX`, `scaleX` or `alpha`, or in a `Modifier.graphicsLayer` block that
+reads the value. Never in `Modifier.drawBehind` or `onDraw`, which draw again.
 
 ### Windows and Linux
 
-An Avalonia control reads the key's latest value on the compositor's frame
-callback (`TopLevel.RequestAnimationFrame`) and never binds it through a view
-model's `INotifyPropertyChanged`.
+A desktop control reads the key's latest value on its compositor's frame
+callback and sets a composition visual's offset, scale or opacity, never binding
+it through a view model's change notifications.
 
 ### Which values change fast
 
