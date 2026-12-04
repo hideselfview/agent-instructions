@@ -249,7 +249,9 @@ The spec uses these words:
   devices runs lease, and stops the rest, and it stops the daemons when no build
   will use them and no step holds or waits for them. No other job's need for
   memory shuts one down. When the daemon cannot shut one down, the dashboard's
-  top bar names the host and shows the error until a later round succeeds.
+  top bar names the host and shows the error until a later round succeeds. When
+  it cannot read the hosts or the lanes' builds, it shuts nothing down, and the
+  top bar shows that error for every host until a later round reads them.
 - builds logs every create, boot, shutdown and delete of its simulator devices
   on each host, with what asked for it: builds, with the job and the reason, or
   another process. Another process, such as xcodebuild, which shuts a device

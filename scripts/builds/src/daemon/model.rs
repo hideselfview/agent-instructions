@@ -823,32 +823,38 @@ impl Model {
             }
             // The devices and daemons that no running or waiting build will
             // use stop; a host that fails keeps them for the next round, and
-            // the dashboard shows why.
-            // When the hosts or the builds cannot be read, no stop ran, and
-            // the page keeps the errors it has.
-            match crate::host::all(&self.places)
+            // the dashboard shows why. When the hosts or the builds cannot be
+            // read, no host stops anything, and the dashboard shows that error
+            // for every host.
+            let warm_stop_errors = match crate::host::all(&self.places)
                 .and_then(|hosts| Ok((hosts, crate::lane_demand::read(&self.places)?)))
             {
                 Ok((hosts, demand)) => {
-                    let mut warm_stop_errors = Vec::new();
+                    let mut errors = Vec::new();
                     for host in hosts {
                         let wanted = demand.get(&host.name).copied().unwrap_or_default();
                         if let Err(error) =
                             crate::simulator_lock::stop_unused(&self.places, &ssh, &host, wanted)
                         {
-                            warm_stop_errors.push((host.name, error.text()));
+                            errors.push((host.name, error.text()));
                         }
                     }
-                    let mut state = self.state.lock().expect("no panic holding it");
-                    if state.page.warm_stop_errors != warm_stop_errors {
-                        state.page.warm_stop_errors = warm_stop_errors;
-                        self.changes.advance();
-                    }
+                    errors
                 }
-                Err(error) => crate::output::note(format!(
-                    "reading the hosts and the builds that will use them: {}",
-                    error.text()
-                )),
+                Err(error) => vec![(
+                    "every host".to_string(),
+                    format!(
+                        "reading the hosts and the builds that will use them: {}",
+                        error.text()
+                    ),
+                )],
+            };
+            {
+                let mut state = self.state.lock().expect("no panic holding it");
+                if state.page.warm_stop_errors != warm_stop_errors {
+                    state.page.warm_stop_errors = warm_stop_errors;
+                    self.changes.advance();
+                }
             }
             match super::hosts::read(&self.places, &ssh) {
                 Ok(mut hosts) => {
