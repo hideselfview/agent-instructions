@@ -870,7 +870,8 @@ impl Screens<'_> {
 
 /// <entries> in the order a build tries their locks: the checkouts on a host
 /// where a step that asks for <need> starts now (`Room::starts`) first, then
-/// by the host's unreserved cores, most first (the order recorded breaks a
+/// by the host's unreserved cores, most first, then those on another host
+/// than this Mac, which is the person's own (the order recorded breaks a
 /// tie), with no asking when every entry is on this Mac. An entry whose host
 /// does not answer is left out, and named in the second list. The third list
 /// has the room of each host asked.
@@ -898,7 +899,9 @@ fn by_room(
             Err(error) => skipped.push(format!("{entry} (host {host}: {error})")),
         }
     }
-    ranked.sort_by_key(|(room, _)| std::cmp::Reverse((room.starts, room.free)));
+    ranked.sort_by_key(|(room, entry)| {
+        std::cmp::Reverse((room.starts, room.free, host_of(entry) != host::LOCAL))
+    });
     (
         ranked.into_iter().map(|(_, entry)| entry).collect(),
         skipped,
@@ -1305,15 +1308,18 @@ enum Placed {
 }
 
 /// Where the build of <owner>, which owns the checkouts <owns> of the lane,
-/// runs, given what the hosts have (<can>). A build runs on a host with room
-/// for a step (`Room::fits`), so that it starts there, and in the agent's
-/// checkout on that host when it has one, where it builds incrementally:
+/// runs, given what the hosts have (<can>). A build runs on the host with
+/// the most room for a step where the step starts (`Room::fits`, in the
+/// order of `by_room`), so that both Macs take builds at once and neither
+/// waits for the other to fill, and in the agent's checkout on that host
+/// when it has one, where it builds incrementally:
 ///
-///   - the agent's checkout on a host with room, a free one before one its
-///     other build holds;
-///   - else, when another host has room and a free checkout of the pool that
-///     no build in the line needs, that checkout, which the agent then owns
-///     beside its others;
+///   - on each host with room, the roomiest first: the agent's free
+///     checkout there, or when the agent has no checkout there, a free
+///     checkout of the pool that no build in the line needs, which the agent
+///     then owns beside its others;
+///   - else the agent's checkout on the host with the most room for a step,
+///     where the build waits for the agent's other build there;
 ///   - else the agent's checkout on the host with the most room, where the
 ///     build waits there for its steps' cores.
 ///
@@ -1348,59 +1354,75 @@ fn place_owned(
         }
         return Ok(Placed::Line);
     }
-    let roomy: Vec<&&String> = ranked.iter().filter(|own| can.fits(own)).collect();
     let free = |entry: &str| -> Result<bool> {
         Ok(!crate::flock::is_held(
             &places.app_lock_file(repo, lane, entry),
         )?)
     };
-    for own in &roomy {
-        if free(own)? {
-            return Ok(Placed::Own(own.to_string()));
+    // The hosts where the build's first step starts, the roomiest first.
+    let mut roomy: Vec<&str> = Vec::new();
+    for entry in can.ordered.iter().filter(|entry| can.fits(entry)) {
+        if !roomy.contains(&host_of(entry)) {
+            roomy.push(host_of(entry));
         }
     }
-    if let Some(own) = roomy.first() {
-        return Ok(Placed::Own(own.to_string()));
-    }
-    let best = ranked[0];
-    let Some(roomier) = can.ordered.iter().find(|entry| can.fits(entry)) else {
-        return Ok(Placed::Own(best.clone()));
-    };
-    {
+    for host_name in &roomy {
+        let owned_here: Vec<&&String> = ranked
+            .iter()
+            .filter(|own| host_of(own) == *host_name)
+            .collect();
+        for own in &owned_here {
+            if free(own)? {
+                return Ok(Placed::Own(own.to_string()));
+            }
+        }
+        if !owned_here.is_empty() {
+            continue;
+        }
         let _guard = queue.guard()?;
         queue.drop_gone()?;
         let set = places.app_checkouts_of(repo, lane)?;
         let owners = app_owner::read(places, repo, lane)?;
-        for entry in &can.ordered {
-            let host_name = host_of(entry);
-            if !can.fits(entry)
-                || !set.contains(entry)
-                || owners.reserves(entry)
-                || owners.checkout_on(owner, host_name).is_some()
-                || !queue.leaves_free(&Where::on_host(host_name))?
-            {
+        if owners.checkout_on(owner, host_name).is_some()
+            || !queue.leaves_free(&Where::on_host(host_name))?
+        {
+            continue;
+        }
+        for entry in can
+            .ordered
+            .iter()
+            .filter(|entry| host_of(entry) == *host_name)
+        {
+            if !set.contains(entry) || owners.reserves(entry) {
                 continue;
             }
             let file = places.app_lock_file(repo, lane, entry);
             if let Some(lock) = crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
                 app_owner::give(places, repo, lane, owner, entry)?;
+                let others: Vec<&str> = ranked.iter().map(|own| own.as_str()).collect();
                 note(format!(
-                    "{best}, this agent's app checkout of {repo}'s {} lane, is on a host with no room for a step ({}): this build runs in {entry} ({}), which is now this agent's checkout on {} beside {best}",
-                    lane.word(),
-                    can.room_words(best),
+                    "{}, the most room for a step of any host where this agent can take a free app checkout of {repo}'s {} lane: this build runs in {entry}, which is now this agent's checkout on {} beside {}",
                     can.room_words(entry),
-                    host::place(host_name)
+                    lane.word(),
+                    host::place(host_name),
+                    crate::text::and_list(&others)
                 ));
                 return Ok(Placed::Took(lock, entry.clone()));
             }
         }
     }
-    note(format!(
-        "{best}, this agent's app checkout of {repo}'s {} lane, is on a host with no room for a step ({}), and {} has room but no free checkout of the lane that no waiting build needs: this build waits in {best}",
-        lane.word(),
-        can.room_words(best),
-        host::place(host_of(roomier))
-    ));
+    if let Some(own) = ranked.iter().find(|own| can.fits(own)) {
+        return Ok(Placed::Own(own.to_string()));
+    }
+    let best = ranked[0];
+    if let Some(roomier) = roomy.first() {
+        note(format!(
+            "{best}, this agent's app checkout of {repo}'s {} lane, is on a host with no room for a step ({}), and {} has room but no free checkout of the lane that no waiting build needs: this build waits in {best}",
+            lane.word(),
+            can.room_words(best),
+            host::place(roomier)
+        ));
+    }
     Ok(Placed::Own(best.clone()))
 }
 

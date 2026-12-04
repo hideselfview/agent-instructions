@@ -596,7 +596,8 @@ struct Judged<'a> {
 }
 
 /// The hosts that may take a checkout of <lane>, the one with the most
-/// unreserved cores first: of the hosts in <probes>, those that answer, take
+/// unreserved cores first, and another host before this Mac, which is the
+/// person's own, on a tie: of the hosts in <probes>, those that answer, take
 /// jobs, are Macs, are not in `refusing`, have
 /// `CHECKOUT_CORES` unreserved when
 /// `room` requires it, and would keep their free disk above <floor_kib> with one more
@@ -671,7 +672,7 @@ fn fitting_hosts(
             });
         }
     }
-    fits.sort_by_key(|fit| std::cmp::Reverse(fit.unreserved));
+    fits.sort_by_key(|fit| std::cmp::Reverse((fit.unreserved, fit.host.name != host::LOCAL)));
     (fits, lacks)
 }
 

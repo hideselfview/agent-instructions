@@ -1215,6 +1215,62 @@ mod owner_fallbacks {
         lent.release();
     }
 
+    /// The cores of this Mac as a build's look for room reads them.
+    fn local_cores(places: &Places, ssh: &Ssh) -> u32 {
+        crate::host::probe(places, ssh, &crate::host::Host::local())
+            .unwrap()
+            .cores
+    }
+
+    /// Both Macs take builds at once: an agent's build goes to the host with
+    /// the most room for its step, here this Mac, even while its own
+    /// checkout's host still has room for the step.
+    #[test]
+    fn an_agents_build_runs_on_the_host_with_the_most_room_while_its_own_has_some() {
+        let scratch = Scratch::new("lock-owner-roomier");
+        let (places, agent) = owning_on_m1(&scratch, "m1:app-1\napp-2\n");
+        let ssh = ssh_with_memory(&scratch.dir.join("roomy"), false);
+        // m1 has 2 of its 4 cores free, as many as the step books.
+        let _busy = crate::reservations::Reservation::in_ledger_for_test(&places, "m1", 2);
+        assert!(local_cores(&places, &ssh) > 2, "this Mac has more room");
+        let moved = take_where_owning(
+            &places,
+            &ssh,
+            "demo",
+            Lane::ANDROID,
+            Where::Anywhere,
+            0,
+            (
+                Waiter {
+                    owner: Some(&agent),
+                    lane: None,
+                },
+                STEP,
+            ),
+        )
+        .unwrap();
+        assert_eq!(moved.checkout, "app-2");
+        moved.release();
+        let owners = crate::app_owner::read(&places, "demo", Lane::ANDROID).unwrap();
+        assert_eq!(owners.checkouts_of(&agent), vec!["m1:app-1", "app-2"]);
+    }
+
+    /// When this Mac and a host have the same room, a build goes to the
+    /// host, since this Mac is the person's own.
+    #[test]
+    fn a_build_goes_to_the_host_when_this_mac_has_the_same_room() {
+        let scratch = Scratch::new("lock-room-tie");
+        let places = places_with_host(&scratch, "app-1\nm1:app-1\n");
+        let ssh = ssh_with_memory(&scratch.dir.join("tie"), false);
+        let here = local_cores(&places, &ssh);
+        let _held_here = (here > 4).then(|| {
+            crate::reservations::Reservation::in_ledger_for_test(&places, "local", here - 4)
+        });
+        let taken = take_where(&places, &ssh, "demo", Lane::ANDROID, Where::Anywhere, 0).unwrap();
+        assert_eq!(taken.checkout, "m1:app-1");
+        taken.release();
+    }
+
     #[test]
     fn an_agents_build_stays_in_its_checkout_when_the_host_with_room_has_no_free_checkout() {
         let scratch = Scratch::new("lock-owner-no-free");

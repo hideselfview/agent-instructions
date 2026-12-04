@@ -312,24 +312,28 @@ The spec uses these words:
 - builds refuses an app build that names every shot of a lane, except as an
   explicit full run, and a step that only CI runs.
 - App builds run in app checkouts that builds hands to no agent. builds adds app
-  checkouts while builds wait, on the host with the most unreserved cores, and
-  removes a checkout only when its host's disk is under the floor, or this Mac's
-  disk lacks a new checkout's room, the one no build used for longest first,
-  keeping each lane's last. When no host can take a checkout and this Mac has
-  the cores but not the disk for one, the build runs the cleanup until this Mac
-  has the checkout's room above the floor, waits for it, and adds the checkout
-  here. A build in a lane with no checkout adds one. A build runs on a Mac where
-  its first step starts (the cores the step books free, and unbooked memory for
-  the step and the things it uses) when one has a checkout it can take, rather
-  than on the Mac of the checkout it used last. Each agent keeps one app
-  checkout per lane on each Mac it builds on, so each Mac keeps its build
-  output, its later builds there are incremental, and they wait in no queue.
-  When no Mac of the agent's checkouts has room and another Mac has room and a
-  free checkout that no waiting build needs, the build takes that checkout and
-  the agent keeps it beside its others. Otherwise the build waits in the agent's
-  checkout on the Mac with the most room. A new app checkout starts at once from
-  a clone of the lane's warmest checkout on its host that no build uses, or cold
-  when every one is building.
+  checkouts while builds wait, on the host with the most unreserved cores
+  (another Mac before this Mac on a tie), and removes a checkout only when its
+  host's disk is under the floor, or this Mac's disk lacks a new checkout's
+  room, the one no build used for longest first, keeping each lane's last. When
+  no host can take a checkout and this Mac has the cores but not the disk for
+  one, the build runs the cleanup until this Mac has the checkout's room above
+  the floor, waits for it, and adds the checkout here. A build in a lane with no
+  checkout adds one. Both Macs take builds at once, and neither waits for the
+  other to fill: a build runs on the Mac with the most room where its first step
+  starts (the cores the step books free, and unbooked memory for the step and
+  the things it uses), and when another Mac, such as m1, has as many free cores
+  as this Mac, on that Mac. Each agent keeps one app checkout per lane on each
+  Mac it builds on, so each Mac keeps its build output, its later builds there
+  are incremental, and they wait in no queue. On the Mac with the most room, the
+  build runs in the agent's free checkout, or when the agent has no checkout
+  there, in a free checkout that no waiting build needs, which the agent keeps
+  beside its others; when that Mac has neither, the build tries the Mac with the
+  next most room. When no Mac with room has one, the build waits in the agent's
+  checkout on a Mac with room for its other build there, and when no Mac has
+  room, in the agent's checkout on the Mac with the most room. A new app
+  checkout starts at once from a clone of the lane's warmest checkout on its
+  host that no build uses, or cold when every one is building.
 - Nobody edits in an app checkout. A build of a dirty app checkout fails, and so
   does a build whose steps change a file of the commit it builds.
 - builds records, for each step of an app build, the host it ran on, its wall

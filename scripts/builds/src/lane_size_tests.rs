@@ -748,7 +748,7 @@ fn a_hosts_room_is_its_unreserved_cores_never_its_load_average() {
     assert_eq!(fits(mac_probe(14, 37.0), 10).len(), 1);
     assert!(
         fits(mac_probe(14, 0.0), 1).is_empty(),
-        "a job starts with 2 cores, and 1 is unreserved"
+        "a new checkout needs 2 unreserved cores, and 1 is unreserved"
     );
     assert_eq!(fits(mac_probe(14, 37.0), 2).len(), 1);
 }
@@ -772,6 +772,21 @@ fn growth_picks_the_host_with_the_most_unreserved_cores() {
         lacks[0].contains("c has 1 of 14 cores unreserved"),
         "{lacks:?}"
     );
+}
+
+/// On a tie of unreserved cores, growth puts the checkout on another host
+/// before this Mac, which is the person's own.
+#[test]
+fn growth_picks_another_host_before_this_mac_on_a_tie() {
+    let here = Host::local();
+    let probes = [
+        (here.clone(), Ok(mac_probe(14, 0.0))),
+        (host_named("m1"), Ok(mac_probe(10, 0.0))),
+    ];
+    let free = [(here.name.clone(), 6), ("m1".to_string(), 6)];
+    let (fits, _) = fitting_hosts(Lane::MAC, 0, &probes, judged(&free));
+    let names: Vec<&str> = fits.iter().map(|fit| fit.host.name.as_str()).collect();
+    assert_eq!(names, ["m1", here.name.as_str()]);
 }
 
 #[test]
