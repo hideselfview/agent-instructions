@@ -519,7 +519,7 @@ fn the_booked_memory_counts_jobs_devices_and_daemons() {
         &[("builds-1", true), ("builds-2", true), ("builds-3", true)],
     );
     assert_eq!(
-        now.booked(None),
+        now.booked(&[]),
         6 * GB + warm.device_running + 2 * warm.device_idle + warm.gradle,
         "two jobs that use the Gradle daemons book them once"
     );
@@ -728,6 +728,63 @@ fn a_window_job_waits_for_the_windows_and_others_pass_it() {
     drop(first);
     received.recv().unwrap();
     drop((other, waiter.join().unwrap()));
+}
+
+/// A job ahead in line that waits only for the windows lets a later job that
+/// uses none pass while it keeps the cores and the memory it needs beside
+/// that job, and keeps off one that would take them.
+#[test]
+fn a_later_job_passes_a_window_waiter_only_while_the_waiter_keeps_its_room() {
+    let host = capacity("mac", 14);
+    let windows = |cores: u32| Held {
+        named: Named {
+            window: Some(Access::Exclusive),
+            ..Named::default()
+        },
+        ..held(cores, 2, &[], false)
+    };
+    let waiter = Waiter {
+        pid: 1,
+        joined: 0,
+        number: 0,
+        priority: Priority::Normal,
+        job: Job::Xcodebuild,
+        what: "a window run".to_string(),
+        worktree: None,
+        cores: JOB_CORES,
+        memory: 4 * GB,
+        things: Things {
+            window: Some(Access::Exclusive),
+            ..Things::default()
+        },
+        hosts: vec!["mac".to_string()],
+    };
+    let hosts = [host.clone()];
+    let later = |memory: u64| Ask {
+        memory: memory * GB,
+        ..ask(Job::Cargo, &hosts, None)
+    };
+    let roomy = Ledger {
+        reserved: vec![windows(4)],
+        waiting: Vec::new(),
+    };
+    let now = now_of(&host, &roomy, 10, &[]);
+    assert!(
+        !now.kept_by(&waiter, &later(1)),
+        "the waiter keeps its room"
+    );
+    assert!(
+        now.kept_by(&waiter, &later(5)),
+        "the later job takes the waiter's memory"
+    );
+    let crowded = Ledger {
+        reserved: vec![windows(10)],
+        waiting: Vec::new(),
+    };
+    assert!(
+        now_of(&host, &crowded, 64, &[]).kept_by(&waiter, &later(1)),
+        "the later job takes the waiter's cores"
+    );
 }
 
 /// A thing whose lock a process outside the record holds, such as a run

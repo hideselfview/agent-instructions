@@ -1338,12 +1338,12 @@ impl<'a> HostNow<'a> {
     /// runs in, and the Gradle daemons' size once while one of them runs or
     /// a holder uses them: the step meter measures the daemons of builds on
     /// a host together.
-    fn booked(&self, extra: Option<Load>) -> u64 {
+    fn booked(&self, extra: &[Load]) -> u64 {
         let loads: Vec<Load> = self
             .held
             .iter()
             .filter_map(|held| held.load())
-            .chain(extra)
+            .chain(extra.iter().copied())
             .collect();
         let running: Vec<&str> = loads
             .iter()
@@ -1370,7 +1370,7 @@ impl<'a> HostNow<'a> {
     /// cores on the host, where a job that waited would wait while it runs
     /// nothing, or the booked memory fits in what the host can book.
     fn memory_fits(&self, load: Load) -> bool {
-        !self.busy || self.booked(Some(load)) <= self.memory.measured.bookable()
+        !self.busy || self.booked(&[load]) <= self.memory.measured.bookable()
     }
 
     /// Whether a job of <cores> whose processes and things book <load> has
@@ -1424,17 +1424,40 @@ impl<'a> HostNow<'a> {
     }
 
     /// Whether <waiter>, a job ahead of <ask>'s in line, keeps it off the
-    /// host: it waits for the host, unless it waits there for a thing that a
-    /// reservation holds and that <ask>'s job does not use (`waits_for`), so
-    /// that what the job takes leaves the waiter's wait as it is.
+    /// host: it waits for the host, unless it waits there only for a thing
+    /// that a reservation holds and that <ask>'s job does not use
+    /// (`waits_for`), keeping the cores and memory it needs there with
+    /// <ask>'s job beside it, so that what the job takes leaves the waiter's
+    /// wait as it is.
     fn kept_by(&self, waiter: &Waiter, ask: &Ask) -> bool {
         if !waiter.hosts.contains(&self.host.host) {
             return false;
         }
         let waits = self.waits_for(waiter.things);
-        !((waits.window.is_some() && ask.things.window.is_none())
+        let for_a_thing = (waits.window.is_some() && ask.things.window.is_none())
             || (waits.gradle && !ask.things.gradle)
-            || (waits.simulator && !ask.things.simulator))
+            || (waits.simulator && !ask.things.simulator);
+        if !for_a_thing {
+            return true;
+        }
+        let mut devices = self.devices_to_try();
+        let waiter_device = waiter.things.simulator.then(|| devices.next()).flatten();
+        let ask_device = ask.things.simulator.then(|| devices.next()).flatten();
+        let cores_kept = self.free.saturating_sub(self.host.request(ask.cores()))
+            >= self.host.least(waiter.cores);
+        let memory_kept = self.booked(&[
+            Load {
+                memory: waiter.memory,
+                devices: waiter_device.as_slice(),
+                gradle: waiter.things.gradle,
+            },
+            Load {
+                memory: ask.memory,
+                devices: ask_device.as_slice(),
+                gradle: ask.things.gradle,
+            },
+        ]) <= self.memory.measured.bookable();
+        !(cores_kept && memory_kept)
     }
 
     /// The things of <things> that a reservation holds there in a way that
@@ -2383,7 +2406,7 @@ pub fn room(
     Ok(Room {
         free: now.free,
         least: capacity.least(LEAST),
-        unbooked: memory.measured.bookable().saturating_sub(now.booked(None)),
+        unbooked: memory.measured.bookable().saturating_sub(now.booked(&[])),
         busy: now.busy,
     })
 }
@@ -2399,7 +2422,7 @@ impl<'a> Shown<'a> {
     fn of(now: &HostNow<'a>) -> Shown<'a> {
         Shown {
             host: now.host,
-            memory: Some((now.booked(None), now.memory.measured.bookable())),
+            memory: Some((now.booked(&[]), now.memory.measured.bookable())),
         }
     }
 }
