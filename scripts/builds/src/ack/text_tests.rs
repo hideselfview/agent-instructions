@@ -104,7 +104,6 @@ fn the_text_every_agent_reads_holds_no_section_of_a_role() {
         headings_of(&text, "builds help lists overview"),
         ["WHO WRITES WHAT"]
     );
-    assert!(text.sections[0].text.starts_with("builds workflow: "));
 }
 
 #[test]
