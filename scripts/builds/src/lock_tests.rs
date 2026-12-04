@@ -1066,3 +1066,40 @@ fn a_command_whose_job_stands_still_does_not_pass_its_limit() {
     .unwrap();
     assert!(matches!(within, Within::Ran(Ran::Finished)));
 }
+
+/// The stop script kills the daemons that carry a job's reservation id, not
+/// the person's, and fails when `ps` fails.
+#[test]
+fn the_stop_script_kills_the_daemons_of_builds_and_fails_when_ps_fails() {
+    let scratch = Scratch::new("simulator-lock-script");
+    let run = |listing: &str, code: i32| {
+        std::fs::create_dir_all(scratch.dir.join("bin")).unwrap();
+        scratch.script("bin/ps", &format!("echo '{listing}'\nexit {code}"));
+        std::process::Command::new("sh")
+            .args(["-c", &stop_daemons_script()])
+            .env(
+                "PATH",
+                format!("{}:/bin:/usr/bin", scratch.dir.join("bin").display()),
+            )
+            .status()
+            .unwrap()
+            .success()
+    };
+    let sleeper = || {
+        std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap()
+    };
+    let (mut ours, mut theirs) = (sleeper(), sleeper());
+    let listing = format!(
+        "{} java GradleDaemon BUILDS_RESERVATION=7.1\n{} java GradleDaemon HOME=/x",
+        ours.id(),
+        theirs.id()
+    );
+    assert!(run(&listing, 0));
+    assert!(ours.wait().unwrap().code().is_none());
+    assert!(theirs.try_wait().unwrap().is_none());
+    theirs.kill().unwrap();
+    assert!(!run("", 1));
+}

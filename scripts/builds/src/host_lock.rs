@@ -269,6 +269,17 @@ pub fn touch(file: &Path, at: std::time::SystemTime) -> Result<()> {
         .context(|| format!("recording the release of {}", file.display()))
 }
 
+/// How long a host's devices or daemons stay warm with no step to use them:
+/// in bae's 1,400 gaps between one simulator step's end and the next one's
+/// start in 2026-12, nine tenths are under 11 minutes.
+pub const IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Whether a lock released at <since> has stayed unused for `IDLE` as of
+/// <now>.
+pub fn is_idle(since: std::time::SystemTime, now: std::time::SystemTime) -> bool {
+    now.duration_since(since).is_ok_and(|unused| unused >= IDLE)
+}
+
 /// The holder record of the lock file <file>: `<file>.run`.
 fn holder_file(file: &Path) -> PathBuf {
     let mut name = file.file_name().expect("a lock file has a name").to_owned();

@@ -1948,6 +1948,41 @@ fn run_group(
     }
 }
 
+/// The script that stops the Gradle and Kotlin daemons that a job of builds
+/// started, which carry the job's reservation id in their environment: the
+/// person's own daemons carry none. The brackets keep the script's own command
+/// line out of its match.
+fn stop_daemons_script() -> String {
+    format!(
+        "list=$(ps axeww -o pid=,command=) || exit 1\npids=$(printf '%s\\n' \"$list\" | awk '/[G]radleDaemon|[K]otlinCompileDaemon/ && /{}=/ {{print $1}}')\n[ -z \"$pids\" ] || kill $pids",
+        crate::job_signal::VARIABLE
+    )
+}
+
+/// Stops the Gradle and Kotlin daemons of builds on <host> with <run>, when no
+/// step has used them for the idle time as of <now> and <waiting> Gradle steps
+/// wait for the host. A Gradle step holds the lock shared as it runs
+/// (`using_gradle`) and touches it as it ends, so the lock's time is the last
+/// use; the stop holds the lock while it acts, and touches it at <now>, so the
+/// next look is the idle time later.
+pub fn stop_idle_gradle(
+    places: &Places,
+    host: &str,
+    now: std::time::SystemTime,
+    waiting: usize,
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+) -> Result<()> {
+    let file = places.app_gradle_lock_file(host);
+    if let Some((since, _no_step)) = crate::host_lock::free_since(&file)?
+        && crate::host_lock::is_idle(since, now)
+        && waiting == 0
+    {
+        run(&stop_daemons_script(), "stopping the idle Gradle daemons")?;
+        crate::host_lock::touch(&file, now)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "lock_tests.rs"]
 mod tests;

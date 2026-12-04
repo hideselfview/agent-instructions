@@ -124,36 +124,14 @@ pub fn try_take(
     )
 }
 
-/// How long a host's devices or daemons stay warm with no step to use them:
-/// in bae's 1,400 gaps between one simulator step's end and the next one's
-/// start in 2026-12, nine tenths are under 11 minutes.
-const IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
-/// The script that stops the Gradle and Kotlin daemons that a job of builds
-/// started, which carry the job's reservation id in their environment: the
-/// person's own daemons carry none. The brackets keep the script's own command
-/// line out of its match.
-fn stop_daemons_script() -> String {
-    format!(
-        "list=$(ps axeww -o pid=,command=) || exit 1\npids=$(printf '%s\\n' \"$list\" | awk '/[G]radleDaemon|[K]otlinCompileDaemon/ && /{}=/ {{print $1}}')\n[ -z \"$pids\" ] || kill $pids",
-        crate::job_signal::VARIABLE
-    )
-}
-
-/// Whether a lock released at <since> has stayed unused for `IDLE` as of
-/// <now>.
-fn is_idle(since: std::time::SystemTime, now: std::time::SystemTime) -> bool {
-    now.duration_since(since).is_ok_and(|unused| unused >= IDLE)
-}
-
-/// Stops what <host> kept warm for `IDLE` as of <now>, reaching it with <ssh>:
+/// Stops what <host> kept warm for the idle time as of <now>, reaching it with <ssh>:
 /// the booted devices of builds that no run has leased, past as many as
 /// simulator steps wait for, and the Gradle and Kotlin daemons of builds when
 /// no Gradle step runs or waits. A lease and a Gradle step touch their lock
 /// file as they end (host_lock.rs `Held`), so a lock's time is its last use.
 /// The stop holds each idle lock while it acts, so a step that wants the
 /// device or the daemons waits, and touches the lock at <now>, so the next
-/// look at it is `IDLE` later.
+/// look at it is the idle time later.
 pub fn stop_idle(
     places: &Places,
     ssh: &crate::host::Ssh,
@@ -176,7 +154,7 @@ pub fn stop_idle(
         let name = device_name(number);
         let file = places.app_simulator_lock_file(&host.name, &name);
         if let Some((since, lock)) = crate::host_lock::free_since(&file)?
-            && is_idle(since, now)
+            && crate::host_lock::is_idle(since, now)
         {
             unused.push((name, file, lock));
         }
@@ -193,15 +171,7 @@ pub fn stop_idle(
             crate::host_lock::touch(file, now)?;
         }
     }
-    let file = places.app_gradle_lock_file(&host.name);
-    if let Some((since, _no_step)) = crate::host_lock::free_since(&file)?
-        && is_idle(since, now)
-        && waiting(Job::Gradle)? == 0
-    {
-        run(&stop_daemons_script(), "stopping the idle Gradle daemons")?;
-        crate::host_lock::touch(&file, now)?;
-    }
-    Ok(())
+    crate::lock::stop_idle_gradle(places, &host.name, now, waiting(Job::Gradle)?, &mut run)
 }
 
 #[cfg(test)]
