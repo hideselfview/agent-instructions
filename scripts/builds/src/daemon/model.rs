@@ -2230,8 +2230,8 @@ pub struct Page {
     /// The hosts whose idle devices or daemons could not be stopped, each
     /// with what went wrong.
     pub warm_stop_errors: Vec<(String, String)>,
-    /// Why the last health run for the coordinators failed, so that no
-    /// coordinator got the report.
+    /// Why the last health run for the coordinators failed, so that a
+    /// coordinator may have missed its report.
     pub coordinator_report_error: Option<String>,
     /// Every job of the core ledger: those that wait for cores first, in line
     /// order, then those that run.

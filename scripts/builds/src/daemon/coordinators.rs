@@ -9,8 +9,8 @@
 //! the child gets none of the variables that name an agent's session, which
 //! the daemon has when an agent's command started it. The child writes its
 //! output to the daemon's log. A run that is still going when the next one is
-//! due is stopped. The dashboard shows why the last run failed, since then no
-//! coordinator got the report (`Model::record_coordinator_reports`).
+//! due is stopped. The dashboard shows why the last run failed, since then a
+//! coordinator may have missed its report (`Model::record_coordinator_reports`).
 
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -95,7 +95,7 @@ pub fn start(program: std::path::PathBuf, model: Arc<Model>) -> Result<()> {
                 let started = Instant::now();
                 let failure = run_once(&program).err().map(|error| {
                     let text = format!(
-                        "No coordinator got the health report, because the health run for the coordinators failed: {}",
+                        "The health run for the coordinators failed, so a coordinator may have missed its report: {}",
                         error.text()
                     );
                     note(&text);
