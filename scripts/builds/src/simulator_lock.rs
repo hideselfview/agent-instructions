@@ -113,7 +113,7 @@ pub fn stop_unused(
 /// this Mac's. This Mac keeps its devices booted, whatever builds run or wait,
 /// so no count or idle rule decides there; the round still reads its devices
 /// and logs each change.
-fn stops_idle_devices(host: &str) -> bool {
+pub fn stops_idle_devices(host: &str) -> bool {
     host != crate::host::LOCAL
 }
 

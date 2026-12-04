@@ -167,7 +167,8 @@ pub fn demand_of(
         let mut gradle_hosts = std::collections::BTreeSet::new();
         for entry in &build.checkouts {
             let host = crate::app_remote::host_of(entry);
-            if build.uses.device && host != crate::host::LOCAL && keeps(host)? {
+            if build.uses.device && crate::simulator_lock::stops_idle_devices(host) && keeps(host)?
+            {
                 device_hosts.insert(host);
             }
             if build.uses.gradle {
