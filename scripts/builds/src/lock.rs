@@ -440,9 +440,10 @@ impl Held {
             return Ok(*count);
         }
         let host = self.host()?;
-        let count = crate::simulator::device_count(host.cores, &mut |script, what| {
+        let memory = crate::host_memory::total_bytes(&mut |script, what| {
             host::output_at(&self.ssh, &host, script, what).map_err(Fail::Message)
         })?;
+        let count = crate::simulator::device_count(host.cores, memory);
         Ok(*self.devices.get_or_init(|| count))
     }
 

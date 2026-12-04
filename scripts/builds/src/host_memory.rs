@@ -119,6 +119,20 @@ impl Memory {
     }
 }
 
+/// The command that prints a host's memory in bytes.
+pub const TOTAL: &str = "sysctl -n hw.memsize";
+
+/// The memory of a host in bytes, a fixed fact of the host like its cores,
+/// which <run> reads by running a script on the host and returning what it
+/// printed.
+pub fn total_bytes(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<u64> {
+    let said = run(TOTAL, "reading the host's memory")?;
+    let Ok(bytes) = said.trim().parse::<u64>() else {
+        fail!("`{TOTAL}` printed {said:?}, not a number of bytes");
+    };
+    Ok(bytes)
+}
+
 /// The memory pressure level of <host> now, which a host that admits a new
 /// job reads (reservations.rs). A test's stand-in system has no memory of its
 /// own, so this Mac reads normal there.

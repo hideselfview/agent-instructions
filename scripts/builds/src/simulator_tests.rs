@@ -320,8 +320,7 @@ macro_rules! keeps_devices {
         $(
             #[test]
             fn $name() {
-                let mut run = |_: &str, _: &str| Ok(format!("{}\n", ($gib as u64) << 30));
-                assert_eq!(device_count($cores, &mut run).unwrap(), $devices);
+                assert_eq!(device_count($cores, ($gib as u64) << 30), $devices);
             }
         )*
     };
@@ -357,7 +356,7 @@ fn set_up_host(
             IMAGES => "{}".to_string(),
             DEVICES => r#"{"devices": {}}"#.to_string(),
             RUNTIMES => runtimes_after.to_string(),
-            MEMORY => format!("{}\n", 32u64 << 30),
+            crate::host_memory::TOTAL => format!("{}\n", 32u64 << 30),
             "xcrun simctl runtime match set 'iphoneos27.2' '24B8117'" => {
                 *chosen.borrow_mut() = "24B8117".to_string();
                 String::new()
@@ -477,7 +476,7 @@ esac
             RUNTIMES => runtimes(&[("iOS", "27.2", "24B8117")]),
             MATCHES => matches("24B8117"),
             DEVICES => devices.clone(),
-            MEMORY => format!("{}\n", 32u64 << 30),
+            crate::host_memory::TOTAL => format!("{}\n", 32u64 << 30),
             INDEX => INDEX_SAID.to_string(),
             IMAGES => format!(
                 r#"{{"NEW": {{"identifier": "NEW", "build": "24B8117", "runtimeIdentifier": "{RUNTIME}", "platformIdentifier": "{PHONES}"}}}}"#

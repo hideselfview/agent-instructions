@@ -115,9 +115,6 @@ pub fn device_number(name: &str) -> Option<usize> {
         .filter(|number| *number > 0)
 }
 
-/// The command that prints a host's memory in bytes.
-const MEMORY: &str = "sysctl -n hw.memsize";
-
 /// The memory of a device: a host keeps one for each of this many bytes.
 const DEVICE_MEMORY: u64 = 16 << 30;
 
@@ -127,20 +124,12 @@ pub fn most_devices(cores: u32) -> usize {
     (u64::from(cores) / DEVICE_CORES).max(1) as usize
 }
 
-/// How many devices builds keeps on a host with <cores> cores and the memory
-/// that <run>, which runs a script on the host and returns what it printed,
-/// reads: one for each `DEVICE_CORES` of its cores and each `DEVICE_MEMORY` of
-/// its memory, the fewer of the two, and at least one. The memory is a fixed
-/// fact of the host, like its cores, and books nothing.
-pub fn device_count(
-    cores: u32,
-    run: &mut dyn FnMut(&str, &str) -> Result<String>,
-) -> Result<usize> {
-    let said = run(MEMORY, "reading the host's memory")?;
-    let Ok(bytes) = said.trim().parse::<u64>() else {
-        fail!("`{MEMORY}` printed {said:?}, not a number of bytes");
-    };
-    Ok(most_devices(cores).min((bytes / DEVICE_MEMORY).max(1) as usize))
+/// How many devices builds keeps on a host with <cores> cores and <memory>
+/// bytes of memory: one for each `DEVICE_CORES` of its cores and each
+/// `DEVICE_MEMORY` of its memory, the fewer of the two, and at least one. The
+/// memory is a fixed fact of the host, like its cores, and books nothing.
+pub fn device_count(cores: u32, memory: u64) -> usize {
+    most_devices(cores).min((memory / DEVICE_MEMORY).max(1) as usize)
 }
 
 /// The variable that gives a run the id of the booted device.
@@ -829,7 +818,7 @@ pub fn set_up(
         &run(INDEX, "reading Apple's index of simulator runtimes")?,
         &choice.sdk_build,
     )?;
-    let count = device_count(cores, run)?;
+    let count = device_count(cores, crate::host_memory::total_bytes(run)?);
     let devices = devices(&run(DEVICES, "reading the host's simulator devices")?)?;
     let plan = setup_plan(
         &images(&run(IMAGES, "reading the host's simulator runtime images")?)?,
