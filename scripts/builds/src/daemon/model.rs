@@ -956,6 +956,7 @@ impl Model {
             places,
             disk,
         } = sample;
+        let places = with_places_of(places, &inputs.roots);
         let (_, loaded) = self.lists.current();
         let (mut claimed, held) =
             claimed_of(&inputs.roots, &inputs.facts, &places, &machine.commits)?;
@@ -2019,6 +2020,18 @@ fn folder_facts(
         last_write: answer.newest,
         link: link_state,
     }
+}
+
+/// <places>, the places of the last reading of the processes, with a place
+/// for each live root that the reading predates, such as a worktree `builds
+/// new` made since. The reading found no process there, so it has none to miss.
+fn with_places_of(mut places: Vec<Place>, roots: &[Root]) -> Vec<Place> {
+    for place in crate::health::places_of(roots) {
+        if !places.iter().any(|known| known.root == place.root) {
+            places.push(place);
+        }
+    }
+    places
 }
 
 /// The claimed side worktrees of <roots>, with <commits>, the `git

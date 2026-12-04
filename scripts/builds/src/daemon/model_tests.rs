@@ -43,6 +43,16 @@ fn a_side_worktree_the_daemon_has_not_read_fails_the_judgment() {
             ..Facts::default()
         },
     )]);
+    // The judgment adds the places that the last reading of the processes
+    // predates, so a worktree made since is judged, not failed.
+    let places = with_places_of(Vec::new(), &roots);
+    assert!(
+        claimed_of(&roots, &facts, &places, &commits)
+            .unwrap()
+            .0
+            .len()
+            == 1
+    );
     let placeless = claimed_of(&roots, &facts, &[], &commits)
         .err()
         .expect("a worktree with no place fails")
