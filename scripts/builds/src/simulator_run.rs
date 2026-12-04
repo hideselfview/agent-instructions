@@ -14,7 +14,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::fail;
-use crate::fail::{Context, Fail, Result};
+use crate::fail::{Context, Result};
 use crate::lock::{Ran, end_on_stop_signals, refuse_when_stopped, run_in_group};
 use crate::output::note;
 use crate::places::Places;
@@ -31,9 +31,7 @@ pub fn cmd_simulator(
     let device_type = device_type_at(&here)?;
     end_on_stop_signals();
     let what = format!("`builds simulator run` of {command} in {}", here.display());
-    let mut run = |script: &str, what: &str| {
-        crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
-    };
+    let mut run = |script: &str, what: &str| crate::host::output_here(system, script, what);
     let log = crate::simulator_log::Log::new(places, crate::host::LOCAL, &what);
     let local = crate::host::Host::local();
     let ssh = system.ssh(&places.root);

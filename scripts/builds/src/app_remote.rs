@@ -180,6 +180,10 @@ pub struct RemoteApp<'a> {
     /// from the switch that made the checkout there (`switch_to`) until this
     /// value ends (`host_guard`). Declared before `_awake`, so it drops first.
     guard: Option<crate::held_connection::HeldConnection>,
+    /// Whether the host keeps simulator devices (host.rs
+    /// `keeps_simulators`), read once when the build finds the checkout, so
+    /// every step of the build runs where its first look placed it.
+    keeps_simulators: bool,
     _awake: KeepAwake,
 }
 
@@ -294,6 +298,7 @@ impl<'a> RemoteApp<'a> {
             worktree: None,
             checkout,
             guard: None,
+            keeps_simulators: crate::host::keeps_simulators(places, host_name)?,
             _awake: awake,
         })
     }
@@ -950,10 +955,10 @@ cat .new"#,
         )
     }
 
-    /// Whether the checkout's host keeps simulator devices (host.rs
-    /// `keeps_simulators`).
-    pub fn keeps_simulators(&self) -> Result<bool> {
-        crate::host::keeps_simulators(&self.places, &self.host.name)
+    /// Whether the checkout's host keeps simulator devices, as its record
+    /// said when the build found the checkout.
+    pub fn keeps_simulators(&self) -> bool {
+        self.keeps_simulators
     }
 
     /// The lock of the checkout this build holds, which a step this build

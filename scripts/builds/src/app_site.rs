@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use crate::app_config::{app_checkout_top, checkout_git, resolve_checkout, switch_to};
 use crate::app_lock_guard::CheckoutLock;
 use crate::app_remote::{RemoteApp, fetched_local_source};
-use crate::fail::{Fail, Result};
+use crate::fail::Result;
 use crate::host::{Ssh, output_of};
 use crate::lane::Lane;
 use crate::places::Places;
@@ -68,7 +68,7 @@ impl<'a> Site<'a> {
     /// checkout); a failure says <what> and what the script wrote to stderr.
     fn print_of(&self, script: &str, what: &str) -> Result<String> {
         match self {
-            Site::Local(.., system) => output_of(system.sh(script), what).map_err(Fail::Message),
+            Site::Local(.., system) => crate::host::output_here(system, script, what),
             Site::Remote(remote) => remote.on_host(script, what),
         }
     }
@@ -81,11 +81,10 @@ impl<'a> Site<'a> {
     pub fn environment(&self, lane: Lane) -> Result<crate::app_platform::Reading> {
         let platform = crate::app_platform::of(lane);
         match self {
-            Site::Remote(remote) if platform.uses_simulator() && !remote.keeps_simulators()? => {
+            Site::Remote(remote) if platform.uses_simulator() && !remote.keeps_simulators() => {
                 let system = remote.ssh().system();
-                platform.environment(&mut |script, what| {
-                    output_of(system.sh(script), what).map_err(Fail::Message)
-                })
+                platform
+                    .environment(&mut |script, what| crate::host::output_here(system, script, what))
             }
             _ => platform.environment(&mut |script, what| self.print_of(script, what)),
         }

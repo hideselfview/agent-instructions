@@ -188,6 +188,12 @@ pub fn output_of(command: Command, what: &str) -> std::result::Result<String, St
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// What <script> printed when <system>'s `sh` ran it on this Mac and it
+/// exited successfully; a failure says <what> and what it wrote to stderr.
+pub fn output_here(system: &System, script: &str, what: &str) -> Result<String> {
+    output_of(system.sh(script), what).map_err(Fail::Message)
+}
+
 /// What <script> printed on <host> when it exited successfully, or why it
 /// failed, naming <what>.
 pub fn output_at(

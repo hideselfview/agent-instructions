@@ -987,7 +987,7 @@ trait StepRunner {
     /// checkout's: this Mac, for a checkout on a host that keeps no simulator
     /// devices (host.rs `keeps_simulators`). None runs it on the checkout's
     /// host.
-    fn device_host(&self) -> Result<Option<crate::host::Host>>;
+    fn device_host(&self) -> Option<crate::host::Host>;
 
     /// Makes the simulator device <device> that the run leased on <host>'s
     /// record (the checkout's host, or the one `device_host` named), of
@@ -1102,7 +1102,7 @@ fn ready_here(
     device_type: &str,
 ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
     crate::simulator::ready(
-        &mut |script, what| crate::host::output_of(system.sh(script), what).map_err(Fail::Message),
+        &mut |script, what| crate::host::output_here(system, script, what),
         log,
         root,
         device,
@@ -1131,8 +1131,8 @@ impl StepRunner for LocalSteps<'_> {
         self.shots
     }
 
-    fn device_host(&self) -> Result<Option<crate::host::Host>> {
-        Ok(None)
+    fn device_host(&self) -> Option<crate::host::Host> {
+        None
     }
 
     fn results_folder(&self) -> PathBuf {
@@ -1234,8 +1234,8 @@ impl StepRunner for RemoteSteps<'_, '_> {
         self.with.shots
     }
 
-    fn device_host(&self) -> Result<Option<crate::host::Host>> {
-        Ok((!self.remote.keeps_simulators()?).then(crate::host::Host::local))
+    fn device_host(&self) -> Option<crate::host::Host> {
+        (!self.remote.keeps_simulators()).then(crate::host::Host::local)
     }
 
     fn results_folder(&self) -> PathBuf {
@@ -1379,10 +1379,7 @@ fn run_steps_with(
         // device and runs.
         // A step in the simulator of a checkout on a host that keeps no
         // devices asks this Mac's record instead, and runs here.
-        let device_host = match &step.simulator {
-            Some(_) => runner.device_host()?,
-            None => None,
-        };
+        let device_host = step.simulator.as_ref().and_then(|_| runner.device_host());
         let taken = match &device_host {
             Some(host) => held.take_on(ask_of(step), host)?,
             None => held.take(ask_of(step))?,
