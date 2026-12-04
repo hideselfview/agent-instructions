@@ -154,7 +154,8 @@ The spec uses these words:
   device free, and takes each other device it may boot only from the host's free
   cores that no waiting job there can use, so extra devices fill a host that
   would sit idle and never hold other work back. A host keeps one device for
-  each 4 of its cores, and at least one.
+  each 4 of its cores and each 16 GB of its memory, whichever gives fewer, and
+  at least one, so a host with 10 cores and 16 GB keeps 1.
 - `builds pause --why TEXT` holds every new job and `builds resume` ends the
   hold. While builds is paused, each cargo run, app build step and other job
   that asks for cores, except the person's own job (below), waits on its host

@@ -33,7 +33,7 @@ pub fn cmd_simulator(
     let mut run = |script: &str, what: &str| {
         crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
     };
-    let devices = crate::simulator::device_count(crate::procs::cores() as u32);
+    let devices = crate::simulator::device_count(crate::procs::cores() as u32, &mut run)?;
     let booted = crate::simulator::names(&crate::simulator::booted(&mut run)?);
     let Some(lease) = crate::simulator_lock::take(
         places,

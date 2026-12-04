@@ -980,8 +980,8 @@ naming the reservation and `BUILDS_CORES`, when a script between them dropped
 or changed the variable.
 A simulator or shots step starts once a host has the cores of one device free,
 and takes each other device it may boot only from the host's free cores that no
-waiting job there can use. A host keeps one device for each 4 of its cores, and
-at least one.
+waiting job there can use. A host keeps one device for each 4 of its cores and
+each 16 GB of its memory, whichever gives fewer, and at least one.
 
 builds books no memory for a job. A host admits a new job only while macOS's
 memory pressure level on it reads normal, the level that counts compressed and

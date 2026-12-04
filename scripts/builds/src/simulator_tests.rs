@@ -313,24 +313,25 @@ fn setup_deletes_the_devices_numbered_past_the_hosts_count_and_leaves_the_others
     );
 }
 
-/// One test for each host size: a device for each share of its cores, and at
-/// least one.
+/// One test for each host: a device for each share of its cores and of its
+/// memory, the fewer of the two, and at least one.
 macro_rules! keeps_devices {
-    ($($name:ident: $cores:expr => $devices:expr,)*) => {
+    ($($name:ident: ($cores:expr, $gib:expr) => $devices:expr,)*) => {
         $(
             #[test]
             fn $name() {
-                assert_eq!(device_count($cores), $devices);
+                let mut run = |_: &str, _: &str| Ok(format!("{}\n", ($gib as u64) << 30));
+                assert_eq!(device_count($cores, &mut run).unwrap(), $devices);
             }
         )*
     };
 }
 
 keeps_devices! {
-    a_host_of_14_cores_keeps_three_devices: 14 => 3,
-    a_host_of_10_cores_keeps_two_devices: 10 => 2,
-    a_host_of_4_cores_keeps_one_device: 4 => 1,
-    a_host_of_2_cores_keeps_one_device: 2 => 1,
+    m1_with_10_cores_and_16_gib_keeps_one_device: (10, 16) => 1,
+    a_mac_with_14_cores_and_48_gib_keeps_three_devices: (14, 48) => 3,
+    a_host_with_4_cores_and_64_gib_keeps_one_device: (4, 64) => 1,
+    a_host_with_2_cores_and_8_gib_keeps_one_device: (2, 8) => 1,
 }
 
 /// A host whose Xcode has the iOS SDK 24B8118 and chose the runtime build
@@ -356,6 +357,7 @@ fn set_up_host(
             IMAGES => "{}".to_string(),
             DEVICES => r#"{"devices": {}}"#.to_string(),
             RUNTIMES => runtimes_after.to_string(),
+            MEMORY => format!("{}\n", 32u64 << 30),
             "xcrun simctl runtime match set 'iphoneos27.2' '24B8117'" => {
                 *chosen.borrow_mut() = "24B8117".to_string();
                 String::new()
@@ -475,6 +477,7 @@ esac
             RUNTIMES => runtimes(&[("iOS", "27.2", "24B8117")]),
             MATCHES => matches("24B8117"),
             DEVICES => devices.clone(),
+            MEMORY => format!("{}\n", 32u64 << 30),
             INDEX => INDEX_SAID.to_string(),
             IMAGES => format!(
                 r#"{{"NEW": {{"identifier": "NEW", "build": "24B8117", "runtimeIdentifier": "{RUNTIME}", "platformIdentifier": "{PHONES}"}}}}"#

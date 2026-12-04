@@ -319,6 +319,9 @@ struct Takes {
 
 /// A build's reservation of an app checkout and its place in the lane's queue.
 pub struct Held {
+    /// How many simulator devices builds keeps on the checkout's host, once
+    /// `devices` has read it.
+    devices: std::sync::OnceLock<usize>,
     /// The shared hold on the checkout's build guard (`checkout_guard`),
     /// declared first so it drops first: no deletion of the checkout's build
     /// files may start while the build still uses the checkout, and none is
@@ -430,6 +433,19 @@ impl Held {
         }
     }
 
+    /// How many simulator devices builds keeps on this checkout's host
+    /// (simulator.rs `device_count`), which the first call reads from the host.
+    fn devices(&self) -> Result<usize> {
+        if let Some(count) = self.devices.get() {
+            return Ok(*count);
+        }
+        let host = self.host()?;
+        let count = crate::simulator::device_count(host.cores, &mut |script, what| {
+            host::output_at(&self.ssh, &host, script, what).map_err(Fail::Message)
+        })?;
+        Ok(*self.devices.get_or_init(|| count))
+    }
+
     /// Reserves the cores of <booking> for <job> on this checkout's host for
     /// <step>, with those of one device and of each other one of the
     /// <simulators> it may boot that the host has free, waiting in line while
@@ -476,7 +492,11 @@ impl Held {
                     cores: host.cores,
                 }],
                 preferred: None,
-                simulators,
+                simulators: if simulators == 0 {
+                    0
+                } else {
+                    simulators.min(self.devices()?)
+                },
                 pressure: &|_| crate::host_memory::read(&self.ssh, &host),
                 stopper: &|_| stopper.clone(),
             },
@@ -504,7 +524,7 @@ impl Held {
         crate::simulator_lock::take_up_to(
             &self.places,
             host_of(&self.checkout),
-            (crate::simulator::device_count(self.host()?.cores), booted),
+            (self.devices()?, booted),
             wanted,
             &format!("{}'s {}, step {step}", self.repo, self.checkout),
             &|words| note(words),
@@ -656,6 +676,7 @@ impl Held {
             waited: waited + waiting.elapsed(),
             worktree,
             person,
+            devices: Default::default(),
         };
         held.record(None)?;
         queue::repoint(&held.places, &held.repo, held.lane)?;
@@ -1561,6 +1582,7 @@ fn take_in(
         waited: waiting.elapsed(),
         worktree: None,
         person: None,
+        devices: Default::default(),
     };
     held.record(None)?;
     // The waiters behind read the locks and the holders' records again: a

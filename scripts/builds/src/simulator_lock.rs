@@ -150,7 +150,7 @@ pub fn stop_idle(
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
     };
     let mut unused = Vec::new();
-    for number in 1..=crate::simulator::device_count(host.cores) {
+    for number in 1..=crate::simulator::most_devices(host.cores) {
         let name = device_name(number);
         let file = places.app_simulator_lock_file(&host.name, &name);
         if let Some((since, lock)) = crate::host_lock::free_since(&file)?

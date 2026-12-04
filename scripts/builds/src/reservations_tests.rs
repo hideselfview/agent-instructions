@@ -1180,10 +1180,12 @@ fn a_job_that_stands_still_starts_no_command_until_it_goes_on() {
 }
 
 /// A job's process runs at nice +5 once it holds its reservation, and the
-/// words that start its host commands say so; the person's job keeps nice 0.
-/// A test runs in a process of its own, so lowering it hurts no other test.
+/// words that start its host commands say so; the person's job is not
+/// lowered. A test runs in a process of its own, so lowering it hurts no other
+/// test, and nextest may have started it at +5 already, so the person's job is
+/// told by its words and by the nice value it leaves as it was.
 #[test]
-fn a_job_runs_at_nice_5_and_the_persons_job_at_0() {
+fn a_job_runs_at_nice_5_and_the_persons_job_is_left_as_it_is() {
     let nice = || unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
     let scratch = Scratch::new("nice-person");
     let places = scratch.places();
@@ -1192,12 +1194,13 @@ fn a_job_runs_at_nice_5_and_the_persons_job_at_0() {
         standing: Standing::of(Priority::Normal, true),
         ..ask(Job::Cargo, &hosts, None)
     };
+    let before = nice();
     let first = take(&places, &person);
     assert_eq!(
         (nice(), first.niced(vec!["x".into()])),
-        (0, vec!["x".into()])
+        (before, vec!["x".into()])
     );
     let second = take(&places, &ask(Job::Cargo, &hosts, None));
-    assert_eq!(nice(), NICE);
+    assert_eq!(nice(), before.max(NICE));
     assert_eq!(second.niced(vec!["x".into()]), ["nice", "-n", "5", "x"]);
 }
