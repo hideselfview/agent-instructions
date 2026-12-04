@@ -166,7 +166,7 @@ pub fn args_after_exec(
             Err(error) if error.kind() == io::ErrorKind::TimedOut => {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    format!("it ended no exec within {} seconds", within.as_secs_f64()),
+                    "it is in the middle of an exec",
                 ));
             }
             Err(error) => return Err(error),

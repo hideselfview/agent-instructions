@@ -157,8 +157,10 @@ pub trait Reader {
     /// The CPU seconds <pid> used itself, those of the children it waited
     /// for, and its footprint in bytes; None when it has ended.
     fn usage(&self, pid: i32) -> Option<Usage>;
-    /// The arguments of <pid>: None when it has ended, and an error that
-    /// names it when it still runs and its arguments do not read.
+    /// The arguments of <pid>: None when it can be no process of builds
+    /// (procs.rs `live_args`), and an error that names it when it runs as
+    /// this user and its arguments do not read, such as in the middle of an
+    /// exec, which the next look reads again.
     fn args(&self, pid: i32) -> std::result::Result<Option<Vec<String>>, String>;
     fn environment(&self, pid: i32) -> Option<Vec<OsString>>;
 }
@@ -190,7 +192,7 @@ impl Reader for Here {
     }
 
     fn args(&self, pid: i32) -> std::result::Result<Option<Vec<String>>, String> {
-        crate::procs::live_args(pid)
+        crate::procs::live_args_now(pid)
     }
 
     fn environment(&self, pid: i32) -> Option<Vec<OsString>> {

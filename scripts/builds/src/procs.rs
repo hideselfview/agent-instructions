@@ -181,9 +181,9 @@ fn accept_gone(error: std::io::Error) -> std::io::Result<()> {
     }
 }
 
-/// How long a read waits for the exec of a process of this user to end.
-/// macOS ends one within milliseconds, so a process that stays unread this
-/// long is stuck.
+/// How long `live_args` waits for the exec of a process of this user to
+/// end. macOS ends one within milliseconds, so a process that stays unread
+/// this long is stuck, and only such a process holds a caller this long.
 const EXEC_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The arguments of <pid>, read after any exec it is in the middle of ends.
@@ -192,6 +192,13 @@ const EXEC_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// the process, when it runs as this user and its arguments stay unread.
 pub fn live_args(pid: i32) -> std::result::Result<Option<Vec<String>>, String> {
     read_live(pid, args, EXEC_WAIT)
+}
+
+/// `live_args` for a caller that reads the process again within a second,
+/// such as the step meter at each look: it waits for no exec, and fails at
+/// once for a process of this user in the middle of one.
+pub fn live_args_now(pid: i32) -> std::result::Result<Option<Vec<String>>, String> {
+    read_live(pid, args, std::time::Duration::ZERO)
 }
 
 /// `live_args` with <read> to read the arguments, waiting up to <within>
