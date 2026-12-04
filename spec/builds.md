@@ -144,18 +144,21 @@ The spec uses these words:
   (`cores` lines), or the agent passes `--cores N` for a job the repo does not
   list; builds refuses a job with neither and books no default. A cargo run that
   a step started runs inside the step's booking, and fails when it finds that
-  booking without `BUILDS_CORES`. `builds host list` shows each booking's number
-  and the line or flag that gave it. A step starts once its host has 2 cores
-  free and macOS's memory pressure level on the host reads normal. No host
-  leaves 2 or more cores free while a job that can run there waits, and a job
-  can run there only while the host's pressure level reads normal. Jobs that
-  wait start in line order, and no job takes a host that a job ahead of it waits
-  for. A simulator or shots step starts once its host has the cores of one
-  device free, and takes each other device it may boot only from the host's free
-  cores that no waiting job there can use, so extra devices fill a host that
-  would sit idle and never hold other work back. A host keeps one device for
-  each 4 of its cores and each 16 GB of its memory, whichever gives fewer, and
-  at least one, so a host with 10 cores and 16 GB keeps 1.
+  booking without `BUILDS_CORES`. A cargo run books its cores only once it can
+  compile: it first takes a lock on its checkout's build folder, which it keeps
+  until cargo reports it has compiled, so a run that waits for another run's
+  compile in the same folder books no cores while it waits. `builds host list`
+  shows each booking's number and the line or flag that gave it. A step starts
+  once its host has 2 cores free and macOS's memory pressure level on the host
+  reads normal. No host leaves 2 or more cores free while a job that can run
+  there waits, and a job can run there only while the host's pressure level
+  reads normal. Jobs that wait start in line order, and no job takes a host that
+  a job ahead of it waits for. A simulator or shots step starts once its host
+  has the cores of one device free, and takes each other device it may boot only
+  from the host's free cores that no waiting job there can use, so extra devices
+  fill a host that would sit idle and never hold other work back. A host keeps
+  one device for each 4 of its cores and each 16 GB of its memory, whichever
+  gives fewer, and at least one, so a host with 10 cores and 16 GB keeps 1.
 - `builds pause --why TEXT` holds every new job and `builds resume` ends the
   hold. While builds is paused, each cargo run, app build step and other job
   that asks for cores, except the person's own job (below), waits on its host

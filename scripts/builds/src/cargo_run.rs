@@ -342,6 +342,14 @@ pub fn cmd_cargo(
             flagged,
         )?),
     };
+    // A run that books cores takes its build folder first, so that a run that
+    // waits for another's compile books nothing meanwhile.
+    let watch = crate::cargo_run_outcome::Watch::default();
+    if let (Cores::Books(_), Some(checkout), false) =
+        (&own, &checkout, tool == cargo_place::CargoTool::Mutants)
+    {
+        watch.hold(hold_build_folder(&places, checkout, &what, &say)?);
+    }
     let (choice, mut reservation) = match (
         &own,
         cargo_place::stays_here(args, tool, checkout.as_ref(), &env),
@@ -461,7 +469,6 @@ pub fn cmd_cargo(
         let top = checkout.top.clone();
         std::thread::spawn(move || crate::tree_state::read(&top))
     });
-    let watch = crate::cargo_run_outcome::Watch::default();
     reservation.wait_until_running()?;
     let exited = match job {
         None if tool == cargo_place::CargoTool::Mutants => {
@@ -918,6 +925,31 @@ impl Reserved {
     }
 }
 
+/// Takes the lock on <checkout>'s build folder, which cargo takes on the
+/// folder it builds in, waiting while another run of the folder compiles.
+fn hold_build_folder(
+    places: &Places,
+    checkout: &Checkout,
+    what: &str,
+    say: &dyn Fn(String),
+) -> Result<std::fs::File> {
+    let root = checkout.build_root(places);
+    std::fs::create_dir_all(&root).context(|| format!("making {}", root.display()))?;
+    let path = root.join(BUILD_FOLDER_LOCK);
+    let file = crate::flock::open_creating(&path)?;
+    if !crate::flock::try_lock(&file, libc::LOCK_EX, &path)? {
+        say(format!(
+            "{what}: waits for another cargo run to compile in the same build folder, and books no cores meanwhile"
+        ));
+        crate::flock::lock(&file, libc::LOCK_EX, &path)?;
+    }
+    Ok(file)
+}
+
+/// The file in a checkout's build root that a run locks while it can compile
+/// (`hold_build_folder`).
+const BUILD_FOLDER_LOCK: &str = "cargo-run.lock";
+
 /// Reserves the cores of a cargo run on this Mac, waiting in line while it has
 /// too few cores unreserved or its memory pressure is not normal.
 pub fn reserve_here(
@@ -1181,6 +1213,41 @@ mod tests {
             1,
             "no run books a second set"
         );
+    }
+
+    /// Two runs in one build folder: the second says it waits and books no
+    /// cores while the first compiles, and books once the first's `Finished`
+    /// line says it has.
+    #[test]
+    fn a_run_waiting_for_the_build_folder_books_no_cores_until_the_run_before_it_has_compiled() {
+        use crate::reservations::{Booking, Priority, Standing, read};
+        let scratch = Scratch::new("cargo-folder");
+        let places = scratch.places();
+        let ssh = scratch.ssh();
+        let top = scratch.dir.join("demo");
+        repo(&top, "target 1G\n");
+        let checkout = Checkout::at(&top).unwrap().unwrap();
+        let booking = Booking::flagged(1).unwrap();
+        let standing = Standing::waits(Priority::Normal);
+        let run = |what: &str, say: &(dyn Fn(String) + Sync)| {
+            let folder = hold_build_folder(&places, &checkout, what, say).unwrap();
+            let held = reserve_here(&places, &ssh, standing, what, &booking, say).unwrap();
+            (folder, held)
+        };
+        let (folder, _first) = run("first", &|_| {});
+        let watch = crate::cargo_run_outcome::Watch::default();
+        watch.hold(folder);
+        let (said, heard) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let second = scope.spawn(|| run("second", &|words| said.send(words).unwrap()));
+            let words = heard.recv().unwrap();
+            assert!(words.contains("books no cores"), "{words}");
+            assert_eq!(read(&places).unwrap().reserved.len(), 1);
+            watch.line(b"    Compiling demo v0.1.0\n");
+            watch.line(b"    Finished `dev` profile [unoptimized] target(s) in 1.2s\n");
+            let _second = second.join().unwrap();
+            assert_eq!(read(&places).unwrap().reserved.len(), 2);
+        });
     }
 
     #[test]

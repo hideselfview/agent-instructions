@@ -43,6 +43,9 @@ struct Read {
     tests: Vec<crate::test_times::TestTime>,
     /// Why a line that ends a test gave no time.
     unread: Vec<String>,
+    /// The lock on the run's build folder until cargo says it has compiled
+    /// (`Watch::hold`).
+    folder: Option<std::fs::File>,
 }
 
 /// Reads cargo's output line by line, from every stream builds passes
@@ -65,12 +68,27 @@ pub fn failed_test(line: &str) -> Option<&str> {
         .map(|end| end.name)
 }
 
+/// Whether <line> says cargo has compiled everything: its JSON message
+/// `build-finished`, or the `Finished` line it prints to stderr.
+fn compiled(line: &str) -> bool {
+    line.contains(r#""reason":"build-finished""#) || line.trim_start().starts_with("Finished ")
+}
+
 impl Watch {
+    /// Keeps <folder>, the lock on the run's build folder, until a line says
+    /// cargo has compiled, or until the watch ends.
+    pub fn hold(&self, folder: std::fs::File) {
+        self.0.lock().expect("no panic holding it").folder = Some(folder);
+    }
+
     /// Reads one line of output, its newline included or not.
     pub fn line(&self, bytes: &[u8]) {
         let text = String::from_utf8_lossy(bytes);
         let text = text.trim_end_matches(['\n', '\r']);
         let mut read = self.0.lock().expect("no panic holding it");
+        if compiled(text) {
+            read.folder = None;
+        }
         if let Some(test) = failed_test(text)
             && !read.failed.iter().any(|known| known == test)
         {

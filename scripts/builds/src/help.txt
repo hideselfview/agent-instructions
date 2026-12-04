@@ -978,6 +978,10 @@ the test threads. A `builds cargo` run inside a step reserves nothing more:
 it finds the step's reservation by the process it descends from, and fails,
 naming the reservation and `BUILDS_CORES`, when a script between them dropped
 or changed the variable.
+A `builds cargo` run takes a lock on its checkout's build folder before it
+books cores, and keeps the lock until cargo reports it has compiled, so a run
+that waits for another run's compile in the same folder books no cores while it
+waits and says so.
 A simulator or shots step starts once a host has the cores of one device free,
 and takes each other device it may boot only from the host's free cores that no
 waiting job there can use. A host keeps one device for each 4 of its cores and
