@@ -239,13 +239,13 @@ fn obtain(
             let built = build(places, top, line, &toolchain.join(WORK), &staged)
                 .and_then(|()| check(&staged));
             if let Err(error) = built {
-                return Err(after_discard(&staged, error));
+                return fail::both(Err(error), discard(&staged));
             }
             staged
         }
     };
     if let Err(error) = take_place(&staged, dest) {
-        return Err(after_discard(&staged, error));
+        return fail::both(Err(error), discard(&staged));
     }
     Ok(())
 }
@@ -257,15 +257,6 @@ fn staging(toolchain: &Path) -> Result<PathBuf> {
     let staged = toolchain.join(format!(".new-{}", crate::text::staged_suffix()));
     std::fs::create_dir(&staged).context(|| format!("creating {}", staged.display()))?;
     Ok(staged)
-}
-
-/// <failure>, once <staged> is deleted; when the deletion fails too, an error
-/// that says both.
-fn after_discard(staged: &Path, failure: Fail) -> Fail {
-    match discard(staged) {
-        Ok(()) => failure,
-        Err(cleanup) => Fail::Message(format!("{}; {}", failure.text(), cleanup.text())),
-    }
 }
 
 /// Deletes <staged>, a copy or build that did not take its place; a failure

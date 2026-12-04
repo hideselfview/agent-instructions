@@ -89,6 +89,21 @@ impl<T, E: Display> Context<T> for std::result::Result<T, E> {
     }
 }
 
+/// The end of <first> and <second>, two steps that both ran: <first>'s value
+/// when both succeeded, the one error when one failed, and an error that
+/// says both, <first>'s first, when both failed.
+pub fn both<T>(first: Result<T>, second: Result<()>) -> Result<T> {
+    match (first, second) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(first), Err(second)) => Err(Fail::Message(format!(
+            "{}; {}",
+            first.text(),
+            second.text()
+        ))),
+    }
+}
+
 /// The end of a step <first> and the cleanup <then> that ran after it however
 /// it ended: <first>'s error when it failed, with <then>'s error noted on
 /// stderr when that failed too; else <then>'s error; else <first>'s value.

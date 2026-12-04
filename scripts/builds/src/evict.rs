@@ -555,11 +555,7 @@ pub fn in_temp_dir<T>(
     let worked = work(&folder);
     let removed =
         std::fs::remove_dir_all(&folder).context(|| format!("removing {}", folder.display()));
-    match (worked, removed) {
-        (Ok(value), Ok(())) => Ok(value),
-        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
-        (Err(error), Err(also)) => fail!("{}; {}", error.text(), also.text()),
-    }
+    fail::both(worked, removed)
 }
 
 /// Removes <slot> now (warning, and leaving it, when it cannot be finished),

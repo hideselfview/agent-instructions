@@ -141,11 +141,7 @@ pub fn stop_idle(
     };
     let devices = stop_idle_devices(places, &host.name, now, &mut run);
     let daemons = stop_idle_daemons(places, &host.name, now, &mut run);
-    match (devices, daemons) {
-        (Ok(()), Ok(())) => Ok(()),
-        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
-        (Err(devices), Err(daemons)) => fail!("{}; {}", devices.text(), daemons.text()),
-    }
+    fail::both(devices, daemons)
 }
 
 /// The Gradle and Kotlin daemons' part of `stop_idle`.
