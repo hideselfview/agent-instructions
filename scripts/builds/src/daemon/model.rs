@@ -231,6 +231,9 @@ struct PageRead {
     /// The hosts whose idle devices or daemons could not be stopped in the
     /// last round, each with what went wrong.
     warm_stop_errors: Vec<(String, String)>,
+    /// Why the last health run for the coordinators failed
+    /// (daemon/coordinators.rs).
+    coordinator_report_error: Option<String>,
     host_scan: Option<Arc<crate::health::Scanned>>,
 }
 
@@ -802,6 +805,16 @@ impl Model {
     /// Asks the hosts for their load and busy processes on a thread of its
     /// own: an ssh round trip to a host that does not answer takes ten
     /// seconds, which no other reading waits for.
+    /// Records how the last health run for the coordinators ended: <failure>
+    /// says why it failed, None when it succeeded.
+    pub fn record_coordinator_reports(&self, failure: Option<String>) {
+        let mut state = self.state.lock().expect("no panic holding it");
+        if state.page.coordinator_report_error != failure {
+            state.page.coordinator_report_error = failure;
+            self.changes.advance();
+        }
+    }
+
     fn hosts_loop(self: Arc<Self>) {
         let ssh = self.system.ssh(&self.places.root);
         loop {
@@ -1686,6 +1699,7 @@ impl Model {
             compile_cache: state.compile_cache,
             compile_cache_error: state.compile_cache_error,
             warm_stop_errors: state.warm_stop_errors,
+            coordinator_report_error: state.coordinator_report_error,
             core_jobs,
             repos,
         })
@@ -2216,6 +2230,9 @@ pub struct Page {
     /// The hosts whose idle devices or daemons could not be stopped, each
     /// with what went wrong.
     pub warm_stop_errors: Vec<(String, String)>,
+    /// Why the last health run for the coordinators failed, so that no
+    /// coordinator got the report.
+    pub coordinator_report_error: Option<String>,
     /// Every job of the core ledger: those that wait for cores first, in line
     /// order, then those that run.
     pub core_jobs: Vec<super::core_jobs::CoreJob>,

@@ -417,9 +417,10 @@ The spec uses these words:
   place of any earlier one. builds runs `builds health` every 5 minutes and
   sends each coordinator whose session runs the report when it has a far line or
   a needs-action line, with each line that its last report did not have marked
-  new; when nothing needs action, builds sends nothing. While a project has open
-  work for the coordinator outside the backlog and no coordinator session runs,
-  the dashboard's Waiting on you says the project has no coordinator.
+  new; when nothing needs action, builds sends nothing. When a run fails, the
+  dashboard shows why at its top until a later run succeeds. While a project has
+  open work for the coordinator outside the backlog and no coordinator session
+  runs, the dashboard's Waiting on you says the project has no coordinator.
 - At each check the coordinator reads the report, takes every line far from
   usual and anything else that a person who must keep work moving would question
   (a wait longer than the work it waits for, a worktree with no write for hours,

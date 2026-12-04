@@ -240,13 +240,13 @@ pub fn cmd_dashboard(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     )?;
     crate::rust_stable::start(tool.places.clone())?;
     crate::host_sample::start(tool.places.clone(), tool.ssh())?;
-    coordinators::start(tool.program.clone())?;
     let model = Model::start(
         tool.places.clone(),
         tool.system.clone(),
         tool.rules.clone(),
         runs,
     )?;
+    coordinators::start(tool.program.clone(), model.clone())?;
     card_recorder::start(model.clone())?;
     let questions = model.clone();
     std::thread::Builder::new()

@@ -9,13 +9,17 @@
 //! the child gets none of the variables that name an agent's session, which
 //! the daemon has when an agent's command started it. The child writes its
 //! output to the daemon's log. A run that is still going when the next one is
-//! due is stopped, and the log says so.
+//! due is stopped. The dashboard shows why the last run failed, since then no
+//! coordinator got the report (`Model::record_coordinator_reports`).
 
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use wait_timeout::ChildExt;
 
+use super::model::Model;
+use crate::fail;
 use crate::fail::{Context, Result};
 use crate::output::note;
 
@@ -46,19 +50,17 @@ fn command(program: &std::path::Path) -> Result<Command> {
     Ok(command)
 }
 
-/// Waits for <child> until <limit>, and stops it when it runs past.
+/// Waits for <child> until <limit>, and stops it when it runs past. Fails
+/// when the run fails or runs past.
 fn finish(mut child: Child, limit: Duration) -> Result<()> {
     match child
         .wait_timeout(limit)
         .context(|| "waiting for the health run".to_string())?
     {
         Some(status) if status.success() => Ok(()),
-        Some(status) => {
-            note(format!(
-                "the health run for the coordinators ended with {status}"
-            ));
-            Ok(())
-        }
+        Some(status) => fail!(
+            "`builds health --to-coordinators` ended with {status}; the daemon's log has its output"
+        ),
         None => {
             child
                 .kill()
@@ -66,38 +68,47 @@ fn finish(mut child: Child, limit: Duration) -> Result<()> {
             child
                 .wait()
                 .context(|| "waiting for the stopped health run".to_string())?;
-            note(format!(
-                "builds stopped the health run for the coordinators, which ran past {} minutes",
+            fail!(
+                "builds stopped `builds health --to-coordinators`, which ran past {} minutes",
                 limit.as_secs() / 60
-            ));
-            Ok(())
+            )
         }
     }
 }
 
+/// Runs `builds health --to-coordinators` with <program> once.
+fn run_once(program: &std::path::Path) -> Result<()> {
+    let child = command(program)?
+        .spawn()
+        .context(|| format!("starting {}", program.display()))?;
+    finish(child, EVERY)
+}
+
 /// Starts the thread that runs `builds health --to-coordinators` with
-/// <program> every `EVERY`, the first run at once.
-pub fn start(program: std::path::PathBuf) -> Result<()> {
+/// <program> every `EVERY`, the first run at once, and records in <model>
+/// how each run ended.
+pub fn start(program: std::path::PathBuf, model: Arc<Model>) -> Result<()> {
     std::thread::Builder::new()
         .name("builds-coordinators".into())
         .spawn(move || {
             loop {
                 let started = Instant::now();
-                let ran = command(&program).and_then(|mut command| {
-                    let child = command
-                        .spawn()
-                        .context(|| format!("starting {}", program.display()))?;
-                    finish(child, EVERY)
-                });
-                if let Err(error) = ran {
-                    note(format!(
-                        "the health run for the coordinators failed: {}",
+                let failure = run_once(&program).err().map(|error| {
+                    let text = format!(
+                        "No coordinator got the health report, because the health run for the coordinators failed: {}",
                         error.text()
-                    ));
-                }
+                    );
+                    note(&text);
+                    text
+                });
+                model.record_coordinator_reports(failure);
                 std::thread::sleep(EVERY.saturating_sub(started.elapsed()));
             }
         })
         .context(|| "starting a thread".to_string())?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "coordinators_tests.rs"]
+mod tests;

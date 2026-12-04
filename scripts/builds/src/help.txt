@@ -1312,7 +1312,7 @@ STATUS, HEALTH AND THE DASHBOARD
       dashboard refuses every button that changes state from any address but
       this Mac's). It runs `builds prune` every 6 hours, sends the
       coordinators the health report every 5 minutes (`health
-      --to-coordinators`), adds a queue item when a new stable Rust release
+      --to-coordinators`) and shows why a run failed, adds a queue item when a new stable Rust release
       is newer than a project's pin, and keeps every checkout's state
       current. The page shows each host's load and
       free space and each repo's hook times; a Needs attention box (work with
