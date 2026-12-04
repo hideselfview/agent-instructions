@@ -369,7 +369,9 @@ fn inline_runs<'a>(node: &'a Raw, by_id: &HashMap<&str, &'a Raw>) -> Vec<Run<'a>
         match member {
             Some(member) => members.push(member),
             None => {
-                runs.extend(run_of(&members));
+                if let Some((first, rest)) = members.split_first() {
+                    runs.extend(run_of(first, rest));
+                }
                 members.clear();
             }
         }
@@ -377,12 +379,18 @@ fn inline_runs<'a>(node: &'a Raw, by_id: &HashMap<&str, &'a Raw>) -> Vec<Run<'a>
     runs
 }
 
-fn run_of<'a>(members: &[(&'a Raw, &'a Geometry)]) -> Option<Run<'a>> {
-    let is_text = |m: &(&Raw, &Geometry)| m.0.chrome_role == "StaticText";
-    let spoken =
-        |m: &(&Raw, &Geometry)| nonempty(m.0.name.as_ref().map(|n| n.text.as_str())).is_some();
+type Member<'a> = (&'a Raw, &'a Geometry);
+
+/// The run of <first> and <rest>, the children of one node that are texts and
+/// links in order; none unless it has a text with words and a link with words.
+fn run_of<'a>(first: &Member<'a>, rest: &[Member<'a>]) -> Option<Run<'a>> {
+    let members: Vec<Member<'a>> = std::iter::once(*first)
+        .chain(rest.iter().copied())
+        .collect();
+    let is_text = |m: &&Member| m.0.chrome_role == "StaticText";
+    let spoken = |m: &&Member| nonempty(m.0.name.as_ref().map(|n| n.text.as_str())).is_some();
     let (template, template_geometry) = *members.iter().find(|m| is_text(m) && spoken(m))?;
-    if !members.iter().any(|m| !is_text(m) && spoken(m)) {
+    if !members.iter().any(|m| !is_text(&m) && spoken(&m)) {
         return None;
     }
     let sentence = words(
@@ -392,24 +400,17 @@ fn run_of<'a>(members: &[(&'a Raw, &'a Geometry)]) -> Option<Run<'a>> {
             .collect::<String>(),
     );
     let mut geometry = template_geometry.clone();
-    let [(first, first_geometry), rest @ ..] = members else {
-        return None;
-    };
-    geometry.bounds = Bounds::union(first_geometry.bounds, rest.iter().map(|(_, g)| g.bounds));
+    geometry.bounds = Bounds::union(first.1.bounds, rest.iter().map(|(_, g)| g.bounds));
     let mut text = template.clone();
     text.name = Some(Name {
         text: sentence,
         origin: Origin::Computed,
     });
     Some(Run {
-        first: first.id.as_str(),
+        first: first.0.id.as_str(),
         text,
         geometry,
-        texts: members
-            .iter()
-            .map(|m| m.0)
-            .filter(|m| m.chrome_role == "StaticText")
-            .collect(),
+        texts: members.iter().filter(is_text).map(|m| m.0).collect(),
     })
 }
 
