@@ -1120,7 +1120,7 @@ fn drop_waiters_in(dir: &Path) -> Result<Vec<i32>> {
 /// wrote its records in the earlier format. The lane fails when it next reads
 /// the line (install_gate.rs `LaneId::enter`), so it needs no place, and no
 /// builds of the new format reads its records. It finds each line by its
-/// folder in a repo's folder on the volume (lane.rs `queue_dir_name`), so it
+/// folder in a repo's folder on the volume (lane.rs `app_of_queue_dir`), so it
 /// reads no repo's `.app-build`; a volume that is not mounted holds no line.
 pub fn drop_waiters_for_format_change(places: &Places) -> Result<()> {
     if !places.root.is_dir() {
@@ -1129,7 +1129,7 @@ pub fn drop_waiters_for_format_change(places: &Places) -> Result<()> {
     for repo in places.repo_folder_names()? {
         for name in places.repo_entry_names(&repo)? {
             let dir = places.root.join(&repo).join(&name);
-            if name.starts_with("app-") && name.ends_with(".queue") && dir.is_dir() {
+            if crate::lane::app_of_queue_dir(&name).is_some() && dir.is_dir() {
                 let pids = drop_waiters_in(&dir)?;
                 signal_all(&pids, libc::SIGUSR1)?;
             }
