@@ -44,6 +44,7 @@ mod awake;
 mod branch_end;
 mod brief;
 mod build_app;
+mod build_folder;
 #[cfg(test)]
 #[path = "../build_source.rs"]
 mod build_source;

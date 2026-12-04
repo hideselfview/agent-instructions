@@ -342,72 +342,79 @@ pub fn cmd_cargo(
             flagged,
         )?),
     };
+    let watch = crate::cargo_run_outcome::Watch::default();
+    let pick = || -> Result<(Choice, Reserved)> {
+        Ok(
+            match (
+                &own,
+                cargo_place::stays_here(args, tool, checkout.as_ref(), &env),
+            ) {
+                (Cores::Inherited(cores), _) => (
+                    Choice::Here("the cores are reserved already".to_string()),
+                    Reserved::Inherited(*cores),
+                ),
+                (Cores::Books(booking), Some(why)) => {
+                    cargo_place::note_runs_here(named.as_deref(), &why);
+                    (
+                        Choice::Here(why),
+                        Reserved::Held(reserve_here(
+                            &places,
+                            &ssh,
+                            standing,
+                            (&what, worktree.as_deref()),
+                            booking,
+                            &say,
+                        )?),
+                    )
+                }
+                (Cores::Books(booking), None) => {
+                    let checkout = checkout.as_ref().expect("a checkout was found");
+                    let key = key.as_ref().expect("a checkout was found");
+                    let warm;
+                    let wanted = match named.as_deref() {
+                        Some(name) => cargo_place::Wanted::Named(name),
+                        // A mutants run copies the workspace and builds it afresh,
+                        // so no host's last build is warm for it.
+                        None if tool == cargo_place::CargoTool::Mutants => {
+                            cargo_place::Wanted::Room
+                        }
+                        None => {
+                            warm = warm_host(&places, checkout, key, project.as_deref());
+                            match warm.as_deref() {
+                                Some(host) => cargo_place::Wanted::Warm(cargo_place::Warm { host }),
+                                None => cargo_place::Wanted::Room,
+                            }
+                        }
+                    };
+                    let macos = crate::cargo_needs::macos_package(args, checkout, &dir)?;
+                    let (choice, reserved) = cargo_place::choose(
+                        &places,
+                        &ssh,
+                        Rules::from_env()?.floor_kib,
+                        &cargo_place::Placing {
+                            repo: &checkout.repo(),
+                            wanted,
+                            runs: tool.runs(&key.subcommand),
+                            macos: macos.as_deref(),
+                            standing,
+                            what: &what,
+                            worktree: worktree.as_deref(),
+                            booking,
+                        },
+                        &say,
+                    )?;
+                    (choice, Reserved::Held(reserved))
+                }
+            },
+        )
+    };
     // A run that books cores takes its build folder first, so that a run that
     // waits for another's compile books nothing meanwhile.
-    let watch = crate::cargo_run_outcome::Watch::default();
-    if let (Cores::Books(_), Some(checkout), false) =
-        (&own, &checkout, tool == cargo_place::CargoTool::Mutants)
-    {
-        watch.hold(hold_build_folder(&places, checkout, &what, &say)?);
-    }
-    let (choice, mut reservation) = match (
-        &own,
-        cargo_place::stays_here(args, tool, checkout.as_ref(), &env),
-    ) {
-        (Cores::Inherited(cores), _) => (
-            Choice::Here("the cores are reserved already".to_string()),
-            Reserved::Inherited(*cores),
-        ),
-        (Cores::Books(booking), Some(why)) => {
-            cargo_place::note_runs_here(named.as_deref(), &why);
-            (
-                Choice::Here(why),
-                Reserved::Held(reserve_here(
-                    &places,
-                    &ssh,
-                    standing,
-                    (&what, worktree.as_deref()),
-                    booking,
-                    &say,
-                )?),
-            )
+    let (choice, mut reservation) = match (&own, &checkout) {
+        (Cores::Books(_), Some(checkout)) if tool != cargo_place::CargoTool::Mutants => {
+            crate::build_folder::before(&places, checkout, &what, &say, &watch, pick)?
         }
-        (Cores::Books(booking), None) => {
-            let checkout = checkout.as_ref().expect("a checkout was found");
-            let key = key.as_ref().expect("a checkout was found");
-            let warm;
-            let wanted = match named.as_deref() {
-                Some(name) => cargo_place::Wanted::Named(name),
-                // A mutants run copies the workspace and builds it afresh,
-                // so no host's last build is warm for it.
-                None if tool == cargo_place::CargoTool::Mutants => cargo_place::Wanted::Room,
-                None => {
-                    warm = warm_host(&places, checkout, key, project.as_deref());
-                    match warm.as_deref() {
-                        Some(host) => cargo_place::Wanted::Warm(cargo_place::Warm { host }),
-                        None => cargo_place::Wanted::Room,
-                    }
-                }
-            };
-            let macos = crate::cargo_needs::macos_package(args, checkout, &dir)?;
-            let (choice, reserved) = cargo_place::choose(
-                &places,
-                &ssh,
-                Rules::from_env()?.floor_kib,
-                &cargo_place::Placing {
-                    repo: &checkout.repo(),
-                    wanted,
-                    runs: tool.runs(&key.subcommand),
-                    macos: macos.as_deref(),
-                    standing,
-                    what: &what,
-                    worktree: worktree.as_deref(),
-                    booking,
-                },
-                &say,
-            )?;
-            (choice, Reserved::Held(reserved))
-        }
+        _ => pick()?,
     };
     let picked = match &choice {
         Choice::Here(_) => None,
@@ -925,31 +932,6 @@ impl Reserved {
     }
 }
 
-/// Takes the lock on <checkout>'s build folder, which cargo takes on the
-/// folder it builds in, waiting while another run of the folder compiles.
-fn hold_build_folder(
-    places: &Places,
-    checkout: &Checkout,
-    what: &str,
-    say: &dyn Fn(String),
-) -> Result<std::fs::File> {
-    let root = checkout.build_root(places);
-    std::fs::create_dir_all(&root).context(|| format!("making {}", root.display()))?;
-    let path = root.join(BUILD_FOLDER_LOCK);
-    let file = crate::flock::open_creating(&path)?;
-    if !crate::flock::try_lock(&file, libc::LOCK_EX, &path)? {
-        say(format!(
-            "{what}: waits for another cargo run to compile in the same build folder, and books no cores meanwhile"
-        ));
-        crate::flock::lock(&file, libc::LOCK_EX, &path)?;
-    }
-    Ok(file)
-}
-
-/// The file in a checkout's build root that a run locks while it can compile
-/// (`hold_build_folder`).
-const BUILD_FOLDER_LOCK: &str = "cargo-run.lock";
-
 /// Reserves the cores of a cargo run on this Mac, waiting in line while it has
 /// too few cores unreserved or its memory pressure is not normal.
 pub fn reserve_here(
@@ -1229,17 +1211,22 @@ mod tests {
         let checkout = Checkout::at(&top).unwrap().unwrap();
         let booking = Booking::flagged(1).unwrap();
         let standing = Standing::waits(Priority::Normal);
-        let run = |what: &str, say: &(dyn Fn(String) + Sync)| {
-            let folder = hold_build_folder(&places, &checkout, what, say).unwrap();
-            let held = reserve_here(&places, &ssh, standing, what, &booking, say).unwrap();
-            (folder, held)
-        };
-        let (folder, _first) = run("first", &|_| {});
+        let run =
+            |what: &str, watch: &crate::cargo_run_outcome::Watch, say: &(dyn Fn(String) + Sync)| {
+                crate::build_folder::before(&places, &checkout, what, say, watch, || {
+                    reserve_here(&places, &ssh, standing, what, &booking, say)
+                })
+                .unwrap()
+            };
         let watch = crate::cargo_run_outcome::Watch::default();
-        watch.hold(folder);
+        let _first = run("first", &watch, &|_| {});
         let (said, heard) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
-            let second = scope.spawn(|| run("second", &|words| said.send(words).unwrap()));
+            let second = scope.spawn(|| {
+                run("second", &Default::default(), &|words| {
+                    said.send(words).unwrap()
+                })
+            });
             let words = heard.recv().unwrap();
             assert!(words.contains("books no cores"), "{words}");
             assert_eq!(read(&places).unwrap().reserved.len(), 1);
