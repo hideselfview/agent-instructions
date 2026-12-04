@@ -2154,23 +2154,10 @@ fn stop_daemons_script() -> String {
     )
 }
 
-/// Stops the Gradle and Kotlin daemons of builds on <host> with <run> when
-/// no step has used them for the idle time as of <now>, holding their lock
-/// (<gradle>) exclusively. A Gradle step holds the lock shared as it runs
-/// and touches it as it ends, so the lock's time is the last use; the stop
-/// touches it at <now>, so the next look is the idle time later.
-pub fn stop_idle_gradle(
-    places: &Places,
-    host: &str,
-    now: std::time::SystemTime,
-    gradle: &crate::host_lock::Held,
-    run: &mut dyn FnMut(&str, &str) -> Result<String>,
-) -> Result<()> {
-    if crate::host_lock::is_idle(gradle.last_used()?, now, crate::host_lock::IDLE) {
-        run(&stop_daemons_script(), "stopping the idle Gradle daemons")?;
-        crate::host_lock::touch(&places.app_gradle_lock_file(host), now)?;
-    }
-    Ok(())
+/// Stops the Gradle and Kotlin daemons of builds with <run>, on a host where
+/// the caller holds their lock exclusively, so no step uses them.
+pub fn stop_gradle_daemons(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<()> {
+    run(&stop_daemons_script(), "stopping the unused Gradle daemons").map(|_| ())
 }
 
 #[cfg(test)]

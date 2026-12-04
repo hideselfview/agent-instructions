@@ -321,7 +321,7 @@ pub struct Device {
     /// The id of the runtime it runs on.
     pub runtime: String,
     /// Whether it is booted: a device a step used stays booted as the host's
-    /// warm device (simulator_lock.rs `stop_idle`).
+    /// warm device (simulator_lock.rs `stop_unused`).
     pub booted: bool,
 }
 

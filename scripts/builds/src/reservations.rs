@@ -26,7 +26,7 @@
 //!
 //! A thing is a lock file on the build volume (host_lock.rs): a device's
 //! lease (simulator_lock.rs), the Gradle lock that steps hold shared and the
-//! stop of idle daemons exclusive, and the window lock (window_lock.rs). The
+//! stop of unused daemons exclusive, and the window lock (window_lock.rs). The
 //! job takes each one under the ledger's lock and passes the device's and the
 //! windows' lock to its commands, so a lease lasts as long as the processes
 //! that hold it. A reservation names the things it holds, so the record says
@@ -830,7 +830,7 @@ pub struct Named {
     /// The simulator devices it leases: `builds-2`.
     pub devices: Vec<String>,
     /// Whether it holds the Gradle lock: shared for a job that uses the
-    /// daemons, exclusive for a stop of idle ones.
+    /// daemons, exclusive for a stop of unused ones.
     pub gradle: bool,
     /// How it holds the window lock.
     pub window: Option<Access>,
@@ -842,8 +842,8 @@ pub enum Use {
     /// A job runs with them, and books <memory> for its own processes
     /// (bookings.rs).
     Run { memory: u64 },
-    /// The builds daemon looks at idle devices and daemons to stop them
-    /// (simulator_lock.rs `stop_idle`): it books nothing of its own, and each
+    /// The builds daemon looks at unused devices and daemons to stop them
+    /// (simulator_lock.rs `stop_unused`): it books nothing of its own, and each
     /// device it holds stays booked as it was.
     Upkeep,
 }
@@ -1297,7 +1297,7 @@ struct Load<'a> {
 }
 
 impl Held {
-    /// What it books; nothing for a stop of idle things (`Use::Upkeep`).
+    /// What it books; nothing for a stop of unused things (`Use::Upkeep`).
     fn load(&self) -> Option<Load<'_>> {
         match self.uses {
             Use::Run { memory } => Some(Load {
@@ -1447,7 +1447,7 @@ impl<'a> HostNow<'a> {
         free(true).chain(free(false)).chain(new)
     }
 
-    /// Whether a stop of idle things holds a booted device there, which a
+    /// Whether a stop of unused things holds a booted device there, which a
     /// job waits for rather than start a device of its own.
     fn stop_holds_booted(&self) -> bool {
         self.held.iter().any(|held| {
@@ -1499,8 +1499,8 @@ impl<'a> HostNow<'a> {
 
     /// The things of <things> that a reservation holds there in a way that
     /// keeps a job that asks for them out: the windows, held alone or wanted
-    /// alone; the Gradle lock, held by a stop of idle daemons; a booted
-    /// device, held by a stop of idle devices (`stop_holds_booted`).
+    /// alone; the Gradle lock, held by a stop of unused daemons; a booted
+    /// device, held by a stop of unused devices (`stop_holds_booted`).
     fn waits_for(&self, things: Things) -> Things {
         let window = things.window.filter(|access| {
             self.held.iter().any(|held| {
@@ -1550,13 +1550,12 @@ fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Resul
     let host = now.host.host.as_str();
     let mut holds = Holds::default();
     let mut unrecorded = Vec::new();
-    let used = crate::host_lock::Release::Used;
     if let Some(access) = ask.things.window {
         let file = places.app_window_lock_file(host);
         match crate::host_lock::try_hold(
             &file,
             ask.what,
-            (access, crate::host_lock::Descriptor::Inherited, used),
+            (access, crate::host_lock::Descriptor::Inherited),
         )? {
             Ok(held) => holds.window = Some(held),
             Err(_) => {
@@ -1572,7 +1571,7 @@ fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Resul
         match crate::host_lock::try_hold(
             &file,
             ask.what,
-            (Access::Shared, crate::host_lock::Descriptor::Closed, used),
+            (Access::Shared, crate::host_lock::Descriptor::Closed),
         )? {
             Ok(held) => holds.gradle = Some(held),
             Err(_) => {
@@ -1597,7 +1596,7 @@ fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Resul
                 host,
                 &device,
                 ask.what,
-                (crate::host_lock::Descriptor::Inherited, used),
+                crate::host_lock::Descriptor::Inherited,
             )? {
                 Ok(lease) => {
                     holds.devices.push(lease);
@@ -2307,7 +2306,7 @@ pub struct Upkeep {
     pub device_waiters: usize,
 }
 
-/// Holds the things of <host> that <what>, the builds daemon's stop of idle
+/// Holds the things of <host> that <what>, the builds daemon's stop of unused
 /// devices and daemons or setup's move of a device, looks at, when no job
 /// holds them: each of the <devices> that no reservation holds and no other
 /// process leases, and the Gradle lock exclusively when <gradle> says so,
@@ -2335,10 +2334,7 @@ pub fn hold_free(
         .iter()
         .filter(|held| held.host == host)
         .collect();
-    let looked = (
-        crate::host_lock::Descriptor::Closed,
-        crate::host_lock::Release::Looked,
-    );
+    let looked = crate::host_lock::Descriptor::Closed;
     let mut holds = Holds::default();
     let mut left = Vec::new();
     for device in devices {
@@ -2365,7 +2361,7 @@ pub fn hold_free(
         && let Ok(held) = crate::host_lock::try_hold(
             &places.app_gradle_lock_file(host),
             what,
-            (Access::Exclusive, looked.0, looked.1),
+            (Access::Exclusive, looked),
         )?
     {
         holds.gradle = Some(held);

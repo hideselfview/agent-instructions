@@ -690,10 +690,7 @@ fn setup_moves_the_data_of_each_device_no_run_holds_and_fails_naming_a_leased_on
         crate::host::LOCAL,
         "builds-2",
         "demo's ios-2, step shots",
-        (
-            crate::host_lock::Descriptor::Inherited,
-            crate::host_lock::Release::Used,
-        ),
+        crate::host_lock::Descriptor::Inherited,
     )
     .unwrap()
     .unwrap();

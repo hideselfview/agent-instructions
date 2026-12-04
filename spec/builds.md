@@ -229,14 +229,19 @@ The spec uses these words:
   efficiency cores.
 - A step leaves the devices it booted booted, and its Gradle daemon and Kotlin
   daemon running. The next step that leases a booted device skips the boot, and
-  a step leases a booted device before any other. The builds daemon shuts down a
-  device that no run has leased for 10 minutes, except as many devices as
-  simulator steps wait for the host and, when no booted device is leased, the
-  device leased last, which stays until no run has leased it for an hour, and
-  stops the daemons that no Gradle step has used for 10 minutes, unless a Gradle
-  step waits for the host. No other job's need for memory shuts one down. When
-  the daemon cannot shut one down, the dashboard's top bar names the host and
-  shows the error until a later round succeeds.
+  a step leases a booted device before any other. Each round, the builds daemon
+  keeps a warm device or daemon up while an app build that runs or waits in a
+  lane's queue will use it, and stops it once none will, with no idle timer. A
+  build of an iOS lane that runs test classes or shots will use a device, and a
+  build of the android lane will use the Gradle and Kotlin daemons, on the host
+  of the checkout it holds or, while it waits, on each host of a checkout it may
+  take; the devices of a checkout on a host that keeps none are this Mac's. On
+  each host the daemon keeps as many booted devices as builds will use one
+  there, or as simulator steps wait for the host when more do, counting the
+  devices runs lease, and stops the rest, and it stops the daemons when no build
+  will use them and no step holds or waits for them. No other job's need for
+  memory shuts one down. When the daemon cannot shut one down, the dashboard's
+  top bar names the host and shows the error until a later round succeeds.
 - builds logs every create, boot, shutdown and delete of its simulator devices
   on each host, with what asked for it: builds, with the job and the reason, or
   another process. Another process, such as xcodebuild, which shuts a device

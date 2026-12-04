@@ -842,11 +842,7 @@ fn a_job_waits_for_a_lock_held_outside_the_record_until_it_frees() {
     let outside = crate::host_lock::try_hold(
         &places.app_window_lock_file("mac"),
         "a run whose builds process ended",
-        (
-            Access::Exclusive,
-            crate::host_lock::Descriptor::Closed,
-            crate::host_lock::Release::Used,
-        ),
+        (Access::Exclusive, crate::host_lock::Descriptor::Closed),
     )
     .unwrap()
     .unwrap();

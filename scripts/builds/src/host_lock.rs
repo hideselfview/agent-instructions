@@ -69,45 +69,15 @@ struct Holder {
     what: String,
 }
 
-/// What a lock's release records.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Release {
-    /// The release is the resource's last use, which the lock file's time
-    /// records (`free_since`): a step's.
-    Used,
-    /// The holder only looked at the resource, and the file keeps the time
-    /// of its last use: the stop of idle devices and daemons.
-    Looked,
-}
-
 /// A host's lock, held until this value drops.
 pub struct Held {
     /// Dropped after `drop` runs, so the lock outlasts the run file.
     _lock: File,
     run_file: Option<PathBuf>,
-    /// The lock file, which `drop` touches (`free_since`) for a release of
-    /// `Release::Used`.
-    file: PathBuf,
-    release: Release,
-}
-
-impl Held {
-    /// When the resource was last used: the time of the lock file, which
-    /// each release of `Release::Used` records.
-    pub fn last_used(&self) -> Result<std::time::SystemTime> {
-        std::fs::metadata(&self.file)
-            .and_then(|data| data.modified())
-            .context(|| format!("reading when {} was last held", self.file.display()))
-    }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        if self.release == Release::Used
-            && let Err(error) = touch(&self.file, std::time::SystemTime::now())
-        {
-            note(error.text());
-        }
         // Removed while the lock is still held, so a waiter never reads the
         // record of a run that has ended.
         if let Some(run_file) = &self.run_file
@@ -154,7 +124,7 @@ impl HostLock<'_> {
                 }
             }
         };
-        hold(file, lock, what, (access, self.descriptor, Release::Used)).map(Some)
+        hold(file, lock, what, (access, self.descriptor)).map(Some)
     }
 
     /// Tells <announce> which run holds the lock.
@@ -166,19 +136,19 @@ impl HostLock<'_> {
 }
 
 /// Takes the lock file <file> with <access> for the step <what> describes,
-/// passing it to the step's processes as <descriptor> says and recording
-/// its release as <release> says, when no run holds it in a way that
+/// passing it to the step's processes as <descriptor> says, when no run
+/// holds it in a way that
 /// excludes <access>: the held lock, or the words that name the run that
 /// holds it.
 pub fn try_hold(
     file: &Path,
     what: &str,
-    (access, descriptor, release): (Access, Descriptor, Release),
+    (access, descriptor): (Access, Descriptor),
 ) -> Result<std::result::Result<Held, String>> {
     create_folder_of(file)?;
     let mode = access.mode();
     match crate::flock::try_lock_creating(file, mode)? {
-        Some(lock) => Ok(Ok(hold(file, lock, what, (access, descriptor, release))?)),
+        Some(lock) => Ok(Ok(hold(file, lock, what, (access, descriptor))?)),
         None => Ok(Err(
             holder_of(file)?.unwrap_or_else(|| "another run".to_string())
         )),
@@ -189,31 +159,6 @@ pub fn try_hold(
 pub fn create_folder_of(file: &Path) -> Result<()> {
     let dir = file.parent().expect("a lock file has a folder");
     std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))
-}
-
-/// Records that a run released the lock file <file> at <at>.
-pub fn touch(file: &Path, at: std::time::SystemTime) -> Result<()> {
-    std::fs::File::options()
-        .write(true)
-        .open(file)
-        .and_then(|open| open.set_modified(at))
-        .context(|| format!("recording the release of {}", file.display()))
-}
-
-/// How long a host's devices or daemons stay warm with no step to use them:
-/// in bae's 1,400 gaps between one simulator step's end and the next one's
-/// start in 2026-12, nine tenths are under 11 minutes.
-pub const IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
-/// Whether a lock released at <since> has stayed unused for <after> as of
-/// <now>.
-pub fn is_idle(
-    since: std::time::SystemTime,
-    now: std::time::SystemTime,
-    after: std::time::Duration,
-) -> bool {
-    now.duration_since(since)
-        .is_ok_and(|unused| unused >= after)
 }
 
 /// The holder record of the lock file <file>: `<file>.run`.
@@ -231,13 +176,12 @@ fn holder_of(file: &Path) -> Result<Option<String>> {
 
 /// <lock>, the lock file <file> locked with <access>, held for the step
 /// <what> describes: passed to the step's processes when <descriptor> says
-/// so, for an exclusive holder named in the holder record, and released as
-/// <release> says.
+/// so, and for an exclusive holder named in the holder record.
 fn hold(
     file: &Path,
     lock: File,
     what: &str,
-    (access, descriptor, release): (Access, Descriptor, Release),
+    (access, descriptor): (Access, Descriptor),
 ) -> Result<Held> {
     if descriptor == Descriptor::Inherited
         && let Err(error) = crate::flock::inherit(lock.as_raw_fd())
@@ -251,8 +195,6 @@ fn hold(
     let held = Held {
         _lock: lock,
         run_file: (access == Access::Exclusive).then(|| holder_file(file)),
-        file: file.to_path_buf(),
-        release,
     };
     if let Some(run_file) = &held.run_file {
         let holder = Holder {
