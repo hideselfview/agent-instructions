@@ -554,12 +554,15 @@ fn enter_stores(
     let state = if (command.reads_state() || parent_generation.is_some())
         && std::env::var_os(install_gate::STATE_VARIABLE).is_none()
     {
-        let (held, holder) = match parent_generation {
-            Some(_) => match install_gate::enter_lane(places.clone(), pid, &what, &since)? {
+        // `builds lock` is a lane too: it waits in the same queue, so it
+        // gives up its use while it waits as an app build's lane does.
+        let is_lane = parent_generation.is_some() || matches!(command, Command::Lock);
+        let (held, holder) = match is_lane {
+            true => match install_gate::enter_lane(places.clone(), pid, &what, &since)? {
                 install_gate::StateEntry::Use(lane) => (Some(StateHeld::Lane(lane)), pid as i32),
                 install_gate::StateEntry::Covered(holder) => (None, holder),
             },
-            None => match install_gate::enter_state(&places, pid, &what, &since, &mut |line| {
+            false => match install_gate::enter_state(&places, pid, &what, &since, &mut |line| {
                 output::note(line)
             })? {
                 install_gate::StateEntry::Use(held) => {
@@ -719,7 +722,7 @@ fn run(
         ),
         Waits => waits::cmd_waits(args),
         InstallHook => install_hook::cmd_install_hook(args),
-        Lock => lock::cmd_lock(&Places::from_env()?, system, args),
+        Lock => lock::cmd_lock(&Places::from_env()?, system, args, lane_state.as_deref()),
         Simulator => simulator_run::cmd_simulator(&Places::from_env()?, system, args),
         AppBuild(app_build::Build) => crate::app_build::cmd_app_build(&as_called(session)?, args),
         AppBuild(app_build::LandingCoverage) => {

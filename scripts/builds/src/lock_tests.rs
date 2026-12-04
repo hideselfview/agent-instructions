@@ -35,7 +35,7 @@ fn take_on_thread(
     let (free, freed): (_, Receiver<()>) = channel();
     let places = places.clone();
     std::thread::spawn(move || {
-        let held = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
+        let held = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
         said.send(name).unwrap();
         freed.recv().unwrap();
         held.release();
@@ -105,7 +105,7 @@ fn waiters_take_the_lock_in_the_order_they_came() {
 fn a_build_in_a_group_finishes_or_fails_with_its_exit_status() {
     let scratch = Scratch::new("lock-ran");
     let places = places(&scratch);
-    let held = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
+    let held = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
     assert_eq!(
         run_in_group(Command::new("true"), "true").unwrap(),
         Ran::Finished
@@ -125,7 +125,7 @@ fn a_build_holds_its_checkouts_build_guard_so_no_deletion_empties_the_checkout()
     let root = places.root.join("demo").join("app-1");
     std::fs::create_dir_all(root.join("target")).unwrap();
     std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
-    let held = take(&places, &crate::testing::no_ssh(), "demo", lane).unwrap();
+    let held = take(&places, &crate::testing::no_ssh(), "demo", lane, None).unwrap();
     assert_eq!(held.checkout, "app-1");
     assert!(matches!(
         crate::units::lock_guard_creating(&root.join("target")).unwrap(),
@@ -149,7 +149,7 @@ fn an_android_step_can_leave_a_daemon_without_holding_the_checkout() {
     let places = places(&scratch);
     let lane = Lane::ANDROID;
     std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
-    let held = take(&places, &crate::testing::no_ssh(), "demo", lane).unwrap();
+    let held = take(&places, &crate::testing::no_ssh(), "demo", lane, None).unwrap();
     let lock = places.app_lock_file("demo", lane, &held.checkout);
     let ticket = held.queue.ticket_path(&held.ticket.as_ref().unwrap().name);
 
@@ -211,8 +211,8 @@ fn builds_take_different_checkouts_at_once_and_wait_when_every_lock_is_held() {
     let scratch = Scratch::new("lock-set");
     let places = places(&scratch);
     set_of(&places, 2);
-    let first = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
-    let second = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
+    let first = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
+    let second = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
     let mut held = [first.checkout.clone(), second.checkout.clone()];
     held.sort();
     assert_eq!(
@@ -443,12 +443,12 @@ fn a_holder_records_how_long_it_waited_and_the_step_it_runs() {
     let scratch = Scratch::new("lock-record");
     let places = places(&scratch);
     let record = places.app_lock_run_file("demo", Lane::MAC, "app-1");
-    let first = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
+    let first = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
     let (said, heard) = channel();
     let (free, freed): (_, Receiver<()>) = channel();
     let waiter = places.clone();
     std::thread::spawn(move || {
-        let held = take(&waiter, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
+        let held = take(&waiter, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
         said.send(()).unwrap();
         freed.recv().unwrap();
         held.runs("macos-tests").unwrap();

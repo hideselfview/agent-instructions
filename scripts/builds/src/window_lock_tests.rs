@@ -520,7 +520,7 @@ fn the_mac_lane_holds_a_window_step_while_this_macs_screen_is_locked() {
             &[crate::lane::AppCheckout::by_person("app-1").unwrap()],
         )
         .unwrap();
-    let held = crate::lock::take(&places, &scratch.ssh(), "demo", Lane::MAC).unwrap();
+    let held = crate::lock::take(&places, &scratch.ssh(), "demo", Lane::MAC, None).unwrap();
     assert!(
         held.hold_display("shots").unwrap(),
         "the step went on once the screen unlocked"

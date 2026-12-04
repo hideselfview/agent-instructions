@@ -213,13 +213,14 @@ pub fn cmd_lock(
     places: &Places,
     system: &crate::system::System,
     args: &crate::args::Args,
+    lane_state: Option<&crate::install_gate::LaneState>,
 ) -> Result<()> {
     let [repo, command, rest @ ..] = args.positional() else {
         fail!("{}", crate::command::Command::Lock.usage_text());
     };
     let lane = crate::repo_lanes::parse(places, repo, args.require("lane")?)?;
     end_on_stop_signals();
-    let mut held = take(places, &system.ssh(&places.root), repo, lane)?;
+    let mut held = take(places, &system.ssh(&places.root), repo, lane, lane_state)?;
     loop {
         let mut start = Command::new(command);
         start.args(rest).env("BUILDS_APP_CHECKOUT", &held.checkout);
@@ -233,7 +234,7 @@ pub fn cmd_lock(
                 note(format!(
                     "{command} was stopped for a takeover; it runs again after it"
                 ));
-                held = held.requeue(None)?;
+                held = held.requeue(lane_state)?;
             }
         }
     }
@@ -1601,7 +1602,13 @@ fn in_set_or_fail(
 
 /// Joins <repo>'s queue for <lane> and waits its turn for one of the lane's app
 /// locks on this Mac, reading hosts through <ssh>. Fails for a repo with no such app checkout in the lane.
-pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> {
+pub fn take(
+    places: &Places,
+    ssh: &Ssh,
+    repo: &str,
+    lane: Lane,
+    lane_state: Option<&crate::install_gate::LaneState>,
+) -> Result<Held> {
     take_in(
         RepoLane {
             places,
@@ -1617,7 +1624,13 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
             need: crate::reservations::Need::default(),
         },
         None,
-        (Waiter::default(), crate::app_timing::now()),
+        (
+            Waiter {
+                owner: None,
+                lane: lane_state,
+            },
+            crate::app_timing::now(),
+        ),
     )
 }
 

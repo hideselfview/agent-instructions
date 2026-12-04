@@ -65,7 +65,7 @@ fn held_in(scratch: &Scratch) -> lock::Held {
             &[crate::lane::AppCheckout::by_person("app-1").unwrap()],
         )
         .unwrap();
-    lock::take(&places, &crate::testing::no_ssh(), "steps", Lane::MAC).unwrap()
+    lock::take(&places, &crate::testing::no_ssh(), "steps", Lane::MAC, None).unwrap()
 }
 
 fn config() -> Config {

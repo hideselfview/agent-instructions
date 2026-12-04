@@ -34,7 +34,8 @@
 //! A command that reads the files that builds processes write for each
 //! other (the core ledger and the hosts file, the `.run` and lock files of
 //! the app lanes) also holds a state use for its life (`enter_state`). An
-//! app build lane holds a lane's use instead (`enter_lane`), except while it
+//! app build lane and a `builds lock` hold a lane's use instead
+//! (`enter_lane`), except while it
 //! waits in its queue for an app checkout: a queued lane takes a lane's use
 //! only for each round of reads (`while_queued`), so an install that changes
 //! the format waits for no lane that holds no checkout, and keeps the use of
@@ -1257,7 +1258,7 @@ impl crate::command::Command {
     /// none, so it can show what an install waits for, and fails on a state
     /// of another format (`require_this_format`). An app build lane reads it
     /// too, though its command does not say so, and holds a lane's use in
-    /// place of a state use (main.rs `enter_stores`).
+    /// place of a state use (main.rs `enter_stores`), as does `builds lock`.
     pub fn reads_state(self) -> bool {
         use crate::command::Command::*;
         use crate::command::*;

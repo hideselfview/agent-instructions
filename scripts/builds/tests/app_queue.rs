@@ -665,8 +665,8 @@ fn a_takeover_runs_an_app_build_again_from_its_first_step() {
     assert_one_at_a_time(&log);
 }
 
-/// An app build holds no use of the stores itself, and its lane holds a state
-/// use for its life, which an install that keeps the format of the stored
+/// An app build holds no use of the stores itself, and its lane holds a lane's
+/// use while it runs, which an install that keeps the format of the stored
 /// state does not wait for. The build runs each step once and the installed
 /// builds saves the passing run. The fixture changes the install generation
 /// and puts builds on PATH under the scratch home.
@@ -697,7 +697,7 @@ fn an_install_leaves_a_waiting_or_running_app_build_to_build_once() {
     std::fs::write(install.join("generation"), "1\n").unwrap();
     volume.open_gate("H");
     volume.until_logged("start one");
-    assert_eq!(uses("state"), 1, "the lane holds a state use for its life");
+    assert_eq!(uses("lanes"), 1, "the lane holds a lane use while it runs");
     assert_eq!(uses("commands"), 0, "the lane holds no command use");
     let gate = std::fs::OpenOptions::new()
         .create(true)
@@ -742,6 +742,40 @@ fn an_install_leaves_a_waiting_or_running_app_build_to_build_once() {
             "end two"
         ])
     );
+}
+
+/// A `builds lock` that waits in its queue holds no use of the state, as a
+/// queued app build lane holds none, so an install that changes the format
+/// never waits for a lock that waits for lanes that wait for the install.
+/// While it holds a checkout it holds a lane's use.
+#[test]
+fn a_waiting_lock_holds_no_use_and_a_running_lock_holds_a_lane_use() {
+    let mut volume = Volume::new("lock-install");
+    volume.app_repo();
+    let project = volume.run(&["lists", "init", "demo", "--repos", "demo", "--by", "test"]);
+    assert!(
+        project.status.success(),
+        "{}",
+        String::from_utf8_lossy(&project.stderr)
+    );
+    let install = volume
+        .dir
+        .join("home/Library/Application Support/builds/install");
+    let uses = |kind: &str| match std::fs::read_dir(install.join(kind)) {
+        Ok(entries) => entries.count(),
+        Err(_) => 0,
+    };
+    volume.lock("H");
+    volume.until_logged("start H");
+    assert_eq!(uses("lanes"), 1, "the running lock holds a lane's use");
+    volume.lock("W");
+    volume.until_queued(2);
+    assert_eq!(uses("lanes"), 1, "the waiting lock holds no use");
+    assert_eq!(uses("state"), 0, "no lock holds a state use");
+    volume.open_gate("H");
+    volume.until_logged("start W");
+    assert_eq!(uses("lanes"), 1, "the lock that took its turn holds one");
+    volume.open_gate("W");
 }
 
 #[test]

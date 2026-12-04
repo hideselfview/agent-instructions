@@ -1866,10 +1866,12 @@ INSTALLING
       for every app build lane that runs a step, while only an app build lane
       that starts meanwhile waits for it: hook runs, reviews, landings and
       every other command go on with the earlier builds. Once no lane runs a
-      step, it waits as above, and for each cargo run, remote run and lock
-      too, and a process that starts meanwhile waits for it; an install that
-      keeps the format waits for none of them. A lane that waits in its queue for an
-      app checkout counts as not started: the install waits for none. An
+      step, it waits as above, and for each cargo run and remote run too,
+      and a process that starts meanwhile waits for it; an install that
+      keeps the format waits for none of them. A lane or a `builds lock` that waits in
+      its queue for an app checkout counts as not started: the install waits
+      for none. A `builds lock` that holds a checkout counts as a lane that
+      runs a step. An
       install that changes the format takes each queued lane out of its queue,
       with the records of its wait, and wakes it. The lane then fails at its
       next round of reads of the line, before it gets any checkout, and asks
