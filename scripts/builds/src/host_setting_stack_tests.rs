@@ -1,5 +1,6 @@
 use super::*;
 use crate::host_installed::{Installed, MacInstalled};
+use crate::lists::How;
 use crate::lists::fixtures::{NOON, make_store};
 use crate::lists::question::Position;
 use crate::testing::Scratch;
@@ -73,4 +74,21 @@ fn a_missing_setting_is_a_question_until_a_reading_shows_it_on() {
             crate::text::local_second(ended)
         ))
     );
+}
+
+/// A store that fails stops no other store: the error names the failed
+/// project, and the other project still gets its question.
+#[test]
+fn a_store_that_fails_does_not_stop_the_others() {
+    let scratch = Scratch::new("host-setting-stack-failing-store");
+    let places = scratch.places();
+    let stores = [
+        Store::named(&places, "missing").unwrap(),
+        make_store(&places, &["bae"]),
+    ];
+    let error = reconcile_in(&stores, &[read("m1", vec![Setting::DeveloperMode])], NOON)
+        .expect_err("the first store fails");
+    let text = error.text();
+    assert!(text.contains("project missing"), "{text}");
+    assert_eq!(stores[1].load().unwrap().questions.len(), 1);
 }

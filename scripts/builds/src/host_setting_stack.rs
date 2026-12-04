@@ -9,9 +9,8 @@ use crate::fail::Result;
 use crate::host::place;
 use crate::host_installed::HostInstalled;
 use crate::lists::question::{self, NewQuestion};
-use crate::lists::record::close;
 use crate::lists::store::{self, Store};
-use crate::lists::{Effect, How, Id, Lists, QuestionKind, Stamp};
+use crate::lists::{Effect, QuestionKind, Stamp};
 use crate::places::Places;
 use crate::ui_test_settings::Setting;
 
@@ -21,13 +20,11 @@ const BY: &str = "builds";
 /// The title of the question for <setting> on host <host> for <user>, which
 /// also finds it again.
 fn title(host: &str, setting: Setting, user: &str) -> String {
-    let place = place(host);
-    let mut chars = place.chars();
-    let start: String = chars
-        .next()
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default();
-    format!("{start}{} lacks {}", chars.as_str(), setting.what(user))
+    format!(
+        "{} lacks {}",
+        crate::ui_test_settings::capitalized(&place(host)),
+        setting.what(user)
+    )
 }
 
 fn details(host: &str, setting: Setting, user: &str) -> String {
@@ -38,66 +35,38 @@ fn details(host: &str, setting: Setting, user: &str) -> String {
     )
 }
 
-/// The open your-step question of <lists> titled <title>.
-fn open_question(lists: &Lists, title: &str) -> Option<Id> {
-    lists
-        .questions
-        .iter()
-        .find(|question| question.kind == QuestionKind::YourStep && question.title == title)
-        .map(|question| question.id)
+/// One question to ask: <setting> is off on <host> for <user>.
+struct Missing<'a> {
+    host: &'a str,
+    setting: Setting,
+    user: &'a str,
 }
 
-/// Asks the question for <setting> on <store>'s stack when it is not open
-/// there.
-fn ask_in(store: &Store, host: &str, setting: Setting, user: &str, stamp: &Stamp) -> Result<()> {
-    let title = title(host, setting, user);
-    if open_question(&store::read(&*store.open_existing()?)?, &title).is_some() {
-        return Ok(());
-    }
-    store.write(stamp, &format!("{} on {host}", setting.key()), |db| {
-        if open_question(&store::read(db)?, &title).is_some() {
-            return Ok(());
-        }
-        question::ask(
-            db,
-            NewQuestion {
-                title: title.clone(),
-                details: details(host, setting, user),
-                kind: QuestionKind::YourStep,
-                effect: Effect::SlowsAgents,
-                blocks_nothing: Some(
-                    "UI tests on the host hang or run nothing until the setting is on, whichever item runs them".to_string(),
-                ),
-                first: Some(
-                    "a missing setting made mac app builds hang on a prompt for hours".to_string(),
-                ),
-                plan: None,
-                origin: None,
-            },
-            stamp,
-        )?;
-        Ok(())
-    })
-}
-
-/// Closes the question for <setting> on <store>'s stack when it is open. A
-/// store with no such question is read and not written, so that every health
-/// reading takes no write lock there.
-fn end_in(store: &Store, host: &str, setting: Setting, user: &str, stamp: &Stamp) -> Result<()> {
-    let title = title(host, setting, user);
-    if open_question(&store::read(&*store.open_existing()?)?, &title).is_none() {
-        return Ok(());
-    }
-    store.write(stamp, &format!("{} on {host}", setting.key()), |db| {
-        if let Some(id) = open_question(&store::read(db)?, &title) {
-            close(
+/// Asks each of <missing> that is not open on <store>'s stack, in one write.
+fn ask_in(store: &Store, missing: &[Missing], stamp: &Stamp) -> Result<()> {
+    store.write(stamp, "UI test settings that are off", |db| {
+        let lists = store::read(db)?;
+        for one in missing {
+            let title = title(one.host, one.setting, one.user);
+            if lists.open_your_step(&title).is_some() {
+                continue;
+            }
+            question::ask(
                 db,
-                id,
-                How::Done(format!(
-                    "a reading of {} at {} shows the setting on",
-                    place(host),
-                    crate::text::local_second(stamp.at)
-                )),
+                NewQuestion {
+                    title,
+                    details: details(one.host, one.setting, one.user),
+                    kind: QuestionKind::YourStep,
+                    effect: Effect::SlowsAgents,
+                    blocks_nothing: Some(
+                        "UI tests on the host hang or run nothing until the setting is on, whichever item runs them".to_string(),
+                    ),
+                    first: Some(
+                        "a missing setting makes a mac app build hang on a prompt on the host's screen".to_string(),
+                    ),
+                    plan: None,
+                    origin: None,
+                },
                 stamp,
             )?;
         }
@@ -107,30 +76,69 @@ fn end_in(store: &Store, host: &str, setting: Setting, user: &str, stamp: &Stamp
 
 /// Brings the stacks of <stores> up to date with <reads>: each setting a
 /// Mac lacks has its question, and each setting a Mac has on has none. A host
-/// whose reading failed, and a host that is no Mac, stay as they are. Calls
-/// are safe to repeat and to run in two processes at once, since each write
-/// finds the question by its title.
+/// whose reading failed, and a host that is no Mac, stay as they are. Each
+/// store is read once; a store that fails does not stop the others, and the
+/// error names each store that failed. Calls are safe to repeat and to run in
+/// two processes at once, since each write finds the question by its title.
 pub fn reconcile_in(stores: &[Store], reads: &[HostInstalled], now: i64) -> Result<()> {
     let stamp = Stamp {
         at: now,
         by: BY.to_string(),
     };
+    let mut readings = Vec::new();
     for read in reads {
-        let Some(mac) = read.read.as_ref().ok().and_then(|read| read.mac.as_ref()) else {
-            continue;
-        };
-        let settings = &mac.ui_tests;
-        for setting in Setting::ALL {
-            for store in stores {
-                if settings.missing.contains(&setting) {
-                    ask_in(store, &read.host, setting, &settings.user, &stamp)?;
-                } else {
-                    end_in(store, &read.host, setting, &settings.user, &stamp)?;
-                }
-            }
+        if let Some(mac) = read.read.as_ref().ok().and_then(|read| read.mac.as_ref()) {
+            readings.push((read.host.as_str(), &mac.ui_tests));
         }
     }
-    Ok(())
+    let mut failed = Vec::new();
+    for store in stores {
+        let each = || -> Result<()> {
+            let lists = store::read(&*store.open_existing()?)?;
+            let mut asks = Vec::new();
+            for (host, settings) in &readings {
+                for setting in Setting::ALL {
+                    let title = title(host, setting, &settings.user);
+                    if settings.missing.contains(&setting) {
+                        if lists.open_your_step(&title).is_none() {
+                            asks.push(Missing {
+                                host,
+                                setting,
+                                user: &settings.user,
+                            });
+                        }
+                    } else if lists.open_your_step(&title).is_some() {
+                        question::close_your_step(
+                            store,
+                            &title,
+                            &format!("{} on {host}", setting.key()),
+                            &|| {
+                                format!(
+                                    "a reading of {} at {} shows the setting on",
+                                    place(host),
+                                    crate::text::local_second(stamp.at)
+                                )
+                            },
+                            &stamp,
+                        )?;
+                    }
+                }
+            }
+            if asks.is_empty() {
+                Ok(())
+            } else {
+                ask_in(store, &asks, &stamp)
+            }
+        };
+        if let Err(error) = each() {
+            failed.push(format!("project {}: {}", store.project, error.text()));
+        }
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        crate::fail!("{}", failed.join("; "))
+    }
 }
 
 /// `reconcile_in` for every project's stack.

@@ -19,6 +19,14 @@ use crate::lists::{Id, Kind, Lists, Stamp, Wait};
 use crate::lists::{store, trail};
 
 impl Lists {
+    /// The open your-step question titled <title>.
+    pub fn open_your_step(&self, title: &str) -> Option<Id> {
+        self.questions
+            .iter()
+            .find(|question| question.kind == QuestionKind::YourStep && question.title == title)
+            .map(|question| question.id)
+    }
+
     pub fn question(&self, id: Id) -> Option<&Question> {
         self.questions.iter().find(|q| q.id == id)
     }
@@ -581,3 +589,28 @@ pub fn plant(
 #[cfg(test)]
 #[path = "question_tests.rs"]
 mod tests;
+
+/// Closes the open your-step question titled <title> on <store>'s stack as
+/// done, shown by what <shown> says, when it is open; <words> names the
+/// write in the log. A store with no such question is read and not written,
+/// so that a reading of every host on every sample takes no write lock.
+pub fn close_your_step(
+    store: &store::Store,
+    title: &str,
+    words: &str,
+    shown: &dyn Fn() -> String,
+    stamp: &Stamp,
+) -> Result<()> {
+    if store::read(&*store.open_existing()?)?
+        .open_your_step(title)
+        .is_none()
+    {
+        return Ok(());
+    }
+    store.write(stamp, words, |db| {
+        if let Some(id) = store::read(db)?.open_your_step(title) {
+            record::close(db, id, crate::lists::How::Done(shown()), stamp)?;
+        }
+        Ok(())
+    })
+}

@@ -23,9 +23,8 @@ use crate::host::place;
 use crate::host_display::WaitReason;
 use crate::lists::item::add_wait;
 use crate::lists::question::{self, NewQuestion};
-use crate::lists::record::close;
 use crate::lists::store::{self, Store};
-use crate::lists::{Effect, How, Id, Lists, QuestionKind, Stamp, Wait};
+use crate::lists::{Effect, Id, Lists, QuestionKind, Stamp, Wait};
 use crate::places::Places;
 
 /// How long a dialog goes on before the person hears of it again.
@@ -169,16 +168,6 @@ fn waiting_items(lists: &Lists, builds: &[&HeldBuild], question: Option<Id>) -> 
         .collect()
 }
 
-/// The open your-step question of <lists> that names the dialog of <host>.
-fn open_question(lists: &Lists, host: &str) -> Option<Id> {
-    let title = question_title(host);
-    lists
-        .questions
-        .iter()
-        .find(|question| question.kind == QuestionKind::YourStep && question.title == title)
-        .map(|question| question.id)
-}
-
 /// Puts the question for the dialog of <host> on <store>'s stack, and makes
 /// each item there that runs for one of <builds> wait on it; changes the
 /// details of the question that is there. The question blocks nothing when
@@ -193,7 +182,7 @@ fn ask_in(
     store.write(stamp, &format!("dialog on {host}"), |db| {
         let lists = store::read(db)?;
         let details = details_for(host, dialogs, builds);
-        let existing = open_question(&lists, host);
+        let existing = lists.open_your_step(&question_title(host));
         let items = waiting_items(&lists, builds, existing);
         let id = match existing {
             Some(id) => {
@@ -232,24 +221,19 @@ fn ask_in(
 /// is read and not written, so that a reading of every host on every sample
 /// takes no write lock.
 fn end_in(store: &Store, host: &str, stamp: &Stamp) -> Result<()> {
-    if open_question(&store::read(&*store.open_existing()?)?, host).is_none() {
-        return Ok(());
-    }
-    store.write(stamp, &format!("dialog ended on {host}"), |db| {
-        if let Some(id) = open_question(&store::read(db)?, host) {
-            close(
-                db,
-                id,
-                How::Done(format!(
-                    "the dialog on {} ended at {}",
-                    place(host),
-                    crate::text::local_second(stamp.at)
-                )),
-                stamp,
-            )?;
-        }
-        Ok(())
-    })
+    question::close_your_step(
+        store,
+        &question_title(host),
+        &format!("dialog ended on {host}"),
+        &|| {
+            format!(
+                "the dialog on {} ended at {}",
+                place(host),
+                crate::text::local_second(stamp.at)
+            )
+        },
+        stamp,
+    )
 }
 
 /// Brings the stack and the person's notifications up to date with what

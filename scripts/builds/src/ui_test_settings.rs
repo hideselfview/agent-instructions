@@ -305,7 +305,7 @@ pub fn finding(name: &str, refusal: Option<&Refusal>, settings: Option<&UiTestSe
 }
 
 /// <text> with its first letter a capital, to start a sentence.
-fn capitalized(text: &str) -> String {
+pub fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
