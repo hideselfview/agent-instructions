@@ -361,11 +361,15 @@ pub fn open_landing(db: &Connection, change: Change) -> Result<Option<i64>> {
     .sql()
 }
 
+/// The key of a repo's entry in `ReviewStates` for its design globs, which
+/// decide whether a commit needs a review. No change has this key.
+pub const DESIGN_GLOBS: &str = "design globs";
+
 /// The state of each change with a review record, by repo and key.
 pub type ReviewStates = std::collections::BTreeMap<(String, String), String>;
 
 /// The review state (`review_state`) of every change that has an open landing
-/// or a mechanical mark.
+/// or a mechanical mark, and each repo's design globs.
 pub fn review_states(db: &Connection) -> Result<ReviewStates> {
     let mut statement = db
         .prepare("SELECT repo, key FROM review_landing WHERE landed_at IS NULL AND abandoned_at IS NULL UNION SELECT repo, key FROM review_marked_mechanical")
@@ -391,8 +395,7 @@ pub fn review_states(db: &Connection) -> Result<ReviewStates> {
 }
 
 /// What the verdict on <change> reads from the store, as one text that
-/// differs after each write to the review of <change> and after a change to
-/// the repo's design globs: the landing's state, and the count of each record
+/// differs after each write to the review of <change>: the landing's state, and the count of each record
 /// kind that the review only adds to (a settle is the finding's settled
 /// count). The test that lists the review tables keeps this list whole.
 pub fn review_state(db: &Connection, change: Change) -> Result<String> {
@@ -412,8 +415,7 @@ pub fn review_state(db: &Connection, change: Change) -> Result<String> {
             (SELECT COUNT(*) FROM review_dispute WHERE finding_id IN (SELECT id FROM f)),
             (SELECT COUNT(*) FROM review_kept WHERE finding_id IN (SELECT id FROM f)),
             (SELECT COUNT(*) FROM review_kept_correction WHERE finding_id IN (SELECT id FROM f)),
-            (SELECT COUNT(*) FROM review_marked_mechanical WHERE repo = ?1 AND key = ?2),
-            (SELECT group_concat(kind || repo || glob) FROM design_glob))",
+            (SELECT COUNT(*) FROM review_marked_mechanical WHERE repo = ?1 AND key = ?2))",
         params![change.repo, change.key],
         |row| row.get(0),
     )

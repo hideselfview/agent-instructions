@@ -20,7 +20,7 @@ use crate::lists::store::Store;
 use crate::places::Places;
 use crate::review::commits::{self, Unread};
 use crate::review::landing::{self, CodeCheck, Need, Verdict};
-use crate::review::record::{Change, ReviewStates};
+use crate::review::record::{Change, DESIGN_GLOBS, ReviewStates};
 use crate::review::run::{Material, Scope};
 use crate::side_git::SideRead;
 
@@ -60,7 +60,8 @@ struct Tip {
 
 impl Tip {
     /// <worktree>'s tip, with the review records <states> gives it: those of
-    /// its branch's change and of every open detached review of its repo,
+    /// its branch's change, of every open detached review of its repo and the
+    /// repo's design globs,
     /// since `landing_key` may name one of those, and only git says which.
     fn of(worktree: &Worktree, states: &ReviewStates) -> Tip {
         let branch = worktree.branch.map(|name| format!("branch:{name}"));
@@ -68,7 +69,9 @@ impl Tip {
             .iter()
             .filter(|((repo, key), _)| {
                 repo == worktree.repo
-                    && (key.starts_with("detached:") || Some(key) == branch.as_ref())
+                    && (key.starts_with("detached:")
+                        || key == DESIGN_GLOBS
+                        || Some(key) == branch.as_ref())
             })
             .map(|((_, key), state)| format!("{key} {state}"))
             .collect::<Vec<_>>()
