@@ -616,10 +616,10 @@ The spec uses these words:
   process that reads that state holds a use of the install gate, and each app
   build lane holds one for its whole life, except while it waits in its queue
   for an app checkout: a queued lane has not started, takes a use only for each
-  round of reads, and fails once it gets its checkout when an install changed
-  the format meanwhile, asking for the app build again. An install that changes
-  the format takes each queued lane out of its queue, with the records of its
-  wait, and wakes it, so the lane fails at once and no builds of the new format
+  round of reads, and fails at its next round when an install changed the format
+  meanwhile, asking for the app build again. An install that changes the format
+  takes each queued lane out of its queue, with the records of its wait, and
+  wakes it, so the lane makes that round at once and no builds of the new format
   reads records of the earlier one. So an install that changes the format waits
   only for the lanes that run a step, and the hook runs, reviews and landings
   that wait for the install wait no longer than those steps take. A builds
