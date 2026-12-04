@@ -781,8 +781,11 @@ installed program and says so.
       Records that the landing of <branch> needs no run of the shots prefix
       <prefix> in <lane>, which the branch's app builds ran, for the reason in
       --why. Run it in the branch's worktree. `builds land` prints each
-      dropped prefix, who dropped it and why. The drop counts for the
-      branch's later runs and landings only.
+      dropped prefix, who dropped it and why, except a prefix that the
+      covering build ran. The drop counts for the branch's later runs and
+      landings only. Drop only a prefix the branch no longer reaches, never
+      shots that fail because the app does not match a board yet: change the
+      app to match, and run the shots.
   {app-build --record-handed}
       A lane runs this itself after an install; no one else does.
   {shots findings}

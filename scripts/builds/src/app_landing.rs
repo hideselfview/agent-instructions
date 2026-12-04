@@ -25,7 +25,9 @@
 //! the files rule can. A run can cover a prefix by passing narrower shots steps that
 //! together ran every shot the prefix selects at the branch commit. An agent
 //! drops a prefix from that set only by recording why
-//! (app_shots_drop.rs), and land prints each drop it honors. Without that
+//! (app_shots_drop.rs), and land prints each drop it honors, except a prefix
+//! that the lane's covering build ran, since the branch then dropped nothing.
+//! Without that
 //! rule, an agent could run the shots of the screens a change touches, see
 //! one fail as worse than its base, run other shots only, and land on the
 //! second, passing run.
@@ -625,6 +627,26 @@ impl<'a> BranchBuilds<'a> {
                 &boards,
             ),
         )?;
+        // A drop describes the branch's final state: a prefix the lane's
+        // covering build ran was not dropped, so the record lists no such
+        // drop. The drop still lowers `required` above, and a board edit's
+        // shots are required whatever drops say.
+        let drops = drops
+            .into_iter()
+            .map(|(lane, drops)| {
+                let Some((_, run)) = coverage.covering.iter().find(|(own, _)| *own == lane) else {
+                    return (lane, drops);
+                };
+                let mut declared = |lane, commit: &str| declarations.names(lane, commit);
+                let unrun = drops
+                    .into_iter()
+                    .filter(|drop| {
+                        !covers_prefix(run, &drop.prefix, (lane, self.target), &mut declared)
+                    })
+                    .collect();
+                (lane, unrun)
+            })
+            .collect();
         Ok((coverage, drops))
     }
 

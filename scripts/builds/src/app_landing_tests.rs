@@ -613,6 +613,80 @@ fn a_landing_whose_covering_build_skipped_a_failed_prefix_is_refused_until_it_is
     landing.check().unwrap();
 }
 
+/// A prefix dropped while the app did not match, and run and passed by a
+/// later build, is not a drop of the final branch: the record lists it only
+/// when no covering build ran it.
+#[test]
+fn the_record_lists_a_drop_only_for_a_prefix_the_covering_build_did_not_run() {
+    let landing = ShotsLanding::new();
+    landing.record_run(
+        landing.since + 1,
+        RunEnd::Failed,
+        &[
+            (
+                "shots mac.nowplaying.",
+                StepResult::Failed(Default::default()),
+            ),
+            ("shots mac.seek.", StepResult::Failed(Default::default())),
+        ],
+    );
+    let stamp = crate::lists::fixtures::stamp(landing.since + 2);
+    for prefix in ["mac.nowplaying.", "mac.seek."] {
+        landing
+            .store
+            .write(&stamp, "drop shots", |db| {
+                crate::app_shots_drop::record(
+                    db,
+                    ("bae", "work"),
+                    Lane::MAC,
+                    prefix,
+                    "app work follows",
+                    &stamp,
+                )
+            })
+            .unwrap();
+    }
+    let listed = |landing: &ShotsLanding| {
+        let top = landing.dir.as_path();
+        let config = config_of(top, &landing.head).unwrap().unwrap();
+        let records = BuildRecords::open(&landing.scratch.places(), "bae")
+            .unwrap()
+            .unwrap();
+        let builds = BranchBuilds::off_main(top, &landing.head, "work")
+            .unwrap()
+            .unwrap();
+        let changed = vec!["bae-macos/App.swift".to_string()];
+        let (_, dropped) = builds
+            .coverage(
+                &config,
+                &changed,
+                &records,
+                ShotsToCover::Landing,
+                &mut ShotDeclarations::new(top),
+            )
+            .unwrap();
+        dropped
+            .into_iter()
+            .flat_map(|(_, drops)| drops.into_iter().map(|drop| drop.prefix))
+            .collect::<Vec<_>>()
+    };
+    landing.record_run(
+        landing.since + 3,
+        RunEnd::Passed,
+        &[("shots mac.nowplaying.", StepResult::Passed)],
+    );
+    assert_eq!(listed(&landing), ["mac.seek."]);
+    landing.record_run(
+        landing.since + 4,
+        RunEnd::Passed,
+        &[
+            ("shots mac.nowplaying.", StepResult::Passed),
+            ("shots mac.seek.", StepResult::Passed),
+        ],
+    );
+    assert_eq!(listed(&landing), Vec::<String>::new());
+}
+
 #[test]
 fn a_failed_shots_prefix_from_a_build_named_by_commit_is_required_at_landing() {
     for checked_out in [true, false] {
