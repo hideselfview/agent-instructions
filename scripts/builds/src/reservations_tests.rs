@@ -58,6 +58,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         preferred,
         memory_of: &roomy,
         stopper: &|_| Recording::standing_by(),
+        shut_down: &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
     }
 }
 
@@ -556,6 +557,7 @@ fn now_of<'a>(
                 name: name.to_string(),
                 booted: memory.is_some(),
                 memory: memory.map(|gb| gb * GB),
+                idle_since: None,
             })
             .collect(),
         unseen_memory: 0,
@@ -701,6 +703,12 @@ type MemoryOf = dyn Fn(&str) -> Result<HostMemory> + Sync;
 /// Builds' devices on mac as builds last saw them: <devices> (name,
 /// booted).
 fn saw(places: &Places, devices: &[(&str, bool)]) {
+    saw_on(places, "mac", devices);
+}
+
+/// Builds' devices on <host> as builds last saw them: <devices> (name,
+/// booted).
+fn saw_on(places: &Places, host: &str, devices: &[(&str, bool)]) {
     let listed: Vec<crate::simulator::Device> = devices
         .iter()
         .map(|(name, booted)| crate::simulator::Device {
@@ -711,7 +719,7 @@ fn saw(places: &Places, devices: &[(&str, bool)]) {
             booted: *booted,
         })
         .collect();
-    crate::simulator_log::Log::new(places, "mac", "a test")
+    crate::simulator_log::Log::new(places, host, "a test")
         .saw(&listed, std::time::SystemTime::now())
         .unwrap();
 }
@@ -843,22 +851,19 @@ fn a_later_job_passes_a_window_waiter_only_while_the_waiter_keeps_its_room() {
         },
         hosts: vec!["mac".to_string()],
     };
-    let hosts = [host.clone()];
-    let later = |memory: u64| Ask {
+    let later = |memory: u64| Need {
+        cores: JOB_CORES,
         memory: memory * GB,
-        ..ask(Job::Cargo, &hosts, None)
+        things: Things::default(),
     };
     let roomy = Ledger {
         reserved: vec![windows(4)],
         waiting: Vec::new(),
     };
     let now = now_of(&host, &roomy, 10, &[]);
+    assert!(!now.kept_by(&waiter, later(1)), "the waiter keeps its room");
     assert!(
-        !now.kept_by(&waiter, &later(1)),
-        "the waiter keeps its room"
-    );
-    assert!(
-        now.kept_by(&waiter, &later(5)),
+        now.kept_by(&waiter, later(5)),
         "the later job takes the waiter's memory"
     );
     let crowded = Ledger {
@@ -866,7 +871,7 @@ fn a_later_job_passes_a_window_waiter_only_while_the_waiter_keeps_its_room() {
         waiting: Vec::new(),
     };
     assert!(
-        now_of(&host, &crowded, 64, &[]).kept_by(&waiter, &later(1)),
+        now_of(&host, &crowded, 64, &[]).kept_by(&waiter, later(1)),
         "the later job takes the waiter's cores"
     );
 }
@@ -1581,4 +1586,261 @@ fn a_step_that_starts_while_a_job_waits_books_its_usual_cores() {
     drop((step, holder));
     started.recv_timeout(Duration::from_secs(30)).unwrap();
     drop(waiter.join().unwrap());
+}
+
+/// This Mac, with 14 cores and 30 GB builds can book, where a job holds 4
+/// cores and books 6 GB, and builds-1 and builds-2 are booted and idle, each
+/// using 11 GB, builds-2 idle since earlier: 28 GB booked.
+fn this_mac_with_two_idle_devices<'a>(host: &'a Capacity, ledger: &'a Ledger) -> HostNow<'a> {
+    let at = |seconds| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds));
+    let device = |name: &str, since| DeviceNow {
+        name: name.to_string(),
+        booted: true,
+        memory: Some(11 * GB),
+        idle_since: since,
+    };
+    HostNow {
+        host,
+        memory: host_memory(30),
+        free: 10,
+        busy: true,
+        held: ledger.reserved.iter().collect(),
+        devices: vec![device("builds-1", at(200)), device("builds-2", at(100))],
+        unseen_memory: 0,
+    }
+}
+
+/// A job that waits on this Mac, asking for <cores> cores and <memory> GB,
+/// a simulator device when <simulator> says so, and joined at <joined>.
+fn waiting_here(joined: u128, cores: u32, memory: u64, simulator: bool) -> Waiter {
+    Waiter {
+        pid: 1,
+        joined,
+        number: 0,
+        priority: Priority::Normal,
+        job: if simulator {
+            Job::Simulator
+        } else {
+            Job::Cargo
+        },
+        what: format!("a job that joined at {joined}"),
+        worktree: None,
+        cores,
+        memory: memory * GB,
+        things: Things {
+            simulator,
+            ..Things::default()
+        },
+        hosts: vec![crate::host::LOCAL.to_string()],
+    }
+}
+
+/// Rules 3 and 4 of the person's decision 1219: a job that waits on this
+/// Mac only for the memory idle devices book has the device idle longest
+/// shut down, unless a waiting simulator step can start on an idle device,
+/// which passes the job in line; a job that idle devices' memory could not
+/// make room for, a job on a host that stops its idle devices, and a later
+/// job that uses no device change nothing.
+#[test]
+fn a_job_short_of_memory_lets_a_simulator_step_use_an_idle_device_before_one_shuts_down() {
+    let host = capacity(crate::host::LOCAL, 14);
+    let ledger = Ledger {
+        reserved: vec![Held {
+            host: crate::host::LOCAL.to_string(),
+            ..held(4, 6, &[], false)
+        }],
+        waiting: Vec::new(),
+    };
+    let now = this_mac_with_two_idle_devices(&host, &ledger);
+    let compile = waiting_here(1, 4, 4, false);
+    let alone = [compile.clone()];
+    let names = |devices: Vec<&DeviceNow>| -> Vec<String> {
+        devices.iter().map(|device| device.name.clone()).collect()
+    };
+    assert_eq!(
+        names(now.devices_to_shut_down(compile.need(), compile.order(), &alone)),
+        ["builds-2", "builds-1"],
+        "28 GB booked and 4 more do not fit in 30, and builds-2 is idle longest"
+    );
+    let step = waiting_here(2, 1, 1, true);
+    let both = [compile.clone(), step.clone()];
+    assert!(
+        !now.kept_by(&compile, step.need()),
+        "the step passes the job on builds-1"
+    );
+    assert!(now.runs_on_an_idle_device(&step, &both));
+    assert!(
+        now.devices_to_shut_down(compile.need(), compile.order(), &both)
+            .is_empty(),
+        "no device shuts down while the step can use one"
+    );
+    assert!(
+        now.kept_by(&compile, waiting_here(2, 1, 1, false).need()),
+        "a later job that uses no device stays behind"
+    );
+    let huge = waiting_here(1, 4, 40, false);
+    assert!(
+        now.devices_to_shut_down(huge.need(), huge.order(), std::slice::from_ref(&huge))
+            .is_empty(),
+        "shutting both down would not make room for 40 GB"
+    );
+    let other = capacity("m2", 14);
+    let elsewhere = HostNow {
+        host: &other,
+        ..this_mac_with_two_idle_devices(&host, &ledger)
+    };
+    let there = Waiter {
+        hosts: vec!["m2".to_string()],
+        ..compile.clone()
+    };
+    assert!(
+        elsewhere
+            .devices_to_shut_down(there.need(), there.order(), std::slice::from_ref(&there))
+            .is_empty(),
+        "a host that stops idle devices itself has none shut down for memory"
+    );
+}
+
+/// The devices that a compile that books 4 GB has shut down as it waits on
+/// this Mac, where a job books 6 GB of the 30 builds can book and builds-1
+/// and builds-2 are booted and idle, using 11 GB each, builds-2 idle since
+/// earlier, while a process outside the ledger leases <outside>, with what
+/// it said was why; the compile must start without saying it waits.
+fn shut_down_for_a_compile(scratch: &str, outside: Option<&str>) -> Vec<ShutDown> {
+    let scratch = Scratch::new(scratch);
+    let places = scratch.places();
+    let hosts = [capacity(crate::host::LOCAL, 14)];
+    saw_on(
+        &places,
+        crate::host::LOCAL,
+        &[("builds-1", true), ("builds-2", true)],
+    );
+    // builds-2's last run ended before builds-1's.
+    for device in ["builds-2", "builds-1"] {
+        drop(
+            crate::simulator_lock::try_take(
+                &places,
+                crate::host::LOCAL,
+                device,
+                "an earlier run",
+                crate::simulator_lock::LeaseFor::Run,
+            )
+            .unwrap()
+            .unwrap(),
+        );
+    }
+    // A look leaves the device's last use as it was, so builds-2 stays the
+    // one idle longest.
+    let _outside = outside.map(|device| {
+        crate::simulator_lock::try_take(
+            &places,
+            crate::host::LOCAL,
+            device,
+            "a lease outside the ledger",
+            crate::simulator_lock::LeaseFor::Look,
+        )
+        .unwrap()
+        .unwrap()
+    });
+    let running = std::sync::Mutex::new(std::collections::BTreeMap::from([
+        ("UDID-builds-1".to_string(), 11 * GB),
+        ("UDID-builds-2".to_string(), 11 * GB),
+    ]));
+    let memory_of = |_: &str| {
+        let mut memory = host_memory(30);
+        memory.measured.devices = running.lock().unwrap().clone();
+        Ok(memory)
+    };
+    let shut = std::sync::Mutex::new(Vec::new());
+    let shut_down = |asked: &ShutDown| {
+        let held: Vec<Vec<String>> = read(&places)
+            .unwrap()
+            .reserved
+            .iter()
+            .filter(|held| matches!(held.uses, Use::Upkeep))
+            .map(|held| held.named.devices.clone())
+            .collect();
+        assert_eq!(
+            held,
+            [vec![asked.device.clone()]],
+            "the job holds the device"
+        );
+        running
+            .lock()
+            .unwrap()
+            .remove(&format!("UDID-{}", asked.device));
+        crate::simulator_log::Log::new(&places, &asked.host, &asked.by).change(
+            crate::simulator_log::Change::ShutDown,
+            (&asked.device, &format!("UDID-{}", asked.device)),
+            &asked.why,
+            || Ok(()),
+        )?;
+        shut.lock().unwrap().push(asked.clone());
+        Ok(())
+    };
+    let holder = take(
+        &places,
+        &Ask {
+            memory: 6 * GB,
+            memory_of: &memory_of,
+            ..ask(Job::Cargo, &hosts, None)
+        },
+    );
+    let compile = take_at_once(
+        &places,
+        &Ask {
+            memory: 4 * GB,
+            memory_of: &memory_of,
+            shut_down: &shut_down,
+            what: "a compile",
+            ..ask(Job::Cargo, &hosts, None)
+        },
+    );
+    assert_eq!(compile.host, crate::host::LOCAL);
+    assert!(
+        read(&places)
+            .unwrap()
+            .reserved
+            .iter()
+            .all(|held| matches!(held.uses, Use::Run { .. })),
+        "the hold ended"
+    );
+    drop((holder, compile));
+    shut.into_inner().unwrap()
+}
+
+/// Rule 4 of the person's decision 1219, in a wait: the job that waits on
+/// this Mac for memory holds the device idle longest while builds shuts it
+/// down, and starts once the device's memory is free; the other device
+/// stays booted.
+#[test]
+fn a_job_that_waits_for_memory_has_the_device_idle_longest_shut_down_and_starts() {
+    let shut = shut_down_for_a_compile("cores-shut-idle", None);
+    assert_eq!(
+        shut.iter()
+            .map(|asked| asked.device.as_str())
+            .collect::<Vec<_>>(),
+        ["builds-2"]
+    );
+    assert!(
+        shut[0].why.contains("it books 4.0G")
+            && shut[0]
+                .why
+                .contains("no waiting simulator step can run on builds-2"),
+        "{}",
+        shut[0].why
+    );
+}
+
+/// A device that a process outside the ledger leases is in use, and the job
+/// has the next one shut down.
+#[test]
+fn a_job_passes_over_a_device_that_a_process_outside_the_ledger_leases() {
+    let shut = shut_down_for_a_compile("cores-shut-leased", Some("builds-2"));
+    assert_eq!(
+        shut.iter()
+            .map(|asked| asked.device.as_str())
+            .collect::<Vec<_>>(),
+        ["builds-1"]
+    );
 }

@@ -165,7 +165,9 @@ The spec uses these words:
   takes a host that a job ahead of it waits for, unless that job waits there
   only for a thing another job holds that the later job does not use, such as
   the windows, and still has the cores and the memory it needs there with the
-  later job running.
+  later job running, or unless the later job is a simulator step that starts on
+  one of this Mac's booted devices that no job runs in while the job ahead waits
+  only for memory that such devices book (below).
 - A step of an app build that starts while its host would leave cores idle books
   more than its number: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting 4 cores for each such
@@ -260,13 +262,21 @@ The spec uses these words:
   devices as builds will use one there, or as simulator steps wait for the host
   when more do, counting the devices runs lease, and stops the rest; it stops
   the daemons when no build will use them and no step holds or waits for them.
-  No other job's need for memory shuts one down. This Mac keeps its simulator
-  devices booted: the daemon never shuts one down on host local, whatever builds
-  run or wait, and still reads them each round and logs each change. When the
-  daemon cannot shut one down, the dashboard's top bar names the host and shows
-  the error until a later round succeeds. When it cannot read the hosts or the
-  lanes' builds, it shuts nothing down, and the top bar shows that error for
-  every host until a later round reads them.
+  On those hosts no other job's need for memory shuts one down. This Mac keeps
+  its simulator devices booted: the daemon never shuts one down on host local
+  for being idle, and still reads them each round and logs each change. A device
+  there shuts down only for a job that waits for memory. When a waiting job has
+  the cores it needs on this Mac and its things are free, but not the memory,
+  and it would fit if the booted devices that no job runs in were shut down,
+  builds first lets each waiting simulator step that can start on such a device
+  start there, ahead of the job in line. Only when none can does builds shut
+  down, for the job, the device that no run has used for longest, writing why to
+  the simulator log, and then look again. builds shuts down no device for a job
+  that would not fit with all of them shut down. When the daemon cannot shut one
+  down, the dashboard's top bar names the host and shows the error until a later
+  round succeeds. When it cannot read the hosts or the lanes' builds, it shuts
+  nothing down, and the top bar shows that error for every host until a later
+  round reads them.
 - builds logs every create, boot, shutdown and delete of its simulator devices
   on each host, with what asked for it: builds, with the job and the reason, or
   another process. Another process, such as xcodebuild, which shuts a device

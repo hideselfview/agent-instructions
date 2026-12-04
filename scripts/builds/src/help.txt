@@ -1081,7 +1081,14 @@ placed first in the queue, then every other job. No job takes a host that a
 job ahead of it waits for, unless that job waits there only for a thing
 another job holds that the later job does not use, such as the windows, and
 still has the cores and the memory it needs there with the later job running.
-builds stops a running job only for the person's job (below). `builds host
+This Mac keeps its simulator devices booted while no job uses them, and shuts
+one down only for a job that waits for memory: when a waiting job has its cores
+and things on this Mac and would fit with the booted devices no job runs in
+shut down, each waiting simulator or shots step that can start on such a
+device starts there first, ahead of the job in line, and only when none can
+does builds shut down the device no run has used for longest, writing why to
+/Volumes/Builds/.app-simulators/local.log, and the job looks again. builds
+stops a running job only for the person's job (below). `builds host
 list` shows each host's reserved and total cores, its booked and bookable
 memory, what holds them (each with the line or flag that gave its cores, its
 memory and its things), each device no job runs in with what it books, and

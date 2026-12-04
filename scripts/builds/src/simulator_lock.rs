@@ -9,17 +9,38 @@
 //!
 //! A lease is the host lock (host_lock.rs) in the file
 //! `<root>/.app-simulators/<host>.<device>`, so it frees when the run's last
-//! process exits, a run that dies among them.
+//! process exits, a run that dies among them. A run's lease sets the file's
+//! modification time when the run takes it and when it lets it go, so the
+//! time says when a run last used the device (`idle_since`).
+
+use std::path::PathBuf;
+use std::time::SystemTime;
 
 use crate::fail;
-use crate::fail::Result;
+use crate::fail::{Context, Result};
 use crate::host_lock::{Access, Descriptor, Held};
+use crate::output::note;
 use crate::places::Places;
+
+/// What a lease is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaseFor {
+    /// A run that uses the device: its processes keep the lease, and its
+    /// start and end mark the device's last use.
+    Run,
+    /// A look at a device that no run uses, such as the stop that shuts it
+    /// down: only its own process keeps the lease, and the device's last use
+    /// stays as it was.
+    Look,
+}
 
 /// A lease on one of a host's simulator devices, held until it drops.
 pub struct Lease {
     _held: Held,
     device: String,
+    /// The lease's file, whose time a run's lease sets as it ends; None for
+    /// a look.
+    marks: Option<PathBuf>,
 }
 
 impl Lease {
@@ -29,26 +50,72 @@ impl Lease {
     }
 }
 
-/// Leases <host>'s device <device> for the run <what> describes when no
-/// other run leases it, passing the lease to the run's processes as
-/// <descriptor> says: the lease, or the words that name the run that leases
-/// it.
+impl Drop for Lease {
+    /// A run's lease marks the end of the device's use, while it still
+    /// holds the lock.
+    fn drop(&mut self) {
+        if let Some(file) = &self.marks
+            && let Err(error) = mark_use(file)
+        {
+            note(format!(
+                "builds could not mark the end of a run's use of the simulator device {}, so it may count as idle since the run began: {}",
+                self.device,
+                error.text()
+            ));
+        }
+    }
+}
+
+/// Sets the time of the lease file <file> to now.
+fn mark_use(file: &std::path::Path) -> Result<()> {
+    std::fs::File::options()
+        .write(true)
+        .open(file)
+        .and_then(|opened| opened.set_modified(SystemTime::now()))
+        .context(|| format!("setting the time of {}", file.display()))
+}
+
+/// Leases <host>'s device <device> for the run or look <what> describes
+/// when no other run leases it: the lease, or the words that name the run
+/// that leases it. A run's processes keep its lease, and a run's lease
+/// marks the device's use as it starts and as it ends.
 pub fn try_take(
     places: &Places,
     host: &str,
     device: &str,
     what: &str,
-    descriptor: Descriptor,
+    lease_for: LeaseFor,
 ) -> Result<std::result::Result<Lease, String>> {
-    Ok(crate::host_lock::try_hold(
-        &places.app_simulator_lock_file(host, device),
-        what,
-        (Access::Exclusive, descriptor),
-    )?
-    .map(|held| Lease {
+    let file = places.app_simulator_lock_file(host, device);
+    let descriptor = match lease_for {
+        LeaseFor::Run => Descriptor::Inherited,
+        LeaseFor::Look => Descriptor::Closed,
+    };
+    let held = match crate::host_lock::try_hold(&file, what, (Access::Exclusive, descriptor))? {
+        Ok(held) => held,
+        Err(holder) => return Ok(Err(holder)),
+    };
+    let marks = (lease_for == LeaseFor::Run).then_some(file);
+    if let Some(file) = &marks {
+        mark_use(file)?;
+    }
+    Ok(Ok(Lease {
         _held: held,
         device: device.to_string(),
+        marks,
     }))
+}
+
+/// When a run last used <host>'s device <device>: when the last run that
+/// leased it began or ended, whichever came later. None when builds has no
+/// lease file for the device.
+pub fn idle_since(places: &Places, host: &str, device: &str) -> Result<Option<SystemTime>> {
+    let file = places.app_simulator_lock_file(host, device);
+    match std::fs::metadata(&file).and_then(|metadata| metadata.modified()) {
+        Ok(at) => Ok(Some(at)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => fail!("reading the time of {}: {error}", file.display()),
+    }
 }
 
 /// What the run that leases <host>'s device <device> runs, when one that
@@ -110,11 +177,36 @@ pub fn stop_unused(
 }
 
 /// Whether the stop shuts down the idle devices of <host>: every host's but
-/// this Mac's. This Mac keeps its devices booted, whatever builds run or wait,
+/// this Mac's. This Mac keeps its devices booted, and shuts one down only for
+/// a waiting job's memory (reservations.rs `HostNow::devices_to_shut_down`),
 /// so no count or idle rule decides there; the round still reads its devices
 /// and logs each change.
 pub fn stops_idle_devices(host: &str) -> bool {
     host != crate::host::LOCAL
+}
+
+/// Shuts down the idle device that a waiting job has builds shut down to
+/// make room for itself (reservations.rs `ShutDown`), on <host>, reached
+/// with <ssh>, writing the change and why to the host's simulator log for
+/// the job. A device that another process shut down meanwhile stays as it
+/// is.
+pub fn shut_down_idle(
+    places: &Places,
+    ssh: &crate::host::Ssh,
+    host: &crate::host::Host,
+    shut: &crate::reservations::ShutDown,
+) -> Result<()> {
+    let mut run = |script: &str, what: &str| {
+        crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
+    };
+    let log = crate::simulator_log::Log::new(places, &host.name, &shut.by);
+    let booted = crate::simulator::booted(&mut run, &log)?;
+    match booted.iter().find(|device| device.name == shut.device) {
+        Some(device) => {
+            crate::simulator::shut_down(&mut run, &log, (&device.name, &device.udid), &shut.why)
+        }
+        None => Ok(()),
+    }
 }
 
 /// The Gradle and Kotlin daemons' part of `stop_unused`, when no build will

@@ -48,7 +48,7 @@ fn a_device_another_process_shut_down_is_logged_with_the_run_that_leased_it() {
         "m1",
         "builds-1",
         "bae's ios-1, step shots",
-        crate::host_lock::Descriptor::Inherited,
+        crate::simulator_lock::LeaseFor::Run,
     )
     .unwrap()
     .unwrap();

@@ -524,6 +524,9 @@ impl Held {
                 preferred: None,
                 memory_of: &|_| crate::reservations::HostMemory::of(&self.places, &self.ssh, host),
                 stopper: &|_| stopper.clone(),
+                shut_down: &|shut| {
+                    crate::simulator_lock::shut_down_idle(&self.places, &self.ssh, host, shut)
+                },
             },
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),

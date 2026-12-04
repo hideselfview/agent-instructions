@@ -490,6 +490,24 @@ pub struct Ask<'a> {
     /// What stops and continues the processes of a job on the host of each
     /// name in <hosts>.
     pub stopper: &'a (dyn Fn(&str) -> Arc<dyn Stopper> + Sync),
+    /// What shuts down an idle simulator device of a host of <hosts> that
+    /// the job has shut down to make room for itself
+    /// (`HostNow::devices_to_shut_down`), writing that to the host's
+    /// simulator log (simulator_lock.rs `shut_down_idle`).
+    pub shut_down: &'a (dyn Fn(&ShutDown) -> Result<()> + Sync),
+}
+
+/// An idle simulator device that a waiting job has builds shut down to make
+/// room for itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShutDown {
+    pub host: String,
+    /// The device's name: `builds-2`.
+    pub device: String,
+    /// The job that asks: "bae's mac-1, step test".
+    pub by: String,
+    /// Why, for the simulator log.
+    pub why: String,
 }
 
 impl Ask<'_> {
@@ -995,6 +1013,15 @@ impl Waiter {
     fn order(&self) -> (Priority, u128, i32, u64) {
         (self.priority, self.joined, self.pid, self.number)
     }
+
+    /// What it asks a host for.
+    fn need(&self) -> Need {
+        Need {
+            cores: self.cores,
+            memory: self.memory,
+            things: self.things,
+        }
+    }
 }
 
 /// The reservations and the waiting jobs, the waiting ones in the order they
@@ -1338,6 +1365,9 @@ struct DeviceNow {
     booted: bool,
     /// The memory its processes use now (host_room.rs); None when none run.
     memory: Option<u64>,
+    /// When a run last used it (simulator_lock.rs `idle_since`); None when
+    /// no run has leased it.
+    idle_since: Option<std::time::SystemTime>,
 }
 
 /// What one host of an ask has now, given the reservations of the ledger
@@ -1382,13 +1412,18 @@ impl<'a> HostNow<'a> {
                     .iter()
                     .filter_map(|id| measured.get(id).copied())
                     .collect();
-                DeviceNow {
+                Ok(DeviceNow {
                     name: device.name.clone(),
                     booted: device.booted,
                     memory: (!used.is_empty()).then(|| used.iter().sum()),
-                }
+                    idle_since: crate::simulator_lock::idle_since(
+                        places,
+                        &host.host,
+                        &device.name,
+                    )?,
+                })
             })
-            .collect();
+            .collect::<Result<_>>()?;
         let unseen_memory = measured
             .iter()
             .filter(|(id, _)| !seen.iter().any(|device| device.ids.contains(id)))
@@ -1493,11 +1528,7 @@ impl<'a> HostNow<'a> {
     /// Whether a job that asks for <need> has room there now: `fits`, with
     /// the first device it would try (`devices_to_try`) when it uses one.
     fn has_room(&self, need: Need) -> bool {
-        let device = need
-            .things
-            .simulator
-            .then(|| self.devices_to_try().next())
-            .flatten();
+        let device = self.device_for(need);
         self.fits(
             need.cores,
             Load {
@@ -1551,27 +1582,39 @@ impl<'a> HostNow<'a> {
         })
     }
 
-    /// Whether <waiter>, a job ahead of <ask>'s in line, keeps it off the
-    /// host: it waits for the host, unless it waits there only for a thing
-    /// that a reservation holds and that <ask>'s job does not use
-    /// (`waits_for`), keeping the cores and memory it needs there with
-    /// <ask>'s job beside it, so that what the job takes leaves the waiter's
-    /// wait as it is.
-    fn kept_by(&self, waiter: &Waiter, ask: &Ask) -> bool {
+    /// Whether <waiter>, a job ahead in line of a job that asks for <need>,
+    /// keeps that job off the host: it waits for the host, unless it waits
+    /// there only for a thing that a reservation holds and that the job does
+    /// not use (`waits_for`), keeping the cores and memory it needs there
+    /// with the job beside it, so that what the job takes leaves the waiter's
+    /// wait as it is; or unless the job runs in the simulator on a booted
+    /// device no job runs in, and the waiter waits only for memory that such
+    /// devices book (`waits_for_idle_memory`).
+    fn kept_by(&self, waiter: &Waiter, need: Need) -> bool {
         if !waiter.hosts.contains(&self.host.host) {
             return false;
         }
+        // The person's rule (decision 1219): "before shutting a simulator
+        // down, we should also see if there's any work that could be run on
+        // it first". A waiter that would have an idle device shut down for
+        // its memory lets a simulator step run on one first.
+        if need.things.simulator
+            && self.idle_device_to_take().is_some()
+            && self.waits_for_idle_memory(waiter.need())
+        {
+            return false;
+        }
         let waits = self.waits_for(waiter.things);
-        let for_a_thing = (waits.window.is_some() && ask.things.window.is_none())
-            || (waits.gradle && !ask.things.gradle)
-            || (waits.simulator && !ask.things.simulator);
+        let for_a_thing = (waits.window.is_some() && need.things.window.is_none())
+            || (waits.gradle && !need.things.gradle)
+            || (waits.simulator && !need.things.simulator);
         if !for_a_thing {
             return true;
         }
         let mut devices = self.devices_to_try();
         let waiter_device = waiter.things.simulator.then(|| devices.next()).flatten();
-        let ask_device = ask.things.simulator.then(|| devices.next()).flatten();
-        let cores_kept = self.free.saturating_sub(self.host.request(ask.cores()))
+        let ask_device = need.things.simulator.then(|| devices.next()).flatten();
+        let cores_kept = self.free.saturating_sub(self.host.request(need.cores))
             >= self.host.least(waiter.cores);
         let memory_kept = self.booked(&[
             Load {
@@ -1580,12 +1623,139 @@ impl<'a> HostNow<'a> {
                 gradle: waiter.things.gradle,
             },
             Load {
-                memory: ask.memory,
+                memory: need.memory,
                 devices: ask_device.as_slice(),
-                gradle: ask.things.gradle,
+                gradle: need.things.gradle,
             },
         ]) <= self.memory.measured.bookable();
         !(cores_kept && memory_kept)
+    }
+
+    /// Whether the host keeps its idle devices booted and shuts one down
+    /// only for a waiting job's memory: this Mac (simulator_lock.rs
+    /// `stops_idle_devices`).
+    fn yields_idle_devices(&self) -> bool {
+        !crate::simulator_lock::stops_idle_devices(&self.host.host)
+    }
+
+    /// The device a job in the simulator would take there when it is a
+    /// booted device that no reservation holds.
+    fn idle_device_to_take(&self) -> Option<String> {
+        let first = self.devices_to_try().next()?;
+        self.devices
+            .iter()
+            .any(|device| device.name == first && device.booted)
+            .then_some(first)
+    }
+
+    /// The device a job that asks for <need> would take there: the first it
+    /// tries (`devices_to_try`) when it runs in the simulator.
+    fn device_for(&self, need: Need) -> Option<String> {
+        need.things
+            .simulator
+            .then(|| self.devices_to_try().next())
+            .flatten()
+    }
+
+    /// The devices that a job that asks for <need> could have shut down
+    /// there for its memory: the booted devices whose processes run, that no
+    /// reservation holds and that the job would not take itself.
+    fn idle_to_shut_down(&self, need: Need) -> Vec<&DeviceNow> {
+        let own = self.device_for(need);
+        let held = self.held_devices();
+        self.devices
+            .iter()
+            .filter(|device| {
+                device.booted
+                    && device.memory.is_some()
+                    && !held.contains(&device.name.as_str())
+                    && own.as_deref() != Some(device.name.as_str())
+            })
+            .collect()
+    }
+
+    /// Whether a job that asks for <need> waits there only for memory that
+    /// idle devices book: the host shuts its idle devices down for memory
+    /// (`yields_idle_devices`), the job has the cores it starts with and
+    /// none of its things is held against it (`waits_for`), its memory does
+    /// not fit, and it could fit with the devices it could have shut down
+    /// (`idle_to_shut_down`) gone. A device that shuts down frees at most
+    /// what its processes use, so a job that would not fit with all of that
+    /// freed has no device shut down.
+    fn waits_for_idle_memory(&self, need: Need) -> bool {
+        if !self.yields_idle_devices()
+            || self.free < self.host.least(need.cores)
+            || self.waits_for(need.things) != Things::default()
+        {
+            return false;
+        }
+        let device = self.device_for(need);
+        let load = Load {
+            memory: need.memory,
+            devices: device.as_slice(),
+            gradle: need.things.gradle,
+        };
+        if self.memory_fits(load) {
+            return false;
+        }
+        let freed: u64 = self
+            .idle_to_shut_down(need)
+            .iter()
+            .filter_map(|device| device.memory)
+            .sum();
+        freed > 0 && self.booked(&[load]).saturating_sub(freed) <= self.memory.measured.bookable()
+    }
+
+    /// Whether <waiter> runs in the simulator and would start there now on a
+    /// booted device that no job runs in: the host has room for it with that
+    /// device (`has_room`), and no job ahead of it in <waiting> keeps it off
+    /// (`kept_by`).
+    fn runs_on_an_idle_device(&self, waiter: &Waiter, waiting: &[Waiter]) -> bool {
+        waiter.things.simulator
+            && waiter.hosts.contains(&self.host.host)
+            && self.idle_device_to_take().is_some()
+            && self.has_room(waiter.need())
+            && !waiting
+                .iter()
+                .filter(|ahead| ahead.order() < waiter.order())
+                .any(|ahead| self.kept_by(ahead, waiter.need()))
+    }
+
+    /// The devices that the job that asks for <need> and stands at <mine> in
+    /// line may shut down there to make room for itself, the one no run has
+    /// used for longest first, of which it shuts down the first it can
+    /// lease: those it could have shut down (`idle_to_shut_down`) when it
+    /// waits only for memory that idle devices book (`waits_for_idle_memory`)
+    /// and no other job of <waiting> would start on an idle device there
+    /// (`runs_on_an_idle_device`); none otherwise.
+    ///
+    /// The person's rules for this Mac (decision 1219): "a device is never
+    /// shut down for being idle"; "before shutting a device down, builds
+    /// runs any waiting iOS simulator step that could use it there first";
+    /// "only when no waiting step can use it does builds shut it down, and
+    /// only when a waiting job cannot fit otherwise, the device idle longest
+    /// first".
+    fn devices_to_shut_down(
+        &self,
+        need: Need,
+        mine: (Priority, u128, i32, u64),
+        waiting: &[Waiter],
+    ) -> Vec<&DeviceNow> {
+        if !self.waits_for_idle_memory(need)
+            || waiting.iter().any(|waiter| {
+                waiter.order() != mine && self.runs_on_an_idle_device(waiter, waiting)
+            })
+        {
+            return Vec::new();
+        }
+        let mut devices = self.idle_to_shut_down(need);
+        devices.sort_by_key(|device| {
+            (
+                device.idle_since,
+                crate::simulator::device_number(&device.name),
+            )
+        });
+        devices
     }
 
     /// The things of <things> that a reservation holds there in a way that
@@ -1687,7 +1857,7 @@ fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Resul
                 host,
                 &device,
                 ask.what,
-                crate::host_lock::Descriptor::Inherited,
+                crate::simulator_lock::LeaseFor::Run,
             )? {
                 Ok(lease) => {
                     holds.devices.push(lease);
@@ -2226,6 +2396,11 @@ fn reserve_stopping_within(
     // after any reading wakes the next wait, and a lock that a pass watches
     // keeps its one watching thread through the later passes.
     let change = crate::lock_wake::Change::start(&dir)?;
+    let need = Need {
+        cores: ask.cores(),
+        memory: ask.memory,
+        things: ask.things,
+    };
     loop {
         let memories = read_memories(ask)?;
         // Read for a job that may book more than it asks for alone.
@@ -2236,6 +2411,8 @@ fn reserve_stopping_within(
         let exits: Vec<i32>;
         let unrecorded: Unrecorded;
         let booked: Option<(Reservation, Vec<Held>)>;
+        // The device the job has shut down, held while it shuts down.
+        let mut shutting: Option<(Reservation, ShutDown)> = None;
         {
             let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
             let ledger = read_locked(&dir, &lock)?;
@@ -2255,7 +2432,7 @@ fn reserve_stopping_within(
             }
             let open: Vec<&HostNow> = now
                 .iter()
-                .filter(|now| !ahead.iter().any(|waiter| now.kept_by(waiter, ask)))
+                .filter(|now| !ahead.iter().any(|waiter| now.kept_by(waiter, need)))
                 .collect();
             // Read under the ledger's lock, which `pause::set` takes too, so
             // a job that waits in line when builds is paused books nothing.
@@ -2333,9 +2510,14 @@ fn reserve_stopping_within(
                     unrecorded = Vec::new();
                 }
                 Err(files) => {
+                    if paused.is_none() && !ask.standing.person {
+                        shutting =
+                            hold_to_shut_down(places, (&dir, &ledger), ask, (need, mine), &open)?;
+                    }
                     let now_seconds = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
-                    if said.is_none_or(|at| now_seconds - at >= SAY_EVERY_SECONDS)
-                        || paused.is_some() != said_paused
+                    if shutting.is_none()
+                        && (said.is_none_or(|at| now_seconds - at >= SAY_EVERY_SECONDS)
+                            || paused.is_some() != said_paused)
                     {
                         said = Some(now_seconds);
                         said_paused = paused.is_some();
@@ -2357,6 +2539,21 @@ fn reserve_stopping_within(
                     unrecorded = files;
                 }
             }
+        }
+        if let Some((hold, shut)) = shutting {
+            // The hold keeps every job off the device while it shuts down,
+            // and its end wakes the jobs that wait.
+            (ask.shut_down)(&shut).map_err(|error| {
+                crate::fail::Fail::Message(format!(
+                    "{} could not shut down {}'s idle simulator device {} to make room for itself: {}",
+                    ask.what,
+                    shut.host,
+                    shut.device,
+                    error.text()
+                ))
+            })?;
+            drop(hold);
+            continue;
         }
         if let Some((reservation, victims)) = booked {
             drop(pending);
@@ -2390,6 +2587,83 @@ fn reserve_stopping_within(
             return Ok(None);
         }
     }
+}
+
+/// The device that <ask>'s job, which stands at <mine> in line and asks for
+/// <need>, shuts down on one of the hosts of <open>, which no job ahead of it
+/// keeps it off, to make room for itself (`HostNow::devices_to_shut_down`):
+/// the first it can lease, held by a reservation of `Use::Upkeep` in the
+/// ledger of <dir>, <ledger>, whose lock the caller holds, so that no job
+/// takes it meanwhile. None when it shuts none down. The job passes over a
+/// device that a process outside the ledger leases, such as a test run whose
+/// builds process ended, since that process uses it.
+fn hold_to_shut_down(
+    places: &Places,
+    (dir, ledger): (&Path, &Ledger),
+    ask: &Ask,
+    (need, mine): (Need, (Priority, u128, i32, u64)),
+    open: &[&HostNow],
+) -> Result<Option<(Reservation, ShutDown)>> {
+    let what = format!("{}'s shutdown of an idle simulator device", ask.what);
+    let found = open.iter().find_map(|now| {
+        now.devices_to_shut_down(need, mine, &ledger.waiting)
+            .into_iter()
+            .find_map(|device| {
+                match crate::simulator_lock::try_take(
+                    places,
+                    &now.host.host,
+                    &device.name,
+                    &what,
+                    crate::simulator_lock::LeaseFor::Look,
+                ) {
+                    Ok(Ok(lease)) => Some(Ok((*now, device, lease))),
+                    Ok(Err(_)) => None,
+                    Err(error) => Some(Err(error)),
+                }
+            })
+    });
+    let Some(found) = found else {
+        return Ok(None);
+    };
+    let (now, device, lease) = found?;
+    let hold = upkeep_hold(
+        dir,
+        &now.host.host,
+        &what,
+        Holds {
+            devices: vec![lease],
+            ..Holds::default()
+        },
+    )?;
+    let idle = match device.idle_since {
+        Some(at) => format!(
+            "it has been idle longest: no run has used it since {}",
+            crate::text::local_second(
+                at.duration_since(std::time::UNIX_EPOCH)
+                    .map(|elapsed| elapsed.as_secs() as i64)
+                    .unwrap_or(0)
+            )
+        ),
+        None => "no run has leased it".to_string(),
+    };
+    let bookable = now.memory.measured.bookable();
+    let why = format!(
+        "the job waits for memory: it books {}, {} has {} of its {} of bookable memory unbooked, no waiting simulator step can run on {}, and {idle}",
+        crate::text::human_bytes(ask.memory),
+        now.host.host,
+        crate::text::human_bytes(bookable.saturating_sub(now.booked(&[]))),
+        crate::text::human_bytes(bookable),
+        device.name,
+    );
+    Ok(Some((
+        hold,
+        ShutDown {
+            host: now.host.host.clone(),
+            device: device.name.clone(),
+            by: ask.what.to_string(),
+            why,
+        },
+    )))
 }
 
 /// The words after a job's memory that name the things it uses: ", and a
@@ -2473,7 +2747,13 @@ pub fn hold_free(
             left.push((device.clone(), Left::Reserved(held.what.clone())));
             continue;
         }
-        match crate::simulator_lock::try_take(places, host, device, what, looked)? {
+        match crate::simulator_lock::try_take(
+            places,
+            host,
+            device,
+            what,
+            crate::simulator_lock::LeaseFor::Look,
+        )? {
             Ok(lease) => holds.devices.push(lease),
             Err(_) => left.push((device.clone(), Left::Leased)),
         }
@@ -2494,6 +2774,18 @@ pub fn hold_free(
     {
         holds.gradle = Some(held);
     }
+    Ok(Upkeep {
+        hold: upkeep_hold(&dir, host, what, holds)?,
+        left,
+        device_waiters,
+    })
+}
+
+/// The reservation of `Use::Upkeep` on <host> for <what> that holds
+/// <holds>, written to the ledger's folder <dir> under its lock, which the
+/// caller holds: it books nothing, and its drop lets each lock go, then
+/// takes the folder's lock to remove its record.
+fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reservation> {
     let pid = std::process::id();
     let number = MADE.fetch_add(1, Ordering::SeqCst);
     let path = dir.join(format!("reserved.{pid}.{number}"));
@@ -2512,19 +2804,15 @@ pub fn hold_free(
         suspension: None,
     };
     crate::whole_file::write(&path, held.record())?;
-    Ok(Upkeep {
-        hold: Reservation {
-            path,
-            host: host.to_string(),
-            cores: 0,
-            holds,
-            suspended: Arc::new(Suspended::default()),
-            lowered: false,
-            ending: Arc::new(AtomicBool::new(false)),
-            watcher: None,
-        },
-        left,
-        device_waiters,
+    Ok(Reservation {
+        path,
+        host: host.to_string(),
+        cores: 0,
+        holds,
+        suspended: Arc::new(Suspended::default()),
+        lowered: false,
+        ending: Arc::new(AtomicBool::new(false)),
+        watcher: None,
     })
 }
 

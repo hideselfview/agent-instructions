@@ -578,6 +578,9 @@ pub fn reserve_among(
             preferred,
             memory_of: &|name| reservations::HostMemory::of(places, ssh, asked_host(name)),
             stopper: &|name| crate::job_signal::Over::on(places, ssh, asked_host(name)),
+            shut_down: &|shut| {
+                crate::simulator_lock::shut_down_idle(places, ssh, asked_host(&shut.host), shut)
+            },
         },
         say,
         &crate::lock::takeover_stopped,

@@ -86,6 +86,7 @@ fn window(
                 })
             },
             stopper: &|_| crate::job_signal::Recording::standing_by(),
+            shut_down: &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
         },
         announce,
         stopped,
