@@ -151,9 +151,10 @@ The spec uses these words:
   can run there only while the host's pressure level reads normal. Jobs that
   wait start in line order, and no job takes a host that a job ahead of it waits
   for. A simulator or shots step starts once its host has the cores of one
-  device free, and takes each other device it may boot whose cores the host has
-  free when builds places it, so it never waits in line for devices it can run
-  without.
+  device free, and takes each other device it may boot only from the host's free
+  cores that no waiting job there can use, so extra devices fill a host that
+  would sit idle and never hold other work back. A host keeps one device for
+  each 4 of its cores, and at least one.
 - `builds pause --why TEXT` holds every new job and `builds resume` ends the
   hold. While builds is paused, each cargo run, app build step and other job
   that asks for cores, except the person's own job (below), waits on its host

@@ -406,11 +406,14 @@ impl Ask<'_> {
         self.simulators.min(1)
     }
 
-    /// The devices the job takes on a host where it got <cores> cores: the
-    /// most they cover, up to `simulators`, and at least `fewest_devices`.
-    fn devices(&self, cores: u32) -> usize {
+    /// The devices the job takes on a host where it got <cores> cores, of
+    /// which <spare> are cores that no job waiting there can use: the first
+    /// device, and each other one that the cores left after it cover from
+    /// the spare ones, up to `simulators`, and at least `fewest_devices`.
+    fn devices(&self, cores: u32, spare: u32) -> usize {
+        let others = cores.min(spare).saturating_sub(self.per_device()) / self.per_device();
         self.simulators
-            .min((cores / self.per_device()) as usize)
+            .min(1 + others as usize)
             .max(self.fewest_devices())
     }
 }
@@ -695,6 +698,8 @@ pub struct Waiter {
     pub priority: Priority,
     pub job: Job,
     pub what: String,
+    /// The cores it asks for, before a host's own cores cap them.
+    pub cores: u32,
     /// The hosts that can take it.
     pub hosts: Vec<String>,
 }
@@ -871,8 +876,9 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     suspension,
                 });
             }
-            (Name::Waiting { joined, number }, [priority, job, what, hosts]) => {
-                let (Some(job), Some(priority)) = (Job::parse(job), Priority::parse(priority))
+            (Name::Waiting { joined, number }, [priority, job, cores, what, hosts]) => {
+                let (Some(job), Some(priority), Ok(cores)) =
+                    (Job::parse(job), Priority::parse(priority), cores.parse())
                 else {
                     fail!("{} is not a waiting job: {text:?}", path.display());
                 };
@@ -882,6 +888,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     number,
                     priority,
                     job,
+                    cores,
                     what: what.to_string(),
                     hosts: hosts.split(',').map(str::to_string).collect(),
                 });
@@ -949,16 +956,19 @@ struct Room<'a> {
     /// Whether the host admits a job now: no job holds a reservation there,
     /// or its memory pressure is normal.
     admits: bool,
+    /// The unreserved cores that no job behind the ask in line can use: those
+    /// the host has left after the cores that each such job takes there.
+    spare: u32,
 }
 
 /// What each host of <ask> that no job ahead in line waits for (<taken>)
-/// has for the job, given the reservations of <ledger> and the memory
-/// pressure of each host (<pressures>).
+/// has for the job, given the reservations of <ledger>, the jobs <behind> the
+/// ask in line, and the memory pressure of each host (<pressures>).
 fn rooms<'a>(
     ask: &'a Ask,
     ledger: &Ledger,
     pressures: &HashMap<String, Pressure>,
-    taken: &[&str],
+    (taken, behind): (&[&str], &[&Waiter]),
 ) -> Vec<Room<'a>> {
     let reserved = ledger.reserved_on();
     ask.hosts
@@ -976,6 +986,13 @@ fn rooms<'a>(
                 free,
                 cores: free >= host.least(ask.cores(ask.fewest_devices())),
                 admits: used.is_none() || normal,
+                spare: free.saturating_sub(
+                    behind
+                        .iter()
+                        .filter(|waiter| waiter.hosts.contains(&host.host))
+                        .map(|waiter| host.request(waiter.cores))
+                        .sum(),
+                ),
             }
         })
         .collect()
@@ -1016,7 +1033,7 @@ fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32, usize)> {
                     _ => Some(next),
                 })
         })?;
-    let devices = ask.devices(*got);
+    let devices = ask.devices(*got, room.spare);
     Some((
         room.host.host.clone(),
         (*got).min(ask.cores(devices)),
@@ -1061,6 +1078,7 @@ fn bump(ask: &Ask, ledger: &Ledger, rooms: &[Room]) -> Option<((String, u32, usi
         free: room.free + gained,
         cores: true,
         admits: true,
+        spare: room.spare + gained,
     };
     let placed = place(ask, std::slice::from_ref(&adjusted))?;
     Some((placed, victims.into_iter().cloned().collect()))
@@ -1437,9 +1455,10 @@ fn reserve_polling(
     crate::whole_file::write(
         &waiting,
         format!(
-            "{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\n",
             ask.standing.priority.word(),
             ask.job.word(),
+            ask.cores(ask.fewest_devices()),
             field(ask.what),
             hosts.join(",")
         ),
@@ -1471,7 +1490,12 @@ fn reserve_polling(
                 .iter()
                 .flat_map(|waiter| waiter.hosts.iter().map(String::as_str))
                 .collect();
-            let rooms = rooms(ask, &ledger, &pressures, &taken);
+            let behind: Vec<&Waiter> = ledger
+                .waiting
+                .iter()
+                .filter(|waiter| waiter.order() > mine)
+                .collect();
+            let rooms = rooms(ask, &ledger, &pressures, (&taken, &behind));
             // Read under the ledger's lock, which `pause::set` takes too, so
             // a job that waits in line when builds is paused books nothing.
             // A person's job runs through the pause.

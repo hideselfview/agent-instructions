@@ -487,7 +487,7 @@ fn a_host_admits_a_job_only_at_normal_pressure() {
     };
     let admits = |ledger: &Ledger, pressure: Pressure| {
         let pressures = HashMap::from([("mac".to_string(), pressure)]);
-        rooms(&asked, ledger, &pressures, &[])[0].admits
+        rooms(&asked, ledger, &pressures, (&[], &[]))[0].admits
     };
     assert!(admits(&running, Pressure::Normal));
     assert!(!admits(&running, Pressure::Warning));
@@ -563,16 +563,46 @@ fn a_step_reserves_the_cores_of_each_simulator_device_it_may_boot() {
     assert_eq!((held.cores, held.devices), (3 * JOB_CORES, 3));
 }
 
-/// A shots step that may boot three devices, on a host whose other cores
-/// beside a cargo run's 4 cover two, starts with those two.
-#[test]
-fn a_simulator_step_starts_with_the_devices_its_free_cores_cover() {
-    let scratch = Scratch::new("cores-some-devices");
+/// A cargo run that waits behind every job placed now: its record in the
+/// ledger, which a test wrote.
+fn queue_cargo(places: &Places, host: &str) {
+    let dir = dir_of(places);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!(
+            "waiting.{:040}.{}.0",
+            u128::MAX,
+            std::process::id()
+        )),
+        format!("normal\tcargo\t4\ta test\t{host}\n"),
+    )
+    .unwrap();
+}
+
+/// The devices that a shots step of three takes on a host of <cores> cores
+/// that <held> cargo runs hold, with a cargo run queued when <queued> is set.
+fn shots_devices(name: &str, cores: u32, held: usize, queued: bool) -> usize {
+    let scratch = Scratch::new(name);
     let places = scratch.places();
-    let hosts = [capacity("mac", 12)];
-    let _cargo = take(&places, &ask(Job::Cargo, &hosts, None));
-    let held = take_at_once(&places, &hosts, (Job::Simulator, 3), Pressure::Normal);
-    assert_eq!((held.cores, held.devices), (2 * JOB_CORES, 2));
+    let hosts = [capacity("mac", cores)];
+    let _running: Vec<_> = (0..held)
+        .map(|_| take(&places, &ask(Job::Cargo, &hosts, None)))
+        .collect();
+    if queued {
+        queue_cargo(&places, "mac");
+    }
+    take_at_once(&places, &hosts, (Job::Simulator, 3), Pressure::Normal).devices
+}
+
+/// A shots step takes extra devices only from cores that no waiting job can
+/// use: an idle host with nothing queued gives all three, a queued cargo run
+/// keeps its cores, and a host with two cargo runs gives the one device its
+/// free cores hold.
+#[test]
+fn a_shots_step_takes_extra_devices_only_from_cores_no_waiting_job_can_use() {
+    assert_eq!(shots_devices("devices-idle", 14, 0, false), 3);
+    assert_eq!(shots_devices("devices-queued", 14, 0, true), 2);
+    assert_eq!(shots_devices("devices-busy", 14, 2, false), 1);
 }
 
 /// A job books its number of cores, and a simulator job books it for each
