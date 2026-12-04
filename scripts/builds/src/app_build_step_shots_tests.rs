@@ -70,6 +70,7 @@ fn step(name: &str, kind: StepKind, shots: Option<ShotsUse>) -> StepRecord {
         at_merge_base: None,
         result: StepResult::Passed,
         shots,
+        usage: None,
     }
 }
 

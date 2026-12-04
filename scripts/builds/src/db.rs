@@ -183,6 +183,10 @@ pub const ITEM_WAIT_FOREIGN_PART: &str = include_str!("lists/item_wait_foreign.s
 /// (app_build_bases.sql); the schema holds it after the items' foreign waits.
 pub const APP_BUILD_BASES_PART: &str = include_str!("app_build_bases.sql");
 
+/// What each app build step used (app_build_step_usage.sql); the schema
+/// holds it after the index of the calls that kept a finding open.
+pub const APP_BUILD_STEP_USAGE_PART: &str = include_str!("app_build_step_usage.sql");
+
 /// Each part of the schema, in the order the schema holds them: the lists'
 /// tables, then the hook stats', then the app-build timings', then the review's, then the hook checks'
 /// starting loads, then the cargo runs', then
@@ -197,7 +201,7 @@ pub const APP_BUILD_BASES_PART: &str = include_str!("app_build_bases.sql");
 /// review's cap. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 49] = [
+const SCHEMA_PARTS: [&str; 50] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -247,6 +251,7 @@ const SCHEMA_PARTS: [&str; 49] = [
     ITEM_WAIT_FOREIGN_PART,
     APP_BUILD_BASES_PART,
     REVIEW_KEPT_OPEN_FINDING_PART,
+    APP_BUILD_STEP_USAGE_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -301,11 +306,18 @@ pub fn schema() -> String {
     SCHEMA.to_string()
 }
 
+/// The schema as it was before builds recorded what each app build step
+/// used.
+#[cfg(test)]
+pub fn schema_before_step_usage() -> String {
+    schema().replacen(&format!("\n{APP_BUILD_STEP_USAGE_PART}"), "", 1)
+}
+
 /// The schema as it was before builds indexed the calls that kept a finding
 /// open.
 #[cfg(test)]
 pub fn schema_before_kept_open_finding() -> String {
-    schema().replacen(&format!("\n{REVIEW_KEPT_OPEN_FINDING_PART}"), "", 1)
+    schema_before_step_usage().replacen(&format!("\n{REVIEW_KEPT_OPEN_FINDING_PART}"), "", 1)
 }
 
 /// The stamp of today's schema (`STAMP`).

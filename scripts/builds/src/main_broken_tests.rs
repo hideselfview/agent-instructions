@@ -44,6 +44,7 @@ fn record(scratch: &Scratch, at: i64, lane: Lane, commit: &str, error: Option<&s
             None => StepResult::Passed,
         },
         shots: None,
+        usage: None,
     };
     let run = RunRecord {
         started_at: at,

@@ -686,6 +686,14 @@ or shots shown in a window, may run on this Mac, and its windows may then show
 on the person's screen and take their keyboard focus (decision #485 of project
 builds).
 
+The `builds programs hold` that runs each step on its host reads the host's
+processes each second and measures the CPU time and the most memory of every
+process the step starts, the app under test, the simulator devices it runs in
+and the Gradle daemons it uses included, and the memory of each device and of
+the Gradle daemons when the step began and at most while it ran. After each
+step, the lane prints these figures with the step's time, and builds records
+them with the step (`builds item times`).
+
 A lane holds a step, and keeps its checkout and its place, while its host
 cannot run the step, and prints why:
 

@@ -483,6 +483,7 @@ impl ShotsLanding {
                     wall_ms: 1,
                     result,
                     shots: None,
+                    usage: None,
                 })
                 .collect(),
             base: None,
@@ -799,6 +800,7 @@ fn a_landing_is_judged_over_its_own_commits() {
             wall_ms: 1,
             result: StepResult::Passed,
             shots: None,
+            usage: None,
         }],
         base: None,
     };
@@ -981,6 +983,7 @@ fn a_rebase_that_keeps_every_patch_keeps_the_branchs_app_build() {
             wall_ms: 1,
             result: StepResult::Passed,
             shots: None,
+            usage: None,
         }],
         base: None,
     };
@@ -1130,6 +1133,7 @@ fn land_refuses_a_branch_whose_builds_skipped_the_classes_its_paths_need() {
             wall_ms: 1,
             result: StepResult::Passed,
             shots: None,
+            usage: None,
         };
         let run = crate::app_timing::RunRecord {
             started_at: at,

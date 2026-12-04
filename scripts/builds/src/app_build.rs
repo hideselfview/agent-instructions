@@ -1032,16 +1032,27 @@ fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
 /// (xcodebuild's `-jobs`, Gradle's `--max-workers`, the test threads), and
 /// within which the step's `builds cargo` runs compile. The device goes in
 /// `BUILDS_SIMULATOR`. With the reservation's id, they tell the host which
-/// processes are the step's (job_signal.rs).
+/// processes are the step's (job_signal.rs), and with
+/// `step_meter::GRADLE_VARIABLE` for a step that <uses_gradle>, which warm
+/// things the step's hold measures (step_meter.rs).
 fn step_variables(
     reservation: &crate::reservations::Reservation,
     simulator: Option<&str>,
+    uses_gradle: bool,
 ) -> Vec<(&'static str, String)> {
+    let gradle = uses_gradle.then(|| (crate::step_meter::GRADLE_VARIABLE, "1".to_string()));
     reservation
         .variables()
         .into_iter()
         .chain(simulator.map(|udid| (crate::simulator::VARIABLE, udid.to_string())))
+        .chain(gradle)
         .collect()
+}
+
+/// Whether <step> of <kind> uses the Gradle daemons, which it holds the
+/// host's Gradle lock for while it runs.
+fn uses_gradle(step: &Step, kind: StepKind) -> bool {
+    job_of(step, kind) == crate::reservations::Job::Gradle
 }
 
 /// The steps that run in the checkout <top> here, with the Xcode settings file
@@ -1131,7 +1142,7 @@ impl StepRunner for LocalSteps<'_> {
             keep,
             self.xcode_settings,
             self.checkout,
-            &step_variables(reservation, simulator),
+            &step_variables(reservation, simulator, uses_gradle(step, kind)),
             self.programs,
         );
         if kind == StepKind::Shots {
@@ -1273,7 +1284,7 @@ fn run_steps_with(
         else {
             return Ok(Ended::Stopped);
         };
-        let _gradle = if job_of(step, kind) == crate::reservations::Job::Gradle {
+        let _gradle = if uses_gradle(step, kind) {
             let Some(lock) = held.using_gradle(&step.name)? else {
                 return Ok(Ended::Stopped);
             };
@@ -1314,11 +1325,18 @@ fn run_steps_with(
         let read = StepRead::default();
         let reused = ReusedRead::default();
         let times = crate::test_times::TestTimes::default();
-        let (failures, pictures, timed) = (read.each_line(), reused.each_line(), times.each_line());
+        let usage = crate::app_build_step_usage::UsageRead::default();
+        let (failures, pictures, timed, measured) = (
+            read.each_line(),
+            reused.each_line(),
+            times.each_line(),
+            usage.each_line(),
+        );
         let each: lock::EachLine = Arc::new(move |text: &str| {
             failures(text);
             pictures(text);
             timed(text);
+            measured(text);
         });
         let outcome = runner.run(
             step,
@@ -1371,6 +1389,15 @@ fn run_steps_with(
             Err(_) => StepResult::Failed(read.failure()),
         };
         let mut record = timer.finish(&step.name, kind, result);
+        record.usage = step_usage(&step.name, &usage, &reservation.host, simulator.as_ref());
+        if let Some(used) = &record.usage {
+            note(format!(
+                "step {} took {}, {}",
+                step.name,
+                crate::hook_stats::seconds(record.wall_ms),
+                used.words()
+            ));
+        }
         let captures = is_capture(&step.name);
         if kind == StepKind::Shots || captures {
             // A step that ended before its run finished counted no
@@ -1448,6 +1475,32 @@ fn run_steps_with(
     match ran_past {
         Some(code) => Err(Fail::Exit(code)),
         None => Ok(Ended::Finished),
+    }
+}
+
+/// What step <name> used, from the figures its hold printed to <usage>, on
+/// <host> in the leased simulator device <simulator> (its lease and id);
+/// None when the hold printed none, such as for a step that ran past its
+/// limit, or figures that do not read, which the function says.
+fn step_usage(
+    name: &str,
+    usage: &crate::app_build_step_usage::UsageRead,
+    host: &str,
+    simulator: Option<&(crate::simulator_lock::Lease, String)>,
+) -> Option<crate::app_build_step_usage::StepUsage> {
+    let devices: Vec<(String, String)> = simulator
+        .map(|(lease, udid)| (lease.device(), udid.clone()))
+        .into_iter()
+        .collect();
+    let read = usage
+        .measured()?
+        .and_then(|measured| crate::app_build_step_usage::StepUsage::of(measured, host, &devices));
+    match read {
+        Ok(used) => Some(used),
+        Err(why) => {
+            note(format!("step {name} has no record of what it used: {why}"));
+            None
+        }
     }
 }
 
@@ -1636,7 +1689,11 @@ fn run_remote_step(
             ]
         })
         .unwrap_or_default();
-    variables.extend(step_variables(reservation, simulator));
+    variables.extend(step_variables(
+        reservation,
+        simulator,
+        uses_gradle(step, kind),
+    ));
     let held = reservation.niced(with_variables(held, &variables));
     let kept = lock::Captured::default();
     let keep = keep_for(kind, &kept, fault, read, reservation);

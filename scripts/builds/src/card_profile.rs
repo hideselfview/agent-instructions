@@ -674,6 +674,7 @@ fn read_app_builds(
             leaf: true,
         });
         let mut said = crate::app_build_step_failure::read(db, id)?;
+        let mut used = crate::app_build_step_usage::read(db, id)?;
         let mut steps = db
             .prepare(
                 "SELECT position, name, started_at, wall_ms, result FROM app_build_steps \
@@ -708,13 +709,18 @@ fn read_app_builds(
                     state: built.clone(),
                 });
             }
+            // A measured step names the host it ran on and what it used.
+            let (host, detail) = match used.remove(&(position as u32)) {
+                Some(usage) => (usage.host.clone(), format!("{result}; {}", usage.words())),
+                None => (host.clone(), result),
+            };
             card.steps.push(Step {
                 kind: Kind::AppBuildStep,
                 name: format!("app build {lane} {name}"),
                 start,
                 end: start + (wall_ms + 999) / 1000,
-                host: Some(host.clone()),
-                detail: result,
+                host: Some(host),
+                detail,
                 attributed: true,
                 leaf: true,
             });

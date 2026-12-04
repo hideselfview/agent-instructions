@@ -10,9 +10,10 @@
 //! before it took a checkout (a wait after a takeover included), the checkout,
 //! the ref and the claim of the worktree the caller ran in, how it ended
 //! (passed, failed, or stopped by a stop signal), and for each step its start,
-//! wall time, CPU time and result. It is written once, when the run ends, in
-//! one transaction. A write that fails is a warning and changes
-//! nothing about the build's result, as with the hook's record.
+//! wall time and result, and what it used (app_build_step_usage.rs). It is
+//! written once, when the run ends, in one transaction. A write that fails
+//! is a warning and changes nothing about the build's result, as with the
+//! hook's record.
 //!
 //! A step's figures count only its passing runs: the time of a failed,
 //! timed-out or stopped step says nothing about how long the step takes. A
@@ -138,6 +139,10 @@ pub struct StepRecord {
     /// What a shots step used (app_build_step_shots.rs); None for any other
     /// step.
     pub shots: Option<crate::app_build_step_shots::ShotsUse>,
+    /// The CPU time and memory the step used, as its hold measured them
+    /// (app_build_step_usage.rs); None for a step whose hold printed no
+    /// figures.
+    pub usage: Option<crate::app_build_step_usage::StepUsage>,
 }
 
 /// One lane's run, as `record` writes it.
@@ -224,6 +229,7 @@ impl Timer {
             at_merge_base: None,
             result,
             shots: None,
+            usage: None,
         }
     }
 }
@@ -400,6 +406,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     }
     crate::app_build_step_failure::record(&tx, id, &run.steps)?;
     crate::app_build_step_shots::record(&tx, id, &run.steps)?;
+    crate::app_build_step_usage::record(&tx, id, &run.steps)?;
     if let Some(base) = &run.base {
         crate::app_build_bases::record(&tx, id, base)?;
     }
@@ -414,7 +421,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
 }
 
 /// A step's columns as `read_run` reads them: name, kind, start, wall time,
-/// CPU time, whether it ran at the merge base, and result.
+/// whether it ran at the merge base, and result.
 type StepRow = (String, String, i64, i64, Option<bool>, String);
 
 /// The one run the database at <path> records, as `record` wrote it: what a
@@ -504,6 +511,7 @@ pub fn read_run(
     };
     let mut said = crate::app_build_step_failure::read(&conn, id)?;
     let mut used = crate::app_build_step_shots::read(&conn, id)?;
+    let mut measured = crate::app_build_step_usage::read(&conn, id)?;
     let steps: Vec<StepRow> = conn
         .prepare(
             "SELECT name, kind, started_at, wall_ms, at_merge_base, result FROM app_build_steps
@@ -548,6 +556,7 @@ pub fn read_run(
             at_merge_base,
             result,
             shots: used.remove(&(position as u32)),
+            usage: measured.remove(&(position as u32)),
         });
     }
     Ok(run)

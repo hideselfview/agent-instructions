@@ -259,7 +259,10 @@ pub fn remove_others(home: &Path, also: &[String]) -> Result<()> {
 /// the root of the step's processes, which the job's environment marks: the
 /// host reads the environment of a builds program, unlike that of the Apple
 /// programs a step's script runs (job_signal.rs). A lane runs each step this
-/// way, with Xcode's settings for <system>'s Xcode.
+/// way, with Xcode's settings for <system>'s Xcode. For a step of a job, whose
+/// environment names its reservation, this process measures what the step
+/// uses while it runs and prints the figures once the command ends
+/// (step_meter.rs).
 pub fn cmd_programs(
     places: &crate::places::Places,
     system: &crate::system::System,
@@ -276,13 +279,32 @@ pub fn cmd_programs(
     let (_kept, path) = pinned.for_exec(std::env::var_os("PATH").as_deref())?;
     let here = std::env::current_dir().context(|| "reading the step's folder".to_string())?;
     let xcode_cache = crate::xcode_cache::settings_for(places, system, &here)?;
+    let watch = crate::step_meter::Watch::of_step(
+        std::process::id() as i32,
+        &here,
+        crate::app_timing::now(),
+    )?;
     crate::output::finish();
-    let status = std::process::Command::new(&command[0])
+    let mut child = std::process::Command::new(&command[0])
         .args(&command[1..])
         .env("PATH", path)
         .env(crate::xcode_cache::ENV, xcode_cache)
-        .status()
+        .spawn()
         .context(|| format!("running {}", command[0]))?;
+    let meter = watch.map(crate::step_meter::start).transpose()?;
+    let status = child
+        .wait()
+        .context(|| format!("waiting for {}", command[0]))?;
+    // A meter that fails leaves the step with no figures and its own
+    // status, as a record that fails to write leaves an app build's result.
+    match meter.map(crate::step_meter::Running::finish) {
+        Some(Ok(measured)) => crate::output::answer(format!("{}\n", measured.line())),
+        Some(Err(error)) => crate::output::note(format!(
+            "builds could not measure what the step used: {}",
+            error.text()
+        )),
+        None => {}
+    }
     std::process::exit(crate::fail::exit_code(status))
 }
 

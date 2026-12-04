@@ -14,6 +14,7 @@ fn step(name: &str, result: StepResult) -> StepRecord {
         wall_ms: 10,
         result,
         shots: None,
+        usage: None,
     }
 }
 

@@ -2002,6 +2002,7 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
             wall_ms: 1,
             result,
             shots: None,
+            usage: None,
         };
         let run = RunRecord {
             started_at: 5,
@@ -2821,7 +2822,7 @@ fn a_step_runs_with_its_reservation_and_its_simulator_device() {
     let reservation =
         crate::reservations::Reservation::for_test(PathBuf::from("reserved.7.2"), "local", 2);
     assert_eq!(
-        step_variables(&reservation, Some("A1")),
+        step_variables(&reservation, Some("A1"), false),
         [
             ("BUILDS_CORES", "2".to_string()),
             ("BUILDS_RESERVATION", "7.2".to_string()),
@@ -2836,10 +2837,26 @@ fn a_step_in_no_simulator_device_names_none() {
     let reservation =
         crate::reservations::Reservation::for_test(PathBuf::from("reserved.7.2"), "local", 2);
     assert_eq!(
-        step_variables(&reservation, None),
+        step_variables(&reservation, None, false),
         [
             ("BUILDS_CORES", "2".to_string()),
             ("BUILDS_RESERVATION", "7.2".to_string()),
+        ]
+    );
+}
+
+/// A step that uses the Gradle daemons tells its hold so, which measures
+/// them as the step's.
+#[test]
+fn a_gradle_step_tells_its_hold_it_uses_the_daemons() {
+    let reservation =
+        crate::reservations::Reservation::for_test(PathBuf::from("reserved.7.2"), "local", 2);
+    assert_eq!(
+        step_variables(&reservation, None, true),
+        [
+            ("BUILDS_CORES", "2".to_string()),
+            ("BUILDS_RESERVATION", "7.2".to_string()),
+            ("BUILDS_USES_GRADLE", "1".to_string()),
         ]
     );
 }

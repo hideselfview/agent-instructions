@@ -29,6 +29,7 @@ fn run() -> RunRecord {
             wall_ms: 60_000,
             result: StepResult::Passed,
             shots: None,
+            usage: None,
         }],
         base: None,
     }

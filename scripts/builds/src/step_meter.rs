@@ -1,0 +1,480 @@
+//! What one step of an app build uses, measured on the host it runs on by the
+//! `builds programs hold` that runs the step (programs.rs): the CPU time and
+//! the most physical memory (footprint) of every process the step starts, and
+//! the footprint of each warm simulator device and Gradle daemon the step
+//! uses, before the step and at most while it runs.
+//!
+//! The hold reads every process once a second (`EVERY`). The step's processes
+//! are the hold's own tree, and the processes of this user that launchd
+//! started for the step, with everything below them: those whose environment
+//! carries the step's reservation (job_signal.rs), and those that run a
+//! program from the step's checkout, such as a Mac app under test and its
+//! test runner. The simulator device the step leases (`BUILDS_SIMULATOR`)
+//! is its `launchd_sim` and everything below it, the iOS app under test
+//! included; launchd starts it, so it is outside the step's tree. A step that
+//! uses Gradle (`GRADLE_VARIABLE`) uses the Gradle and Kotlin daemons of
+//! builds, those whose environment carries a reservation of any job, since a
+//! daemon serves the steps after the one that started it.
+//!
+//! The step's figures cover all of these at once. Its CPU time is what each
+//! process used while the hold watched: a process that ran before the step
+//! counts from the hold's first look at it, and one the step started counts
+//! whole. The kernel adds an ended process's CPU time to its parent's once
+//! the parent waits for it, so a process that ends under a parent the step
+//! counts passes its time to the parent; one that ends under any other
+//! parent, such as launchd, keeps what the last look read. The hold counts
+//! its own CPU time and memory in neither figure, only what its children
+//! used.
+//!
+//! When the step ends, the hold prints one line (`MARKER`, then the figures
+//! as JSON), which the app build reads from the step's output
+//! (app_build_step_usage.rs).
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::fail::{Context, Result};
+use crate::procs::{Process, Processes};
+
+/// How often the hold reads the processes.
+pub const EVERY: Duration = Duration::from_secs(1);
+
+/// The words that start the line of a step's figures.
+pub const MARKER: &str = "builds step usage: ";
+
+/// The variable that tells a step's hold that the step uses the Gradle
+/// daemons of builds; its value is `1`.
+pub const GRADLE_VARIABLE: &str = "BUILDS_USES_GRADLE";
+
+/// The names in a Gradle or Kotlin daemon's arguments.
+const DAEMON_WORDS: [&str; 2] = ["GradleDaemon", "KotlinCompileDaemon"];
+
+/// A warm thing a step uses.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Watched {
+    /// A simulator device, by its id.
+    Simulator(String),
+    /// The Gradle and Kotlin daemons of builds.
+    Gradle,
+}
+
+/// What a step used, as its hold measured it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Measured {
+    pub cpu_ms: u64,
+    /// The most memory the step's processes, its warm things' included, had
+    /// at once.
+    pub peak_bytes: u64,
+    pub warm: Vec<WarmMeasured>,
+}
+
+/// What one warm thing used during a step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WarmMeasured {
+    pub thing: Watched,
+    /// Its memory when the step began; None when it did not run then.
+    pub idle_bytes: Option<u64>,
+    /// The most memory it had at once while the step ran.
+    pub peak_bytes: u64,
+}
+
+impl Measured {
+    /// The line the hold prints.
+    pub fn line(&self) -> String {
+        let json = serde_json::to_string(self).expect("the figures serialize");
+        format!("{MARKER}{json}")
+    }
+
+    /// The figures <line> carries, None for a line without `MARKER`, and an
+    /// error for one whose figures do not read.
+    pub fn in_line(line: &str) -> Option<std::result::Result<Measured, String>> {
+        let (_, json) = line.split_once(MARKER)?;
+        Some(
+            serde_json::from_str(json)
+                .map_err(|error| format!("the step's figures do not read ({error}): {line}")),
+        )
+    }
+}
+
+/// What a step's hold watches.
+#[derive(Clone, Debug)]
+pub struct Watch {
+    /// The hold's pid, the root of the step's tree.
+    pub root: i32,
+    /// The user whose processes the step's are.
+    pub uid: u32,
+    /// The step's reservation id (job_signal.rs).
+    pub reservation: String,
+    /// The step's checkout, as given and with its links resolved.
+    pub checkout: Vec<PathBuf>,
+    /// The ids of the simulator devices the step leased.
+    pub simulators: Vec<String>,
+    pub gradle: bool,
+    /// When the step began, seconds since 1970.
+    pub since: i64,
+}
+
+impl Watch {
+    /// What the hold <root> that runs a step in <checkout> watches, from its
+    /// environment: None when the environment names no reservation, since only
+    /// a step of a job is measured. Fails when a variable it reads is not
+    /// text, or the checkout's links do not resolve.
+    pub fn of_step(root: i32, checkout: &Path, since: i64) -> Result<Option<Watch>> {
+        let text = |name: &str| -> Result<Option<String>> {
+            match std::env::var_os(name) {
+                None => Ok(None),
+                Some(value) => match value.into_string() {
+                    Ok(text) => Ok(Some(text)),
+                    Err(value) => crate::fail!("{name} is not text: {value:?}"),
+                },
+            }
+        };
+        let Some(reservation) = text(crate::job_signal::VARIABLE)? else {
+            return Ok(None);
+        };
+        // A step that leases no simulator device has no such variable.
+        let simulators = text(crate::simulator::VARIABLE)?.into_iter().collect();
+        let real = std::fs::canonicalize(checkout)
+            .context(|| format!("resolving {}", checkout.display()))?;
+        let mut paths = vec![checkout.to_path_buf()];
+        if real != checkout {
+            paths.push(real);
+        }
+        Ok(Some(Watch {
+            root,
+            // SAFETY: getuid reads this process's user and cannot fail.
+            uid: unsafe { libc::getuid() },
+            reservation,
+            checkout: paths,
+            simulators,
+            gradle: text(GRADLE_VARIABLE)?.as_deref() == Some("1"),
+            since,
+        }))
+    }
+
+    fn things(&self) -> Vec<Watched> {
+        let devices = self.simulators.iter().cloned().map(Watched::Simulator);
+        devices
+            .chain(self.gradle.then_some(Watched::Gradle))
+            .collect()
+    }
+}
+
+/// What the meter reads of the host's processes.
+pub trait Reader {
+    fn processes(&self) -> Result<Processes>;
+    /// The CPU seconds <pid> used itself, those of the children it waited
+    /// for, and its footprint in bytes; None when it has ended.
+    fn usage(&self, pid: i32) -> Option<Usage>;
+    fn args(&self, pid: i32) -> Option<Vec<String>>;
+    fn environment(&self, pid: i32) -> Option<Vec<OsString>>;
+}
+
+/// One process's usage, as `Reader::usage` reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Usage {
+    pub own_cpu: f64,
+    pub children_cpu: f64,
+    pub footprint: u64,
+}
+
+/// This host's processes.
+pub struct Here;
+
+impl Reader for Here {
+    fn processes(&self) -> Result<Processes> {
+        Processes::read()
+    }
+
+    fn usage(&self, pid: i32) -> Option<Usage> {
+        let (own_cpu, footprint) = crate::procs::usage(pid)?;
+        let tree = crate::procs::tree_cpu(pid)?;
+        Some(Usage {
+            own_cpu,
+            children_cpu: (tree - own_cpu).max(0.0),
+            footprint,
+        })
+    }
+
+    fn args(&self, pid: i32) -> Option<Vec<String>> {
+        crate::procs::args(pid)
+    }
+
+    fn environment(&self, pid: i32) -> Option<Vec<OsString>> {
+        crate::procs::environment(pid)
+    }
+}
+
+/// Which figures a process launchd started counts in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Step,
+    /// The warm thing at this index of the watch's things.
+    Warm(usize),
+    Outside,
+}
+
+/// A process the meter counts, by its pid and start.
+type Key = (i32, i64);
+
+/// The CPU time of a counted process: what it had when the meter first
+/// counted it, and at the last look, both its own and its waited children's.
+#[derive(Clone, Copy, Debug)]
+struct Tracked {
+    ppid: i32,
+    base: f64,
+    last: f64,
+}
+
+#[derive(Clone, Debug)]
+struct WarmPeak {
+    idle: Option<u64>,
+    peak: u64,
+}
+
+/// The figures of one step so far.
+pub struct Meter {
+    watch: Watch,
+    things: Vec<Watched>,
+    kinds: HashMap<Key, Kind>,
+    tracked: HashMap<Key, Tracked>,
+    /// The CPU seconds of counted processes that ended under a parent the
+    /// meter does not count.
+    kept: f64,
+    peak: u64,
+    warm: Vec<WarmPeak>,
+    looked: bool,
+}
+
+impl Meter {
+    pub fn new(watch: Watch) -> Meter {
+        let things = watch.things();
+        let warm = vec![
+            WarmPeak {
+                idle: None,
+                peak: 0
+            };
+            things.len()
+        ];
+        Meter {
+            watch,
+            things,
+            kinds: HashMap::new(),
+            tracked: HashMap::new(),
+            kept: 0.0,
+            peak: 0,
+            warm,
+            looked: false,
+        }
+    }
+
+    /// Which figures <process>, one of this user's processes that may run
+    /// for the step outside its tree, counts in.
+    fn kind_of(&self, process: &Process, reader: &dyn Reader) -> Kind {
+        // A process of this user whose arguments do not read has ended
+        // since the listing.
+        let Some(args) = reader.args(process.pid) else {
+            return Kind::Outside;
+        };
+        let names = |word: &str| args.iter().any(|arg| arg.contains(word));
+        if process.name == "launchd_sim" {
+            return match self.watch.simulators.iter().position(|id| names(id)) {
+                Some(at) => Kind::Warm(at),
+                None => Kind::Outside,
+            };
+        }
+        // The kernel hides the environment of Apple's own programs, which
+        // carry no reservation then.
+        let environment = reader.environment(process.pid);
+        let reservation = environment.as_deref().and_then(|environment| {
+            crate::procs::environment_value(environment, crate::job_signal::VARIABLE)
+        });
+        if self.watch.gradle && DAEMON_WORDS.iter().any(|word| names(word)) && reservation.is_some()
+        {
+            return Kind::Warm(self.watch.simulators.len());
+        }
+        let own = reservation.is_some_and(|id| id.to_string_lossy() == self.watch.reservation);
+        let from_checkout = args.first().is_some_and(|program| {
+            self.watch
+                .checkout
+                .iter()
+                .any(|top| Path::new(program).starts_with(top))
+        });
+        if own || from_checkout {
+            Kind::Step
+        } else {
+            Kind::Outside
+        }
+    }
+
+    /// Reads the processes once and adds what they show to the figures.
+    pub fn look(&mut self, reader: &dyn Reader) -> Result<()> {
+        let processes = reader.processes()?;
+        let mut roots: Vec<Vec<i32>> = vec![Vec::new(); 1 + self.things.len()];
+        roots[0].push(self.watch.root);
+        for process in &processes.list {
+            let candidate = process.ppid == 1
+                || (self.watch.gradle && process.name == "java")
+                || process.name == "launchd_sim";
+            if process.uid != self.watch.uid || process.pid == self.watch.root || !candidate {
+                continue;
+            }
+            let key = (process.pid, process.started);
+            let kind = match self.kinds.get(&key) {
+                Some(kind) => *kind,
+                None => {
+                    let kind = self.kind_of(process, reader);
+                    self.kinds.insert(key, kind);
+                    kind
+                }
+            };
+            match kind {
+                Kind::Step => roots[0].push(process.pid),
+                Kind::Warm(at) => roots[1 + at].push(process.pid),
+                Kind::Outside => {}
+            }
+        }
+        let groups: Vec<Vec<i32>> = roots
+            .into_iter()
+            .map(|group| processes.descendants_parents_first(group.into_iter()))
+            .collect();
+        let counted: HashSet<i32> = groups.iter().flatten().copied().collect();
+        let mut usage: HashMap<i32, Usage> = HashMap::new();
+        for pid in &counted {
+            if let Some(read) = reader.usage(*pid) {
+                usage.insert(*pid, read);
+            }
+        }
+        // A process with no usage ended since the listing and holds no
+        // memory; the hold's own memory is not the step's.
+        let footprint = |pid: &i32| -> u64 {
+            match usage.get(pid) {
+                Some(read) if *pid != self.watch.root => read.footprint,
+                _ => 0,
+            }
+        };
+        self.peak = self.peak.max(counted.iter().map(footprint).sum());
+        for (at, group) in groups[1..].iter().enumerate() {
+            let held: u64 = group.iter().map(footprint).sum();
+            let warm = &mut self.warm[at];
+            if !self.looked && !group.is_empty() {
+                warm.idle = Some(held);
+            }
+            warm.peak = warm.peak.max(held);
+        }
+        let mut now: HashMap<Key, Tracked> = HashMap::new();
+        for pid in &counted {
+            // A process with no usage ended since the listing: the next
+            // look finds it gone.
+            let (Some(process), Some(read)) = (processes.get(*pid), usage.get(pid)) else {
+                continue;
+            };
+            let cpu = if *pid == self.watch.root {
+                read.children_cpu
+            } else {
+                read.own_cpu + read.children_cpu
+            };
+            let key = (process.pid, process.started);
+            let base = match self.tracked.get(&key) {
+                Some(seen) => seen.base,
+                None if process.started < self.watch.since => cpu,
+                None => 0.0,
+            };
+            now.insert(
+                key,
+                Tracked {
+                    ppid: process.ppid,
+                    base,
+                    last: cpu,
+                },
+            );
+        }
+        let parents: HashSet<i32> = now.keys().map(|(pid, _)| *pid).collect();
+        for (key, gone) in &self.tracked {
+            if now.contains_key(key) || parents.contains(&gone.ppid) {
+                continue;
+            }
+            self.kept += gone.last - gone.base;
+        }
+        self.tracked = now;
+        self.looked = true;
+        Ok(())
+    }
+
+    /// The figures so far.
+    pub fn measured(&self) -> Measured {
+        let live: f64 = self
+            .tracked
+            .values()
+            .map(|seen| seen.last - seen.base)
+            .sum();
+        Measured {
+            cpu_ms: ((self.kept + live).max(0.0) * 1000.0).round() as u64,
+            peak_bytes: self.peak,
+            warm: self
+                .things
+                .iter()
+                .zip(&self.warm)
+                .map(|(thing, warm)| WarmMeasured {
+                    thing: thing.clone(),
+                    idle_bytes: warm.idle,
+                    peak_bytes: warm.peak,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A meter that looks once each `EVERY` on a thread of its own until
+/// `finish`.
+pub struct Running {
+    stop: mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<Result<Measured>>,
+}
+
+/// Starts a meter of <watch> on this host's processes.
+pub fn start(watch: Watch) -> Result<Running> {
+    let (stop, stopped) = mpsc::channel::<()>();
+    let thread = std::thread::Builder::new()
+        .name("step meter".to_string())
+        .spawn(move || {
+            let mut meter = Meter::new(watch);
+            loop {
+                meter.look(&Here)?;
+                match stopped.recv_timeout(EVERY) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            // The last look comes after the step's root ended and the hold
+            // waited for it, so the root's time is in the hold's.
+            meter.look(&Here)?;
+            Ok(meter.measured())
+        })
+        .context(|| "starting the step's meter".to_string())?;
+    Ok(Running { stop, thread })
+}
+
+impl Running {
+    /// Looks once more and gives the figures; call it once the step's root
+    /// has ended and been waited for.
+    pub fn finish(self) -> Result<Measured> {
+        // A send fails only when the thread has ended, and then the join
+        // gives its error.
+        let _ = self.stop.send(());
+        match self.thread.join() {
+            Ok(measured) => measured,
+            Err(_) => crate::fail!("the step's meter panicked"),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "step_meter_tests.rs"]
+mod tests;
