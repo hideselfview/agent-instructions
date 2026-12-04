@@ -192,6 +192,11 @@ pub const APP_BUILD_STEP_USAGE_PART: &str = include_str!("app_build_step_usage.s
 /// after what each app build step used.
 pub const COORDINATOR_PART: &str = include_str!("coordinator.sql");
 
+/// The branches whose review would give a reviewer more diff than the
+/// review's limit (review/over_cap.sql); the schema holds it after the
+/// coordinator.
+pub const OVER_CAP_PART: &str = include_str!("review/over_cap.sql");
+
 /// Each part of the schema, in the order the schema holds them: the lists'
 /// tables, then the hook stats', then the app-build timings', then the review's, then the hook checks'
 /// starting loads, then the cargo runs', then
@@ -206,7 +211,7 @@ pub const COORDINATOR_PART: &str = include_str!("coordinator.sql");
 /// review's cap. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 51] = [
+const SCHEMA_PARTS: [&str; 52] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -258,6 +263,7 @@ const SCHEMA_PARTS: [&str; 51] = [
     REVIEW_KEPT_OPEN_FINDING_PART,
     APP_BUILD_STEP_USAGE_PART,
     COORDINATOR_PART,
+    OVER_CAP_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -312,10 +318,17 @@ pub fn schema() -> String {
     SCHEMA.to_string()
 }
 
+/// The schema as it was before builds recorded the branches over the
+/// review's limit.
+#[cfg(test)]
+pub fn schema_before_over_cap() -> String {
+    schema().replacen(&format!("\n{OVER_CAP_PART}"), "", 1)
+}
+
 /// The schema as it was before builds recorded the project's coordinator.
 #[cfg(test)]
 pub fn schema_before_coordinator() -> String {
-    schema().replacen(&format!("\n{COORDINATOR_PART}"), "", 1)
+    schema_before_over_cap().replacen(&format!("\n{COORDINATOR_PART}"), "", 1)
 }
 
 /// The schema as it was before builds recorded what each app build step

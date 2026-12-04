@@ -383,7 +383,7 @@ fn a_replay_uses_sol() {
         files: &Globs::default(),
         unread: &Default::default(),
     };
-    let replayed = cases::replay_case(scope, &sol, &case, None);
+    let replayed = cases::replay_case(scope, &sol, &case, None).unwrap();
     assert_eq!(replayed.calls[0].model, "gpt-6.2-sol");
     assert!(replayed.calls[0].failure.is_none());
     assert!(cases::totals(&[replayed]).usage.cost_microdollars.is_none());

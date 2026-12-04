@@ -684,6 +684,8 @@ struct GroupView<'a> {
     excludes_files: bool,
     held: Vec<&'a Finding>,
     capture_evidence: String,
+    /// The path and size of each file in `capture_evidence`.
+    capture_files: Vec<(String, usize)>,
 }
 
 /// Leave uncovered design and capture files out of the diff for new findings.
@@ -702,6 +704,7 @@ fn view_of<'a>(
     let held = held_by(group, members, open);
     let mut excluded = Vec::new();
     let mut capture_evidence = String::new();
+    let mut capture_files = Vec::new();
     let only_comments = &diff.changed.only_comments;
     for file in diff.patch.files() {
         let paths = file.paths();
@@ -722,6 +725,7 @@ fn view_of<'a>(
         excluded.push(file.path.clone());
         if !held.is_empty() && kinds.iter().all(|kind| *kind == FileKind::Capture) {
             capture_evidence.push_str(&file.text);
+            capture_files.push((file.path.clone(), file.text.len()));
         }
     }
     GroupView {
@@ -729,6 +733,7 @@ fn view_of<'a>(
         excludes_files: !excluded.is_empty(),
         held,
         capture_evidence,
+        capture_files,
     }
 }
 
@@ -800,28 +805,25 @@ fn judges_code(
     })
 }
 
-/// Asks the reviewers of <picked> and checks what comes back: one per group,
-/// except that a group that lists sites gets one per changed file its rule
-/// covers by either path of a rename, each given that file's diff and its new
-/// text around the hunks. A group's diff includes a design or capture file
-/// only when a rule of the group covers it (`view_of`).
-/// Each call also gets the findings of <open> in its group's rules, and
-/// closes each one whose problem the code no longer has. A group that holds
-/// findings of <open> also reads uncovered code in the diff and receives
-/// uncovered capture changes as evidence for its open findings. Of the other groups, none reads a file where a
-/// group of <picked> holds findings of <open>, and each reads every other
-/// file it reads on a first review. The calls of a group come back as one
-/// call with the findings of all.
-pub fn ask_groups(
-    scope: Scope,
-    reviewer: &crate::review::Program,
-    kind: ReviewKind,
-    picked: &[(&Group, Vec<&Rule>)],
+/// What a review of <picked> over <diff> asks before any reviewer starts:
+/// each group's view of the diff, the files of each group's units that it
+/// does not read, each group's diff without them, and the units that read
+/// something.
+struct Plan<'p, 'o> {
+    views: Vec<GroupView<'o>>,
+    not_read: Vec<Vec<String>>,
+    diffs: Vec<Diff>,
+    units: Vec<Vec<Unit<'p>>>,
+}
+
+/// The plan of `ask_groups` for <picked> over <diff>, with the design and
+/// capture files <files> and the open findings <open>.
+fn plan<'p, 'o>(
+    picked: &'p [(&'p Group, Vec<&'p Rule>)],
     diff: &Diff,
-    brief: Option<&crate::lists::spec_check::Brief>,
-    open: &[Finding],
-) -> Asked {
-    let (material, files) = (scope.material, scope.files);
+    files: &Globs,
+    open: &'o [Finding],
+) -> Plan<'p, 'o> {
     let views: Vec<_> = picked
         .iter()
         .map(|(group, members)| view_of(group, members, diff, files, open))
@@ -885,6 +887,212 @@ pub fn ask_groups(
                 .collect()
         })
         .collect();
+    Plan {
+        views,
+        not_read,
+        diffs,
+        units,
+    }
+}
+
+impl Plan<'_, '_> {
+    /// Each unit that would read more than `MAX_READ_BYTES` of diff, with
+    /// the files that make it too large; None when every unit fits.
+    fn too_large(&self) -> Option<TooLarge> {
+        let over: Vec<Oversized> = self
+            .units
+            .iter()
+            .flatten()
+            .filter_map(|unit| {
+                let read = self.reads(unit);
+                let bytes: usize = read.iter().map(|(_, size)| size).sum();
+                (bytes > MAX_READ_BYTES).then(|| Oversized {
+                    group: unit.group.name.clone(),
+                    file: unit.reads.file().map(|file| file.path.clone()),
+                    bytes,
+                    files: largest_until_fit(read, bytes),
+                })
+            })
+            .collect();
+        (!over.is_empty()).then_some(TooLarge(over))
+    }
+
+    /// The path and size of each piece of diff that <unit> reads: its one
+    /// file, or each file of its group's diff, the commit messages when the
+    /// group reads them, and each capture file its group gets as evidence.
+    fn reads(&self, unit: &Unit) -> Vec<(String, usize)> {
+        match &unit.reads {
+            Reads::File(file) => vec![(file.path.clone(), file.text.len())],
+            Reads::Whole => {
+                let diff = &self.diffs[unit.diff];
+                let mut read: Vec<(String, usize)> = diff
+                    .patch
+                    .files()
+                    .map(|file| (file.path.clone(), file.text.len()))
+                    .collect();
+                if let Some(messages) = diff.commit_messages_for(unit.group) {
+                    let file = messages.file();
+                    read.push((file.path.clone(), file.text.len()));
+                }
+                read.extend(self.views[unit.diff].capture_files.iter().cloned());
+                read
+            }
+        }
+    }
+}
+
+/// The most bytes of diff one reviewer call reads. The limit is a safeguard,
+/// in the person's words: "a diff too large for one reviewer's prompt holds
+/// what no code review should read, so the review fails, builds puts the
+/// review on the person's decision stack with the files that made it too
+/// large, and the person decides; no agent raises the limit, splits the diff
+/// or works around it." It sits above 99% of the prompts reviewers were
+/// given in bae and builds (bae's 99th percentile was 820,829 bytes), and
+/// below what the smallest reviewer's context holds (Codex's 475,000 tokens,
+/// about 1.3 MB of diff at the 2.78 bytes a token measured on bae's diffs).
+pub const MAX_READ_BYTES: usize = 1_000_000;
+
+/// Whether `ask_groups` keeps to `MAX_READ_BYTES`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizeLimit {
+    /// No reviewer starts when one would read more.
+    Enforced,
+    /// The person answered the question about this branch, so its reviewers
+    /// read the diff whole (`over_cap.rs`).
+    ApprovedByPerson,
+}
+
+/// A reviewer call that would read more than `MAX_READ_BYTES` of diff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Oversized {
+    pub group: String,
+    /// The one file the call reads, for a group that lists sites.
+    pub file: Option<String>,
+    pub bytes: usize,
+    /// The largest files the call reads, with their sizes, largest first,
+    /// down to the one whose removal brings the rest within the limit.
+    pub files: Vec<(String, usize)>,
+}
+
+/// The reviewer calls of a review that would read more than
+/// `MAX_READ_BYTES` of diff, so no reviewer started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TooLarge(pub Vec<Oversized>);
+
+impl TooLarge {
+    /// The files that make the calls too large, each once, largest first.
+    pub fn files(&self) -> Vec<(String, usize)> {
+        let mut files: Vec<(String, usize)> = Vec::new();
+        for (path, size) in self.0.iter().flat_map(|over| &over.files) {
+            if !files.iter().any(|(known, _)| known == path) {
+                files.push((path.clone(), *size));
+            }
+        }
+        files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        files
+    }
+
+    /// What went over the limit, one line for each call.
+    pub fn text(&self) -> String {
+        self.0
+            .iter()
+            .map(|over| {
+                let what = match &over.file {
+                    Some(file) => format!("{}, reading {file},", over.group),
+                    None => over.group.clone(),
+                };
+                let files: Vec<String> = over
+                    .files
+                    .iter()
+                    .map(|(path, size)| format!("{path} ({size} bytes)"))
+                    .collect();
+                format!(
+                    "{what} would read {} bytes of diff, over the limit of {MAX_READ_BYTES} bytes a reviewer reads; the files that make it too large: {}\n",
+                    over.bytes,
+                    files.join(", ")
+                )
+            })
+            .collect()
+    }
+}
+
+/// A review, audit, replay or copy review that would give a reviewer more
+/// than the limit fails, naming the files.
+impl From<TooLarge> for crate::fail::Fail {
+    fn from(too_large: TooLarge) -> Self {
+        crate::fail::Fail::Message(format!(
+            "{}no reviewer started: no agent raises the limit, splits the diff or works around it",
+            too_large.text()
+        ))
+    }
+}
+
+/// The largest of <read>, which comes to <bytes> in all, largest first, until
+/// the rest is within `MAX_READ_BYTES`.
+fn largest_until_fit(mut read: Vec<(String, usize)>, bytes: usize) -> Vec<(String, usize)> {
+    read.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut rest = bytes;
+    read.into_iter()
+        .take_while(|(_, size)| {
+            let over = rest > MAX_READ_BYTES;
+            rest -= size;
+            over
+        })
+        .collect()
+}
+
+/// The reviewer calls of a review of <picked> over <diff>, with the open
+/// findings <open>, that would read more than `MAX_READ_BYTES` of diff; None
+/// when every call fits. `ask_groups` checks the same before it starts any
+/// reviewer.
+pub fn too_large(
+    scope: Scope,
+    picked: &[(&Group, Vec<&Rule>)],
+    diff: &Diff,
+    open: &[Finding],
+) -> Option<TooLarge> {
+    plan(picked, diff, scope.files, open).too_large()
+}
+
+/// Asks the reviewers of <picked> and checks what comes back: one per group,
+/// except that a group that lists sites gets one per changed file its rule
+/// covers by either path of a rename, each given that file's diff and its new
+/// text around the hunks. A group's diff includes a design or capture file
+/// only when a rule of the group covers it (`view_of`).
+/// Each call also gets the findings of <open> in its group's rules, and
+/// closes each one whose problem the code no longer has. A group that holds
+/// findings of <open> also reads uncovered code in the diff and receives
+/// uncovered capture changes as evidence for its open findings. Of the other groups, none reads a file where a
+/// group of <picked> holds findings of <open>, and each reads every other
+/// file it reads on a first review. The calls of a group come back as one
+/// call with the findings of all.
+/// No reviewer starts when one would read more than `MAX_READ_BYTES` of
+/// diff, unless <limit> says the person approved the review: `ask_groups`
+/// then gives back what made it too large and asks no group.
+#[allow(clippy::too_many_arguments)]
+pub fn ask_groups(
+    scope: Scope,
+    reviewer: &crate::review::Program,
+    kind: ReviewKind,
+    picked: &[(&Group, Vec<&Rule>)],
+    diff: &Diff,
+    brief: Option<&crate::lists::spec_check::Brief>,
+    open: &[Finding],
+    limit: SizeLimit,
+) -> std::result::Result<Asked, TooLarge> {
+    let (material, files) = (scope.material, scope.files);
+    let plan = plan(picked, diff, files, open);
+    if limit == SizeLimit::Enforced
+        && let Some(too_large) = plan.too_large()
+    {
+        return Err(too_large);
+    }
+    let Plan {
+        views,
+        not_read,
+        diffs,
+        units,
+    } = plan;
     let reviewers: Vec<_> = picked
         .iter()
         .enumerate()
@@ -911,7 +1119,7 @@ pub fn ask_groups(
         Some(Ok(checkout)) => Some(checkout),
         Some(Err(why)) => {
             let why = why.text();
-            return Asked {
+            return Ok(Asked {
                 calls: picked
                     .iter()
                     .enumerate()
@@ -922,7 +1130,7 @@ pub fn ask_groups(
                 repeat: Ok(call::Tokens::ZERO),
                 nothing_to_read: Vec::new(),
                 not_read: Vec::new(),
-            };
+            });
         }
         None => None,
     };
@@ -1123,7 +1331,7 @@ pub fn ask_groups(
             nothing_to_read.push(group.name.clone());
         }
     }
-    Asked {
+    Ok(Asked {
         calls,
         repeat,
         nothing_to_read,
@@ -1133,7 +1341,7 @@ pub fn ask_groups(
             .filter(|(_, paths)| !paths.is_empty())
             .map(|((group, _), paths)| (group.name.clone(), paths))
             .collect(),
-    }
+    })
 }
 
 /// What a review asked: one call per group, the tokens of the passes after

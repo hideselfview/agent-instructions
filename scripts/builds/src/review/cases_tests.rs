@@ -182,7 +182,7 @@ fn replayed(fake: &Fake, model: Option<&str>, case: &Case) -> CaseResult {
         files: &Globs::default(),
         unread: &Default::default(),
     };
-    replay_case(scope, &fake.program, case, None)
+    replay_case(scope, &fake.program, case, None).unwrap()
 }
 
 #[test]

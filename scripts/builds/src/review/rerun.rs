@@ -150,7 +150,8 @@ pub fn replay(inputs: &Inputs) -> Result<Replayed> {
                 diff,
                 None,
                 &[],
-            )
+                run::SizeLimit::Enforced,
+            )?
             .calls;
             let stamp = inputs.stamp;
             let (run_id, now_calls, now_findings, now_verdicts) =

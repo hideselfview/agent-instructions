@@ -370,7 +370,7 @@ pub fn replay_case(
     reviewer: &crate::review::Program,
     case: &Case,
     source_repo: Option<&Path>,
-) -> CaseResult {
+) -> Result<CaseResult> {
     let messages = messages_of_patch(case.patch.text());
     let source = source_repo.and_then(|repo| {
         Some(Source {
@@ -397,7 +397,8 @@ pub fn replay_case(
         &diff,
         None,
         &[],
-    );
+        crate::review::run::SizeLimit::Enforced,
+    )?;
     let (calls, repeat) = (asked.calls, asked.repeat);
     let accepted: Vec<&crate::review::record::NewFinding> = calls
         .iter()
@@ -417,7 +418,7 @@ pub fn replay_case(
         .iter()
         .filter(|f| f.blocking && case.clean_for.contains(&f.rule))
         .count();
-    CaseResult {
+    Ok(CaseResult {
         name: case.name.clone(),
         expected: case.expected.len(),
         found: case.expected.len() - missed.len(),
@@ -426,7 +427,7 @@ pub fn replay_case(
         sites: score_sites(scope.material, &case.labels, &accepted),
         calls,
         repeat,
-    }
+    })
 }
 
 /// The commit messages of a `git format-patch` file: for each mail, the
@@ -515,7 +516,7 @@ pub fn replay_all(
             files: &files,
             unread: &unread,
         };
-        results.push(replay_case(scope, reviewer, case, source_repo));
+        results.push(replay_case(scope, reviewer, case, source_repo)?);
     }
     Ok(results)
 }

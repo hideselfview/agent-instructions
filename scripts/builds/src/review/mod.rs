@@ -89,6 +89,7 @@ pub mod landing;
 pub mod marked_mechanical;
 pub mod mechanical;
 mod model_check;
+pub mod over_cap;
 mod prompt;
 mod propose;
 pub mod provider;
@@ -403,6 +404,10 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
             deleted,
         )?,
     };
+    let (limit, over_limit) = match size_limit(inputs, &conn, scope, &asks, under_review)? {
+        Ok(limit) => limit,
+        Err(reported) => return Ok(reported),
+    };
     let mut running: Vec<(String, Running)> = Vec::new();
     let mut answers = Vec::new();
     for ask in &asks {
@@ -411,7 +416,7 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
             running.push((ask.change.head.clone(), Running::start(file)?));
         }
         let picked = material.groups.named(&material.rules, &ask.groups);
-        answers.push(run::ask_groups(
+        match run::ask_groups(
             scope,
             inputs.reviewer,
             run::ReviewKind::Branch,
@@ -419,7 +424,12 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
             &ask.change.diff,
             inputs.brief.as_ref(),
             &ask.open,
-        ));
+            limit,
+        ) {
+            Ok(asked) => answers.push(asked),
+            // `size_limit` read the same calls, so none is over the limit.
+            Err(too_large) => fail!("{}", too_large.text()),
+        }
     }
     let still_found = account_for_repeated_findings(
         inputs.worktree,
@@ -484,7 +494,7 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
     // The run may have closed findings that a wait counts as waiting.
     judge::tell_waits(&inputs.store.dir)?;
     drop(running);
-    let mut text = String::new();
+    let mut text = over_limit.unwrap_or_default();
     for (at, ((ask, asked), (run_id, calls, findings))) in
         asks.iter().zip(&answers).zip(&runs).enumerate()
     {
@@ -560,6 +570,66 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
         text,
         refusal,
     })
+}
+
+/// The limit the reviewers of <asks>, a review of <change>, keep to, with
+/// what to say of it: the review's own when every reviewer call fits it, or
+/// none when the person answered the question about the branch
+/// (`over_cap.rs`). Otherwise no reviewer starts: the first review of the
+/// branch's net change over the limit asks the person, and the review is
+/// refused, naming the files that make it too large.
+fn size_limit(
+    inputs: &Inputs,
+    conn: &Connection,
+    scope: run::Scope,
+    asks: &[Ask],
+    change: record::Change,
+) -> Result<std::result::Result<(run::SizeLimit, Option<String>), Reported>> {
+    let material = scope.material;
+    let over: Vec<run::Oversized> = asks
+        .iter()
+        .filter_map(|ask| {
+            let picked = material.groups.named(&material.rules, &ask.groups);
+            run::too_large(scope, &picked, &ask.change.diff, &ask.open)
+        })
+        .flat_map(|too_large| too_large.0)
+        .collect();
+    if over.is_empty() {
+        return Ok(Ok((run::SizeLimit::Enforced, None)));
+    }
+    let too_large = run::TooLarge(over);
+    let net = run::diff_between(
+        inputs.worktree,
+        inputs.base,
+        inputs.head.unwrap_or("HEAD"),
+        scope.unread,
+    )?;
+    let patch_id = marked_mechanical::patch_id(net.diff.patch.text())?;
+    let branch = marked_mechanical::Branch {
+        change,
+        patch_id: &patch_id,
+    };
+    let standing = match over_cap::standing(conn, branch)? {
+        Some(over_cap::Standing::Approved(id)) => {
+            let said = over_cap::waiting_text(inputs.key, over_cap::Standing::Approved(id));
+            return Ok(Ok((run::SizeLimit::ApprovedByPerson, Some(said))));
+        }
+        Some(standing) => standing,
+        None => {
+            let stamp = inputs.stamp;
+            let id = inputs.store.write(
+                stamp,
+                &format!("review over the limit {}", inputs.key),
+                |db| over_cap::record_asked(db, branch, &too_large, stamp),
+            )?;
+            over_cap::Standing::Asked(id)
+        }
+    };
+    Ok(Err(Reported {
+        landing: None,
+        text: too_large.text(),
+        refusal: Some(over_cap::waiting_text(inputs.key, standing)),
+    }))
 }
 
 /// A group can raise the same problem again on unchanged code. Record it as

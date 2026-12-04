@@ -336,6 +336,15 @@ The spec uses these words:
 - Translation files, the files of an app's text in every language that the
   project file names, go only to the text and copy rules, never to a code
   review, even to a group with an open finding there (decision #1190).
+- One reviewer call reads at most 1,000,000 bytes of diff. The limit is a
+  safeguard (decision #1190): a diff too large for one reviewer's prompt holds
+  what no code review should read. When a review would go over it, builds starts
+  no reviewer and asks the person on the decision stack, naming the files that
+  make the review too large, and `builds land` takes none of the branch's
+  commits until the person answers. The person's answer has the branch reviewed
+  with those files. When the person drops the question instead, the branch stays
+  unreviewed and unlanded until it changes. No agent raises the limit, splits
+  the diff or works around it.
 - A change that only moves or renames code, regenerates files or applies a
   codemod lands with no reviewer once its agent names the check that covers it,
   while its net change stays the same.

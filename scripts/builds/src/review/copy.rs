@@ -87,7 +87,8 @@ pub fn check(inputs: &Inputs) -> Result<Checked> {
         &change.diff,
         None,
         &[],
-    );
+        run::SizeLimit::Enforced,
+    )?;
     let stamp = inputs.stamp;
     let (run, calls, findings) =
         inputs

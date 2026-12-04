@@ -3197,3 +3197,151 @@ fn a_review_run_that_closes_a_disputed_finding_tells_the_waits() {
     let said = judge::wait(&demo.store, landing, std::time::Duration::ZERO).unwrap();
     assert!(said.contains("No confirmed finding is open."), "{said}");
 }
+
+/// Commits <file> in <side> with <bytes> bytes of text.
+fn commit_sized(side: &Path, file: &str, bytes: usize) {
+    std::fs::write(side.join(file), "x\n".repeat(bytes / 2)).unwrap();
+    for args in [vec!["add", file], vec!["commit", "-q", "-m", file]] {
+        let status = std::process::Command::new("git")
+            .current_dir(side)
+            .args(&args)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}
+
+/// The questions about branches over the review's limit, and the rows that
+/// name them.
+fn over_cap_rows(demo: &Demo) -> Vec<(String, crate::lists::Id)> {
+    let conn = demo.store.open_existing().unwrap();
+    let mut statement = conn
+        .prepare("SELECT patch_id, question_id FROM review_over_cap ORDER BY id")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, crate::lists::Id(row.get(1)?))))
+        .unwrap()
+        .collect::<std::result::Result<_, _>>()
+        .unwrap()
+}
+
+/// A review that would give a reviewer more than the limit starts no
+/// reviewer, records no run, asks the person once with the file that makes
+/// it too large, and runs whole once the person answers.
+#[test]
+fn a_review_over_the_limit_asks_the_person_and_runs_once_they_answer() {
+    let demo = demo("review-over-limit");
+    let fake = fake(&demo.scratch.dir);
+    let side = demo.add_side(1, "agent", "work");
+    demo.commit(&side, "a.rs");
+    commit_sized(&side, "big.rs", run::MAX_READ_BYTES + 2);
+    let refused = run_review(&demo, &fake, &side, "k");
+    assert_eq!(refused.landing, None);
+    assert!(refused.text.contains("big.rs ("), "{}", refused.text);
+    let refusal = refused.refusal.unwrap();
+    assert!(refusal.contains("Stop work on the branch"), "{refusal}");
+    assert!(fake.prompts().is_empty());
+    let rows = over_cap_rows(&demo);
+    assert_eq!(rows.len(), 1);
+    let question = rows[0].1;
+    assert!(
+        refusal.contains(&format!("Question {question}")),
+        "{refusal}"
+    );
+    let conn = demo.store.open_existing().unwrap();
+    let title: String = conn
+        .query_row(
+            "SELECT title FROM question WHERE id = ?1",
+            [question.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(title.contains("big.rs"), "{title}");
+    drop(conn);
+    // A second review asks nothing new.
+    let again = run_review(&demo, &fake, &side, "k");
+    assert!(again.refusal.is_some());
+    assert_eq!(over_cap_rows(&demo).len(), 1);
+    // The person answers: the review runs over the whole diff.
+    let stamp = stamp();
+    demo.store
+        .write(&stamp, "answer", |db| {
+            let added = crate::lists::decision::add_decision(
+                db,
+                &crate::lists::decision::NewDecision {
+                    title: "Review the branch whole".to_string(),
+                    by: "person".to_string(),
+                    body: "Review it.".to_string(),
+                    question: Some(question),
+                    replaces: None,
+                    plan: None,
+                },
+                &[],
+                &stamp,
+            )?;
+            crate::lists::record::close(
+                db,
+                question,
+                crate::lists::record::How::Answered(added.decision),
+                &stamp,
+            )
+        })
+        .unwrap();
+    fake.answer("alpha", &[("rule-a", None)]);
+    let read = run_review(&demo, &fake, &side, "k");
+    assert!(read.landing.is_some(), "{}", read.text);
+    assert!(
+        read.text.contains("the person answered question"),
+        "{}",
+        read.text
+    );
+    let prompts = fake.prompts();
+    assert!(
+        prompts.iter().any(|(_, prompt)| prompt.contains("big.rs")),
+        "no reviewer read big.rs"
+    );
+}
+
+/// A branch whose question the person dropped is not reviewed, and a change
+/// to the branch asks again.
+#[test]
+fn a_dropped_question_leaves_the_branch_unreviewed_until_it_changes() {
+    let demo = demo("review-over-limit-dropped");
+    let fake = fake(&demo.scratch.dir);
+    let side = demo.add_side(1, "agent", "work");
+    commit_sized(&side, "big.rs", run::MAX_READ_BYTES + 2);
+    run_review(&demo, &fake, &side, "k");
+    let question = over_cap_rows(&demo)[0].1;
+    let stamp = stamp();
+    demo.store
+        .write(&stamp, "drop", |db| {
+            crate::lists::record::close(
+                db,
+                question,
+                crate::lists::record::How::Dropped("not now".to_string()),
+                &stamp,
+            )
+        })
+        .unwrap();
+    let refused = run_review(&demo, &fake, &side, "k");
+    assert!(
+        refused
+            .refusal
+            .unwrap()
+            .contains("closed without the person's answer"),
+        "{}",
+        refused.text
+    );
+    assert!(fake.prompts().is_empty());
+    demo.commit(&side, "a.rs");
+    let asked = run_review(&demo, &fake, &side, "k");
+    let rows = over_cap_rows(&demo);
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0].1, rows[1].1);
+    assert!(
+        asked
+            .refusal
+            .unwrap()
+            .contains(&format!("Question {}", rows[1].1))
+    );
+}

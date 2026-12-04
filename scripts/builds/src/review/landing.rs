@@ -55,6 +55,7 @@ use crate::review::commits::{self, Unread};
 use crate::review::files;
 use crate::review::groups::Changed;
 use crate::review::marked_mechanical;
+use crate::review::over_cap;
 use crate::review::record::{self, Change, LandingRow};
 use crate::review::render;
 use crate::review::run::{self, Material, Scope};
@@ -786,8 +787,25 @@ pub fn check_landing_command(tool: &Tool, args: &Args) -> Result<()> {
         crate::output::answer_line(taken(&verdict));
         return Ok(());
     };
-    crate::output::answer(why);
+    crate::output::answer(waits_over_cap(&asked)?.unwrap_or(why));
     Err(Fail::Exit(1))
+}
+
+/// What a branch the review refuses says when no reviewer read it because it
+/// is over the review's limit and the person has not answered the question
+/// about it, or closed it unanswered; None otherwise.
+fn waits_over_cap(asked: &Asked) -> Result<Option<String>> {
+    let (_, patch_id) = net_of(&asked.dir, "HEAD", &asked.unread)?;
+    let branch = marked_mechanical::Branch {
+        change: asked.change(),
+        patch_id: &patch_id,
+    };
+    Ok(match over_cap::standing(&asked.conn, branch)? {
+        Some(standing @ (over_cap::Standing::Asked(_) | over_cap::Standing::Declined(_))) => {
+            Some(over_cap::waiting_text(&asked.key, standing))
+        }
+        _ => None,
+    })
 }
 
 /// What a verdict that lets the commits land says of them.

@@ -470,7 +470,12 @@ canvas.json) only under the rules about how a screen, board or component looks
 (decision #364), and screenshot capture files only under the rules about shots
 (decision #397). Translation files, the files of the app's text in every
 language that the project file names, go only to the text and copy rules,
-never to a code review (decision #1190 in project builds).
+never to a code review (decision #1190 in project builds). When a reviewer
+would read more than the review's limit of diff, builds starts no reviewer and
+asks the person on the decision stack, naming the files that make the review
+too large. The agent then stops work on the branch until the person answers,
+and never raises the limit, splits the diff or works around it (the same
+decision).
 
 Spend review usage only where a review can find something (decision #401):
 reviews are for code people wrote. `builds review` takes `--kind

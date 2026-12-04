@@ -25,7 +25,7 @@ use crate::review::files;
 use crate::review::groups::{Comments, Group};
 use crate::review::model_check;
 use crate::review::prompt;
-use crate::review::record::{self, Finding, Kind, NewRun};
+use crate::review::record::{self, Finding, Kind, NewCall, NewRun};
 use crate::review::render;
 use crate::review::rules::Rule;
 use crate::review::run::{self, Diff, Material};
@@ -331,8 +331,9 @@ pub fn audit(inputs: &Inputs) -> Result<String> {
     let per_rule = per_rule_groups(&audited);
     let mut rng = Rng(inputs.seed | 1);
     let shuffled = shuffled_groups(&audited, size, &mut rng);
-    let ask = |groups: &[Group]| {
-        let picked: Vec<(&Group, Vec<&Rule>)> = groups
+    // Each group of <groups> with its rules of those the audit matched.
+    fn picked_of<'a>(groups: &'a [Group], matched: &[&'a Rule]) -> Vec<(&'a Group, Vec<&'a Rule>)> {
+        groups
             .iter()
             .map(|g| {
                 let members = g
@@ -342,25 +343,39 @@ pub fn audit(inputs: &Inputs) -> Result<String> {
                     .collect();
                 (g, members)
             })
-            .collect();
-        let scope = run::Scope {
-            material: &material,
-            files: &design,
-            unread: &unread,
-        };
-        run::ask_groups(
+            .collect()
+    }
+    let scope = run::Scope {
+        material: &material,
+        files: &design,
+        unread: &unread,
+    };
+    // An audit starts no reviewer of a diff over the review's limit.
+    for groups in [&per_rule, &shuffled] {
+        if let Some(too_large) = run::too_large(scope, &picked_of(groups, &matched), &diff, &[]) {
+            text.push_str(&format!(
+                "not audited: landing {} ({key}) is too large to review, so an audit starts no reviewer:\n{}",
+                inputs.landing,
+                too_large.text()
+            ));
+            return Ok(text);
+        }
+    }
+    let ask = |groups: &[Group]| -> Result<Vec<NewCall>> {
+        Ok(run::ask_groups(
             scope,
             inputs.reviewer,
             run::ReviewKind::Check,
-            &picked,
+            &picked_of(groups, &matched),
             &diff,
             None,
             &[],
-        )
-        .calls
+            run::SizeLimit::Enforced,
+        )?
+        .calls)
     };
-    let calls_rules = ask(&per_rule);
-    let calls_shuffled = ask(&shuffled);
+    let calls_rules = ask(&per_rule)?;
+    let calls_shuffled = ask(&shuffled)?;
     let stamp = inputs.stamp;
     let (runs, findings) =
         inputs

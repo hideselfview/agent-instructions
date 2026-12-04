@@ -161,3 +161,22 @@ fn a_store_from_before_the_coordinator_gains_its_table() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store from before builds recorded the branches over the review's limit
+/// gains their table and equals a fresh schema.
+#[test]
+fn a_store_from_before_the_review_limit_gains_its_table() {
+    let scratch = Scratch::new("move-over-cap");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_over_cap(),
+        BEFORE_OVER_CAP_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

@@ -1514,6 +1514,22 @@ never to a code group, even a group with open findings"). A rule marked
 still gives it to the agent that edits a file it covers. Every finding,
 blocking or not, must be settled before the commits land.
 
+One reviewer call reads at most 1,000,000 bytes of diff: its group's whole
+diff, or its one file for a group that lists sites. The limit is a safeguard
+(decision #1190: "a diff too large for one reviewer's prompt holds what no
+code review should read, so the review fails, builds puts the review on the
+person's decision stack with the files that made it too large, and the person
+decides; no agent raises the limit, splits the diff or works around it").
+`builds review` checks every call before it starts any reviewer. When one
+would go over, it records no run, prints each call over the limit with the
+files that make it too large, and puts a question on the stack, once for the
+branch. `builds review` and `builds land` refuse the branch and name the
+question until the person answers it. The person's answer has the branch
+reviewed with those files, after any later commit too. When the person drops
+the question, the branch stays unreviewed and unlanded, and a change to the
+branch asks again. An audit of a landing over the limit starts no reviewer,
+and a copy review or a replay over it fails, naming the files.
+
 Before an agent starts on a brief, `builds item take` checks the brief
 against the product spec of each worktree's repo that has spec files
 (`builds lists design-globs --spec-files`), with a reviewer that follows the
