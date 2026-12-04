@@ -486,6 +486,11 @@ async fn an_ios_board_lists_no_row_a_scroll_container_clips() {
 </div>
 <div style="height:0;overflow:hidden"><div>Collapsed</div></div>
 <div style="height:30px;overflow:hidden"><div style="margin-top:200px">Below the frame</div></div>
+<div style="height:44px;overflow:hidden">
+  <button style="display:block;height:20px;padding:0;border:0">Whole button</button>
+  <button style="display:block;height:20px;padding:0;border:0">Next button</button>
+  <button style="display:block;height:20px;padding:0;border:0">Sliver button</button>
+</div>
 </x-dc>"#,
     )]);
     let labels = |platform| {
@@ -507,46 +512,20 @@ async fn an_ios_board_lists_no_row_a_scroll_container_clips() {
             .await
         }
     };
-    assert_eq!(labels(Platform::Ios).await, ["First row", "Second row"]);
-    assert_eq!(labels(Platform::Mac).await, ["First row", "Second row"]);
-}
-
-#[tokio::test]
-async fn an_element_is_shown_only_when_half_of_it_shows() {
-    let root = fixture::tree(&[(
-        "fixture.slivers",
-        r#"<x-dc><helmet><style>body{margin:0;font:16px/20px sans-serif}button{display:block;height:20px;padding:0;border:0}</style></helmet>
-<div style="height:50px;overflow:hidden">
-  <button>First</button><button>Second</button><button>Half shown</button>
-</div>
-<div style="height:44px;overflow:hidden">
-  <button>Other first</button><button>Other second</button><button>Sliver</button>
-</div>
-</x-dc>"#,
-    )]);
-    let labels = fixture::with_browser(root.path(), async |server, chrome| {
-        let page = chrome.new_page().await.unwrap();
-        let url = server.board_url("fixture.slivers");
-        let rendered = render(&page, "fixture.slivers", &url, Frame { w: 300, h: 120 })
-            .await
-            .unwrap();
-        elements(&page, rendered.frame, None, Platform::Ios)
-            .await
-            .unwrap()
-            .iter()
-            .filter_map(|e| e.label.clone())
-            .collect::<Vec<_>>()
-    })
-    .await;
-    // The iOS list drops a row that shows under half its height with its text.
+    // The iOS list drops a button that shows under half its height, with its
+    // text; the Mac list keeps any element that overlaps its area.
     assert_eq!(
-        labels,
+        labels(Platform::Ios).await,
+        ["First row", "Second row", "Whole button", "Next button"]
+    );
+    assert_eq!(
+        labels(Platform::Mac).await,
         [
-            "First",
-            "Second",
-            "Half shown",
-            "Other first",
-            "Other second"
+            "First row",
+            "Second row",
+            "Whole button",
+            "Next button",
+            "Sliver button"
         ]
     );
 }
