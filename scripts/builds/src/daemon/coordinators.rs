@@ -2,7 +2,7 @@
 //! `builds health --to-coordinators` (health.rs), which sends each project's
 //! coordinator the report when something needs action (coordinator.rs), and
 //! records when it sent one (`health_new::write_sent_at`). A daemon that
-//! restarts waits until 5 minutes after the newest such record.
+//! restarts waits until 5 minutes after the last such record.
 //! health judges how long work has waited, so the time between reports is
 //! what the schedule sets, and no event stands for it.
 //!
@@ -29,7 +29,7 @@ use crate::output::note;
 pub const EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// How long the daemon waits before its first run: until `EVERY` after the
-/// newest report that went out (<sent_at>), so that a daemon that restarts
+/// last report that went out (<sent_at>), so that a daemon that restarts
 /// sends no report out of turn. None when no report went out: the run is at
 /// once. <now> and <sent_at> are seconds since 1970.
 fn first_wait(sent_at: Option<i64>, now: i64) -> Duration {
@@ -99,17 +99,15 @@ fn run_once(program: &std::path::Path) -> Result<()> {
 
 /// Starts the thread that runs `builds health --to-coordinators` with
 /// <program> every `EVERY`, the first run `EVERY` after the last report that
-/// went out (<home>'s record, which survives a restart of the daemon), and
-/// records in <model> how each run ended.
+/// went out (<home>'s record, which survives a restart of the daemon; <now>
+/// is the time now, seconds since 1970), and records in <model> how each run ended.
 pub fn start(
     program: std::path::PathBuf,
     home: std::path::PathBuf,
+    now: i64,
     model: Arc<Model>,
 ) -> Result<()> {
-    let sent_at = crate::health_new::newest_sent_at(&home)?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64);
+    let sent_at = crate::health_new::read_sent_at(&home)?;
     let wait = first_wait(sent_at, now);
     std::thread::Builder::new()
         .name("builds-coordinators".into())

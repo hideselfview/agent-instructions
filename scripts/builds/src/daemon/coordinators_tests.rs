@@ -28,12 +28,11 @@ fn a_run_that_fails_or_runs_past_its_limit_fails() {
 fn a_restart_inside_the_5_minutes_waits_for_the_rest() {
     let scratch = crate::testing::Scratch::new("coordinators-restart");
     let home = scratch.places().home.clone();
-    assert_eq!(crate::health_new::newest_sent_at(&home).unwrap(), None);
+    assert_eq!(crate::health_new::read_sent_at(&home).unwrap(), None);
     assert_eq!(first_wait(None, 1_000), Duration::ZERO);
 
-    crate::health_new::write_sent_at(&home, "older", 900).unwrap();
-    crate::health_new::write_sent_at(&home, "newer", 1_000).unwrap();
-    let sent = crate::health_new::newest_sent_at(&home).unwrap();
+    crate::health_new::write_sent_at(&home, 1_000).unwrap();
+    let sent = crate::health_new::read_sent_at(&home).unwrap();
     assert_eq!(sent, Some(1_000));
     assert_eq!(first_wait(sent, 1_060), Duration::from_secs(240));
     assert_eq!(first_wait(sent, 1_300), Duration::ZERO);

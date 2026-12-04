@@ -2481,7 +2481,7 @@ fn send_reports(
         match crate::coordinator::send(&sessions, coordinator, &text)? {
             crate::inbox::Sent::Delivered | crate::inbox::Sent::Queued => {
                 report.record(tool, caller)?;
-                crate::health_new::write_sent_at(&tool.places.home, caller, tool.now)?;
+                crate::health_new::write_sent_at(&tool.places.home, tool.now)?;
                 crate::output::say(format!(
                     "sent the coordinator of {projects_named} the report"
                 ));

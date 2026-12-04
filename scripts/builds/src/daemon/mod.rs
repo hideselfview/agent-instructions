@@ -249,6 +249,7 @@ pub fn cmd_dashboard(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     coordinators::start(
         tool.program.clone(),
         tool.places.home.clone(),
+        tool.now,
         model.clone(),
     )?;
     card_recorder::start(model.clone())?;
