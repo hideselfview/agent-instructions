@@ -66,16 +66,8 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
 
     /// Reserves <cores> of <host> (reservations.rs) as a build step of this
     /// process does, until the returned value drops.
-    fn reserve(&self, host: &str, cores: u32) -> Reserved {
-        let dir = crate::reservations::dir_of(&self.places);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(format!("reserved.{}.{}", std::process::id(), cores));
-        std::fs::write(
-            &path,
-            format!("{host}\t{cores}\ta test's step\ta test\tnormal\t0\t\n"),
-        )
-        .unwrap();
-        Reserved(path)
+    fn reserve(&self, host: &str, cores: u32) -> crate::reservations::Reservation {
+        crate::reservations::Reservation::in_ledger_for_test(&self.places, host, cores)
     }
 
     fn at(&self, lane: Lane) -> RepoLane<'_> {
@@ -117,15 +109,6 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
             held.release();
         });
         free
-    }
-}
-
-/// A reservation a test made, which ends when dropped.
-struct Reserved(std::path::PathBuf);
-
-impl Drop for Reserved {
-    fn drop(&mut self) {
-        std::fs::remove_file(&self.0).unwrap();
     }
 }
 

@@ -458,6 +458,12 @@ bootstatus) touch "$HOME/booted-$3" ;;
 esac
 "#,
     );
+    // The device's `launchd_sim`, and the renice of it that boot asks for.
+    crate::testing::executable(&bin.join("pgrep"), "#!/bin/sh\necho 4242\n");
+    crate::testing::executable(
+        &bin.join("renice"),
+        "#!/bin/sh\necho \"$@\" >> \"$HOME/reniced\"\n",
+    );
     let home = places.home.clone();
     let path = format!(
         "{}:{}",
@@ -533,6 +539,11 @@ fn a_device_builds_creates_keeps_its_data_in_the_builds_root_and_deleting_it_del
     assert!(!data.join("OLD").exists());
     assert!(!device_folder(&scratch, "OLD").exists());
     assert!(scratch.places().home.join("booted-NEW").exists());
+    let reniced = std::fs::read_to_string(scratch.places().home.join("reniced")).unwrap();
+    assert_eq!(
+        reniced, "-n 5 -p 4242\n",
+        "the device's launchd_sim runs at +5"
+    );
 }
 
 #[test]

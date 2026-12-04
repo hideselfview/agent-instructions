@@ -390,16 +390,11 @@ fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
     assert_eq!(first, vec!["app-2", "m1:app-1"]);
     assert!(skipped.is_empty());
     // Every core of this Mac is reserved, so the host's one core is more.
-    let dir = crate::reservations::dir_of(&places);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join(format!("reserved.{}.0", std::process::id())),
-        format!(
-            "local\t{}\ta full Mac\ta test\tnormal\t0\t\n",
-            crate::host::Host::local().cores
-        ),
-    )
-    .unwrap();
+    let _full = crate::reservations::Reservation::in_ledger_for_test(
+        &places,
+        "local",
+        crate::host::Host::local().cores,
+    );
     let (second, _) = ordered(&ssh);
     assert_eq!(second, vec!["m1:app-1", "app-2"]);
 }

@@ -333,19 +333,7 @@ fn chosen_with(
 /// that the host has no unreserved core. The reservation ends with the
 /// value.
 fn fill(places: &Places, host: &str, cores: u32) -> crate::reservations::Reservation {
-    let dir = crate::reservations::dir_of(places);
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(format!(
-        "reserved.{}.{}",
-        std::process::id(),
-        900_000 + cores
-    ));
-    std::fs::write(
-        &path,
-        format!("{host}\t{cores}\ta full host\ta test\tnormal\t0\t\n"),
-    )
-    .unwrap();
-    crate::reservations::Reservation::for_test(path, host, cores)
+    crate::reservations::Reservation::in_ledger_for_test(places, host, cores)
 }
 
 /// Records m1, which has the clone of `demo` unless <clone> is false, and

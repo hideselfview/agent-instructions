@@ -100,7 +100,7 @@ pub fn cmd_lake(
             choice,
             checkout,
             "lake",
-            host_command(args, checkout, &dir, &env),
+            crate::reservations::niced(host_command(args, checkout, &dir, &env)),
             &env,
         )?,
         None => None,

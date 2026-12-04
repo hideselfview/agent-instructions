@@ -144,6 +144,41 @@ impl Booking {
     }
 }
 
+/// The nice value of the processes of every job builds runs for an agent, so
+/// that the control processes (the agents' sessions, `builds health`, the
+/// dashboard daemon and ssh) keep their share of the CPU on an oversubscribed
+/// host. Not macOS's background class, which confines a process to the
+/// efficiency cores.
+pub const NICE: libc::c_int = 5;
+
+/// Lowers this process to `NICE`, which every process it starts inherits, and
+/// leaves it as it is when it runs at `NICE` or lower in priority already.
+fn lower_priority() {
+    // SAFETY: getpriority and setpriority read and set this process's nice
+    // value, and fail with no effect when the value is already lower.
+    unsafe {
+        if libc::getpriority(libc::PRIO_PROCESS, 0) < NICE {
+            libc::setpriority(libc::PRIO_PROCESS, 0, NICE);
+        }
+    }
+}
+
+/// The words <command> that start a command on a host, run at the nice value
+/// of this process's job: under `nice -n 5` for a process that a job lowered
+/// (`Reservation::start`), as they are for the person's.
+pub fn niced(command: Vec<String>) -> Vec<String> {
+    // SAFETY: getpriority only reads this process's nice value.
+    let own = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+    if own < NICE {
+        return command;
+    }
+    ["nice", "-n", &NICE.to_string()]
+        .map(String::from)
+        .into_iter()
+        .chain(command)
+        .collect()
+}
+
 /// The variable that tells the commands of a step, and the `builds cargo` runs
 /// among them, how many cores the step reserved. A command that starts a
 /// build tool passes it on: xcodebuild's `-jobs`, Gradle's `--max-workers`,
@@ -451,6 +486,25 @@ impl Reservation {
     /// count only while they run.
     pub fn suspended(&self) -> Arc<Suspended> {
         self.suspended.clone()
+    }
+
+    /// A reservation of <cores> of <host> in the ledger of <places>, as a run
+    /// of this process holds it, which ends with the value.
+    #[cfg(test)]
+    pub fn in_ledger_for_test(places: &Places, host: &str, cores: u32) -> Reservation {
+        let dir = dir_of(places);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!(
+            "reserved.{}.{}",
+            std::process::id(),
+            900_000 + cores
+        ));
+        std::fs::write(
+            &path,
+            format!("{host}\t{cores}\ta test\ta test\tnormal\t0\t\n"),
+        )
+        .unwrap();
+        Reservation::for_test(path, host, cores)
     }
 
     /// A reservation of <cores> of <host>, whose record is <path>, which a
@@ -1362,6 +1416,10 @@ impl Reservation {
         stopper: Arc<dyn Stopper>,
         what: &str,
     ) -> Reservation {
+        // The person's own jobs keep the priority they have.
+        if held.priority != Priority::Person {
+            lower_priority();
+        }
         let suspended = Arc::new(Suspended::default());
         let ending = Arc::new(AtomicBool::new(false));
         let watch = Watch {

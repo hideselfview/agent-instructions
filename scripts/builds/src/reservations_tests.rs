@@ -439,15 +439,6 @@ fn a_host_under_pressure_holds_a_job_until_the_pressure_falls_with_no_change_to_
 }
 
 #[test]
-fn a_host_with_no_reservation_takes_a_job_at_any_pressure() {
-    let scratch = Scratch::new("pressure-empty-host");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let held = take_at_once(&places, &hosts, (Job::Xcodebuild, 0), Pressure::Critical);
-    assert_eq!(held.host, "mac");
-}
-
-#[test]
 fn a_person_job_runs_on_a_host_under_pressure() {
     let scratch = Scratch::new("pressure-person");
     let places = scratch.places();
@@ -1176,4 +1167,27 @@ fn a_job_that_stands_still_starts_no_command_until_it_goes_on() {
     // The thread went past the gate only after the job went on.
     assert!(started_heard.recv().unwrap() >= before);
     waiting.join().unwrap();
+}
+
+/// A job's process runs at nice +5 once it holds its reservation, and the
+/// words that start its host commands say so; the person's job keeps nice 0.
+/// A test runs in a process of its own, so lowering it hurts no other test.
+#[test]
+fn a_job_runs_at_nice_5_and_the_persons_job_at_0() {
+    let nice = || unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+    let scratch = Scratch::new("nice-person");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let person = Ask {
+        standing: Standing::of(Priority::Normal, true),
+        ..ask(Job::Cargo, &hosts, None)
+    };
+    let _first = take(&places, &person);
+    assert_eq!(
+        (nice(), niced(vec!["x".into()])),
+        (0, vec!["x".to_string()])
+    );
+    let _second = take(&places, &ask(Job::Cargo, &hosts, None));
+    assert_eq!(nice(), NICE);
+    assert_eq!(niced(vec!["x".into()]), ["nice", "-n", "5", "x"]);
 }

@@ -602,10 +602,19 @@ pub fn names(devices: &[Device]) -> Vec<String> {
 }
 
 /// Boots the device <name>, whose id is <udid>, and returns once it has
-/// booted, with <run> as for `ready`.
+/// booted and its `launchd_sim` runs at the nice value of a job, with <run>
+/// as for `ready`.
 fn boot(run: &mut dyn FnMut(&str, &str) -> Result<String>, name: &str, udid: &str) -> Result<()> {
+    // The device's processes start under its `launchd_sim`, which launchd
+    // starts, so they take its priority and not the step's: it runs at the
+    // nice value of a job (reservations.rs `NICE`), and the processes it
+    // starts later inherit it.
     run(
-        &format!("xcrun simctl bootstatus {} -b", sh_quote(udid)),
+        &format!(
+            "xcrun simctl bootstatus {udid} -b && renice -n {} -p $(pgrep -f '[l]aunchd_sim.*'{udid})",
+            crate::reservations::NICE,
+            udid = sh_quote(udid)
+        ),
         &format!("booting the simulator device {name}"),
     )?;
     Ok(())

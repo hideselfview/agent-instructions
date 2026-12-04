@@ -1658,7 +1658,7 @@ fn run_remote_step(
         })
         .unwrap_or_default();
     variables.extend(step_variables(reservation, simulators));
-    let held = with_variables(held, &variables);
+    let held = crate::reservations::niced(with_variables(held, &variables));
     let kept = lock::Captured::default();
     let keep = keep_for(kind, &kept, fault, read, reservation);
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
