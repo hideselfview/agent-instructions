@@ -176,12 +176,12 @@ The spec uses these words:
   job ahead waits only for memory that such devices book (below).
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
-  that waits for an app checkout there will need, counting 4 cores for each such
-  build, up to the most cores a measured run of its work kept busy. A step with
-  no record books only its number. The step's tools run with these extra cores
-  too, since cargo, xcodebuild and Gradle fix their parallelism when they start,
-  and a job that comes later waits for its cores as any job does: no running
-  step gives cores back.
+  that waits for an app checkout there will need, counting for each such build
+  the cores its first step books, up to the most cores a measured run of its
+  work kept busy. A step with no record books only its number. The step's tools
+  run with these extra cores too, since cargo, xcodebuild and Gradle fix their
+  parallelism when they start, and a job that comes later waits for its cores as
+  any job does: no running step gives cores back.
 - builds keeps one record for each host of its cores, its memory, each of its
   simulator devices by name, its Gradle daemons and its windows, and of who
   holds each. A job asks the record once for everything it needs (its cores, its

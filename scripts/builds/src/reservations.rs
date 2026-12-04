@@ -111,10 +111,6 @@ use crate::places::Places;
 /// few, so that jobs progress across tasks.
 pub const BOOKABLE: [u32; 3] = [1, 2, 4];
 
-/// The cores that a build that waits for an app checkout will need on a host
-/// it may take: as many as a step books at most.
-const QUEUED_BUILD_CORES: u32 = BOOKABLE[2];
-
 /// The cores a job books, the cores its tools run with, and where the
 /// number came from, for the lines that name each booking.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2506,8 +2502,13 @@ fn reserve_stopping_within(
                             .filter(|waiter| waiter.order() != mine && waiter.hosts.contains(name))
                             .map(|waiter| now.host.request(waiter.cores))
                             .sum();
-                        let builds = queued.get(name).copied().unwrap_or(0) as u32;
-                        (name.clone(), waiting + builds * QUEUED_BUILD_CORES)
+                        let builds: u32 = queued
+                            .get(name)
+                            .into_iter()
+                            .flatten()
+                            .map(|cores| now.host.request(*cores))
+                            .sum();
+                        (name.clone(), waiting + builds)
                     })
                     .collect();
                 place(places, ask, &open, &wanted)?

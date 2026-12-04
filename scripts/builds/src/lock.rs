@@ -1279,7 +1279,7 @@ fn take_free_lock(
                 waiting_for = Some(eligible);
             }
             if let (Wait::Owned(planned), None) = (wait, &owned_wait) {
-                owned_wait = Some(queue.record_owned_wait(planned)?);
+                owned_wait = Some(queue.record_owned_wait(planned, takes.need.cores)?);
             }
         }
         if left_the_line > 0 {
@@ -1491,7 +1491,11 @@ fn acquire(
         }
         // The person's build, and a running agent whose checkout builds
         // took, wait for no build of an agent that has its own.
-        let (ticket, ahead) = queue.join_at(takes.allowed.clone(), takes.first || lost_its_own)?;
+        let (ticket, ahead) = queue.join_at(
+            takes.allowed.clone(),
+            takes.need.cores,
+            takes.first || lost_its_own,
+        )?;
         if ahead >= queue.pool_size()? {
             note(format!(
                 "{ahead} ahead in {repo}'s {} app queue",

@@ -3,16 +3,18 @@
 //! its own locks, one per app checkout, and one line for all of them.
 //!
 //! `order` names one ticket per line, next first. The holders' tickets stay in
-//! it, and a ticket's name ends in where its build may run
-//! (`<pid>-<n>-here|anywhere`, `lock::Where`). A waiter may take a lock
+//! it, and a ticket's name says the cores its build's first step books and
+//! ends in where its build may run (`<pid>-<n>-<cores>-here|anywhere`,
+//! `lock::Where`). A waiter may take a lock
 //! when a free checkout it may use is left once each waiter ahead of it has
 //! taken one (`may_go`): a ticket whose pid is in the record beside a held
 //! lock has taken its checkout already. A waiter that may use only a checkout
 //! an earlier waiter cannot use goes ahead of that waiter; two that may use
 //! the same checkouts go in the order they came.
 //! Every change to it happens under a short guard lock, `.next`. A ticket is a
-//! file named `<pid>-<n>-<where>` (n counts that process's tickets), held
-//! locked by its owner and holding nothing else: the name carries the pid.
+//! file named `<pid>-<n>-<cores>-<where>` (n counts that process's tickets),
+//! held locked by its owner and holding nothing else: the name carries the
+//! pid.
 //!
 //! A waiter first takes out every ticket whose process is gone, before it
 //! reads any name (`drop_gone`), and counts a live ticket whose name it cannot
@@ -77,12 +79,24 @@ pub fn pid_of(ticket: &str) -> Option<i32> {
 }
 
 /// Which checkouts the build behind <ticket> may take: the last word of its
-/// name (`<pid>-<n>-<where>`).
+/// name (`<pid>-<n>-<cores>-<where>`).
 pub fn allowed_of(ticket: &str) -> Result<Where> {
-    match ticket.splitn(3, '-').nth(2).and_then(Where::parse) {
+    match ticket.splitn(4, '-').nth(3).and_then(Where::parse) {
         Some(allowed) => Ok(allowed),
         None => fail!(
             "{ticket} is no ticket of this builds: its name does not end in where it may build"
+        ),
+    }
+}
+
+/// The cores that the first step of the build behind <ticket> books, which
+/// the build needs free on the host of the checkout it takes: the third word
+/// of its name (`<pid>-<n>-<cores>-<where>`).
+pub fn cores_of(ticket: &str) -> Result<u32> {
+    match ticket.split('-').nth(2).map(str::parse) {
+        Some(Ok(cores)) => Ok(cores),
+        _ => fail!(
+            "{ticket} is no ticket of this builds: its name does not say the cores its build's first step books"
         ),
     }
 }
@@ -224,6 +238,16 @@ impl Admission {
 pub enum AppWait {
     Process(i32),
     HeldCheckout(String),
+}
+
+/// A build that waits for the checkout its agent owns, as its record says
+/// (`Queue::owned_waits`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OwnedWaiter {
+    pub pid: i32,
+    pub checkout: String,
+    /// The cores its first step books.
+    pub cores: u32,
 }
 
 /// The record that a build waits for the checkout its agent owns; dropping it
@@ -451,9 +475,12 @@ impl Queue {
                 waiting.push((pid, where_for_waiter(&name)));
             }
         }
-        for (pid, checkout) in self.owned_waits()? {
-            if !holders.contains(&pid) {
-                waiting.push((pid, Where::on_host(crate::app_remote::host_of(&checkout))));
+        for waiter in self.owned_waits()? {
+            if !holders.contains(&waiter.pid) {
+                waiting.push((
+                    waiter.pid,
+                    Where::on_host(crate::app_remote::host_of(&waiter.checkout)),
+                ));
             }
         }
         Ok(waiting)
@@ -503,20 +530,20 @@ impl Queue {
         self.dir.join(format!(".{pid}-{number}.owned"))
     }
 
-    /// Records that this process's build waits for <checkout>, which its
-    /// agent owns, until the value returned drops. Such a build has no
-    /// ticket, so this is how `builds queue` sees it.
-    pub fn record_owned_wait(&self, checkout: &str) -> Result<OwnedWait> {
+    /// Records that this process's build, whose first step books <cores>,
+    /// waits for <checkout>, which its agent owns, until the value returned
+    /// drops. Such a build has no ticket, so this is how `builds queue` and
+    /// the cores a starting step leaves (lane_demand.rs `queued`) see it.
+    pub fn record_owned_wait(&self, checkout: &str, cores: u32) -> Result<OwnedWait> {
         let number = TICKETS.fetch_add(1, Ordering::SeqCst) + 1;
         let file = self.owned_wait_file(std::process::id(), number);
-        crate::whole_file::write(&file, checkout)?;
+        crate::whole_file::write(&file, format!("{checkout}\t{cores}"))?;
         Ok(OwnedWait { file })
     }
 
-    /// The builds that wait for the checkout their agent owns: each one's
-    /// process and the checkout. A record of a process that is gone names no
-    /// wait, and is removed.
-    pub fn owned_waits(&self) -> Result<Vec<(i32, String)>> {
+    /// The builds that wait for the checkout their agent owns. A record of a
+    /// process that is gone names no wait, and is removed.
+    pub fn owned_waits(&self) -> Result<Vec<OwnedWaiter>> {
         let mut found = Vec::new();
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(entries) => entries,
@@ -540,9 +567,22 @@ impl Queue {
                 continue;
             }
             let path = entry.path();
-            let checkout =
+            let text =
                 std::fs::read_to_string(&path).context(|| format!("reading {}", path.display()))?;
-            found.push((pid, checkout));
+            let Some((checkout, Ok(cores))) = text
+                .split_once('\t')
+                .map(|(checkout, cores)| (checkout, cores.parse()))
+            else {
+                fail!(
+                    "{} is no record of a build's wait: it does not hold a checkout and the cores its first step books",
+                    path.display()
+                );
+            };
+            found.push(OwnedWaiter {
+                pid,
+                checkout: checkout.to_string(),
+                cores,
+            });
         }
         found.sort();
         Ok(found)
@@ -598,22 +638,23 @@ impl Queue {
         Ok(waiting)
     }
 
-    /// Makes this process's next ticket, locked, and puts it last in line;
-    /// returns it with how many were in line before it.
+    /// Makes this process's next ticket, for a build that may take a
+    /// checkout <allowed> and whose first step books <cores>, locked, and
+    /// puts it last in line; returns it with how many were in line before it.
     #[cfg(test)]
-    pub fn join(&self, allowed: Where) -> Result<(Ticket, usize)> {
-        self.join_at(allowed, false)
+    pub fn join(&self, allowed: Where, cores: u32) -> Result<(Ticket, usize)> {
+        self.join_at(allowed, cores, false)
     }
 
     /// `join`, with the ticket put first among those whose builds hold no
     /// lock when <first> is true: it goes in front of every waiter, so it is
     /// the first that may take a lock. Returns it with how many tickets are
     /// in front of it.
-    pub fn join_at(&self, allowed: Where, first: bool) -> Result<(Ticket, usize)> {
+    pub fn join_at(&self, allowed: Where, cores: u32, first: bool) -> Result<(Ticket, usize)> {
         let _guard = self.guard()?;
         self.drop_gone()?;
         let mut order = self.order()?;
-        let ticket = self.new_ticket(allowed)?;
+        let ticket = self.new_ticket(allowed, cores)?;
         let at = if first {
             let holders = self.locks()?.holders();
             Queue::first_waiter(&order, &holders)
@@ -626,9 +667,9 @@ impl Queue {
     }
 
     /// A fresh ticket, locked, not yet in the order. Needs the guard.
-    fn new_ticket(&self, allowed: Where) -> Result<Ticket> {
+    fn new_ticket(&self, allowed: Where, cores: u32) -> Result<Ticket> {
         let number = TICKETS.fetch_add(1, Ordering::SeqCst) + 1;
-        let name = format!("{}-{number}-{}", std::process::id(), allowed.word());
+        let name = format!("{}-{number}-{cores}-{}", std::process::id(), allowed.word());
         let path = self.ticket_path(&name);
         Ticket::locked(name, &path)
     }
@@ -637,7 +678,7 @@ impl Queue {
     /// descriptor is the caller's to close.
     pub fn reissue(&self, old: &Ticket) -> Result<Ticket> {
         let _guard = self.guard()?;
-        let new = self.new_ticket(allowed_of(&old.name)?)?;
+        let new = self.new_ticket(allowed_of(&old.name)?, cores_of(&old.name)?)?;
         let mut order = self.order()?;
         match order.iter_mut().find(|name| **name == old.name) {
             Some(entry) => *entry = new.name.clone(),
@@ -1096,11 +1137,13 @@ pub fn cmd_queue(places: &Places, args: &crate::args::Args) -> Result<()> {
                         removed.why
                     ));
                 }
-                for (pid, checkout) in queue.owned_waits()? {
+                for waiter in queue.owned_waits()? {
                     crate::output::answer_line(format!(
-                        "{}: {pid} {} waits for {checkout}, which its agent owns",
+                        "{}: {} {} waits for {}, which its agent owns",
                         lane.word(),
-                        command_of(pid)
+                        waiter.pid,
+                        command_of(waiter.pid),
+                        waiter.checkout
                     ));
                 }
                 let waiting = queue.waiting()?;

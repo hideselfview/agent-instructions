@@ -871,7 +871,7 @@ mod owners {
             !queue.owned_waits().unwrap().is_empty()
         });
         assert_eq!(
-            queue.owned_waits().unwrap()[0].1,
+            queue.owned_waits().unwrap()[0].checkout,
             "app-1",
             "it waits for its own checkout"
         );

@@ -580,7 +580,7 @@ fn grow_here_while_a_build_holds_the_lane(
     heard.recv_timeout(Duration::from_secs(30)).unwrap();
     // The build that asks has joined the line behind it.
     let (_ticket, _) = Queue::of(&world.places, "demo", Lane::ANDROID)
-        .join(Where::Anywhere)
+        .join(Where::Anywhere, 4)
         .unwrap();
     let asked = std::cell::Cell::new(0);
     let added = std::cell::RefCell::new(Vec::new());
@@ -664,7 +664,7 @@ fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
     let free = world.build_on_thread(said);
     heard.recv_timeout(Duration::from_secs(30)).unwrap();
     let (_ticket, _) = Queue::of(&world.places, "demo", Lane::ANDROID)
-        .join(Where::Anywhere)
+        .join(Where::Anywhere, 4)
         .unwrap();
     // Every core of m1 is reserved.
     let busy = world.reserve("m1", 10);

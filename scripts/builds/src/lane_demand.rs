@@ -3,7 +3,8 @@
 //! or the Gradle and Kotlin daemons, up while such a build will use it, and
 //! stops it once none will (simulator_lock.rs `stop_unused`). A step that
 //! starts leaves the cores that the waiting builds will need when they take a
-//! checkout (`queued`, reservations.rs `start_cores`).
+//! checkout: the cores the first step of each books, which the build records
+//! when it starts to wait (`queued`, reservations.rs `start_cores`).
 //!
 //! A lane's build holds or waits for a ticket in the lane's queue (queue.rs),
 //! and its process's command line says what it runs (app_build.rs
@@ -52,8 +53,10 @@ pub fn read(places: &Places) -> Result<BTreeMap<String, Demand>> {
 pub struct LaneBuild {
     pub uses: Uses,
     pub checkouts: Vec<String>,
-    /// Whether it waits for a checkout, holding none.
-    pub waits: bool,
+    /// For a build that waits for a checkout, holding none, the cores its
+    /// first step books (queue.rs `cores_of`); None for one that holds a
+    /// checkout.
+    pub waits: Option<u32>,
 }
 
 /// The builds of every repo's lanes.
@@ -67,24 +70,28 @@ fn all_builds(places: &Places) -> Result<Vec<LaneBuild>> {
     Ok(builds)
 }
 
-/// How many builds wait for a checkout that they may take on each host, by
-/// name; a host no waiting build may take is absent.
-pub fn queued(places: &Places) -> Result<BTreeMap<String, usize>> {
+/// The cores that the first step of each build that waits for a checkout
+/// books, on each host of a checkout it may take, by the host's name; a host
+/// no waiting build may take is absent.
+pub fn queued(places: &Places) -> Result<BTreeMap<String, Vec<u32>>> {
     Ok(queued_of(&all_builds(places)?))
 }
 
 /// `queued` of <builds>: a waiting build counts once on each host of the
 /// checkouts it may take.
-pub fn queued_of(builds: &[LaneBuild]) -> BTreeMap<String, usize> {
-    let mut queued: BTreeMap<String, usize> = BTreeMap::new();
-    for build in builds.iter().filter(|build| build.waits) {
+pub fn queued_of(builds: &[LaneBuild]) -> BTreeMap<String, Vec<u32>> {
+    let mut queued: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    for build in builds {
+        let Some(cores) = build.waits else {
+            continue;
+        };
         let hosts: std::collections::BTreeSet<&str> = build
             .checkouts
             .iter()
             .map(|entry| crate::app_remote::host_of(entry))
             .collect();
         for host in hosts {
-            *queued.entry(host.to_string()).or_default() += 1;
+            queued.entry(host.to_string()).or_default().push(cores);
         }
     }
     queued
@@ -98,14 +105,14 @@ fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>
     let gradle = crate::reservations::Job::of_lane(lane) == crate::reservations::Job::Gradle;
     let queue = crate::queue::Queue::of(places, repo, lane);
     let entries = places.app_checkouts_of(repo, lane)?;
-    // Each build's process, with the checkouts it holds or may take and
-    // whether it waits.
-    let mut found: BTreeMap<i32, (Vec<String>, bool)> = BTreeMap::new();
+    // Each build's process, with the checkouts it holds or may take and,
+    // for one that waits, the cores its first step books.
+    let mut found: BTreeMap<i32, (Vec<String>, Option<u32>)> = BTreeMap::new();
     for entry in &entries {
         if let Some(run) =
             crate::holder_run::HolderRun::read(&places.app_lock_run_file(repo, lane, entry))?
         {
-            found.insert(run.pid, (vec![entry.clone()], false));
+            found.insert(run.pid, (vec![entry.clone()], None));
         }
     }
     for ticket in queue.order()? {
@@ -119,15 +126,18 @@ fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>
             continue;
         }
         let allowed = crate::queue::allowed_of(&ticket)?;
+        let cores = crate::queue::cores_of(&ticket)?;
         let may_take = entries
             .iter()
             .filter(|entry| allowed.allows(entry))
             .cloned()
             .collect();
-        found.insert(pid, (may_take, true));
+        found.insert(pid, (may_take, Some(cores)));
     }
-    for (pid, checkout) in queue.owned_waits()? {
-        found.entry(pid).or_insert((vec![checkout], true));
+    for waiter in queue.owned_waits()? {
+        found
+            .entry(waiter.pid)
+            .or_insert((vec![waiter.checkout], Some(waiter.cores)));
     }
     let mut builds = Vec::new();
     for (pid, (checkouts, waits)) in found {

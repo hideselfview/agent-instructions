@@ -1026,18 +1026,18 @@ fewer) and the memory it books unbooked (below), so a job waits until its
 whole booking is free. A step of an app build that starts on a host with more
 free cores than that books the rest too, up to the most cores a measured run
 of its work kept busy, less the cores that the other waiting jobs and the
-builds that wait for an app checkout there will need (4 for each such build);
-a step with no record, and every cargo run, books only its number. A job that
-comes later waits for its cores as any job does. The job's tools run with its
-line's or flag's number of cores, and with the extra cores it took: cargo's
-jobs and test threads, and `BUILDS_CORES` for a step's commands, which pass it
-to xcodebuild's `-jobs`, Gradle's `--max-workers` and the test threads. A step
-whose booking comes from its measured runs keeps its line's number for its
-tools, since those runs used that many. A `builds cargo` run inside a step
-reserves nothing more: it finds the step's reservation by the process it
-descends from, and fails, naming the reservation and `BUILDS_CORES`, when a
-script between them dropped the variable or changed it from the cores of the
-step's tools.
+builds that wait for an app checkout there will need (what the first step of
+each such build books); a step with no record, and every cargo run, books only
+its number. A job that comes later waits for its cores as any job does. The
+job's tools run with its line's or flag's number of cores, and with the extra
+cores it took: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
+commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
+the test threads. A step whose booking comes from its measured runs keeps its
+line's number for its tools, since those runs used that many. A `builds cargo`
+run inside a step reserves nothing more: it finds the step's reservation by the
+process it descends from, and fails, naming the reservation and `BUILDS_CORES`,
+when a script between them dropped the variable or changed it from the cores of
+the step's tools.
 A `builds cargo` run takes a lock on its checkout's build folder before it
 books cores, and keeps the lock until cargo reports it has compiled, so a run
 that waits for another run's compile in the same folder books no cores while it

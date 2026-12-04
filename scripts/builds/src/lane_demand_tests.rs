@@ -4,7 +4,7 @@ fn build(device: bool, gradle: bool, checkouts: &[&str]) -> LaneBuild {
     LaneBuild {
         uses: Uses { device, gradle },
         checkouts: checkouts.iter().map(|entry| entry.to_string()).collect(),
-        waits: false,
+        waits: None,
     }
 }
 
@@ -68,18 +68,26 @@ fn a_gradle_build_keeps_its_hosts_daemons() {
 }
 
 #[test]
-fn a_waiting_build_counts_once_on_each_host_it_may_take_and_a_holder_on_none() {
+fn a_waiting_build_counts_its_first_steps_cores_once_on_each_host_it_may_take_and_a_holder_on_none()
+{
     let waiting = LaneBuild {
-        waits: true,
+        waits: Some(6),
         ..build(
             false,
             false,
             &["m1:builds-mac-1", "m1:builds-mac-2", "builds-mac-1"],
         )
     };
+    let other = LaneBuild {
+        waits: Some(2),
+        ..build(false, false, &["m1:builds-ios-1"])
+    };
     let holding = build(false, false, &["m1:builds-mac-3"]);
     assert_eq!(
-        queued_of(&[waiting, holding]),
-        BTreeMap::from([("local".to_string(), 1), ("m1".to_string(), 1)])
+        queued_of(&[waiting, other, holding]),
+        BTreeMap::from([
+            ("local".to_string(), vec![6]),
+            ("m1".to_string(), vec![6, 2])
+        ])
     );
 }
