@@ -373,7 +373,7 @@ const BOARD: &str = r##"<x-dc><helmet><style>body{margin:0;font:13px sans-serif}
 <img alt="Cover" width="10" height="10" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
 <div role="slider" aria-valuenow="5" aria-valuemin="0" aria-valuemax="10" aria-label="Volume" tabindex="0">x</div>
 <div role="slider" aria-valuenow="34" aria-valuetext="1:42" aria-valuemin="0" aria-valuemax="100" aria-label="Position" tabindex="0">x</div>
-<div role="progressbar" aria-valuenow="40" aria-valuemin="0" aria-valuemax="100" aria-label="Import">x</div>
+<div role="progressbar" aria-valuenow="40" aria-valuetext="40 percent" aria-valuemin="0" aria-valuemax="100" aria-label="Import">x</div>
 <span role="spinbutton" aria-label="Number of CD" tabindex="0">1</span>
 <p aria-hidden="true">Note for the builder</p>
 <p>Words   with
@@ -419,6 +419,11 @@ async fn an_ios_board_gives_a_slider_its_aria_valuetext_and_a_range_with_none_it
     assert_eq!(
         find(&elements, Role::Slider, "Volume").value.as_deref(),
         Some("5")
+    );
+    assert_eq!(
+        find(&elements, Role::Progress, "Import").value.as_deref(),
+        Some("40"),
+        "an iOS progress bar's shot value is its percent number"
     );
 }
 

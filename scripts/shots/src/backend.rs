@@ -32,9 +32,9 @@ pub(crate) struct Reading {
     /// scrolled out of view, as VoiceOver reads them, so a board lists what its
     /// scroll containers clip too.
     pub(crate) keeps_scrolled_off: bool,
-    /// Whether the platform's shot gives a slider or progress bar the text a
-    /// screen reader speaks (VoiceOver's accessibility value), rather than
-    /// its number.
+    /// Whether the platform's shot gives a slider the text a screen reader
+    /// speaks (VoiceOver's accessibility value), rather than its number. A
+    /// progress bar's shot value is a number on every platform.
     pub(crate) range_value_is_spoken: bool,
 }
 
