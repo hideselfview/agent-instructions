@@ -5,7 +5,7 @@
 //! what builds thinks they do. Health prints these lines every time.
 
 use crate::fail::Result;
-use crate::host::{Host, Probe};
+use crate::host::{Host, Load, Probe};
 use crate::host_scan::Scan;
 use crate::places::Places;
 use crate::stuck::{Top, top_by_cpu};
@@ -16,9 +16,7 @@ const TOP: usize = 3;
 /// What one host said about itself.
 pub struct Facts {
     pub name: String,
-    pub cores: u32,
-    /// The 1-minute load average.
-    pub load_1: f64,
+    pub load: Load,
     /// The cores builds has reserved there.
     pub booked: u32,
     /// `Memory::text`.
@@ -49,7 +47,7 @@ pub fn line(facts: &Facts) -> String {
     };
     format!(
         "{}: load {:.1} on {} cores, {} cores booked, {}, {simulators}, {top}",
-        facts.name, facts.load_1, facts.cores, facts.booked, facts.memory
+        facts.name, facts.load.one_minute, facts.load.cores, facts.booked, facts.memory
     )
 }
 
@@ -83,8 +81,10 @@ pub fn lines(
             .collect();
         out.push(line(&Facts {
             name: host.name.clone(),
-            cores: probe.cores,
-            load_1: probe.load[0],
+            load: Load {
+                cores: probe.cores,
+                one_minute: probe.load[0],
+            },
             booked: booked.get(&host.name).copied().unwrap_or(0),
             memory: probe.memory.text(),
             booted,

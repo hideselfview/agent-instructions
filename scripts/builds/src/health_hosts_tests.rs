@@ -3,8 +3,10 @@ use super::*;
 fn facts(top: std::result::Result<Vec<Top>, String>, booted: &[&str]) -> Facts {
     Facts {
         name: "local".to_string(),
-        cores: 14,
-        load_1: 19.24,
+        load: Load {
+            cores: 14,
+            one_minute: 19.24,
+        },
         booked: 8,
         memory: "memory pressure normal, 85% free, swap 0M used".to_string(),
         booted: booted.iter().map(|name| name.to_string()).collect(),

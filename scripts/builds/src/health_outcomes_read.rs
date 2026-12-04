@@ -428,8 +428,9 @@ pub fn read(
         .collect();
     let (mut sections, mut now_lines, mut since_lines) = (Vec::new(), Vec::new(), Vec::new());
     let mut hosts = Vec::new();
-    // Every store has the same host samples, so the first store's are read.
-    let mut host_loads = None;
+    // Each store keeps the host samples from its own start and may have missed
+    // some writes, so the samples of every store are read and joined.
+    let mut host_loads = std::collections::BTreeSet::new();
     for loaded in loaded.iter().flatten() {
         let Ok(lists) = &loaded.lists else {
             continue;
@@ -506,15 +507,16 @@ pub fn read(
             &happened(&project, since_from, &running)?,
         ));
         hosts.extend(memory_measures(&crate::host_sample::latest(&project.conn)?));
-        if host_loads.is_none() {
-            host_loads = Some(crate::host_sample::host_loads_since(&project.conn, from)?);
-        }
+        host_loads.extend(crate::host_sample::host_loads_since(&project.conn, from)?);
     }
     sections.push(Section {
         title: "app lanes".to_string(),
         measures: lane_measures(&lanes(places, health, now)?),
     });
-    hosts.extend(host_load_measures(&host_loads.unwrap_or_default(), clock));
+    hosts.extend(host_load_measures(
+        &host_loads.into_iter().collect::<Vec<_>>(),
+        clock,
+    ));
     hosts.sort_by(|a, b| a.text.cmp(&b.text));
     hosts.dedup_by(|a, b| a.text == b.text);
     sections.push(Section {

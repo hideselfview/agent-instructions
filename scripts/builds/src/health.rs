@@ -197,7 +197,6 @@ pub struct Health {
     pub outcomes: Option<crate::health_outcomes_read::Outcomes>,
     /// One line for each build Mac about what it does now
     /// (`health_hosts`); empty until `builds health` reads the hosts.
-    #[serde(default)]
     pub hosts: Vec<String>,
 }
 
