@@ -1047,26 +1047,40 @@ cat .new"#,
     fn pull_with(&mut self, paths: &[String], tar_flags: &str) -> Result<()> {
         let worktree = self.locate()?;
         let into = self.local_folder();
-        std::fs::create_dir_all(&into).context(|| format!("creating {}", into.display()))?;
-        for path in paths {
-            let target = into.join(path);
-            if target.is_dir() {
-                std::fs::remove_dir_all(&target)
-                    .context(|| format!("removing {}", target.display()))?;
-            }
-            let script = format!(
-                "cd {} && if [ -e {path} ]; then tar {tar_flags} - {path}; fi",
-                sh_quote(&worktree),
-                path = sh_quote(path)
-            );
-            self.unpack(
-                &script,
-                &into,
-                &format!("{path} from host {}", self.host.name),
-            )?;
-        }
-        Ok(())
+        let host = self.host.name.clone();
+        replace_folders(&worktree, paths, &into, tar_flags, &mut |script, path| {
+            self.unpack(script, &into, &format!("{path} from host {host}"))
+        })
     }
+}
+
+/// Replaces each of <paths> (folders of the checkout <worktree>) in the
+/// folder <into> on this Mac with the checkout's: <unpack> runs the script it
+/// is given where the checkout is and unpacks the tar the script prints (with
+/// <tar_flags>) into <into>. A path the checkout has not made is left out,
+/// and its old copy in <into> is gone.
+pub fn replace_folders(
+    worktree: &str,
+    paths: &[String],
+    into: &Path,
+    tar_flags: &str,
+    unpack: &mut dyn FnMut(&str, &str) -> Result<()>,
+) -> Result<()> {
+    std::fs::create_dir_all(into).context(|| format!("creating {}", into.display()))?;
+    for path in paths {
+        let target = into.join(path);
+        if target.is_dir() {
+            std::fs::remove_dir_all(&target)
+                .context(|| format!("removing {}", target.display()))?;
+        }
+        let script = format!(
+            "cd {} && if [ -e {path} ]; then tar {tar_flags} - {path}; fi",
+            sh_quote(worktree),
+            path = sh_quote(path)
+        );
+        unpack(&script, path)?;
+    }
+    Ok(())
 }
 
 /// The names of the files that are not hidden in the folder <folder>, none

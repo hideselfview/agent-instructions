@@ -989,12 +989,14 @@ trait StepRunner {
     /// host.
     fn device_host(&self) -> Result<Option<crate::host::Host>>;
 
-    /// Makes the simulator device <device> that the run leased, of
-    /// <device_type>, on the host the step runs on, and boots it (simulator.rs `ready`),
+    /// Makes the simulator device <device> that the run leased on <host>'s
+    /// record (the checkout's host, or the one `device_host` named), of
+    /// <device_type>, on that host, and boots it (simulator.rs `ready`),
     /// writing each change of a device to <log>: its id, or why the host
     /// cannot run it.
     fn ready_simulator(
         &mut self,
+        host: &str,
         log: &crate::simulator_log::Log,
         device: &str,
         device_type: &str,
@@ -1089,6 +1091,25 @@ fn uses_gradle(step: &Step, kind: StepKind) -> bool {
     job_of(step, kind) == crate::reservations::Job::Gradle
 }
 
+/// Makes this Mac's simulator device <device> of <device_type>, whose data
+/// <root> keeps, and boots it with <system>'s programs (simulator.rs
+/// `ready`), writing each change to <log>.
+fn ready_here(
+    system: &System,
+    root: &crate::simulator::BuildsRoot,
+    log: &crate::simulator_log::Log,
+    device: &str,
+    device_type: &str,
+) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
+    crate::simulator::ready(
+        &mut |script, what| crate::host::output_of(system.sh(script), what).map_err(Fail::Message),
+        log,
+        root,
+        device,
+        device_type,
+    )
+}
+
 /// The steps that run in the checkout <top> here, with the Xcode settings file
 /// that the checkout needs (xcode_cache.rs), and the programs that act on
 /// this Mac (system.rs).
@@ -1124,20 +1145,12 @@ impl StepRunner for LocalSteps<'_> {
 
     fn ready_simulator(
         &mut self,
+        _host: &str,
         log: &crate::simulator_log::Log,
         device: &str,
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
-        let system = self.system;
-        crate::simulator::ready(
-            &mut |script, what| {
-                crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
-            },
-            log,
-            &self.root,
-            device,
-            device_type,
-        )
+        ready_here(self.system, &self.root, log, device, device_type)
     }
 
     /// A shots run compares with its before run, read where the cache holds
@@ -1240,19 +1253,17 @@ impl StepRunner for RemoteSteps<'_, '_> {
 
     fn ready_simulator(
         &mut self,
+        host: &str,
         log: &crate::simulator_log::Log,
         device: &str,
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
         let remote = &mut *self.remote;
-        if !remote.keeps_simulators()? {
-            let system = remote.ssh().system().clone();
-            return crate::simulator::ready(
-                &mut |script, what| {
-                    crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
-                },
-                log,
+        if host != remote.host.name {
+            return ready_here(
+                remote.ssh().system(),
                 &crate::simulator::BuildsRoot::here(&self.with.places.root),
+                log,
                 device,
                 device_type,
             );
@@ -1277,7 +1288,9 @@ impl StepRunner for RemoteSteps<'_, '_> {
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> Result<Within> {
-        if step.simulator.is_some() && !self.remote.keeps_simulators()? {
+        // A step that booked this Mac's record runs in the checkout's copy
+        // here (`device_host`).
+        if reservation.host != self.remote.host.name {
             let (with, checkout) = (self.with, self.remote.checkout_lock());
             let system = self.remote.ssh().system().clone();
             let copy = self.copy()?;
@@ -1383,7 +1396,7 @@ fn run_steps_with(
             let device = reservation
                 .device()
                 .expect("a step in the simulator asks for a device");
-            match runner.ready_simulator(&log, &device, device_type)? {
+            match runner.ready_simulator(&reservation.host, &log, &device, device_type)? {
                 Ok(udid) => {
                     note(format!(
                         "step {} runs in the simulator device {device} ({udid})",
@@ -1848,24 +1861,19 @@ fn bring_back(ran: Result<Within>, copy: impl FnOnce() -> Result<()>) -> Result<
 }
 
 /// Copies each of <paths> (folders of a checkout) from the checkout <top> on
-/// this Mac to `<into>/<path>`, replacing what is there; a path the step did
-/// not make is left out.
+/// this Mac to `<into>/<path>`, as `app_remote::replace_folders` does.
 fn copy_results(top: &Path, paths: &[String], into: &Path) -> Result<()> {
-    for path in paths {
-        if !top.join(path).exists() {
-            continue;
-        }
-        let target = into.join(path);
-        if target.is_dir() {
-            std::fs::remove_dir_all(&target)
-                .context(|| format!("removing {}", target.display()))?;
-        }
-        std::fs::create_dir_all(into).context(|| format!("creating {}", into.display()))?;
-        let mut tar = std::process::Command::new("tar");
-        tar.arg("-chf").arg("-").arg("-C").arg(top).arg(path);
-        crate::remote::unpack(tar, into, &format!("{path} from {}", top.display()))?;
-    }
-    Ok(())
+    crate::app_remote::replace_folders(
+        &top.to_string_lossy(),
+        paths,
+        into,
+        "-chf",
+        &mut |script, path| {
+            let mut sh = Command::new("sh");
+            sh.arg("-c").arg(script);
+            crate::remote::unpack(sh, into, &format!("{path} from {}", top.display()))
+        },
+    )
 }
 
 /// The copy on this Mac of an app checkout on a host that keeps no simulator
