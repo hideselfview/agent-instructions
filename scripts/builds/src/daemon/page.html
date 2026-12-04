@@ -1693,14 +1693,24 @@ function heldWorks() { return lists.board.works.filter(w => w.tab === "waiting")
 // The questions and held work Waiting on you shows while the reader has chosen no tag.
 function stackEntries() { return {own: lists.stack, held: heldWorks()}; }
 // With a tag chosen, only the questions and held work that carry it. With a
-// kind chosen, only the questions of that kind.
+// kind chosen, only the questions of that kind. The line that says no
+// coordinator listens carries no tag and no kind, so it shows only while the
+// reader has chosen neither.
 function stackShown() {
   const {own, held} = stackEntries();
   const kind = chosen("stack-kind", KINDS);
   return {
     own: own.filter(q => tagged(q.trail.tags) && (!kind || q.kind === kind)),
     held: kind ? [] : held.filter(w => tagged(workTags(w))),
+    coordinator: lists.board.no_coordinator && !kind && !tagFilter,
   };
+}
+// What Waiting on you says while the project has work for a coordinator and
+// no coordinator session listens for it.
+function noCoordinator() {
+  return h("div", {class: "l-plain"}, "No coordinator session listens for project " + lists.project +
+    ", so nobody acts on its health report or on an agent that ends without landing. Start a session that coordinates the project and have it run ",
+    mono("builds coordinator listen --project " + lists.project), ".");
 }
 // The questions in the chosen sort: the order the stack asks them, what they
 // block (most items waiting first), age (oldest first), or kind.
@@ -1714,12 +1724,13 @@ function questionSections(own) {
   return part("questions", "Questions", own);
 }
 function stackItems() {
-  const {own, held} = stackShown();
-  if (!own.length && !held.length) {
+  const {own, held, coordinator} = stackShown();
+  if (!own.length && !held.length && !coordinator) {
     return [empty(chosen("stack-kind", KINDS) ? "No entry of the chosen kind waits on you."
       : tagFilter ? "Nothing tagged " + tagFilter + " waits on you." : "Nothing waits on you.")];
   }
   const out = [];
+  if (coordinator) out.push({key: "coordinator", data: lists.project, make: () => section("No coordinator", null, noCoordinator())});
   if (held.length) out.push({key: "held", data: held, make: () => section("Running work held on you", held.length,
     h("div", {class: "l-works"}, held.map(workRow)))});
   return [...out, ...questionSections(own)];
@@ -1997,7 +2008,7 @@ function filtered() {
 // the same entries.
 function tabCounts() {
   const stack = stackShown(), running = runningShown();
-  return {stack: String(stack.own.length + stack.held.length),
+  return {stack: String(stack.own.length + stack.held.length + Number(stack.coordinator)),
     running: String(running.works.length), queue: String(queueShown().length),
     backlog: String(backlogShown().length)};
 }

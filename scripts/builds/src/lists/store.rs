@@ -358,6 +358,7 @@ pub fn read(db: &Connection) -> Result<Lists> {
         closed: Vec::new(),
         foreign: Vec::new(),
         review_states: crate::review::record::review_states(db)?,
+        coordinator: crate::coordinator::registration(db)?,
     };
     let mut closed: Vec<Closed> = Vec::new();
     for question in questions {

@@ -755,6 +755,7 @@ impl Args {
                 | review::CaseAdd,
             )
             | Judge(judge::Listen)
+            | Coordinator(coordinator::Listen)
             | Question(
                 question::Ask
                 | question::Answer

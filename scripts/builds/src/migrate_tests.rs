@@ -142,3 +142,22 @@ fn a_store_from_before_step_usage_gains_its_tables() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store from before builds recorded the project's coordinator gains the
+/// coordinator's table and equals a fresh schema.
+#[test]
+fn a_store_from_before_the_coordinator_gains_its_table() {
+    let scratch = Scratch::new("move-coordinator");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_coordinator(),
+        BEFORE_COORDINATOR_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

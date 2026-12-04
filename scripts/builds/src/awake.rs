@@ -394,6 +394,7 @@ impl crate::command::Command {
                 | review::Scores,
             )
             | Judge(judge::Listen)
+            | Coordinator(coordinator::Listen)
             | Question(
                 question::Ask
                 | question::Answer

@@ -130,7 +130,9 @@ process ends.
         stops, as `builds item stop` does: it goes back to ready and keeps
         its worktree and branch when they have work origin/main lacks. To
         continue, take the item again (`builds item take`) and resume the
-        agent (`builds agent resume`).
+        agent (`builds agent resume`). builds sends the project's coordinator
+        (`builds coordinator listen`) the agent's session, the items it
+        stopped, the agent's worktree and its last message.
       - implementing: every N is an item that `builds item take` started, all
         in the same worktrees, with the same brief and tier. The agent runs in
         the first worktree with the model of the items' tier. The command
@@ -1280,11 +1282,23 @@ STATUS, HEALTH AND THE DASHBOARD
       (shells, the dashboard, cleanup, busy processes) prints no row. Before it prints, health
       makes each fix that needs no judgment call and writes one line for each
       to ~/Library/Caches/builds/health.log (`builds help workflow`, HEALTH
-      CHECK). Last, when the coordinator's health schedule has no work to
-      watch, it says "health schedule: can stop". --json prints every finding
-      whole as JSON, with the far measures and the
-      lines about now and since the last check under `outcomes`. The
-      dashboard draws none of it.
+      CHECK). --json prints every finding whole as JSON, with the far
+      measures and the lines about now and since the last check under
+      `outcomes`. The dashboard draws none of it. --to-coordinators sends
+      the report to each project's coordinator (`coordinator listen`) in
+      place of printing it, when the report has a far line or a needs-action
+      line, and marks the lines that the coordinator's last report did not
+      have; when nothing needs action it sends nothing. The dashboard runs
+      it every 5 minutes.
+  {coordinator listen}
+      Registers this session as project P's coordinator, replacing any
+      earlier one. While the session runs, builds sends it the health report
+      every 5 minutes when something needs action (`health
+      --to-coordinators`), and each implementing agent of P that ends with
+      items that did not land, however it was started: the agent's session,
+      the items builds stopped, its worktree and its last message. builds
+      refuses it outside a session that can take messages, and from an agent
+      that a session dispatched.
   {dashboard stage}
       Serves the dashboard's page for one shot of agent-instructions' web
       app from the fixture <folder>/<shot>.json, on a port it prints, until
@@ -1296,14 +1310,17 @@ STATUS, HEALTH AND THE DASHBOARD
       at <address> too with --listen (such as this Mac's Wi-Fi address, for a
       phone: anyone on that network can then read the page, and the
       dashboard refuses every button that changes state from any address but
-      this Mac's). It runs `builds prune` every 6 hours, adds a queue item
-      when a new stable Rust release is newer than a project's pin, and keeps
-      every checkout's state current. The page shows each host's load and
+      this Mac's). It runs `builds prune` every 6 hours, sends the
+      coordinators the health report every 5 minutes (`health
+      --to-coordinators`), adds a queue item when a new stable Rust release
+      is newer than a project's pin, and keeps every checkout's state
+      current. The page shows each host's load and
       free space and each repo's hook times; a Needs attention box (work with
       commits waiting to land and no claim, and each held or kept worktree);
       each repo's app build lanes with their queues and Build buttons and its
       worktree cards; and the lists: Waiting on you (the stack, in the order
-      it asks), Queue, Backlog (with a Start button that moves an item to the
+      it asks, and a line that says no coordinator listens while the project
+      has work for one), Queue, Backlog (with a Start button that moves an item to the
       queue, as `builds item start` does), each with its sort, filters and a
       tag bar kept in the URL. Each project with design places has a Designs
       page (/designs/<project>): every board on origin/main on its canvas

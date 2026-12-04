@@ -29,7 +29,9 @@ ROLES
 A coordinator session plans work and dispatches background agents, each with a
 brief, and its job is that the work lands: while the queue holds work, it keeps
 every build host busy (DISPATCH). The agents implement, review their own
-branches and land them.
+branches and land them. When it starts, the coordinator runs `builds
+coordinator listen --project P` for each project it coordinates, and builds
+then sends it what needs it (HEALTH CHECK).
 
 A judge session settles the findings of those reviews (REVIEW). Only the
 project's judge and the person give a verdict on a finding, and the
@@ -425,8 +427,9 @@ Starting agents:
     keep the worktree's note current (`builds note`) on every dispatch and
     handoff. When an agent's process ends before its work lands, builds
     stops the agent's items itself (`builds help`, AGENTS), which keeps the
-    worktree and branch for each item: take the item again and resume the
-    agent to continue. Stop an item by hand (`builds item stop`) only when
+    worktree and branch for each item, and sends the coordinator the
+    agent's last message: take the item again and resume the agent to
+    continue. Stop an item by hand (`builds item stop`) only when
     no agent that builds started ran it.
     Release a worktree by hand only when it holds nothing origin/main lacks.
   - Brief a mechanical change as one change, reviewed with `--kind
@@ -692,12 +695,17 @@ which takes it (`builds design publish take N`), publishes, and ends it with
 
 HEALTH CHECK
 
-The coordinator runs `builds health` every 5 minutes while health has work to
-watch, from a schedule whose prompt says "Coordinator check: do what `builds
-help workflow` DISPATCH and HEALTH CHECK say." When the last line says
-"health schedule: can stop", delete the schedule, and create it again when
-new work opens or a hold clears. A check that finds nothing the person must act on
-needs no message to them.
+builds runs `builds health` every 5 minutes and sends the report to the
+coordinator of each project, the session that last ran `builds coordinator
+listen --project P`, when the report has a far line or a needs-action line;
+when nothing needs action, builds sends nothing. builds also sends the
+coordinator each implementing agent of the project that ends with items that
+did not land, however the agent was started: the agent's session, the items
+builds stopped, its worktree and its last message. While a project has work for
+a coordinator and no coordinator listens, the dashboard's Waiting on you says
+so. Each report and each ended agent is a check, and
+the coordinator acts on it as this section and DISPATCH say. A check that finds
+nothing the person must act on needs no message to them.
 
 The coordinator's job at a check is to keep work moving. Health prints, in
 this order:
@@ -716,10 +724,9 @@ this order:
     agent must fix confirmed findings (worktree and count), findings that
     wait for the judge, items ready with no agent (count and the first three
     in queue order), and items that block others (how many each blocks). A
-    line marked `new:` is one that the caller's last check did not print.
+    line marked `new:` is one that the caller's last report did not print.
   Status rows (shells, the dashboard, cleanup, busy processes) print only
-  when something is wrong, and the schedule line prints only when the
-  schedule can stop. Far lines name one cause each: items that share a
+  when something is wrong. Far lines name one cause each: items that share a
   worktree are one line that names the worktree and its items. Branches that
   no worktree or item holds are on the dashboard's Leftover work list, not in
   the report. `builds health --json` carries every finding whole.

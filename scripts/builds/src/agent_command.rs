@@ -352,7 +352,7 @@ fn run_judge(
         made.log.display()
     );
     let _ = out.flush();
-    drive(&tool.places, store, &session, 1, model, started, out)
+    drive(tool, store, &session, 1, model, started, out)
 }
 
 /// `builds agent run`, printing to <out>.
@@ -447,7 +447,7 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
         made.log.display()
     );
     let _ = out.flush();
-    drive(&tool.places, &store, &session, 1, model, started, out)
+    drive(tool, &store, &session, 1, model, started, out)
 }
 
 /// Reads the agent's stream until its process ends: checks what Claude Code
@@ -455,7 +455,7 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
 /// the end of process <number>, prints the agent's last result whole and
 /// the exit status, and fails with the status when it is not 0.
 fn drive(
-    places: &Places,
+    tool: &Tool,
     store: &Store,
     session: &str,
     number: u32,
@@ -463,6 +463,7 @@ fn drive(
     mut started: agent_launch::Started,
     out: &mut dyn Write,
 ) -> Result<()> {
+    let places = &tool.places;
     let mut report: Option<Report> = None;
     let mut context: Option<u64> = None;
     let mut context_failed = false;
@@ -505,6 +506,7 @@ fn drive(
     };
     let ended = record_ending(
         places,
+        &tool.sessions(),
         store,
         session,
         &ending,
@@ -661,9 +663,16 @@ fn apply_ending(
 }
 
 /// Records <ending> of <session> in <store>, stops the agent's items that
-/// still run, and then removes the claim of each worktree they keep, as `item
-/// stop` does.
-fn write_ending(places: &Places, store: &Store, session: &str, ending: &Ending) -> Result<()> {
+/// still run, then removes the claim of each worktree they keep, as `item
+/// stop` does, and tells the project's coordinator of the items it stopped
+/// (`tell_ended`).
+fn write_ending(
+    places: &Places,
+    sessions: &crate::inbox::Sessions,
+    store: &Store,
+    session: &str,
+    ending: &Ending,
+) -> Result<()> {
     let stamp = ending_stamp(session, ending.at);
     let stops = plan_stops(places, store, session, &stamp)?;
     let stopped = store.write(&stamp, &format!("agent {session} ended"), |conn| {
@@ -673,6 +682,86 @@ fn write_ending(places: &Places, store: &Store, session: &str, ending: &Ending) 
         note(format!("stopped {}: its agent ended", stop.id));
         crate::lists::item_command::remove_claims(stop.id, &stop.kept, false)?;
     }
+    if !stopped.is_empty() {
+        tell_ended(places, sessions, store, session, &stopped)?;
+    }
+    Ok(())
+}
+
+/// What builds tells the coordinator when agent <session> ended with
+/// <items> that did not land: the agent's worktrees <places>, and its last
+/// message <last>, which its log holds.
+fn ended_text(
+    session: &str,
+    items: &[&crate::lists::Item],
+    places: &[Place],
+    last: Option<&str>,
+) -> String {
+    let items: Vec<String> = items.iter().map(|item| item.named(None)).collect();
+    let worked: Vec<String> = places
+        .iter()
+        .map(|place| format!("{} on branch {}", place.worktree, place.branch))
+        .collect();
+    let last = match last {
+        Some(text) => format!("Its last message:\n\n{text}"),
+        None => "Its log has no last message.".to_string(),
+    };
+    format!(
+        "agent {session} ended, and its items did not land, so builds stopped {}. It worked in {}. Take the items again and resume the agent or start another, as `builds help workflow` DISPATCH says. {last}",
+        items.join(", "),
+        worked.join(" and ")
+    )
+}
+
+/// Tells the coordinator of <store>'s project that agent <session> ended
+/// and builds stopped <stopped>, its items that did not land, with the
+/// agent's last message.
+fn tell_ended(
+    places: &Places,
+    sessions: &crate::inbox::Sessions,
+    store: &Store,
+    session: &str,
+    stopped: &[Id],
+) -> Result<()> {
+    let lists = store.load()?;
+    let db = store.open_existing()?;
+    let Some(agent) = agent_record::read(&db, session)? else {
+        fail!(
+            "project {} records no agent {session}, whose end builds recorded",
+            store.project
+        );
+    };
+    let items = stopped
+        .iter()
+        .map(|id| match lists.item(*id) {
+            Some(item) => Ok(item),
+            None => fail!(
+                "project {} has no item {id}, which builds stopped",
+                store.project
+            ),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let log = places.agents().join(session).join(agent_launch::LOG_FILE);
+    let last = crate::agent_stream::last_result(&log)?;
+    let text = ended_text(session, &items, agent.work.places(), last.as_deref());
+    let running = crate::claude_sessions::running_sessions(places)?;
+    let told = crate::coordinator::tell(&db, &store.project, sessions, &running, &text)?;
+    note(match told {
+        crate::coordinator::Told::Sent(
+            crate::inbox::Sent::Delivered | crate::inbox::Sent::Queued,
+        ) => format!(
+            "builds told the coordinator of project {} that agent {session} ended without landing",
+            store.project
+        ),
+        crate::coordinator::Told::Sent(crate::inbox::Sent::Gone) => format!(
+            "the coordinator of project {} closed its inbox, so builds told nobody that agent {session} ended without landing",
+            store.project
+        ),
+        crate::coordinator::Told::Nobody => format!(
+            "no coordinator listens for project {}, so builds told nobody that agent {session} ended without landing",
+            store.project
+        ),
+    });
     Ok(())
 }
 
@@ -683,6 +772,7 @@ fn write_ending(places: &Places, store: &Store, session: &str, ending: &Ending) 
 /// opened.
 fn record_ending(
     places: &Places,
+    sessions: &crate::inbox::Sessions,
     store: &Store,
     session: &str,
     ending: &Ending,
@@ -692,7 +782,7 @@ fn record_ending(
     crate::install_gate::write_after_start(
         &store.database(),
         install_ran,
-        || write_ending(places, store, session, ending),
+        || write_ending(places, sessions, store, session, ending),
         || hand_off(ending),
     )
 }
@@ -811,7 +901,7 @@ pub fn record(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
                 status,
                 turn,
             };
-            write_ending(&tool.places, &store, session, &ending)
+            write_ending(&tool.places, &tool.sessions(), &store, session, &ending)
         }
         (
             (None, None, None),
@@ -1069,15 +1159,7 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
         log.display()
     );
     let _ = out.flush();
-    drive(
-        &tool.places,
-        &store,
-        session,
-        number,
-        &agent.model,
-        started,
-        out,
-    )
+    drive(tool, &store, session, number, &agent.model, started, out)
 }
 
 /// Marks the matters that the judge's message file <message_file> tells of as

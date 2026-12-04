@@ -1,7 +1,8 @@
 //! The daemon: `builds dashboard` runs it in the foreground until it is
 //! killed. It follows every checkout (model.rs), reads the sizes that commands
 //! record for the build volume's folders (sizes.rs) and never watches the
-//! volume, serves the page (http.rs) on 127.0.0.1, and answers commands'
+//! volume, serves the page (http.rs) on 127.0.0.1, sends the coordinators the
+//! health report every 5 minutes (coordinators.rs), and answers commands'
 //! questions on <root>/.builds-daemon/socket, one daemon per root.
 //!
 //! A question is one JSON line, a `Question`; the answer one JSON line, a
@@ -15,6 +16,7 @@ pub mod cards;
 pub mod client;
 pub mod color_group;
 pub mod component_shots;
+pub mod coordinators;
 pub mod core_jobs;
 
 pub mod designs;
@@ -238,6 +240,7 @@ pub fn cmd_dashboard(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     )?;
     crate::rust_stable::start(tool.places.clone())?;
     crate::host_sample::start(tool.places.clone(), tool.ssh())?;
+    coordinators::start(tool.program.clone())?;
     let model = Model::start(
         tool.places.clone(),
         tool.system.clone(),

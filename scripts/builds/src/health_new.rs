@@ -1,7 +1,9 @@
 //! The needs-action lines of `builds health` that are new since the same
-//! caller's last run. builds keeps, for each caller (an agent by its id, the
-//! person's terminal as `person`), the keys of the lines its last text run
-//! printed, in `health-seen/<caller>.json` in builds' caches folder. A line's
+//! caller's last report. builds keeps, for each caller (an agent by its id, the
+//! person's terminal as `person`), the keys of the lines of its last report:
+//! the last text run's, or the last report `--to-coordinators` sent the
+//! coordinator, whose session id is its main agent's id. They are in
+//! `health-seen/<caller>.json` in builds' caches folder. A line's
 //! key is the line with what changes between runs while the line says the
 //! same thing replaced: times, process ids, loads, CPU shares, sizes.
 

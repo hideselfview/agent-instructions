@@ -139,7 +139,7 @@ fn board_of(db: &rusqlite::Connection, claims: &[(&str, Option<&str>)]) -> Board
             running.claim = Some(facts_of(state));
         }
     }
-    board(&view)
+    board(&view, false)
 }
 
 #[test]

@@ -258,6 +258,46 @@ fn an_agent_that_ends_with_running_items_stops_them_and_keeps_its_worktree_witho
 }
 
 #[test]
+fn an_agent_that_ends_with_running_items_tells_the_coordinator_with_its_last_message() {
+    let demo = project_demo("agent-end-tells");
+    let side = demo.add_side(1, "agent A", "work");
+    let brief = demo.brief("b.md");
+    take(&demo, &["1"], &side, "work", &brief);
+    let socket = demo.scratch.dir.join("c.sock");
+    let inbox = crate::inbox::Messaging::new(socket.to_str().unwrap(), None).unwrap();
+    let stamp = crate::lists::Stamp {
+        at: 1,
+        by: "coordinator".to_string(),
+    };
+    let coordinator = crate::ack::agent::Caller {
+        session: "coordinator-session".to_string(),
+        id: "coordinator-session".to_string(),
+    };
+    demo.store
+        .write(&stamp, "coordinator listen", |db| {
+            crate::coordinator::listen(db, &inbox, &coordinator, &stamp)
+        })
+        .unwrap();
+    record_running(&demo, "coordinator-session", &socket);
+    let received = crate::testing::FakeInbox::listen(&socket);
+    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-sonnet-5-5");
+    fake_claude(&demo, &[&init, RESULT], 0);
+    let (result, out) = run_command(&demo, &["--role", "implementing", "1"]);
+    result.unwrap();
+    let session = out.split(':').next().unwrap().trim_start_matches("agent ");
+    let lines = received.received();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let line: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(
+        line["message"]["content"].as_str().unwrap(),
+        format!(
+            "You coordinate project demo: agent {session} ended, and its items did not land, so builds stopped #1 \"Do the first thing now\". It worked in {} on branch work. Take the items again and resume the agent or start another, as `builds help workflow` DISPATCH says. Its last message:\n\nLanded abc.\nChecks passed.",
+            side.display()
+        )
+    );
+}
+
+#[test]
 fn the_end_of_an_agent_stops_no_item_that_landed() {
     let (demo, session) = ended_agent("agent-end-landed");
     item_words(
@@ -321,6 +361,7 @@ fn an_ending_that_meets_a_store_an_install_moved_goes_to_the_installed_program()
     let mut handed = false;
     record_ending(
         &demo.tool.places,
+        &demo.tool.sessions(),
         &demo.store,
         &session,
         &ending,
@@ -332,7 +373,13 @@ fn an_ending_that_meets_a_store_an_install_moved_goes_to_the_installed_program()
                 .unwrap()
                 .pragma_update(None, "user_version", stamp)
                 .unwrap();
-            write_ending(&demo.tool.places, &demo.store, &session, ending)
+            write_ending(
+                &demo.tool.places,
+                &demo.tool.sessions(),
+                &demo.store,
+                &session,
+                ending,
+            )
         },
     )
     .unwrap();
@@ -367,6 +414,7 @@ fn an_ending_that_meets_another_schema_with_no_install_fails() {
     };
     let result = record_ending(
         &demo.tool.places,
+        &demo.tool.sessions(),
         &demo.store,
         &session,
         &ending,

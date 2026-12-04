@@ -20,12 +20,16 @@ pub enum Tab {
     Running,
 }
 
-/// What Waiting on you counts for the project's tab: the stack's questions and
-/// the running work held on the person.
-/// The page counts the other tabs from the rows it draws.
+/// What Waiting on you counts for the project's tab: the stack's questions,
+/// the running work held on the person, and the line that says no
+/// coordinator listens. The page counts the other tabs from the rows it
+/// draws.
 #[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
 pub struct Board {
     pub waiting: usize,
+    /// The project has work for a coordinator and no coordinator listens
+    /// (`coordinator::missing`), which Waiting on you says.
+    pub no_coordinator: bool,
     pub works: Vec<Work>,
 }
 
@@ -72,12 +76,14 @@ fn waits_on_person(item: &ItemView) -> bool {
     item.waits.iter().any(|wait| wait.on_person())
 }
 
-/// The tab counts of <view>.
-pub fn board(view: &View) -> Board {
+/// The tab counts of <view>, whose project has work for a coordinator and
+/// no coordinator that listens when <no_coordinator>.
+pub fn board(view: &View, no_coordinator: bool) -> Board {
     let works = works(view);
     let count = |tab| works.iter().filter(|work| work.tab == tab).count();
     Board {
-        waiting: view.stack.len() + count(Tab::Waiting),
+        waiting: view.stack.len() + count(Tab::Waiting) + usize::from(no_coordinator),
+        no_coordinator,
         works,
     }
 }

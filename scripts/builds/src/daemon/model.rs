@@ -20,6 +20,7 @@ use super::lists::{Feed, compose, running_worktrees};
 use super::runs::{RunPage, Runs};
 use crate::checkout::{Checkout, Root, absolute_link_target, all_roots, parallel_map};
 use crate::claim::Claim;
+use crate::claude_sessions::Running;
 use crate::fail::Context;
 use crate::health::{
     Claimed, Health, Machine, Unclaimed, assess, locks_of, places_of, sample, sccache_reading,
@@ -291,7 +292,10 @@ impl Revision {
 
 /// What the lists JSON is built from besides the clock's second: the read
 /// of the stores, the day and each running item's claim facts.
-type ServedKey = (u64, String, Vec<ClaimFacts>);
+/// What the lists JSON is built from: the stores' version, the local day,
+/// the claim facts of each running worktree, and the Claude Code sessions
+/// that run, None until the daemon has read the processes.
+type ServedKey = (u64, String, Vec<ClaimFacts>, Option<Vec<Running>>);
 
 pub(super) fn now_seconds() -> i64 {
     std::time::SystemTime::now()
@@ -1166,10 +1170,21 @@ impl Model {
             .into_iter()
             .map(|worktree| (worktree.clone(), self.claim_facts(&worktree)))
             .collect();
+        // A reading of the processes that failed leaves the sessions
+        // unknown, as before the first reading: the page shows that error.
+        let running: Option<Vec<Running>> = {
+            let state = self.state.lock().expect("no panic holding it");
+            state
+                .last_sample()
+                .ok()
+                .flatten()
+                .map(|sample| sample.machine.claude_sessions.clone())
+        };
         let key: ServedKey = (
             version,
             crate::text::local_day(now),
             claims.iter().map(|(_, facts)| facts.clone()).collect(),
+            running.clone(),
         );
         let mut served = self.served.lock().expect("no panic holding it");
         if let Some((built, json)) = &*served
@@ -1177,13 +1192,17 @@ impl Model {
         {
             return Ok(json.clone());
         }
-        let view = compose(&snapshot, &|worktree| {
-            claims
-                .iter()
-                .find(|(w, _)| w == worktree)
-                .map(|(_, facts)| facts.clone())
-                .expect("every running worktree was asked")
-        });
+        let view = compose(
+            &snapshot,
+            &|worktree| {
+                claims
+                    .iter()
+                    .find(|(w, _)| w == worktree)
+                    .map(|(_, facts)| facts.clone())
+                    .expect("every running worktree was asked")
+            },
+            running.as_deref(),
+        );
         let json = Arc::new(
             serde_json::to_string(&super::lists::Served { projects: view })
                 .expect("the lists serialize"),

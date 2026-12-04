@@ -6,8 +6,11 @@
 //! again the findings that waited for a settle and reached it in no message,
 //! and forgets a judge whose session ended.
 //!
-//! A text run marks each needs-action line that the same caller's last text run
-//! did not print (`health_new`).
+//! A text run marks each needs-action line that the same caller's last report
+//! did not print (`health_new`). `--to-coordinators`, which the dashboard's
+//! daemon runs every 5 minutes, sends the report to each project's
+//! coordinator (coordinator.rs) in place of printing it, when it needs
+//! action, marked against that coordinator's last report.
 //!
 //! Health exits 1 when work has stopped moving or another finding needs action.
 
@@ -189,9 +192,6 @@ pub struct Health {
     /// each: the dashboard's Leftover work list. The `Unclaimed` and
     /// `Branch` findings say the same in words.
     pub leftover: Vec<Leftover>,
-    /// Whether the coordinator's schedule has open work or worktree state
-    /// to watch.
-    pub schedule_needed: bool,
     /// The views of how work moves (`health_outcomes_read`); None until
     /// `attach_outcomes` reads them.
     pub outcomes: Option<crate::health_outcomes_read::Outcomes>,
@@ -1073,7 +1073,6 @@ pub fn assess(
             ),
         ))
     }));
-    let mut schedule_needed = !left.branches.is_empty();
     let mut leftover = Vec::new();
     for Unclaimed {
         place,
@@ -1081,9 +1080,6 @@ pub fn assess(
         kept_unknown,
     } in left.worktrees
     {
-        // A worktree git could not read, or one whose kept items builds
-        // could not read, may hold commits health did not see.
-        schedule_needed |= git.is_err() || kept_unknown.is_some();
         let ahead = git.as_ref().map_or(0, |git| git.ahead.len());
         match &git {
             Ok(read) => {
@@ -1101,7 +1097,6 @@ pub fn assess(
             }),
         }
         if ahead > 0 {
-            schedule_needed = true;
             let unknown = match kept_unknown {
                 Some(fault) => {
                     format!("; builds cannot tell whether an item is kept there, since {fault}")
@@ -1204,7 +1199,6 @@ pub fn assess(
             .collect();
         // A held claim is quiet on purpose: its note says why.
         let held = claim.is_held();
-        schedule_needed |= !held || git.is_err();
         let idle_for_release = !held
             && git.is_ok()
             && building.is_empty()
@@ -1250,7 +1244,6 @@ pub fn assess(
         paused: machine.paused,
         findings,
         leftover,
-        schedule_needed,
         outcomes: None,
     }
 }
@@ -1592,9 +1585,6 @@ fn read_health(
         },
         lists,
     );
-    // A claim or a repo's branches that builds could not read may hide a
-    // running agent or commits waiting to land.
-    health.schedule_needed |= !unreadable.is_empty();
     health.findings.extend(unreadable);
     health.findings.extend(models);
     health
@@ -1641,9 +1631,8 @@ pub fn listed(findings: &[Finding]) -> Vec<Finding> {
 }
 
 /// The lines `builds health` prints after the report of how work moves: the
-/// shells when some are junk, "needs action" with one line for each kind of
-/// finding, and the schedule when it can stop. A status that is as usual
-/// prints nothing.
+/// shells when some are junk, and "needs action" with one line for each kind
+/// of finding. A status that is as usual prints nothing.
 pub fn lines(health: &Health) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(paused) = &health.paused {
@@ -1660,9 +1649,6 @@ pub fn lines(health: &Health) -> Vec<String> {
         for line in crate::health_actions::lines(&findings) {
             out.push(format!("    {line}"));
         }
-    }
-    if !health.schedule_needed {
-        out.push("health schedule: can stop".to_string());
     }
     out
 }
@@ -1982,7 +1968,6 @@ pub(crate) fn finish_health(
     if let Some(line) = timing.slow_line() {
         crate::output::note(line);
     }
-    health.schedule_needed |= !judges.is_empty();
     health.findings.extend(judges);
     Ok((health, lines))
 }
@@ -2018,12 +2003,47 @@ pub fn attach_outcomes(
     }
 }
 
-/// `builds health [--json]`: exits 1 when something needs acting on.
+/// What `builds health` does with its reading.
+enum Output {
+    /// Prints the report, marking each needs-action line that the caller's
+    /// last report did not print.
+    Text,
+    /// Prints every finding whole as JSON.
+    Json,
+    /// Stops the junk shells, and reads nothing else.
+    StopJunk,
+    /// Sends the report to each of these coordinators when something needs
+    /// action, marking the lines that coordinator's last report did not
+    /// print.
+    Coordinators(Vec<crate::coordinator::Listening>),
+}
+
+/// `builds health [--json | --stop-junk | --to-coordinators]`: exits 1 when
+/// a printed report has something to act on.
 pub fn cmd_health(tool: &Tool, args: &crate::args::Args) -> Result<()> {
-    let (json, stop_junk) = (args.switch("json"), args.switch("stop-junk"));
-    if json && stop_junk {
-        crate::fail!("{}", crate::command::Command::Health.usage_text());
-    }
+    let output = match (
+        args.switch("json"),
+        args.switch("stop-junk"),
+        args.switch("to-coordinators"),
+    ) {
+        (false, false, false) => Output::Text,
+        (true, false, false) => Output::Json,
+        (false, true, false) => Output::StopJunk,
+        (false, false, true) => {
+            let listening = crate::coordinator::every_listening(
+                &stores(&tool.places)?,
+                &tool.sessions(),
+                &crate::claude_sessions::running_sessions(&tool.places)?,
+            )?;
+            if listening.is_empty() {
+                crate::output::say("no coordinator listens, so health read nothing");
+                return Ok(());
+            }
+            Output::Coordinators(listening)
+        }
+        _ => crate::fail!("{}", crate::command::Command::Health.usage_text()),
+    };
+    let stop_junk = matches!(output, Output::StopJunk);
     tool.places.require_volume()?;
     let mut timing = crate::health_timing::Timing::start("health");
     let mut release_failures = Vec::new();
@@ -2046,7 +2066,7 @@ pub fn cmd_health(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         }
     }
     timing.done("release idle claims");
-    let result = report(tool, json, stop_junk, release_failures.clone(), &mut timing);
+    let result = report(tool, output, release_failures.clone(), &mut timing);
     if let Some(line) = timing.slow_line() {
         crate::output::note(line);
     }
@@ -2101,11 +2121,11 @@ fn claim_findings(failures: Vec<Advice>) -> Vec<Finding> {
 /// lists as findings.
 fn report(
     tool: &Tool,
-    json: bool,
-    stop_junk: bool,
+    output: Output,
     release_failures: Vec<Advice>,
     timing: &mut crate::health_timing::Timing,
 ) -> Result<()> {
+    let stop_junk = matches!(output, Output::StopJunk);
     if !stop_junk {
         // Before health reads the main checkouts, so the reading lists only
         // the ones builds could not move.
@@ -2321,10 +2341,69 @@ fn report(
         &health.locks,
     ));
     timing.done("read installed builds");
-    let caller = crate::health_new::caller_name(&tool.session)?;
+    match output {
+        Output::Text => {
+            let caller = crate::health_new::caller_name(&tool.session)?;
+            let (health, report) = for_caller(tool, health, &loaded, &projects, &caller)?;
+            for line in &report.lines {
+                crate::output::answer_line(line);
+            }
+            report.record(tool, &caller)?;
+            exit_status(&health)
+        }
+        Output::Json => {
+            let caller = crate::health_new::caller_name(&tool.session)?;
+            let (health, _) = for_caller(tool, health, &loaded, &projects, &caller)?;
+            crate::output::answer_line(health_json(&health, &busy));
+            exit_status(&health)
+        }
+        Output::Coordinators(listening) => {
+            send_reports(tool, &health, &loaded, &projects, &listening)
+        }
+        Output::StopJunk => unreachable!("a run that stops junk shells returned above"),
+    }
+}
+
+/// Exit 1 when <health> has a finding.
+fn exit_status(health: &Health) -> Result<()> {
+    if health.findings.is_empty() {
+        Ok(())
+    } else {
+        Err(Fail::Exit(1))
+    }
+}
+
+/// The text report of a reading for one caller, and the needs-action lines
+/// it prints.
+struct CallerReport {
+    /// The views of how work moves first, the findings last.
+    lines: Vec<String>,
+    /// The needs-action lines, unmarked.
+    printed: Vec<String>,
+}
+
+impl CallerReport {
+    /// Records this report as <caller>'s last: the lines a later report marks
+    /// new against, and the time its "since the last check" starts from.
+    fn record(&self, tool: &Tool, caller: &str) -> Result<()> {
+        crate::health_new::write(&tool.places.home, caller, &self.printed)?;
+        crate::health_new::write_run_at(&tool.places.home, caller, tool.now)
+    }
+}
+
+/// <health> as <caller> reads it, with the views of how work moves since
+/// the caller's last report, and the text of its report, each needs-action
+/// line that the caller's last report did not print marked new.
+fn for_caller(
+    tool: &Tool,
+    mut health: Health,
+    loaded: &std::result::Result<Vec<Loaded>, String>,
+    projects: &Result<Vec<Store>>,
+    caller: &str,
+) -> Result<(Health, CallerReport)> {
     // Read before this run writes its own. A record that cannot be read is a
     // finding, and every line counts as new, since none can be compared.
-    let earlier = crate::health_new::read(&tool.places.home, &caller).unwrap_or_else(|error| {
+    let earlier = crate::health_new::read(&tool.places.home, caller).unwrap_or_else(|error| {
         health.findings.push(Finding::new(
             FindingKind::LastRun,
             Advice::said(format!(
@@ -2334,42 +2413,84 @@ fn report(
         ));
         Vec::new()
     });
-    let since_from = crate::health_new::read_run_at(&tool.places.home, &caller)?;
-    if let Ok(stores) = &projects {
+    let since_from = crate::health_new::read_run_at(&tool.places.home, caller)?;
+    if let Ok(stores) = projects {
         attach_outcomes(
             &tool.places,
-            &loaded,
+            loaded,
             stores,
             &mut health,
             since_from,
             tool.now,
         );
     }
-    if json {
-        crate::output::answer_line(health_json(&health, &busy));
-    } else {
-        // The views of how work moves come first, the findings last.
-        let mut out = health
-            .outcomes
-            .as_ref()
-            .map(|outcomes| outcomes.lines())
-            .unwrap_or_default();
-        let mut rest = lines(&health);
-        let listed = listed(&health.findings);
-        let printed = crate::health_actions::lines(&listed);
-        crate::health_new::mark(&mut rest, &printed, &earlier);
-        out.extend(rest);
-        for line in out {
-            crate::output::answer_line(line);
+    let mut out = health
+        .outcomes
+        .as_ref()
+        .map(|outcomes| outcomes.lines())
+        .unwrap_or_default();
+    let mut rest = lines(&health);
+    let printed = crate::health_actions::lines(&listed(&health.findings));
+    crate::health_new::mark(&mut rest, &printed, &earlier);
+    out.extend(rest);
+    Ok((
+        health,
+        CallerReport {
+            lines: out,
+            printed,
+        },
+    ))
+}
+
+/// Whether <health> has a line that needs the coordinator: a far line or a
+/// needs-action line. A branch that no worktree or item holds is neither:
+/// the dashboard lists it as leftover work.
+pub fn needs_action(health: &Health) -> bool {
+    health
+        .findings
+        .iter()
+        .any(|finding| finding.kind != FindingKind::Branch)
+}
+
+/// Sends each of <listening>, the coordinators that listen, its report of
+/// <health> when the report needs action, and records it as that
+/// coordinator's last report. A report that needs nothing goes to nobody.
+fn send_reports(
+    tool: &Tool,
+    health: &Health,
+    loaded: &std::result::Result<Vec<Loaded>, String>,
+    projects: &Result<Vec<Store>>,
+    listening: &[crate::coordinator::Listening],
+) -> Result<()> {
+    let sessions = tool.sessions();
+    for coordinator in listening {
+        let caller = &coordinator.coordinator.session;
+        let projects_named = coordinator.projects.join(", ");
+        let (read, report) = for_caller(tool, health.clone(), loaded, projects, caller)?;
+        if !needs_action(&read) {
+            crate::output::say(format!(
+                "nothing needs action, so builds sent the coordinator of {projects_named} nothing"
+            ));
+            continue;
         }
-        crate::health_new::write(&tool.places.home, &caller, &printed)?;
-        crate::health_new::write_run_at(&tool.places.home, &caller, tool.now)?;
+        let text = format!(
+            "`builds health` at {} needs action. Act on it as `builds help workflow` HEALTH CHECK says.\n\n{}",
+            local_minute(tool.now),
+            report.lines.join("\n")
+        );
+        match crate::coordinator::send(&sessions, coordinator, &text)? {
+            crate::inbox::Sent::Delivered | crate::inbox::Sent::Queued => {
+                report.record(tool, caller)?;
+                crate::output::say(format!(
+                    "sent the coordinator of {projects_named} the report"
+                ));
+            }
+            crate::inbox::Sent::Gone => crate::output::say(format!(
+                "the coordinator of {projects_named} closed its inbox, so builds sent the report to nobody"
+            )),
+        }
     }
-    if health.findings.is_empty() {
-        Ok(())
-    } else {
-        Err(Fail::Exit(1))
-    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2477,6 +2598,87 @@ mod tests {
         assert_eq!(holder("m1:mine"), Some(me));
         assert_eq!(holder("m1:theirs"), Some(theirs));
         assert_eq!(holder("m1:gone"), None);
+    }
+
+    /// A coordinator whose inbox is the socket at <socket>.
+    fn coordinator_at(socket: &Path) -> crate::coordinator::Listening {
+        crate::coordinator::Listening {
+            coordinator: crate::coordinator::Coordinator {
+                session: "coordinator-session".to_string(),
+                by: "coordinator".to_string(),
+                inbox: crate::inbox::Messaging::new(socket.to_str().unwrap(), None).unwrap(),
+            },
+            projects: vec!["demo".to_string()],
+        }
+    }
+
+    #[test]
+    fn a_report_that_needs_action_goes_to_the_coordinator_with_its_new_lines_marked() {
+        let scratch = crate::testing::Scratch::new("health-to-coordinator");
+        let tool = scratch.tool(0);
+        let mut health = health(&tool).unwrap();
+        health.findings = vec![Finding::new(
+            FindingKind::Disk,
+            Advice::said("disk: the volume is under its floor".to_string()),
+        )];
+        let socket = scratch.dir.join("c.sock");
+        let inbox = crate::testing::FakeInbox::listen(&socket);
+        send_reports(
+            &tool,
+            &health,
+            &Ok(Vec::new()),
+            &Ok(Vec::new()),
+            &[coordinator_at(&socket)],
+        )
+        .unwrap();
+        let lines = inbox.received();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let line: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+        let text = line["message"]["content"].as_str().unwrap();
+        assert!(
+            text.starts_with("You coordinate project demo: `builds health` at "),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("needs action:\n    new: disk: the volume is under its floor"),
+            "{text}"
+        );
+        assert_eq!(
+            crate::health_new::read_run_at(&tool.places.home, "coordinator-session").unwrap(),
+            Some(tool.now),
+            "the report is the coordinator's last"
+        );
+    }
+
+    #[test]
+    fn a_report_that_needs_nothing_goes_to_nobody() {
+        let scratch = crate::testing::Scratch::new("health-to-no-coordinator");
+        let tool = scratch.tool(0);
+        let mut health = health(&tool).unwrap();
+        health.findings = vec![Finding::new(
+            FindingKind::Branch,
+            Advice::said("a branch no worktree holds".to_string()),
+        )];
+        let socket = scratch.dir.join("c.sock");
+        let inbox = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        inbox.set_nonblocking(true).unwrap();
+        send_reports(
+            &tool,
+            &health,
+            &Ok(Vec::new()),
+            &Ok(Vec::new()),
+            &[coordinator_at(&socket)],
+        )
+        .unwrap();
+        assert_eq!(
+            inbox.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "nobody connected to the coordinator's inbox"
+        );
+        assert_eq!(
+            crate::health_new::read_run_at(&tool.places.home, "coordinator-session").unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -2697,138 +2899,6 @@ mod tests {
             [
                 "host m1 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of bae has waited 5 minutes on checkout m1:mac-1 to run step shots. builds holds each step that needs windows on host m1 until it ends. Open the lid of host m1, or attach a display to it."
             ]
-        );
-    }
-
-    /// The coordinator's schedule can stop when every worktree with waiting
-    /// commits is held and no agent runs; it is needed while an agent runs or
-    /// commits wait to land with no hold.
-    #[test]
-    fn the_schedule_can_stop_only_when_every_claim_is_held() {
-        let now = 1_800_000_000;
-        let commit = |n: u8| Commit {
-            full: format!("{n:040}"),
-            sha: format!("{n:07}"),
-            time: now - 3600,
-            authored: now - 3600,
-            subject: "work".to_string(),
-        };
-        let run = |states: &[Option<&str>],
-                   ahead: usize,
-                   unclaimed_ahead: usize,
-                   claimed_unread: bool,
-                   unclaimed_unread: bool| {
-            let machine = Machine {
-                at: now,
-                load: [1.0; 3],
-                cores: 8,
-                builds: Vec::new(),
-                remote_runs: Vec::new(),
-                app_builds: Vec::new(),
-                landings: Vec::new(),
-                design_runs: Vec::new(),
-                unread: Vec::new(),
-                commits: Default::default(),
-                sccache: SccacheHealth {
-                    server: SccacheServer::Read {
-                        executed: 1,
-                        compared: None,
-                    },
-                    waiting: Vec::new(),
-                },
-                shells: Shells::default(),
-                agents: Vec::new(),
-                claude_sessions: Vec::new(),
-                paused: None,
-                locks: Vec::new(),
-                queues: Vec::new(),
-            };
-            let places: Vec<Place> = (1..=states.len() + 1)
-                .map(|n| Place {
-                    label: format!("demo/side-{n}"),
-                    repo: "demo".to_string(),
-                    top: PathBuf::from(format!("/demo-worktrees/side-{n}")),
-                    root: PathBuf::from(format!("/volume/demo/side-{n}")),
-                })
-                .collect();
-            let git = |ahead: usize, unread: bool| match unread {
-                true => Err("git could not read it".to_string()),
-                false => Ok(SideRead {
-                    head: None,
-                    ahead: (0..ahead).map(|n| commit(n as u8)).collect(),
-                    main: "0".repeat(40),
-                    uncommitted: 0,
-                    last_write: Some(now - 60),
-                }),
-            };
-            let claimed = states
-                .iter()
-                .enumerate()
-                .map(|(at, state)| Claimed {
-                    place: at,
-                    claim: Claim {
-                        who: format!("agent {at}"),
-                        since: now - 60,
-                        note: state.map(|state| {
-                            crate::claim::Note::with_state(Some(state), "noted".to_string())
-                                .unwrap()
-                        }),
-                    },
-                    branch: Some("work".to_string()),
-                    git: git(ahead, claimed_unread),
-                    noted_at: 0,
-                    landing: None,
-                })
-                .collect();
-            let left = LeftBehind {
-                worktrees: vec![Unclaimed {
-                    place: states.len(),
-                    git: git(unclaimed_ahead, unclaimed_unread),
-                    kept_unknown: None,
-                }],
-                branches: Vec::new(),
-            };
-            let health = assess(
-                now,
-                DiskSpace {
-                    free_kib: 100 << 20,
-                    floor_kib: 30 << 20,
-                    hard_floor_kib: 10 << 20,
-                },
-                machine,
-                &places,
-                claimed,
-                left,
-                Vec::new(),
-            );
-            let printed = lines(&health);
-            assert_eq!(
-                health.schedule_needed,
-                !printed.contains(&"health schedule: can stop".to_string())
-            );
-            health.schedule_needed
-        };
-        let needed = |states: &[Option<&str>], ahead, unclaimed_ahead| {
-            run(states, ahead, unclaimed_ahead, false, false)
-        };
-        let needed_with_error =
-            |states: &[Option<&str>], claimed, unclaimed| run(states, 0, 0, claimed, unclaimed);
-        let held = Some("held");
-        assert!(!needed(&[], 0, 0), "nothing runs");
-        assert!(
-            !needed(&[held, held], 2, 0),
-            "held commits wait on a record"
-        );
-        assert!(needed(&[held, None], 2, 0), "an agent runs in one worktree");
-        assert!(needed(&[None], 0, 0), "an agent runs with no commits yet");
-        assert!(needed(&[held], 1, 1), "an unclaimed worktree has commits");
-        assert!(
-            needed_with_error(&[held], true, false),
-            "git could not read a held worktree"
-        );
-        assert!(
-            needed_with_error(&[], false, true),
-            "git could not read an unclaimed worktree"
         );
     }
 

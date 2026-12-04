@@ -108,6 +108,7 @@ impl Args {
                 | item::Times,
             )
             | Judge(judge::Listen)
+            | Coordinator(coordinator::Listen)
             | Lists(
                 lists::Init | lists::DesignGlobs | lists::AddRepo | lists::Show | lists::ProjectOf,
             )

@@ -120,6 +120,9 @@ pub struct Lists {
     /// dashboard to judge a branch again only when its own records change.
     #[serde(skip)]
     pub review_states: crate::review::record::ReviewStates,
+    /// The session that last listened as the project's coordinator
+    /// (coordinator.rs), whether or not it still runs.
+    pub coordinator: Option<crate::coordinator::Registration>,
 }
 
 #[cfg(test)]

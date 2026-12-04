@@ -149,7 +149,7 @@ declare! {
             "builds status",
             "builds status --json [--no-folders]",
         ];
-        Health => [["health"]], ["builds health [--json | --stop-junk]"];
+        Health => [["health"]], ["builds health [--json | --stop-junk | --to-coordinators]"];
         InstallHook => [["install-hook"]], ["builds install-hook <repo>"];
         Waits => [["waits"]], ["builds waits [--project <project>] [--since <YYYY-MM-DD>]"];
         Land => [["land"]], [
@@ -361,6 +361,11 @@ declare! {
         }
         Judge(judge::Judge) {
             Listen => [["judge", "listen"]], ["builds judge listen --project P [--by WHO]"];
+        }
+        Coordinator(coordinator::Coordinator) {
+            Listen => [["coordinator", "listen"]], [
+                "builds coordinator listen --project P [--by WHO]",
+            ];
         }
         Question(question::Question) {
             Ask => [["question", "ask"]], [

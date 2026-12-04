@@ -23,7 +23,7 @@ fn no_claims(_: &str) -> ClaimFacts {
 }
 
 fn error_of(snapshot: Snapshot) -> String {
-    let composed = compose(&snapshot, &no_claims);
+    let composed = compose(&snapshot, &no_claims, Some(&[]));
     assert_eq!(composed.len(), 1);
     let view = serde_json::to_value(&composed[0]).unwrap();
     assert_eq!(view["items"], json!([]));
@@ -60,6 +60,7 @@ fn no_project_is_an_error_and_a_failing_store_is_only_its_own_projects() {
             loaded("b", Err("ids repeat".into())),
         ]),
         &no_claims,
+        Some(&[]),
     );
     let views: Vec<serde_json::Value> = several
         .iter()
@@ -99,10 +100,14 @@ fn a_running_item_carries_its_claim_facts_and_nothing_else_does() {
         note_state: Some("held".into()),
         waiting_to_land: 2,
     };
-    let composed = compose(&snapshot, &|asked| {
-        assert_eq!(asked, worktree);
-        facts.clone()
-    });
+    let composed = compose(
+        &snapshot,
+        &|asked| {
+            assert_eq!(asked, worktree);
+            facts.clone()
+        },
+        Some(&[]),
+    );
     assert_eq!(composed.len(), 1);
     let view = serde_json::to_value(&composed[0]).unwrap();
     let find = |id: crate::lists::Id| {
@@ -543,7 +548,11 @@ fn the_design_repo_is_the_one_repo_with_design_places_and_any_design_places_give
         .design_places
         .insert("bae".into(), vec!["design/mocks/*.html".into()]);
     assert_eq!(design_repo(&lists).unwrap(), Some("bae"));
-    let one = compose(&Ok(vec![loaded("a", Ok(lists.clone()))]), &no_claims);
+    let one = compose(
+        &Ok(vec![loaded("a", Ok(lists.clone()))]),
+        &no_claims,
+        Some(&[]),
+    );
     assert_eq!(
         serde_json::to_value(&one[0]).unwrap()["has_designs"],
         json!(true)
@@ -554,13 +563,17 @@ fn the_design_repo_is_the_one_repo_with_design_places_and_any_design_places_give
     let error = design_repo(&lists).unwrap_err().text();
     assert!(error.contains("in 2 repos (bae, coven)"), "{error}");
     // The page says why it draws no boards.
-    let several = compose(&Ok(vec![loaded("a", Ok(lists.clone()))]), &no_claims);
+    let several = compose(
+        &Ok(vec![loaded("a", Ok(lists.clone()))]),
+        &no_claims,
+        Some(&[]),
+    );
     assert_eq!(
         serde_json::to_value(&several[0]).unwrap()["has_designs"],
         json!(true)
     );
     lists.design_places.clear();
-    let none = compose(&Ok(vec![loaded("a", Ok(lists))]), &no_claims);
+    let none = compose(&Ok(vec![loaded("a", Ok(lists))]), &no_claims, Some(&[]));
     assert_eq!(
         serde_json::to_value(&none[0]).unwrap()["has_designs"],
         json!(false)
@@ -572,7 +585,7 @@ fn a_projects_lists_json_keeps_each_field_once_with_its_own_shape() {
     let db = db();
     let question = crate::lists::fixtures::question(&db);
     let lists = read(&db);
-    let composed = compose(&Ok(vec![loaded("demo", Ok(lists))]), &no_claims);
+    let composed = compose(&Ok(vec![loaded("demo", Ok(lists))]), &no_claims, Some(&[]));
     // The page reads the text a client gets: a key that appears twice in it
     // keeps only its last value there.
     let text = serde_json::to_string(&Served { projects: composed }).unwrap();
@@ -635,4 +648,63 @@ fn a_kept_item_waits_on_open_records_only() {
     assert_eq!(card(none), crate::daemon::cards::KeptCard::None);
     assert_eq!(card(met), crate::daemon::cards::KeptCard::None);
     assert!(matches!(card(open), crate::daemon::cards::KeptCard::Open(waits) if waits.len() == 1));
+}
+
+/// The board of project demo, whose one item waits for the coordinator and
+/// whose coordinator is <session> when it listened, while the Claude Code
+/// sessions <running> run.
+fn coordinator_board(
+    session: Option<&str>,
+    running: Option<&[crate::claude_sessions::Running]>,
+) -> serde_json::Value {
+    let db = db();
+    item(&db, Vec::new());
+    if let Some(session) = session {
+        let inbox = crate::inbox::Messaging::new("/c.sock", None).unwrap();
+        let caller = crate::ack::agent::Caller {
+            session: session.to_string(),
+            id: session.to_string(),
+        };
+        crate::coordinator::listen(&db, &inbox, &caller, &stamp(NOON)).unwrap();
+    }
+    let composed = compose(
+        &Ok(vec![loaded("demo", Ok(read(&db)))]),
+        &no_claims,
+        running,
+    );
+    serde_json::to_value(&composed[0]).unwrap()["board"].clone()
+}
+
+fn session_running(session: &str) -> crate::claude_sessions::Running {
+    crate::claude_sessions::Running {
+        pid: 1,
+        session_id: session.to_string(),
+        messaging_socket: None,
+    }
+}
+
+#[test]
+fn waiting_on_you_says_no_coordinator_listens_while_work_waits_for_one() {
+    let board = coordinator_board(None, Some(&[]));
+    assert_eq!(board["no_coordinator"], json!(true));
+    assert_eq!(board["waiting"], json!(1));
+}
+
+#[test]
+fn a_coordinator_whose_session_ended_listens_for_nothing() {
+    let board = coordinator_board(Some("ended"), Some(&[session_running("other")]));
+    assert_eq!(board["no_coordinator"], json!(true));
+}
+
+#[test]
+fn a_coordinator_whose_session_runs_listens() {
+    let board = coordinator_board(Some("runs"), Some(&[session_running("runs")]));
+    assert_eq!(board["no_coordinator"], json!(false));
+    assert_eq!(board["waiting"], json!(0));
+}
+
+#[test]
+fn before_the_daemon_reads_the_processes_no_coordinator_is_missing() {
+    let board = coordinator_board(None, None);
+    assert_eq!(board["no_coordinator"], json!(false));
 }

@@ -60,7 +60,6 @@ fn health_lists_an_old_wait_through_to_the_item_at_its_end() {
         lines.iter().any(|line| line.contains("#1 blocks 2 items")),
         "{lines:?}"
     );
-    assert!(health.schedule_needed);
 }
 
 #[test]

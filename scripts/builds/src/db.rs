@@ -3,7 +3,8 @@
 //! and `hook_check_starts.sql`), the app-build timings (`app_timing.sql`), the
 //! review's tables, the `builds cargo` runs
 //! (`cargo_run.sql`), the spec checks (`lists/spec_check.sql`), the agents'
-//! acknowledgements (`ack/record.sql`), the judge (`review/judge.sql`). This module does all opening:
+//! acknowledgements (`ack/record.sql`), the judge (`review/judge.sql`), the
+//! coordinator (`coordinator.sql`). This module does all opening:
 //! the pragmas, the schema made whole in the first transaction of a new file,
 //! and the stamp.
 //!
@@ -187,6 +188,10 @@ pub const APP_BUILD_BASES_PART: &str = include_str!("app_build_bases.sql");
 /// holds it after the index of the calls that kept a finding open.
 pub const APP_BUILD_STEP_USAGE_PART: &str = include_str!("app_build_step_usage.sql");
 
+/// The coordinator of the project (coordinator.sql); the schema holds it
+/// after what each app build step used.
+pub const COORDINATOR_PART: &str = include_str!("coordinator.sql");
+
 /// Each part of the schema, in the order the schema holds them: the lists'
 /// tables, then the hook stats', then the app-build timings', then the review's, then the hook checks'
 /// starting loads, then the cargo runs', then
@@ -201,7 +206,7 @@ pub const APP_BUILD_STEP_USAGE_PART: &str = include_str!("app_build_step_usage.s
 /// review's cap. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 50] = [
+const SCHEMA_PARTS: [&str; 51] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -252,6 +257,7 @@ const SCHEMA_PARTS: [&str; 50] = [
     APP_BUILD_BASES_PART,
     REVIEW_KEPT_OPEN_FINDING_PART,
     APP_BUILD_STEP_USAGE_PART,
+    COORDINATOR_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -306,11 +312,17 @@ pub fn schema() -> String {
     SCHEMA.to_string()
 }
 
+/// The schema as it was before builds recorded the project's coordinator.
+#[cfg(test)]
+pub fn schema_before_coordinator() -> String {
+    schema().replacen(&format!("\n{COORDINATOR_PART}"), "", 1)
+}
+
 /// The schema as it was before builds recorded what each app build step
 /// used.
 #[cfg(test)]
 pub fn schema_before_step_usage() -> String {
-    schema().replacen(&format!("\n{APP_BUILD_STEP_USAGE_PART}"), "", 1)
+    schema_before_coordinator().replacen(&format!("\n{APP_BUILD_STEP_USAGE_PART}"), "", 1)
 }
 
 /// The schema as it was before builds indexed the calls that kept a finding

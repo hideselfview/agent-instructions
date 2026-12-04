@@ -1073,8 +1073,6 @@ pub fn append(
 ) {
     health.generated_at = now;
     let projects = loaded.as_deref().unwrap_or_default();
-    health.schedule_needed |=
-        loaded.is_err() || projects.iter().any(|project| project.lists.is_err());
     let mut graph = WorkGraph::default();
     let mut progress_fault = |project: Option<&str>, error: &str| {
         let place = project.map_or_else(String::new, |name| format!(" for {name}"));
@@ -1084,7 +1082,6 @@ pub fn append(
                 "Health could not read recorded progress{place}: {error}"
             )),
         ));
-        health.schedule_needed = true;
     };
     let has_progress = match progress {
         Ok(progress) => {
@@ -1142,15 +1139,6 @@ pub fn append(
         tree.moved_at = times[&key].expect("the worktree has a claim time");
         tree.idle_for_release &= has_progress && local_scan;
     }
-    health.schedule_needed |= projects.iter().any(|project| {
-        project
-            .lists
-            .as_ref()
-            .is_ok_and(|lists| !lists.items.is_empty())
-    }) || graph
-        .0
-        .keys()
-        .any(|key| matches!(key, Key::Process(..) | Key::Review(..)));
     health.findings.extend(graph.findings(&times, now, limit));
     health
         .shells
@@ -1205,24 +1193,6 @@ mod tests {
     use crate::host::Host;
     use crate::install_gate::Waiting;
     use crate::testing::Scratch;
-
-    #[test]
-    fn unread_lists_keep_the_health_schedule_needed() {
-        let scratch = Scratch::new("health-unreadable-lists");
-        let tool = scratch.tool(0);
-        let mut health = crate::health::health(&tool).unwrap();
-        let error = Err("the lists folder could not be read".to_string());
-        append(
-            &mut health,
-            &error,
-            &Err(error.as_ref().unwrap_err().clone()),
-            None,
-            &tool.places,
-            tool.now,
-            tool.rules.still_minutes,
-        );
-        assert!(health.schedule_needed);
-    }
 
     fn graph_of(works: Vec<(Key, Work)>) -> WorkGraph {
         WorkGraph(works.into_iter().collect())

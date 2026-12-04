@@ -82,6 +82,7 @@ mod command;
 mod comment_change;
 mod comments;
 mod commit_gate;
+mod coordinator;
 #[cfg(target_os = "macos")]
 mod core_foundation;
 mod daemon;
@@ -717,6 +718,7 @@ fn run(
         Land => land::cmd_land(&tool(session)?, args),
         Review(review) => crate::review::cmd_review(&tool(session)?, review, args),
         Judge(judge::Listen) => crate::review::judge::cmd_listen(&tool(session)?, args),
+        Coordinator(coordinator::Listen) => crate::coordinator::cmd_listen(&tool(session)?, args),
         Claim => {
             let tool = tool(session)?;
             claim::cmd_claim(&tool.places, args, tool.now)

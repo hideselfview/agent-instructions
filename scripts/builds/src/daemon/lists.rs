@@ -576,8 +576,13 @@ pub fn project_design_repo(
 
 /// What the page reads: one lists JSON per project, in project order. No
 /// project, or a store that fails its check, is that project's `error`.
-/// <claims> answers for a running item's worktree.
-pub fn compose(snapshot: &Snapshot, claims: &dyn Fn(&str) -> ClaimFacts) -> Vec<Composed> {
+/// <claims> answers for a running item's worktree. <running> are the Claude
+/// Code sessions that run, None until the daemon has read the processes.
+pub fn compose(
+    snapshot: &Snapshot,
+    claims: &dyn Fn(&str) -> ClaimFacts,
+    running: Option<&[crate::claude_sessions::Running]>,
+) -> Vec<Composed> {
     match snapshot.as_deref() {
         Ok([]) => vec![Composed::of(
             View::failed(
@@ -585,6 +590,7 @@ pub fn compose(snapshot: &Snapshot, claims: &dyn Fn(&str) -> ClaimFacts) -> Vec<
                 0,
                 "there are no lists; `builds lists init <project>` makes them".to_string(),
             ),
+            false,
             false,
         )],
         Ok(stores) => stores
@@ -594,10 +600,30 @@ pub fn compose(snapshot: &Snapshot, claims: &dyn Fn(&str) -> ClaimFacts) -> Vec<
                     .lists
                     .as_ref()
                     .is_ok_and(|lists| !matches!(design_repo(lists), Ok(None)));
-                Composed::of(compose_view(loaded, claims), designs)
+                Composed::of(
+                    compose_view(loaded, claims),
+                    designs,
+                    no_coordinator(loaded, running),
+                )
             })
             .collect(),
-        Err(fault) => vec![Composed::of(View::failed("", 0, fault.clone()), false)],
+        Err(fault) => vec![Composed::of(
+            View::failed("", 0, fault.clone()),
+            false,
+            false,
+        )],
+    }
+}
+
+/// Whether the project of <loaded> has work for a coordinator and no
+/// coordinator listens while the Claude Code sessions <running> run. Until
+/// the daemon has read the processes (<running> is None) it cannot tell
+/// whether a coordinator's session runs, and the page says that the daemon
+/// has not read them; a store that fails its check shows its error.
+fn no_coordinator(loaded: &Loaded, running: Option<&[crate::claude_sessions::Running]>) -> bool {
+    match (&loaded.lists, running) {
+        (Ok(lists), Some(running)) => crate::coordinator::missing(lists, running),
+        (Err(_), _) | (_, None) => false,
     }
 }
 
@@ -623,9 +649,9 @@ pub struct Composed {
 }
 
 impl Composed {
-    fn of(view: View, has_designs: bool) -> Composed {
+    fn of(view: View, has_designs: bool, no_coordinator: bool) -> Composed {
         let works = super::board::works(&view);
-        let board = super::board::board(&view);
+        let board = super::board::board(&view, no_coordinator);
         Composed {
             view,
             works,
