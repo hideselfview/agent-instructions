@@ -257,17 +257,16 @@ fn read<'a>(
     // The texts of inline runs that a run's one text stands for, and each
     // run's text, to be listed before the run's first node.
     let mut run_texts: HashSet<&str> = HashSet::new();
-    let mut run_starts: HashMap<&str, Raw> = HashMap::new();
+    let mut run_starts: HashMap<&str, (Raw, Geometry)> = HashMap::new();
     while let Some((node, parent, folded)) = pending.pop() {
         if node.id != start_id && is_window(node, platform) {
             windows.push_back((node, parent, folded));
             continue;
         }
-        if let Some(text) = run_starts.remove(node.id.as_str()) {
-            let geometry = text.geometry.as_ref().expect("a run's text has a box");
+        if let Some((text, geometry)) = run_starts.remove(node.id.as_str()) {
             elements.push(element(
                 &text,
-                geometry,
+                &geometry,
                 Role::Text,
                 text.name.as_ref().map(|n| n.text.clone()),
                 parent,
@@ -323,7 +322,7 @@ fn read<'a>(
         if !next_folded {
             for run in inline_runs(node, by_id) {
                 run_texts.extend(run.texts.iter().map(|t| t.id.as_str()));
-                run_starts.insert(run.first, run.text);
+                run_starts.insert(run.first, (run.text, run.geometry));
             }
         }
         for child in node.children.iter().rev() {
@@ -345,9 +344,10 @@ fn read<'a>(
 struct Run<'a> {
     /// The run's first node, before which the run's text is listed.
     first: &'a str,
-    /// The run's text, whose name is the sentence's words and whose box
-    /// holds every part of the run.
+    /// The run's text, whose name is the sentence's words.
     text: Raw,
+    /// The run's text's box, which holds every part of the run.
+    geometry: Geometry,
     /// The texts the sentence stands for, which the list leaves out.
     texts: Vec<&'a Raw>,
 }
@@ -392,31 +392,21 @@ fn run_of<'a>(members: &[&'a Raw]) -> Option<Run<'a>> {
             .filter_map(|m| m.name.as_ref().map(|n| n.text.as_str()))
             .collect::<String>(),
     );
-    let boxes = members
-        .iter()
-        .filter_map(|m| m.geometry.as_ref().map(|g| g.bounds));
-    let (mut left, mut top) = (f64::INFINITY, f64::INFINITY);
-    let (mut right, mut bottom) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for b in boxes {
-        left = left.min(b.x);
-        top = top.min(b.y);
-        right = right.max(b.x + b.width);
-        bottom = bottom.max(b.y + b.height);
-    }
+    let mut geometry = template.geometry.clone()?;
+    geometry.bounds = Bounds::union(
+        members
+            .iter()
+            .filter_map(|m| m.geometry.as_ref().map(|g| g.bounds)),
+    )?;
     let mut text = (*template).clone();
     text.name = Some(Name {
         text: sentence,
         origin: Origin::Computed,
     });
-    text.geometry.as_mut()?.bounds = Bounds {
-        x: left,
-        y: top,
-        width: right - left,
-        height: bottom - top,
-    };
     Some(Run {
         first: members.first()?.id.as_str(),
         text,
+        geometry,
         texts: members.iter().copied().filter(is_text).collect(),
     })
 }

@@ -31,19 +31,7 @@ impl Entry {
         let boxes = std::iter::once(&self.index)
             .chain(&self.folded)
             .map(|i| list[*i].bounds);
-        let (mut left, mut top, mut right, mut bottom) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-        for b in boxes {
-            left = left.min(b.x);
-            top = top.min(b.y);
-            right = right.max(b.x + b.width);
-            bottom = bottom.max(b.y + b.height);
-        }
-        Bounds {
-            x: left,
-            y: top,
-            width: right - left,
-            height: bottom - top,
-        }
+        Bounds::union(boxes).expect("an entry has its own element")
     }
 
     pub(crate) fn key(&self) -> (Role, String) {

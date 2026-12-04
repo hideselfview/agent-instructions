@@ -209,6 +209,23 @@ pub(crate) struct Bounds {
     pub(crate) height: f64,
 }
 
+impl Bounds {
+    /// The smallest box that holds every box of <boxes>; none for no boxes.
+    pub(crate) fn union(boxes: impl IntoIterator<Item = Bounds>) -> Option<Bounds> {
+        boxes.into_iter().reduce(|a, b| {
+            let (left, top) = (a.x.min(b.x), a.y.min(b.y));
+            let right = (a.x + a.width).max(b.x + b.width);
+            let bottom = (a.y + a.height).max(b.y + b.height);
+            Bounds {
+                x: left,
+                y: top,
+                width: right - left,
+                height: bottom - top,
+            }
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Role {
