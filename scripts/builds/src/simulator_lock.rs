@@ -129,10 +129,10 @@ pub fn try_take(
 /// day usually comes within the hour.
 const KEPT_IDLE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
-/// The device of <warm>, the booted devices (name, last release) that
-/// stayed unleased for `host_lock::IDLE`, that stays booted for `KEPT_IDLE`
-/// as of <now>: the one released last, when no booted device is leased
-/// (<leased_booted>) and it has not stayed unleased that long yet.
+/// The device of <warm>, the booted devices no run leases (name, last
+/// release), that stays booted for `KEPT_IDLE` as of <now>: the one released
+/// last, when no booted device is leased (<leased_booted>) and it has not
+/// stayed unleased that long yet.
 fn kept_for_the_hour(
     warm: &[(String, std::time::SystemTime)],
     leased_booted: bool,
@@ -151,9 +151,10 @@ fn kept_for_the_hour(
 /// device, which stays for `KEPT_IDLE`, and the Gradle and Kotlin daemons of
 /// builds when no Gradle step runs or waits. A lease and a Gradle step touch their lock
 /// file as they end (host_lock.rs `Held`), so a lock's time is its last use.
-/// The stop holds each idle lock while it acts, so a step that wants the
-/// device or the daemons waits, and touches the lock at <now>, so the next
-/// look at it is the idle time later.
+/// The stop holds each free lock while it acts, so a step that wants a device
+/// or the daemons waits, and touches the lock of a device it stopped, of a
+/// device that is not booted and of the daemons at <now>, so the next look at
+/// each is the idle time later.
 pub fn stop_idle(
     places: &Places,
     ssh: &crate::host::Ssh,
@@ -171,28 +172,26 @@ pub fn stop_idle(
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
     };
-    let mut unused = Vec::new();
+    // Every device no run leases, with its last release and its lock, held
+    // until the loop ends so no run leases it meanwhile.
+    let mut free = Vec::new();
     let mut leased = Vec::new();
     for number in 1..=crate::simulator::most_devices(host.cores) {
         let name = device_name(number);
         let file = places.app_simulator_lock_file(&host.name, &name);
         match crate::host_lock::free_since(&file)? {
-            Some((since, lock))
-                if crate::host_lock::is_idle(since, now, crate::host_lock::IDLE) =>
-            {
-                unused.push((name, since, file, lock));
-            }
-            Some(_) => {}
+            Some((since, lock)) => free.push((name, since, file, lock)),
             None => leased.push(name),
         }
     }
-    if !unused.is_empty() {
+    let idle = |since| crate::host_lock::is_idle(since, now, crate::host_lock::IDLE);
+    if free.iter().any(|(_, since, ..)| idle(*since)) {
         let booted = crate::simulator::booted(&mut run)?;
         let leased_booted = booted.iter().any(|device| leased.contains(&device.name));
         let mut warm: Vec<_> = booted
             .iter()
             .filter_map(|device| {
-                let (_, since, ..) = unused.iter().find(|(name, ..)| *name == device.name)?;
+                let (_, since, ..) = free.iter().find(|(name, ..)| *name == device.name)?;
                 Some((device, *since))
             })
             .collect();
@@ -205,14 +204,18 @@ pub fn stop_idle(
         // The devices that queued steps will use stay warm.
         let stopping = warm
             .iter()
-            .filter(|(device, _)| Some(device.name.as_str()) != kept);
+            .filter(|(device, since)| idle(*since) && Some(device.name.as_str()) != kept);
+        let mut stopped = Vec::new();
         for (device, _) in stopping.skip(waiting(Job::Simulator)?) {
             crate::simulator::shut_down(&mut run, &device.udid)?;
+            stopped.push(device.name.as_str());
         }
-        // The kept device's time stays its last release, so the hour counts
-        // from it.
-        for (name, _, file, _lock) in &unused {
-            if Some(name.as_str()) != kept {
+        // A device that is not booted, or that this stopped, is not looked at
+        // again until the idle time passes. A booted one keeps its last
+        // release, which the hour for the kept device counts from.
+        for (name, since, file, _lock) in &free {
+            let booted_now = booted.iter().any(|device| device.name == *name);
+            if idle(*since) && (!booted_now || stopped.contains(&name.as_str())) {
                 crate::host_lock::touch(file, now)?;
             }
         }
