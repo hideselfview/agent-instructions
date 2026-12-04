@@ -34,6 +34,7 @@ pub fn command(program: &str, dir: &Path) -> Command {
     for folder in ["home", "volume", "temp"] {
         std::fs::create_dir_all(dir.join(folder)).unwrap();
     }
+    stamp_state(dir);
     let mut command = Command::new(program);
     command.env_clear();
     for name in KEPT {
@@ -47,6 +48,21 @@ pub fn command(program: &str, dir: &Path) -> Command {
         .env("BUILDS_TEMP", dir.join("temp"))
         .env("BUILDS_SYSTEM", system(dir));
     command
+}
+
+/// Stamps the state in the home of the test whose folder is <dir> with the
+/// format of the builds under test, as an install does, so that the commands
+/// that read the state find it in their program's format.
+fn stamp_state(dir: &Path) {
+    let source = include_str!("../../src/install_gate.rs");
+    let format = source
+        .split("pub const FORMAT: u32 = ")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .expect("install_gate.rs declares FORMAT");
+    let install = dir.join("home/Library/Application Support/builds/install");
+    std::fs::create_dir_all(&install).unwrap();
+    std::fs::write(install.join("format"), format!("{format}\n")).unwrap();
 }
 
 /// The stand-in system of the test whose folder is <dir>, `<dir>/system`:
