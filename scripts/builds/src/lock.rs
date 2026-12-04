@@ -652,7 +652,7 @@ impl Held {
                 (Some(ticket), _) => {
                     queue.wait_for_turn(&ticket.name, queued)?;
                     let wait = Wait::Line(&ticket.name);
-                    let Taken::Locked(lock, checkout) = take_free_lock(
+                    let Taken::Locked(lock, checkout, round) = take_free_lock(
                         at,
                         &takes,
                         (&queue, queued),
@@ -665,7 +665,7 @@ impl Held {
                             "a build in the line is never told its owned checkout changed"
                         );
                     };
-                    Ok((Some(ticket), lock, checkout))
+                    Ok(((Some(ticket), lock, checkout), round))
                 }
                 (None, Some(own)) => {
                     // The checkout may have gone while the build stopped.
@@ -677,7 +677,7 @@ impl Held {
                         owner.as_ref(),
                         &mut hosts,
                     )? {
-                        Taken::Locked(lock, checkout) => Ok((None, lock, checkout)),
+                        Taken::Locked(lock, checkout, round) => Ok(((None, lock, checkout), round)),
                         Taken::OwnerChanged | Taken::Lent => {
                             acquire(at, &takes, None, (owner.as_ref(), queued), &mut hosts)
                         }
@@ -1080,7 +1080,9 @@ enum Wait<'a> {
 
 /// How `take_free_lock` ended.
 enum Taken {
-    Locked(File, String),
+    /// It took the lock of this checkout in a round of reads whose use
+    /// (`install_gate::Queued::round`) it hands on with the lock.
+    Locked(File, String, Option<crate::install_gate::Use>),
     /// A build with no place in the line found that its agent no longer owns
     /// the checkout it planned to take, or that the checkout cannot take the
     /// build: it plans again.
@@ -1236,7 +1238,7 @@ fn take_free_lock(
                             host::place(host_of(checkout))
                         ));
                     }
-                    return Ok(Taken::Locked(lock, checkout.clone()));
+                    return Ok(Taken::Locked(lock, checkout.clone(), round));
                 }
             }
             if let (Wait::Owned(_), Some(own)) = (wait, own_lent) {
@@ -1426,18 +1428,23 @@ fn place_owned(
     Ok(Placed::Own(best.clone()))
 }
 
+/// What a build that waited for a checkout took: its ticket, if it took a
+/// place in the line, the checkout's lock and the checkout's name.
+type Acquired = (Option<Ticket>, File, String);
+
 /// Takes a lock for a build that has no place yet: when <owner> owns
 /// checkouts that can take the build, one of them or a free checkout on a
 /// host with room, with no place in the line (`place_owned`), and otherwise
 /// a checkout of the pool after a place in the line. Returns the build's
-/// ticket, if it took a place, with the lock and the checkout's name.
+/// ticket, if it took a place, with the lock, the checkout's name and the use
+/// of the round of reads in which it took the lock.
 fn acquire(
     at: RepoLane,
     takes: &Takes,
     grows: Option<Growth>,
     (owner, queued): (Option<&Owner>, &crate::install_gate::Queued),
     hosts: &mut Hosts,
-) -> Result<(Option<Ticket>, File, String)> {
+) -> Result<(Acquired, Option<crate::install_gate::Use>)> {
     let RepoLane {
         places, repo, lane, ..
     } = at;
@@ -1469,7 +1476,7 @@ fn acquire(
             Some(owner) if !owns.is_empty() => {
                 let can = usable(at, takes, hosts)?;
                 match place_owned(at, takes, &queue, owner, &owns, &can)? {
-                    Placed::Took(lock, checkout) => return Ok((None, lock, checkout)),
+                    Placed::Took(lock, checkout) => return Ok(((None, lock, checkout), round)),
                     Placed::Own(own) => Some(own),
                     Placed::Line => None,
                     Placed::Changed => continue,
@@ -1480,7 +1487,9 @@ fn acquire(
         if let Some(own) = own {
             round = None;
             match take_free_lock(at, takes, (&queue, queued), Wait::Owned(&own), owner, hosts)? {
-                Taken::Locked(lock, checkout) => return Ok((None, lock, checkout)),
+                Taken::Locked(lock, checkout, round) => {
+                    return Ok(((None, lock, checkout), round));
+                }
                 Taken::OwnerChanged => continue,
                 // The build joins the line below, where it counts as waiting.
                 Taken::Lent => {}
@@ -1512,12 +1521,12 @@ fn acquire(
         drop(round);
         queue.wait_for_turn(&ticket.name, queued)?;
         let name = ticket.name.clone();
-        let Taken::Locked(lock, checkout) =
+        let Taken::Locked(lock, checkout, round) =
             take_free_lock(at, takes, (&queue, queued), Wait::Line(&name), owner, hosts)?
         else {
             unreachable!("a build in the line is never told its owned checkout changed");
         };
-        return Ok((Some(ticket), lock, checkout));
+        return Ok(((Some(ticket), lock, checkout), round));
     }
 }
 

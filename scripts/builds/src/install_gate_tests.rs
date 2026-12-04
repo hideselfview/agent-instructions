@@ -614,7 +614,7 @@ fn a_format_install_waits_for_a_running_lane_and_not_a_queued_one() {
         "10:00:00",
         lane_state_use(&places, 32),
     );
-    let failed = while_queued(Some(&queued), |_| {
+    let failed = while_queued(Some(&queued), |queued| {
         let (events, heard) = channel();
         let installing = places.clone();
         let install = std::thread::spawn(move || {
@@ -642,7 +642,9 @@ fn a_format_install_waits_for_a_running_lane_and_not_a_queued_one() {
         // The install moves the state to another format, then opens the gates.
         std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
         drop(install.join().unwrap());
-        Ok(())
+        // The lane's next round of reads, in which it would take a checkout.
+        let round = queued.round()?;
+        Ok(((), round))
     })
     .unwrap_err()
     .text();
@@ -651,6 +653,49 @@ fn a_format_install_waits_for_a_running_lane_and_not_a_queued_one() {
             && failed.contains("run `builds app-build` again"),
         "{failed}"
     );
+}
+
+/// The round of reads in which a lane takes its checkout's lock is the lane's
+/// use from then on: an install that closes the state gate meanwhile waits
+/// for the lane, so it never moves the state while the lane holds a checkout
+/// and no use.
+#[test]
+fn a_lane_keeps_the_use_of_the_round_that_took_its_checkout() {
+    let scratch = Scratch::new("install-gate-kept-round");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    stamp_this_format(&places).unwrap();
+    let lane = LaneState::new(
+        places.clone(),
+        41,
+        "app-build demo --lane mac main",
+        "10:00:00",
+        lane_state_use(&places, 41),
+    );
+    let (events, heard) = channel();
+    let install = while_queued(Some(&lane), |queued| {
+        let round = queued.round()?;
+        let installing = places.clone();
+        let install = std::thread::spawn(move || {
+            let say = &mut |line| events.send(Event::Said(line)).unwrap();
+            let closed = begin(&installing, say).unwrap().close(true, say).unwrap();
+            events.send(Event::Done(true)).unwrap();
+            drop(closed);
+        });
+        assert_eq!(
+            next(&heard),
+            said("waiting for process 41, builds app-build demo --lane mac main, since 10:00:00")
+        );
+        Ok((install, round))
+    })
+    .unwrap();
+    assert!(
+        heard.try_recv().is_err(),
+        "the install went on while the lane held its checkout"
+    );
+    drop(lane);
+    assert_eq!(next(&heard), Event::Done(true));
+    install.join().unwrap();
 }
 
 /// A builds command that a lane's step starts finds the state gate closed

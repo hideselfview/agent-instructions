@@ -37,7 +37,8 @@
 //! app build lane (`enter_state`), except while it waits in its queue for an
 //! app checkout: a queued lane takes a state use only for each round of
 //! reads (`while_queued`), so an install that changes the format waits for
-//! no lane that holds no checkout.
+//! no lane that holds no checkout, and keeps the use of the round in which
+//! it takes its checkout.
 //!
 //! Install first takes the install lock, which it holds until its program
 //! is on PATH, so a second install waits for it, and no install moves a
@@ -556,29 +557,33 @@ pub struct Queued<'a>(Option<&'a LaneId>);
 
 impl Queued<'_> {
     /// A state use for one round of reads of a lane that waits for a
-    /// checkout (`LaneId::enter`), which the caller drops before it waits.
-    /// None for a process that is no lane.
+    /// checkout (`LaneId::enter`), which the caller drops before it waits,
+    /// or hands on with the checkout's lock when the round took one. None
+    /// for a process that is no lane.
     pub fn round(&self) -> Result<Option<Use>> {
         self.0.map(LaneId::enter).transpose()
     }
 }
 
-/// Runs <wait>, a wait for an app checkout. For <lane>, an app build lane,
-/// it runs without the lane's state use, so that an install that changes the
-/// state's format waits for no lane that holds no checkout: the lane takes a
-/// use only for each round of reads it makes meanwhile (`Queued::round`).
-/// Once <wait> returns, the lane takes its use again (`LaneId::enter`).
+/// Runs <wait>, a wait for an app checkout, which returns what it took with
+/// the use of the round of reads in which it took the checkout's lock
+/// (`Queued::round`). For <lane>, an app build lane, it runs without the
+/// lane's state use, so that an install that changes the state's format waits
+/// for no lane that holds no checkout: the lane takes a use only for each
+/// round of reads it makes meanwhile. The round that took the lock is the
+/// lane's use from then on, so a lane that holds a checkout always holds a
+/// use, and no install moves the state between the lock and the lane's use.
 pub fn while_queued<T>(
     lane: Option<&LaneState>,
-    wait: impl FnOnce(&Queued) -> Result<T>,
+    wait: impl FnOnce(&Queued) -> Result<(T, Option<Use>)>,
 ) -> Result<T> {
     let Some(lane) = lane else {
-        return wait(&Queued::default());
+        return Ok(wait(&Queued::default())?.0);
     };
     let mut life = lane.life.lock().unwrap_or_else(PoisonError::into_inner);
     drop(life.take());
-    let waited = wait(&Queued(Some(&lane.id)))?;
-    *life = Some(lane.id.enter()?);
+    let (waited, round) = wait(&Queued(Some(&lane.id)))?;
+    *life = Some(round.expect("each round of a lane's wait takes a use"));
     Ok(waited)
 }
 
