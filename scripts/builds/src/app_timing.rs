@@ -136,6 +136,9 @@ pub struct StepRecord {
     /// the commit sets it.
     pub at_merge_base: Option<bool>,
     pub result: StepResult,
+    /// What work the step did (app_config.rs `Step::work`); None for a step
+    /// that builds recorded before it kept this.
+    pub work: Option<String>,
     /// What a shots step used (app_build_step_shots.rs); None for any other
     /// step.
     pub shots: Option<crate::app_build_step_shots::ShotsUse>,
@@ -219,8 +222,8 @@ impl Timer {
         }
     }
 
-    /// The step's record.
-    pub fn finish(self, name: &str, kind: StepKind, result: StepResult) -> StepRecord {
+    /// The record of the step <name> of <kind>, which did <work>.
+    pub fn finish(self, name: &str, kind: StepKind, work: &str, result: StepResult) -> StepRecord {
         StepRecord {
             name: name.to_string(),
             kind,
@@ -228,6 +231,7 @@ impl Timer {
             wall_ms: self.began.elapsed().as_millis() as u64,
             at_merge_base: None,
             result,
+            work: Some(work.to_string()),
             shots: None,
             usage: None,
         }
@@ -388,7 +392,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     let id = tx.last_insert_rowid();
     {
         let mut step = tx
-            .prepare("INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, at_merge_base, result) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
+            .prepare("INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, at_merge_base, result, work) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
             .context(what)?;
         for (position, s) in run.steps.iter().enumerate() {
             step.execute(params![
@@ -399,7 +403,8 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
                 s.started_at,
                 s.wall_ms as i64,
                 s.at_merge_base,
-                s.result.word()
+                s.result.word(),
+                s.work
             ])
             .context(what)?;
         }
@@ -421,8 +426,16 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
 }
 
 /// A step's columns as `read_run` reads them: name, kind, start, wall time,
-/// whether it ran at the merge base, and result.
-type StepRow = (String, String, i64, i64, Option<bool>, String);
+/// whether it ran at the merge base, result, and work.
+type StepRow = (
+    String,
+    String,
+    i64,
+    i64,
+    Option<bool>,
+    String,
+    Option<String>,
+);
 
 /// The one run the database at <path> records, as `record` wrote it: what a
 /// lane's run hands the installed builds when an install moved the stores
@@ -514,7 +527,7 @@ pub fn read_run(
     let mut measured = crate::app_build_step_usage::read(&conn, id)?;
     let steps: Vec<StepRow> = conn
         .prepare(
-            "SELECT name, kind, started_at, wall_ms, at_merge_base, result FROM app_build_steps
+            "SELECT name, kind, started_at, wall_ms, at_merge_base, result, work FROM app_build_steps
              WHERE run_id = ?1 ORDER BY position",
         )
         .context(what)?
@@ -526,12 +539,13 @@ pub fn read_run(
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get(6)?,
             ))
         })
         .context(what)?
         .collect::<std::result::Result<_, _>>()
         .context(what)?;
-    for (position, (name, kind, started_at, wall_ms, at_merge_base, result)) in
+    for (position, (name, kind, started_at, wall_ms, at_merge_base, result, work)) in
         steps.into_iter().enumerate()
     {
         let Some(kind) = StepKind::from_word(&kind) else {
@@ -555,6 +569,7 @@ pub fn read_run(
             wall_ms: wall_ms as u64,
             at_merge_base,
             result,
+            work,
             shots: used.remove(&(position as u32)),
             usage: measured.remove(&(position as u32)),
         });

@@ -554,6 +554,25 @@ impl Picker {
         self.lane == lane && self.kind == kind && self.program.as_deref() == program
     }
 
+    /// The kind and name of its `cores` line: `test` and `mac:shots`, or
+    /// `shots` and `ios`.
+    fn cores_line(&self) -> (&'static str, String) {
+        match self.kind {
+            PickKind::Class => (
+                "test",
+                lane_and_program_word(self.lane, self.program.as_deref()),
+            ),
+            PickKind::Shots => ("shots", self.lane.word().to_string()),
+        }
+    }
+
+    /// What work a run of it does (`Step::work`): its `cores` line's kind and
+    /// name, `test mac:shots` or `shots ios`.
+    pub fn work(&self) -> String {
+        let (kind, name) = self.cores_line();
+        format!("{kind} {name}")
+    }
+
     /// The command for <args>: `command_for` copies each word that holds the
     /// placeholder once for each of <args>, in order, and puts that argument
     /// in place of the placeholder. Each argument stays one argument, which no
@@ -691,6 +710,12 @@ pub struct Step {
     /// The cores the step books (its `cores step` line, or the `cores test` or `cores shots` line of the line that runs
     /// it).
     pub booking: crate::reservations::Booking,
+    /// What work the step does, by which builds pools its runs with the runs
+    /// of every step that does the same work (app_timing.sql, `work`): `step
+    /// <name>` for a step line, `Picker::work` for a run of a test or shots
+    /// line, with ` capture` after it for the lane's capture step and ` check`
+    /// for a shots run that reads its shots from the picture folder.
+    pub work: String,
     /// The device type of the host's iOS simulator device that the step's
     /// run uses, when it runs in the simulator: it holds the host's
     /// simulator lock and gets the device builds keeps (simulator.rs).
@@ -879,6 +904,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     fail!("{CONFIG}: step {name} is named twice");
                 }
                 steps.push(Step {
+                    work: format!("step {name}"),
                     name,
                     lane,
                     command,
@@ -1290,13 +1316,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
         step.booking = booking;
     }
     for picker in &mut pickers {
-        let (kind, name) = match picker.kind {
-            PickKind::Class => (
-                "test",
-                lane_and_program_word(picker.lane, picker.program.as_deref()),
-            ),
-            PickKind::Shots => ("shots", picker.lane.word().to_string()),
-        };
+        let (kind, name) = picker.cores_line();
         let Some(booking) = take(kind, &name) else {
             fail!(
                 "{CONFIG}: the {} line for {name} has no `cores {kind} {name} N` line (N is 1, 2 or 4)",

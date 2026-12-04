@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS app_build_steps (
     -- NULL for a step that builds recorded before it kept this.
     at_merge_base INTEGER CHECK (at_merge_base IN (0, 1)),
     result TEXT NOT NULL CHECK (result IN ('passed', 'failed', 'timed out', 'taken over', 'stopped')),
+    -- What work the step did, by which builds pools its runs with the runs
+    -- of every step that does the same work (bookings.rs): `step <name>`
+    -- for a step of `.app-build`, `test <app>[:<program>]` for a run of a
+    -- test line, and for a lane's shots line `shots <app> capture` for the
+    -- capture step, `shots <app> check` for a run that reads its shots from
+    -- the picture folder, and `shots <app>` for a run that takes its own.
+    -- NULL for a step that builds recorded before it kept this.
+    work TEXT CHECK (work <> ''),
     PRIMARY KEY (run_id, position)
 ) STRICT, WITHOUT ROWID;
 

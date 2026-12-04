@@ -324,11 +324,31 @@ pub fn schema() -> String {
     SCHEMA.to_string()
 }
 
+/// The column of what work each app build step did, as app_timing.sql
+/// writes it.
+#[cfg(test)]
+const STEP_WORK_COLUMN: &str = "    -- What work the step did,";
+
+/// The schema as it was before builds recorded what work each app build step
+/// did: app_timing.sql without the `work` column, its comment included.
+#[cfg(test)]
+pub fn schema_before_step_work() -> String {
+    let text = schema();
+    let start = text
+        .find(STEP_WORK_COLUMN)
+        .expect("app_timing.sql has the work column");
+    let end = start
+        + text[start..]
+            .find("    PRIMARY KEY")
+            .expect("the work column comes before the steps' key");
+    format!("{}{}", &text[..start], &text[end..])
+}
+
 /// The schema as it was before builds recorded the hosts' CPU use and the
 /// simulator boots a step waited for.
 #[cfg(test)]
 pub fn schema_before_host_usage() -> String {
-    schema().replacen(&format!("\n{HOST_USAGE_PART}"), "", 1)
+    schema_before_step_work().replacen(&format!("\n{HOST_USAGE_PART}"), "", 1)
 }
 
 /// The schema as it was before builds recorded the branches over the

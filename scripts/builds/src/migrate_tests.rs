@@ -199,3 +199,47 @@ fn a_store_from_before_host_usage_gains_its_tables() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store from before builds recorded what work each app build step did
+/// gains the column, which names the work of each step of `.app-build` it
+/// recorded and leaves NULL for a capture step, a test run and a shots run,
+/// and equals a fresh schema.
+#[test]
+fn a_store_from_before_step_work_names_the_work_of_each_plain_step() {
+    let scratch = Scratch::new("move-step-work");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_step_work(),
+        BEFORE_STEP_WORK_STAMP,
+    );
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO app_build_runs (id, started_at, repo, lane, checkout, built_ref, wait_ms, outcome)
+                 VALUES (1, 1, 'bae', 'ios', 'side-1', 'main', 0, 'passed');
+             INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, result) VALUES
+                 (1, 0, 'ios-tests', 'step', 1, 1, 'passed'),
+                 (1, 1, 'capture shots ios.album. ios.welcome.', 'step', 1, 1, 'passed'),
+                 (1, 2, 'test AlbumTests', 'test', 1, 1, 'passed'),
+                 (1, 3, 'shots ios.album.', 'shots', 1, 1, 'passed');",
+        )
+        .unwrap();
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+    let works: Vec<Option<String>> = conn
+        .prepare("SELECT work FROM app_build_steps ORDER BY position")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<std::result::Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        works,
+        [Some("step ios-tests".to_string()), None, None, None]
+    );
+}

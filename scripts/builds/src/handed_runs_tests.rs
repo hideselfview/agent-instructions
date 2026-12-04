@@ -22,6 +22,7 @@ fn run() -> RunRecord {
         outcome: RunEnd::Passed,
         load: None,
         steps: vec![StepRecord {
+            work: None,
             at_merge_base: None,
             name: "macos".to_string(),
             kind: StepKind::Step,

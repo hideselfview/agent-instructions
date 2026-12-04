@@ -10,6 +10,7 @@ fn store(scratch: &Scratch) -> std::path::PathBuf {
 
 fn step(name: &str, kind: StepKind, at: i64, wall_ms: u64, result: StepResult) -> StepRecord {
     StepRecord {
+        work: None,
         at_merge_base: None,
         name: name.to_string(),
         kind,
@@ -664,7 +665,8 @@ fn a_store_whose_repos_cannot_be_read_fails_every_projects_app_build_figures() {
 }
 
 /// A run reads back as it was recorded: its load, the commit it built, and
-/// each step with its result and what a failed or timed-out step said.
+/// each step with its result, its work and what a failed or timed-out step
+/// said.
 #[test]
 fn a_recorded_run_reads_back_whole() {
     let scratch = Scratch::new("timing-read-back");
@@ -681,7 +683,10 @@ fn a_recorded_run_reads_back_whole() {
         3_000,
         RunEnd::Failed,
         vec![
-            step("android", StepKind::Step, NOW, 9_000, StepResult::Passed),
+            StepRecord {
+                work: Some("step android".to_string()),
+                ..step("android", StepKind::Step, NOW, 9_000, StepResult::Passed)
+            },
             step(
                 "shots android.a.",
                 StepKind::Shots,

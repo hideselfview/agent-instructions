@@ -159,6 +159,7 @@ fn step_lines_name_a_command_each_in_the_order_written() {
     ))
     .unwrap();
     let step = |name: &str, command: &str| Step {
+        work: format!("step {name}"),
         name: name.to_string(),
         lane: Lane::MAC,
         command: words(command),

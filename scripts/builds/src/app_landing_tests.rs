@@ -476,6 +476,7 @@ impl ShotsLanding {
             load: None,
             steps: steps
                 .map(|(name, kind, result)| StepRecord {
+                    work: None,
                     at_merge_base: Some(built_commit.is_none()),
                     name: name.to_string(),
                     kind,
@@ -867,6 +868,7 @@ fn a_landing_is_judged_over_its_own_commits() {
         outcome: RunEnd::Passed,
         load: None,
         steps: vec![StepRecord {
+            work: None,
             at_merge_base: None,
             name: "macos".to_string(),
             kind: StepKind::Step,
@@ -1050,6 +1052,7 @@ fn a_rebase_that_keeps_every_patch_keeps_the_branchs_app_build() {
         outcome: RunEnd::Passed,
         load: None,
         steps: vec![StepRecord {
+            work: None,
             at_merge_base: None,
             name: "macos".to_string(),
             kind: StepKind::Step,
@@ -1200,6 +1203,7 @@ fn land_refuses_a_branch_whose_builds_skipped_the_classes_its_paths_need() {
     let store = crate::lists::fixtures::make_store_named(&places, "demo", &["bae"]);
     let record = |at: i64, step_names: &[&str]| {
         let step = |name: &str| StepRecord {
+            work: None,
             at_merge_base: None,
             name: name.to_string(),
             kind: StepKind::Step,

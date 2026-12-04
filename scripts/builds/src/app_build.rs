@@ -603,6 +603,11 @@ fn lane_steps_with(
         }
         steps.push(Step {
             name: format!("{}{}", kind.step_prefix(), run.args.join(" ")),
+            work: if reads_pictures {
+                format!("{} check", run.picker.work())
+            } else {
+                run.picker.work()
+            },
             lane,
             limit: Some(kind.limit()),
             scenes,
@@ -699,6 +704,7 @@ fn capture_step(
     command.push(CAPTURE_ONLY.to_string());
     Ok(Step {
         name: format!("{CAPTURE_STEP}{}", prefixes.join(" ")),
+        work: format!("{} capture", picker.work()),
         lane,
         limit: Some(PickKind::Shots.limit()),
         scenes,
@@ -1527,7 +1533,7 @@ fn run_steps_with(
             Ok(Within::TimedOut) => StepResult::TimedOut(read.failure()),
             Err(_) => StepResult::Failed(read.failure()),
         };
-        let mut record = timer.finish(&step.name, kind, result);
+        let mut record = timer.finish(&step.name, kind, &step.work, result);
         record.usage = step_usage(
             &step.name,
             &usage,

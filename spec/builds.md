@@ -332,7 +332,11 @@ The spec uses these words:
   and the Gradle daemons it uses. For the device and for the Gradle daemons,
   builds also records the memory they used when the step began and the most they
   used while it ran. The app build prints these figures after each step, and
-  `builds item times` shows them beside each step.
+  `builds item times` shows them beside each step. builds also records the work
+  each step did, so that it can compare the runs of steps that do the same work:
+  a step of `.app-build`, the runs of one test line, or for a lane's shots line
+  its capture step, a run that checks the capture's shots, or a run that takes
+  and checks its own.
 - A test or step that runs past the time the repo's `.app-build` gives it fails
   the build. A wait of 3 seconds or more inside a test shows as a stall, even
   when the test passes.
