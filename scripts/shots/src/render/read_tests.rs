@@ -24,6 +24,7 @@ fn node(id: &str, role: &str, children: &[&str]) -> Raw {
             color: None,
             placeholder: None,
             field_value: None,
+            value_text: None,
             current: false,
             in_selected: false,
             component: None,
@@ -371,6 +372,7 @@ const BOARD: &str = r##"<x-dc><helmet><style>body{margin:0;font:13px sans-serif}
 <p>Plain words</p>
 <img alt="Cover" width="10" height="10" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
 <div role="slider" aria-valuenow="5" aria-valuemin="0" aria-valuemax="10" aria-label="Volume" tabindex="0">x</div>
+<div role="slider" aria-valuenow="34" aria-valuetext="1:42" aria-valuemin="0" aria-valuemax="100" aria-label="Position" tabindex="0">x</div>
 <div role="progressbar" aria-valuenow="40" aria-valuemin="0" aria-valuemax="100" aria-label="Import">x</div>
 <span role="spinbutton" aria-label="Number of CD" tabindex="0">1</span>
 <p aria-hidden="true">Note for the builder</p>
@@ -657,6 +659,11 @@ async fn a_board_reads_as_the_shots_do() {
     assert_eq!(
         find(&elements, Role::Slider, "Volume").value.as_deref(),
         Some("5")
+    );
+    assert_eq!(
+        find(&elements, Role::Slider, "Position").value.as_deref(),
+        Some("1:42"),
+        "a slider with aria-valuetext reads that text, not aria-valuenow"
     );
     assert_eq!(
         find(&elements, Role::Progress, "Import").value.as_deref(),

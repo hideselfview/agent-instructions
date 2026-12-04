@@ -513,6 +513,10 @@ pub(crate) struct Geometry {
     /// What a text field holds, from the DOM: an input's value, or a
     /// `role=textbox` element's text without its `aria-hidden` descendants.
     field_value: Option<String>,
+    /// The node's `aria-valuetext`, which a screen reader speaks in place of
+    /// the number of a slider or progress bar. Chrome's accessibility tree
+    /// gives only the number.
+    value_text: Option<String>,
     /// The DOM node says it is the current one (`aria-current`, any value but
     /// `false`). Chrome's accessibility tree has no selected state for a
     /// button, where the Mac marks the open row of a sidebar selected.
@@ -737,6 +741,7 @@ const GEOMETRY: &str = concat!(
     field_value: isText ? null
       : (this.tagName === 'INPUT' || this.tagName === 'TEXTAREA') ? this.value
       : this.getAttribute('role') === 'textbox' ? typed(this) : null,
+    value_text: !isText ? this.getAttribute('aria-valuetext') || null : null,
     current: !isText && this.hasAttribute('aria-current')
       && this.getAttribute('aria-current') !== 'false',
     in_selected: element !== null
@@ -1058,6 +1063,11 @@ async fn gather(
                             raw.value = Some(value);
                         }
                         raw.secret = geometry.secret;
+                    }
+                    if matches!(raw.chrome_role.as_str(), "slider" | "progressbar")
+                        && let Some(text) = geometry.value_text.clone()
+                    {
+                        raw.value = Some(text);
                     }
                     raw.geometry = Some(geometry);
                 }
