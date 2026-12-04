@@ -193,11 +193,13 @@ The spec uses these words:
   the processes of the simulator devices it uses) runs at nice +5, on this Mac
   and on a host, so the control processes (the agents' sessions,
   `builds health`, the dashboard daemon and ssh) keep their share of the CPU
-  when a host is oversubscribed, and nothing else on the Mac outranks builds'
-  jobs. builds boots a simulator device and sets its `launchd_sim`, which
-  launchd starts and whose processes inherit its priority, to +5. The person's
-  own job runs at the normal priority. builds does not use macOS's background
-  class, which confines a process to the efficiency cores.
+  when a host is oversubscribed; builds' jobs run one notch below the default
+  priority. When builds boots a simulator device it sets the device's
+  `launchd_sim`, which launchd starts and whose processes inherit its priority,
+  to +5, whoever boots it, since the device stays booted for later steps. The
+  processes of the person's own job run at the normal priority. builds does not
+  use macOS's background class, which confines a process to the efficiency
+  cores.
 - A step leaves the devices it booted booted, and its Gradle daemon and Kotlin
   daemon running. The next step that leases a booted device skips the boot, and
   a step leases a booted device before any other. The builds daemon shuts down a

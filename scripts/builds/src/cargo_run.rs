@@ -415,7 +415,7 @@ pub fn cmd_cargo(
             choice,
             checkout,
             "cargo",
-            crate::reservations::niced(cargo_place::host_command(
+            reservation.niced(cargo_place::host_command(
                 args,
                 checkout,
                 &dir,
@@ -889,6 +889,15 @@ impl Reserved {
         match self {
             Reserved::Inherited(cores) => vec![(crate::reservations::VARIABLE, cores.to_string())],
             Reserved::Held(held) => held.variables().to_vec(),
+        }
+    }
+
+    /// <command> under the priority of the run's job (`Reservation::niced`);
+    /// a run that inherited its cores starts no command on a host.
+    fn niced(&self, command: Vec<String>) -> Vec<String> {
+        match self {
+            Reserved::Inherited(_) => command,
+            Reserved::Held(held) => held.niced(command),
         }
     }
 }

@@ -589,11 +589,21 @@ fn shots_devices(name: &str, cores: u32, held: usize, queued: bool) -> usize {
 /// use: an idle host with nothing queued gives all three, a queued cargo run
 /// keeps its cores, and a host with two cargo runs gives the one device its
 /// free cores hold.
-#[test]
-fn a_shots_step_takes_extra_devices_only_from_cores_no_waiting_job_can_use() {
-    assert_eq!(shots_devices("devices-idle", 14, 0, false), 3);
-    assert_eq!(shots_devices("devices-queued", 14, 0, true), 2);
-    assert_eq!(shots_devices("devices-busy", 14, 2, false), 1);
+macro_rules! shots_devices_are {
+    ($($name:ident: ($held:expr, $queued:expr) => $devices:expr,)*) => {
+        $(
+            #[test]
+            fn $name() {
+                assert_eq!(shots_devices(stringify!($name), 14, $held, $queued), $devices);
+            }
+        )*
+    };
+}
+
+shots_devices_are! {
+    an_idle_host_gives_a_shots_step_three_devices: (0, false) => 3,
+    a_queued_cargo_run_keeps_its_cores_from_a_shots_step: (0, true) => 2,
+    two_cargo_runs_leave_a_shots_step_the_one_device_its_cores_hold: (2, false) => 1,
 }
 
 /// A job books its number of cores, and a simulator job books it for each
@@ -1182,12 +1192,12 @@ fn a_job_runs_at_nice_5_and_the_persons_job_at_0() {
         standing: Standing::of(Priority::Normal, true),
         ..ask(Job::Cargo, &hosts, None)
     };
-    let _first = take(&places, &person);
+    let first = take(&places, &person);
     assert_eq!(
-        (nice(), niced(vec!["x".into()])),
-        (0, vec!["x".to_string()])
+        (nice(), first.niced(vec!["x".into()])),
+        (0, vec!["x".into()])
     );
-    let _second = take(&places, &ask(Job::Cargo, &hosts, None));
+    let second = take(&places, &ask(Job::Cargo, &hosts, None));
     assert_eq!(nice(), NICE);
-    assert_eq!(niced(vec!["x".into()]), ["nice", "-n", "5", "x"]);
+    assert_eq!(second.niced(vec!["x".into()]), ["nice", "-n", "5", "x"]);
 }

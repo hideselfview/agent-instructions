@@ -153,30 +153,21 @@ pub const NICE: libc::c_int = 5;
 
 /// Lowers this process to `NICE`, which every process it starts inherits, and
 /// leaves it as it is when it runs at `NICE` or lower in priority already.
+/// Says so when the system refuses, since the job then outranks the control
+/// processes.
 fn lower_priority() {
     // SAFETY: getpriority and setpriority read and set this process's nice
-    // value, and fail with no effect when the value is already lower.
-    unsafe {
-        if libc::getpriority(libc::PRIO_PROCESS, 0) < NICE {
-            libc::setpriority(libc::PRIO_PROCESS, 0, NICE);
-        }
+    // value.
+    let refused = unsafe {
+        libc::getpriority(libc::PRIO_PROCESS, 0) < NICE
+            && libc::setpriority(libc::PRIO_PROCESS, 0, NICE) != 0
+    };
+    if refused {
+        note(format!(
+            "builds could not lower its priority to nice {NICE}: {}",
+            std::io::Error::last_os_error()
+        ));
     }
-}
-
-/// The words <command> that start a command on a host, run at the nice value
-/// of this process's job: under `nice -n 5` for a process that a job lowered
-/// (`Reservation::start`), as they are for the person's.
-pub fn niced(command: Vec<String>) -> Vec<String> {
-    // SAFETY: getpriority only reads this process's nice value.
-    let own = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
-    if own < NICE {
-        return command;
-    }
-    ["nice", "-n", &NICE.to_string()]
-        .map(String::from)
-        .into_iter()
-        .chain(command)
-        .collect()
 }
 
 /// The variable that tells the commands of a step, and the `builds cargo` runs
@@ -465,6 +456,9 @@ pub struct Reservation {
     /// When the job's commands stood still while a person's job had its
     /// cores.
     suspended: Arc<Suspended>,
+    /// Whether the job runs at `NICE` (`lower_priority`): every job but the
+    /// person's.
+    lowered: bool,
     /// Set when the job ends, which tells `watch` to end.
     ending: Arc<AtomicBool>,
     /// The thread that stops and continues the job's commands as the ledger
@@ -486,6 +480,19 @@ impl Reservation {
     /// count only while they run.
     pub fn suspended(&self) -> Arc<Suspended> {
         self.suspended.clone()
+    }
+
+    /// The words <command> that start a command on a host, under `nice -n 5`
+    /// for a job that runs at that nice value, as they are for the person's.
+    pub fn niced(&self, command: Vec<String>) -> Vec<String> {
+        if !self.lowered {
+            return command;
+        }
+        ["nice", "-n", &NICE.to_string()]
+            .map(String::from)
+            .into_iter()
+            .chain(command)
+            .collect()
     }
 
     /// A reservation of <cores> of <host> in the ledger of <places>, as a run
@@ -516,6 +523,7 @@ impl Reservation {
             host: host.to_string(),
             cores,
             devices: 0,
+            lowered: false,
             suspended: Arc::new(Suspended::default()),
             ending: Arc::new(AtomicBool::new(false)),
             watcher: None,
@@ -1417,7 +1425,8 @@ impl Reservation {
         what: &str,
     ) -> Reservation {
         // The person's own jobs keep the priority they have.
-        if held.priority != Priority::Person {
+        let lowered = held.priority != Priority::Person;
+        if lowered {
             lower_priority();
         }
         let suspended = Arc::new(Suspended::default());
@@ -1449,6 +1458,7 @@ impl Reservation {
             host: held.host.clone(),
             cores: held.cores,
             devices,
+            lowered,
             suspended,
             ending,
             watcher: Some(watcher),
