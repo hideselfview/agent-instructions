@@ -149,11 +149,19 @@ impl Processes {
     }
 }
 
-/// Does the process <pid> run? A process of another user runs too: signal 0
-/// to it fails with EPERM.
+/// What signal 0 to <pid> says: nothing when this user may signal it,
+/// ESRCH when no process has the pid, and EPERM when another user runs it.
+fn signal_zero(pid: i32) -> Option<i32> {
+    // SAFETY: kill touches no caller memory.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return None;
+    }
+    std::io::Error::last_os_error().raw_os_error()
+}
+
+/// Does the process <pid> run? A process of another user runs too.
 pub fn runs(pid: i32) -> bool {
-    let signalled = unsafe { libc::kill(pid, 0) };
-    signalled == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    matches!(signal_zero(pid), None | Some(libc::EPERM))
 }
 
 /// Sends SIGTERM to a process. A process that has exited needs no signal.
@@ -204,12 +212,9 @@ fn read_live(
     })
 }
 
-/// Does another user run <pid>? This user may not signal another user's
-/// process: signal 0 to it fails with EPERM.
+/// Does another user run <pid>?
 fn of_another_user(pid: i32) -> bool {
-    // SAFETY: kill touches no caller memory.
-    let signalled = unsafe { libc::kill(pid, 0) };
-    signalled < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    signal_zero(pid) == Some(libc::EPERM)
 }
 
 /// A running `git commit`. Its hooks can run for minutes, and until the
