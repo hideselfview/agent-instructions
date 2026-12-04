@@ -383,17 +383,20 @@ pub fn cmd_retire(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         fail!("{top} is {what}; only side worktrees retire");
     }
     let picking = lock_picking(&checkout.main)?;
-    retire_checkout(tool, &checkout, &picking)
+    let occupied = crate::free_worktrees::occupied_folders(tool)?;
+    retire_checkout(tool, &checkout, &picking, &occupied)
 }
 
 /// Removes the unclaimed side worktree <checkout> that nothing keeps and
 /// whose HEAD origin/main covers (kept.rs), whole (worktree_removal.rs),
 /// and its build root. <_picking> is the repo's picking lock, so no `builds
-/// new` hands the worktree out meanwhile.
+/// new` hands the worktree out meanwhile. <occupied> is the folders where
+/// agents run (`occupied_folders`), and an agent in the worktree refuses it.
 pub(crate) fn retire_checkout(
     tool: &Tool,
     checkout: &Checkout,
     _picking: &PickingLock,
+    occupied: &[String],
 ) -> Result<()> {
     let top = checkout.top.display();
     let root = checkout.build_root(&tool.places);
@@ -403,10 +406,7 @@ pub(crate) fn retire_checkout(
             claim.text()
         );
     }
-    if crate::free_worktrees::occupied_folders(tool)?
-        .iter()
-        .any(|folder| *folder == *checkout.top.to_string_lossy())
-    {
+    if crate::free_worktrees::is_occupied(checkout, occupied) {
         fail!("{top} is the folder of an agent that still runs; retire it once the agent ends");
     }
     let every = crate::lists::store::every_lists(&tool.places)?;

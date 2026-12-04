@@ -58,6 +58,13 @@ pub(crate) fn occupied_folders(tool: &Tool) -> Result<Vec<String>> {
     Ok(folders)
 }
 
+/// Does an agent run in <checkout>, given <occupied>, the folders where agents
+/// run?
+pub(crate) fn is_occupied(checkout: &Checkout, occupied: &[String]) -> bool {
+    let top = checkout.top.to_string_lossy();
+    occupied.iter().any(|folder| *folder == *top)
+}
+
 /// Is the side worktree <checkout> free, given <every> project's lists,
 /// <commits>, the `git commit`s that run, and <occupied>, the folders where
 /// agents run?
@@ -67,9 +74,8 @@ fn is_free(
     commits: &GitCommits,
     occupied: &[String],
 ) -> Result<bool> {
-    let top = checkout.top.to_string_lossy();
     Ok(Claim::read(&checkout.claim_file())?.is_none()
-        && !occupied.iter().any(|folder| *folder == *top)
+        && !is_occupied(checkout, occupied)
         && crate::kept::read(every, checkout, commits)?.is_empty())
 }
 
@@ -133,13 +139,13 @@ pub fn retire_free(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         // first would create its file in the repo's git dir for every
         // claimed worktree health looks at.
         let picking = crate::worktree::lock_picking(&checkout.main)?;
-        if !is_free(checkout, &every, &commits, &occupied_folders(tool)?)? {
+        if !is_free(checkout, &every, &commits, &occupied)? {
             continue;
         }
         if run.dry() {
             note(format!("would retire {} (free)", checkout.top.display()));
         } else {
-            retire_checkout(tool, checkout, &picking)?;
+            retire_checkout(tool, checkout, &picking, &occupied)?;
         }
     }
     Ok(())
