@@ -8,7 +8,7 @@
 //! include the Gradle and Kotlin daemons a step started, and each
 //! `launchd_sim` of one of builds' simulator devices, a device whose data is
 //! in the builds root (simulator.rs `DATA_FOLDER`), with every process below
-//! them. On macOS the memory in use is what Activity Monitor calls Memory
+//! them, each of them a process of the user builds runs as. On macOS the memory in use is what Activity Monitor calls Memory
 //! Used (the anonymous pages less the purgeable ones, the wired pages and the
 //! compressor's), and a process's use is its physical footprint; on Linux it
 //! is MemTotal less MemAvailable, and a process's use is its resident memory.
@@ -79,9 +79,14 @@ pub fn here(places: &Places) -> Result<Measured> {
     let (total, used) = os::total_and_used()?;
     let devices = device_ids(places)?;
     let processes = crate::procs::Processes::read()?;
+    // builds runs as this user, and the processes of another account, such
+    // as its own Simulator, neither read nor count as builds'.
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let own = |pid: i32| processes.get(pid).is_some_and(|process| process.uid == uid);
     let mut roots = Vec::new();
     let mut gradle_running = false;
-    for process in &processes.list {
+    for process in processes.list.iter().filter(|process| process.uid == uid) {
         let builds_job = crate::procs::environment(process.pid).is_some_and(|environment| {
             crate::procs::environment_value(&environment, crate::job_signal::VARIABLE).is_some()
         });
@@ -111,7 +116,11 @@ pub fn here(places: &Places) -> Result<Measured> {
         }
     }
     let mut builds = 0;
-    for pid in processes.descendants_parents_first(roots.into_iter()) {
+    for pid in processes
+        .descendants_parents_first(roots.into_iter())
+        .into_iter()
+        .filter(|pid| own(*pid))
+    {
         match crate::procs::usage(pid) {
             Some((_, bytes)) => builds += bytes,
             // A process that ended since the listing uses no memory.
