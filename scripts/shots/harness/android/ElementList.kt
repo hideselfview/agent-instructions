@@ -238,7 +238,10 @@ internal object ElementList {
         val bounds =
             when {
                 layout != null -> {
-                    textBox(drawn, layout)
+                    // A text's box as a browser reports it: vertically from the first line's ascent to the last line's
+                    // descent, inside the line boxes whose height only spaces the lines.
+                    val box = drawn.wholeBox()
+                    textRows(box, layout, 0, layout.lineCount - 1).let { (first, last) -> Rect(box.left, first, box.right, last) }
                 }
 
                 // Material's outlined field includes the 8dp in which its visible label floats.
@@ -342,19 +345,6 @@ internal object ElementList {
             val label = words.substring(span.start, span.end).replace(ZERO_WIDTH_SPACE, "")
             listed.add(Listed(elementJson("link", "Link", label, null, bounds, density, true, null), text.parent))
         }
-    }
-
-    /**
-     * A text node's box as a browser reports a text's: vertically from the first line's ascent to the last line's
-     * descent, inside the line boxes whose height only spaces the lines. Compose's node box is the line boxes.
-     */
-    private fun textBox(
-        node: SemanticsNode,
-        layout: TextLayoutResult,
-    ): Rect {
-        val box = node.wholeBox()
-        val (first, last) = textRows(box, layout, 0, layout.lineCount - 1)
-        return Rect(box.left, first, box.right, last)
     }
 
     /** The top of [firstLine]'s ascent and the bottom of [lastLine]'s descent in a text drawn in [box]. */
