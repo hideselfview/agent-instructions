@@ -672,3 +672,30 @@ fn this_mac_and_a_stand_in_host_answer_the_probe_through_one_script() {
     assert_eq!((&here.git_fails, &there.git_fails), (&None, &None));
     assert_eq!(there.nextest, Has::Version("0.9.1".to_string()));
 }
+
+#[test]
+fn a_host_keeps_simulator_devices_until_its_record_says_it_keeps_none() {
+    let scratch = Scratch::new("host-no-simulators");
+    let places = scratch.places();
+    let file = hosts_file(&places);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "m1 u@m1 10\n").unwrap();
+    assert!(keeps_simulators(&places, "m1").unwrap());
+    set_keeps_simulators(&places, "m1", false).unwrap();
+    assert!(!keeps_simulators(&places, "m1").unwrap());
+    assert!(keeps_simulators(&places, LOCAL).unwrap());
+    set_keeps_simulators(&places, "m1", true).unwrap();
+    assert!(keeps_simulators(&places, "m1").unwrap());
+}
+
+#[test]
+fn a_removed_host_forgets_that_it_keeps_no_simulator_devices() {
+    let scratch = Scratch::new("host-no-simulators-removed");
+    let places = scratch.places();
+    let file = hosts_file(&places);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "m1 u@m1 10\n").unwrap();
+    set_keeps_simulators(&places, "m1", false).unwrap();
+    remove(&places, "m1").unwrap();
+    assert!(keeps_simulators(&places, "m1").unwrap());
+}

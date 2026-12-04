@@ -648,6 +648,11 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
   results <lane> <path>...
                     the folders a --test or --shots run on another host
                     copies back to this Mac
+  built <lane> <path>...
+                    the folders of the build that the lane's steps in the
+                    simulator read, which builds copies to this Mac when the
+                    checkout's host keeps no simulator devices (bae: the iOS
+                    products folder)
   here <step>...    steps that never run on another host (bae's signed macos
                     step)
   opens-windows <lane>[:<name>]...
@@ -1012,6 +1017,14 @@ host, or waits holding none of them, and holds them until its last process
 exits. A job takes a booted device that no job holds first, then another
 device builds knows, then a new one (`builds-1`, `builds-2` and on): the
 memory that devices book, not a count, limits how many run on a host.
+A step in the simulator of an app checkout on a host that keeps no simulator
+devices (`builds host simulators`) asks this Mac's record instead and runs
+here, in a copy of the checkout at its commit: the job worktree
+remote-<host>-<checkout> of this Mac's clone, into which builds first copies
+the folders of the repo's `built` lines from the host with rsync, which sends
+only the files that changed. The step's `results` folders then go to the
+checkout's folder on this Mac, as a step's on the host do, and its shots are
+drawn in this Mac's environment.
 
 A job books the memory its kind of job used: a step of an app build books
 the most its own processes used in its last 20 measured runs (`builds item
@@ -1154,6 +1167,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
   {host list}
   {host cache}
   {host remove}
+  {host simulators}
   {host clear-xcode}
   {host alerts end}
       Manage the hosts. `add` records a host, asking it over ssh for its
@@ -1171,7 +1185,11 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       cores, memory, free disk,
       whether it answers and whether it refuses jobs. `cache` prints each
       host's sccache hit rate over the last hour, day and week. `remove`
-      forgets the host. `clear-xcode` says that the host's Xcode starts again
+      forgets the host. `simulators <name> none` records that the host keeps
+      no simulator devices: this Mac runs the steps in the simulator of the
+      host's app checkouts (CORES), and the builds daemon shuts down each
+      device on the host that no job holds; `keep` undoes it, and this Mac
+      always keeps them. `clear-xcode` says that the host's Xcode starts again
       once the fix xcodebuild named has run there. `alerts end` ends every
       system alert on the host (UserNotificationCenter, SecurityAgent and
       CoreServicesUIAgent), first saying what each one is, and repeats until

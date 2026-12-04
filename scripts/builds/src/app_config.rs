@@ -53,6 +53,14 @@
 //! `--test` or `--shots` copies them back to this Mac after it ends, passed
 //! or failed. A lane may have several such lines.
 //!
+//! A `built <lane> <path>...` line names folders of the lane's app checkout
+//! that its build steps write and its steps in the simulator read (bae's
+//! built app and tests). When the checkout is on a host that keeps no
+//! simulator devices (host.rs `keeps_simulators`), those steps run on this
+//! Mac in a copy of the checkout at the same commit, and builds first copies
+//! these folders there from the host, sending only the files that changed
+//! (app_build.rs `DeviceCopy`). A lane may have several such lines.
+//!
 //! A `test-time <lane>[:<program>] <time> [<step time>]` line sets how long a
 //! test of that test line may take, and how long a step of a test may take; a
 //! `test-time <lane>[:<program>] <part of a test's name> <time>` line gives
@@ -171,6 +179,9 @@ pub struct Config {
     /// The folders each lane's runs of tests and screenshots write, from the
     /// `results` lines, in the order written.
     pub results: Vec<(Lane, String)>,
+    /// The folders each lane's steps in the simulator read that its build
+    /// steps write, from the `built` lines, in the order written.
+    pub built: Vec<(Lane, String)>,
     /// The `on` lines: which changed paths need which steps.
     pub rules: Vec<Rule>,
     /// The `needs` lines: the steps that build what each test line runs,
@@ -274,6 +285,16 @@ impl Config {
     /// The folders of <lane>'s checkout that its picks write.
     pub fn results_of(&self, lane: Lane) -> Vec<String> {
         self.results
+            .iter()
+            .filter(|(own, _)| *own == lane)
+            .map(|(_, path)| path.clone())
+            .collect()
+    }
+
+    /// The folders of <lane>'s checkout that its steps in the simulator read
+    /// from its build steps.
+    pub fn built_of(&self, lane: Lane) -> Vec<String> {
+        self.built
             .iter()
             .filter(|(own, _)| *own == lane)
             .map(|(_, path)| path.clone())
@@ -797,6 +818,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut pickers: Vec<Picker> = Vec::new();
     let mut limits: Vec<(String, Duration)> = Vec::new();
     let mut results: Vec<(Lane, String)> = Vec::new();
+    let mut built: Vec<(Lane, String)> = Vec::new();
     let mut here: Vec<String> = Vec::new();
     let mut ci_only: Vec<String> = Vec::new();
     let mut windowed: Vec<(Lane, Option<String>)> = Vec::new();
@@ -1063,21 +1085,24 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     }
                 }
             }
-            ("results", _) => {
+            (kind @ ("results" | "built"), _) => {
                 let Some(lane) = Lane::parse_in(&apps, name) else {
-                    fail!("{CONFIG}: {line:?}: a results line starts with its app, not {name:?}");
+                    fail!("{CONFIG}: {line:?}: a {kind} line starts with its app, not {name:?}");
                 };
                 let paths = words(value);
                 if paths.is_empty() {
-                    fail!("{CONFIG}: the results line for {name} names no folder");
+                    fail!("{CONFIG}: the {kind} line for {name} names no folder");
                 }
                 for path in paths {
                     if path.starts_with('/') || path.split('/').any(|part| part == "..") {
                         fail!(
-                            "{CONFIG}: results path {path:?} must be a folder inside the checkout"
+                            "{CONFIG}: {kind} path {path:?} must be a folder inside the checkout"
                         );
                     }
-                    results.push((lane, path));
+                    match kind {
+                        "results" => results.push((lane, path)),
+                        _ => built.push((lane, path)),
+                    }
                 }
             }
             ("simulator", _) => {
@@ -1303,6 +1328,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut mentioned: Vec<Lane> = steps.iter().map(|step| step.lane).collect();
     mentioned.extend(pickers.iter().map(|picker| picker.lane));
     mentioned.extend(results.iter().map(|(lane, _)| *lane));
+    mentioned.extend(built.iter().map(|(lane, _)| *lane));
     mentioned.extend(needs.iter().map(|needs| needs.lane));
     mentioned.extend(sources.iter().map(|source| source.lane));
     mentioned.extend(installs.iter().map(|install| install.lane));
@@ -1317,6 +1343,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
         pickers,
         shared_shot_display,
         results,
+        built,
         rules,
         needs,
         tests,

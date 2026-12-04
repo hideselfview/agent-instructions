@@ -950,6 +950,86 @@ cat .new"#,
         )
     }
 
+    /// Whether the checkout's host keeps simulator devices (host.rs
+    /// `keeps_simulators`).
+    pub fn keeps_simulators(&self) -> Result<bool> {
+        crate::host::keeps_simulators(&self.places, &self.host.name)
+    }
+
+    /// The lock of the checkout this build holds, which a step this build
+    /// runs on this Mac for the checkout holds too.
+    pub fn checkout_lock(&self) -> CheckoutLock<'a> {
+        self.checkout
+    }
+
+    /// How builds reaches the hosts, with the programs that act on this Mac
+    /// (system.rs).
+    pub fn ssh(&self) -> &Ssh {
+        &self.ssh
+    }
+
+    /// The name of the job worktree of this Mac's clone that is the
+    /// checkout's copy here (app_build.rs `DeviceCopy`):
+    /// `remote-<host>-<name>`.
+    pub fn copy_name(&self) -> String {
+        format!(
+            "{}{}-{}",
+            crate::remote::JOB_WORKTREE_PREFIX,
+            self.host.name,
+            self.name
+        )
+    }
+
+    /// The repo the checkout is of.
+    pub fn repo(&self) -> &str {
+        &self.repo
+    }
+
+    /// Makes each of <paths> (folders of the checkout) in the folder <into>
+    /// on this Mac the same as on the host, with rsync over the host's ssh
+    /// connection: rsync sends only the files that differ, and deletes the
+    /// files the host's folder lacks. Fails, naming the host and the folder,
+    /// when the checkout has not made one of them.
+    pub fn copy_folders(&mut self, paths: &[String], into: &Path) -> Result<()> {
+        let worktree = self.locate()?;
+        let Some(target) = self.host.target.clone() else {
+            fail!(
+                "{} is a checkout on this Mac, which has its folders",
+                self.name
+            );
+        };
+        let ssh = self.ssh.git_command()?;
+        for path in paths {
+            let local = into.join(path);
+            std::fs::create_dir_all(&local).context(|| format!("creating {}", local.display()))?;
+            let started = std::time::Instant::now();
+            let output = self.checkout.run(Command::new("rsync"), |mut rsync| {
+                rsync
+                    .args(["-a", "--delete", "-e", &ssh])
+                    .arg(format!("{target}:{worktree}/{path}/"))
+                    .arg(format!("{}/", local.display()))
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                    .context(|| "running rsync".to_string())
+            })?;
+            if !output.status.success() {
+                fail!(
+                    "copying {path} of {} from host {} failed ({}): {}",
+                    self.name,
+                    self.host.name,
+                    output.status,
+                    String::from_utf8_lossy(&output.stderr).trim()
+                );
+            }
+            note(format!(
+                "copied what changed in {path} from host {} in {}s",
+                self.host.name,
+                started.elapsed().as_secs()
+            ));
+        }
+        Ok(())
+    }
+
     /// Copies each of <paths> (folders of the checkout) from the host to
     /// `local_folder()/<path>`, replacing what is there; a path the checkout
     /// has not made is left out.

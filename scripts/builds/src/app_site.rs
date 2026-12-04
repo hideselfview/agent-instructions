@@ -73,11 +73,22 @@ impl<'a> Site<'a> {
         }
     }
 
-    /// The environment <lane>'s shots are drawn in on the checkout's host
-    /// (app_platform.rs), read from the host now, or why the host cannot
-    /// build the lane.
+    /// The environment <lane>'s shots are drawn in (app_platform.rs), read
+    /// now from the host that takes them, or why that host cannot build the
+    /// lane: the checkout's host, or this Mac for a lane in the simulator of
+    /// a checkout on a host that keeps no simulator devices, whose steps in
+    /// the simulator run here (app_build.rs `DeviceCopy`).
     pub fn environment(&self, lane: Lane) -> Result<crate::app_platform::Reading> {
-        crate::app_platform::of(lane).environment(&mut |script, what| self.print_of(script, what))
+        let platform = crate::app_platform::of(lane);
+        match self {
+            Site::Remote(remote) if platform.uses_simulator() && !remote.keeps_simulators()? => {
+                let system = remote.ssh().system();
+                platform.environment(&mut |script, what| {
+                    output_of(system.sh(script), what).map_err(Fail::Message)
+                })
+            }
+            _ => platform.environment(&mut |script, what| self.print_of(script, what)),
+        }
     }
 
     /// Starts Chrome on the checkout's host with the build's programs

@@ -260,6 +260,7 @@ declare! {
             List => [["host", "list"]], ["builds host list"];
             Cache => [["host", "cache"]], ["builds host cache"];
             Remove => [["host", "remove"]], ["builds host remove <name>"];
+            Simulators => [["host", "simulators"]], ["builds host simulators <name> keep|none"];
             ClearXcode => [["host", "clear-xcode"]], ["builds host clear-xcode <name>"];
             AlertsEnd => [["host", "alerts", "end"]], ["builds host alerts end <name>"];
         }

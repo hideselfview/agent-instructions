@@ -788,6 +788,7 @@ fn run(
         Host(host::List) => with_ssh(session, &|tool, ssh| crate::host::cmd_list(tool, ssh)),
         Host(host::Cache) => crate::host::cmd_cache(&tool(session)?),
         Host(host::Remove) => crate::host::cmd_remove(&tool(session)?, args),
+        Host(host::Simulators) => crate::host::cmd_simulators(&tool(session)?, args),
         Host(host::ClearXcode) => crate::host::cmd_clear_xcode(&tool(session)?, args),
         Host(host::AlertsEnd) => {
             with_ssh(session, &|tool, ssh| host_alerts::cmd_end(tool, ssh, args))

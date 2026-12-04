@@ -167,6 +167,14 @@ The spec uses these words:
   first, then another device builds knows, then a new one. The memory devices
   book, not a count, limits how many run on a host, and runs of different builds
   use the host's devices at the same time.
+- A host's record says whether it keeps simulator devices
+  (`builds host simulators <name> keep|none`); this Mac always keeps them. A
+  step in the simulator of an app checkout on a host that keeps none runs on
+  this Mac, in a copy of the checkout at the same commit: builds copies there
+  the folders that the repo's `.app-build` names in its `built` lines, sending
+  only the files that changed, and brings the step's results back as from a step
+  on the host. The checkout's build steps still run on its host, and the builds
+  daemon shuts down each device on that host that no job holds.
 - `builds pause --why TEXT` holds every new job and `builds resume` ends the
   hold. While builds is paused, each cargo run, app build step and other job
   that asks for cores, except the person's own job (below), waits on its host

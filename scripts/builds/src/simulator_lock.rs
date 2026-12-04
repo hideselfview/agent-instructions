@@ -123,7 +123,9 @@ fn to_stop(
 /// simulator steps wait for the host, the ones leased last, and the Gradle
 /// and Kotlin daemons of builds when no step has used them for that long.
 /// A lease and a Gradle step touch their lock file as they end (host_lock.rs
-/// `Held`), so a lock's time is its last use. The stop holds the devices and
+/// `Held`), so a lock's time is its last use. On a host that keeps no
+/// simulator devices (host.rs `keeps_simulators`) the stop shuts down every
+/// booted device no run leases. The stop holds the devices and
 /// the daemons in the host's record while it acts (reservations.rs
 /// `hold_free`), which leaves the daemons while a step uses or waits for
 /// them, and touches the lock of a device it stopped, of a device that is
@@ -187,7 +189,10 @@ fn stop_idle_devices(
         .filter(|name| !free.iter().any(|(held, _)| held == *name))
         .collect();
     let idle = |since| crate::host_lock::is_idle(since, now, crate::host_lock::IDLE);
-    if free.iter().any(|(_, since)| idle(*since)) {
+    // A host that keeps no devices runs no step in one, so each booted
+    // device no run leases stops whatever its idle time.
+    let keeps = crate::host::keeps_simulators(places, host)?;
+    if !keeps || free.iter().any(|(_, since)| idle(*since)) {
         let booted = crate::simulator::booted(&mut run, &log)?;
         let leased_booted = booted.iter().any(|device| leased.contains(&&device.name));
         let mut warm: Vec<_> = booted
@@ -202,7 +207,11 @@ fn stop_idle_devices(
             .iter()
             .map(|(device, since)| (device.name.clone(), *since))
             .collect();
-        let stopping = to_stop(&times, leased_booted, upkeep.device_waiters, now);
+        let stopping = if keeps {
+            to_stop(&times, leased_booted, upkeep.device_waiters, now)
+        } else {
+            times.iter().map(|(name, _)| name.as_str()).collect()
+        };
         let mut stopped = Vec::new();
         for (device, since) in warm
             .iter()
@@ -212,15 +221,19 @@ fn stop_idle_devices(
                 &mut run,
                 &log,
                 (&device.name, &device.udid),
-                &format!(
-                    "no run has leased it since {}",
-                    crate::text::local_second(
-                        since
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .expect("a lock's last release is after 1970")
-                            .as_secs() as i64
+                &if keeps {
+                    format!(
+                        "no run has leased it since {}",
+                        crate::text::local_second(
+                            since
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .expect("a lock's last release is after 1970")
+                                .as_secs() as i64
+                        )
                     )
-                ),
+                } else {
+                    "its host keeps no simulator devices".to_string()
+                },
             )?;
             stopped.push(device.name.as_str());
         }

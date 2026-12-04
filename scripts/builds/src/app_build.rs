@@ -983,8 +983,14 @@ trait StepRunner {
     /// The number of scenes <count> prints when it runs in the checkout.
     fn scenes(&mut self, count: &[String]) -> Result<usize>;
 
-    /// Makes the checkout's host's simulator device <device>, the one the
-    /// run leased, of <device_type> and boots it (simulator.rs `ready`),
+    /// The host a step in the simulator runs on when it is not the
+    /// checkout's: this Mac, for a checkout on a host that keeps no simulator
+    /// devices (host.rs `keeps_simulators`). None runs it on the checkout's
+    /// host.
+    fn device_host(&self) -> Result<Option<crate::host::Host>>;
+
+    /// Makes the simulator device <device> that the run leased, of
+    /// <device_type>, on the host the step runs on, and boots it (simulator.rs `ready`),
     /// writing each change of a device to <log>: its id, or why the host
     /// cannot run it.
     fn ready_simulator(
@@ -1104,6 +1110,10 @@ impl StepRunner for LocalSteps<'_> {
         self.shots
     }
 
+    fn device_host(&self) -> Result<Option<crate::host::Host>> {
+        Ok(None)
+    }
+
     fn results_folder(&self) -> PathBuf {
         self.top.to_path_buf()
     }
@@ -1174,15 +1184,45 @@ impl StepRunner for LocalSteps<'_> {
     }
 }
 
-/// The steps that run in a checkout on a host, under the build's programs.
+/// The steps that run in a checkout on a host, under the build's programs,
+/// and its steps in the simulator, which run in the checkout's copy on this
+/// Mac when the host keeps no simulator devices (`DeviceCopy`).
 struct RemoteSteps<'a, 'checkout> {
     remote: &'a mut RemoteApp<'checkout>,
     with: &'a StepsWith<'a>,
+    /// The checkout's copy on this Mac, once a step in the simulator has
+    /// made it.
+    copy: Option<DeviceCopy>,
+}
+
+impl RemoteSteps<'_, '_> {
+    /// The checkout's copy on this Mac at the checkout's commit, with the
+    /// lane's `built` folders as the host has them now.
+    fn copy(&mut self) -> Result<&DeviceCopy> {
+        if self.with.built.is_empty() {
+            fail!(
+                "host {} keeps no simulator devices, so this Mac runs the steps in the simulator, and {CONFIG} has no `built {}` line to name the folders they read from the checkout's build",
+                self.remote.host.name,
+                self.with.shots.lane.word()
+            );
+        }
+        let copy = match self.copy.take() {
+            Some(copy) => copy,
+            None => DeviceCopy::claim(self.remote, self.with)?,
+        };
+        let copy = self.copy.insert(copy);
+        self.remote.copy_folders(self.with.built, &copy.top)?;
+        Ok(copy)
+    }
 }
 
 impl StepRunner for RemoteSteps<'_, '_> {
     fn shots(&self) -> &ShotsCache {
         self.with.shots
+    }
+
+    fn device_host(&self) -> Result<Option<crate::host::Host>> {
+        Ok((!self.remote.keeps_simulators()?).then(crate::host::Host::local))
     }
 
     fn results_folder(&self) -> PathBuf {
@@ -1205,6 +1245,18 @@ impl StepRunner for RemoteSteps<'_, '_> {
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
         let remote = &mut *self.remote;
+        if !remote.keeps_simulators()? {
+            let system = remote.ssh().system().clone();
+            return crate::simulator::ready(
+                &mut |script, what| {
+                    crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
+                },
+                log,
+                &crate::simulator::BuildsRoot::here(&self.with.places.root),
+                device,
+                device_type,
+            );
+        }
         let root = remote.builds_root();
         crate::simulator::ready(
             &mut |script, what| remote.on_host(script, what),
@@ -1225,6 +1277,25 @@ impl StepRunner for RemoteSteps<'_, '_> {
         fault: Option<&Found>,
         read: &lock::EachLine,
     ) -> Result<Within> {
+        if step.simulator.is_some() && !self.remote.keeps_simulators()? {
+            let (with, checkout) = (self.with, self.remote.checkout_lock());
+            let system = self.remote.ssh().system().clone();
+            let copy = self.copy()?;
+            let ran = LocalSteps {
+                top: &copy.top,
+                root: crate::simulator::BuildsRoot::here(&with.places.root),
+                checkout,
+                shots: with.shots,
+                xcode_settings: &copy.settings,
+                system: &system,
+                programs: with.programs.dir(),
+            }
+            .run(step, limit, kind, simulator, reservation, fault, read);
+            let top = copy.top.clone();
+            return bring_back(ran, || {
+                copy_results(&top, with.results, &self.remote.local_folder())
+            });
+        }
         run_remote_step(
             self.remote,
             step,
@@ -1293,12 +1364,22 @@ fn run_steps_with(
         // simulator, a shots run among them whatever the number of its
         // scenes, leases one of the host's devices while it readies the
         // device and runs.
-        let Some(reservation) = held.take(ask_of(step))? else {
+        // A step in the simulator of a checkout on a host that keeps no
+        // devices asks this Mac's record instead, and runs here.
+        let device_host = match &step.simulator {
+            Some(_) => runner.device_host()?,
+            None => None,
+        };
+        let taken = match &device_host {
+            Some(host) => held.take_on(ask_of(step), host)?,
+            None => held.take(ask_of(step))?,
+        };
+        let Some(reservation) = taken else {
             return Ok(Ended::Stopped);
         };
         let mut simulator: Option<(String, String)> = None;
         if let Some(device_type) = &step.simulator {
-            let log = held.simulator_log(&step.name);
+            let log = held.simulator_log(&step.name, &reservation.host);
             let device = reservation
                 .device()
                 .expect("a step in the simulator asks for a device");
@@ -1605,7 +1686,11 @@ impl Site<'_> {
                 steps,
                 log,
                 with.watch,
-                &mut RemoteSteps { remote, with },
+                &mut RemoteSteps {
+                    remote,
+                    with,
+                    copy: None,
+                },
             ),
         }
     }
@@ -1615,6 +1700,10 @@ impl Site<'_> {
 struct StepsWith<'a> {
     /// The folders a step on a host copies back here after it runs.
     results: &'a [String],
+    /// The folders of the checkout that its steps in the simulator read from
+    /// its build steps, which a step that runs in the checkout's copy on this
+    /// Mac copies there first (`DeviceCopy`).
+    built: &'a [String],
     /// Where a shots run caches its findings here.
     shots: &'a ShotsCache,
     /// The build's programs, which a step on a host runs under, copied there
@@ -1732,15 +1821,113 @@ fn run_remote_step(
         }
         note(error.text());
     }
-    if results.is_empty() || matches!(ran, Ok(Within::Ran(Ran::Stopped))) {
+    if results.is_empty() {
         return ran;
     }
-    match (remote.pull(results), &ran) {
+    bring_back(ran, || remote.pull(results))
+}
+
+/// <ran>, the outcome of a step whose results <copy> then brings to the
+/// checkout's folder on this Mac, since a step that failed or ran out of
+/// time has written the reports its reader needs most. A step that was
+/// stopped copies nothing. A copy that fails fails a step that passed; after
+/// a step that failed, the function notes the copy's error and keeps the
+/// step's own result.
+fn bring_back(ran: Result<Within>, copy: impl FnOnce() -> Result<()>) -> Result<Within> {
+    if matches!(ran, Ok(Within::Ran(Ran::Stopped))) {
+        return ran;
+    }
+    match (copy(), &ran) {
         (Ok(()), _) => ran,
         (Err(error), Ok(Within::Ran(Ran::Finished))) => Err(error),
         (Err(error), _) => {
             note(error.text());
             ran
+        }
+    }
+}
+
+/// Copies each of <paths> (folders of a checkout) from the checkout <top> on
+/// this Mac to `<into>/<path>`, replacing what is there; a path the step did
+/// not make is left out.
+fn copy_results(top: &Path, paths: &[String], into: &Path) -> Result<()> {
+    for path in paths {
+        if !top.join(path).exists() {
+            continue;
+        }
+        let target = into.join(path);
+        if target.is_dir() {
+            std::fs::remove_dir_all(&target)
+                .context(|| format!("removing {}", target.display()))?;
+        }
+        std::fs::create_dir_all(into).context(|| format!("creating {}", into.display()))?;
+        let mut tar = std::process::Command::new("tar");
+        tar.arg("-chf").arg("-").arg("-C").arg(top).arg(path);
+        crate::remote::unpack(tar, into, &format!("{path} from {}", top.display()))?;
+    }
+    Ok(())
+}
+
+/// The copy on this Mac of an app checkout on a host that keeps no simulator
+/// devices, where the checkout's steps in the simulator run: this Mac's job
+/// worktree of the repo for the checkout (remote.rs `claim_here`,
+/// `RemoteApp::copy_name`) at the checkout's commit, claimed while the copy
+/// exists. Before each such step builds copies the lane's `built` folders
+/// there from the host (`RemoteApp::copy_folders`), and after it the lane's
+/// `results` folders go to the checkout's folder here, as a step on the
+/// host's do. The worktree keeps its files between builds, so a later copy
+/// sends only what changed.
+struct DeviceCopy {
+    places: Places,
+    ssh: Ssh,
+    repo: String,
+    /// The worktree's folder.
+    top: PathBuf,
+    /// The file Xcode reads its settings from for builds in the worktree
+    /// (xcode_cache.rs).
+    settings: PathBuf,
+    /// The id of the job whose claim holds the worktree.
+    id: String,
+}
+
+impl DeviceCopy {
+    /// Claims the copy of <remote>'s checkout at the commit the checkout is
+    /// on.
+    fn claim(remote: &mut RemoteApp, with: &StepsWith) -> Result<DeviceCopy> {
+        let sha = remote.head()?;
+        let (places, ssh) = (with.places.clone(), remote.ssh().clone());
+        let (top, id) =
+            crate::remote::claim_here(&places, &ssh, remote.repo(), &remote.copy_name(), &sha)?;
+        // Made before the settings, so that a failure releases the claim.
+        let mut copy = DeviceCopy {
+            places,
+            ssh,
+            repo: remote.repo().to_string(),
+            top: PathBuf::from(top),
+            settings: PathBuf::new(),
+            id,
+        };
+        copy.settings =
+            crate::xcode_cache::settings_for(&copy.places, copy.ssh.system(), &copy.top)?;
+        note(format!(
+            "host {} keeps no simulator devices, so the steps in the simulator run in {} on this Mac",
+            remote.host.name,
+            copy.top.display()
+        ));
+        Ok(copy)
+    }
+}
+
+impl Drop for DeviceCopy {
+    fn drop(&mut self) {
+        if let Err(error) = crate::remote::release_here(
+            &self.places,
+            &self.ssh,
+            &self.repo,
+            &self.top.to_string_lossy(),
+            &self.id,
+        ) {
+            note(error.text());
         }
     }
 }
@@ -3335,8 +3522,10 @@ impl<'a> LaneBuild<'a> {
         let (tests, builds): (Vec<Step>, Vec<Step>) = steps
             .into_iter()
             .partition(|step| pick_kind_of(&step.name).is_some() || is_capture(&step.name));
+        let built = config.built_of(self.lane);
         let with = |results| StepsWith {
             results,
+            built: &built,
             shots,
             programs: self.programs,
             watch: crate::app_platform::of(self.lane).builds_with_xcode(),

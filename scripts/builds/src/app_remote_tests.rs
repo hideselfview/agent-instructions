@@ -315,6 +315,51 @@ fn results_come_back_to_the_checkouts_folder_on_this_mac() {
 }
 
 #[test]
+fn a_copy_of_built_folders_matches_the_hosts_folders() {
+    let s = setup("remote-app-copy-folders", Lane::IOS);
+    let mut app = remote_app(&s);
+    app.switch_to(&s.source, &head_of(&s.source)).unwrap();
+    let products = s.home.join("dev/demo-worktrees/app-1/out/Products");
+    std::fs::create_dir_all(products.join("Demo.app")).unwrap();
+    std::fs::write(products.join("Demo.app/Demo"), "code").unwrap();
+    std::os::unix::fs::symlink("Demo", products.join("Demo.app/Current")).unwrap();
+    let copy = s.places.root.join("copy");
+    std::fs::create_dir_all(copy.join("out/Products")).unwrap();
+    std::fs::write(copy.join("out/Products/gone"), "").unwrap();
+    app.copy_folders(&["out/Products".to_string()], &copy)
+        .unwrap();
+    let copied = copy.join("out/Products");
+    assert_eq!(
+        std::fs::read_to_string(copied.join("Demo.app/Demo")).unwrap(),
+        "code"
+    );
+    assert_eq!(
+        std::fs::read_link(copied.join("Demo.app/Current")).unwrap(),
+        Path::new("Demo"),
+        "a link stays a link"
+    );
+    assert!(
+        !copied.join("gone").exists(),
+        "a file the host's folder lacks is deleted"
+    );
+}
+
+#[test]
+fn a_copy_of_a_folder_the_host_lacks_fails_naming_it() {
+    let s = setup("remote-app-copy-missing", Lane::IOS);
+    let mut app = remote_app(&s);
+    app.switch_to(&s.source, &head_of(&s.source)).unwrap();
+    let error = app
+        .copy_folders(&["out/Products".to_string()], &s.places.root.join("copy"))
+        .unwrap_err()
+        .text();
+    assert!(
+        error.contains("out/Products") && error.contains("m1"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_built_app_comes_back_with_its_links_as_links() {
     let s = setup("remote-app-pull-bundle", Lane::MAC);
     let mut app = remote_app(&s);

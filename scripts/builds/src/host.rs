@@ -595,6 +595,40 @@ pub fn clear_refusal(places: &Places, refused: Refused, name: &str) -> Result<()
     }
 }
 
+/// The folder of the hosts that keep no simulator devices, one empty file
+/// per host, beside the hosts file (`keeps_simulators`).
+fn no_simulators_dir(places: &Places) -> PathBuf {
+    hosts_file(places).with_file_name("host-no-simulators")
+}
+
+/// Whether host <name> keeps simulator devices: every host does until
+/// `builds host simulators <name> none` records that it keeps none, and this
+/// Mac always does. The steps in the simulator of an app checkout on a host
+/// that keeps none run on this Mac (app_build.rs `DeviceCopy`).
+pub fn keeps_simulators(places: &Places, name: &str) -> Result<bool> {
+    let file = no_simulators_dir(places).join(name);
+    match std::fs::symlink_metadata(&file) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => fail!("reading {}: {error}", file.display()),
+    }
+}
+
+/// Records whether the recorded host <name> keeps simulator devices.
+fn set_keeps_simulators(places: &Places, name: &str, keeps: bool) -> Result<()> {
+    let dir = no_simulators_dir(places);
+    let file = dir.join(name);
+    if keeps {
+        return match std::fs::remove_file(&file) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => fail!("removing {}: {error}", file.display()),
+        };
+    }
+    std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
+    std::fs::write(&file, "").context(|| format!("writing {}", file.display()))
+}
+
 /// Every recorded refusal of a host still recorded (this Mac is always one),
 /// by host name, then by what it refuses.
 pub fn refusals(places: &Places) -> Result<Vec<Refusal>> {
@@ -927,7 +961,7 @@ pub fn remove(places: &Places, name: &str) -> Result<()> {
     for refused in Refused::ALL {
         clear_refusal(places, refused, name)?;
     }
-    Ok(())
+    set_keeps_simulators(places, name, true)
 }
 
 /// One line of `builds host list`.
@@ -1170,6 +1204,40 @@ pub fn cmd_clear_xcode(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     Ok(())
 }
 
+/// `builds host simulators`.
+pub fn cmd_simulators(tool: &Tool, args: &crate::args::Args) -> Result<()> {
+    let usage = || {
+        crate::fail::Fail::Message(
+            crate::command::Command::Host(crate::command::host::Simulators).usage_text(),
+        )
+    };
+    let [name, keeps] = args.positional() else {
+        return Err(usage());
+    };
+    let keeps = match keeps.as_str() {
+        "keep" => true,
+        "none" => false,
+        _ => return Err(usage()),
+    };
+    if name == LOCAL {
+        fail!(
+            "{LOCAL} is this Mac, which runs the steps in the simulator of every host that keeps none"
+        );
+    }
+    let host = remote_named(&tool.places, name, name)?;
+    set_keeps_simulators(&tool.places, &host.name, keeps)?;
+    crate::output::say(if keeps {
+        format!(
+            "host {name} keeps simulator devices and runs its app checkouts' steps in the simulator"
+        )
+    } else {
+        format!(
+            "host {name} keeps no simulator devices: its app checkouts' steps in the simulator run on this Mac"
+        )
+    });
+    Ok(())
+}
+
 /// `builds host remove`.
 pub fn cmd_remove(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let [name] = args.positional() else {
@@ -1195,7 +1263,11 @@ pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
     }
     let probed = probe_all(&tool.places, ssh, all(&tool.places)?);
     for (host, probe) in &probed {
-        crate::output::answer_line(list_line(host, probe));
+        let mut line = list_line(host, probe);
+        if !keeps_simulators(&tool.places, &host.name)? {
+            line.push_str("  keeps no simulator devices: this Mac runs its steps in the simulator");
+        }
+        crate::output::answer_line(line);
     }
     let capacities: Vec<crate::reservations::Capacity> = probed
         .iter()

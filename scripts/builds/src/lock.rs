@@ -471,8 +471,18 @@ impl Held {
     /// things (reservations.rs). None when a takeover or an install stopped
     /// this build while it waited.
     pub fn take(&self, ask: StepAsk) -> Result<Option<crate::reservations::Reservation>> {
+        self.take_on(ask, &self.host()?)
+    }
+
+    /// `take`, on <host>'s record rather than the checkout's host's: a step
+    /// in the simulator of a checkout on a host that keeps no simulator
+    /// devices runs on this Mac (app_build.rs `DeviceCopy`).
+    pub fn take_on(
+        &self,
+        ask: StepAsk,
+        host: &crate::host::Host,
+    ) -> Result<Option<crate::reservations::Reservation>> {
         let StepAsk { step, job, .. } = ask;
-        let host = self.host()?;
         let priority = if self.takes.first {
             crate::reservations::Priority::Person
         } else {
@@ -483,7 +493,7 @@ impl Held {
         };
         let what = job_what(&self.repo, &self.checkout, step);
         let (booking, need) = ask.need(&self.places, &self.repo, self.lane, self.person)?;
-        let stopper = crate::job_signal::Over::on(&self.places, &self.ssh, &host);
+        let stopper = crate::job_signal::Over::on(&self.places, &self.ssh, host);
         crate::reservations::reserve(
             &self.places,
             &crate::reservations::Ask {
@@ -499,7 +509,7 @@ impl Held {
                     cores: host.cores,
                 }],
                 preferred: None,
-                memory_of: &|_| crate::reservations::HostMemory::of(&self.places, &self.ssh, &host),
+                memory_of: &|_| crate::reservations::HostMemory::of(&self.places, &self.ssh, host),
                 stopper: &|_| stopper.clone(),
             },
             &|words| note(words),
@@ -513,12 +523,12 @@ impl Held {
         crate::simulator::BuildsRoot::here(&self.places.root)
     }
 
-    /// The log of the changes of this checkout's host's simulator devices,
-    /// for <step> of this build (simulator_log.rs).
-    pub fn simulator_log(&self, step: &str) -> crate::simulator_log::Log<'_> {
+    /// The log of the changes of <host>'s simulator devices, for <step> of
+    /// this build (simulator_log.rs).
+    pub fn simulator_log(&self, step: &str, host: &str) -> crate::simulator_log::Log<'_> {
         crate::simulator_log::Log::new(
             &self.places,
-            host_of(&self.checkout),
+            host,
             &job_what(&self.repo, &self.checkout, step),
         )
     }

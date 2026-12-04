@@ -61,6 +61,7 @@ fn a_config_names_each_platforms_build() {
             pickers: Vec::new(),
             shared_shot_display: Vec::new(),
             results: Vec::new(),
+            built: Vec::new(),
             rules: Vec::new(),
             needs: Vec::new(),
             tests: Vec::new(),
@@ -458,6 +459,30 @@ fn results_lines_name_the_folders_a_lane_copies_back() {
     ] {
         assert!(parse_config(refused).is_err(), "{refused} is refused");
     }
+}
+
+#[test]
+fn built_lines_name_the_folders_a_step_in_the_simulator_reads() {
+    let config = parse_config(
+        "built ios bae-ios/bae/.build/derivedData/Build/Products\nresults ios shots/ios\nbuilt ios more\n",
+    )
+    .unwrap();
+    assert_eq!(
+        config.built_of(Lane::IOS),
+        vec!["bae-ios/bae/.build/derivedData/Build/Products", "more"]
+    );
+    assert_eq!(config.results_of(Lane::IOS), vec!["shots/ios"]);
+    assert!(config.built_of(Lane::MAC).is_empty());
+}
+
+#[test]
+fn a_built_line_names_a_folder() {
+    assert!(parse_config("built ios").is_err());
+}
+
+#[test]
+fn a_built_folder_is_inside_the_checkout() {
+    assert!(parse_config("built ios a/../../b").is_err());
 }
 
 #[test]

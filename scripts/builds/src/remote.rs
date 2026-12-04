@@ -781,6 +781,62 @@ echo "worktree=$wt""#,
     )
 }
 
+/// Claims the job worktree <pinned> of this Mac's clone of <repo>, or the
+/// first free `<pinned>.<n>`, for a new job, with <sha> checked out and its
+/// build folders linked without the repo's preparing (`claim_script`), and
+/// returns the worktree and the job's id, which `release_here` takes. The
+/// clone holds every commit of this Mac's checkouts, so nothing is sent.
+pub fn claim_here(
+    places: &Places,
+    ssh: &Ssh,
+    repo: &str,
+    pinned: &str,
+    sha: &str,
+) -> Result<(String, String)> {
+    let host = Host::local();
+    let id = job_id();
+    let claimed = Transport {
+        places,
+        ssh,
+        host: &host,
+    }
+    .capture(
+        &claim_script(
+            &host,
+            repo,
+            pinned,
+            sha,
+            &id,
+            &Holders::read()?,
+            Prepare::No,
+        ),
+        "claiming a worktree",
+    )?;
+    Ok((worktree_in(&claimed)?, id))
+}
+
+/// Releases the claim on this Mac's job worktree <worktree> of <repo> that
+/// `claim_here` made for job <id>.
+pub fn release_here(
+    places: &Places,
+    ssh: &Ssh,
+    repo: &str,
+    worktree: &str,
+    id: &str,
+) -> Result<()> {
+    let host = Host::local();
+    Transport {
+        places,
+        ssh,
+        host: &host,
+    }
+    .capture(
+        &release_script(repo, Some(worktree), id),
+        "releasing the worktree",
+    )
+    .map(|_| ())
+}
+
 /// Who keeps a host that is a Mac awake while a command runs there.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Hold {
