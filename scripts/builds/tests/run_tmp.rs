@@ -43,7 +43,7 @@ test "$?" -ne 0
     let path =
         std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap();
     let ran = common::builds(&dir)
-        .args(["cargo", "check"])
+        .args(["cargo", "--cores", "1", "check"])
         .current_dir(&work)
         .env("PATH", path)
         .env("TMPDIR", dir.join("system-tmp"))

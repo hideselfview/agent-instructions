@@ -546,7 +546,7 @@ fn a_cargo_run_on_another_host_builds_for_the_worktree_it_was_run_from() {
     let run = Spawned::start(
         demo.builds()
             .current_dir(&demo.side)
-            .args(["cargo", "test"])
+            .args(["cargo", "--cores", "1", "test"])
             .env("BUILDS_CARGO_HOST", "m1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
