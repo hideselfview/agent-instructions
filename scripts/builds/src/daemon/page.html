@@ -120,7 +120,7 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .wait-open .wp-steps .wp-more td:hover { color: var(--text); }
 
 /* The checkouts, grouped by repo. */
-#findings:empty, #errors:empty { display: none; }
+#findings:empty, #errors:empty, #cores:empty { display: none; }
 #view { display: flex; flex-direction: column; gap: 20px; }
 .group { display: flex; flex-direction: column; gap: 8px; }
 .group h2 { margin: 0; font-size: 13px; font-weight: 700; color: var(--muted); }
@@ -796,8 +796,7 @@ function coresView() {
     h("span", {class: "core-step"}, stepWords(job.step)),
     h("span", {class: "core-who"}, builderWords(job.builder, job.worktree || "no worktree")),
     h("span", {class: "core-what"}, job.what)));
-  document.getElementById("cores").replaceChildren(
-    ...(rows.length ? [h("div", {class: "cores-list"}, h("div", {class: "cores-title"}, "Waiting for cores"), ...rows)] : []));
+  document.getElementById("cores").replaceChildren(...(rows.length ? [h("div", {class: "cores-list"}, h("div", {class: "cores-title"}, "Waiting for cores"), ...rows)] : []));
 }
 function checkoutNow(ab) {
   const now = ab.now, run = now.run;
