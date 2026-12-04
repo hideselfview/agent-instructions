@@ -1617,9 +1617,11 @@ impl Model {
         let running = super::core_jobs::running_items(&self.places, &loaded)?;
         let ledger = crate::reservations::read(&self.places)?;
         let core_jobs = super::core_jobs::jobs(&ledger, &running, crate::job_claim::now_nanos());
-        let folders: std::collections::HashMap<String, String> = places_of(&state.roots)
-            .into_iter()
-            .map(|place| (place.label, place.top.display().to_string()))
+        let folders: std::collections::HashMap<String, String> = state
+            .sample
+            .iter()
+            .flat_map(|sample| &sample.places)
+            .map(|place| (place.label.clone(), place.top.display().to_string()))
             .collect();
         let cores = super::app_builds::Cores {
             folders: &folders,

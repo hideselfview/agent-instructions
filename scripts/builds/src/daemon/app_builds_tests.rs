@@ -640,12 +640,7 @@ fn a_queued_build_knows_its_place_the_queues_length_and_what_it_asked() {
 
 #[test]
 fn a_lane_has_a_row_for_each_checkout_here_and_for_each_on_another_mac() {
-    let mut remote = lock(
-        "m1:mac-1",
-        4,
-        "/d/bae-worktrees/side-5",
-        &["/usr/bin/xcodebuild -x"],
-    );
+    let mut remote = lock("m1:mac-1", 4, "bae/side-5", &["/usr/bin/xcodebuild -x"]);
     remote.holder.as_mut().unwrap().app_head = Some("abcdef0123456789".into());
     let page = repo(
         vec![

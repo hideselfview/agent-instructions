@@ -309,13 +309,13 @@ impl Cores<'_> {
     }
 }
 
-/// What a holder of a lock builds now, as a row says it. A row of a checkout
-/// on this Mac gives <local>, the start of the names of its jobs
-/// (`lock::job_prefix`), and the holder's place must be a checkout the page
-/// lists; a row of another Mac gives none, and names only the worktree.
+/// What a holder of a lock builds now, as a row says it. <prefix> starts the
+/// names of the jobs of the row's checkout (`lock::job_prefix`). The holder is
+/// a process of this Mac, so the place it started in must be a checkout the
+/// page lists.
 fn now_of(
     cores: &Cores,
-    local: Option<&str>,
+    prefix: &str,
     holder: Option<&Holder>,
     programs: Vec<Program>,
     cpu: f64,
@@ -328,9 +328,9 @@ fn now_of(
             running: holder.running.iter().map(|r| plain_command(r)).collect(),
         },
         Some(holder) => {
-            let (builder, step) = match (holder.started_from.as_deref(), local) {
-                (None, _) => (None, None),
-                (Some(from), Some(prefix)) => {
+            let (builder, step) = match holder.started_from.as_deref() {
+                None => (None, None),
+                Some(from) => {
                     let Some(folder) = cores.folders.get(from) else {
                         crate::fail!(
                             "the lock's holder started in {from}, which is no checkout the page lists"
@@ -341,13 +341,6 @@ fn now_of(
                         cores.step(folder, prefix).map(Box::new),
                     )
                 }
-                (Some(from), None) => (
-                    Some(Box::new(Builder {
-                        worktree: from.rsplit('/').next().unwrap_or(from).to_string(),
-                        item: None,
-                    })),
-                    None,
-                ),
             };
             Now::Building {
                 builder,
@@ -402,7 +395,7 @@ fn local_row(repo: &RepoPage, cores: &Cores, c: &CheckoutPage, lane: &str) -> Re
         added_by_builds: None,
         now: now_of(
             cores,
-            Some(&crate::lock::job_prefix(&repo.name, &c.name)),
+            &crate::lock::job_prefix(&repo.name, &c.name),
             holder,
             programs,
             c.activity.cpu,
@@ -435,7 +428,14 @@ fn remote_row(cores: &Cores, lock: &LockHealth) -> Result<AppBuild> {
         disk_kib: None,
         remote: true,
         added_by_builds: None,
-        now: now_of(cores, None, lock.holder.as_ref(), programs, 0.0, 0)?,
+        now: now_of(
+            cores,
+            &crate::lock::job_prefix(&lock.repo, &lock.checkout),
+            lock.holder.as_ref(),
+            programs,
+            0.0,
+            0,
+        )?,
     })
 }
 
