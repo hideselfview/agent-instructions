@@ -1,6 +1,6 @@
 import UIKit
 
-/// The mark that answers a launch of the shots host app (`ShotLaunch`): an
+/// A mark the shots host app answers the UI test with (`ShotLaunch`): an
 /// accessibility element in a window of its own over the scene's, so that
 /// an alert or a sheet the scene shows, which hides the scene's window from
 /// accessibility, leaves it readable. The window is clear and takes no

@@ -1,81 +1,144 @@
 import SwiftUI
 import UIKit
 
-/// Shows a `ShotScene` for the UI test to shoot. The dressed view is hosted
-/// in a `UIHostingController` in a window of its own on the app's window
-/// scene, filling the screen or, for a component, at its board's size in
-/// the middle of it; a component whose board the screen cannot hold fails.
-/// Once the view has settled, the renderer shows the mark whose frame is
-/// the scene's frame on the screen.
+/// Shows the scenes of a launch for the UI test to shoot, one after another.
+/// Each scene's dressed view is hosted in a `UIHostingController` in a
+/// window of its own on the app's window scene, filling the screen or, for
+/// a component, at its board's size in the middle of it; a component whose
+/// board the screen cannot hold fails. Once the view has settled, the
+/// renderer shows the mark whose frame is the scene's frame on the screen.
 @MainActor
 enum ShotRenderer {
-    /// The answer to this launch on `windowScene`, as `environment` asks for
-    /// it (`ShotLaunch`): a listing of the scenes of `scenes` the request
-    /// selects, or the scene it names, drawn in `look` and settled. Returns
-    /// the windows the answer shows, which the caller keeps.
-    static func answer(
+    /// Answers the launch on `windowScene`, as `environment` asks for it
+    /// (`ShotLaunch`): lists the scenes of `scenes` that make the launch's
+    /// share, then shows each of them in turn, drawn in `look` and settled.
+    /// After each answer it waits for the UI test's `next`, then takes down
+    /// the windows of the answer, which `shown` keeps meanwhile, and goes
+    /// on. A scene starts from nothing the scene before it left: a window
+    /// and view state of its own, a dressing of its own, and the stores its
+    /// stage builds.
+    static func run(
         on windowScene: UIWindowScene,
         scenes: [ShotScene],
         look: any ShotLook,
-        environment: [String: String]
-    ) async -> [UIWindow] {
+        environment: [String: String],
+        keeping shown: ShotWindows
+    ) async {
+        // UIKit's own transitions, such as an alert's presentation, land at
+        // once, as `shotStill` makes SwiftUI's: the screenshot shows what
+        // the screen draws, partway through an animation or not.
+        UIView.setAnimationsEnabled(false)
+        let next = ShotNext()
+        let keyboard = ShotKeyboard()
+        let share: [ShotScene]
+        let boardSizes: ShotBoardSizes
         do {
             let request = try ShotRequest(environment)
-            let selected = try request.selected(of: scenes.map(\.id))
-            guard let id = environment[ShotLaunch.scene] else {
-                return [
-                    ShotMark.show(
-                        ShotLaunch.ready,
-                        saying: { selected.joined(separator: "\n") },
-                        value: nil,
-                        at: nil,
-                        on: windowScene
-                    )
-                ]
-            }
-            guard let scene = scenes.first(where: { $0.id == id }) else {
-                throw ShotError.unknownScene(id)
-            }
-            let shown = try await show(
-                scene,
-                in: look,
-                boardSizes: try ShotBoardSizes(contentsOf: request.boardSizes),
-                on: windowScene
-            )
-            // The scene's window, then a mark each time the scene settles:
-            // once it shows, and after each tap. Each mark gives the label
-            // of the tap that follows it, and the last gives none.
-            let labels = scene.taps.labels
-            let mark = { (identifier: String, next: Int) in
-                ShotMark.show(
-                    identifier,
-                    saying: {
-                        ShotLaunch.label(
-                            reaching: ShotVoiceOver.frames(in: shown.window)
-                        )
-                    },
-                    value: labels.indices.contains(next) ? labels[next] : nil,
-                    at: shown.frame,
-                    on: windowScene
-                )
-            }
-            var windows = [shown.window, mark(ShotLaunch.ready, 0)]
-            for tap in labels.indices.map({ $0 + 1 }) {
-                try await settleAfterTap(shown)
-                windows.append(mark(ShotLaunch.opened(after: tap), tap))
-            }
-            return windows
+            share = try request.share(of: scenes, id: \.id)
+            boardSizes = try ShotBoardSizes(contentsOf: request.boardSizes)
         }
         catch {
-            return [
+            shown.keep(
                 ShotMark.show(
-                    ShotLaunch.failed,
+                    ShotLaunch.listingFailed,
                     saying: { "\(error)" },
                     value: nil,
                     at: nil,
                     on: windowScene
                 )
-            ]
+            )
+            return
+        }
+        shown.keep(
+            ShotMark.show(
+                ShotLaunch.listed,
+                saying: { share.map(\.id).joined(separator: "\n") },
+                value: nil,
+                at: nil,
+                on: windowScene
+            )
+        )
+        await next.heard()
+        shown.takeDown()
+        for scene in share {
+            let answer = Task {
+                await self.answer(
+                    scene,
+                    in: look,
+                    boardSizes: boardSizes,
+                    keyboard: keyboard,
+                    on: windowScene,
+                    keeping: shown
+                )
+            }
+            await next.heard()
+            // The UI test may be done before the answer is, such as when a
+            // tap found nothing to tap.
+            answer.cancel()
+            await answer.value
+            shown.takeDown()
+        }
+    }
+
+    /// Shows `scene` drawn in `look` and settled, with a mark each time the
+    /// scene settles: once it shows, and after each tap. Each mark gives
+    /// the label of the tap that follows it, and the last gives none. When
+    /// the scene cannot be shown, shows the mark that says why instead.
+    /// `shown` keeps each window the scene shows. Returns once the last
+    /// mark shows, or when the task is cancelled.
+    private static func answer(
+        _ scene: ShotScene,
+        in look: any ShotLook,
+        boardSizes: ShotBoardSizes,
+        keyboard: ShotKeyboard,
+        on windowScene: UIWindowScene,
+        keeping shown: ShotWindows
+    ) async {
+        do {
+            try await keyboard.down()
+            let settled = try await show(
+                scene,
+                in: look,
+                boardSizes: boardSizes,
+                on: windowScene,
+                keeping: shown
+            )
+            let labels = scene.taps.labels
+            let mark = { (identifier: String, next: Int) in
+                shown.keep(
+                    ShotMark.show(
+                        identifier,
+                        saying: {
+                            ShotLaunch.label(
+                                reaching: ShotVoiceOver.frames(
+                                    in: settled.window
+                                )
+                            )
+                        },
+                        value: labels.indices.contains(next)
+                            ? labels[next] : nil,
+                        at: settled.frame,
+                        on: windowScene
+                    )
+                )
+            }
+            mark(ShotLaunch.ready(scene.id), 0)
+            for tap in labels.indices.map({ $0 + 1 }) {
+                try await settleAfterTap(settled)
+                mark(ShotLaunch.opened(scene.id, after: tap), tap)
+            }
+        }
+        catch {
+            if Task.isCancelled { return }
+            shown.keep(
+                ShotMark.show(
+                    ShotLaunch.failed(scene.id),
+                    saying: { "\(error)" },
+                    value: nil,
+                    at: nil,
+                    on: windowScene
+                )
+            )
         }
     }
 
@@ -107,20 +170,18 @@ enum ShotRenderer {
     }
 
     /// `scene` drawn in `look` in a window of its own on `windowScene`, once
-    /// it has settled, with the scene's frame on the screen. A component is
-    /// drawn at its size in `boardSizes`, which must fit on the screen: a
-    /// frame past the screen's edge would give a picture that the screenshot
-    /// cuts short and an element list of the whole frame.
+    /// it has settled, with the scene's frame on the screen. `shown` keeps
+    /// the window from when it shows. A component is drawn at its size in
+    /// `boardSizes`, which must fit on the screen: a frame past the screen's
+    /// edge would give a picture that the screenshot cuts short and an
+    /// element list of the whole frame.
     private static func show(
         _ scene: ShotScene,
         in look: any ShotLook,
         boardSizes: ShotBoardSizes,
-        on windowScene: UIWindowScene
+        on windowScene: UIWindowScene,
+        keeping shown: ShotWindows
     ) async throws -> Shown {
-        // UIKit's own transitions, such as an alert's presentation, land at
-        // once, as `shotStill` makes SwiftUI's: the screenshot shows what
-        // the screen draws, partway through an animation or not.
-        UIView.setAnimationsEnabled(false)
         let stage = try scene.stage()
         let dressing = try look.dress(stage.view, framedAs: scene.frame)
         let window = UIWindow(windowScene: windowScene)
@@ -158,6 +219,7 @@ enum ShotRenderer {
         }
         dressing.dress(window)
         window.makeKeyAndVisible()
+        shown.keep(window)
         try await settle(
             window,
             host: hosting.view,
@@ -205,5 +267,29 @@ enum ShotRenderer {
     /// The frames of every view below `view`, depth first.
     private static func frames(below view: UIView) -> [CGRect] {
         view.subviews.flatMap { [$0.frame] + frames(below: $0) }
+    }
+}
+
+/// The windows the host shows for what it answers now: the listing's mark,
+/// or a scene's window and marks. The host keeps them until the UI test is
+/// done with them, then takes them down before it shows the next scene.
+@MainActor
+final class ShotWindows {
+    private var windows: [UIWindow] = []
+
+    func keep(_ window: UIWindow) {
+        windows.append(window)
+    }
+
+    /// Takes down each window kept: ends its editing, so that the keyboard
+    /// a field of it brought up goes down, hides it, and lets go of its
+    /// content, what it presents over the content with it.
+    func takeDown() {
+        for window in windows {
+            window.endEditing(true)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        windows = []
     }
 }

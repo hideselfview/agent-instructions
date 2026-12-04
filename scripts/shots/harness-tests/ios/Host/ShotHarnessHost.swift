@@ -38,6 +38,10 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.component.harness-wide", frame: .component) {
             ShotStage(Text("Wide"))
         },
+        ShotScene(id: "ios.harness-crash.crash") {
+            fatalError("the scene crashes the shots host app")
+        },
+        ShotScene(id: "ios.harness-crash.after") { ShotStage(Fields()) },
     ]
 }
 

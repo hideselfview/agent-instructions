@@ -8,11 +8,10 @@ enum ShotError: Error, CustomStringConvertible {
     case noBoardSize(String)
     /// A component scene's board is wider or taller than the screen.
     case offScreen(String, CGSize, CGSize)
-    /// The UI test asked the shots host app for a scene it has not got.
-    case unknownScene(String)
-    /// The shots host app showed no mark for what the launch was for.
+    /// The shots host app showed no mark for what the UI test waited on.
     case noMark(String)
-    /// The shots host app said why it could not answer the launch.
+    /// The shots host app said why it could not list the scenes or show a
+    /// scene.
     case hostFailed(String, String)
     case pngEncodingFailed(String)
     /// XCUITest gave a toggle a value other than 1 or 0.
@@ -43,8 +42,6 @@ enum ShotError: Error, CustomStringConvertible {
         case .offScreen(let id, let size, let screen):
             "the board of component scene \(id) is \(points(size)) points, "
                 + "wider or taller than the screen's \(points(screen))"
-        case .unknownScene(let id):
-            "the shots host app has no scene \(id)"
         case .noMark(let what):
             "the shots host app showed no mark for \(what) within "
                 + "\(HangGuard.duration)"

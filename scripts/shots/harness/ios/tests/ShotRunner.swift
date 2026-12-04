@@ -17,9 +17,12 @@ enum ShotRunner {
     }
 
     /// Captures the scenes of the shots host app `host` that `environment`
-    /// asks for. The host lists the scenes the request selects, then shows
-    /// each in a launch of its own, so no scene starts from what another
-    /// left. Every selected scene is attempted, and any failure fails the
+    /// asks for. One launch of the host lists the scenes of this capture's
+    /// share, then shows each in turn, and the capture tells the host to go
+    /// on once it has written a scene's shot or recorded its failure. When
+    /// the host shows no mark for a scene, which a crash or a hang leaves,
+    /// the capture launches the host again for the scenes it has not shown.
+    /// Every scene of the share is attempted, and any failure fails the
     /// capture with the full list, so a broken scene is never a silent skip.
     static func capture(
         _ host: XCUIApplication,
@@ -30,71 +33,107 @@ enum ShotRunner {
             at: request.out,
             withIntermediateDirectories: true
         )
-        host.launchEnvironment = environment.filter {
+        var launching = environment.filter {
             $0.key.hasPrefix(ShotLaunch.variablePrefix)
         }
-        let listed = try answer(of: host, for: "the list of scenes")
-        let selected = listed.label.split(separator: "\n").map(String.init)
-        let ids = request.slice?.of(selected) ?? selected
-
         var failures: [String] = []
-        for id in ids {
-            do {
-                host.launchEnvironment[ShotLaunch.scene] = id
-                var mark = try answer(of: host, for: "scene \(id)")
-                // Each mark names the tap that follows it, and the host
-                // shows the next mark once what the tap opens has settled.
-                var number = 0
-                while let label = mark.value as? String, !label.isEmpty {
-                    number += 1
-                    let tap = ShotTap(scene: id, number: number, label: label)
-                    try self.tap(tap, in: host, mark: mark)
-                    mark = try self.mark(
-                        ShotLaunch.opened(after: number),
-                        of: host,
-                        for: "what \(tap) opens"
-                    )
+        while true {
+            host.launchEnvironment = launching
+            host.launch()
+            let listing = try mark(
+                ShotLaunch.listed,
+                failed: ShotLaunch.listingFailed,
+                of: host,
+                for: "the list of scenes"
+            )
+            let ids = listing.label.split(separator: "\n").map(String.init)
+            next()
+            var unshown: [String] = []
+            scenes: for (index, id) in ids.enumerated() {
+                do {
+                    try shoot(id, of: host, into: request.out)
                 }
-                let url = request.out.appendingPathComponent("\(id)@ios.png")
-                let screenshot = XCUIScreen.main.screenshot().image
-                let elements = try ShotElementList.read(
-                    board: id,
-                    host: host.snapshot(),
-                    frame: mark.frame,
-                    reached: try ShotLaunch.reached(from: mark.label),
-                    scale: Int(screenshot.scale)
-                )
-                try png(of: screenshot, cutTo: mark.frame, scene: id)
-                    .write(to: url)
-                try elements.json()
-                    .write(
-                        to: url.deletingPathExtension()
-                            .appendingPathExtension("json")
-                    )
+                catch let error as ShotError {
+                    failures.append("\(id): \(error)")
+                    if case .noMark = error {
+                        unshown = Array(ids[(index + 1)...])
+                        break scenes
+                    }
+                }
+                catch {
+                    failures.append("\(id): \(error)")
+                }
+                next()
             }
-            catch {
-                failures.append("\(id): \(error)")
-            }
+            guard !unshown.isEmpty else { break }
+            launching = ShotRequest.selecting(unshown, in: launching)
         }
         host.terminate()
         guard failures.isEmpty else { throw Failed(failures: failures) }
     }
 
-    /// Launches `host` and returns its mark once it shows it ready
-    /// (`mark`). `what` names what the launch is for.
-    private static func answer(
+    /// Writes the shot of scene `id`, which `host` shows, into `out`:
+    /// waits for the scene to settle, taps what it taps, and writes
+    /// `<id>@ios.png` and its element list beside it.
+    private static func shoot(
+        _ id: String,
         of host: XCUIApplication,
-        for what: String
-    ) throws -> XCUIElement {
-        host.launch()
-        return try mark(ShotLaunch.ready, of: host, for: what)
+        into out: URL
+    ) throws {
+        var mark = try self.mark(
+            ShotLaunch.ready(id),
+            failed: ShotLaunch.failed(id),
+            of: host,
+            for: "scene \(id)"
+        )
+        // Each mark names the tap that follows it, and the host shows the
+        // next mark once what the tap opens has settled.
+        var number = 0
+        while let label = mark.value as? String, !label.isEmpty {
+            number += 1
+            let tap = ShotTap(scene: id, number: number, label: label)
+            try self.tap(tap, in: host, mark: mark)
+            mark = try self.mark(
+                ShotLaunch.opened(id, after: number),
+                failed: ShotLaunch.failed(id),
+                of: host,
+                for: "what \(tap) opens"
+            )
+        }
+        let url = out.appendingPathComponent("\(id)@ios.png")
+        let screenshot = XCUIScreen.main.screenshot().image
+        let elements = try ShotElementList.read(
+            board: id,
+            host: host.snapshot(),
+            frame: mark.frame,
+            reached: try ShotLaunch.reached(from: mark.label),
+            scale: Int(screenshot.scale)
+        )
+        try png(of: screenshot, cutTo: mark.frame, scene: id).write(to: url)
+        try elements.json()
+            .write(
+                to: url.deletingPathExtension().appendingPathExtension("json")
+            )
+    }
+
+    /// Tells the host, through `ShotLaunch.next`, that the capture is done
+    /// with what it shows.
+    private static func next() {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(ShotLaunch.next as CFString),
+            nil,
+            nil,
+            true
+        )
     }
 
     /// The mark `identifier` of `host`, once it shows; throws what the host
-    /// says when it shows it failed instead, or when it shows neither
-    /// within the hang guard. `what` names what the mark answers.
+    /// says when it shows the mark `failed` instead, or when it shows
+    /// neither within the hang guard. `what` names what the mark answers.
     private static func mark(
         _ identifier: String,
+        failed: String,
         of host: XCUIApplication,
         for what: String
     ) throws -> XCUIElement {
@@ -102,7 +141,7 @@ enum ShotRunner {
             .matching(
                 NSPredicate(
                     format: "identifier IN %@",
-                    [identifier, ShotLaunch.failed]
+                    [identifier, failed]
                 )
             )
             .firstMatch

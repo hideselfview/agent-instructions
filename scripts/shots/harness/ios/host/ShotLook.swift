@@ -11,11 +11,11 @@ protocol ShotLook {
         -> any ShotDressing
 }
 
-/// The look of one render of one scene. The shots host app shows one scene
-/// a launch, so the dressing lasts as long as the app, and nothing undresses
-/// it: the UI test ends the app after its shot. A dressing that writes what
-/// outlives the app, such as a preferences suite on disk, writes it whole at
-/// each launch.
+/// The look of one render of one scene. The shots host app shows the
+/// scenes of a launch one after another, each in a window of its own, and
+/// lets go of a scene's dressing with its window, before the next scene.
+/// A dressing that writes what outlives its scene, such as a preferences
+/// suite, writes it whole each time the renderer dresses a scene.
 @MainActor
 protocol ShotDressing {
     /// The view the renderer hosts: the scene's view with what the app's

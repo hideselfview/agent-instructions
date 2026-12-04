@@ -20,7 +20,7 @@ private enum ElementKey: String, CodingKey {
 /// never the system's windows, such as the keyboard's. XCUITest lists every
 /// view the app draws, those the app hides from VoiceOver among them, with
 /// nothing to tell them apart, so the list holds a node only when the host
-/// app says VoiceOver reaches its frame (`ShotLaunch.ready`), or when it
+/// app says VoiceOver reaches its frame (`ShotLaunch.ready(_:)`), or when it
 /// holds such a node, as a group or a scroll view does. An element that
 /// VoiceOver reaches as one, such as a button or a text, ends its branch:
 /// XCUITest lists the glyphs and texts a control draws inside it, which

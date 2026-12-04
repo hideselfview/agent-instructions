@@ -812,9 +812,13 @@ installed program and says so.
       scene manifest), `tests`, which the UI-testing bundle that targets the
       host app compiles (its shots test calls
       `ShotRunner.capture(XCUIApplication())`), and `shared`, which both
-      compile. A scene that shows what a tap opens names the element to tap
-      by its label, `ShotScene(id: …, taps: "<label>")`, or a list of labels
-      for several taps. A component scene whose board is wider or taller than
+      compile. The UI test launches the host app once, and the app shows
+      the scenes of the test's share one after another, each in a window of
+      its own, so a scene builds its stores in its stage, and a dressing that
+      writes what outlives its scene, such as a preferences suite, writes it
+      whole each time. A scene that shows what a tap opens names the element
+      to tap by its label, `ShotScene(id: …, taps: "<label>")`, or a list of
+      labels for several taps. A component scene whose board is wider or taller than
       the screen fails. An alert, a sheet or a menu hides the screen under it,
       so its shot lists only what it shows. ShotScene.swift, ShotLook.swift,
       ShotHost.swift and ShotRunner.swift state the interface.

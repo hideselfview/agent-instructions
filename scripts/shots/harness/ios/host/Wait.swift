@@ -53,64 +53,6 @@ enum Wait {
             )
         }
     }
-
-    /// One wait's wake-up, fired by the observation of what its condition
-    /// read, or by the main run loop going idle. A fire while nothing waits
-    /// is kept for the next wait for it, which takes it.
-    private final class Wake: @unchecked Sendable {
-        private let lock = NSLock()
-        private var isFired = false
-        private var waiter: CheckedContinuation<Void, Never>?
-
-        func fire() {
-            let resume: CheckedContinuation<Void, Never>? = lock.withLock {
-                guard let waiting = waiter else {
-                    isFired = true
-                    return nil
-                }
-                waiter = nil
-                return waiting
-            }
-            resume?.resume()
-        }
-
-        private func wait() async {
-            await withCheckedContinuation { continuation in
-                let resumeNow = lock.withLock {
-                    if isFired {
-                        isFired = false
-                        return true
-                    }
-                    waiter = continuation
-                    return false
-                }
-                if resumeNow { continuation.resume() }
-            }
-        }
-
-        /// Return when fired; throw when `end` comes first.
-        func fired(
-            before end: ContinuousClock.Instant,
-            file: StaticString,
-            line: UInt
-        ) async throws {
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    await withTaskCancellationHandler {
-                        await self.wait()
-                    } onCancel: {
-                        self.fire()
-                    }
-                }
-                group.addTask {
-                    try await Task.sleep(until: end, clock: ContinuousClock())
-                    throw TimedOut(file: file, line: line)
-                }
-                defer { group.cancelAll() }
-                try await group.next()
-            }
-        }
-    }
 }
 
 // Waits for a hosted view tree, read at each idle of the main run loop.
@@ -205,5 +147,68 @@ extension Wait {
             if now == last { return }
             last = now
         }
+    }
+}
+
+/// A wake-up that one waiter at a time waits for: a wait's, fired by the
+/// observation of what its condition read or by the main run loop going
+/// idle, or the host's wait for the UI test's `ShotLaunch.next`. A fire
+/// while nothing waits is kept for the next wait, which takes it.
+final class Wake: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isFired = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func fire() {
+        let resume: CheckedContinuation<Void, Never>? = lock.withLock {
+            guard let waiting = waiter else {
+                isFired = true
+                return nil
+            }
+            waiter = nil
+            return waiting
+        }
+        resume?.resume()
+    }
+
+    /// Return when fired, however long that takes.
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let resumeNow = lock.withLock {
+                if isFired {
+                    isFired = false
+                    return true
+                }
+                waiter = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    /// Return when fired; throw when `end` comes first, or when the task
+    /// that waits is cancelled, so that a wait of a scene the UI test is
+    /// done with ends.
+    func fired(
+        before end: ContinuousClock.Instant,
+        file: StaticString,
+        line: UInt
+    ) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                await withTaskCancellationHandler {
+                    await self.wait()
+                } onCancel: {
+                    self.fire()
+                }
+            }
+            group.addTask {
+                try await Task.sleep(until: end, clock: ContinuousClock())
+                throw Wait.TimedOut(file: file, line: line)
+            }
+            defer { group.cancelAll() }
+            try await group.next()
+        }
+        try Task.checkCancellation()
     }
 }

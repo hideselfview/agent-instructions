@@ -8,8 +8,10 @@ pub(crate) static IOS: Harness = Harness {
     bundle: &[
         file!("ios", "host/ShotBoardSizes.swift"),
         file!("ios", "host/ShotHost.swift"),
+        file!("ios", "host/ShotKeyboard.swift"),
         file!("ios", "host/ShotLook.swift"),
         file!("ios", "host/ShotMark.swift"),
+        file!("ios", "host/ShotNext.swift"),
         file!("ios", "host/ShotRenderer.swift"),
         file!("ios", "host/ShotScene.swift"),
         file!("ios", "host/ShotVoiceOver.swift"),

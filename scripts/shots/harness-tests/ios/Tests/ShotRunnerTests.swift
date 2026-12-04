@@ -63,6 +63,33 @@ final class ShotRunnerTests: XCTestCase {
         )
     }
 
+    /// The red, green and blue of the pixel of `image` at `x`, `y`, from
+    /// its top-left.
+    private func pixel(of image: CGImage, x: Int, y: Int) throws -> [UInt8] {
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let context = try XCTUnwrap(
+            CGContext(
+                data: &rgba,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        context.draw(
+            image,
+            in: CGRect(
+                x: -x,
+                y: y - image.height + 1,
+                width: image.width,
+                height: image.height
+            )
+        )
+        return Array(rgba.prefix(3))
+    }
+
     func testAScreenListsEachElementInsideTheScreen() throws {
         try capture("=ios.harness.form")
         let list = try list("ios.harness.form")
@@ -230,9 +257,19 @@ final class ShotRunnerTests: XCTestCase {
             "BUILDS_SHOTS_OUT": out.path,
             "BUILDS_SHOTS_BOARD_SIZES": boardSizes.path,
             "BUILDS_SHOTS_SELECT": "=ios.harness.keyboard",
-            "BUILDS_SHOTS_SCENE": "ios.harness.keyboard",
         ]
         host.launch()
+        XCTAssertTrue(
+            host.descendants(matching: .any)[ShotLaunch.listed]
+                .waitForExistence(timeout: HangGuard.seconds)
+        )
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(ShotLaunch.next as CFString),
+            nil,
+            nil,
+            true
+        )
         XCTAssertTrue(
             host.keyboards.firstMatch.waitForExistence(timeout: 10),
             "the scene shows the system keyboard"
@@ -246,6 +283,69 @@ final class ShotRunnerTests: XCTestCase {
             ["field"]
         )
         XCTAssertFalse(list.elements.contains { $0.native == "Keyboard" })
+    }
+
+    func testTheKeyboardOfAScenesFieldIsDownInTheNextScenesShot() throws {
+        try capture("=ios.harness.keyboard,=ios.harness.segments")
+        let image = try XCTUnwrap(
+            UIImage(
+                contentsOfFile:
+                    out.appendingPathComponent(
+                        "ios.harness.segments@ios.png"
+                    )
+                    .path
+            )?
+            .cgImage
+        )
+        // Where the keyboard shows, above the home indicator: the look's
+        // white background once the keyboard is down.
+        XCTAssertEqual(
+            try pixel(of: image, x: image.width / 2, y: image.height - 450),
+            [255, 255, 255]
+        )
+    }
+
+    func testAScenesShotHoldsNothingOfWhatTheSceneBeforeItOpened() throws {
+        try capture("=ios.harness.menu,=ios.harness.menu-sheet")
+        let labels = try list("ios.harness.menu-sheet").elements
+            .compactMap(\.label)
+        XCTAssertTrue(labels.contains("Album details"), "\(labels)")
+        XCTAssertFalse(labels.contains("Albums"), "\(labels)")
+    }
+
+    func testTheSceneAfterATapThatFindsNoElementIsShot() throws {
+        XCTAssertThrowsError(
+            try capture("=ios.harness-taps.missing,=ios.harness.hidden")
+        ) { error in
+            XCTAssertEqual(
+                (error as? ShotRunner.Failed)?.failures.count,
+                1,
+                "\(error)"
+            )
+        }
+        XCTAssertNoThrow(try list("ios.harness.hidden"))
+    }
+
+    func testTheScenesAfterOneThatCrashesTheHostAreShot() throws {
+        // XCTest records the host's crash as an issue of its own, after the
+        // capture has gone on, as it does in an app's capture, whose test
+        // fails with it.
+        let crash = XCTExpectedFailure.Options()
+        crash.issueMatcher = { $0.compactDescription.hasSuffix(" crashed") }
+        XCTExpectFailure(
+            "the scene crashes the shots host app",
+            options: crash
+        )
+        XCTAssertThrowsError(try capture("ios.harness-crash.")) { error in
+            let failures = (error as? ShotRunner.Failed)?.failures ?? []
+            XCTAssertEqual(failures.count, 1, "\(error)")
+            XCTAssertTrue(
+                failures.first?.hasPrefix("ios.harness-crash.crash: ")
+                    == true,
+                "\(error)"
+            )
+        }
+        XCTAssertNoThrow(try list("ios.harness-crash.after"))
     }
 
     func testAnAlertHidesTheScreenUnderIt() throws {

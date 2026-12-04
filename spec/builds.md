@@ -254,6 +254,13 @@ The spec uses these words:
 - A shots run of a branch compares the app's shots with the boards and fails
   only on the pairs the branch makes worse than its merge base with origin/main.
   A scene the branch adds lists its findings without failing.
+- An iOS shots run launches the shots host app once on each simulator device it
+  uses. The app shows the device's share of the scenes one after another. Before
+  it shows the next scene, it closes the scene's windows, drops the scene's view
+  state and dressing, and waits for the keyboard to go down, so no shot contains
+  anything of the scene before it. A scene that fails gives its reason and the
+  run goes on to the next scene. When the app stops answering, the run launches
+  it again for the scenes it has not shown.
 - No agent draws a board or takes a shot itself: it asks builds for the picture
   with `builds shots picture`.
 - `builds land` refuses a branch that changes an app until a passing app build

@@ -3,9 +3,9 @@ import UIKit
 
 /// The shots host app: an app target that the app's repo builds only for its
 /// shots, which compiles the app's views, its scenes and this harness. The
-/// UI test's `ShotRunner` launches it once to list the scenes its request
-/// selects, then once for each of them, and each launch shows one scene and
-/// answers with its mark (`ShotLaunch`).
+/// UI test's `ShotRunner` launches it once on each simulator device, and the
+/// launch lists the scenes of the device's share, then shows each of them in
+/// turn, answering each with its marks (`ShotLaunch`).
 ///
 /// The app's `@main` type calls `ShotHost.main(<scenes>, in: <look>)`. The
 /// target's Info.plist declares a scene manifest
@@ -47,9 +47,9 @@ final class ShotHostDelegate: NSObject, UIApplicationDelegate {
 }
 
 /// The delegate of the app's window scene, which answers the launch on it
-/// and keeps the windows of the answer.
+/// and keeps the windows of what it shows now.
 final class ShotHostSceneDelegate: NSObject, UIWindowSceneDelegate {
-    private var windows: [UIWindow] = []
+    private let shown = ShotWindows()
 
     func scene(
         _ scene: UIScene,
@@ -61,11 +61,12 @@ final class ShotHostSceneDelegate: NSObject, UIWindowSceneDelegate {
             fatalError("the shots host app runs through ShotHost.main")
         }
         Task { @MainActor in
-            windows = await ShotRenderer.answer(
+            await ShotRenderer.run(
                 on: windowScene,
                 scenes: app.scenes,
                 look: app.look,
-                environment: ProcessInfo.processInfo.environment
+                environment: ProcessInfo.processInfo.environment,
+                keeping: shown
             )
         }
     }

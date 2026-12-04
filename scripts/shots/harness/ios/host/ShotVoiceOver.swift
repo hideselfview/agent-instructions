@@ -4,7 +4,7 @@ import UIKit
 /// app's own accessibility tree. XCUITest's snapshot lists every view the
 /// app draws, those the app hides from VoiceOver (`accessibilityHidden`)
 /// among them, with the same attributes as the rest, so the host app, which
-/// knows, tells the UI test what VoiceOver reaches (`ShotLaunch.ready`).
+/// knows, tells the UI test what VoiceOver reaches (`ShotLaunch.ready(_:)`).
 @MainActor
 enum ShotVoiceOver {
     /// The frames on the screen of the elements VoiceOver reaches in

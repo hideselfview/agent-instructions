@@ -41,7 +41,7 @@ struct ShotRequest {
         }
 
         /// The members of `scenes` in this slice.
-        func of(_ scenes: [String]) -> [String] {
+        func of<Scene>(_ scenes: [Scene]) -> [Scene] {
             scenes.enumerated()
                 .filter { $0.offset % parts == part - 1 }
                 .map(\.element)
@@ -66,15 +66,41 @@ struct ShotRequest {
         slice = try value("BUILDS_SHOTS_SLICE").map(Slice.init)
     }
 
-    /// The ids of `ids` the run takes: those the selection picks, or all of
-    /// them. An entry of the selection that picks none fails.
-    func selected(of ids: [String]) throws -> [String] {
-        guard let selection else { return ids }
-        for entry in selection
-        where !ids.contains(where: { Self.picks(entry, $0) }) {
-            throw ShotError.unknownSelection(entry)
+    /// The scenes of `scenes`, each named by `id`, that this capture
+    /// takes, in their order: those the selection picks, or all of them,
+    /// and of those the slice's part when the request names one. An entry
+    /// of the selection that picks none fails.
+    func share<Scene>(
+        of scenes: [Scene],
+        id: (Scene) -> String
+    ) throws -> [Scene] {
+        let selected: [Scene]
+        if let selection {
+            for entry in selection
+            where !scenes.contains(where: { Self.picks(entry, id($0)) }) {
+                throw ShotError.unknownSelection(entry)
+            }
+            selected = scenes.filter { scene in
+                selection.contains { Self.picks($0, id(scene)) }
+            }
         }
-        return ids.filter { id in selection.contains { Self.picks($0, id) } }
+        else {
+            selected = scenes
+        }
+        return slice?.of(selected) ?? selected
+    }
+
+    /// `environment` asking for scenes `ids` alone: a selection of each
+    /// whole id, and no slice.
+    static func selecting(
+        _ ids: [String],
+        in environment: [String: String]
+    ) -> [String: String] {
+        var asking = environment
+        asking["BUILDS_SHOTS_SELECT"] = ids.map { "=\($0)" }
+            .joined(separator: ",")
+        asking["BUILDS_SHOTS_SLICE"] = nil
+        return asking
     }
 
     /// Whether `entry` of a selection picks the scene named `id`: `=<name>`

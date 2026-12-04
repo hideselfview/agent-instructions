@@ -1,40 +1,60 @@
 import CoreGraphics
 
 /// What the UI test and the shots host app say to each other. The UI test
-/// launches the host with the checker's `BUILDS_SHOTS_*` variables, and the
-/// host answers each launch with a mark: an accessibility element of a
-/// window of its own, which no alert or sheet of the scene hides, and which
-/// the element list leaves out.
+/// launches the host once with the checker's `BUILDS_SHOTS_*` variables. The
+/// host answers with a mark that lists the scenes of its share, then shows
+/// each of those scenes in turn, answering each with its marks: an
+/// accessibility element of a window of its own, which no alert or sheet of
+/// the scene hides, and which the element list leaves out. After each
+/// answer, the host waits for the UI test to post `next`, then takes down
+/// what it showed and goes on.
 enum ShotLaunch {
-    /// The variable that names the scene a launch shows. A launch without
-    /// it lists the scenes the request selects instead.
-    static let scene = "BUILDS_SHOTS_SCENE"
-
     /// The prefix of the variables the UI test passes on to the host.
     static let variablePrefix = "BUILDS_SHOTS_"
 
-    /// The mark's identifier once the host shows the scene settled, or has
-    /// listed the scenes. The mark's frame is the scene's frame on the
-    /// screen, and a listing's mark gives the selected scenes' ids in its
-    /// label, one a line. A scene's mark gives in its label the frames of
-    /// the elements VoiceOver reaches in the scene's window (`reaching`),
-    /// and in its value the label of the element the UI test taps first
-    /// (`ShotScene.taps`), and no value when the scene taps none.
-    static let ready = "builds.shots.ready"
+    /// The identifier of the mark that lists the scenes the launch shows,
+    /// in the order it shows them: those the request selects, of the
+    /// request's slice when it names one. The mark's label gives their ids,
+    /// one a line.
+    static let listed = "builds.shots.listed"
 
-    /// The identifier of the mark the host shows at the scene's frame once
-    /// the scene's tap number `tap`, counted from 1, has changed the scene's
-    /// window and the scene has settled again. Its label gives the frames of
-    /// the elements VoiceOver then reaches, as the ready mark's does, and
-    /// its value the label of the tap that follows, or no value after the
-    /// last tap.
-    static func opened(after tap: Int) -> String {
-        "builds.shots.opened.\(tap)"
+    /// The identifier of the mark that says why the host could not list the
+    /// scenes, in its label.
+    static let listingFailed = "builds.shots.failed"
+
+    /// The identifier of the mark the host shows once it shows scene `id`
+    /// settled. The mark's frame is the scene's frame on the screen. Its
+    /// label gives the frames of the elements VoiceOver reaches in the
+    /// scene's window (`reaching`), and its value the label of the element
+    /// the UI test taps first (`ShotScene.taps`), and no value when the
+    /// scene taps none.
+    static func ready(_ id: String) -> String {
+        "builds.shots.ready:\(id)"
     }
 
-    /// The mark's identifier when the host could not show the scene or list
-    /// the scenes. Its label says why.
-    static let failed = "builds.shots.failed"
+    /// The identifier of the mark the host shows at the frame of scene `id`
+    /// once the scene's tap number `tap`, counted from 1, has changed the
+    /// scene's window and the scene has settled again. Its label gives the
+    /// frames of the elements VoiceOver then reaches, as the ready mark's
+    /// does, and its value the label of the tap that follows, or no value
+    /// after the last tap.
+    static func opened(_ id: String, after tap: Int) -> String {
+        "builds.shots.opened.\(tap):\(id)"
+    }
+
+    /// The identifier of the mark the host shows when it could not show
+    /// scene `id`. Its label says why.
+    static func failed(_ id: String) -> String {
+        "builds.shots.failed:\(id)"
+    }
+
+    /// The name of the Darwin notification the UI test posts once it is
+    /// done with what the host shows: the listing, or a scene, shot or
+    /// failed. The host then takes it down and shows the next scene. Each
+    /// simulator device has a notification center of its own, which no
+    /// other device and no Mac process posts to, and a device runs one
+    /// capture at a time.
+    static let next = "builds.shots.next"
 
     /// The identifier of the window that shows the scene, the one window of
     /// the host whose elements the element list holds. The system's windows,
