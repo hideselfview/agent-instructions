@@ -1476,14 +1476,6 @@ struct Placed {
     victims: Vec<Held>,
 }
 
-/// The flock mode of <access>.
-fn mode_of(access: Access) -> libc::c_int {
-    match access {
-        Access::Shared => libc::LOCK_SH,
-        Access::Exclusive => libc::LOCK_EX,
-    }
-}
-
 /// Takes on <now>'s host the things of <ask>: the window lock with its
 /// access, the Gradle lock shared, and the first device of
 /// `devices_to_try` that it can lease, then checks the memory with that
@@ -1504,7 +1496,7 @@ fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Resul
             Ok(held) => holds.window = Some(held),
             Err(_) => {
                 if !now.held.iter().any(|held| held.named.window.is_some()) {
-                    unrecorded.push((file, mode_of(access)));
+                    unrecorded.push((file, access.mode()));
                 }
                 return Ok(Taken::Waits(unrecorded));
             }

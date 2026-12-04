@@ -29,6 +29,16 @@ pub enum Access {
     Exclusive,
 }
 
+impl Access {
+    /// The flock mode that takes the lock with this access.
+    pub fn mode(self) -> libc::c_int {
+        match self {
+            Access::Shared => libc::LOCK_SH,
+            Access::Exclusive => libc::LOCK_EX,
+        }
+    }
+}
+
 /// Whether a lock's descriptor stays open in the processes a step starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Descriptor {
@@ -132,10 +142,7 @@ impl HostLock<'_> {
     ) -> Result<Option<Held>> {
         let file = &self.file;
         create_folder_of(file)?;
-        let mode = match access {
-            Access::Shared => libc::LOCK_SH,
-            Access::Exclusive => libc::LOCK_EX,
-        };
+        let mode = access.mode();
         let held_by = format!("{}'s {}", self.host, self.resource);
         let lock = match crate::flock::try_lock_creating(file, mode)? {
             Some(lock) => lock,
@@ -169,10 +176,7 @@ pub fn try_hold(
     (access, descriptor, release): (Access, Descriptor, Release),
 ) -> Result<std::result::Result<Held, String>> {
     create_folder_of(file)?;
-    let mode = match access {
-        Access::Shared => libc::LOCK_SH,
-        Access::Exclusive => libc::LOCK_EX,
-    };
+    let mode = access.mode();
     match crate::flock::try_lock_creating(file, mode)? {
         Some(lock) => Ok(Ok(hold(file, lock, what, (access, descriptor, release))?)),
         None => Ok(Err(
