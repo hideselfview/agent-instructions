@@ -382,6 +382,14 @@ pub fn schema_before_kept_open_finding() -> String {
     schema_before_step_usage().replacen(&format!("\n{REVIEW_KEPT_OPEN_FINDING_PART}"), "", 1)
 }
 
+/// <value> as SQLite stores it; fails for one that is too large.
+pub fn stored(value: u64) -> Result<i64> {
+    match i64::try_from(value) {
+        Ok(stored) => Ok(stored),
+        Err(_) => fail!("{value} is too large to store"),
+    }
+}
+
 /// The stamp of today's schema (`STAMP`).
 pub fn stamp() -> i64 {
     STAMP

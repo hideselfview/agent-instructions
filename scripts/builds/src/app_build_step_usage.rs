@@ -135,13 +135,6 @@ impl UsageRead {
     }
 }
 
-fn stored(bytes: u64) -> Result<i64> {
-    match i64::try_from(bytes) {
-        Ok(stored) => Ok(stored),
-        Err(_) => fail!("{bytes} is too large to store"),
-    }
-}
-
 fn read_back(value: i64) -> Result<u64> {
     match u64::try_from(value) {
         Ok(read) => Ok(read),
@@ -180,24 +173,24 @@ pub fn record(tx: &Transaction, run_id: i64, steps: &[StepRecord]) -> Result<()>
                 run_id,
                 position as i64,
                 usage.host,
-                stored(usage.cpu_ms)?,
-                stored(usage.peak_bytes)?,
+                crate::db::stored(usage.cpu_ms)?,
+                crate::db::stored(usage.peak_bytes)?,
                 device.map(|device| device.device.as_str()),
                 device_memory
                     .and_then(|memory| memory.idle_bytes)
-                    .map(stored)
+                    .map(crate::db::stored)
                     .transpose()?,
                 device_memory
-                    .map(|memory| stored(memory.peak_bytes))
+                    .map(|memory| crate::db::stored(memory.peak_bytes))
                     .transpose()?,
                 usage
                     .gradle
                     .and_then(|gradle| gradle.idle_bytes)
-                    .map(stored)
+                    .map(crate::db::stored)
                     .transpose()?,
                 usage
                     .gradle
-                    .map(|gradle| stored(gradle.peak_bytes))
+                    .map(|gradle| crate::db::stored(gradle.peak_bytes))
                     .transpose()?,
             ])
             .sql()?;

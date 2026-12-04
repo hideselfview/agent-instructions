@@ -86,13 +86,6 @@ impl Metered {
     }
 }
 
-fn stored(value: u64) -> Result<i64> {
-    match i64::try_from(value) {
-        Ok(stored) => Ok(stored),
-        Err(_) => crate::fail!("{value} is too large to store"),
-    }
-}
-
 /// Records that run <run> used <usage>.
 pub fn record(tx: &Transaction, run: i64, usage: &RunUsage) -> Result<()> {
     tx.execute(
@@ -101,8 +94,8 @@ pub fn record(tx: &Transaction, run: i64, usage: &RunUsage) -> Result<()> {
             run,
             usage.repo,
             usage.kind,
-            stored(usage.used.cpu_ms)?,
-            stored(usage.used.wall_ms)?
+            crate::db::stored(usage.used.cpu_ms)?,
+            crate::db::stored(usage.used.wall_ms)?
         ],
     )
     .sql()?;

@@ -149,9 +149,9 @@ The spec uses these words:
 - Every cargo command runs through `builds cargo`. Tests, lints and checks run
   on the host where they finish first, which may be another Mac or a Linux host,
   with the same output and exit status as on this Mac. A run that has no warm
-  host goes to the Mac with the most unreserved cores, and to m1 when both have
-  the same, so that both Macs take work at once. A command that needs this Mac
-  stays here.
+  host goes to the host with the most unreserved cores, and to another host
+  before this Mac when they have the same, so that both Macs take work at once.
+  A command that needs this Mac stays here.
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
 - Each step of an app build books the cores that 9 of every 10 of the last 20

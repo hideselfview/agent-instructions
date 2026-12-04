@@ -70,8 +70,10 @@ pub fn hook_runs(
     let what = || format!("reading {}", path.display());
     let mut statement = conn
         .prepare(
-            "SELECT hook_position, started_at, subcommand, host, cores, load, lock_wait_ms, ms
-             FROM builds_cargo_runs WHERE worktree = ?1 AND hook_started_at = ?2 ORDER BY ms",
+            "SELECT r.hook_position, r.started_at, r.subcommand, r.host, r.cores, r.load, r.lock_wait_ms, r.ms,
+                    u.repo, u.kind, u.cpu_ms, u.wall_ms
+             FROM builds_cargo_runs r LEFT JOIN builds_cargo_run_usage u ON u.run_id = r.id
+             WHERE r.worktree = ?1 AND r.hook_started_at = ?2 ORDER BY r.ms",
         )
         .context(what)?;
     let millis = |ms: i64| Duration::from_millis(ms as u64);
@@ -90,7 +92,17 @@ pub fn hook_runs(
                 lock_wait: row.get::<_, Option<i64>>(6)?.map(millis),
                 took: millis(row.get(7)?),
                 hook_check: Some((started_at, position)),
-                usage: None,
+                usage: match row.get::<_, Option<String>>(8)? {
+                    Some(repo) => Some(crate::cargo_run_usage::RunUsage {
+                        repo,
+                        kind: row.get(9)?,
+                        used: crate::cargo_run_usage::Used {
+                            cpu_ms: row.get::<_, i64>(10)?.max(0) as u64,
+                            wall_ms: row.get::<_, i64>(11)?.max(0) as u64,
+                        },
+                    }),
+                    None => None,
+                },
             };
             Ok((position, run))
         })
@@ -153,7 +165,6 @@ pub struct CargoRun {
     pub hook_check: Option<(i64, u32)>,
     /// What cargo used on its host, for a run that booked its own cores and
     /// that cargo's exit, not a signal, ended.
-    #[serde(default)]
     pub usage: Option<crate::cargo_run_usage::RunUsage>,
 }
 
@@ -676,14 +687,20 @@ fn usage_watch(
             {
                 return Ok(None);
             }
-            match crate::step_meter::Watch::of_step(root, &checkout.top, since)? {
-                Some(watch) => Ok(Some(watch)),
-                None => fail!(
+            let Some(id) = cargo_place::text_variable(env, crate::job_signal::VARIABLE)? else {
+                fail!(
                     "{} is set, and {} is not: the run that started this one on a host passes both",
                     crate::cargo_run_usage::MEASURE_VARIABLE,
                     crate::job_signal::VARIABLE
-                ),
-            }
+                );
+            };
+            Ok(Some(crate::step_meter::Watch {
+                root,
+                step: crate::step_meter::StepId::new(id, &checkout.top)?,
+                simulator: None,
+                gradle: false,
+                since,
+            }))
         }
     }
 }
@@ -1054,7 +1071,7 @@ impl Reserved {
     fn cores(&self) -> u32 {
         match self {
             Reserved::Inherited(cores) => *cores,
-            Reserved::Held(held) => held.cores,
+            Reserved::Held(held) => held.tools,
         }
     }
 
@@ -1548,19 +1565,19 @@ mod tests {
         );
         let asked =
             |name: &str| (name == crate::cargo_run_usage::MEASURE_VARIABLE).then(|| "1".into());
-        // The run reads the reservation in its own environment, which a test
-        // run under `builds cargo` carries.
-        let carries = std::env::var_os(crate::job_signal::VARIABLE).is_some();
-        match usage_watch(&inherited, Some(&checkout), &asked) {
-            Ok(watch) => assert!(carries && watch.is_some()),
-            Err(error) => {
-                let said = error.text();
-                assert!(
-                    !carries && said.contains(crate::job_signal::VARIABLE),
-                    "{said}"
-                );
-            }
-        }
+        let said = usage_watch(&inherited, Some(&checkout), &asked)
+            .unwrap_err()
+            .text();
+        assert!(said.contains(crate::job_signal::VARIABLE), "{said}");
+        let both = |name: &str| match name {
+            crate::cargo_run_usage::MEASURE_VARIABLE => Some("1".into()),
+            crate::job_signal::VARIABLE => Some("7.0".into()),
+            _ => None,
+        };
+        let watch = usage_watch(&inherited, Some(&checkout), &both)
+            .unwrap()
+            .unwrap();
+        assert_eq!(watch.step.reservation, "7.0");
         assert!(usage_watch(&inherited, None, &asked).unwrap().is_none());
     }
 

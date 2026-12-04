@@ -778,7 +778,14 @@ pub fn finish(
             ));
             None
         }
-        None => None,
+        None => {
+            if code == 0 {
+                note(format!(
+                    "host {host} printed no figures of what cargo used, so this run is not measured: its builds may predate measuring cargo runs"
+                ));
+            }
+            None
+        }
     };
     Ok(crate::cargo_run::Exited {
         code,
