@@ -151,10 +151,12 @@ The spec uses these words:
   same folder books no cores while it waits. `builds host list` shows each
   booking's number and the line or flag that gave it. A step starts once its
   host has 2 cores free and the memory the step books unbooked. No host leaves 2
-  or more cores free while a job that fits there waits. Jobs that wait start in
-  line order, and no job takes a host that a job ahead of it waits for, unless
-  that job waits there only for a thing another job holds that the later job
-  does not use, such as the windows.
+  or more cores free while a job that fits there waits, unless a job ahead of it
+  in line waits for that host. Jobs that wait start in line order, and no job
+  takes a host that a job ahead of it waits for, unless that job waits there
+  only for a thing another job holds that the later job does not use, such as
+  the windows, and still has the cores and the memory it needs there with the
+  later job running.
 - builds keeps one record for each host of its cores, its memory, each of its
   simulator devices by name, its Gradle daemons and its windows, and of who
   holds each. A job asks the record once for everything it needs (its cores, its

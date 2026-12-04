@@ -1038,7 +1038,8 @@ jobs take what frees in this order, then by when they began to wait: the
 person's own builds (run from a main checkout), then the builds of items
 placed first in the queue, then every other job. No job takes a host that a
 job ahead of it waits for, unless that job waits there only for a thing
-another job holds that the later job does not use, such as the windows.
+another job holds that the later job does not use, such as the windows, and
+still has the cores and the memory it needs there with the later job running.
 builds stops a running job only for the person's job (below). `builds host
 list` shows each host's reserved and total cores, its booked and bookable
 memory, what holds them (each with the line or flag that gave its cores, its

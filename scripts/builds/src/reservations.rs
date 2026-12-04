@@ -58,8 +58,10 @@
 //! items placed first, then the rest), and within a priority in the order they
 //! began to wait, for each host: a job takes no host that a job ahead of it
 //! waits for, unless that job waits there only for a thing another
-//! reservation holds that the later job does not use (`HostNow::kept_by`). A running job keeps what it got, unless a person's job
-//! (`Ask::person`) needs its cores.
+//! reservation holds that the later job does not use, and keeps its cores
+//! and memory there with the later job running (`HostNow::kept_by`). A
+//! running job keeps what it got, unless a person's job (`Ask::person`)
+//! needs its cores.
 //!
 //! A person's job starts at once, with the cores its booking says, even when
 //! no host has them free, whatever the memory, and while builds is paused. It
