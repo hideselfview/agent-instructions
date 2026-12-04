@@ -246,8 +246,11 @@ pub enum AppWait {
 pub struct OwnedWaiter {
     pub pid: i32,
     pub checkout: String,
-    /// The cores its first step books.
-    pub cores: u32,
+    /// The cores its first step books; None for a build of a builds that
+    /// wrote the record without them, before an install changed the state's
+    /// format. Such a build fails when it next reads the line
+    /// (install_gate.rs `LaneId::enter`), so it runs no step.
+    pub cores: Option<u32>,
 }
 
 /// The record that a build waits for the checkout its agent owns; dropping it
@@ -526,7 +529,7 @@ impl Queue {
         Self::line_file(&self.checkout_wait_file(ticket))
     }
 
-    fn owned_wait_file(&self, pid: u32, number: u64) -> PathBuf {
+    pub(crate) fn owned_wait_file(&self, pid: u32, number: u64) -> PathBuf {
         self.dir.join(format!(".{pid}-{number}.owned"))
     }
 
@@ -569,14 +572,15 @@ impl Queue {
             let path = entry.path();
             let text =
                 std::fs::read_to_string(&path).context(|| format!("reading {}", path.display()))?;
-            let Some((checkout, Ok(cores))) = text
-                .split_once('\t')
-                .map(|(checkout, cores)| (checkout, cores.parse()))
-            else {
-                fail!(
-                    "{} is no record of a build's wait: it does not hold a checkout and the cores its first step books",
-                    path.display()
-                );
+            let (checkout, cores) = match text.split_once('\t') {
+                Some((checkout, cores)) => match cores.parse() {
+                    Ok(cores) => (checkout, Some(cores)),
+                    Err(_) => fail!(
+                        "{} is no record of a build's wait: {cores:?} is not the cores its first step books",
+                        path.display()
+                    ),
+                },
+                None => (text.as_str(), None),
             };
             found.push(OwnedWaiter {
                 pid,
@@ -1194,4 +1198,4 @@ fn command_of(pid: i32) -> String {
 
 #[cfg(test)]
 #[path = "queue_tests.rs"]
-mod tests;
+pub(crate) mod tests;
