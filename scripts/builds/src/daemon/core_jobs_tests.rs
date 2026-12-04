@@ -28,7 +28,7 @@ fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
         "/d/side-25".to_string(),
         RunningItem {
             branch: "lightbox-no-toolbar".into(),
-            agent: Some("e69a062e".into()),
+            title: "Lightbox without a toolbar".into(),
         },
     )]);
     let listed = jobs(&ledger, &running, now);
@@ -53,10 +53,14 @@ fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
         assert_eq!(
             (
                 builder.worktree.as_str(),
-                item.agent.as_deref(),
+                item.title.as_str(),
                 item.branch.as_str()
             ),
-            ("side-25", Some("e69a062e"), "lightbox-no-toolbar")
+            (
+                "side-25",
+                "Lightbox without a toolbar",
+                "lightbox-no-toolbar"
+            )
         );
     }
 }

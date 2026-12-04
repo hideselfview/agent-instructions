@@ -779,11 +779,11 @@ function hours(minutes) {
 // keeps beside its lock (holder_run.rs); a build that keeps none shows none.
 // A checkout on another Mac shows no CPU and memory: the daemon on this Mac
 // reads only its lock.
-// Who a core-ledger job is for: its agent, worktree and branch.
+// Who a core-ledger job is for: its item's title, worktree and branch.
 function builderWords(builder, none) {
   if (!builder) return none;
   const item = builder.item;
-  return [item && item.agent ? "agent " + item.agent : null, builder.worktree, item ? item.branch : null].filter(Boolean).join(" · ");
+  return [item ? item.title : null, builder.worktree, item ? item.branch : null].filter(Boolean).join(" · ");
 }
 // Where a job stands in the core ledger.
 function stepWords(step) {

@@ -171,13 +171,13 @@ fn quiet() -> Cores<'static> {
     }
 }
 
-/// The items the lists say run: one in side-5, held by an agent.
+/// The items the lists say run: one in side-5.
 fn running_in_side_5() -> Running {
     Running::from([(
         SIDE_5.to_string(),
         RunningItem {
             branch: "mac-alerts-branch".into(),
-            agent: Some("e69a062e".into()),
+            title: "Mac alerts".into(),
         },
     )])
 }

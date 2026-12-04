@@ -1615,7 +1615,7 @@ impl Model {
             repo.checkouts.push(checkout);
         }
         let (_, loaded) = self.lists.current();
-        let running = super::core_jobs::running_items(&self.places, &loaded)?;
+        let running = super::core_jobs::running_items(&loaded)?;
         let ledger = crate::reservations::read(&self.places)?;
         let core_jobs = super::core_jobs::jobs(&ledger, &running, crate::job_claim::now_nanos());
         let folders: std::collections::HashMap<String, String> = state

@@ -1,5 +1,5 @@
 //! The jobs of the core ledger (reservations.rs) as the page shows them:
-//! each with the agent, worktree and branch it is for, and whether it runs
+//! each with the item's title, worktree and branch it is for, and whether it runs
 //! or waits for cores. The ledger is the one that `builds host list` reads.
 
 use std::collections::HashMap;
@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::fail;
 use crate::fail::Result;
-use crate::lists::store::Store;
-use crate::places::Places;
 use crate::reservations::Ledger;
 
 type Snapshot = std::result::Result<Vec<crate::lists::store::Loaded>, String>;
@@ -20,9 +18,8 @@ type Snapshot = std::result::Result<Vec<crate::lists::store::Loaded>, String>;
 pub struct RunningItem {
     /// The branch the item runs on.
     pub branch: String,
-    /// The first eight characters of the session of the agent that holds the
-    /// item; None when no agent holds it.
-    pub agent: Option<String>,
+    /// The item's title.
+    pub title: String,
 }
 
 /// Who a job is for.
@@ -105,10 +102,9 @@ pub fn jobs(ledger: &Ledger, running: &Running, now: u128) -> Vec<CoreJob> {
     waiting.chain(running).collect()
 }
 
-/// The item that runs in each worktree of the lists <loaded>, with the agent
-/// that holds it, from the agent records of its project's store. Fails when
-/// a project's lists or agent records cannot be read.
-pub fn running_items(places: &Places, loaded: &Snapshot) -> Result<Running> {
+/// The item that runs in each worktree of the lists <loaded>, with its
+/// title. Fails when a project's lists cannot be read.
+pub fn running_items(loaded: &Snapshot) -> Result<Running> {
     let loaded = match loaded {
         Ok(loaded) => loaded,
         Err(error) => fail!("the lists could not be read: {error}"),
@@ -122,22 +118,13 @@ pub fn running_items(places: &Places, loaded: &Snapshot) -> Result<Running> {
                 project.project
             ),
         };
-        if lists.items.iter().all(|item| item.running.is_empty()) {
-            continue;
-        }
-        let agents = crate::agent_record::read_all(
-            &*Store::named(places, &project.project)?.open_existing()?,
-        )?;
         for item in &lists.items {
             for run in &item.running {
                 running.insert(
                     run.worktree.clone(),
                     RunningItem {
                         branch: run.branch.clone(),
-                        agent: agents
-                            .iter()
-                            .find(|agent| agent.items.contains(&item.id.0))
-                            .map(|agent| agent.session.chars().take(8).collect()),
+                        title: item.title.clone(),
                     },
                 );
             }
