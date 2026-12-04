@@ -2564,21 +2564,26 @@ fn a_lanes_process_says_whether_it_runs_picks() {
         "--built-ref",
         "work",
     ];
-    assert_eq!(lane_runs_picks(&argv(&lane)), Some(false));
+    assert_eq!(read(lane_runs_picks(&argv(&lane))), Some(Ok(false)));
     assert_eq!(
-        lane_runs_picks(&argv(
+        read(lane_runs_picks(&argv(
             &[&lane[..], &["--shots", "ios", "ios.welcome."]].concat()
-        )),
-        Some(true)
+        ))),
+        Some(Ok(true))
     );
     assert_eq!(
-        lane_runs_picks(&argv(
+        read(lane_runs_picks(&argv(
             &[&lane[..], &["--test", "ios", "WelcomeTests"]].concat()
-        )),
-        Some(true)
+        ))),
+        Some(Ok(true))
     );
     assert_eq!(
-        lane_runs_picks(&argv(&["builds", "app-build", "bae", "work"])),
+        read(lane_runs_picks(&argv(&[
+            "builds",
+            "app-build",
+            "bae",
+            "work"
+        ]))),
         None
     );
 }

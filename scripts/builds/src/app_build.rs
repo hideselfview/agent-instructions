@@ -4332,15 +4332,19 @@ pub fn lane_requested(argv: &[String]) -> Option<Result<String>> {
 /// Whether the lane's process whose command line is <argv> (`builds
 /// app-build <repo> --lane <lane> <commit> ...`) runs test classes or shots,
 /// which run in the lane's simulator device when it has one. None for any
-/// other command.
-pub fn lane_runs_picks(argv: &[String]) -> Option<bool> {
-    let args = build_args(argv)?.ok()?;
+/// other command; an error for an app build's command line that does not
+/// parse.
+pub fn lane_runs_picks(argv: &[String]) -> Option<Result<bool>> {
+    let args = match build_args(argv)? {
+        Ok(args) => args,
+        Err(fail) => return Some(Err(fail)),
+    };
     if !args.switch("lane") {
         return None;
     }
-    Some(args.given_flags().any(|(flag, _)| {
+    Some(Ok(args.given_flags().any(|(flag, _)| {
         flag == ALL_SHOTS || PickKind::ALL.into_iter().any(|kind| flag == kind.flag())
-    }))
+    })))
 }
 
 /// Returns the repo and the ref (the branch or commit to build) from the

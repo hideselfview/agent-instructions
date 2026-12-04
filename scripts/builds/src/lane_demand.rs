@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::fail;
 use crate::fail::Result;
 use crate::lane::Lane;
 use crate::places::Places;
@@ -87,52 +88,64 @@ pub fn queued_of(builds: &[LaneBuild]) -> BTreeMap<String, usize> {
     queued
 }
 
-/// The builds of <repo>'s <lane> that hold or wait for a ticket.
+/// The builds of <repo>'s <lane>: each build that holds one of the lane's
+/// checkouts, each that waits in the lane's queue, and each that waits for
+/// the checkout its agent owns, which takes no ticket (lock.rs `acquire`).
 fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>> {
     let platform = crate::app_platform::of(lane);
     let gradle = crate::reservations::Job::of_lane(lane) == crate::reservations::Job::Gradle;
     let queue = crate::queue::Queue::of(places, repo, lane);
     let entries = places.app_checkouts_of(repo, lane)?;
-    let mut holders = BTreeMap::new();
+    // Each build's process, with the checkouts it holds or may take and
+    // whether it waits.
+    let mut found: BTreeMap<i32, (Vec<String>, bool)> = BTreeMap::new();
     for entry in &entries {
         if let Some(run) =
             crate::holder_run::HolderRun::read(&places.app_lock_run_file(repo, lane, entry))?
         {
-            holders.insert(run.pid, entry.clone());
+            found.insert(run.pid, (vec![entry.clone()], false));
         }
     }
-    let mut builds = Vec::new();
     for ticket in queue.order()? {
         let Some(pid) = crate::queue::pid_of(&ticket) else {
-            continue;
+            fail!(
+                "{ticket} in {repo}'s {} queue is no ticket of this builds: its name does not start with a process",
+                lane.word()
+            );
         };
-        // A process that ended or is no lane's build uses nothing.
-        let Ok(Some(argv)) = crate::procs::live_args(pid) else {
+        if found.contains_key(&pid) {
             continue;
+        }
+        let allowed = crate::queue::allowed_of(&ticket)?;
+        let may_take = entries
+            .iter()
+            .filter(|entry| allowed.allows(entry))
+            .cloned()
+            .collect();
+        found.insert(pid, (may_take, true));
+    }
+    for (pid, checkout) in queue.owned_waits()? {
+        found.entry(pid).or_insert((vec![checkout], true));
+    }
+    let mut builds = Vec::new();
+    for (pid, (checkouts, waits)) in found {
+        // A process that ended uses nothing, and neither does one that took
+        // an ended build's pid and is no lane's build.
+        let argv = match crate::procs::live_args(pid) {
+            Ok(Some(argv)) => argv,
+            Ok(None) => continue,
+            Err(error) => fail!("{error}"),
         };
         let Some(picks) = crate::app_build::lane_runs_picks(&argv) else {
             continue;
         };
-        let uses = Uses {
-            device: platform.uses_simulator() && picks,
-            gradle,
-        };
-        let held = holders.get(&pid);
-        let checkouts = match held {
-            Some(entry) => vec![entry.clone()],
-            None => {
-                let allowed = crate::queue::allowed_of(&ticket)?;
-                entries
-                    .iter()
-                    .filter(|entry| allowed.allows(entry))
-                    .cloned()
-                    .collect()
-            }
-        };
         builds.push(LaneBuild {
-            uses,
+            uses: Uses {
+                device: platform.uses_simulator() && picks?,
+                gradle,
+            },
             checkouts,
-            waits: held.is_none(),
+            waits,
         });
     }
     Ok(builds)
