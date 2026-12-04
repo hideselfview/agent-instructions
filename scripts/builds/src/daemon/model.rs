@@ -2021,53 +2021,6 @@ fn folder_facts(
     }
 }
 
-/// A side worktree's branch and git, as the daemon read them.
-type SideFacts<'a> = (
-    &'a Option<String>,
-    &'a std::result::Result<crate::side_git::SideRead, String>,
-);
-
-/// What the daemon read of the side worktree <checkout> of <root>: its branch
-/// and git. None for a checkout that is no side worktree, whose read health
-/// does not use (a main checkout's facts hold a main checkout's read). A side
-/// worktree the daemon has not read yet fails, since health would leave it out
-/// as if it had no claim to judge.
-fn side_read<'a>(
-    root: &Root,
-    checkout: &Checkout,
-    facts: &'a HashMap<PathBuf, Facts>,
-) -> crate::fail::Result<Option<SideFacts<'a>>> {
-    match facts.get(&root.path) {
-        Some(Facts {
-            git: Some(SideGit::Side(git)),
-            branch,
-            ..
-        }) => Ok(Some((branch, git))),
-        _ if checkout.is_side() => crate::fail!(
-            "health could not read the claims: the daemon has not read {} yet",
-            checkout.top.display()
-        ),
-        _ => Ok(None),
-    }
-}
-
-/// The place in the processes' reading of the checkout <root> holds. A side
-/// worktree the reading lacks fails, as in `side_read`.
-fn place_of(
-    root: &Root,
-    checkout: &Checkout,
-    places: &[Place],
-) -> crate::fail::Result<Option<usize>> {
-    match places.iter().position(|p| p.root == root.path) {
-        Some(place) => Ok(Some(place)),
-        None if checkout.is_side() => crate::fail!(
-            "health could not read the claims: the last reading of the processes has no place for {}",
-            checkout.top.display()
-        ),
-        None => Ok(None),
-    }
-}
-
 /// The claimed side worktrees of <roots>, with <commits>, the `git
 /// commit`s that ran when the daemon last read the processes.
 fn claimed_of(
@@ -2080,9 +2033,6 @@ fn claimed_of(
     let mut held = Vec::new();
     for root in roots {
         let Some(checkout) = &root.live else { continue };
-        let Some((branch, git)) = side_read(root, checkout, facts)? else {
-            continue;
-        };
         // The claim is read now, not taken from the facts: a command that
         // just wrote one (`note --state held`) asks for health next, before
         // the change has come through FSEvents.
@@ -2090,8 +2040,25 @@ fn claimed_of(
         let Some((claim, noted_at)) = &claim else {
             continue;
         };
-        let Some(place) = place_of(root, checkout, places)? else {
-            continue;
+        // A claimed worktree that the daemon or the last reading of the
+        // processes lacks would be left out, and health would judge it as one
+        // with no claim, so the judgment fails and the next one reads it.
+        let Some(Facts {
+            git: Some(SideGit::Side(git)),
+            branch,
+            ..
+        }) = facts.get(&root.path)
+        else {
+            crate::fail!(
+                "health could not read the claims: the daemon has not read {} yet",
+                checkout.top.display()
+            )
+        };
+        let Some(place) = places.iter().position(|p| p.root == root.path) else {
+            crate::fail!(
+                "health could not read the claims: the last reading of the processes has no place for {}",
+                checkout.top.display()
+            )
         };
         held.push(crate::lists::held::Worktree::read(
             places[place].label.clone(),
@@ -2133,13 +2100,15 @@ fn unclaimed_of(
         {
             continue;
         }
-        let Some((_, git)) = side_read(root, checkout, facts)? else {
+        // A main checkout's facts hold a main checkout's read.
+        let Some(SideGit::Side(git)) = facts.get(&root.path).and_then(|facts| facts.git.as_ref())
+        else {
             continue;
         };
         if Claim::read(&checkout.claim_file())?.is_some() {
             continue;
         }
-        let Some(place) = place_of(root, checkout, places)? else {
+        let Some(place) = places.iter().position(|p| p.root == root.path) else {
             continue;
         };
         unclaimed.push(Unclaimed {
