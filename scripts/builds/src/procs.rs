@@ -182,9 +182,12 @@ fn accept_gone(error: std::io::Error) -> std::io::Result<()> {
 }
 
 /// How long `live_args` waits for the exec of a process of this user to
-/// end. macOS ends one within milliseconds, so a process that stays unread
-/// this long is stuck, and only such a process holds a caller this long.
-const EXEC_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// end. macOS ends one within 10 milliseconds even on a busy Mac, so a
+/// process that stays unread for a second is stuck and fails the read. The
+/// callers read process after process in samples a second or more apart,
+/// such as health's, so a wait of a second at most keeps each within its
+/// sample.
+const EXEC_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The arguments of <pid>, read after any exec it is in the middle of ends.
 /// None when the process can be no process of builds: it has ended (`ended`)
