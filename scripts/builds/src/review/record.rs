@@ -379,19 +379,30 @@ pub fn review_states(db: &Connection) -> Result<ReviewStates> {
         .sql()?
         .collect::<std::result::Result<_, _>>()
         .sql()?;
-    changes
-        .into_iter()
-        .map(|(repo, key)| {
-            let state = review_state(
-                db,
-                Change {
-                    repo: &repo,
-                    key: &key,
-                },
-            )?;
-            Ok(((repo, key), state))
+    let mut states = ReviewStates::new();
+    for (repo, key) in changes {
+        let state = review_state(
+            db,
+            Change {
+                repo: &repo,
+                key: &key,
+            },
+        )?;
+        states.insert((repo, key), state);
+    }
+    let mut statement = db
+        .prepare("SELECT repo, group_concat(kind || glob) FROM design_glob GROUP BY repo")
+        .sql()?;
+    let globs = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
-        .collect()
+        .sql()?;
+    for glob in globs {
+        let (repo, text) = glob.sql()?;
+        states.insert((repo, DESIGN_GLOBS.to_string()), text);
+    }
+    Ok(states)
 }
 
 /// What the verdict on <change> reads from the store, as one text that
