@@ -234,13 +234,21 @@ pub struct GitCommit {
     pub dir: PathBuf,
 }
 
+/// A git process whose arguments builds could not read although it still
+/// runs: it may be a `git commit` in its working directory.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UnreadGit {
+    pub process: GitCommit,
+    /// Why builds could not read its arguments (`live_args`).
+    pub why: String,
+}
+
 /// The `git commit`s that run, and the git processes whose arguments builds
-/// could not read although they still run: each of those may be a `git
-/// commit` in its working directory.
+/// could not read although they still run.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct GitCommits {
     pub found: Vec<GitCommit>,
-    pub unread: Vec<GitCommit>,
+    pub unread: Vec<UnreadGit>,
 }
 
 /// The `git commit`s among <processes> that this user runs. builds reads a
@@ -261,7 +269,10 @@ pub fn git_commits(processes: &Processes) -> GitCommits {
                 commits.found.push(GitCommit { pid, dir });
             }
             Ok(_) => {}
-            Err(_) => commits.unread.push(GitCommit { pid, dir }),
+            Err(why) => commits.unread.push(UnreadGit {
+                process: GitCommit { pid, dir },
+                why,
+            }),
         }
     }
     commits
@@ -293,18 +304,22 @@ pub fn git_subcommand(argv: &[String]) -> Option<&str> {
 pub fn commits_in(commits: &GitCommits, top: &Path) -> std::result::Result<Vec<i32>, String> {
     let real = std::fs::canonicalize(top)
         .map_err(|error| format!("resolving {}: {error}", top.display()))?;
-    let here = |commit: &&GitCommit| commit.dir.starts_with(&real);
-    if let Some(unread) = commits.unread.iter().find(here) {
+    let here = |dir: &Path| dir.starts_with(&real);
+    if let Some(unread) = commits
+        .unread
+        .iter()
+        .find(|unread| here(&unread.process.dir))
+    {
         return Err(format!(
-            "builds cannot read the arguments of git process {}, which runs in {}, so it cannot tell whether a git commit runs there",
-            unread.pid,
+            "{}; the git process runs in {}, so builds cannot tell whether a git commit runs there",
+            unread.why,
             top.display()
         ));
     }
     Ok(commits
         .found
         .iter()
-        .filter(here)
+        .filter(|commit| here(&commit.dir))
         .map(|commit| commit.pid)
         .collect())
 }
@@ -476,17 +491,21 @@ mod tests {
         let top = std::env::temp_dir().canonicalize().unwrap();
         let other = top.join("elsewhere");
         let commit = |pid: i32, dir: PathBuf| GitCommit { pid, dir };
+        let unread = |pid: i32, dir: PathBuf| UnreadGit {
+            process: commit(pid, dir),
+            why: format!("builds cannot read the arguments of process {pid}"),
+        };
         let mut commits = GitCommits {
             found: vec![
                 commit(1, top.join("sub")),
                 commit(2, PathBuf::from("/nowhere")),
             ],
-            unread: vec![commit(3, PathBuf::from("/nowhere"))],
+            unread: vec![unread(3, PathBuf::from("/nowhere"))],
         };
         assert_eq!(commits_in(&commits, &top), Ok(vec![1]));
-        commits.unread.push(commit(4, top.clone()));
+        commits.unread.push(unread(4, top.clone()));
         let said = commits_in(&commits, &top).unwrap_err();
-        assert!(said.contains("git process 4"), "{said}");
+        assert!(said.contains("of process 4;"), "{said}");
         assert!(
             commits_in(&commits, &other).is_err(),
             "{other:?} does not exist"
