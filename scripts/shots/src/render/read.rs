@@ -497,12 +497,18 @@ fn masked(typed: &str, platform: Platform) -> String {
 #[serde(rename_all = "camelCase")]
 struct Clipping {
     frame: Bounds,
+    /// Whether an element that shows under half its height is a sliver (the
+    /// iOS element list drops such an element with all it holds).
+    half_rule: bool,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "visibility", rename_all = "snake_case")]
 enum Measurement {
     Clipped,
+    /// An element of which under half its height shows, where the platform
+    /// leaves out such an element and all it holds.
+    Sliver,
     Visible(Box<Geometry>),
 }
 
@@ -599,7 +605,7 @@ macro_rules! clipping_js {
 pub(crate) use clipping_js;
 
 const GEOMETRY: &str = concat!(
-    r#"function({frame}, boxingGlyphs, boxedByLine) {
+    r#"function({frame, halfRule}, boxingGlyphs, boxedByLine) {
   // The nearest component above a DOM node in React's tree: the first fiber
   // up from the node's own (or its nearest ancestor's) whose type is one.
   const componentOf = (node) => {
@@ -736,11 +742,11 @@ const GEOMETRY: &str = concat!(
   // no row on either side. An element taller than that room can never show
   // whole, so any part of it shows. A text's lines clip one by one, so any
   // part of a text shows.
-  const room = isText ? null
+  const room = isText || !halfRule ? null
     : visible({left: rect.left, right: rect.right, top: -1e9, bottom: 1e9}, clippingParent(element, style));
   if (rect.height > 0 && room && rect.height <= room.bottom - room.top
       && seen.bottom - seen.top < rect.height / 2) {
-    return {visibility: 'clipped'};
+    return {visibility: 'sliver'};
   }
   const clippedPartly = rect.width - (seen.right - seen.left) > 0.5
     || rect.height - (seen.bottom - seen.top) > 0.5;
@@ -1040,7 +1046,10 @@ async fn gather(
     glyph: Option<&str>,
     platform: Platform,
 ) -> Result<Vec<Raw>, ReadError> {
-    let clipping = Clipping { frame };
+    let clipping = Clipping {
+        frame,
+        half_rule: platform == Platform::Ios,
+    };
     let clipping_argument = CallArgument::builder()
         .value(serde_json::to_value(clipping).map_err(protocol)?)
         .build();
@@ -1052,6 +1061,7 @@ async fn gather(
     // Each box is measured as the board draws it, after any transform that
     // places it, as the picture shows it.
     let mut nodes = Vec::new();
+    let mut slivers = Vec::new();
     for node in &tree.result.nodes {
         let mut raw = raw(node);
         if !raw.ignored && !STRUCTURE.contains(&raw.chrome_role.as_str()) {
@@ -1066,6 +1076,10 @@ async fn gather(
             .await?
             {
                 Ok(Measurement::Clipped) => raw.ignored = true,
+                Ok(Measurement::Sliver) => {
+                    raw.ignored = true;
+                    slivers.push(raw.id.clone());
+                }
                 Ok(Measurement::Visible(mut geometry)) => {
                     geometry.bounds = relative_to(geometry.bounds, (frame.x, frame.y));
                     if (geometry.current || geometry.in_selected) && raw.selected.is_none() {
@@ -1091,6 +1105,19 @@ async fn gather(
             }
         }
         nodes.push(raw);
+    }
+    // A sliver goes with all it holds, as the iOS element list leaves it.
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for (at, node) in nodes.iter().enumerate() {
+        index.insert(node.id.clone(), at);
+    }
+    while let Some(id) = slivers.pop() {
+        for child in nodes[index[&id]].children.clone() {
+            if let Some(&at) = index.get(&child) {
+                nodes[at].ignored = true;
+                slivers.push(child);
+            }
+        }
     }
     Ok(nodes)
 }

@@ -524,32 +524,38 @@ async fn an_element_is_shown_only_when_half_of_it_shows() {
 </div>
 </x-dc>"#,
     )]);
-    let elements = fixture::with_browser(root.path(), async |server, chrome| {
-        let page = chrome.new_page().await.unwrap();
-        let url = server.board_url("fixture.slivers");
-        let rendered = render(&page, "fixture.slivers", &url, Frame { w: 300, h: 120 })
+    let labels = |platform| {
+        let root = root.path();
+        async move {
+            fixture::with_browser(root, async |server, chrome| {
+                let page = chrome.new_page().await.unwrap();
+                let url = server.board_url("fixture.slivers");
+                let rendered = render(&page, "fixture.slivers", &url, Frame { w: 300, h: 120 })
+                    .await
+                    .unwrap();
+                elements(&page, rendered.frame, None, platform)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .filter_map(|e| e.label.clone())
+                    .collect::<Vec<_>>()
+            })
             .await
-            .unwrap();
-        elements(&page, rendered.frame, None, Platform::Ios)
-            .await
-            .unwrap()
-    })
-    .await;
-    let labels: Vec<_> = elements
-        .iter()
-        .filter(|e| e.role == Role::Button)
-        .filter_map(|e| e.label.as_deref())
-        .collect();
+        }
+    };
+    // The iOS list drops a row that shows under half its height with its text.
     assert_eq!(
-        labels,
+        labels(Platform::Ios).await,
         [
             "First",
             "Second",
             "Half shown",
             "Other first",
-            "Other second",
+            "Other second"
         ]
     );
+    // The Mac list keeps any element that overlaps its area.
+    assert!(labels(Platform::Mac).await.contains(&"Sliver".to_string()));
 }
 
 #[tokio::test]
