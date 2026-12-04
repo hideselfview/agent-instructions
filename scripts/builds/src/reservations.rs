@@ -18,8 +18,8 @@
 //! reserve that macOS and the person's own apps use, which builds reads live
 //! on the host each time the job looks for room (host_room.rs). Each job
 //! books its kind's memory, each simulator device a job leases books a
-//! running device's size, each booted device no job leases books an idle
-//! device's size, and the Gradle daemons book a daemon's size each, as many
+//! running device's size, each other device books what its processes use
+//! now (`HostNow::idle_memory`), and the Gradle daemons book a daemon's size each, as many
 //! as run or as jobs use them, whichever is more (`booked`). A host where no
 //! job holds cores takes a job whatever its memory: a job that waited there
 //! would wait while the host runs nothing. Each job's commands carry its
@@ -1285,7 +1285,7 @@ pub fn unreserved(places: &Places, hosts: &[Capacity]) -> Result<Vec<(String, u3
 /// The memory of a host as a job reads it each time it looks for room: what
 /// the host measured now (host_room.rs), and what each warm thing there
 /// books (bookings.rs).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostMemory {
     pub measured: Measured,
     pub warm: crate::bookings::Warm,
@@ -1328,6 +1328,18 @@ impl Held {
     }
 }
 
+/// One of builds' simulator devices on a host, as a job reads it when it
+/// looks for room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DeviceNow {
+    /// Its name: `builds-2`.
+    name: String,
+    /// Whether builds last saw it booted (simulator_log.rs `last_seen`).
+    booted: bool,
+    /// The memory its processes use now (host_room.rs); None when none run.
+    memory: Option<u64>,
+}
+
 /// What one host of an ask has now, given the reservations of the ledger
 /// and the devices builds last saw there.
 struct HostNow<'a> {
@@ -1339,9 +1351,12 @@ struct HostNow<'a> {
     busy: bool,
     /// The reservations there.
     held: Vec<&'a Held>,
-    /// The devices of builds there, each with whether builds last saw it
-    /// booted (simulator_log.rs `last_seen`).
-    devices: Vec<(String, bool)>,
+    /// The devices of builds there that builds has seen, in number order.
+    devices: Vec<DeviceNow>,
+    /// The memory of the devices of builds there whose processes run and
+    /// that builds has not seen yet, such as one created since its last
+    /// reading.
+    unseen_memory: u64,
 }
 
 impl<'a> HostNow<'a> {
@@ -1357,24 +1372,47 @@ impl<'a> HostNow<'a> {
             .iter()
             .filter(|held| held.host == host.host)
             .collect();
+        let seen = crate::simulator_log::last_seen(places, &host.host)?;
+        let measured = &memory.measured.devices;
+        let devices = seen
+            .iter()
+            .map(|device| {
+                let used: Vec<u64> = device
+                    .ids
+                    .iter()
+                    .filter_map(|id| measured.get(id).copied())
+                    .collect();
+                DeviceNow {
+                    name: device.name.clone(),
+                    booted: device.booted,
+                    memory: (!used.is_empty()).then(|| used.iter().sum()),
+                }
+            })
+            .collect();
+        let unseen_memory = measured
+            .iter()
+            .filter(|(id, _)| !seen.iter().any(|device| device.ids.contains(id)))
+            .map(|(_, bytes)| bytes)
+            .sum();
         Ok(HostNow {
             host,
-            memory,
             free: host
                 .cores
                 .saturating_sub(ledger.reserved_on().get(&host.host).copied().unwrap_or(0)),
             busy: held.iter().any(|held| held.cores > 0),
             held,
-            devices: crate::simulator_log::last_seen(places, &host.host)?,
+            devices,
+            unseen_memory,
+            memory,
         })
     }
 
     /// The memory booked on the host, with <extra> besides its
     /// reservations: each one's own memory, a running device's size for each
-    /// device one runs in, an idle device's size for each booted device none
-    /// runs in, and the Gradle daemons' size once while one of them runs or
-    /// a holder uses them: the step meter measures the daemons of builds on
-    /// a host together.
+    /// device one runs in, the memory each other device's processes use now
+    /// (`idle_memory`), and the Gradle daemons' size once while one of them
+    /// runs or a holder uses them: the step meter measures the daemons of
+    /// builds on a host together.
     fn booked(&self, extra: &[Load]) -> u64 {
         let loads: Vec<Load> = self
             .held
@@ -1386,21 +1424,56 @@ impl<'a> HostNow<'a> {
             .iter()
             .flat_map(|load| load.devices.iter().map(String::as_str))
             .collect();
-        let idle = self
-            .devices
-            .iter()
-            .filter(|(name, booted)| *booted && !running.contains(&name.as_str()))
-            .count() as u64;
         let users = loads.iter().filter(|load| load.gradle).count() as u64;
         let warm = &self.memory.warm;
         loads.iter().map(|load| load.memory).sum::<u64>()
             + warm.device_running * running.len() as u64
-            + warm.device_idle * idle
+            + self.idle_memory(&running)
             + if users > 0 || self.memory.measured.gradle_running {
                 warm.gradle
             } else {
                 0
             }
+    }
+
+    /// The memory that the devices no job runs in, all but <running>, book:
+    /// what their processes use now, measured while no step holds them.
+    ///
+    /// The person's rule (decision 1219): "an idle device books the memory
+    /// it really uses once macOS compresses it (about 5 GB), not its peak".
+    /// A process's footprint counts its compressed pages at their full size,
+    /// so an idle device's footprint stays near what it used last (11 to 12
+    /// GB on this Mac), while the host's memory in use counts the compressed
+    /// pages at what the compressor keeps (host_room.rs). The memory builds
+    /// can book is the host's less what is in use and is not builds' own
+    /// footprint, so a device that books its own footprint now takes from
+    /// what jobs can book what it adds to the memory in use: what it really
+    /// uses, compressed or not, measured each time a job looks. (When builds'
+    /// footprints pass the memory in use, the reserve stops at zero and the
+    /// device takes its whole footprint.)
+    fn idle_memory(&self, running: &[&str]) -> u64 {
+        self.idle_devices(running)
+            .map(|(_, bytes)| bytes)
+            .sum::<u64>()
+            + self.unseen_memory
+    }
+
+    /// The devices builds has seen whose processes run and that no job runs
+    /// in, all but <running>, each with what its processes use now.
+    fn idle_devices<'b>(&'b self, running: &'b [&str]) -> impl Iterator<Item = (&'b str, u64)> {
+        self.devices
+            .iter()
+            .filter(|device| !running.contains(&device.name.as_str()))
+            .filter_map(|device| Some((device.name.as_str(), device.memory?)))
+    }
+
+    /// The devices the reservations there run in.
+    fn running_devices(&self) -> Vec<&str> {
+        self.held
+            .iter()
+            .filter_map(|held| held.load())
+            .flat_map(|load| load.devices.iter().map(String::as_str))
+            .collect()
     }
 
     /// Whether the memory booked with <load> fits: no reservation holds
@@ -1451,16 +1524,16 @@ impl<'a> HostNow<'a> {
         let free = |booted: bool| {
             self.devices
                 .iter()
-                .filter(move |(name, is_booted)| {
-                    *is_booted == booted && !self.held_devices().contains(&name.as_str())
+                .filter(move |device| {
+                    device.booted == booted && !self.held_devices().contains(&device.name.as_str())
                 })
-                .map(|(name, _)| name.clone())
+                .map(|device| device.name.clone())
         };
         let new = (1..)
             .map(crate::simulator::device_name)
             .filter(move |name| {
                 !held.contains(&name.as_str())
-                    && !self.devices.iter().any(|(known, _)| known == name)
+                    && !self.devices.iter().any(|device| device.name == *name)
             });
         free(true).chain(free(false)).chain(new)
     }
@@ -1470,10 +1543,10 @@ impl<'a> HostNow<'a> {
     fn stop_holds_booted(&self) -> bool {
         self.held.iter().any(|held| {
             matches!(held.uses, Use::Upkeep)
-                && held.named.devices.iter().any(|device| {
+                && held.named.devices.iter().any(|name| {
                     self.devices
                         .iter()
-                        .any(|(name, booted)| name == device && *booted)
+                        .any(|device| device.name == *name && device.booted)
                 })
         })
     }
@@ -2174,9 +2247,10 @@ fn reserve_stopping_within(
                 .collect();
             let mut now = Vec::new();
             for host in ask.hosts {
-                let memory = *memories
+                let memory = memories
                     .get(&host.host)
-                    .expect("`read_memories` reads every host of the ask");
+                    .expect("`read_memories` reads every host of the ask")
+                    .clone();
                 now.push(HostNow::of(places, host, &ledger, memory)?);
             }
             let open: Vec<&HostNow> = now
@@ -2495,32 +2569,48 @@ pub fn room(
     let now = HostNow::of(places, &capacity, &ledger, memory)?;
     Ok(Room {
         free: now.free,
-        unbooked: memory.measured.bookable().saturating_sub(now.booked(&[])),
+        unbooked: now
+            .memory
+            .measured
+            .bookable()
+            .saturating_sub(now.booked(&[])),
         starts: now.has_room(need),
     })
 }
 
 /// What one host's line says: the host's cores, and when it was read, its
-/// memory and what is booked of it.
+/// memory and what is booked of it, with the devices no job runs in that
+/// book some of it.
 struct Shown<'a> {
     host: &'a Capacity,
     memory: Option<(u64, u64)>,
+    /// Each device no job runs in whose processes run, with what they use
+    /// now, and the memory of the devices builds has not seen yet.
+    idle: (Vec<(String, u64)>, u64),
 }
 
 impl<'a> Shown<'a> {
     fn of(now: &HostNow<'a>) -> Shown<'a> {
+        let running = now.running_devices();
         Shown {
             host: now.host,
             memory: Some((now.booked(&[]), now.memory.measured.bookable())),
+            idle: (
+                now.idle_devices(&running)
+                    .map(|(name, bytes)| (name.to_string(), bytes))
+                    .collect(),
+                now.unseen_memory,
+            ),
         }
     }
 }
 
 /// Each host of <shown> with its reserved and total cores, the memory booked
-/// of what it can book when the caller read it, and what holds them: "m1 has
-/// 8 of 10 cores reserved and 30.1G of its 52.0G of bookable memory booked
-/// (bae's mac-1, step test: 4 cores from `cores step test 4`, 2.0G, and
-/// builds-1)".
+/// of what it can book when the caller read it, and what holds them, the
+/// devices no job runs in among them: "m1 has 8 of 10 cores reserved and
+/// 41.3G of its 52.0G of bookable memory booked (bae's mac-1, step test: 4
+/// cores from `cores step test 4`, 2.0G, and builds-1; builds-2: idle,
+/// 11.3G)".
 fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
     let reserved = ledger.reserved_on();
     shown
@@ -2571,6 +2661,15 @@ fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
                         }
                     )
                 })
+                .chain(shown.idle.0.iter().map(|(name, bytes)| {
+                    format!("{name}: idle, {}", crate::text::human_bytes(*bytes))
+                }))
+                .chain((shown.idle.1 > 0).then(|| {
+                    format!(
+                        "devices builds has not seen yet: {}",
+                        crate::text::human_bytes(shown.idle.1)
+                    )
+                }))
                 .collect();
             format!(
                 "{} has {} of {} cores reserved{}{}",
@@ -2624,7 +2723,14 @@ pub fn lines(
             ),
             Err(error) => format!(
                 "{}, and its memory did not read: {}",
-                describe(&ledger, &[Shown { host, memory: None }]),
+                describe(
+                    &ledger,
+                    &[Shown {
+                        host,
+                        memory: None,
+                        idle: (Vec::new(), 0),
+                    }],
+                ),
                 error.text()
             ),
         };

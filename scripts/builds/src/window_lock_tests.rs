@@ -80,6 +80,7 @@ fn window(
                         total: 64 << 30,
                         reserve: 0,
                         gradle_running: false,
+                        devices: Default::default(),
                     },
                     warm: crate::bookings::Warm::default(),
                 })

@@ -166,7 +166,7 @@ pub fn readings(
         };
         let booted = crate::simulator_log::last_seen(places, &host.name)?
             .into_iter()
-            .filter_map(|(name, booted)| booted.then_some(name))
+            .filter_map(|device| device.booted.then_some(device.name))
             .collect();
         out.push(Reading::Answered(Facts {
             name: host.name.clone(),

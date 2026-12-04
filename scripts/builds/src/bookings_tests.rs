@@ -109,7 +109,6 @@ fn bookings_are_the_most_each_used_in_the_records() {
         warm(&places, "m1").unwrap(),
         Warm {
             device_running: 6 * GB,
-            device_idle: 4 * GB,
             gradle: 2 * GB,
         }
     );

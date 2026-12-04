@@ -20,6 +20,7 @@ fn host_memory(bookable: u64) -> HostMemory {
             total: bookable * GB,
             reserve: 0,
             gradle_running: false,
+            devices: Default::default(),
         },
         warm: crate::bookings::Warm::default(),
     }
@@ -344,6 +345,31 @@ fn the_lines_say_each_hosts_reserved_and_total_cores_and_who_waits() {
     drop(held);
 }
 
+/// Rule 2 of the person's decision 1219: a booted device no job runs in
+/// books what its processes use now, and the host's line names it with
+/// that memory.
+#[test]
+fn an_idle_device_books_what_its_processes_use_now() {
+    let scratch = Scratch::new("cores-lines-idle");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 8)];
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    crate::install_gate::stamp_this_format(&places).unwrap();
+    saw(&places, &[("builds-1", true), ("builds-2", false)]);
+    let memory_of = |_: &str| {
+        let mut memory = host_memory(64);
+        memory.measured.devices =
+            std::collections::BTreeMap::from([("UDID-builds-1".to_string(), 11 * GB)]);
+        Ok(memory)
+    };
+    assert_eq!(
+        lines(&places, &hosts, &memory_of).unwrap(),
+        [
+            "mac has 0 of 8 cores reserved and 11.0G of its 64.0G of bookable memory booked (builds-1: idle, 11.0G)"
+        ]
+    );
+}
+
 #[test]
 fn waiting_jobs_take_freed_cores_by_priority_and_then_by_arrival() {
     let scratch = Scratch::new("cores-priority");
@@ -508,12 +534,13 @@ fn held(cores: u32, memory: u64, devices: &[&str], gradle: bool) -> Held {
 }
 
 /// What mac, with 14 cores and <bookable> GB builds can book, has with the
-/// reservations of <ledger> and the devices <devices> (name, booted).
+/// reservations of <ledger> and the devices <devices> (name, and the GB its
+/// processes use now when it is booted).
 fn now_of<'a>(
     host: &'a Capacity,
     ledger: &'a Ledger,
     bookable: u64,
-    devices: &[(&str, bool)],
+    devices: &[(&str, Option<u64>)],
 ) -> HostNow<'a> {
     HostNow {
         host,
@@ -525,15 +552,21 @@ fn now_of<'a>(
         held: ledger.reserved.iter().collect(),
         devices: devices
             .iter()
-            .map(|(name, booted)| (name.to_string(), *booted))
+            .map(|(name, memory)| DeviceNow {
+                name: name.to_string(),
+                booted: memory.is_some(),
+                memory: memory.map(|gb| gb * GB),
+            })
             .collect(),
+        unseen_memory: 0,
     }
 }
 
 /// A host's booked memory is each job's own, a running device's size for
-/// each device a job runs in, an idle device's size for each booted device
-/// no job runs in, and the Gradle daemons' size once while jobs use them; a
-/// stop of idle things books nothing.
+/// each device a job runs in, what the processes of each other device use
+/// now, a device builds has not seen yet among them, and the Gradle daemons'
+/// size once while jobs use them; a stop of idle things books nothing of its
+/// own.
 #[test]
 fn the_booked_memory_counts_jobs_devices_and_daemons() {
     let host = capacity("mac", 14);
@@ -550,15 +583,21 @@ fn the_booked_memory_counts_jobs_devices_and_daemons() {
         ],
         waiting: Vec::new(),
     };
-    let now = now_of(
+    let mut now = now_of(
         &host,
         &ledger,
         64,
-        &[("builds-1", true), ("builds-2", true), ("builds-3", true)],
+        &[
+            ("builds-1", Some(12)),
+            ("builds-2", Some(11)),
+            ("builds-3", Some(5)),
+            ("builds-4", None),
+        ],
     );
+    now.unseen_memory = GB;
     assert_eq!(
         now.booked(&[]),
-        6 * GB + warm.device_running + 2 * warm.device_idle + warm.gradle,
+        6 * GB + warm.device_running + 11 * GB + 5 * GB + GB + warm.gradle,
         "two jobs that use the Gradle daemons book them once"
     );
 }

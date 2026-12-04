@@ -399,22 +399,39 @@ fn read_locked(file: &Path) -> Result<(std::fs::File, Option<Seen>)> {
     Ok((lock, seen))
 }
 
+/// One device of builds as builds last saw it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeenDevice {
+    /// Its name: `builds-2`.
+    pub name: String,
+    /// Its ids: two while a delete and a create of the name wait for the
+    /// next reading.
+    pub ids: Vec<String>,
+    /// Whether builds saw it booted, under either id.
+    pub booted: bool,
+}
+
 /// The devices of builds on <host> that builds last saw, by name in number
-/// order, each with whether it was booted; none when builds has not watched
-/// the host yet.
-pub fn last_seen(places: &Places, host: &str) -> Result<Vec<(String, bool)>> {
+/// order; none when builds has not watched the host yet.
+pub fn last_seen(places: &Places, host: &str) -> Result<Vec<SeenDevice>> {
     let (_lock, seen) = read_locked(&places.app_simulator_seen_file(host))?;
     let Some(seen) = seen else {
         return Ok(Vec::new());
     };
     // Two ids of one name, as a delete and a create leave them until the
     // next reading, count as one device, booted when either is.
-    let mut named: BTreeMap<String, bool> = BTreeMap::new();
-    for known in seen.devices.into_values() {
-        *named.entry(known.name).or_default() |= known.booted;
+    let mut named: BTreeMap<String, SeenDevice> = BTreeMap::new();
+    for (id, known) in seen.devices {
+        let device = named.entry(known.name.clone()).or_insert(SeenDevice {
+            name: known.name,
+            ids: Vec::new(),
+            booted: false,
+        });
+        device.ids.push(id);
+        device.booted |= known.booted;
     }
-    let mut devices: Vec<(String, bool)> = named.into_iter().collect();
-    devices.sort_by_key(|(name, _)| crate::simulator::device_number(name));
+    let mut devices: Vec<SeenDevice> = named.into_values().collect();
+    devices.sort_by_key(|device| crate::simulator::device_number(&device.name));
     Ok(devices)
 }
 

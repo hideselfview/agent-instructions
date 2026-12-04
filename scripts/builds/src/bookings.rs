@@ -6,16 +6,17 @@
 //! its last `RECENT` measured runs of its repo and lane: the step's peak
 //! less the peaks of the simulator device and the Gradle daemons it used,
 //! which book theirs as warm things. On each host a simulator device books
-//! the most a device used while a step ran in it, and while no step runs in
-//! it the most a booted device used before a step began; the Gradle and
-//! Kotlin daemons book the most they used together while a step ran. Each reads the last `RECENT`
-//! measured steps on the host that used the thing.
+//! the most a device used while a step ran in it, and the Gradle and Kotlin
+//! daemons book the most they used together while a step ran. Each reads the
+//! last `RECENT` measured steps on the host that used the thing. A device
+//! that no step runs in books what its processes use now, which a job reads
+//! each time it looks for room (reservations.rs `HostNow::idle_memory`).
 //!
 //! A job builds has no record of books the size measured by hand on
 //! 2026-12-03 (`Default`): a Rust test build peaked at 4.2 GB, an iOS compile
-//! at 2 GB, one booted iOS 27 simulator device at about 10 GB while it runs
-//! and 5 GB once macOS compresses it idle, and a Gradle daemon at about 3 GB.
-//! A `builds cargo` run has no record, and books that size always.
+//! at 2 GB, one booted iOS 27 simulator device at about 10 GB while it runs,
+//! and a Gradle daemon at about 3 GB. A `builds cargo` run has no record, and
+//! books that size always.
 
 use std::path::PathBuf;
 
@@ -41,8 +42,6 @@ pub fn by_hand(job: Job) -> u64 {
 pub struct Warm {
     /// A simulator device a job runs in.
     pub device_running: u64,
-    /// A booted simulator device no job runs in.
-    pub device_idle: u64,
     /// The Gradle daemons of builds, while they run.
     pub gradle: u64,
 }
@@ -52,7 +51,6 @@ impl Default for Warm {
     fn default() -> Warm {
         Warm {
             device_running: 10_000 * MIB,
-            device_idle: 5_000 * MIB,
             gradle: 3_000 * MIB,
         }
     }
@@ -166,7 +164,6 @@ pub fn warm(places: &Places, host: &str) -> Result<Warm> {
     let hand = Warm::default();
     Ok(Warm {
         device_running: read("device_peak_bytes")?.unwrap_or(hand.device_running),
-        device_idle: read("device_idle_bytes")?.unwrap_or(hand.device_idle),
         gradle: read("gradle_peak_bytes")?.unwrap_or(hand.gradle),
     })
 }

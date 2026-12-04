@@ -13,17 +13,22 @@
 //! compressor's), and a process's use is its physical footprint; on Linux it
 //! is MemTotal less MemAvailable, and a process's use is its resident memory.
 //!
+//! The reading also gives the memory of each of builds' simulator devices
+//! now, the footprint of its `launchd_sim` and every process below it, which
+//! is what a booted device that no job runs in books (reservations.rs
+//! `HostNow::booked`).
+//!
 //! This Mac reads its own memory in this process; a host reads its own with
 //! `builds host memory-here`, which prints the lines `Measured::parse` reads.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::places::Places;
 
 /// What a host's memory holds now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Measured {
     /// The memory the host has, in bytes.
     pub total: u64,
@@ -33,6 +38,10 @@ pub struct Measured {
     /// Whether a Gradle or Kotlin daemon of builds runs on the host: the
     /// processes the step meter measures as the daemons (step_meter.rs).
     pub gradle_running: bool,
+    /// The memory of each of builds' simulator devices whose processes run,
+    /// by the device's id: the footprint of its `launchd_sim` and every
+    /// process below it, counted in the memory of builds' own processes.
+    pub devices: BTreeMap<String, u64>,
 }
 
 impl Measured {
@@ -41,13 +50,20 @@ impl Measured {
         self.total.saturating_sub(self.reserve)
     }
 
-    /// The lines `builds host memory-here` prints.
+    /// The lines `builds host memory-here` prints. The devices' line lists
+    /// each device as `<id>:<bytes>`, separated by commas.
     fn lines(&self) -> String {
+        let devices: Vec<String> = self
+            .devices
+            .iter()
+            .map(|(id, bytes)| format!("{id}:{bytes}"))
+            .collect();
         format!(
-            "memory_total={}\nmemory_reserve={}\ngradle_running={}\n",
+            "memory_total={}\nmemory_reserve={}\ngradle_running={}\ndevice_memory={}\n",
             self.total,
             self.reserve,
-            u8::from(self.gradle_running)
+            u8::from(self.gradle_running),
+            devices.join(",")
         )
     }
 
@@ -69,8 +85,34 @@ impl Measured {
                     "`builds host memory-here` printed {other} for gradle_running, which is 0 or 1"
                 ),
             },
+            devices: parse_devices(text)?,
         })
     }
+}
+
+/// The memory of each device that the devices' line of <text>, the lines
+/// `builds host memory-here` printed, lists.
+fn parse_devices(text: &str) -> Result<BTreeMap<String, u64>> {
+    let Some(line) = crate::host::answer_value(text, "device_memory") else {
+        fail!("`builds host memory-here` printed no device_memory line: {text:?}");
+    };
+    let mut devices = BTreeMap::new();
+    for entry in line.split(',').filter(|entry| !entry.is_empty()) {
+        match entry.split_once(':') {
+            Some((id, bytes)) if !id.is_empty() => match bytes.parse::<u64>() {
+                Ok(bytes) => {
+                    devices.insert(id.to_string(), bytes);
+                }
+                Err(_) => fail!(
+                    "`builds host memory-here` printed {entry:?} in device_memory, whose memory is no number"
+                ),
+            },
+            _ => fail!(
+                "`builds host memory-here` printed {entry:?} in device_memory, which is no <id>:<bytes>"
+            ),
+        }
+    }
+    Ok(devices)
 }
 
 /// This host's memory now, with <places>' root, which keeps the data of
@@ -84,6 +126,8 @@ pub fn here(places: &Places) -> Result<Measured> {
     let uid = places.uid;
     let own = |pid: i32| processes.get(pid).is_some_and(|process| process.uid == uid);
     let mut roots = Vec::new();
+    // The `launchd_sim` of each device, by the device's id.
+    let mut device_roots: Vec<(String, i32)> = Vec::new();
     let mut gradle_running = false;
     for process in processes.list.iter().filter(|process| process.uid == uid) {
         let builds_job = crate::procs::environment(process.pid).is_some_and(|environment| {
@@ -107,30 +151,39 @@ pub fn here(places: &Places) -> Result<Measured> {
             }) {
                 gradle_running = true;
             }
-        } else if args
+        } else if let Some(udid) = devices
             .iter()
-            .any(|arg| devices.iter().any(|udid| arg.contains(udid.as_str())))
+            .find(|udid| args.iter().any(|arg| arg.contains(udid.as_str())))
         {
             roots.push(process.pid);
+            device_roots.push((udid.clone(), process.pid));
         }
     }
-    let mut builds = 0;
-    for pid in processes
-        .descendants_parents_first(roots.into_iter())
-        .into_iter()
-        .filter(|pid| own(*pid))
-    {
-        match crate::procs::usage(pid) {
-            Some((_, bytes)) => builds += bytes,
-            // A process that ended since the listing uses no memory.
-            None if !crate::procs::runs(pid) => {}
-            None => fail!("builds cannot read the memory of process {pid}, which still runs"),
+    let footprint = |pids: Vec<i32>| -> Result<u64> {
+        let mut bytes = 0;
+        for pid in pids.into_iter().filter(|pid| own(*pid)) {
+            match crate::procs::usage(pid) {
+                Some((_, used)) => bytes += used,
+                // A process that ended since the listing uses no memory.
+                None if !crate::procs::runs(pid) => {}
+                None => {
+                    fail!("builds cannot read the memory of process {pid}, which still runs")
+                }
+            }
         }
+        Ok(bytes)
+    };
+    let builds = footprint(processes.descendants_parents_first(roots.into_iter()))?;
+    let mut device_memory = BTreeMap::new();
+    for (udid, root) in device_roots {
+        let bytes = footprint(processes.descendants_parents_first(std::iter::once(root)))?;
+        *device_memory.entry(udid).or_default() += bytes;
     }
     Ok(Measured {
         total,
         reserve: used.saturating_sub(builds),
         gradle_running,
+        devices: device_memory,
     })
 }
 
@@ -164,7 +217,7 @@ pub fn cmd_memory_here(places: &Places) -> Result<()> {
 pub fn of(places: &Places, ssh: &crate::host::Ssh, host: &crate::host::Host) -> Result<Measured> {
     if host.target.is_none() {
         if ssh.system().is_stand_in() {
-            return Ok(STAND_IN);
+            return Ok(STAND_IN.clone());
         }
         return here(places);
     }
@@ -179,11 +232,12 @@ pub fn of(places: &Places, ssh: &crate::host::Ssh, host: &crate::host::Host) -> 
 }
 
 /// This Mac's memory under a test's stand-in system: 64 GiB, none of it
-/// reserved, with no Gradle daemon running.
+/// reserved, with no Gradle daemon and no device running.
 const STAND_IN: Measured = Measured {
     total: 64 << 30,
     reserve: 0,
     gradle_running: false,
+    devices: BTreeMap::new(),
 };
 
 #[cfg(target_os = "macos")]

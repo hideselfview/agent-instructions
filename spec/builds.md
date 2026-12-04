@@ -223,16 +223,19 @@ The spec uses these words:
   booked covers the job's booking. A step of an app build books the most its own
   processes used in its last 20 measured runs, less its simulator device and the
   Gradle daemons, and a job with no record, such as a cargo run, books a size
-  measured by hand. Each simulator device and the Gradle daemons book the most
-  they used on that host while they are up: a device a job runs in books what a
-  device used while a step ran, a booted device no job runs in books what a
-  device used before a step began, and the Gradle and Kotlin daemons book what
-  they used together, once while one of them runs or a job uses them. The memory
-  builds can book on a host is its memory less what macOS and the person's own
-  apps use at the moment builds looks for room. A host where no job holds cores,
-  and the person's own job, start whatever the memory. `builds host list` shows
-  each host's booked and bookable memory, and each holder's cores, memory and
-  things.
+  measured by hand. A device a job runs in books the most a device used on that
+  host while a step ran, and the Gradle and Kotlin daemons book the most they
+  used together, once while one of them runs or a job uses them. A device no job
+  runs in books what its processes use at the moment builds looks for room, not
+  its peak or what it used before a step began: builds counts that memory in
+  what its own processes use and takes the rest of the memory in use from what
+  it can book, so the device takes from that only what macOS counts it using,
+  its compressed memory at the size macOS compressed it to. The memory builds
+  can book on a host is its memory less what macOS and the person's own apps use
+  at the moment builds looks for room. A host where no job holds cores, and the
+  person's own job, start whatever the memory. `builds host list` shows each
+  host's booked and bookable memory, each holder's cores, memory and things, and
+  each device no job runs in with what it books.
 - Every job that builds runs for an agent (a cargo run, an app build step and
   the processes of the simulator devices it uses) runs 5 nice values below the
   process that started it, on this Mac and on a host, so the control processes

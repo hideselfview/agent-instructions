@@ -1056,13 +1056,16 @@ times`), less its device and Gradle daemons, and a job with no record, a
 `builds cargo` run among them, books a size measured by hand (4.2 GB for
 cargo, 2 GB for any other). Each warm thing books its own size on its host:
 a device that a job runs in books the most a device used while a step ran,
-a booted device that no job runs in books the most a device used before a
-step began, and the Gradle and Kotlin daemons of builds book the most they
-used together, once while one of them runs or a job uses them. The memory
-builds can book on a host is its memory less what macOS and the person's own
-apps use now, which builds reads on the host each time a job looks for room
-(`builds host memory-here`). A host where no job holds cores, and the
-person's job, start whatever the memory. builds finds a job's processes by its
+and the Gradle and Kotlin daemons of builds book the most they used
+together, once while one of them runs or a job uses them. A device that no
+job runs in books what its processes use now, not its peak: builds counts
+that memory in its own and takes the rest of the memory in use from what it
+can book, so the device takes from that only what macOS counts it using,
+its compressed memory at its compressed size. The memory builds can book on
+a host is its memory less what macOS and the person's own apps use now,
+which builds reads on the host each time a job looks for room, with each
+device's memory (`builds host memory-here`). A host where no job holds
+cores, and the person's job, start whatever the memory. builds finds a job's processes by its
 reservation, which the job's commands carry in `BUILDS_RESERVATION`. Every
 job runs 5 nice values below the process that started it, and the
 `launchd_sim` of each simulator device it boots too, so the control processes
@@ -1081,7 +1084,8 @@ still has the cores and the memory it needs there with the later job running.
 builds stops a running job only for the person's job (below). `builds host
 list` shows each host's reserved and total cores, its booked and bookable
 memory, what holds them (each with the line or flag that gave its cores, its
-memory and its things) and what waits.
+memory and its things), each device no job runs in with what it books, and
+what waits.
 
 `builds app-build ... --person` and `builds cargo --person ...` mark one command
 as the person's, for each step it runs, until it ends; the dashboard's shots
@@ -1205,8 +1209,8 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       last three on this Mac. builds runs `setup-here` on a host itself,
       which stamps the host's state with this builds' format first, and
       `memory-here`, which prints the host's memory, the memory macOS and the
-      person's own apps use now, and whether builds' Gradle daemons run
-      (CORES).
+      person's own apps use now, whether builds' Gradle daemons run, and the
+      memory each of builds' simulator devices uses (CORES).
       `list` asks every host for its OS, load per core, reserved and total
       cores, memory, free disk,
       whether it answers and whether it refuses jobs. `cache` prints each
