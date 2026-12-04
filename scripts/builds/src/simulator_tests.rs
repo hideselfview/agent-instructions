@@ -317,17 +317,24 @@ fn setup_deletes_the_devices_numbered_past_the_hosts_count_and_leaves_the_others
     );
 }
 
-/// A device for each share of a host's cores and of its memory, the fewer of
-/// the two, and at least one.
-#[test]
-fn a_host_keeps_a_device_for_each_share_of_its_cores_and_memory_and_at_least_one() {
-    for (cores, gib, devices) in [(10, 16, 1), (14, 48, 3), (4, 64, 1), (2, 8, 1)] {
-        assert_eq!(
-            device_count(cores, gib << 30),
-            devices,
-            "{cores} cores, {gib} GiB"
-        );
-    }
+/// One test for each host: a device for each share of its cores and of its
+/// memory, the fewer of the two, and at least one.
+macro_rules! keeps_devices {
+    ($($name:ident: ($cores:expr, $gib:expr) => $devices:expr,)*) => {
+        $(
+            #[test]
+            fn $name() {
+                assert_eq!(device_count($cores, ($gib as u64) << 30), $devices);
+            }
+        )*
+    };
+}
+
+keeps_devices! {
+    m1_with_10_cores_and_16_gib_keeps_one_device: (10, 16) => 1,
+    a_mac_with_14_cores_and_48_gib_keeps_three_devices: (14, 48) => 3,
+    a_host_with_4_cores_and_64_gib_keeps_one_device: (4, 64) => 1,
+    a_host_with_2_cores_and_8_gib_keeps_one_device: (2, 8) => 1,
 }
 
 /// A host whose Xcode has the iOS SDK 24B8118 and chose the runtime build

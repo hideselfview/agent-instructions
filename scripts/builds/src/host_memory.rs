@@ -129,11 +129,16 @@ impl Memory {
     }
 }
 
+/// What a host runs to print its memory: the platform's lines, which set `os`,
+/// then `SCRIPT`.
+fn script() -> String {
+    format!("{}\n{SCRIPT}", crate::host_platform::SCRIPT)
+}
+
 /// The memory of a host in bytes, which <run> reads by running the memory
 /// script on the host and returning what it printed.
 pub fn total_bytes(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<u64> {
-    let script = format!("{}\n{SCRIPT}", crate::host_platform::SCRIPT);
-    Ok(Memory::parse(&run(&script, "reading the host's memory")?)?.total_bytes)
+    Ok(Memory::parse(&run(&script(), "reading the host's memory")?)?.total_bytes)
 }
 
 /// The memory pressure level of <host> now, which a host that admits a new
@@ -143,9 +148,8 @@ pub fn read(ssh: &Ssh, host: &Host) -> Result<Pressure> {
     if host.target.is_none() && ssh.system().is_stand_in() {
         return Ok(Pressure::Normal);
     }
-    let script = format!("{}\n{SCRIPT}", crate::host_platform::SCRIPT);
     let what = format!("reading the memory of {}", crate::host::place(&host.name));
-    let said = match crate::host::output_at(ssh, host, &script, &what) {
+    let said = match crate::host::output_at(ssh, host, &script(), &what) {
         Ok(said) => said,
         Err(error) => fail!("{error}"),
     };
