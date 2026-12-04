@@ -97,7 +97,7 @@ pub fn wait_until_starts<T>(
                 since: hold.since,
             }))
         },
-        &format!("Chrome starts on {} again", place(name)),
+        &|_| Some(format!("Chrome starts on {} again", place(name))),
         pause,
     )
 }

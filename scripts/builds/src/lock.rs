@@ -378,7 +378,8 @@ impl StepAsk<'_> {
 
 /// Which checkouts a build takes: where it may run, and what its steps do
 /// with windows, so that it takes a host that can run them when one can
-/// (host_display.rs `WaitReason::LidClosed` and `AutomationNeedsPassword`).
+/// (host_display.rs `WaitReason`), and leaves a host that cannot for one that
+/// can (`Held::hold_display`).
 /// This Mac always has a display to draw on.
 #[derive(Clone)]
 struct Takes {
@@ -442,12 +443,14 @@ impl Held {
 
     /// Waits, in the mac lane, while the display of this checkout's host
     /// gives a reason it cannot show the windows of <step> (host_display.rs),
-    /// recording that hold beside its lock (`holds`). Returns false when a
-    /// takeover stopped this build while it waited. The step
-    /// then asks for the window lock with the rest of what it needs (`take`).
-    pub fn hold_display(&self, step: &str) -> Result<bool> {
+    /// recording that hold beside its lock (`holds`). Ends with `Leaves`
+    /// when another host can run the step now (`host_to_leave_for`), and
+    /// with `Stopped` when a takeover stopped this build while it waited.
+    /// The step then asks for the window lock with the rest of what it needs
+    /// (`take`).
+    pub fn hold_display(&self, step: &str) -> Result<crate::host_display::Outcome> {
         if !crate::app_platform::of(self.lane).opens_windows() {
-            return Ok(true);
+            return Ok(crate::host_display::Outcome::Shows);
         }
         let host = self.host()?;
         // A step that runs here is a step that opens windows, and this Mac
@@ -464,10 +467,23 @@ impl Held {
             step: step.to_string(),
             worktree: self.worktree.clone(),
         };
-        crate::host_display::hold(
+        let said = std::cell::RefCell::new(Vec::<String>::new());
+        let outcome = crate::host_display::hold(
             &self.ssh,
             &host,
             windows,
+            &|| {
+                let (other, unanswered) = self.host_to_leave_for()?;
+                // The hold asks every minute, and each host that gives no
+                // answer is said once.
+                for line in unanswered {
+                    if !said.borrow().contains(&line) {
+                        note(format!("{line} cannot take this build's window steps"));
+                        said.borrow_mut().push(line);
+                    }
+                }
+                Ok(other.map(|other| self.leaving_words(&host.name, &other)))
+            },
             &|reasons| {
                 crate::host_dialog::reconcile(
                     &self.places,
@@ -478,7 +494,77 @@ impl Held {
                 )
             },
             &|holds| self.holds(step, holds),
+        )?;
+        if matches!(outcome, crate::host_display::Outcome::Leaves(_)) {
+            crate::host_dialog::release(&self.places, &held, crate::app_timing::now())?;
+        }
+        Ok(outcome)
+    }
+
+    /// What the lane says when this build leaves <from> for a checkout on
+    /// <to>.
+    fn leaving_words(&self, from: &str, to: &str) -> String {
+        format!(
+            "{} cannot show windows, and {} can and has room: this build leaves {}, takes a checkout on {}, and runs its steps again there",
+            host::place(from),
+            host::place(to),
+            host::place(from),
+            host::place(to)
         )
+    }
+
+    /// The host, other than this checkout's, that can run this build's
+    /// window steps now, has a free checkout this build may take and has room
+    /// for its first step, the roomiest first,
+    /// with a line for each host that gave no answer; None when none can, or
+    /// when the build may run only here. The build leaves its host for it
+    /// while a dialog covers the host's apps, which no agent can close.
+    fn host_to_leave_for(&self) -> std::result::Result<(Option<String>, Vec<String>), String> {
+        let at = RepoLane {
+            places: &self.places,
+            ssh: &self.ssh,
+            repo: &self.repo,
+            lane: self.lane,
+        };
+        let here = host_of(&self.checkout);
+        let (taking, _) = takeable(at, &self.takes).map_err(|error| error.text())?;
+        // A host with no free checkout the build may take is no place to go:
+        // the build would wait there for another build to end.
+        let owners =
+            app_owner::read(&self.places, &self.repo, self.lane).map_err(|error| error.text())?;
+        let mut others = Vec::new();
+        for entry in taking.into_iter().filter(|entry| host_of(entry) != here) {
+            let reserved_for_another =
+                owners.reserves(&entry) && owners.owner_of(&entry) != self.owner.as_ref();
+            let held =
+                crate::flock::is_held(&self.places.app_lock_file(&self.repo, self.lane, &entry))
+                    .map_err(|error| error.text())?;
+            if !reserved_for_another && !held {
+                others.push(entry);
+            }
+        }
+        let mut hosts = Hosts::new(at);
+        let Sorted {
+            drawing,
+            mut unanswered,
+            ..
+        } = hosts.screens.sort(others, self.takes.windows);
+        let (ordered, skipped, _) = by_room(&mut hosts.rooms, drawing, self.takes.need);
+        unanswered.extend(skipped);
+        // `by_room` asks no room when every entry is on this Mac, so the
+        // build asks each one's room here, from the answers it keeps.
+        let mut to = None;
+        for entry in ordered {
+            match hosts.rooms.of(host_of(&entry), self.takes.need) {
+                Ok(room) if room.starts => {
+                    to = Some(host_of(&entry).to_string());
+                    break;
+                }
+                Ok(_) => {}
+                Err(said) => unanswered.push(format!("{entry} (host {}: {said})", host_of(&entry))),
+            }
+        }
+        Ok((to, unanswered))
     }
 
     /// The host this checkout is on.
@@ -744,12 +830,19 @@ fn checkout_guard(places: &Places, repo: &str, checkout: &str) -> Result<Option<
 
 /// What each host answered to one question, asked once for each when a build
 /// first needs it: its room for a step (`Rooms`), or why it cannot draw a
-/// window scene (`Screens`).
+/// window scene (`Screens`). An answer that a screen's state gives goes stale,
+/// since a person unlocks a screen or closes a dialog while a build waits for
+/// a lock, so `Screens` asks again once an answer is `SCREEN_FRESH` old.
 struct Asked<'a, T> {
     places: &'a Places,
     ssh: &'a Ssh,
-    asked: HashMap<String, std::result::Result<T, String>>,
+    asked: HashMap<String, (Instant, std::result::Result<T, String>)>,
+    /// How long an answer stands; None for as long as the build asks.
+    fresh_for: Option<Duration>,
 }
+
+/// How long a host's answer about its screen stands.
+const SCREEN_FRESH: Duration = Duration::from_secs(15);
 
 type Rooms<'a> = Asked<'a, Room>;
 type Screens<'a> = Asked<'a, Option<crate::host_display::WaitReason>>;
@@ -761,7 +854,9 @@ impl<T: Clone> Asked<'_, T> {
         host: &str,
         ask: impl Fn(&Ssh, &host::Host) -> std::result::Result<T, String>,
     ) -> std::result::Result<T, String> {
-        if let Some(known) = self.asked.get(host) {
+        if let Some((at, known)) = self.asked.get(host)
+            && self.fresh_for.is_none_or(|fresh| at.elapsed() < fresh)
+        {
             return known.clone();
         }
         let answer = match host::all(self.places) {
@@ -771,7 +866,8 @@ impl<T: Clone> Asked<'_, T> {
                 Some(known) => ask(self.ssh, known),
             },
         };
-        self.asked.insert(host.to_string(), answer.clone());
+        self.asked
+            .insert(host.to_string(), (Instant::now(), answer.clone()));
         answer
     }
 }
@@ -799,24 +895,34 @@ impl Rooms<'_> {
     }
 }
 
+/// <entries> sorted by whether their hosts can run a build's window steps
+/// (`Screens::sort`).
+struct Sorted {
+    /// The entries on a host that can.
+    drawing: Vec<String>,
+    /// The entries on a host that cannot.
+    blocked: Vec<String>,
+    /// Why each of `blocked` cannot, as a line for the build's note.
+    closed: Vec<String>,
+    /// The entries whose host did not answer, each with what went wrong.
+    unanswered: Vec<String>,
+}
+
 impl Screens<'_> {
-    /// <entries> that can run the window steps of a build with <windows>, and
-    /// the others, each with why not: a closed lid with no display, for a
-    /// step that draws, and an Automation Mode that asks for a password, for
-    /// a step that drives the UI. An entry on this Mac has a display, and
-    /// when the build drives no UI no question is asked for it. When none can,
-    /// the entries that cannot come back in the first list: the build takes
-    /// one and holds its window steps until the host can (host_display.rs
-    /// `WaitReason`).
-    fn split(
-        &mut self,
-        entries: Vec<String>,
-        windows: crate::host_display::Windows,
-    ) -> (Vec<String>, Vec<String>) {
-        let mut drawing = Vec::new();
-        let mut waiting = Vec::new();
-        let mut closed = Vec::new();
-        let mut unanswered = Vec::new();
+    /// <entries> sorted by whether their hosts can run the window steps of a
+    /// build with <windows>: a host with a locked screen, a system alert or
+    /// a loginwindow dialog over the apps, a closed lid with no display, for
+    /// a step that draws, or an Automation Mode that asks for a password, for
+    /// a step that drives the UI, cannot (host_display.rs `WaitReason`). An
+    /// entry on this Mac has a display, and when the build drives no UI no
+    /// question is asked for it.
+    fn sort(&mut self, entries: Vec<String>, windows: crate::host_display::Windows) -> Sorted {
+        let mut sorted = Sorted {
+            drawing: Vec::new(),
+            blocked: Vec::new(),
+            closed: Vec::new(),
+            unanswered: Vec::new(),
+        };
         for entry in entries {
             let remote = crate::app_remote::split(&entry).is_some();
             let host_windows = crate::host_display::Windows {
@@ -824,27 +930,16 @@ impl Screens<'_> {
                 ..windows
             };
             if host_windows == crate::host_display::Windows::default() {
-                drawing.push(entry);
+                sorted.drawing.push(entry);
                 continue;
             }
             let host = host_of(&entry).to_string();
             let cannot = self.ask(&host, |ssh, known| {
-                crate::host_display::read(ssh, known).map(|reading| {
-                    reading
-                        .display
-                        .reasons(host_windows)
-                        .into_iter()
-                        .find(|reason| {
-                            matches!(
-                                reason,
-                                crate::host_display::WaitReason::LidClosed
-                                    | crate::host_display::WaitReason::AutomationNeedsPassword
-                            )
-                        })
-                })
+                crate::host_display::read(ssh, known)
+                    .map(|reading| reading.display.reasons(host_windows).into_iter().next())
             });
             match cannot {
-                Ok(None) => drawing.push(entry),
+                Ok(None) => sorted.drawing.push(entry),
                 Ok(Some(reason)) => {
                     let (fix, run) = crate::host_display::fix(&host, &reason);
                     let fix = crate::health::Advice {
@@ -852,17 +947,36 @@ impl Screens<'_> {
                         command: run,
                     }
                     .line();
-                    closed.push(format!(
+                    sorted.closed.push(format!(
                         "{entry} (on host {host}, {}, so it cannot run this build's window steps. {fix})",
                         reason.words()
                     ));
-                    waiting.push(entry);
+                    sorted.blocked.push(entry);
                 }
-                Err(said) => unanswered.push(format!("{entry} ({said})")),
+                Err(said) => sorted.unanswered.push(format!("{entry} ({said})")),
             }
         }
+        sorted
+    }
+
+    /// <entries> that can run the window steps of a build with <windows>,
+    /// and the others, each with why not. When none can, the entries that
+    /// cannot come back in the first list: the build takes one and holds its
+    /// window steps until the host can, or leaves it for a host that can
+    /// (`Held::host_to_leave_for`).
+    fn split(
+        &mut self,
+        entries: Vec<String>,
+        windows: crate::host_display::Windows,
+    ) -> (Vec<String>, Vec<String>) {
+        let Sorted {
+            drawing,
+            blocked,
+            closed,
+            mut unanswered,
+        } = self.sort(entries, windows);
         if drawing.is_empty() {
-            return (waiting, unanswered);
+            return (blocked, unanswered);
         }
         unanswered.extend(closed);
         (drawing, unanswered)
@@ -924,11 +1038,13 @@ impl<'a> Hosts<'a> {
                 places: at.places,
                 ssh: at.ssh,
                 asked: HashMap::new(),
+                fresh_for: None,
             },
             screens: Screens {
                 places: at.places,
                 ssh: at.ssh,
                 asked: HashMap::new(),
+                fresh_for: Some(SCREEN_FRESH),
             },
         }
     }
@@ -967,16 +1083,15 @@ impl Usable {
     }
 }
 
-/// The checkouts of the lane that can take a build with <takes>, read from
-/// the set and from what <hosts> answer, outside the queue's guard. Fails
-/// when no checkout can.
-fn usable(at: RepoLane, takes: &Takes, hosts: &mut Hosts) -> Result<Usable> {
+/// The checkouts of the lane that <takes> lets in, those on a host that takes
+/// the lane's app builds, and then each of the others, on a host recorded as
+/// refusing them (`host::refusing_builds_of`), as a line that says why. Fails
+/// when the lane has no checkout <takes> lets in.
+fn takeable(at: RepoLane, takes: &Takes) -> Result<(Vec<String>, Vec<String>)> {
     let RepoLane {
         places, repo, lane, ..
     } = at;
-    let Takes {
-        allowed, windows, ..
-    } = takes;
+    let allowed = &takes.allowed;
     let checkouts: Vec<String> = places
         .app_checkouts_of(repo, lane)?
         .into_iter()
@@ -996,9 +1111,29 @@ fn usable(at: RepoLane, takes: &Takes, hosts: &mut Hosts) -> Result<Usable> {
             .find(|refusal| refusal.host == host_of(entry))
             .map(|refusal| refusal.words())
     };
-    let (on_broken, checkouts): (Vec<String>, Vec<String>) = checkouts
+    let (on_broken, taking): (Vec<String>, Vec<String>) = checkouts
         .into_iter()
         .partition(|entry| cause_on(entry).is_some());
+    let refused = on_broken
+        .iter()
+        .map(|entry| {
+            format!(
+                "{entry} (on host {}, {}; `builds health` says what fixes it)",
+                host_of(entry),
+                cause_on(entry).expect("the partition put only an entry with a cause here")
+            )
+        })
+        .collect();
+    Ok((taking, refused))
+}
+
+/// The checkouts of the lane that can take a build with <takes>, read from
+/// the set and from what <hosts> answer, outside the queue's guard. Fails
+/// when no checkout can.
+fn usable(at: RepoLane, takes: &Takes, hosts: &mut Hosts) -> Result<Usable> {
+    let RepoLane { repo, lane, .. } = at;
+    let Takes { windows, .. } = takes;
+    let (checkouts, on_broken) = takeable(at, takes)?;
     // A build with window steps takes no host that cannot run them.
     let (checkouts, undrawn) = if *windows != crate::host_display::Windows::default() {
         hosts.screens.split(checkouts, *windows)
@@ -1007,13 +1142,7 @@ fn usable(at: RepoLane, takes: &Takes, hosts: &mut Hosts) -> Result<Usable> {
     };
     let (ordered, mut skipped, rooms) = by_room(&mut hosts.rooms, checkouts, takes.need);
     skipped.extend(undrawn);
-    skipped.extend(on_broken.iter().map(|entry| {
-        format!(
-            "{entry} (on host {}, {}; `builds health` says what fixes it)",
-            host_of(entry),
-            cause_on(entry).expect("the partition put only an entry with a cause here")
-        )
-    }));
+    skipped.extend(on_broken);
     if ordered.is_empty() {
         fail!(
             "no app checkout of {repo}'s {} lane can take the build: {}",

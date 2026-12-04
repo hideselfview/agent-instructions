@@ -20,8 +20,8 @@ pub struct Hold<T> {
 /// host is not ready, and `Break` when it is. Each `Continue` that differs
 /// from the last gives <announce> the words <words> makes of it and <record>
 /// it with the time the hold began, and <wait> blocks before each next
-/// reading. When a hold ends, <announce> gets <over> (one line more) and
-/// <record> gets None. A stop signal, or an error of <held>, fails the build;
+/// reading. When a hold ends, <announce> gets what <over> says of what <held>
+/// gave (one line more, when it says one) and <record> gets None. A stop signal, or an error of <held>, fails the build;
 /// <doing> names what the build waited for.
 pub fn hold_until_ready<T: PartialEq, R>(
     doing: &str,
@@ -29,7 +29,7 @@ pub fn hold_until_ready<T: PartialEq, R>(
     words: &dyn Fn(&T) -> String,
     announce: &dyn Fn(&str),
     record: &dyn Fn(Option<Hold<&T>>) -> Result<()>,
-    over: &str,
+    over: &dyn Fn(&R) -> Option<String>,
     wait: &dyn Fn() -> Result<Ran>,
 ) -> Result<Option<R>> {
     let mut said: Option<(T, i64)> = None;
@@ -38,7 +38,9 @@ pub fn hold_until_ready<T: PartialEq, R>(
         match held()? {
             ControlFlow::Break(ready) => {
                 if said.is_some() {
-                    announce(over);
+                    if let Some(words) = over(&ready) {
+                        announce(&words);
+                    }
                     record(None)?;
                 }
                 return Ok(Some(ready));

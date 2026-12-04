@@ -216,6 +216,59 @@ fn ask_in(
     })
 }
 
+/// Ends the wait of the item that runs for <build> on the question for the
+/// dialog of its host, once the build leaves that host, so that the item
+/// does not wait on a dialog that holds none of its steps. The question
+/// stays while the dialog does.
+pub fn release(places: &Places, build: &HeldBuild, now: i64) -> Result<()> {
+    let Some(worktree) = build.worktree.as_deref() else {
+        return Ok(());
+    };
+    let stamp = Stamp {
+        at: now,
+        by: BY.to_string(),
+    };
+    for store in store::stores_holding_any(places, &[build.repo.as_str()])? {
+        store.write(
+            &stamp,
+            &format!("{} left dialog on {}", worktree, build.host),
+            |db| {
+                let lists = store::read(db)?;
+                let Some(question) = lists.open_your_step(&question_title(&build.host)) else {
+                    return Ok(());
+                };
+                for item in &lists.items {
+                    if item.running.iter().any(|run| run.worktree == worktree)
+                        && item.waits.contains(&Wait::Question(question))
+                    {
+                        crate::lists::item::remove_wait(db, item.id, &Wait::Question(question))?;
+                    }
+                }
+                let lists = store::read(db)?;
+                if !lists
+                    .items
+                    .iter()
+                    .any(|item| item.waits.contains(&Wait::Question(question)))
+                {
+                    question::edit(
+                        db,
+                        question,
+                        None,
+                        Some(format!(
+                            "A dialog covers the apps of {}. The build that waited for it left for another host. Answer or close the dialog at that Mac. builds closes this question itself when the dialog ends, and names each build that holds a step there again.",
+                            place(&build.host)
+                        )),
+                        None,
+                        Some("no running item is for a held build".to_string()),
+                    )?;
+                }
+                Ok(())
+            },
+        )?;
+    }
+    Ok(())
+}
+
 /// Closes the question for the dialog of <host> on <store>'s stack, with
 /// the time the dialog ended, when it is open. A store with no such question
 /// is read and not written, so that a reading of every host on every sample

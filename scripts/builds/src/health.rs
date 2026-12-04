@@ -2944,7 +2944,7 @@ mod tests {
         assert_eq!(
             hosts,
             [
-                "host m1 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of bae has waited 5 minutes on checkout m1:mac-1 to run step shots. builds holds each step that needs windows on host m1 until it ends. Open the lid of host m1, or attach a display to it."
+                "host m1 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of bae has waited 5 minutes on checkout m1:mac-1 to run step shots. builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it. Open the lid of host m1, or attach a display to it."
             ]
         );
     }

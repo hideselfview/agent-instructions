@@ -727,7 +727,17 @@ step, the lane prints these figures with the step's time, and builds records
 them with the step (`builds item times`).
 
 A lane holds a step, and keeps its checkout and its place, while its host
-cannot run the step, and prints why:
+cannot run the step, and prints why. Two holds differ in how they end:
+
+  - A hold for a host's display ends with the build's leaving the host when
+    another host can show windows, has a free checkout of the lane and has
+    room: the build frees its checkout and runs its steps again in a checkout
+    on the other host (the agent's own there, or a free one of the pool), and
+    a build in the lane's line keeps its place. The hold lasts only while no
+    other host can.
+  - A hold for Chrome lasts until Chrome starts on the host.
+
+The reasons:
 
   - "waiting for host <name> to show windows, since <reason>": the screen is
     locked, a system alert or a loginwindow dialog covers the apps, Automation
@@ -741,9 +751,10 @@ cannot run the step, and prints why:
     does not answer.
 
 A build whose steps open windows or drive the UI takes no host that cannot run
-them (a closed lid with no display, for shots shown in a window, or an
-Automation Mode that asks for a password, for a step that drives the UI) while
-another host can; when none can, it takes one and holds its window steps there.
+them (a locked screen, a system alert or a loginwindow dialog over the apps, a
+closed lid with no display, for shots shown in a window, or an Automation Mode
+that asks for a password, for a step that drives the UI) while another host can;
+when none can, it takes one and holds its window steps there.
 
 `builds health` lists each held step. A host whose Xcode cannot start, whose
 UI tests time out turning on automation mode, or that has no iOS simulator

@@ -104,7 +104,7 @@ fn each_reason_says_what_builds_does_about_it() {
     ] {
         let line = effect(Reason::Waits(reason));
         assert!(
-            line.contains("builds holds each step that needs windows on host m1 until it ends."),
+            line.contains("builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it."),
             "{line}"
         );
     }
@@ -367,8 +367,8 @@ fn each_reason_in_a_hosts_reading_needs_action() {
     assert_eq!(
         lines,
         [
-            "host m1 cannot run steps that open windows: the system alert UserNotificationCenter (pid 812) is in front of every app. builds holds each step that needs windows on host m1 until it ends. Answer or close the alerts on host m1, or end every one, and any that follow, with `builds host alerts end m1`",
-            "this Mac cannot run steps that open windows: its screen is locked. builds holds each step that needs windows on this Mac until it ends. Unlock the screen on this Mac.",
+            "host m1 cannot run steps that open windows: the system alert UserNotificationCenter (pid 812) is in front of every app. builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it. Answer or close the alerts on host m1, or end every one, and any that follow, with `builds host alerts end m1`",
+            "this Mac cannot run steps that open windows: its screen is locked. builds holds each step that needs windows on this Mac until it ends, unless another host that can show windows has room for it. Unlock the screen on this Mac.",
             "health could not read the display of host m5: ioreg named no console lock state",
         ]
     );
@@ -454,9 +454,9 @@ fn each_reason_that_holds_a_step_needs_action_with_how_long_it_waited() {
     assert_eq!(
         lines,
         [
-            "host m2 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of bae has waited 7 minutes on checkout m2:mac-1 to run step shots. builds holds each step that needs windows on host m2 until it ends. Open the lid of host m2, or attach a display to it.",
-            "host m1 cannot run steps that open windows: Chrome cannot start there, since the window server does not answer: no address in 120 seconds; the android app build of bae has waited 7 minutes on checkout m1:app-2 to run step start Chrome. builds holds each step that needs windows on host m1 until it ends. The build goes on once the window server on host m1 answers.",
-            "host m1 cannot run steps that open windows: the system alert UserNotificationCenter (pid 812) is in front of every app, and these run behind it: UserNotificationCenter (pid 900); the mac app build of bae has waited 7 minutes on checkout m1:mac-2 to run step test UITests. builds holds each step that needs windows on host m1 until it ends. Answer or close the alerts on host m1, or end every one, and any that follow, with `builds host alerts end m1`",
+            "host m2 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of bae has waited 7 minutes on checkout m2:mac-1 to run step shots. builds holds each step that needs windows on host m2 until it ends, unless another host that can show windows has room for it. Open the lid of host m2, or attach a display to it.",
+            "host m1 cannot run steps that open windows: Chrome cannot start there, since the window server does not answer: no address in 120 seconds; the android app build of bae has waited 7 minutes on checkout m1:app-2 to run step start Chrome. builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it. The build goes on once the window server on host m1 answers.",
+            "host m1 cannot run steps that open windows: the system alert UserNotificationCenter (pid 812) is in front of every app, and these run behind it: UserNotificationCenter (pid 900); the mac app build of bae has waited 7 minutes on checkout m1:mac-2 to run step test UITests. builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it. Answer or close the alerts on host m1, or end every one, and any that follow, with `builds host alerts end m1`",
         ]
     );
 }
@@ -483,9 +483,11 @@ fn the_lane_holds_a_step_while_the_host_gives_a_reason_the_person_fixes() {
     let said = RefCell::new(Vec::new());
     let recorded = RefCell::new(Vec::new());
     let waits = Cell::new(0);
-    let ready = wait_until_ready(
+    let ready = wait_until_ready_or_leave(
         &host("m1"),
         &|| readings.borrow_mut().next().unwrap(),
+        &|| Ok(None),
+        &|_| Ok(()),
         &|words| said.borrow_mut().push(words.to_string()),
         &|holds| {
             recorded.borrow_mut().push(holds);
@@ -497,7 +499,7 @@ fn the_lane_holds_a_step_while_the_host_gives_a_reason_the_person_fixes() {
         },
     )
     .unwrap();
-    assert!(ready);
+    assert_eq!(ready, Outcome::Shows);
     assert_eq!(waits.get(), 4);
     let recorded = recorded.into_inner();
     let since = recorded[0].as_ref().unwrap().since;
@@ -534,15 +536,17 @@ fn the_lane_holds_a_step_while_the_host_gives_a_reason_the_person_fixes() {
 #[test]
 fn a_host_that_can_show_windows_holds_nothing() {
     let said = RefCell::new(Vec::new());
-    let ready = wait_until_ready(
+    let ready = wait_until_ready_or_leave(
         &host("m1"),
         &|| Ok(Vec::new()),
+        &|| Ok(None),
+        &|_| Ok(()),
         &|words| said.borrow_mut().push(words.to_string()),
         &|_| panic!("no hold"),
         &|| panic!("no wait"),
     )
     .unwrap();
-    assert!(ready);
+    assert_eq!(ready, Outcome::Shows);
     assert!(said.borrow().is_empty());
 }
 
@@ -552,10 +556,24 @@ fn a_host_that_can_show_windows_holds_nothing() {
 fn a_takeover_ends_the_hold_and_a_failed_reading_fails_it() {
     let locked = || Ok(vec![WaitReason::ScreenLocked]);
     let m1 = host("m1");
-    assert!(!wait_until_ready(&m1, &locked, &|_| {}, &|_| Ok(()), &|| Ok(Ran::Stopped)).unwrap());
-    let error = wait_until_ready(
+    assert_eq!(
+        wait_until_ready_or_leave(
+            &m1,
+            &locked,
+            &|| Ok(None),
+            &|_| Ok(()),
+            &|_| {},
+            &|_| Ok(()),
+            &|| Ok(Ran::Stopped)
+        )
+        .unwrap(),
+        Outcome::Stopped
+    );
+    let error = wait_until_ready_or_leave(
         &m1,
         &|| Err("ssh failed".to_string()),
+        &|| Ok(None),
+        &|_| Ok(()),
         &|_| {},
         &|_| Ok(()),
         &|| Ok(Ran::Finished),
@@ -579,15 +597,17 @@ fn a_waiter_that_a_signal_ended_makes_the_lane_read_the_display_again() {
     );
     let waits = RefCell::new(vec![Err(Fail::Exit(143)), Ok(Ran::Finished)].into_iter());
     let said = RefCell::new(Vec::new());
-    let ready = wait_until_ready(
+    let ready = wait_until_ready_or_leave(
         &host("m1"),
         &|| readings.borrow_mut().next().unwrap(),
+        &|| Ok(None),
+        &|_| Ok(()),
         &|words| said.borrow_mut().push(words.to_string()),
         &|_| Ok(()),
         &|| waits.borrow_mut().next().unwrap(),
     )
     .unwrap();
-    assert!(ready);
+    assert_eq!(ready, Outcome::Shows);
     assert_eq!(waits.borrow().len(), 0);
     assert!(
         said.borrow()
@@ -597,9 +617,15 @@ fn a_waiter_that_a_signal_ended_makes_the_lane_read_the_display_again() {
     );
 
     let locked = || Ok(vec![WaitReason::ScreenLocked]);
-    let error = wait_until_ready(&host("m1"), &locked, &|_| {}, &|_| Ok(()), &|| {
-        Err(Fail::Exit(255))
-    })
+    let error = wait_until_ready_or_leave(
+        &host("m1"),
+        &locked,
+        &|| Ok(None),
+        &|_| Ok(()),
+        &|_| {},
+        &|_| Ok(()),
+        &|| Err(Fail::Exit(255)),
+    )
     .unwrap_err();
     assert!(matches!(error, Fail::Exit(255)));
 }
@@ -802,5 +828,45 @@ fn a_reading_gives_a_reason_for_a_password_only_to_a_step_that_drives_the_ui() {
         parse(&failed)
             .unwrap_err()
             .contains("automationmodetool said")
+    );
+}
+
+/// A hold ends when another host can run the step: the build says where it
+/// goes, records no hold, and gives the dialog's notification no reading of
+/// the host it leaves.
+#[test]
+fn a_hold_ends_when_another_host_can_run_the_step() {
+    let said = RefCell::new(Vec::new());
+    let recorded = RefCell::new(Vec::new());
+    let watched = Cell::new(0);
+    let leaves = Cell::new(false);
+    let ended = wait_until_ready_or_leave(
+        &host("m1"),
+        &|| Ok(vec![WaitReason::ScreenLocked]),
+        &|| Ok(leaves.replace(true).then(|| "going to m2".to_string())),
+        &|_| {
+            watched.set(watched.get() + 1);
+            Ok(())
+        },
+        &|words| said.borrow_mut().push(words.to_string()),
+        &|holds| {
+            recorded.borrow_mut().push(holds);
+            Ok(())
+        },
+        &|| Ok(Ran::Finished),
+    )
+    .unwrap();
+    assert_eq!(ended, Outcome::Leaves("going to m2".to_string()));
+    assert_eq!(watched.get(), 1, "only the reading the build stayed for");
+    let recorded = recorded.into_inner();
+    assert_eq!(recorded.len(), 2);
+    assert!(recorded[0].is_some() && recorded[1].is_none());
+    assert_eq!(
+        said.into_inner(),
+        [
+            "waiting for host m1 to show windows, since its screen is locked; fix it on that Mac",
+            "going to m2"
+        ],
+        "a hold that ends in a move does not say the host shows windows again"
     );
 }

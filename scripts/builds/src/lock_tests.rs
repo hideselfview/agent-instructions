@@ -399,6 +399,7 @@ fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
             places: &places,
             ssh,
             asked: HashMap::new(),
+            fresh_for: None,
         };
         let (ordered, skipped, _) = by_room(&mut rooms, entries(), STEP);
         (ordered, skipped)

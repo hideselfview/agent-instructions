@@ -858,6 +858,9 @@ enum Ended {
     Finished,
     /// A takeover stopped a step.
     Stopped,
+    /// The host holds a window step, and another host can run it: the words
+    /// that say where the build goes (`Held::hold_display`).
+    Left(String),
     /// The host failed the lane, not the code: a step failed after printing
     /// a line that says so (`HOST_FAULTS`), or the host has no iOS simulator
     /// runtime the lane can use (simulator.rs `Unusable`). What the host
@@ -1391,8 +1394,12 @@ fn run_steps_with(
     // runs after it only read them from the picture folder.
     let mut capture_ran = false;
     for step in steps {
-        if step.window.is_some() && !held.hold_display(&step.name)? {
-            return Ok(Ended::Stopped);
+        if step.window.is_some() {
+            match held.hold_display(&step.name)? {
+                crate::host_display::Outcome::Shows => {}
+                crate::host_display::Outcome::Stopped => return Ok(Ended::Stopped),
+                crate::host_display::Outcome::Leaves(words) => return Ok(Ended::Left(words)),
+            }
         }
         let kind = kind_of(step);
         // A run's limit grows with its work, so a long run is not a stuck one.
@@ -3218,6 +3225,7 @@ fn build_lane(
                     "the build was stopped for a takeover; building {commit} again after it"
                 ));
             }
+            Ended::Left(words) => note(format!("{words}; building {commit} there")),
             Ended::HostFault(fault, said) => {
                 let host = site.host().name;
                 crate::host::record_refusal(places, Refused::AppBuilds(fault), &host, &said)?;

@@ -6,7 +6,8 @@
 //! by what builds does about it:
 //!
 //! - `WaitReason`: the person fixes it at the Mac, so builds holds the step
-//!   and waits, naming the reason: a locked screen, a system alert in front,
+//!   and waits, naming the reason, unless another host can run the step and
+//!   has room, which the build then leaves for (`Outcome::Leaves`): a locked screen, a system alert in front,
 //!   a dialog of loginwindow on the screen, a closed lid with no display when
 //!   no host left can draw, an Automation Mode that asks for a password when
 //!   no host left has it off, and a Chrome that cannot start.
@@ -16,7 +17,8 @@
 //!
 //! Before each window step of the mac lane, the lane reads the host once
 //! (`read`) and holds the step while the reading gives a reason
-//! (`hold`), this Mac included; `builds web picture` holds its drawing the
+//! (`hold`), this Mac included, and leaves for another host that can run the
+//! step (`Held::hold_display`); `builds web picture` holds its drawing the
 //! same way (web_picture.rs). The step itself holds a display
 //! assertion on the host while it runs (app_remote.rs `keeping_display_on`),
 //! so the display does not sleep during it. A build that draws window scenes
@@ -31,7 +33,6 @@ use std::ops::ControlFlow;
 
 use serde::{Deserialize, Serialize};
 
-use crate::fail;
 use crate::fail::{Fail, Result};
 use crate::health::{Advice, LockHealth};
 use crate::holder_run::StepTime;
@@ -342,7 +343,7 @@ impl Reason {
     fn effect(&self, name: &str) -> String {
         match self {
             Reason::Waits(_) => format!(
-                "builds holds each step that needs windows on {} until it ends.",
+                "builds holds each step that needs windows on {} until it ends, unless another host that can show windows has room for it.",
                 place(name)
             ),
             Reason::MovesLane(_) => {
@@ -634,29 +635,62 @@ pub fn wait(ssh: &Ssh, host: &Host, seen: &Reading) -> Result<Ran> {
     )
 }
 
+/// How a hold of a step for a host's display ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The host shows windows.
+    Shows,
+    /// Another host can run the step, so the build leaves this one: the
+    /// words that say where it goes.
+    Leaves(String),
+    /// A takeover stopped the build.
+    Stopped,
+}
+
+/// What a hold asks, once a reading gives reasons, to know whether the build
+/// leaves its host: in words, where it goes, or None when it stays.
+pub type Leave<'a> = &'a dyn Fn() -> std::result::Result<Option<String>, String>;
+
 /// Holds a step while <read> gives <host> a reason it cannot show the
-/// step's windows, and returns true once it gives none. Between readings it
-/// blocks in <wait>, which returns when the host's display changed or a
+/// step's windows, and returns `Shows` once it gives none. Between readings
+/// it blocks in <wait>, which returns when the host's display changed or a
 /// signal ended the waiter (the next reading says what holds), and returns
-/// false as soon as <wait> says a takeover stopped the build. Each reading
-/// whose reasons differ from the last gives <announce> the words that name
-/// the host and the reasons, and <record> the hold with the time it began;
-/// the end of the hold gives <announce> one line more and
+/// `Stopped` as soon as <wait> says a takeover stopped the build. Each
+/// reading that gives reasons first asks <leave>, which says in words where
+/// the build goes when another host can run the step now: the hold then ends
+/// with `Leaves` (<announce> gets the words), and <watch> sees no reading
+/// of a host the build leaves. <watch> gets the reasons of each other
+/// reading, the one that ends the hold included, and its failure fails the
+/// hold. Each reading whose reasons differ from the last gives <announce>
+/// the words that name the host and the reasons, and <record> the hold with
+/// the time it began; the end of the hold gives <announce> one line more and
 /// <record> None.
-pub fn wait_until_ready(
+pub fn wait_until_ready_or_leave(
     host: &Host,
     read: &dyn Fn() -> std::result::Result<Vec<WaitReason>, String>,
+    leave: Leave,
+    watch: &dyn Fn(&[WaitReason]) -> Result<()>,
     announce: &dyn Fn(&str),
     record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
     wait: &dyn Fn() -> Result<Ran>,
-) -> Result<bool> {
+) -> Result<Outcome> {
     let name = &host.name;
-    let ready = crate::host_hold::hold_until_ready(
+    let ended = crate::host_hold::hold_until_ready(
         &format!("{}'s display", place(name)),
-        &|| match read() {
-            Ok(reasons) if reasons.is_empty() => Ok(ControlFlow::Break(())),
-            Ok(reasons) => Ok(ControlFlow::Continue(reasons)),
-            Err(error) => fail!("{error}"),
+        &|| {
+            let reasons = read().map_err(Fail::Message)?;
+            if !reasons.is_empty()
+                && let Some(words) = leave().map_err(Fail::Message)?
+            {
+                announce(&words);
+                return Ok(ControlFlow::Break(Some(words)));
+            }
+            watch(&reasons)?;
+            Ok(if reasons.is_empty() {
+                ControlFlow::Break(None)
+            } else {
+                ControlFlow::Continue(reasons)
+            })
         },
         &|reasons| {
             format!(
@@ -672,7 +706,10 @@ pub fn wait_until_ready(
                 since: hold.since,
             }))
         },
-        &format!("{} shows windows again", place(name)),
+        &|left| {
+            left.is_none()
+                .then(|| format!("{} shows windows again", place(name)))
+        },
         &|| match wait() {
             Err(Fail::Exit(WAITER_KILLED)) => {
                 announce(&format!(
@@ -684,33 +721,37 @@ pub fn wait_until_ready(
             ended => ended,
         },
     )?;
-    Ok(ready.is_some())
+    Ok(match ended {
+        None => Outcome::Stopped,
+        Some(None) => Outcome::Shows,
+        Some(Some(words)) => Outcome::Leaves(words),
+    })
 }
 
-/// `wait_until_ready` with <host>'s own display: holds a step while the
-/// reading (`read`) gives a reason, waiting between readings for the display
-/// to change, or `WAIT_SECONDS` seconds to pass (`wait`). <windows> says
-/// which reasons count (`Display::reasons`). <watch> gets the reasons of
-/// each reading, the one that ends the hold included, so it runs at least
-/// every `WAIT_SECONDS` seconds while the hold lasts; its failure fails the
-/// hold.
+/// `wait_until_ready_or_leave` with <host>'s own display: holds a step while
+/// the reading (`read`) gives a reason, waiting between readings for the
+/// display to change, or `WAIT_SECONDS` seconds to pass (`wait`). <windows>
+/// says which reasons count (`Display::reasons`). <leave> and <watch> run
+/// at least every `WAIT_SECONDS` seconds while the hold lasts.
 pub fn hold(
     ssh: &Ssh,
     host: &Host,
     windows: Windows,
+    leave: Leave,
     watch: &dyn Fn(&[WaitReason]) -> Result<()>,
     record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
-) -> Result<bool> {
+) -> Result<Outcome> {
     let seen = std::cell::RefCell::new(None);
-    wait_until_ready(
+    wait_until_ready_or_leave(
         host,
         &|| {
             let reading = read(ssh, host)?;
             let reasons = reading.display.reasons(windows);
             *seen.borrow_mut() = Some(reading);
-            watch(&reasons).map_err(|fail| fail.text())?;
             Ok(reasons)
         },
+        leave,
+        watch,
         &|words| crate::output::note(words),
         record,
         &|| {

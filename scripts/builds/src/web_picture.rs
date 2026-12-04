@@ -135,9 +135,10 @@ pub fn cmd(places: &Places, system: &System, args: &Args) -> Result<()> {
         &system.ssh(&places.root),
         &host,
         crate::host_display::Windows::default(),
+        &|| Ok(None),
         &|_| Ok(()),
         &|_| Ok(()),
-    )?;
+    )? == crate::host_display::Outcome::Shows;
     if !ready {
         fail!("a signal stopped the wait for this Mac's display");
     }

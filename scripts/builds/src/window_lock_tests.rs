@@ -349,8 +349,9 @@ fn the_mac_lane_holds_a_window_step_while_the_hosts_screen_is_locked() {
     let ssh = locked_ssh(&scratch.dir.join("ssh"), 2);
     crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
     let held = take_where(&places, &ssh, "demo", Lane::MAC, Where::Anywhere, 0).unwrap();
-    assert!(
+    assert_eq!(
         held.hold_display("shots").unwrap(),
+        crate::host_display::Outcome::Shows,
         "the step went on once the screen unlocked"
     );
     let readings: u32 = std::fs::read_to_string(scratch.dir.join("ssh/readings"))
@@ -481,11 +482,15 @@ fn health_names_a_window_step_that_a_closed_lid_holds() {
         assert_eq!(
             lines,
             [
-                "host m1 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of demo has waited 0 minutes on checkout m1:mac-1 to run step shots. builds holds each step that needs windows on host m1 until it ends. Open the lid of host m1, or attach a display to it."
+                "host m1 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of demo has waited 0 minutes on checkout m1:mac-1 to run step shots. builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it. Open the lid of host m1, or attach a display to it."
             ]
         );
         drop(opens);
-        assert!(step.join().unwrap(), "the step went on once the lid opened");
+        assert_eq!(
+            step.join().unwrap(),
+            crate::host_display::Outcome::Shows,
+            "the step went on once the lid opened"
+        );
     });
     assert!(!holds(), "the hold's end cleared it from the record");
     held.release();
@@ -521,8 +526,9 @@ fn the_mac_lane_holds_a_window_step_while_this_macs_screen_is_locked() {
         )
         .unwrap();
     let held = crate::lock::take(&places, &scratch.ssh(), "demo", Lane::MAC, None).unwrap();
-    assert!(
+    assert_eq!(
         held.hold_display("shots").unwrap(),
+        crate::host_display::Outcome::Shows,
         "the step went on once the screen unlocked"
     );
     let readings = std::fs::read_to_string(scratch.dir.join("readings")).unwrap();
@@ -530,6 +536,163 @@ fn the_mac_lane_holds_a_window_step_while_this_macs_screen_is_locked() {
         readings.lines().count(),
         3,
         "the lane's reading, the wait's and the lane's next one"
+    );
+    held.release();
+}
+
+/// A program in place of ssh that answers a host probe with no load and, to
+/// a reading of the display, says the screen of m2 is locked, and the screen
+/// of m1 is locked for its first <locked> readings and unlocked after them,
+/// counting the readings of m1 in a file beside it, with the lid open and
+/// Terminal in front. Its wait for the display to change returns at once.
+fn two_hosts_ssh(dir: &std::path::Path, locked: u32, m2_locked: bool) -> Ssh {
+    let count = dir.join("readings");
+    let m2 = if m2_locked { "Yes" } else { "No" };
+    crate::testing::ssh_program(
+        dir,
+        &format!(
+            "case \"$*\" in\n*PPID*) ;;\n*IOConsoleLocked*)\n  echo lid=open\n  echo login_dialogs=\n  echo \"ui_automation=This device DOES NOT REQUIRE user authentication to enable Automation Mode.\"\n  echo alerts=\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  case \" $* \" in\n  *' user@m1 '*)\n    n=$(cat '{count}' 2>/dev/null || echo 0)\n    echo $((n + 1)) > '{count}'\n    if [ \"$n\" -lt {locked} ]; then echo 'screen_locked=\"IOConsoleLocked\" = Yes'; else echo 'screen_locked=\"IOConsoleLocked\" = No'; fi ;;\n  *) echo 'screen_locked=\"IOConsoleLocked\" = {m2}' ;;\n  esac ;;\n*) {probe} ;;\nesac\n",
+            count = count.display(),
+            probe = crate::testing::probe_answer("0.00")
+        ),
+    )
+}
+
+/// The mac lane's window step leaves a host whose screen a dialog or a lock
+/// covers for a host that can show windows, instead of waiting for someone to
+/// fix the first.
+#[test]
+fn a_window_step_leaves_a_host_that_cannot_show_windows_for_one_that_can() {
+    let scratch = Scratch::new("window-leaves");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.root.join("demo")).unwrap();
+    std::fs::create_dir_all(&places.home).unwrap();
+    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "m1:mac-1\n").unwrap();
+    let ssh = two_hosts_ssh(&scratch.dir.join("ssh"), 100, false);
+    crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
+    crate::host::add(&places, &ssh, "m2", "user@m2").unwrap();
+    let held = crate::lock::take_windows_owning(
+        &places,
+        &ssh,
+        "demo",
+        Lane::MAC,
+        Where::Anywhere,
+        0,
+        (
+            Waiter::default(),
+            crate::reservations::Need::default(),
+            crate::host_display::Windows {
+                drives_ui: true,
+                ..Default::default()
+            },
+        ),
+    )
+    .unwrap();
+    assert_eq!(held.checkout, "m1:mac-1");
+    std::fs::write(
+        places.app_checkouts_file("demo", Lane::MAC),
+        "m1:mac-1\nm2:mac-2\n",
+    )
+    .unwrap();
+    match held.hold_display("shots").unwrap() {
+        crate::host_display::Outcome::Leaves(words) => {
+            assert!(words.contains("m1") && words.contains("m2"), "{words}")
+        }
+        other => panic!("the step stayed: {other:?}"),
+    }
+    let moved = held.requeue(None).unwrap();
+    assert_eq!(
+        moved.checkout, "m2:mac-2",
+        "the build runs on the host that can"
+    );
+    moved.release();
+}
+
+/// With no other host that can show windows, the step waits on its host.
+#[test]
+fn a_window_step_stays_when_no_other_host_can_show_windows() {
+    let scratch = Scratch::new("window-stays");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.root.join("demo")).unwrap();
+    std::fs::create_dir_all(&places.home).unwrap();
+    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "m1:mac-1\n").unwrap();
+    let ssh = two_hosts_ssh(&scratch.dir.join("ssh"), 2, true);
+    crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
+    crate::host::add(&places, &ssh, "m2", "user@m2").unwrap();
+    let held = crate::lock::take_windows_owning(
+        &places,
+        &ssh,
+        "demo",
+        Lane::MAC,
+        Where::Anywhere,
+        0,
+        (
+            Waiter::default(),
+            crate::reservations::Need::default(),
+            crate::host_display::Windows {
+                drives_ui: true,
+                ..Default::default()
+            },
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        places.app_checkouts_file("demo", Lane::MAC),
+        "m1:mac-1\nm2:mac-2\n",
+    )
+    .unwrap();
+    assert_eq!(
+        held.hold_display("shots").unwrap(),
+        crate::host_display::Outcome::Shows,
+        "the step waited on m1 until its screen unlocked"
+    );
+    held.release();
+}
+
+/// A host that can show windows but has no free checkout of the lane is no
+/// place to leave for: the build would wait there for another build to end.
+#[test]
+fn a_window_step_stays_when_the_other_host_has_no_free_checkout() {
+    let scratch = Scratch::new("window-stays-busy");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.root.join("demo")).unwrap();
+    std::fs::create_dir_all(&places.home).unwrap();
+    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "m1:mac-1\n").unwrap();
+    let ssh = two_hosts_ssh(&scratch.dir.join("ssh"), 2, false);
+    crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
+    crate::host::add(&places, &ssh, "m2", "user@m2").unwrap();
+    let held = crate::lock::take_windows_owning(
+        &places,
+        &ssh,
+        "demo",
+        Lane::MAC,
+        Where::Anywhere,
+        0,
+        (
+            Waiter::default(),
+            crate::reservations::Need::default(),
+            crate::host_display::Windows {
+                drives_ui: true,
+                ..Default::default()
+            },
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        places.app_checkouts_file("demo", Lane::MAC),
+        "m1:mac-1\nm2:mac-2\n",
+    )
+    .unwrap();
+    let _busy = crate::flock::try_lock_creating(
+        &places.app_lock_file("demo", Lane::MAC, "m2:mac-2"),
+        libc::LOCK_EX,
+    )
+    .unwrap()
+    .expect("m2's checkout is free to lock");
+    assert_eq!(
+        held.hold_display("shots").unwrap(),
+        crate::host_display::Outcome::Shows,
+        "the step waited on m1 until its screen unlocked"
     );
     held.release();
 }

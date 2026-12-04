@@ -188,3 +188,24 @@ fn an_alert_with_no_item_for_the_build_still_asks() {
             .contains("UserNotificationCenter")
     );
 }
+
+/// A build that leaves the host stops its item's wait on the question, which
+/// stays open while the dialog stands.
+#[test]
+fn a_build_that_leaves_the_host_stops_its_items_wait_on_the_dialog() {
+    let (demo, store, id) = Demo::new("dialog-build-leaves");
+    demo.see(&shown(&lines(true)), &[build()], NOON + 100);
+    assert!(!store.load().unwrap().item(id).unwrap().waits.is_empty());
+
+    release(&demo.scratch.places(), &build(), NOON + 200).unwrap();
+    let lists = store.load().unwrap();
+    assert!(lists.item(id).unwrap().waits.is_empty());
+    let [question] = lists.questions.as_slice() else {
+        panic!("the dialog still stands: {:?}", lists.questions);
+    };
+    assert!(
+        !question.details.contains("step test"),
+        "the question no longer names the build that left: {}",
+        question.details
+    );
+}

@@ -379,12 +379,22 @@ The spec uses these words:
   password, because macOS then shows a password prompt on that Mac's screen and
   the step waits for it. Such a build takes a host that needs no password, and
   when none does, it takes one and holds its window steps there. `builds health`
-  names each host to set up with `builds host setup`.
-- While a host cannot run a step (its screen is locked, a system dialog covers
-  the apps, Automation Mode asks it for a password, or Chrome cannot start),
-  builds holds the step and says why. For a system dialog, builds also notifies
-  the person on this Mac every 5 minutes and puts a your-step question first on
-  the stack, which closes when the dialog ends.
+  names each host to set up with `builds host setup`. A build that draws or
+  drives the UI takes the same way a host whose screen is not locked and that no
+  system alert or loginwindow dialog covers, and whose lid is open or that has
+  another display, when one can.
+- A build that waits for a host to show the windows of a step (its screen is
+  locked, a system dialog covers the apps, its lid is closed with no display, or
+  Automation Mode asks it for a password) leaves that host when another host can
+  show windows and has a free checkout of the lane and room. It frees its
+  checkout and runs its steps again in a checkout on the other host, its agent's
+  checkout there or a free one of the pool, and a build in the lane's line keeps
+  its place there.
+- While no other host can run a step that a host cannot (for the reasons above),
+  or while Chrome cannot start on the build's host, builds holds the step and
+  says why. For a system dialog, builds also notifies the person on this Mac
+  every 5 minutes and puts a your-step question first on the stack, which closes
+  when the dialog ends.
 - When a host lacks a setting that UI tests need (Automation Mode without a
   password, developer mode, or its user in the \_developer group), the reading
   that gives `builds health` its line for the setting also puts a your-step
