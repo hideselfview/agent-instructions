@@ -60,9 +60,15 @@ fn stamp_state(dir: &Path) {
         .nth(1)
         .and_then(|rest| rest.split(';').next())
         .expect("install_gate.rs declares FORMAT");
-    let install = dir.join("home/Library/Application Support/builds/install");
-    std::fs::create_dir_all(&install).unwrap();
-    std::fs::write(install.join("format"), format!("{format}\n")).unwrap();
+    // The install folder is beside the lists folder: under the home, or
+    // beside the `lists` folder that a test names in BUILDS_LISTS.
+    for install in [
+        dir.join("home/Library/Application Support/builds/install"),
+        dir.join("install"),
+    ] {
+        std::fs::create_dir_all(&install).unwrap();
+        std::fs::write(install.join("format"), format!("{format}\n")).unwrap();
+    }
 }
 
 /// The stand-in system of the test whose folder is <dir>, `<dir>/system`:
