@@ -1058,6 +1058,7 @@ fn ask_of(step: &Step) -> lock::StepAsk<'_> {
     let kind = kind_of(step);
     lock::StepAsk {
         step: &step.name,
+        work: &step.work,
         job: job_of(step, kind),
         booking: &step.booking,
         things: things_of(step, kind),
@@ -3156,7 +3157,7 @@ fn build_lane(
     let Some(first) = steps.first() else {
         return Err(no_lane_steps(lane).into());
     };
-    let (_, need) = ask_of(first).need(places, repo, lane, request.of.person)?;
+    let (_, need) = ask_of(first).need(places, repo, request.of.person)?;
     let waiter = lock::Waiter {
         owner,
         lane: tool.lane_state.as_deref(),

@@ -98,6 +98,7 @@ fn window(
 fn window_step(held: &crate::lock::Held, step: &str) -> Reservation {
     held.take(crate::lock::StepAsk {
         step,
+        work: "step a-test",
         job: Job::Xcodebuild,
         booking: &crate::testing::booking(),
         things: Things {

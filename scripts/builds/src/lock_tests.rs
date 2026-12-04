@@ -1337,6 +1337,7 @@ fn a_step_of_the_persons_run_asks_for_the_runs_cores() {
     let booking = crate::reservations::Booking::flagged(4).unwrap();
     let ask = |job| StepAsk {
         step: "test",
+        work: "step test",
         job,
         booking: &booking,
         things: crate::reservations::Things::default(),
@@ -1345,7 +1346,7 @@ fn a_step_of_the_persons_run_asks_for_the_runs_cores() {
         cores: std::num::NonZeroU32::new(8),
     });
     let cores = |job, person| {
-        let (booked, need) = ask(job).need(&places, "demo", Lane::MAC, person).unwrap();
+        let (booked, need) = ask(job).need(&places, "demo", person).unwrap();
         (booked.cores, need.cores)
     };
     use crate::reservations::Job;

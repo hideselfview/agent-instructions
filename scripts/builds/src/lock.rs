@@ -317,17 +317,19 @@ impl Where {
 }
 
 /// A step of a build, as it asks its host's record (`Held::take`): the
-/// step's name, its job, its booking and the things it uses.
+/// step's name, the work it does (app_config.rs `Step::work`), its job, its
+/// booking and the things it uses.
 #[derive(Clone, Copy)]
 pub struct StepAsk<'a> {
     pub step: &'a str,
+    pub work: &'a str,
     pub job: crate::reservations::Job,
     pub booking: &'a crate::reservations::Booking,
     pub things: crate::reservations::Things,
 }
 
 impl StepAsk<'_> {
-    /// What the step books in <repo>'s <lane> lane, in a run that <person>
+    /// What the step books in <repo>, in a run that <person>
     /// marks as the person's, if it does: its booking, which in the
     /// person's run is the run's `--cores` for any step but one in the
     /// simulator, which books for its device; and what it asks for (`Need`):
@@ -337,7 +339,6 @@ impl StepAsk<'_> {
         &self,
         places: &Places,
         repo: &str,
-        lane: Lane,
         person: Option<crate::reservations::Person>,
     ) -> Result<(crate::reservations::Booking, crate::reservations::Need)> {
         let booking = match person.and_then(|person| person.cores) {
@@ -348,7 +349,7 @@ impl StepAsk<'_> {
         };
         let need = crate::reservations::Need {
             cores: self.job.asked_cores(person.is_some(), booking.cores),
-            memory: crate::bookings::step(places, repo, lane.word(), self.step, self.job)?,
+            memory: crate::bookings::step(places, repo, self.work, self.job)?,
             things: self.things,
         };
         Ok((booking, need))
@@ -486,7 +487,9 @@ impl Held {
         ask: StepAsk,
         host: &crate::host::Host,
     ) -> Result<Option<crate::reservations::Reservation>> {
-        let StepAsk { step, job, .. } = ask;
+        let StepAsk {
+            step, work, job, ..
+        } = ask;
         let priority = if self.takes.first {
             crate::reservations::Priority::Person
         } else {
@@ -496,7 +499,7 @@ impl Held {
             }
         };
         let what = job_what(&self.repo, &self.checkout, step);
-        let (booking, need) = ask.need(&self.places, &self.repo, self.lane, self.person)?;
+        let (booking, need) = ask.need(&self.places, &self.repo, self.person)?;
         let stopper = crate::job_signal::Over::on(&self.places, &self.ssh, host);
         crate::reservations::reserve(
             &self.places,
@@ -505,12 +508,7 @@ impl Held {
                 booking: &booking,
                 busy_at_most: match self.person {
                     Some(_) => None,
-                    None => crate::bookings::busy_cores(
-                        &self.places,
-                        &self.repo,
-                        self.lane.word(),
-                        step,
-                    )?,
+                    None => crate::bookings::busy_cores(&self.places, &self.repo, work)?,
                 },
                 memory: need.memory,
                 things: need.things,

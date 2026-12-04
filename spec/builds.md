@@ -171,11 +171,11 @@ The spec uses these words:
 - A step of an app build that starts while its host would leave cores idle books
   more than its number: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting 4 cores for each such
-  build, up to the most cores the step's recorded runs kept busy (its CPU time
-  over its time). A step with no record books its number. The step's tools run
-  with the cores it booked, since cargo, xcodebuild and Gradle fix their
-  parallelism when they start, and a job that comes later waits for its cores as
-  any job does: no running step gives cores back.
+  build, up to the most cores the recorded runs of its work kept busy (a run's
+  CPU time over its time). A step with no record books its number. The step's
+  tools run with the cores it booked, since cargo, xcodebuild and Gradle fix
+  their parallelism when they start, and a job that comes later waits for its
+  cores as any job does: no running step gives cores back.
 - builds keeps one record for each host of its cores, its memory, each of its
   simulator devices by name, its Gradle daemons and its windows, and of who
   holds each. A job asks the record once for everything it needs (its cores, its
@@ -223,21 +223,22 @@ The spec uses these words:
   suspended job and the job it waits for.
 - Each job books memory, and a host admits a job only when its memory not yet
   booked covers the job's booking. A step of an app build books the most its own
-  processes used in its last 20 measured runs, less its simulator device and the
-  Gradle daemons, and a job with no record, such as a cargo run, books a size
-  measured by hand. A device a job runs in books the most a device used on that
-  host while a step ran, and the Gradle and Kotlin daemons book the most they
-  used together, once while one of them runs or a job uses them. A device no job
-  runs in books what its processes use at the moment builds looks for room, not
-  its peak or what it used before a step began: builds counts that memory in
-  what its own processes use and takes the rest of the memory in use from what
-  it can book, so the device takes from that only what macOS counts it using,
-  its compressed memory at the size macOS compressed it to. The memory builds
-  can book on a host is its memory less what macOS and the person's own apps use
-  at the moment builds looks for room. A host where no job holds cores, and the
-  person's own job, start whatever the memory. `builds host list` shows each
-  host's booked and bookable memory, each holder's cores, memory and things, and
-  each device no job runs in with what it books.
+  processes used in the last 20 measured runs of steps that did its work, less
+  its simulator device and the Gradle daemons, and a job with no record, such as
+  a cargo run, books a size measured by hand. A device a job runs in books the
+  most a device used on that host while a step ran, and the Gradle and Kotlin
+  daemons book the most they used together, once while one of them runs or a job
+  uses them. A device no job runs in books what its processes use at the moment
+  builds looks for room, not its peak or what it used before a step began:
+  builds counts that memory in what its own processes use and takes the rest of
+  the memory in use from what it can book, so the device takes from that only
+  what macOS counts it using, its compressed memory at the size macOS compressed
+  it to. The memory builds can book on a host is its memory less what macOS and
+  the person's own apps use at the moment builds looks for room. A host where no
+  job holds cores, and the person's own job, start whatever the memory.
+  `builds host list` shows each host's booked and bookable memory, each
+  holder's cores, memory and things, and each device no job runs in with what
+  it books.
 - Every job that builds runs for an agent (a cargo run, an app build step and
   the processes of the simulator devices it uses) runs 5 nice values below the
   process that started it, on this Mac and on a host, so the control processes

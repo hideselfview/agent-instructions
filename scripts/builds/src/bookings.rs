@@ -3,7 +3,8 @@
 //! step's record (app_build_step_usage.sql), in every project's store.
 //!
 //! A step of an app build books the most memory its own processes used in
-//! its last `RECENT` measured runs of its repo and lane: the step's peak
+//! the last `RECENT` measured runs of its repo's steps that did its work
+//! (app_timing.sql, `work`): the step's peak
 //! less the peaks of the simulator device and the Gradle daemons it used,
 //! which book theirs as warm things. On each host a simulator device books
 //! the most a device used while a step ran in it, and the Gradle and Kotlin
@@ -92,10 +93,10 @@ fn latest<T>(
     Ok(found.into_iter().map(|(_, value)| value).collect())
 }
 
-/// The memory the step <step> of <repo>'s <lane> lane books as a job of
-/// <job>: the most its own processes used in its latest measured runs, or
-/// `by_hand` when it has none.
-pub fn step(places: &Places, repo: &str, lane: &str, step: &str, job: Job) -> Result<u64> {
+/// The memory a step of <repo> that does <work> books as a job of <job>: the
+/// most the own processes of such steps used in their latest measured runs,
+/// or `by_hand` when they have none.
+pub fn step(places: &Places, repo: &str, work: &str, job: Job) -> Result<u64> {
     let own = latest(
         places,
         &format!(
@@ -103,10 +104,10 @@ pub fn step(places: &Places, repo: &str, lane: &str, step: &str, job: Job) -> Re
              FROM app_build_step_usage u
              JOIN app_build_steps s ON s.run_id = u.run_id AND s.position = u.position
              JOIN app_build_runs r ON r.id = u.run_id
-             WHERE r.repo = ?1 AND r.lane = ?2 AND s.name = ?3
+             WHERE r.repo = ?1 AND s.work = ?2
              ORDER BY r.started_at DESC LIMIT {RECENT}"
         ),
-        &[&repo, &lane, &step],
+        &[&repo, &work],
         |row| {
             let peak: i64 = row.get(1)?;
             let device: Option<i64> = row.get(2)?;
@@ -118,10 +119,10 @@ pub fn step(places: &Places, repo: &str, lane: &str, step: &str, job: Job) -> Re
     Ok(own.into_iter().max().unwrap_or_else(|| by_hand(job)))
 }
 
-/// The most cores the step <step> of <repo>'s <lane> lane kept busy in its
-/// latest measured runs: its CPU time over its time, rounded up. None when it
-/// has no measured run.
-pub fn busy_cores(places: &Places, repo: &str, lane: &str, step: &str) -> Result<Option<u32>> {
+/// The most cores the steps of <repo> that did <work> kept busy in their
+/// latest measured runs: a step's CPU time over its time, rounded up. None
+/// when no such step has a measured run.
+pub fn busy_cores(places: &Places, repo: &str, work: &str) -> Result<Option<u32>> {
     let busy = latest(
         places,
         &format!(
@@ -129,10 +130,10 @@ pub fn busy_cores(places: &Places, repo: &str, lane: &str, step: &str) -> Result
              FROM app_build_step_usage u
              JOIN app_build_steps s ON s.run_id = u.run_id AND s.position = u.position
              JOIN app_build_runs r ON r.id = u.run_id
-             WHERE r.repo = ?1 AND r.lane = ?2 AND s.name = ?3 AND s.wall_ms > 0
+             WHERE r.repo = ?1 AND s.work = ?2 AND s.wall_ms > 0
              ORDER BY r.started_at DESC LIMIT {RECENT}"
         ),
-        &[&repo, &lane, &step],
+        &[&repo, &work],
         |row| {
             let cpu: i64 = row.get(1)?;
             let wall: i64 = row.get(2)?;

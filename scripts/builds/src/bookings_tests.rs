@@ -9,7 +9,8 @@ use crate::testing::Scratch;
 const GB: u64 = 1 << 30;
 
 /// Records a run of bae's ios lane that started at <started_at>, whose
-/// steps used <steps> (name, usage), in project <project>'s store.
+/// steps did <steps> (work, usage), in project <project>'s store. Each step
+/// has a name of its own, as the runs of a test or shots line do.
 fn record(places: &Places, project: &str, started_at: i64, steps: Vec<(&str, StepUsage)>) {
     let path = places.lists.join(project).join(crate::db::DATABASE);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -28,9 +29,10 @@ fn record(places: &Places, project: &str, started_at: i64, steps: Vec<(&str, Ste
         load: None,
         steps: steps
             .into_iter()
-            .map(|(name, usage)| StepRecord {
-                work: None,
-                name: name.to_string(),
+            .enumerate()
+            .map(|(at, (work, usage))| StepRecord {
+                work: Some(work.to_string()),
+                name: format!("{work} {started_at} {at}"),
                 kind: StepKind::Shots,
                 started_at,
                 wall_ms: 1,
@@ -74,14 +76,15 @@ fn a_step_and_a_host_with_no_record_book_the_sizes_measured_by_hand() {
     let scratch = Scratch::new("bookings-none");
     let places = scratch.places();
     assert_eq!(
-        step(&places, "bae", "ios", "shots ios.a.", Job::Simulator).unwrap(),
+        step(&places, "bae", "shots ios", Job::Simulator).unwrap(),
         by_hand(Job::Simulator)
     );
     assert_eq!(warm(&places, "m1").unwrap(), Warm::default());
 }
 
-/// A step books the most its own processes used in its recorded runs, in
-/// any project's store: its peak less its device's and the daemons'. Each
+/// A step books the most its own processes used in the recorded runs of its
+/// work, in any project's store: its peak less its device's and the
+/// daemons'. Each
 /// warm thing of a host books the most it used in the steps on that host.
 #[test]
 fn bookings_are_the_most_each_used_in_the_records() {
@@ -91,19 +94,19 @@ fn bookings_are_the_most_each_used_in_the_records() {
         &places,
         "one",
         1_000_000,
-        vec![("shots ios.a.", used("m1", 13, (4, 5), 1))],
+        vec![("shots ios", used("m1", 13, (4, 5), 1))],
     );
     record(
         &places,
         "two",
         1_000_100,
         vec![
-            ("shots ios.a.", used("m1", 9, (3, 6), 2)),
+            ("shots ios", used("m1", 9, (3, 6), 2)),
             ("test", used("m2", 20, (1, 8), 1)),
         ],
     );
     assert_eq!(
-        step(&places, "bae", "ios", "shots ios.a.", Job::Simulator).unwrap(),
+        step(&places, "bae", "shots ios", Job::Simulator).unwrap(),
         7 * GB
     );
     assert_eq!(
@@ -114,9 +117,14 @@ fn bookings_are_the_most_each_used_in_the_records() {
         }
     );
     assert_eq!(
-        step(&places, "bae", "mac", "shots ios.a.", Job::Simulator).unwrap(),
+        step(&places, "bae", "shots ios check", Job::Simulator).unwrap(),
         by_hand(Job::Simulator),
-        "another lane's step has no record"
+        "a step of other work has no record"
+    );
+    assert_eq!(
+        step(&places, "coven", "shots ios", Job::Simulator).unwrap(),
+        by_hand(Job::Simulator),
+        "another repo's step has no record"
     );
 }
 
@@ -126,20 +134,17 @@ fn bookings_are_the_most_each_used_in_the_records() {
 fn a_steps_busy_cores_are_the_most_its_runs_kept_busy() {
     let scratch = Scratch::new("bookings-busy");
     let places = scratch.places();
-    assert_eq!(
-        busy_cores(&places, "bae", "ios", "ios-tests").unwrap(),
-        None
-    );
+    assert_eq!(busy_cores(&places, "bae", "step ios-tests").unwrap(), None);
     // Each recorded step ran 1 ms: its CPU time in ms is the cores it kept
     // busy.
     let busy = |cpu_ms| StepUsage {
         cpu_ms,
         ..used("m1", 1, (1, 1), 1)
     };
-    record(&places, "one", 1_000_000, vec![("ios-tests", busy(3))]);
-    record(&places, "two", 1_000_100, vec![("ios-tests", busy(6))]);
+    record(&places, "one", 1_000_000, vec![("step ios-tests", busy(3))]);
+    record(&places, "two", 1_000_100, vec![("step ios-tests", busy(6))]);
     assert_eq!(
-        busy_cores(&places, "bae", "ios", "ios-tests").unwrap(),
+        busy_cores(&places, "bae", "step ios-tests").unwrap(),
         Some(6)
     );
 }
