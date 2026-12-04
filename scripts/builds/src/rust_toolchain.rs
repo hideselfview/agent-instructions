@@ -221,7 +221,7 @@ const WAIT_SAYS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// Takes <how> on the lock at <path>. When another process holds it, tells
 /// <say> that builds waits while another job <what>, and again each
 /// `WAIT_SAYS_EVERY` until it has the lock.
-fn wait_for(path: &Path, how: libc::c_int, what: &str, say: &dyn Fn(String)) -> Result<File> {
+pub fn wait_for(path: &Path, how: libc::c_int, what: &str, say: &dyn Fn(String)) -> Result<File> {
     wait_for_saying_every(path, how, what, say, WAIT_SAYS_EVERY)
 }
 

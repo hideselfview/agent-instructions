@@ -16,31 +16,27 @@ use crate::places::Places;
 const LOCK: &str = "cargo-run.lock";
 
 /// Takes the lock on <checkout>'s build folder, waiting while another run
-/// has it and saying so with <say>, then books with <book> and returns what
+/// has it and saying so with <say> (rust_toolchain.rs `wait_for`), then books with <book> and returns what
 /// it booked. The lock passes to <watch>, which drops it once cargo has
 /// compiled, or when the run ends.
 pub fn before<T>(
     places: &Places,
     checkout: &Checkout,
-    what: &str,
     say: &dyn Fn(String),
     watch: &Watch,
     book: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
-    let folder = take(&checkout.build_root(places), what, say)?;
+    let folder = take(&checkout.build_root(places), say)?;
     watch.when_compiled(move || drop(folder));
     book()
 }
 
-fn take(root: &Path, what: &str, say: &dyn Fn(String)) -> Result<File> {
+fn take(root: &Path, say: &dyn Fn(String)) -> Result<File> {
     std::fs::create_dir_all(root).context(|| format!("making {}", root.display()))?;
-    let path = root.join(LOCK);
-    let file = crate::flock::open_creating(&path)?;
-    if !crate::flock::try_lock(&file, libc::LOCK_EX, &path)? {
-        say(format!(
-            "{what}: waits for another cargo run to compile in the same build folder, and books no cores meanwhile"
-        ));
-        crate::flock::lock(&file, libc::LOCK_EX, &path)?;
-    }
-    Ok(file)
+    crate::rust_toolchain::wait_for(
+        &root.join(LOCK),
+        libc::LOCK_EX,
+        "compiles in the same build folder, so this run books no cores meanwhile",
+        say,
+    )
 }

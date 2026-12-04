@@ -412,7 +412,7 @@ pub fn cmd_cargo(
     // waits for another's compile books nothing meanwhile.
     let (choice, mut reservation) = match (&own, &checkout) {
         (Cores::Books(_), Some(checkout)) if tool != cargo_place::CargoTool::Mutants => {
-            crate::build_folder::before(&places, checkout, &what, &say, &watch, pick)?
+            crate::build_folder::before(&places, checkout, &say, &watch, pick)?
         }
         _ => pick()?,
     };
@@ -1213,7 +1213,7 @@ mod tests {
         let standing = Standing::waits(Priority::Normal);
         let run =
             |what: &str, watch: &crate::cargo_run_outcome::Watch, say: &(dyn Fn(String) + Sync)| {
-                crate::build_folder::before(&places, &checkout, what, say, watch, || {
+                crate::build_folder::before(&places, &checkout, say, watch, || {
                     reserve_here(&places, &ssh, standing, what, &booking, say)
                 })
                 .unwrap()
