@@ -407,6 +407,11 @@ The spec uses these words:
   worktree, a branch with unreviewed changes, unsettled or open findings, an app
   change no app build covers, and a board edit whose shots no passing app build
   of the branch ran.
+- Before it fetches anything, land also refuses a landing that undoes lines that
+  another landing put on main after the branch began, such as a rebase whose
+  conflict took the branch's old side, unless a message of the landing's commits
+  names the landed commit by its subject or its id. Land names each landed
+  commit the landing undoes, with its files.
 - Land runs the whole-tree checks and the compile check on the result, and
   pushes nothing when one fails. When origin/main moves meanwhile, land fetches
   and tries again.

@@ -21,8 +21,8 @@ use crate::lists::Id;
 pub enum StepKind {
     /// Waiting for an earlier landing in the worktree.
     Lock,
-    /// The checks of the lists and of the review, and of the branch's app
-    /// builds, before anything is fetched.
+    /// The checks before anything is fetched: whether the landing undoes
+    /// landed work, the lists, the review and the branch's app builds.
     ListsCheck,
     Fetch,
     /// The fast-forward or cherry-pick onto origin/main.

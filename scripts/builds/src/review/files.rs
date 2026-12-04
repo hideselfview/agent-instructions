@@ -101,7 +101,7 @@ const OLD_PATH_PREFIX: &str = "a/";
 const NEW_PATH_PREFIX: &str = "b/";
 
 /// Ask Git for the path prefixes that the patch parser reads.
-pub(super) fn git_prefix_args() -> [String; 2] {
+pub fn git_prefix_args() -> [String; 2] {
     [
         format!("--src-prefix={OLD_PATH_PREFIX}"),
         format!("--dst-prefix={NEW_PATH_PREFIX}"),

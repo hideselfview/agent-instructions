@@ -1636,7 +1636,9 @@ can be reviewed again at once.
       a fast-forward when origin/main is their base, else a cherry-pick. With
       no sha, it takes every commit of the branch origin/main lacks, oldest
       first; with shas, only those. Before it fetches anything, land refuses:
-      uncommitted changes in the worktree; an unclaimed worktree; a branch the
+      uncommitted changes in the worktree; a landing that undoes work that
+      landed on origin/main after the branch began, unless a message of its
+      commits names that work (below); an unclaimed worktree; a branch the
       review does not take yet, naming what is unreviewed, the groups with no
       answer, the unsettled and open findings and each closed finding that
       goes back to its group; app changes with no covering app build ("APP
@@ -1644,7 +1646,15 @@ can be reviewed again at once.
       the branch has a commit this landing leaves, or while item N has a
       change made after its take that no agent read (land prints the change;
       read it with `builds item changes N` and land again); and a branch that edits a
-      board whose shots no passing app build of the branch ran. Then it runs the repo's `whole` checks
+      board whose shots no passing app build of the branch ran. The branch
+      began at the oldest commit of its reflog. The landing undoes a hunk of
+      a commit that landed after that when it removes each line of the hunk
+      that the commit added and the landing's base still has, or adds back
+      the lines of a hunk whose added lines the base no longer has. A rebase
+      whose conflict took the branch's old side makes such a landing. land
+      names each such commit with its files, and takes the landing once one
+      of its commit messages names each of them by its subject or by 7 or
+      more characters of its id. Then it runs the repo's `whole` checks
       and its compile check on the result, and on a failure names every
       failing check and pushes nothing. When origin/main moved, land fetches
       and tries again, up to five times; landings in different worktrees run

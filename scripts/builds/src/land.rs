@@ -67,6 +67,12 @@
 //! other. It fails the same way. A fast-forward runs both too: a branch rebased
 //! after its hook ran is a tree no hook has seen.
 //!
+//! Before the checks of the lists, land refuses a landing that undoes work
+//! another landing put on origin/main after the landing's branch began, unless
+//! a message of its commits names that work (land_undo.rs). A rebase whose
+//! conflict took the branch's old side makes such a landing, and its result
+//! cherry-picks and passes the checks like any other.
+//!
 //! In a repo of a project, the commits must have been reviewed against the
 //! rules before they land. `builds review` never sends a reviewer the same
 //! diff twice: a review shows the changes since the last review, and nothing
@@ -1109,8 +1115,9 @@ fn open_landing<'a>(
 }
 
 impl Landing<'_> {
-    /// Reads the project, checks the lists and the branch's app builds, puts
-    /// the commits on origin/main and finishes.
+    /// Reads the project, checks that the landing undoes no landed work
+    /// (land_undo.rs), the lists and the branch's app builds, puts the commits
+    /// on origin/main and finishes.
     fn proceed(&mut self, out: &mut Report) -> Result<()> {
         let (ok, project) =
             self.builds(&["lists", "project-of", &self.workdir.display().to_string()]);
@@ -1154,6 +1161,7 @@ impl Landing<'_> {
         }
         {
             let _timing = self.timing(StepKind::ListsCheck);
+            self.check_undone(out)?;
             self.check_lists(out)?;
             self.check_app_builds(out)?;
         }
@@ -1165,6 +1173,9 @@ impl Landing<'_> {
 
 #[path = "land_push.rs"]
 mod push;
+
+#[path = "land_undo.rs"]
+mod undo;
 
 #[cfg(test)]
 #[path = "land_tests.rs"]

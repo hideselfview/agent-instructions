@@ -74,7 +74,7 @@ pub mod ended;
 pub mod exchange_time;
 #[cfg(test)]
 pub mod fakes;
-mod files;
+pub mod files;
 pub mod frequent;
 pub mod groups;
 pub mod idle;

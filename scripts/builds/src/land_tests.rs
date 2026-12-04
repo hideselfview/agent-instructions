@@ -303,6 +303,110 @@ fn a_cherry_pick_that_conflicts_names_the_files_says_what_to_do_and_exits_1() {
     assert_eq!(git_out(&two, &["status", "--porcelain"]), "");
 }
 
+/// The fixture with shared.txt of six lines on origin/main, side-1 on branch
+/// `a` and side-2 on branch `b`, both from there, so that `b` began before
+/// anything `a` lands.
+fn shared_lines(name: &str) -> (Fixture, PathBuf, PathBuf) {
+    let f = fixture(name, "true\n", None);
+    commit_file(
+        &f.main,
+        "shared.txt",
+        "one\ntwo\nthree\nfour\nfive\nsix\n",
+        "add shared",
+    );
+    git_out(&f.main, &["push", "-q", "origin", "HEAD:main"]);
+    git_out(&f.main, &["fetch", "-q", "origin"]);
+    let one = f.side(1, "a");
+    let two = f.side(2, "b");
+    (f, one, two)
+}
+
+/// Rebases the branch in <dir> on origin/main, taking the branch's own
+/// version of each file that conflicts.
+fn rebase_taking_the_branchs_side(dir: &Path) {
+    git_out(dir, &["fetch", "-q", "origin"]);
+    let rebase = git(dir)
+        .args(["rebase", "-q", "origin/main"])
+        .output()
+        .unwrap();
+    assert!(!rebase.status.success(), "the rebase conflicts");
+    // In a rebase, "theirs" is the branch's commit being replayed.
+    git_out(dir, &["checkout", "--theirs", "shared.txt"]);
+    git_out(dir, &["add", "shared.txt"]);
+    git_out(dir, &["-c", "core.editor=true", "rebase", "--continue"]);
+}
+
+#[test]
+fn a_rebase_that_took_the_branchs_side_over_a_landing_is_refused_until_a_message_names_it() {
+    let (f, one, two) = shared_lines("land-undo-refused");
+    let a = commit_file(
+        &one,
+        "shared.txt",
+        "one\ntwo from a\nthree\nfour\nsix\n",
+        "a rewrites two and drops five",
+    );
+    assert_eq!(run_land(&f, &one, &[&a], Cues::default()).0, 0);
+    commit_file(
+        &two,
+        "shared.txt",
+        "one\ntwo from b\nthree\nfour\nfive\nsix\n",
+        "b rewrites two",
+    );
+    rebase_taking_the_branchs_side(&two);
+    let b = head_of(&two);
+    let (code, out, _) = run_land(&f, &two, &[&b], Cues::default());
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("LANDING REFUSED")
+            && out.contains(&format!(
+                "{} \"a rewrites two and drops five\": hunks 2 in shared.txt",
+                &a[..12]
+            )),
+        "both hunks of a are undone: two's new line is gone, and five is back:\n{out}"
+    );
+    assert_eq!(main_of(&f), a);
+    assert_eq!(head_of(&two), b);
+
+    git_out(
+        &two,
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            "b rewrites two\n\nReplaces a rewrites two and drops five.",
+        ],
+    );
+    let named = head_of(&two);
+    let (code, out, _) = run_land(&f, &two, &[&named], Cues::default());
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(main_of(&f), named);
+}
+
+#[test]
+fn a_rebased_branch_that_changes_some_lines_of_a_landed_hunk_lands() {
+    let (f, one, two) = shared_lines("land-undo-partial");
+    let a = commit_file(
+        &one,
+        "shared.txt",
+        "one\ntwo\nthree\nfour\nfive\nsix\nseven from a\neight from a\n",
+        "a adds seven and eight",
+    );
+    assert_eq!(run_land(&f, &one, &[&a], Cues::default()).0, 0);
+    commit_file(&two, "b.txt", "b\n", "add b");
+    git_out(&two, &["fetch", "-q", "origin"]);
+    git_out(&two, &["rebase", "-q", "origin/main"]);
+    let b = commit_file(
+        &two,
+        "shared.txt",
+        "one\ntwo\nthree\nfour\nfive\nsix\nseven from b\neight from a\n",
+        "b rewrites seven",
+    );
+    let (code, out, _) = run_land(&f, &two, &[], Cues::default());
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(main_of(&f), b);
+}
+
 #[test]
 fn a_refused_landing_whose_reset_fails_stays_on_the_result_and_says_so() {
     // The check takes the worktree's index lock and fails, so the reset after
