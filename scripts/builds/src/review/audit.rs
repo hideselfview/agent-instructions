@@ -505,18 +505,24 @@ pub(super) fn diff_read(
 /// The diff a call's <messages> held, each message's diff once, in order: a
 /// call that read its diff in parts, one file or some files a message, or
 /// read it again in a later pass, read the diffs of its messages together.
+/// Every message builds sends starts with its diff, so a message with none
+/// is a damaged stored text, and the call's diff is not known.
 fn diff_of_messages(messages: &[String]) -> std::result::Result<Diff, String> {
+    if messages.is_empty() {
+        return Err("the store keeps no diff of the call that raised it".to_string());
+    }
     let mut diffs: Vec<&str> = Vec::new();
-    for diff in messages
-        .iter()
-        .filter_map(|message| prompt::diff_of_message(message))
-    {
+    for (at, message) in messages.iter().enumerate() {
+        let Some(diff) = prompt::diff_of_message(message) else {
+            return Err(format!(
+                "message {} of the {} that the store keeps of the call that raised it contains no diff",
+                at + 1,
+                messages.len()
+            ));
+        };
         if !diffs.contains(&diff) {
             diffs.push(diff);
         }
-    }
-    if diffs.is_empty() {
-        return Err("the store keeps no diff of the call that raised it".to_string());
     }
     let patch = files::Patch::parse(diffs.join("\n")).map_err(crate::fail::Fail::text)?;
     Ok(Diff::from_patch(patch, String::new(), None))

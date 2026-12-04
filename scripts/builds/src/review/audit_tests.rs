@@ -398,3 +398,10 @@ fn the_diff_of_a_call_in_parts_is_each_parts_diff_once() {
     let diff = diff_of_messages(&messages).unwrap();
     assert_eq!(diff.patch.paths(), ["a.rs", "b.rs"]);
 }
+
+#[test]
+fn a_call_with_a_message_that_holds_no_diff_has_no_diff() {
+    let messages = [message_adding("a.rs"), "no diff here".to_string()];
+    let why = diff_of_messages(&messages).err().unwrap();
+    assert!(why.contains("message 2 of the 2"), "{why}");
+}
