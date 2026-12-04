@@ -166,3 +166,76 @@ fn a_steps_busy_cores_are_the_high_percentile_and_the_most_of_its_works_runs() {
         })
     );
 }
+
+/// A cargo run books what its kind's latest measured runs of its repo kept
+/// busy, each over the time cargo ran, in any project's store: the 90th
+/// percentile of the last 20, and no figures for another kind, another repo
+/// or a run with no time.
+#[test]
+fn a_cargo_runs_busy_cores_come_from_the_measured_runs_of_its_kind_and_repo() {
+    use crate::cargo_run::{CargoRun, record_run};
+    use crate::cargo_run_usage::{RunUsage, Used};
+    let scratch = Scratch::new("bookings-cargo-busy");
+    let places = scratch.places();
+    assert_eq!(cargo_busy(&places, "bae", "cargo test").unwrap(), None);
+    let write = |project: &str, at: i64, repo: &str, kind: &str, cpu_ms: u64, wall_ms: u64| {
+        let path = places.lists.join(project).join(crate::db::DATABASE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let run = CargoRun {
+            worktree: "/d/bae".into(),
+            started_at: at,
+            subcommand: Some("test".into()),
+            host: "m1".into(),
+            load: crate::host::Load {
+                cores: 10,
+                one_minute: 1.0,
+            },
+            lock_wait: None,
+            took: std::time::Duration::from_millis(wall_ms),
+            hook_check: None,
+            usage: Some(RunUsage {
+                repo: repo.into(),
+                kind: kind.into(),
+                used: Used { cpu_ms, wall_ms },
+            }),
+        };
+        record_run(
+            &path,
+            &run,
+            &[],
+            &crate::cargo_run_outcome::Outcome::passed(),
+            None,
+        )
+        .unwrap();
+    };
+    // 3.5 cores rounds up to 4; 19 runs of 2 to 5 cores follow.
+    write("one", 1_000_000, "bae", "cargo test", 7_000, 2_000);
+    for at in 1..=19 {
+        write(
+            "two",
+            1_000_000 + at,
+            "bae",
+            "cargo test",
+            (at as u64 % 4 + 2) * 1_000,
+            1_000,
+        );
+    }
+    write("two", 1_000_100, "bae", "cargo clippy", 9_000, 1_000);
+    write("two", 1_000_101, "coven", "cargo test", 9_000, 1_000);
+    write("two", 1_000_102, "bae", "cargo test", 9_000, 0);
+    assert_eq!(
+        cargo_busy(&places, "bae", "cargo test").unwrap(),
+        Some(Busy {
+            work: "cargo test".to_string(),
+            high: 5,
+            most: 5,
+            runs: 20,
+        })
+    );
+    assert_eq!(
+        cargo_busy(&places, "bae", "cargo clippy")
+            .unwrap()
+            .map(|busy| busy.high),
+        Some(9)
+    );
+}

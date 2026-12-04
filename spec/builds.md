@@ -154,30 +154,35 @@ The spec uses these words:
   host.
 - Each step of an app build books the cores that 9 of every 10 of the last 20
   measured runs of its work kept busy at most: a run's CPU time over its time,
-  counting the step's app under test and its simulator device. A step whose work
-  has no measured run, each cargo run and each `builds remote run` job book 1, 2
-  or 4 cores (the person's own job, below, books other numbers). The repo's
+  counting the step's app under test and its simulator device. Each cargo run
+  books the same of the last 20 measured runs of its repo's cargo runs of its
+  kind (its `cores cargo <subcommand>` line): each run's CPU time on the host
+  that ran it, counting cargo, rustc and the test programs, over the time cargo
+  ran there. A step whose work has no measured run, a cargo run whose kind has
+  none or whose caller passes `--cores N`, and each `builds remote run` job book
+  1, 2 or 4 cores (the person's own job, below, books other numbers). The repo's
   `.app-build` lists the number for each kind of job (`cores` lines), or the
   agent passes `--cores N` for a job the repo does not list; builds refuses a
   job with neither and books no default. A job's tools run with that number of
-  cores, also for a step whose booking comes from its measured runs, since those
-  runs used that many. A cargo run that a step started runs inside the step's
-  booking, and fails when it finds that booking without `BUILDS_CORES`. A cargo
-  run books its cores only once it can compile: it first takes a lock on its
-  checkout's build folder, which it keeps until cargo reports it has compiled,
-  so a run that waits for another run's compile in the same folder books no
-  cores while it waits. `builds host list` shows each booking's number, the
-  line, flag or measured runs that gave it, and the cores its tools run with
-  when they differ. A job starts once its host has the cores it books free, or
-  all the cores of a host that has fewer, and the memory it books unbooked. No
-  host keeps a job waiting that its free cores and unbooked memory cover, unless
-  a job ahead of it in line waits for that host. Jobs that wait start in line
-  order, and no job takes a host that a job ahead of it waits for, unless that
-  job waits there only for a thing another job holds that the later job does not
-  use, such as the windows, and still has the cores and the memory it needs
-  there with the later job running, or unless the later job is a simulator step
-  that starts on one of this Mac's booted devices that no job runs in while the
-  job ahead waits only for memory that such devices book (below).
+  cores, also for a step or cargo run whose booking comes from its measured
+  runs, since those runs used that many. A cargo run that a step started runs
+  inside the step's booking, and fails when it finds that booking without
+  `BUILDS_CORES`. A cargo run books its cores only once it can compile: it first
+  takes a lock on its checkout's build folder, which it keeps until cargo
+  reports it has compiled, so a run that waits for another run's compile in the
+  same folder books no cores while it waits. `builds host list` shows each
+  booking's number, the line, flag or measured runs that gave it, and the cores
+  its tools run with when they differ. A job starts once its host has the cores
+  it books free, or all the cores of a host that has fewer, and the memory it
+  books unbooked. No host keeps a job waiting that its free cores and unbooked
+  memory cover, unless a job ahead of it in line waits for that host. Jobs that
+  wait start in line order, and no job takes a host that a job ahead of it waits
+  for, unless that job waits there only for a thing another job holds that the
+  later job does not use, such as the windows, and still has the cores and the
+  memory it needs there with the later job running, or unless the later job is a
+  simulator step that starts on one of this Mac's booted devices that no job
+  runs in while the job ahead waits only for memory that such devices book
+  (below).
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build

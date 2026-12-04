@@ -1018,9 +1018,14 @@ run and every step of an app build reserves some of them before it starts. A
 step of an app build books the cores that 9 of every 10 of the last 20
 measured runs of its work kept busy at most: a run's CPU time over its time,
 counting the step's app under test and its simulator device (`builds item
-times`). A step whose work has no measured run, and every other job, books 1,
-2 or 4: the number that the repo's `.app-build` lists for the job's kind
-(`cores` lines, APP BUILDS) or that the caller passes with `--cores N`. builds
+times`). A `builds cargo` run books the same of the last 20 measured runs of
+its repo's cargo runs of its kind (its `cores cargo <subcommand>` line), each
+run's CPU time on the host that ran it, cargo, rustc and the test programs
+included, over the time cargo ran there, unless the caller passes `--cores N`.
+A step whose work has no measured run, a cargo run whose kind has none, and
+every other job books 1, 2 or 4: the number that the repo's `.app-build` lists
+for the job's kind (`cores` lines, APP BUILDS) or that the caller passes with
+`--cores N`. builds
 refuses a job that has neither, before it reserves anything, and says to add
 the line or pass the flag; it books no default. builds runs the job on a host
 that has the cores it books unreserved (or all the cores of a host that has
@@ -1030,12 +1035,12 @@ free cores than that books the rest too, up to the most cores a measured run
 of its work kept busy, less the cores that the other waiting jobs and the
 builds that wait for an app checkout there will need (what the first step of
 each such build books); a step with no record, and every cargo run, books only
-its number. A job that comes later waits for its cores as any job does. The
+its booking. A job that comes later waits for its cores as any job does. The
 job's tools run with its line's or flag's number of cores, and with the extra
 cores it took: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
 commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
-the test threads. A step whose booking comes from its measured runs keeps its
-line's number for its tools, since those runs used that many. A `builds cargo`
+the test threads. A step or cargo run whose booking comes from its measured
+runs keeps its line's number for its tools, since those runs used that many. A `builds cargo`
 run inside a step reserves nothing more: it finds the step's reservation by the
 process it descends from, and fails, naming the reservation and `BUILDS_CORES`,
 when a script between them dropped the variable or changed it from the cores of

@@ -1,0 +1,114 @@
+//! What a `builds cargo` run that booked its own cores used
+//! (cargo_run_usage.sql): the CPU time of every process cargo started and how
+//! long cargo ran, measured on the host that ran it with the meter that
+//! measures an app build's steps (step_meter.rs).
+//!
+//! A run on this Mac measures itself while cargo runs (`Metered`). A run on
+//! another host starts `builds cargo` there with `MEASURE_VARIABLE`, and that
+//! `builds` measures cargo and prints the figures as a line (`Used::line`),
+//! which the `builds` here reads in cargo's output (cargo_run_outcome.rs
+//! `Watch`) and does not print. A run inside a step's or a job's booking
+//! measures nothing: the step's own meter counts its cargo.
+
+use std::time::Instant;
+
+use rusqlite::{Transaction, params};
+use serde::{Deserialize, Serialize};
+
+use crate::db::Sql;
+use crate::fail::Result;
+
+/// The variable that tells the `builds cargo` that a host runs for a run
+/// here to measure cargo; its value is `1`.
+pub const MEASURE_VARIABLE: &str = "BUILDS_CARGO_MEASURE";
+
+/// The words that start the line of a run's figures.
+pub const MARKER: &str = "builds cargo usage: ";
+
+/// What cargo used on its host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Used {
+    pub cpu_ms: u64,
+    pub wall_ms: u64,
+}
+
+impl Used {
+    /// The line a host prints.
+    pub fn line(&self) -> String {
+        let json = serde_json::to_string(self).expect("the figures serialize");
+        format!("{MARKER}{json}")
+    }
+
+    /// The figures <line> carries, None for a line without `MARKER`, and an
+    /// error for one whose figures do not read.
+    pub fn in_line(line: &str) -> Option<std::result::Result<Used, String>> {
+        let json = line.strip_prefix(MARKER)?;
+        Some(
+            serde_json::from_str(json)
+                .map_err(|error| format!("the run's figures do not read ({error}): {line}")),
+        )
+    }
+}
+
+/// What a run used, with what pools it with other runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunUsage {
+    pub repo: String,
+    /// The kind of the run's `cores` line: `cargo test`.
+    pub kind: String,
+    pub used: Used,
+}
+
+/// A meter on this host's processes, started before cargo.
+pub struct Metered {
+    running: crate::step_meter::Running,
+    began: Instant,
+}
+
+impl Metered {
+    /// Starts measuring the processes <watch> names.
+    pub fn start(watch: crate::step_meter::Watch) -> Result<Metered> {
+        Ok(Metered {
+            running: crate::step_meter::start(watch)?,
+            began: Instant::now(),
+        })
+    }
+
+    /// Looks once more, once cargo has exited and been waited for, and gives
+    /// what it used.
+    pub fn finish(self) -> Result<Used> {
+        let wall_ms = self.began.elapsed().as_millis() as u64;
+        let measured = self.running.finish()?;
+        Ok(Used {
+            cpu_ms: measured.cpu_ms,
+            wall_ms,
+        })
+    }
+}
+
+fn stored(value: u64) -> Result<i64> {
+    match i64::try_from(value) {
+        Ok(stored) => Ok(stored),
+        Err(_) => crate::fail!("{value} is too large to store"),
+    }
+}
+
+/// Records that run <run> used <usage>.
+pub fn record(tx: &Transaction, run: i64, usage: &RunUsage) -> Result<()> {
+    tx.execute(
+        "INSERT INTO builds_cargo_run_usage (run_id, repo, kind, cpu_ms, wall_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            run,
+            usage.repo,
+            usage.kind,
+            stored(usage.used.cpu_ms)?,
+            stored(usage.used.wall_ms)?
+        ],
+    )
+    .sql()?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "cargo_run_usage_tests.rs"]
+mod tests;

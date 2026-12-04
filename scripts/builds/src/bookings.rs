@@ -5,8 +5,10 @@
 //! A step of an app build books the cores that `PERCENTILE` percent of the
 //! last `RECENT` measured runs of its repo's steps that did its work kept
 //! busy at most (`busy`), and a step whose work has no measured run books
-//! its `.app-build` line's number. A `builds cargo` run has no record, and
-//! books its line's or flag's number.
+//! its `.app-build` line's number. A `builds cargo` run books the same of the
+//! last `RECENT` measured runs of its repo's cargo runs of its kind
+//! (`cargo_busy`), and a run whose kind has none books its line's number; a
+//! run with a `--cores` flag books the flag's.
 //!
 //! A step of an app build books the most memory its own processes used in
 //! the last `RECENT` measured runs of its repo's steps that did its work
@@ -22,8 +24,8 @@
 //! A job builds has no record of books the size measured by hand on
 //! 2026-12-03 (`Default`): a Rust test build peaked at 4.2 GB, an iOS compile
 //! at 2 GB, one booted iOS 27 simulator device at about 10 GB while it runs,
-//! and a Gradle daemon at about 3 GB. A `builds cargo` run has no record, and
-//! books that size always.
+//! and a Gradle daemon at about 3 GB. A `builds cargo` run books its memory
+//! that size always.
 
 use std::path::PathBuf;
 
@@ -152,7 +154,7 @@ pub struct Busy {
 /// The cores the steps of <repo> that did <work> kept busy in their latest
 /// measured runs (`Busy`). None when no such step has a measured run.
 pub fn busy(places: &Places, repo: &str, work: &str) -> Result<Option<Busy>> {
-    let mut busy = latest(
+    let kept = latest(
         places,
         &format!(
             "SELECT r.started_at, u.cpu_ms, s.wall_ms
@@ -164,22 +166,55 @@ pub fn busy(places: &Places, repo: &str, work: &str) -> Result<Option<Busy>> {
              ORDER BY r.started_at DESC LIMIT {RECENT}"
         ),
         &[&repo, &work],
-        |row| {
-            let cpu: i64 = row.get(1)?;
-            let wall: i64 = row.get(2)?;
-            Ok((row.get(0)?, (cpu as u64).div_ceil(wall as u64) as u32))
-        },
+        busy_row,
     )?;
-    busy.sort_unstable();
-    let (Some(&most), runs) = (busy.last(), busy.len()) else {
-        return Ok(None);
-    };
-    Ok(Some(Busy {
-        work: work.to_string(),
-        high: percentile(&busy, PERCENTILE),
-        most,
-        runs,
-    }))
+    Ok(Busy::of(work, kept))
+}
+
+/// The cores the `builds cargo` runs of <repo> of kind <kind> (`cargo test`,
+/// the kind of their `cores` line) kept busy in their latest measured runs
+/// (`Busy`), each over the time cargo ran on its host
+/// (cargo_run_usage.sql). None when no such run has a measured use.
+pub fn cargo_busy(places: &Places, repo: &str, kind: &str) -> Result<Option<Busy>> {
+    let kept = latest(
+        places,
+        &format!(
+            "SELECT r.started_at, u.cpu_ms, u.wall_ms
+             FROM builds_cargo_run_usage u
+             JOIN builds_cargo_runs r ON r.id = u.run_id
+             WHERE u.repo = ?1 AND u.kind = ?2 AND u.wall_ms > 0
+             ORDER BY r.started_at DESC LIMIT {RECENT}"
+        ),
+        &[&repo, &kind],
+        busy_row,
+    )?;
+    Ok(Busy::of(kind, kept))
+}
+
+/// The time and the cores kept busy of a row that selects its time, its CPU
+/// time and its wall time, the wall time above 0: the CPU time over the wall
+/// time, rounded up.
+fn busy_row(row: &rusqlite::Row) -> rusqlite::Result<(i64, u32)> {
+    let cpu: i64 = row.get(1)?;
+    let wall: i64 = row.get(2)?;
+    Ok((row.get(0)?, (cpu as u64).div_ceil(wall as u64) as u32))
+}
+
+impl Busy {
+    /// What <kept>, the cores each measured run of <work> kept busy, say;
+    /// None for no run.
+    fn of(work: &str, mut kept: Vec<u32>) -> Option<Busy> {
+        kept.sort_unstable();
+        let (Some(&most), runs) = (kept.last(), kept.len()) else {
+            return None;
+        };
+        Some(Busy {
+            work: work.to_string(),
+            high: percentile(&kept, PERCENTILE),
+            most,
+            runs,
+        })
+    }
 }
 
 /// The memory each warm thing of <host> books: the most each used in the

@@ -53,6 +53,7 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
         lock_wait: None,
         took: std::time::Duration::from_millis(ms),
         hook_check: hook,
+        usage: None,
     };
     crate::cargo_run::record_run(
         &path,
@@ -476,6 +477,7 @@ fn a_failed_cargo_run_that_a_later_run_passed_after_a_fix_shows_as_fixed() {
             lock_wait: None,
             took: std::time::Duration::from_millis(5_000),
             hook_check: None,
+            usage: None,
         },
         &["builds".into()],
         &crate::cargo_run_outcome::Outcome {

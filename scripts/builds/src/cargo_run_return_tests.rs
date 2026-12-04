@@ -17,6 +17,7 @@ fn row(subcommand: &str, crates: &[&str]) -> Returned {
             lock_wait: Some(Duration::from_millis(40)),
             took: Duration::from_millis(1500),
             hook_check: None,
+            usage: None,
         },
         crates: crates.iter().map(|name| name.to_string()).collect(),
         outcome: Outcome::passed(),

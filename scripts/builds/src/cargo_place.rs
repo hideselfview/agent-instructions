@@ -756,8 +756,8 @@ pub fn start<'a>(
 
 /// Runs the started cargo job, passing the output through and giving each
 /// line to <watch>, and returns cargo's exit status with how long cargo
-/// waited for its file locks there. A host that stops answering fails the
-/// command, naming it.
+/// waited for its file locks there and what cargo used there. A host that
+/// stops answering fails the command, naming it.
 pub fn finish(
     job: Job,
     watch: &crate::cargo_run_outcome::Watch,
@@ -765,9 +765,20 @@ pub fn finish(
     let host = job.host_name().to_string();
     let (code, lock_wait) = job.run_timing_locks(watch)?;
     answered(&host, code)?;
+    let used = match watch.used() {
+        Some(Ok(used)) => Some(used),
+        Some(Err(why)) => {
+            note(format!(
+                "builds could not read what cargo used on host {host}: {why}"
+            ));
+            None
+        }
+        None => None,
+    };
     Ok(crate::cargo_run::Exited {
         code,
         lock_wait: Some(lock_wait),
+        used,
     })
 }
 
