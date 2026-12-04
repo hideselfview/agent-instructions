@@ -638,7 +638,7 @@ fn a_format_change_takes_every_earlier_waiter_and_its_records_out_of_the_line() 
         .record_checkout_wait(&ticket.name, &["app-1".to_string()])
         .unwrap();
     std::fs::write(queue.owned_wait_file(30, 1), "m1:app-2").unwrap();
-    let mut pids = queue.drop_waiters().unwrap();
+    let mut pids = drop_waiters_in(&queue.dir).unwrap();
     pids.sort();
     assert_eq!(pids, [20, 30]);
     assert!(queue.order().unwrap().is_empty());
@@ -649,6 +649,27 @@ fn a_format_change_takes_every_earlier_waiter_and_its_records_out_of_the_line() 
         .collect();
     assert!(left.is_empty(), "{left:?}");
     drop(ticket);
+}
+
+/// The install finds each lane's line by its folder, an app's not named for
+/// its platform among them, with no `.app-build` to read, and a volume that
+/// is not mounted holds no line.
+#[test]
+fn a_format_change_empties_the_line_of_every_lane_folder_on_the_volume() {
+    let scratch = Scratch::new("queue-format-change-volume");
+    let places = scratch.places();
+    let dir = places.root.join("demo").join("app-shop.queue");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("order"), "20-1-anywhere\n").unwrap();
+    std::fs::write(dir.join("20-1-anywhere"), "").unwrap();
+    drop_waiters_for_format_change(&places).unwrap();
+    assert!(order_in(&dir).unwrap().is_empty());
+    assert!(!dir.join("20-1-anywhere").exists());
+    let unmounted = crate::places::Places {
+        root: scratch.dir.join("no-volume"),
+        ..places
+    };
+    drop_waiters_for_format_change(&unmounted).unwrap();
 }
 
 #[test]

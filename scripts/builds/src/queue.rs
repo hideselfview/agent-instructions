@@ -435,16 +435,16 @@ impl Queue {
     }
 
     pub fn guard(&self) -> Result<Guard> {
-        guard_at(&self.dir.join(".next"))
+        guard_in(&self.dir)
     }
 
     /// The tickets in line, next first. A write replaces the file whole, so a
     /// read without the guard sees one order or the other.
     pub fn order(&self) -> Result<Vec<String>> {
-        Ok(Self::line_file(&self.dir.join("order"))?.unwrap_or_default())
+        order_in(&self.dir)
     }
 
-    fn line_file(path: &Path) -> Result<Option<Vec<String>>> {
+    pub(crate) fn line_file(path: &Path) -> Result<Option<Vec<String>>> {
         match std::fs::read_to_string(path) {
             Ok(text) => Ok(Some(text.lines().map(str::to_string).collect())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -453,8 +453,7 @@ impl Queue {
     }
 
     fn write_order(&self, order: &[String]) -> Result<()> {
-        let text: String = order.iter().map(|name| format!("{name}\n")).collect();
-        crate::whole_file::write(&self.dir.join("order"), text)
+        write_order_in(&self.dir, order)
     }
 
     /// Each build that waits, next first, with where it may build: each
@@ -514,7 +513,7 @@ impl Queue {
     }
 
     fn checkout_wait_file(&self, ticket: &str) -> PathBuf {
-        self.dir.join(format!(".{ticket}.checkouts"))
+        checkout_wait_file_in(&self.dir, ticket)
     }
 
     /// The checkouts the build tried after its ticket passed the queue.
@@ -545,28 +544,14 @@ impl Queue {
     /// process that is gone names no wait, and is removed.
     pub fn owned_waits(&self) -> Result<Vec<OwnedWaiter>> {
         let mut found = Vec::new();
-        let entries = match std::fs::read_dir(&self.dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(found),
-            Err(error) => fail!("reading {}: {error}", self.dir.display()),
-        };
-        for entry in entries {
-            let entry = entry.context(|| format!("reading {}", self.dir.display()))?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(rest) = name
-                .strip_prefix('.')
-                .and_then(|rest| rest.strip_suffix(".owned"))
-            else {
-                continue;
-            };
-            let Some(pid) = pid_of(rest) else {
-                fail!("{} is no record of a build's wait", entry.path().display());
+        for (path, stem) in owned_wait_records_in(&self.dir)? {
+            let Some(pid) = pid_of(&stem) else {
+                fail!("{} is no record of a build's wait", path.display());
             };
             if !procs::runs(pid) {
-                crate::whole_file::remove_if_present(&entry.path())?;
+                crate::whole_file::remove_if_present(&path)?;
                 continue;
             }
-            let path = entry.path();
             let text =
                 std::fs::read_to_string(&path).context(|| format!("reading {}", path.display()))?;
             let Some((checkout, Ok(cores))) = text
@@ -690,14 +675,7 @@ impl Queue {
     }
 
     fn unlink(&self, name: &str) -> Result<()> {
-        crate::whole_file::remove_if_present(&self.checkout_wait_file(name))?;
-        let path = self.ticket_path(name);
-        match std::fs::remove_file(&path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                fail!("removing {}: {error}", path.display())
-            }
-            _ => Ok(()),
-        }
+        unlink_in(&self.dir, name)
     }
 
     /// Takes <name> out of the order and removes its file: its owner is gone,
@@ -710,37 +688,6 @@ impl Queue {
             self.write_order(&order)?;
         }
         self.unlink(name)
-    }
-
-    /// Takes every build out of the line, with the records of its wait, and
-    /// returns their processes. Install runs this when it changes the state's
-    /// format (`drop_waiters_for_format_change`).
-    fn drop_waiters(&self) -> Result<Vec<i32>> {
-        let _guard = self.guard()?;
-        let order = self.order()?;
-        let mut pids = pids_in(&order);
-        for name in &order {
-            self.unlink(name)?;
-        }
-        self.write_order(&[])?;
-        let entries = match std::fs::read_dir(&self.dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(pids),
-            Err(error) => fail!("reading {}: {error}", self.dir.display()),
-        };
-        for entry in entries {
-            let entry = entry.context(|| format!("reading {}", self.dir.display()))?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(rest) = name
-                .strip_prefix('.')
-                .and_then(|rest| rest.strip_suffix(".owned"))
-            else {
-                continue;
-            };
-            pids.extend(pid_of(rest));
-            crate::whole_file::remove_if_present(&entry.path())?;
-        }
-        Ok(pids)
     }
 
     /// Whether the build behind <mine>, with the tickets <ahead> in front of
@@ -1091,6 +1038,80 @@ pub fn repoint(places: &Places, repo: &str, lane: Lane) -> Result<()> {
     )
 }
 
+/// The guard of the line in the folder <dir> (`Queue::guard`).
+fn guard_in(dir: &Path) -> Result<Guard> {
+    guard_at(&dir.join(".next"))
+}
+
+/// The tickets in the line in the folder <dir> (`Queue::order`).
+fn order_in(dir: &Path) -> Result<Vec<String>> {
+    Ok(Queue::line_file(&dir.join("order"))?.unwrap_or_default())
+}
+
+fn write_order_in(dir: &Path, order: &[String]) -> Result<()> {
+    let text: String = order.iter().map(|name| format!("{name}\n")).collect();
+    crate::whole_file::write(&dir.join("order"), text)
+}
+
+fn checkout_wait_file_in(dir: &Path, ticket: &str) -> PathBuf {
+    dir.join(format!(".{ticket}.checkouts"))
+}
+
+/// Removes the file of the ticket <name> in the line in the folder <dir>,
+/// and the record of the checkouts its build tried.
+fn unlink_in(dir: &Path, name: &str) -> Result<()> {
+    crate::whole_file::remove_if_present(&checkout_wait_file_in(dir, name))?;
+    let path = dir.join(name);
+    match std::fs::remove_file(&path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            fail!("removing {}: {error}", path.display())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Each record in the line's folder <dir> of a build that waits for the
+/// checkout its agent owns (`Queue::record_owned_wait`): its path, and its
+/// name between the dot and `.owned`, which starts with the build's process.
+/// None when the folder is not there.
+fn owned_wait_records_in(dir: &Path) -> Result<Vec<(PathBuf, String)>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => fail!("reading {}: {error}", dir.display()),
+    };
+    let mut records = Vec::new();
+    for entry in entries {
+        let entry = entry.context(|| format!("reading {}", dir.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(stem) = name
+            .strip_prefix('.')
+            .and_then(|rest| rest.strip_suffix(".owned"))
+        {
+            records.push((entry.path(), stem.to_string()));
+        }
+    }
+    Ok(records)
+}
+
+/// Takes every build out of the line in the folder <dir>, with the records
+/// of its wait, and returns their processes
+/// (`drop_waiters_for_format_change`).
+fn drop_waiters_in(dir: &Path) -> Result<Vec<i32>> {
+    let _guard = guard_in(dir)?;
+    let order = order_in(dir)?;
+    let mut pids = pids_in(&order);
+    for name in &order {
+        unlink_in(dir, name)?;
+    }
+    write_order_in(dir, &[])?;
+    for (path, stem) in owned_wait_records_in(dir)? {
+        pids.extend(pid_of(&stem));
+        crate::whole_file::remove_if_present(&path)?;
+    }
+    Ok(pids)
+}
+
 /// Takes every build out of every lane's line, with the records of its wait,
 /// and tells each one's process to read the line again. Install runs this
 /// when it changes the state's format, once every use of the state has ended
@@ -1098,12 +1119,20 @@ pub fn repoint(places: &Places, repo: &str, lane: Lane) -> Result<()> {
 /// earlier builds that waits for an app checkout, which holds no use and
 /// wrote its records in the earlier format. The lane fails when it next reads
 /// the line (install_gate.rs `LaneId::enter`), so it needs no place, and no
-/// builds of the new format reads its records.
+/// builds of the new format reads its records. It finds each line by its
+/// folder in a repo's folder on the volume (lane.rs `queue_dir_name`), so it
+/// reads no repo's `.app-build`; a volume that is not mounted holds no line.
 pub fn drop_waiters_for_format_change(places: &Places) -> Result<()> {
+    if !places.root.is_dir() {
+        return Ok(());
+    }
     for repo in places.repo_folder_names()? {
-        for lane in crate::repo_lanes::with_files(places, &repo)? {
-            let pids = Queue::of(places, &repo, lane).drop_waiters()?;
-            signal_all(&pids, libc::SIGUSR1)?;
+        for name in places.repo_entry_names(&repo)? {
+            let dir = places.root.join(&repo).join(&name);
+            if name.starts_with("app-") && name.ends_with(".queue") && dir.is_dir() {
+                let pids = drop_waiters_in(&dir)?;
+                signal_all(&pids, libc::SIGUSR1)?;
+            }
         }
     }
     Ok(())
