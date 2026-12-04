@@ -32,6 +32,9 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.harness.spinner") {
             ShotStage(ProgressView("Loading").padding())
         },
+        ShotScene(id: "ios.harness.under-player") {
+            ShotStage(UnderPlayer())
+        },
         ShotScene(id: "ios.harness.tall") {
             ShotStage(
                 VStack {
@@ -52,6 +55,26 @@ enum ShotHarnessHost {
         },
         ShotScene(id: "ios.harness-crash.after") { ShotStage(Fields()) },
     ]
+}
+
+/// Rows that scroll under a player drawn over the bottom of their scroll
+/// view, as the library's mini player is.
+struct UnderPlayer: View {
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(1...30, id: \.self) { row in
+                        Text("Row \(row)").frame(height: 40)
+                    }
+                }
+            }
+            Button("Player") {}
+                .frame(maxWidth: .infinity, minHeight: 60)
+                .background(Color.gray)
+                .padding(.bottom, 40)
+        }
+    }
 }
 
 struct Fields: View {
