@@ -2066,10 +2066,11 @@ fn reserve_stopping_within(
     let mut said: Option<i64> = None;
     // Whether the last line said that builds is paused.
     let mut said_paused = false;
+    // The watch starts before the ledger is first read, so a change made
+    // after any reading wakes the next wait, and a lock that a pass watches
+    // keeps its one watching thread through the later passes.
+    let change = crate::lock_wake::Change::start(&dir)?;
     loop {
-        // The watch starts before the ledger is read, so a change made after
-        // the reading wakes the wait.
-        let change = crate::lock_wake::Change::start(&dir)?;
         let memories = read_memories(ask)?;
         let exits: Vec<i32>;
         let unrecorded: Unrecorded;

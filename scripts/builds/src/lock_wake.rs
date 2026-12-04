@@ -346,11 +346,15 @@ impl Change {
 /// A wait for a folder to change or a process to exit, which a signal ends
 /// as it ends the waits above. The watch of the folder starts with
 /// `Change::start`, before the caller reads the state the folder records,
-/// so a change made after that reading is reported whenever it came.
+/// so a change made after that reading is reported whenever it came. One
+/// `Change` serves each wait of a caller that reads the state again after
+/// each one: a change made since the last wait is reported at the next.
 #[cfg(target_os = "macos")]
 pub struct Change {
     wake: Wake,
     _folder: std::os::fd::OwnedFd,
+    /// The lock files a thread of `watch_lock` blocks on now.
+    watched: Arc<Mutex<std::collections::HashSet<PathBuf>>>,
 }
 
 #[cfg(target_os = "macos")]
@@ -385,6 +389,7 @@ impl Change {
         Ok(Change {
             wake,
             _folder: folder_fd,
+            watched: Arc::default(),
         })
     }
 
@@ -392,18 +397,41 @@ impl Change {
     /// lock file, that keeps out <mode>: for a lock that a process holds
     /// whose release changes nothing in the folder. A thread blocks in
     /// `flock` on the file, lets the lock go as soon as it has it, and writes
-    /// a byte to the wait's pipe.
+    /// a byte to the wait's pipe. A path that a thread blocks on already
+    /// gets no second one.
     pub fn watch_lock(&self, path: &std::path::Path, mode: libc::c_int) -> Result<()> {
-        let write = self.wake.notifier()?;
-        let opened = match File::open(path) {
+        let path = path.to_path_buf();
+        if !self
+            .watched
+            .lock()
+            .expect("no panic holding it")
+            .insert(path.clone())
+        {
+            return Ok(());
+        }
+        let unwatch = {
+            let watched = Arc::clone(&self.watched);
+            let path = path.clone();
+            move || {
+                watched.lock().expect("no panic holding it").remove(&path);
+            }
+        };
+        let write = match self.wake.notifier() {
+            Ok(write) => write,
+            Err(error) => {
+                unwatch();
+                return Err(error);
+            }
+        };
+        let opened = match File::open(&path) {
             Ok(opened) => opened,
             Err(error) => {
+                unwatch();
                 // SAFETY: <write> is this wait's own descriptor.
                 unsafe { libc::close(write) };
                 fail!("opening {} to wait for its lock: {error}", path.display());
             }
         };
-        let path = path.to_path_buf();
         std::thread::spawn(move || {
             if let Err(error) = crate::flock::lock_io(&opened, mode) {
                 crate::output::note(format!(
@@ -412,6 +440,9 @@ impl Change {
                 ));
             }
             drop(opened);
+            // Before the byte: the wait that reads the byte may watch the
+            // path again.
+            unwatch();
             // SAFETY: <write> is this thread's own descriptor.
             let sent = unsafe { libc::write(write, [0u8].as_ptr().cast(), 1) };
             let error = std::io::Error::last_os_error();
@@ -465,7 +496,19 @@ impl Change {
             for event in reported {
                 match event.filter {
                     libc::EVFILT_SIGNAL => crate::lock::signal_reported(event.ident as libc::c_int),
-                    libc::EVFILT_VNODE | libc::EVFILT_PROC | libc::EVFILT_READ => changed = true,
+                    libc::EVFILT_VNODE | libc::EVFILT_PROC => changed = true,
+                    libc::EVFILT_READ => {
+                        // The pipe reports while a byte is in it, so the
+                        // next wait would return at once: read every byte.
+                        let mut bytes = [0u8; 64];
+                        // SAFETY: the read end is the wake's own descriptor,
+                        // which does not block.
+                        while unsafe {
+                            libc::read(self.wake.read, bytes.as_mut_ptr().cast(), bytes.len())
+                        } > 0
+                        {}
+                        changed = true;
+                    }
                     _ => {}
                 }
             }
