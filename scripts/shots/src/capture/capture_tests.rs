@@ -164,7 +164,7 @@ fn a_shot_file_no_harness_declares_fails() {
 }
 
 #[test]
-fn clearing_empties_the_platforms_shot_files_and_leaves_other_files() {
+fn clearing_empties_the_platforms_shot_files_and_the_progress_file_and_leaves_other_files() {
     let out = tempfile::tempdir().unwrap();
     write(
         out.path(),
@@ -175,6 +175,7 @@ fn clearing_empties_the_platforms_shot_files_and_leaves_other_files() {
             "Not A Name@macos.json",
             "android.welcome.a@android.png",
             "notes.txt",
+            IOS_PROGRESS_FILE,
         ],
     );
     clear(out.path(), &App::named_for(Platform::Mac), &Apps::default()).unwrap();

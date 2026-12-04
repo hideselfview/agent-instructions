@@ -258,7 +258,9 @@ The spec uses these words:
   dressing, and waits for the keyboard to go down, so no shot contains anything
   of the scene before it. A scene that fails gives its reason and the run goes
   on to the next scene. When the app stops answering, the run launches it again
-  for the scenes it has not shown.
+  for the scenes it has not shown. When the UI test's own process ends and
+  xcodebuild starts the test again, the run fails at once and names the scene
+  the test was on.
 - No agent draws a board or takes a shot itself: it asks builds for the picture
   with `builds shots picture`.
 - `builds land` refuses a branch that changes an app until a passing app build

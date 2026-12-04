@@ -24,6 +24,11 @@ enum ShotRunner {
     /// the capture launches the host again for the scenes it has not shown.
     /// Every selected scene is attempted, and any failure fails the
     /// capture with the full list, so a broken scene is never a silent skip.
+    ///
+    /// The capture names the scene it shoots in `progressFile`, in the
+    /// request's folder, and removes the file when it ends. xcodebuild starts
+    /// a test again when its process ends, as after a crash or a kill, and
+    /// the capture that then finds the file fails at once, naming that scene.
     static func capture(
         _ host: XCUIApplication,
         environment: [String: String] = ProcessInfo.processInfo.environment
@@ -33,6 +38,27 @@ enum ShotRunner {
             at: request.out,
             withIntermediateDirectories: true
         )
+        let progress = request.out.appendingPathComponent(progressFile)
+        if FileManager.default.fileExists(atPath: progress.path) {
+            let scene = try String(contentsOf: progress, encoding: .utf8)
+            throw ShotError.restarted(scene.isEmpty ? nil : scene)
+        }
+        try Data().write(to: progress)
+        let shot = Result {
+            try shootEach(of: host, asked: environment, request, progress)
+        }
+        try FileManager.default.removeItem(at: progress)
+        try shot.get()
+    }
+
+    /// Shoots each scene `asked`, the environment, selects, as `capture`
+    /// says, naming each in `progress` before it shoots it.
+    private static func shootEach(
+        of host: XCUIApplication,
+        asked environment: [String: String],
+        _ request: ShotRequest,
+        _ progress: URL
+    ) throws {
         var launching = environment.filter {
             $0.key.hasPrefix(ShotLaunch.variablePrefix)
         }
@@ -65,6 +91,7 @@ enum ShotRunner {
             unshown = []
             scenes: for (index, id) in ids.enumerated() {
                 do {
+                    try Data(id.utf8).write(to: progress)
                     try shoot(id, of: host, into: request.out)
                 }
                 catch let error as ShotError {
@@ -88,6 +115,12 @@ enum ShotRunner {
         host.terminate()
         guard failures.isEmpty else { throw Failed(failures: failures) }
     }
+
+    /// The file in the request's folder that names the scene the capture
+    /// shoots, while it runs. The checker removes it before each capture
+    /// (`IOS_PROGRESS_FILE` in the shots program), so one a stopped capture
+    /// left never reads as a restart.
+    static let progressFile = "ios-capture-progress"
 
     /// Writes the shot of scene `id`, which `host` shows, into `out`:
     /// waits for the scene to settle, taps what it taps, and writes

@@ -180,12 +180,26 @@ pub(crate) fn taken(
 
 const EXTENSIONS: [&str; 2] = ["png", "json"];
 
-/// Empties `out` of `app`'s shot files, so a capture starts from nothing
-/// and the completeness check sees only what this run wrote. The folder is
-/// shared by every branch built in a checkout; what another branch left behind
-/// would otherwise read as undeclared.
+/// The file in which the ios harness's UI test names the scene it shoots
+/// (ShotRunner.swift `progressFile`), and which it finds at its start when
+/// xcodebuild started it again after its process ended.
+pub(crate) const IOS_PROGRESS_FILE: &str = "ios-capture-progress";
+
+/// Empties `out` of `app`'s shot files and of the ios harness's progress
+/// file, so a capture starts from nothing and the completeness check sees
+/// only what this run wrote. The folder is shared by every branch built in a
+/// checkout; what another branch left behind would otherwise read as
+/// undeclared, and a progress file a stopped capture left would read as a
+/// restart of this one.
 pub(crate) fn clear(out: &Path, app: &App, apps: &Apps) -> Result<(), CaptureError> {
     std::fs::create_dir_all(out).map_err(|e| CaptureError::Directory(out.to_path_buf(), e))?;
+    let progress = out.join(IOS_PROGRESS_FILE);
+    match std::fs::remove_file(&progress) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(CaptureError::Directory(progress, e));
+        }
+        _ => {}
+    }
     let entries =
         std::fs::read_dir(out).map_err(|e| CaptureError::Directory(out.to_path_buf(), e))?;
     for entry in entries {

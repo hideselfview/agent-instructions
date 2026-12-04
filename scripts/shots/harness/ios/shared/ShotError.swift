@@ -10,6 +10,10 @@ enum ShotError: Error, CustomStringConvertible {
     case offScreen(String, CGSize, CGSize)
     /// The shots host app showed no mark for what the UI test waited on.
     case noMark(String)
+    /// The UI test's process ended while it shot the scene it names, or
+    /// before it shot any when it names none, and xcodebuild started the
+    /// test again.
+    case restarted(String?)
     /// The shots host app ended, such as by a crash, before it showed a mark
     /// for what the UI test waited on.
     case hostEnded(String)
@@ -45,6 +49,13 @@ enum ShotError: Error, CustomStringConvertible {
         case .noMark(let what):
             "the shots host app showed no mark for \(what) within "
                 + "\(HangGuard.duration)"
+        case .restarted(let scene):
+            "the shots' UI test process ended while it shot "
+                + (scene.map { "scene \($0)" } ?? "no scene yet")
+                + ", and xcodebuild started the test again, so the capture "
+                + "stops instead of taking the shots again; xcodebuild's "
+                + "lines before \"Restarting after unexpected exit\" say why "
+                + "the process ended"
         case .hostEnded(let what):
             "the shots host app ended before it showed a mark for \(what)"
         case .hostFailed(let what, let why):

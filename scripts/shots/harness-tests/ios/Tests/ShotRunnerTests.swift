@@ -180,6 +180,30 @@ final class ShotRunnerTests: XCTestCase {
         )
     }
 
+    func testACaptureXcodebuildStartedAgainFailsNamingTheSceneItWasOn()
+        throws
+    {
+        try Data("ios.harness.alert".utf8)
+            .write(to: out.appendingPathComponent(ShotRunner.progressFile))
+        XCTAssertThrowsError(try capture("=ios.harness.form")) { error in
+            XCTAssertTrue(
+                "\(error)".contains("while it shot scene ios.harness.alert"),
+                "\(error)"
+            )
+        }
+        XCTAssertEqual(try written(), [])
+    }
+
+    func testACaptureLeavesNoProgressFile() throws {
+        try capture("=ios.harness.form")
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: out.appendingPathComponent(ShotRunner.progressFile)
+                    .path
+            )
+        )
+    }
+
     func testASceneThatTapsShootsWhatTheTapOpens() throws {
         try capture("=ios.harness.menu")
         let list = try list("ios.harness.menu")
