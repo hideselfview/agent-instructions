@@ -1406,7 +1406,10 @@ one reviewer, in a read-only checkout of the reviewed commit, with the group's
 rules, the project's projects/<project>.md and the brief of the first --item
 that has one. Codex reviews in a Codex session, Claude otherwise; --reviewer
 overrides that. A reviewer raises findings only on lines the changes add or
-remove. A group that has open findings reads every changed file, since a fix
+remove, and it reads the definitions of what the changed lines call and the
+callers of each function the change adds or changes, and raises a finding on
+the changed line when the change does not fit them. A group that has open
+findings reads every changed file, since a fix
 may be anywhere, judges each of its open findings, and says why it keeps each
 one open. A closed finding goes back to its group when the branch later
 changes a path that the fix changed: the group closes it again or reopens it.

@@ -60,7 +60,9 @@ fn the_system_prompt_holds_the_shared_part_and_the_message_holds_the_change() {
         assert!(first.system.contains(part), "{part}");
     }
     assert!(!first.system.contains("+x") && !first.system.contains("let x = 1"));
-    assert!(first.system.contains("open it before judging"));
+    assert!(first.system.contains(
+        "search the repository for the callers of each function the change adds or changes"
+    ));
     for prompt in [&first.system, &second.system] {
         assert!(prompt.contains("Use the old file's line number when you quote removed code."));
     }

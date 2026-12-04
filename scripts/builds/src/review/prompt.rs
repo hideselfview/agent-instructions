@@ -271,7 +271,7 @@ pub fn group_part(input: &Input) -> String {
         );
     }
     out.push_str("- Give the line where the quote starts in the new file. Use the old file's line number when you quote removed code.\n");
-    out.push_str("- When a site's verdict depends on a function or file outside the diff, open it before judging.\n");
+    out.push_str("- Read the code around the change before you judge it. Open the definition of each function, type and value that a changed line calls or reads, and search the repository for the callers of each function the change adds or changes. For each argument or value the changed code relies on, follow it up the callers to where it is made, and say in the problem what range of values that code can give it. Judge whether the changed line fits that code, not only whether it is right alone. A value the changed line assumes is bounded or valid that a caller does not bound or check, or a callee whose contract the changed line breaks, is a finding on the changed line, and the problem names the caller or callee. The changed line stays the finding's `file` and `line`, though the code that does not fit it is elsewhere.\n");
     if group.commit_text {
         out.push_str(&format!(
             "- The diff holds the change's commit messages as one more file that the diff adds, {}. The repository holds no such file.\n",

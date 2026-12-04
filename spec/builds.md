@@ -272,6 +272,11 @@ The spec uses these words:
   lands it. One reviewer per group of rules reads the committed changes since
   the last review. A rebase that keeps every line the branch changes keeps its
   review.
+- A reviewer reads the definitions of what the changed lines call and the
+  callers of each function the change adds or changes, and judges whether the
+  change fits them. It raises a finding on the changed line when a value the
+  line assumes bounded is not bounded by a caller, or the line breaks a callee's
+  contract.
 - A review checks code and whether text is accurate, never word choice, grammar
   or style. The person reviews copy by hand.
 - A review reads design files only under the rules about how a screen, board or
