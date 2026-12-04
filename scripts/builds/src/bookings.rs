@@ -1,6 +1,12 @@
-//! The memory that each job and each warm thing books on its host
+//! The cores and memory that each job and each warm thing books on its host
 //! (reservations.rs), from what builds measured them to use: each app build
 //! step's record (app_build_step_usage.sql), in every project's store.
+//!
+//! A step of an app build books the cores that `PERCENTILE` percent of the
+//! last `RECENT` measured runs of its repo's steps that did its work kept
+//! busy at most (`busy`), and a step whose work has no measured run books
+//! its `.app-build` line's number. A `builds cargo` run has no record, and
+//! books its line's or flag's number.
 //!
 //! A step of an app build books the most memory its own processes used in
 //! the last `RECENT` measured runs of its repo's steps that did its work
@@ -119,11 +125,33 @@ pub fn step(places: &Places, repo: &str, work: &str, job: Job) -> Result<u64> {
     Ok(own.into_iter().max().unwrap_or_else(|| by_hand(job)))
 }
 
-/// The most cores the steps of <repo> that did <work> kept busy in their
-/// latest measured runs: a step's CPU time over its time, rounded up. None
-/// when no such step has a measured run.
-pub fn busy_cores(places: &Places, repo: &str, work: &str) -> Result<Option<u32>> {
-    let busy = latest(
+/// Of the latest measured runs of a work, the share in percent that kept at
+/// most its booking's cores busy (`Busy::high`): a step books what most of
+/// its work's runs kept busy, and takes the cores a host would leave idle
+/// for its busiest runs (reservations.rs `start_cores`).
+const PERCENTILE: usize = 90;
+
+/// The cores the steps of a repo that did one work kept busy in their latest
+/// measured runs, each run's CPU time over its time, rounded up. The CPU
+/// time counts every process of the step, its app under test and its
+/// simulator device included (app_build_step_usage.sql).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Busy {
+    /// The work, as its steps record it: `step macos-tests`.
+    pub work: String,
+    /// The cores that `PERCENTILE` percent of the runs kept busy at most,
+    /// which a step of the work books.
+    pub high: u32,
+    /// The most cores a run kept busy.
+    pub most: u32,
+    /// How many measured runs these figures read.
+    pub runs: usize,
+}
+
+/// The cores the steps of <repo> that did <work> kept busy in their latest
+/// measured runs (`Busy`). None when no such step has a measured run.
+pub fn busy(places: &Places, repo: &str, work: &str) -> Result<Option<Busy>> {
+    let mut busy = latest(
         places,
         &format!(
             "SELECT r.started_at, u.cpu_ms, s.wall_ms
@@ -140,7 +168,19 @@ pub fn busy_cores(places: &Places, repo: &str, work: &str) -> Result<Option<u32>
             Ok((row.get(0)?, (cpu as u64).div_ceil(wall as u64) as u32))
         },
     )?;
-    Ok(busy.into_iter().max())
+    busy.sort_unstable();
+    let (Some(&most), runs) = (busy.last(), busy.len()) else {
+        return Ok(None);
+    };
+    // The nearest rank: the smallest value that at least PERCENTILE percent
+    // of the runs reach or stay under.
+    let rank = (runs * PERCENTILE).div_ceil(100);
+    Ok(Some(Busy {
+        work: work.to_string(),
+        high: busy[rank - 1],
+        most,
+        runs,
+    }))
 }
 
 /// The memory each warm thing of <host> books: the most each used in the

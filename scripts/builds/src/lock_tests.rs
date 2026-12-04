@@ -1327,6 +1327,82 @@ fn the_stop_script_kills_the_daemons_of_builds_and_fails_when_ps_fails() {
     assert!(!run("", 1));
 }
 
+/// A step whose work has measured runs books the cores they kept busy, and
+/// its tools keep its line's number; the person's `--cores` still decides
+/// the booking of a step of the person's run outside the simulator.
+#[test]
+fn a_step_with_measured_runs_books_what_they_kept_busy() {
+    let scratch = Scratch::new("lock-step-measured");
+    let places = scratch.places();
+    let path = places.lists.join("demo").join(crate::db::DATABASE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    drop(crate::db::open(&path, crate::db::Make::Allowed).unwrap());
+    // A run of 1 second whose processes used 7 seconds of CPU.
+    let usage = crate::app_build_step_usage::StepUsage {
+        host: "m1".to_string(),
+        cpu_ms: 7_000,
+        peak_bytes: 1,
+        device: None,
+        gradle: None,
+    };
+    let run = crate::app_timing::RunRecord {
+        started_at: 1_000_000,
+        repo: "demo".to_string(),
+        lane: Lane::MAC,
+        checkout: "side-1".to_string(),
+        built_ref: "branch".to_string(),
+        requested_commit: None,
+        built_commit: None,
+        who: None,
+        wait_ms: 0,
+        outcome: crate::run_end::RunEnd::Passed,
+        load: None,
+        steps: vec![crate::app_timing::StepRecord {
+            name: "test".to_string(),
+            kind: crate::app_timing::StepKind::Step,
+            work: Some("step test".to_string()),
+            started_at: 1_000_000,
+            wall_ms: 1_000,
+            at_merge_base: None,
+            result: crate::app_timing::StepResult::Passed,
+            shots: None,
+            usage: Some(usage),
+        }],
+        base: None,
+    };
+    crate::app_timing::record(&path, &run).unwrap();
+    let booking = crate::reservations::Booking::flagged(4).unwrap();
+    let ask = |job| StepAsk {
+        step: "test",
+        work: "step test",
+        job,
+        booking: &booking,
+        things: crate::reservations::Things::default(),
+    };
+    use crate::reservations::Job;
+    let asked = ask(Job::Xcodebuild).need(&places, "demo", None).unwrap();
+    assert_eq!(
+        (
+            asked.booking.cores,
+            asked.booking.tools,
+            asked.need.cores,
+            asked.busy_at_most
+        ),
+        (7, 4, 7, Some(7))
+    );
+    assert_eq!(asked.booking.from, "1 measured run of step test");
+    let person = Some(crate::reservations::Person {
+        cores: std::num::NonZeroU32::new(8),
+    });
+    let theirs = ask(Job::Xcodebuild).need(&places, "demo", person).unwrap();
+    assert_eq!((theirs.booking.cores, theirs.busy_at_most), (8, None));
+    let in_simulator = ask(Job::Simulator).need(&places, "demo", person).unwrap();
+    assert_eq!(
+        (in_simulator.booking.cores, in_simulator.need.cores),
+        (7, 1)
+    );
+}
+
 /// A step of the person's run books the run's `--cores`, but one in the
 /// simulator, which books for its device and asks for 1 core; any other
 /// run's step asks for its own booking.
@@ -1346,8 +1422,8 @@ fn a_step_of_the_persons_run_asks_for_the_runs_cores() {
         cores: std::num::NonZeroU32::new(8),
     });
     let cores = |job, person| {
-        let (booked, need) = ask(job).need(&places, "demo", person).unwrap();
-        (booked.cores, need.cores)
+        let asked = ask(job).need(&places, "demo", person).unwrap();
+        (asked.booking.cores, asked.need.cores)
     };
     use crate::reservations::Job;
     assert_eq!(cores(Job::Xcodebuild, None), (4, 4));

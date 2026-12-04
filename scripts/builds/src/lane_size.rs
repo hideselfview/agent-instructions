@@ -99,6 +99,12 @@ struct Fit {
 /// How long the removal record keeps a removal.
 const REMOVED_KEPT_SECONDS: i64 = 12 * 3600;
 
+/// The unreserved cores a host needs to take a new checkout while builds
+/// wait (`Room::Required`), or all of its cores when it has fewer: most
+/// steps book at least as many, so a host with fewer would only make the new
+/// checkout's builds wait.
+const CHECKOUT_CORES: u32 = 2;
+
 /// About how much disk one built checkout of <lane> takes. On the M1 on
 /// 2026-11-16, a mac lane checkout held 22 GiB (target-macos 9.0, bae-macos
 /// 10.1, BaeKit 1.7, target 0.7) and an android lane checkout 10 GiB
@@ -592,7 +598,7 @@ struct Judged<'a> {
 /// The hosts that may take a checkout of <lane>, the one with the most
 /// unreserved cores first: of the hosts in <probes>, those that answer, take
 /// jobs, are Macs, are not in `refusing`, have
-/// the cores that a job starts with unreserved (`reservations::LEAST`) when
+/// `CHECKOUT_CORES` unreserved when
 /// `room` requires it, and would keep their free disk above <floor_kib> with one more
 /// checkout of the lane, which takes only what its clone does not share
 /// (`new_checkout_kib`) on a host in `cloning`. With them, what each other
@@ -629,7 +635,7 @@ fn fitting_hosts(
             host: host.name.clone(),
             cores: probe.cores,
         }
-        .request(reservations::LEAST);
+        .request(CHECKOUT_CORES);
         if probe.platform.os != crate::host_platform::Os::Mac {
             lacks.push(format!(
                 "{} runs {}, and app builds run only on a Mac",
@@ -643,7 +649,7 @@ fn fitting_hosts(
             ));
         } else if room == Room::Required && free < need {
             lacks.push(format!(
-                "{} has {free} of {} cores unreserved, under the {need} that a job of the {} lane starts with",
+                "{} has {free} of {} cores unreserved, under the {need} that a new checkout of the {} lane needs",
                 host.name,
                 probe.cores,
                 lane.word()

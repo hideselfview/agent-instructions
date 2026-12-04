@@ -328,31 +328,50 @@ pub struct StepAsk<'a> {
     pub things: crate::reservations::Things,
 }
 
+/// What a step books and asks its host's record for (`StepAsk::need`).
+pub struct StepNeed {
+    pub booking: crate::reservations::Booking,
+    pub need: crate::reservations::Need,
+    /// The most cores the step's work kept busy in its measured runs, up to
+    /// which the step takes cores its host would leave idle
+    /// (`reservations::Ask::busy_at_most`); None for a step of the
+    /// person's run, and for a step whose work has no measured run.
+    pub busy_at_most: Option<u32>,
+}
+
 impl StepAsk<'_> {
     /// What the step books in <repo>, in a run that <person>
     /// marks as the person's, if it does: its booking, which in the
     /// person's run is the run's `--cores` for any step but one in the
-    /// simulator, which books for its device; and what it asks for (`Need`):
-    /// the cores `reserve` asks for (`Job::asked_cores`), the memory the
-    /// step books (bookings.rs `step`) and its things.
+    /// simulator, which books for its device, and otherwise the cores its
+    /// work's measured runs kept busy (bookings.rs `busy`), or its line's
+    /// number when they have none; and what it asks for (`Need`): the cores
+    /// `reserve` asks for (`Job::asked_cores`), the memory the step books
+    /// (bookings.rs `step`) and its things.
     pub fn need(
         &self,
         places: &Places,
         repo: &str,
         person: Option<crate::reservations::Person>,
-    ) -> Result<(crate::reservations::Booking, crate::reservations::Need)> {
-        let booking = match person.and_then(|person| person.cores) {
-            Some(cores) if self.job != crate::reservations::Job::Simulator => {
+    ) -> Result<StepNeed> {
+        let busy = crate::bookings::busy(places, repo, self.work)?;
+        let booking = match (person.and_then(|person| person.cores), &busy) {
+            (Some(cores), _) if self.job != crate::reservations::Job::Simulator => {
                 crate::reservations::Booking::flagged_for_person(cores)
             }
-            _ => self.booking.clone(),
+            (_, Some(busy)) => crate::reservations::Booking::measured(self.booking, busy),
+            (_, None) => self.booking.clone(),
         };
         let need = crate::reservations::Need {
             cores: self.job.asked_cores(person.is_some(), booking.cores),
             memory: crate::bookings::step(places, repo, self.work, self.job)?,
             things: self.things,
         };
-        Ok((booking, need))
+        Ok(StepNeed {
+            booking,
+            need,
+            busy_at_most: busy.filter(|_| person.is_none()).map(|busy| busy.most),
+        })
     }
 }
 
@@ -487,9 +506,7 @@ impl Held {
         ask: StepAsk,
         host: &crate::host::Host,
     ) -> Result<Option<crate::reservations::Reservation>> {
-        let StepAsk {
-            step, work, job, ..
-        } = ask;
+        let StepAsk { step, job, .. } = ask;
         let priority = if self.takes.first {
             crate::reservations::Priority::Person
         } else {
@@ -499,17 +516,18 @@ impl Held {
             }
         };
         let what = job_what(&self.repo, &self.checkout, step);
-        let (booking, need) = ask.need(&self.places, &self.repo, self.person)?;
+        let StepNeed {
+            booking,
+            need,
+            busy_at_most,
+        } = ask.need(&self.places, &self.repo, self.person)?;
         let stopper = crate::job_signal::Over::on(&self.places, &self.ssh, host);
         crate::reservations::reserve(
             &self.places,
             &crate::reservations::Ask {
                 job,
                 booking: &booking,
-                busy_at_most: match self.person {
-                    Some(_) => None,
-                    None => crate::bookings::busy_cores(&self.places, &self.repo, work)?,
-                },
+                busy_at_most,
                 memory: need.memory,
                 things: need.things,
                 standing: crate::reservations::Standing::of(priority, self.person.is_some()),

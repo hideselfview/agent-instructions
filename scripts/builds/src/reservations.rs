@@ -1,18 +1,20 @@
 //! Each host's record of what it has and who holds it: its cores, its
 //! memory, each of its simulator devices by name, its Gradle daemons and its
 //! windows. Every `builds cargo` run and every step of an app build asks the
-//! record once for everything it needs (`Ask`): the cores its `.app-build`
-//! lists for its kind of job or that its caller passes (`Booking`), the
-//! memory its kind of job books (bookings.rs), and the things it uses
-//! (`Things`): a simulator device, the Gradle daemons, the windows. It gets
-//! all of them at once on one host, or it waits holding none of them. It
-//! runs capped to the cores it got: cargo's `-j`, the test threads, and
+//! record once for everything it needs (`Ask`): its cores (`Booking`), which
+//! for a step are what the measured runs of its work kept busy (bookings.rs
+//! `busy`) and otherwise the number its `.app-build` lists for its kind of
+//! job or that its caller passes, the memory its kind of job books
+//! (bookings.rs), and the things it uses (`Things`): a simulator device, the
+//! Gradle daemons, the windows. It gets all of them at once on one host, or
+//! it waits holding none of them. Its tools run capped to the cores of its
+//! line or flag (`Booking::tools_with`): cargo's `-j`, the test threads, and
 //! `BUILDS_CORES` for the commands of a step, which pass it to xcodebuild's
 //! `-jobs` and Gradle's `--max-workers`. No load average decides anything.
 //!
-//! A host admits a job when it has `LEAST` cores unreserved (the job
-//! reserves up to the number it asks for, or more for a step that its
-//! recorded runs show can use the cores no one else will need, `start_cores`), when the memory booked there with
+//! A host admits a job when it has the cores the job asks for unreserved
+//! (the job reserves them, or more for a step that its recorded runs show
+//! can use the cores no one else will need, `start_cores`), when the memory booked there with
 //! the job's still fits in the memory the host can book, and when each thing
 //! the job uses is free. The memory the host can book is its memory less the
 //! reserve that macOS and the person's own apps use, which builds reads live
@@ -113,13 +115,19 @@ pub const BOOKABLE: [u32; 3] = [1, 2, 4];
 /// it may take: as many as a step books at most.
 const QUEUED_BUILD_CORES: u32 = BOOKABLE[2];
 
-/// The cores a job books, and where the number came from, for the lines that
-/// name each booking.
+/// The cores a job books, the cores its tools run with, and where the
+/// number came from, for the lines that name each booking.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Booking {
     pub cores: u32,
+    /// The cores its tools run with when the job gets the cores it books
+    /// (`tools_with`): the number of its line or flag. A step whose booking
+    /// comes from its measured runs books what those runs kept busy, its app
+    /// under test and its simulator device included, and its tools keep its
+    /// line's number, since the measured runs used that many.
+    pub tools: u32,
     /// What gave the number: the `.app-build` line (`cores step macos-tests
-    /// 4`) or the flag (`--cores 2`).
+    /// 4`), the flag (`--cores 2`), or the measured runs of the step's work.
     pub from: String,
 }
 
@@ -130,7 +138,34 @@ impl Booking {
         if !BOOKABLE.contains(&cores) {
             fail!("{from} books {cores} cores; a job books 1, 2 or 4");
         }
-        Ok(Booking { cores, from })
+        Ok(Booking {
+            cores,
+            tools: cores,
+            from,
+        })
+    }
+
+    /// The booking of a step whose line books <line> and whose work's
+    /// measured runs kept <busy> cores busy (bookings.rs `Busy`): their high
+    /// percentile, at least 1, for the tools of <line>.
+    pub fn measured(line: &Booking, busy: &crate::bookings::Busy) -> Booking {
+        Booking {
+            cores: busy.high.max(1),
+            tools: line.tools,
+            from: format!(
+                "{} of {}",
+                crate::text::plural(busy.runs, "measured run"),
+                busy.work
+            ),
+        }
+    }
+
+    /// The cores the job's tools run with when it got <got> cores: `tools`,
+    /// with the cores it got past its booking, or less the cores it got
+    /// short of it, and at least 1 when it got any.
+    pub fn tools_with(&self, got: u32) -> u32 {
+        let tools = (self.tools + got).saturating_sub(self.cores);
+        if got == 0 { 0 } else { tools.max(1) }
     }
 
     /// The booking of the `.app-build` line `cores <kind> <name> <cores>`.
@@ -143,6 +178,7 @@ impl Booking {
     pub fn none(from: &str) -> Booking {
         Booking {
             cores: 0,
+            tools: 0,
             from: from.to_string(),
         }
     }
@@ -157,6 +193,7 @@ impl Booking {
     pub fn flagged_for_person(cores: std::num::NonZeroU32) -> Booking {
         Booking {
             cores: cores.get(),
+            tools: cores.get(),
             from: format!("`--person --cores {cores}`"),
         }
     }
@@ -218,10 +255,6 @@ pub const VARIABLE: &str = "BUILDS_CORES";
 /// How often a waiting job says that it still waits. A step's time limit
 /// counts from its last output, so a job in line is not a stuck one.
 const SAY_EVERY_SECONDS: i64 = 60;
-
-/// The fewest cores a job starts with. A job of fewer cores than that asks
-/// for what it asks, and a host with fewer cores than that gives its own.
-pub const LEAST: u32 = 2;
 
 /// What a job is, which sets how many cores it asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -422,12 +455,6 @@ impl Capacity {
         }
         cores.min(self.cores).max(1)
     }
-
-    /// The fewest cores a job that asks for <cores> starts with on this host:
-    /// `LEAST`, or the job's request when that is fewer.
-    pub fn least(&self, cores: u32) -> u32 {
-        self.request(cores).min(LEAST)
-    }
 }
 
 /// What a job asks a host for: the cores it asks for, the memory its own
@@ -577,6 +604,8 @@ pub struct Reservation {
     path: PathBuf,
     pub host: String,
     pub cores: u32,
+    /// The cores its tools run with (`Booking::tools_with`).
+    pub tools: u32,
     /// The locks of its things.
     holds: Holds,
     /// When the job's commands stood still while a person's job had its
@@ -599,11 +628,12 @@ impl Reservation {
         id_of(&self.path)
     }
 
-    /// The variables that give the job's commands its cores (`VARIABLE`) and
-    /// mark its processes as the job's (job_signal.rs `VARIABLE`).
+    /// The variables that give the job's commands the cores its tools run
+    /// with (`VARIABLE`) and mark its processes as the job's (job_signal.rs
+    /// `VARIABLE`).
     pub fn variables(&self) -> [(&'static str, String); 2] {
         [
-            (VARIABLE, self.cores.to_string()),
+            (VARIABLE, self.tools.to_string()),
             (crate::job_signal::VARIABLE, self.id()),
         ]
     }
@@ -660,7 +690,7 @@ impl Reservation {
         ));
         std::fs::write(
             &path,
-            format!("{host}\t{cores}\t0\trun\t\t\t\ta test\t\ta test\tnormal\t0\t\n"),
+            format!("{host}\t{cores}\t{cores}\t0\trun\t\t\t\ta test\t\ta test\tnormal\t0\t\n"),
         )
         .unwrap();
         Reservation::for_test(path, host, cores)
@@ -674,6 +704,7 @@ impl Reservation {
             path,
             host: host.to_string(),
             cores,
+            tools: cores,
             holds: Holds::default(),
             lowered: false,
             suspended: Arc::new(Suspended::default()),
@@ -953,6 +984,9 @@ pub struct Held {
     pub id: String,
     pub host: String,
     pub cores: u32,
+    /// The cores its job's tools run with (`Booking::tools_with`), which its
+    /// commands get in `VARIABLE`.
+    pub tools: u32,
     /// What it holds its things for.
     pub uses: Use,
     /// The things it holds.
@@ -976,9 +1010,10 @@ impl Held {
     fn record(&self) -> String {
         let (uses, memory) = self.uses.fields();
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             self.host,
             self.cores,
+            self.tools,
             memory,
             uses,
             self.named.devices.join(","),
@@ -1181,6 +1216,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                 [
                     host,
                     cores,
+                    tools,
                     memory,
                     uses,
                     devices,
@@ -1194,7 +1230,9 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     suspension,
                 ],
             ) => {
-                let (Ok(cores), Ok(started)) = (cores.parse(), started.parse()) else {
+                let (Ok(cores), Ok(tools), Ok(started)) =
+                    (cores.parse(), tools.parse(), started.parse())
+                else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
                 let (Some(priority), Some(suspension), Some(uses), Some(window)) = (
@@ -1210,6 +1248,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     id: id_of(&path),
                     host: host.to_string(),
                     cores,
+                    tools,
                     uses,
                     named: Named {
                         devices: names_in(devices),
@@ -1528,10 +1567,10 @@ impl<'a> HostNow<'a> {
     }
 
     /// Whether a job of <cores> whose processes and things book <load> has
-    /// room: the host has the cores it starts with (`Capacity::least`) and
-    /// the memory (`memory_fits`).
+    /// room: the host has the cores it asks for unreserved
+    /// (`Capacity::request`) and the memory (`memory_fits`).
     fn fits(&self, cores: u32, load: Load) -> bool {
-        self.free >= self.host.least(cores) && self.memory_fits(load)
+        self.free >= self.host.request(cores) && self.memory_fits(load)
     }
 
     /// Whether a job that asks for <need> has room there now: `fits`, with
@@ -1624,7 +1663,7 @@ impl<'a> HostNow<'a> {
         let waiter_device = waiter.things.simulator.then(|| devices.next()).flatten();
         let ask_device = need.things.simulator.then(|| devices.next()).flatten();
         let cores_kept = self.free.saturating_sub(self.host.request(need.cores))
-            >= self.host.least(waiter.cores);
+            >= self.host.request(waiter.cores);
         let memory_kept = self.booked(&[
             Load {
                 memory: waiter.memory,
@@ -1697,7 +1736,7 @@ impl<'a> HostNow<'a> {
     /// it would not fit even with all of their footprint freed.
     fn waits_for_idle_memory(&self, need: Need) -> bool {
         if !self.yields_idle_devices()
-            || self.free < self.host.least(need.cores)
+            || self.free < self.host.request(need.cores)
             || self.waits_for(need.things) != Things::default()
         {
             return false;
@@ -1904,9 +1943,9 @@ fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Resul
 
 /// Where <ask> goes, out of <hosts> that no job ahead in line keeps it off,
 /// and what it got there: the host, the cores reserved on it and its things.
-/// A host has room when it has `Capacity::least` cores unreserved and the
-/// memory for the job (`HostNow::fits`), and the job reserves the cores it
-/// asks for, or the host's unreserved cores when they are fewer. The job
+/// A host has room when it has the cores the job asks for unreserved and
+/// the memory for the job (`HostNow::fits`), and the job reserves those
+/// cores. The job
 /// tries the preferred host first when it has room for the whole request,
 /// then the hosts with room by their unreserved cores, the most first (the
 /// first in the order of the hosts on a tie), and goes to the first whose
@@ -1947,14 +1986,14 @@ fn place(
     Ok(Err(unrecorded))
 }
 
-/// The cores <ask> reserves on <now>'s host: what it asks for, or the host's
-/// unreserved cores when they are fewer, and, for a job whose recorded runs
-/// kept more busy (`Ask::busy_at_most`), the unreserved cores past those and
-/// the <wanted> cores that the other waiting jobs and the builds that wait
-/// for an app checkout will need there, up to that many. A job that comes
-/// later waits for its cores as any job does: no running job shrinks.
+/// The cores <ask> reserves on <now>'s host, which has room for it: what it
+/// asks for, and, for a job whose recorded runs kept more busy
+/// (`Ask::busy_at_most`), the unreserved cores past those and the <wanted>
+/// cores that the other waiting jobs and the builds that wait for an app
+/// checkout will need there, up to that many. A job that comes later waits
+/// for its cores as any job does: no running job shrinks.
 fn start_cores(now: &HostNow, ask: &Ask, wanted: u32) -> u32 {
-    let asked = now.host.request(ask.cores()).min(now.free);
+    let asked = now.host.request(ask.cores());
     let Some(most) = ask.busy_at_most else {
         return asked;
     };
@@ -2329,6 +2368,7 @@ impl Reservation {
             path,
             host: held.host.clone(),
             cores: held.cores,
+            tools: held.tools,
             holds,
             lowered,
             suspended,
@@ -2498,6 +2538,7 @@ fn reserve_stopping_within(
                         id,
                         host: host.clone(),
                         cores,
+                        tools: ask.booking.tools_with(cores),
                         uses: Use::Run { memory: ask.memory },
                         named: holds.named(ask.things.window),
                         what: ask.what.to_string(),
@@ -2827,6 +2868,7 @@ fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reser
         id: format!("{pid}.{number}"),
         host: host.to_string(),
         cores: 0,
+        tools: 0,
         uses: Use::Upkeep,
         named: holds.named(None),
         what: what.to_string(),
@@ -2841,6 +2883,7 @@ fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reser
         path,
         host: host.to_string(),
         cores: 0,
+        tools: 0,
         holds,
         suspended: Arc::new(Suspended::default()),
         lowered: false,
@@ -2941,8 +2984,9 @@ impl<'a> Shown<'a> {
 /// of what it can book when the caller read it, and what holds them, the
 /// devices no job runs in among them: "m1 has 8 of 10 cores reserved and
 /// 41.3G of its 52.0G of bookable memory booked (bae's mac-1, step test: 4
-/// cores from `cores step test 4`, 2.0G, and builds-1; builds-2: idle,
-/// 11.3G)".
+/// cores from `cores step test 4`, 2.0G, and builds-1; bae's mac-2, step
+/// macos-tests: 7 cores from 20 measured runs of step macos-tests (its tools
+/// run with 4), 2.0G; builds-2: idle, 11.3G)".
 fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
     let reserved = ledger.reserved_on();
     shown
@@ -2967,9 +3011,14 @@ fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
                         held.what,
                         match held.uses {
                             Use::Run { memory } => format!(
-                                "{} from {}, {}",
+                                "{} from {}{}, {}",
                                 crate::text::counted(held.cores as usize, "core", "cores"),
                                 held.from,
+                                if held.tools == held.cores {
+                                    String::new()
+                                } else {
+                                    format!(" (its tools run with {})", held.tools)
+                                },
                                 crate::text::human_bytes(memory)
                             ),
                             Use::Upkeep => "no cores".to_string(),

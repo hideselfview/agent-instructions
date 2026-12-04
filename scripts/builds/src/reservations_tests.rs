@@ -408,30 +408,17 @@ fn waiting_jobs_take_freed_cores_by_priority_and_then_by_arrival() {
     }
 }
 
+/// A job waits while fewer cores than it books are free, and starts with
+/// all of them once they are.
 #[test]
-fn a_job_first_in_line_starts_with_the_cores_that_are_free_when_they_are_at_least_two() {
-    let scratch = Scratch::new("cores-partial");
+fn a_job_waits_while_fewer_cores_than_it_books_are_free() {
+    let scratch = Scratch::new("cores-two-free");
     let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let held: Vec<_> = (0..3)
-        .map(|_| take(&places, &ask(Job::Cargo, &hosts, None)))
-        .collect();
-    let fourth = take(&places, &ask(Job::Cargo, &hosts, None));
-    assert_eq!(fourth.cores, 2);
-    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 14);
-    drop(held);
-    drop(fourth);
-}
-
-#[test]
-fn a_job_waits_while_fewer_than_two_cores_are_free_and_takes_what_frees_up() {
-    let scratch = Scratch::new("cores-one-free");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 9)];
+    let hosts = [capacity("mac", 10)];
     let first = take(&places, &ask(Job::Cargo, &hosts, None));
     let second = take(&places, &ask(Job::Cargo, &hosts, None));
     let (got, received) = channel();
-    // One core is free, which is below the least a job starts with.
+    // Two cores are free, fewer than the job's 4.
     let waiter = start_waiter(
         &places,
         &hosts,
@@ -444,32 +431,20 @@ fn a_job_waits_while_fewer_than_two_cores_are_free_and_takes_what_frees_up() {
     assert_eq!(received.recv(), Ok("third"));
     let third = waiter.join().unwrap();
     assert_eq!(third.cores, 4);
-    assert!(read(&places).unwrap().reserved_on()["mac"] <= 9);
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
     drop((second, third));
 }
 
 #[test]
-fn a_host_with_one_core_gives_its_core_and_a_two_core_job_takes_two() {
-    assert_eq!(capacity("tiny", 1).least(JOB_CORES), 1);
-    assert_eq!(capacity("mac", 8).least(JOB_CORES), 2);
-    assert_eq!(capacity("mac", 8).least(JOB_CORES), 2);
-}
-
-#[test]
-fn a_job_prefers_a_host_that_gives_its_full_request_over_a_preferred_host_with_two_free() {
+fn a_job_passes_over_a_preferred_host_without_the_cores_it_books() {
     let scratch = Scratch::new("cores-prefer-full");
     let places = scratch.places();
     let hosts = [capacity("mac", 14), capacity("m1", 10)];
     let _fill = take(&places, &ask(Job::Cargo, &[capacity("m1", 10)], None));
     let _more = take(&places, &ask(Job::Cargo, &[capacity("m1", 10)], None));
-    // m1 has 2 free, mac 14: the preferred m1 would give 2 of the 4.
+    // m1 has 2 free, fewer than the job's 4, and mac 14.
     let chosen = take(&places, &ask(Job::Cargo, &hosts, Some("m1")));
     assert_eq!((chosen.host.as_str(), chosen.cores), ("mac", 4));
-    // With mac full too, the 2 free cores of m1 start the job.
-    let _rest = take(&places, &ask(Job::Cargo, &[capacity("mac", 14)], None));
-    let _rest2 = take(&places, &ask(Job::Cargo, &[capacity("mac", 14)], None));
-    let last = take(&places, &ask(Job::Cargo, &hosts, Some("m1")));
-    assert_eq!(last.cores, 2);
 }
 
 /// A job that books more memory than the host has unbooked waits, holding
@@ -517,6 +492,7 @@ fn held(cores: u32, memory: u64, devices: &[&str], gradle: bool) -> Held {
         id: "1.0".to_string(),
         host: "mac".to_string(),
         cores,
+        tools: cores,
         uses: Use::Run {
             memory: memory * GB,
         },
@@ -1549,6 +1525,45 @@ fn windows_run(hosts: &[Capacity]) -> Ask<'_> {
     }
 }
 
+/// A step whose booking comes from its measured runs books those cores, and
+/// its tools run with its line's number, with the cores it took past its
+/// booking or less those it got short of it; the host's line names both.
+#[test]
+fn a_measured_steps_tools_run_with_its_lines_cores() {
+    let line = Booking::flagged(4).unwrap();
+    let busy = crate::bookings::Busy {
+        work: "step macos-tests".to_string(),
+        high: 7,
+        most: 9,
+        runs: 20,
+    };
+    let measured = Booking::measured(&line, &busy);
+    assert_eq!((measured.cores, measured.tools), (7, 4));
+    assert_eq!(
+        [7, 9, 6, 1, 0].map(|got| measured.tools_with(got)),
+        [4, 6, 3, 1, 0]
+    );
+    let scratch = Scratch::new("cores-measured");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let step = take_at_once(
+        &places,
+        &Ask {
+            booking: &measured,
+            ..ask(Job::Xcodebuild, &hosts, None)
+        },
+    );
+    assert_eq!((step.cores, step.tools), (7, 4));
+    assert_eq!(step.variables()[0], (VARIABLE, "4".to_string()));
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    crate::install_gate::stamp_this_format(&places).unwrap();
+    let listed = lines(&places, &hosts, &roomy).unwrap().join("\n");
+    assert!(
+        listed.contains("7 cores from 20 measured runs of step macos-tests (its tools run with 4)"),
+        "{listed}"
+    );
+}
+
 /// A step that starts on a host where no other job waits books the host's
 /// unreserved cores up to the most its recorded runs kept busy; a step with
 /// no record books what it asks for.
@@ -1573,7 +1588,8 @@ fn a_step_on_an_idle_host_books_the_cores_its_runs_kept_busy() {
 fn a_step_that_starts_while_a_job_waits_books_its_usual_cores() {
     let scratch = Scratch::new("cores-waiter");
     let places = scratch.places();
-    let hosts = [capacity("mac", 10)];
+    // The holder's 4 cores leave 8: the step's 4, and the waiter's 4.
+    let hosts = [capacity("mac", 12)];
     let holder = take_at_once(&places, &windows_run(&hosts));
     // The second run waits for the windows the first holds.
     let (waiter, started) = start_waiting(&places, &hosts, windows_run);

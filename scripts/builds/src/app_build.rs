@@ -3157,7 +3157,7 @@ fn build_lane(
     let Some(first) = steps.first() else {
         return Err(no_lane_steps(lane).into());
     };
-    let (_, need) = ask_of(first).need(places, repo, request.of.person)?;
+    let need = ask_of(first).need(places, repo, request.of.person)?.need;
     let waiter = lock::Waiter {
         owner,
         lane: tool.lane_state.as_deref(),

@@ -148,34 +148,40 @@ The spec uses these words:
   Mac stays here.
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
-- Each cargo run, each `builds remote run` job and each step of an app build
-  books 1, 2 or 4 cores (the person's own job, below, books other numbers). The
-  repo's `.app-build` lists the number for each kind of job (`cores` lines), or
-  the agent passes `--cores N` for a job the repo does not list; builds refuses
-  a job with neither and books no default. A cargo run that a step started runs
-  inside the step's booking, and fails when it finds that booking without
-  `BUILDS_CORES`. A cargo run books its cores only once it can compile: it first
-  takes a lock on its checkout's build folder, which it keeps until cargo
-  reports it has compiled, so a run that waits for another run's compile in the
-  same folder books no cores while it waits. `builds host list` shows each
-  booking's number and the line or flag that gave it. A step starts once its
-  host has 2 cores free and the memory the step books unbooked. No host leaves 2
-  or more cores free while a job that fits there waits, unless a job ahead of it
-  in line waits for that host. Jobs that wait start in line order, and no job
-  takes a host that a job ahead of it waits for, unless that job waits there
-  only for a thing another job holds that the later job does not use, such as
-  the windows, and still has the cores and the memory it needs there with the
-  later job running, or unless the later job is a simulator step that starts on
-  one of this Mac's booted devices that no job runs in while the job ahead waits
-  only for memory that such devices book (below).
+- Each step of an app build books the cores that 9 of every 10 of the last 20
+  measured runs of its work kept busy at most: a run's CPU time over its time,
+  counting the step's app under test and its simulator device. A step whose work
+  has no measured run, each cargo run and each `builds remote run` job book 1, 2
+  or 4 cores (the person's own job, below, books other numbers). The repo's
+  `.app-build` lists the number for each kind of job (`cores` lines), or the
+  agent passes `--cores N` for a job the repo does not list; builds refuses a
+  job with neither and books no default. A job's tools run with that number of
+  cores, also for a step whose booking comes from its measured runs, since those
+  runs used that many. A cargo run that a step started runs inside the step's
+  booking, and fails when it finds that booking without `BUILDS_CORES`. A cargo
+  run books its cores only once it can compile: it first takes a lock on its
+  checkout's build folder, which it keeps until cargo reports it has compiled,
+  so a run that waits for another run's compile in the same folder books no
+  cores while it waits. `builds host list` shows each booking's number, the
+  line, flag or measured runs that gave it, and the cores its tools run with
+  when they differ. A job starts once its host has the cores it books free, or
+  all the cores of a host that has fewer, and the memory it books unbooked. No
+  host keeps a job waiting that its free cores and unbooked memory cover, unless
+  a job ahead of it in line waits for that host. Jobs that wait start in line
+  order, and no job takes a host that a job ahead of it waits for, unless that
+  job waits there only for a thing another job holds that the later job does not
+  use, such as the windows, and still has the cores and the memory it needs
+  there with the later job running, or unless the later job is a simulator step
+  that starts on one of this Mac's booted devices that no job runs in while the
+  job ahead waits only for memory that such devices book (below).
 - A step of an app build that starts while its host would leave cores idle books
-  more than its number: the host's free cores that no waiting job and no build
+  more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting 4 cores for each such
-  build, up to the most cores the recorded runs of its work kept busy (a run's
-  CPU time over its time). A step with no record books its number. The step's
-  tools run with the cores it booked, since cargo, xcodebuild and Gradle fix
-  their parallelism when they start, and a job that comes later waits for its
-  cores as any job does: no running step gives cores back.
+  build, up to the most cores a measured run of its work kept busy. A step with
+  no record books only its number. The step's tools run with these extra cores
+  too, since cargo, xcodebuild and Gradle fix their parallelism when they start,
+  and a job that comes later waits for its cores as any job does: no running
+  step gives cores back.
 - builds keeps one record for each host of its cores, its memory, each of its
   simulator devices by name, its Gradle daemons and its windows, and of who
   holds each. A job asks the record once for everything it needs (its cores, its
@@ -206,21 +212,21 @@ The spec uses these words:
 - The person's own job starts at once when other jobs can free its cores.
   `builds app-build ... --person` and `builds cargo --person ...` mark one
   command as the person's, for each step it runs, until it ends; the dashboard's
-  shots runs pass it too. The job books its kind's number, or with `--cores N`
-  any number up to its host's cores, and a simulator or shots step books 1 core.
-  It takes the cores its host has free, and for the rest builds suspends the
-  process trees of the fewest other jobs whose cores cover them, those of the
-  lowest priority and the newest first, never a job of the person's own. The
-  person's job starts once each of them stands still, and fails, naming the job,
-  when one has not stopped starting commands within 30 seconds or its processes
-  cannot be stopped. It waits in line as any job does when the jobs it may
-  suspend do not cover its cores. When it ends, builds continues them where they
-  stopped; the time a job stood still does not count against its step's time
-  limit, and no agent sees a failure or retries. A simulator or app under test
-  that launchd started is outside the step's tree and keeps running. A person's
-  job runs while builds is paused, since the pause holds the agents' work and
-  never the person's live build. `builds host list` and the dashboard show each
-  suspended job and the job it waits for.
+  shots runs pass it too. The job books what its kind books (above), or with
+  `--cores N` any number up to its host's cores, and a simulator or shots step
+  asks for 1 core. It takes the cores its host has free, and for the rest builds
+  suspends the process trees of the fewest other jobs whose cores cover them,
+  those of the lowest priority and the newest first, never a job of the person's
+  own. The person's job starts once each of them stands still, and fails, naming
+  the job, when one has not stopped starting commands within 30 seconds or its
+  processes cannot be stopped. It waits in line as any job does when the jobs it
+  may suspend do not cover its cores. When it ends, builds continues them where
+  they stopped; the time a job stood still does not count against its step's
+  time limit, and no agent sees a failure or retries. A simulator or app under
+  test that launchd started is outside the step's tree and keeps running. A
+  person's job runs while builds is paused, since the pause holds the agents'
+  work and never the person's live build. `builds host list` and the dashboard
+  show each suspended job and the job it waits for.
 - Each job books memory, and a host admits a job only when its memory not yet
   booked covers the job's booking. A step of an app build books the most its own
   processes used in the last 20 measured runs of steps that did its work, less
@@ -313,17 +319,17 @@ The spec uses these words:
   the cores but not the disk for one, the build runs the cleanup until this Mac
   has the checkout's room above the floor, waits for it, and adds the checkout
   here. A build in a lane with no checkout adds one. A build runs on a Mac where
-  its first step starts (2 cores free, or 1 for a step that books 1, and
-  unbooked memory for the step and the things it uses) when one has a checkout
-  it can take, rather than on the Mac of the checkout it used last. Each agent
-  keeps one app checkout per lane on each Mac it builds on, so each Mac keeps
-  its build output, its later builds there are incremental, and they wait in no
-  queue. When no Mac of the agent's checkouts has room and another Mac has room
-  and a free checkout that no waiting build needs, the build takes that checkout
-  and the agent keeps it beside its others. Otherwise the build waits in the
-  agent's checkout on the Mac with the most room. A new app checkout starts at
-  once from a clone of the lane's warmest checkout on its host that no build
-  uses, or cold when every one is building.
+  its first step starts (the cores the step books free, and unbooked memory for
+  the step and the things it uses) when one has a checkout it can take, rather
+  than on the Mac of the checkout it used last. Each agent keeps one app
+  checkout per lane on each Mac it builds on, so each Mac keeps its build
+  output, its later builds there are incremental, and they wait in no queue.
+  When no Mac of the agent's checkouts has room and another Mac has room and a
+  free checkout that no waiting build needs, the build takes that checkout and
+  the agent keeps it beside its others. Otherwise the build waits in the agent's
+  checkout on the Mac with the most room. A new app checkout starts at once from
+  a clone of the lane's warmest checkout on its host that no build uses, or cold
+  when every one is building.
 - Nobody edits in an app checkout. A build of a dirty app checkout fails, and so
   does a build whose steps change a file of the commit it builds.
 - builds records, for each step of an app build, the host it ran on, its wall

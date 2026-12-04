@@ -128,23 +128,41 @@ fn bookings_are_the_most_each_used_in_the_records() {
     );
 }
 
-/// A step's cap on the cores it books at start is the most cores its
-/// recorded runs kept busy, rounded up; a step with no record has none.
+/// A step books the cores that 9 of 10 of its work's latest measured runs
+/// kept busy at most, rounded up, and takes idle cores up to the most any
+/// run kept busy; a work with no measured run has no figures.
 #[test]
-fn a_steps_busy_cores_are_the_most_its_runs_kept_busy() {
+fn a_steps_busy_cores_are_the_high_percentile_and_the_most_of_its_works_runs() {
     let scratch = Scratch::new("bookings-busy");
     let places = scratch.places();
-    assert_eq!(busy_cores(&places, "bae", "step ios-tests").unwrap(), None);
+    assert_eq!(busy(&places, "bae", "step ios-tests").unwrap(), None);
     // Each recorded step ran 1 ms: its CPU time in ms is the cores it kept
     // busy.
-    let busy = |cpu_ms| StepUsage {
+    let busy_with = |cpu_ms| StepUsage {
         cpu_ms,
         ..used("m1", 1, (1, 1), 1)
     };
-    record(&places, "one", 1_000_000, vec![("step ios-tests", busy(3))]);
-    record(&places, "two", 1_000_100, vec![("step ios-tests", busy(6))]);
+    record(
+        &places,
+        "one",
+        1_000_000,
+        vec![("step ios-tests", busy_with(9))],
+    );
+    for at in 1..=19 {
+        record(
+            &places,
+            "two",
+            1_000_000 + at,
+            vec![("step ios-tests", busy_with(at as u64 % 4 + 2))],
+        );
+    }
     assert_eq!(
-        busy_cores(&places, "bae", "step ios-tests").unwrap(),
-        Some(6)
+        busy(&places, "bae", "step ios-tests").unwrap(),
+        Some(Busy {
+            work: "step ios-tests".to_string(),
+            high: 5,
+            most: 9,
+            runs: 20,
+        })
     );
 }

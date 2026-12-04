@@ -841,9 +841,10 @@ fn run_here(
 }
 
 /// The cores a run inherits from the step or the host's job that started it,
-/// when it was started in one: the cores of the reservation that a process
-/// the process <pid> descends from holds (`reservations::held_by_ancestor`),
-/// which `reservations::VARIABLE` must name too. Fails when only one of the
+/// when it was started in one: the cores the tools of the reservation that a
+/// process the process <pid> descends from holds run with
+/// (`reservations::held_by_ancestor`, `Held::tools`), which
+/// `reservations::VARIABLE` must name too. Fails when only one of the
 /// two says the run is inside a job, or they disagree, since a script between
 /// the job and the run dropped or changed the variable and the run would
 /// reserve a second set of cores. A run with neither is no job's.
@@ -865,18 +866,18 @@ fn inherited_cores(
     match (named, held) {
         (Some(cores), None) => Ok(Some(cores)),
         (None, None) => Ok(None),
-        (Some(cores), Some(held)) if held.cores == cores => Ok(Some(cores)),
+        (Some(cores), Some(held)) if held.tools == cores => Ok(Some(cores)),
         (Some(cores), Some(held)) => fail!(
-            "{variable} is {cores}, but this run descends from reservation {} ({}), which holds {}: a script between them changed the variable",
+            "{variable} is {cores}, but this run descends from reservation {} ({}), whose tools run with {}: a script between them changed the variable",
             held.id,
             held.what,
-            crate::text::counted(held.cores as usize, "core", "cores")
+            crate::text::counted(held.tools as usize, "core", "cores")
         ),
         (None, Some(held)) => fail!(
-            "this run descends from reservation {} ({}), which holds {}, and {variable} is not set: a script between them removed the variable, so pass it on to this command",
+            "this run descends from reservation {} ({}), whose tools run with {}, and {variable} is not set: a script between them removed the variable, so pass it on to this command",
             held.id,
             held.what,
-            crate::text::counted(held.cores as usize, "core", "cores")
+            crate::text::counted(held.tools as usize, "core", "cores")
         ),
     }
 }
@@ -1119,7 +1120,8 @@ mod tests {
     use crate::testing::{Scratch, git, repo};
 
     /// A step-like parent holds a reservation, and the run below it has no
-    /// `BUILDS_CORES` or another number: the run fails naming the reservation
+    /// `BUILDS_CORES` or another number than the cores of the step's tools,
+    /// such as the step's booked cores: the run fails naming the reservation
     /// and the variable, and reserves nothing of its own.
     #[test]
     fn a_run_below_a_reservation_that_lost_the_variable_fails_naming_both() {
@@ -1131,7 +1133,17 @@ mod tests {
             host: "mac".to_string(),
             cores: 8,
         }];
-        let booking = crate::reservations::Booking::flagged(4).unwrap();
+        // A step whose measured runs kept 6 cores busy, and whose tools run
+        // with its line's 4.
+        let booking = crate::reservations::Booking::measured(
+            &crate::reservations::Booking::flagged(4).unwrap(),
+            &crate::bookings::Busy {
+                work: "step a-step".to_string(),
+                high: 6,
+                most: 6,
+                runs: 1,
+            },
+        );
         let held = crate::reservations::reserve(
             &places,
             &crate::reservations::Ask {
@@ -1181,13 +1193,14 @@ mod tests {
             said.contains(&id) && said.contains("BUILDS_CORES"),
             "{said}"
         );
-        let cores = held.cores.to_string();
+        let cores = held.tools.to_string();
         let with = |name: &str| (name == "BUILDS_CORES").then(|| cores.clone().into());
         assert_eq!(
             inherited_cores(&places, &listing, 4_000_000, &with).unwrap(),
-            Some(held.cores)
+            Some(4)
         );
-        let other = |name: &str| (name == "BUILDS_CORES").then(|| "1".into());
+        let booked = held.cores.to_string();
+        let other = |name: &str| (name == "BUILDS_CORES").then(|| booked.clone().into());
         let said = inherited_cores(&places, &listing, 4_000_000, &other)
             .unwrap_err()
             .text();
