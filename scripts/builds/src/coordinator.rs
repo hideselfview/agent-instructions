@@ -154,27 +154,36 @@ pub struct Listening {
     pub projects: Vec<String>,
 }
 
-/// The coordinators of <stores> that listen, one for each session, with
-/// the projects each coordinates, in the order of <stores>.
+/// The coordinators of <stores> that listen, one for each session and inbox,
+/// with the projects each coordinates, in the order of <stores>. builds
+/// checks that it reaches each such session once (`Sessions::reaches`),
+/// since a check of a Codex thread starts a Codex program.
 pub fn every_listening(
     stores: &[Store],
     sessions: &Sessions,
     running: &[Running],
 ) -> Result<Vec<Listening>> {
-    let mut found: Vec<Listening> = Vec::new();
+    let mut registered: Vec<Listening> = Vec::new();
     for store in stores {
-        let Some(coordinator) = listening(&*store.open_existing()?, sessions, running)? else {
+        let Some(coordinator) = listener::registered(&*store.open_existing()?, Role::Coordinator)?
+        else {
             continue;
         };
-        match found
-            .iter_mut()
-            .find(|one| one.coordinator.session == coordinator.session)
-        {
+        match registered.iter_mut().find(|one| {
+            one.coordinator.session == coordinator.session
+                && one.coordinator.inbox == coordinator.inbox
+        }) {
             Some(one) => one.projects.push(store.project.clone()),
-            None => found.push(Listening {
+            None => registered.push(Listening {
                 coordinator,
                 projects: vec![store.project.clone()],
             }),
+        }
+    }
+    let mut found = Vec::new();
+    for one in registered {
+        if sessions.reaches(&one.coordinator.inbox, &one.coordinator.session, running)? {
+            found.push(one);
         }
     }
     Ok(found)
