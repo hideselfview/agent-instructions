@@ -28,10 +28,6 @@ pub(crate) struct Reading {
     pub(crate) secure_value: fn(&str) -> String,
     /// What the board of a component's preview row takes in.
     pub(crate) row_board: RowBoard,
-    /// Whether the platform's tree lists the rows a scroll container has
-    /// scrolled out of view, as VoiceOver reads them, so a board lists what its
-    /// scroll containers clip too.
-    pub(crate) keeps_scrolled_off: bool,
     /// Whether the platform's shot gives a slider the text a screen reader
     /// speaks (VoiceOver's accessibility value), rather than its number. A
     /// progress bar's shot value is a number on every platform.
@@ -160,7 +156,6 @@ impl Backend for Mac {
                 }
             },
             row_board: RowBoard::Cell,
-            keeps_scrolled_off: false,
             range_value_is_spoken: false,
         }
     }
@@ -213,7 +208,6 @@ impl Backend for Ios {
             secure_value: plain_bullets,
             // A preview row's cell can be wider than the simulator's screen.
             row_board: RowBoard::Contents,
-            keeps_scrolled_off: true,
             range_value_is_spoken: true,
         }
     }
@@ -260,7 +254,6 @@ impl Backend for Android {
             shot_lists_windows: false,
             secure_value: plain_bullets,
             row_board: RowBoard::Cell,
-            keeps_scrolled_off: false,
             range_value_is_spoken: false,
         }
     }
@@ -306,7 +299,6 @@ impl Backend for Web {
             shot_lists_windows: true,
             secure_value: plain_bullets,
             row_board: RowBoard::Cell,
-            keeps_scrolled_off: false,
             range_value_is_spoken: false,
         }
     }
