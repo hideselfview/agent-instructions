@@ -827,10 +827,11 @@ impl Screens<'_> {
                 Ok(None) => drawing.push(entry),
                 Ok(Some(reason)) => {
                     let (fix, run) = crate::host_display::fix(&host, &reason);
-                    let fix = match run {
-                        Some(command) => format!("{fix} `{command}`"),
-                        None => fix,
-                    };
+                    let fix = crate::health::Advice {
+                        text: fix,
+                        command: run,
+                    }
+                    .line();
                     closed.push(format!(
                         "{entry} (on host {host}, {}, so it cannot run this build's window steps. {fix})",
                         reason.words()

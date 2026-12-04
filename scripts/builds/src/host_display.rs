@@ -769,7 +769,7 @@ pub fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
         ),
         WaitReason::AutomationNeedsPassword => (
             format!(
-                "Close the password prompt on {at}, then turn Automation Mode on without a password, from a terminal on {at} (the command runs sudo), with"
+                "Turn Automation Mode on without a password on {at}, from a terminal there (the command runs sudo), and close any password prompt it shows, with"
             ),
             Some(format!("builds host setup {name}")),
         ),
