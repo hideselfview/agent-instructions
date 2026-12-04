@@ -3,6 +3,7 @@ paths:
   - '**/*'
 blocking: true
 design: true
+translation: true
 ---
 
 ## Write plain, literal, active sentences

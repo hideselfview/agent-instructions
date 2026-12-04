@@ -88,6 +88,28 @@ fn the_unread_folders_are_the_list_lines_of_their_section_by_repo() {
 }
 
 #[test]
+fn the_translation_globs_are_the_list_lines_of_their_section_by_repo() {
+    let text = "# demo\n\n## Translation files\n\nThe catalogs:\n\n- `demo:**/*.xcstrings`\n- `demo:loc/catalog.toml`\n- `tools:res/values*/strings.xml`\n\n## After\n\n- not one\n";
+    let globs = translation_globs(Path::new("demo.md"), text).unwrap();
+    assert_eq!(globs["demo"], ["**/*.xcstrings", "loc/catalog.toml"]);
+    assert_eq!(globs["tools"], ["res/values*/strings.xml"]);
+    assert!(
+        translation_globs(Path::new("demo.md"), FILE)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_translation_line_that_names_no_glob_of_a_repo_fails_naming_the_file() {
+    let text = "# demo\n\n## Translation files\n\n- loc/catalog.toml\n";
+    let error = translation_globs(Path::new("demo.md"), text)
+        .unwrap_err()
+        .text();
+    assert!(error.contains("demo.md"), "{error}");
+}
+
+#[test]
 fn an_unread_line_that_names_no_folder_of_a_repo_fails_naming_the_file() {
     for body in [
         "- website/\n",

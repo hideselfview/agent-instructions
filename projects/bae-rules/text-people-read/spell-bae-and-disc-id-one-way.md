@@ -3,6 +3,7 @@ paths:
   - '**/*'
 blocking: true
 design: true
+translation: true
 ---
 
 ## Spell bae and Disc ID one way

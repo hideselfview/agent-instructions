@@ -263,6 +263,7 @@ impl Reads {
         // change to the repo's design globs judges the worktree again.
         let design = Globs::read(&conn, worktree.repo)
             .and_then(|files| files.with_capture_folders(worktree.top))
+            .map(|files| material.with_translations(worktree.repo, files))
             .map_err(Fail::text)?;
         let scope = Scope {
             material,

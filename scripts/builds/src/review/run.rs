@@ -32,6 +32,9 @@ pub struct Material {
     pub project_text: String,
     /// Per repo, the folders the project's file says no review reads.
     pub unread_folders: BTreeMap<String, Vec<String>>,
+    /// Per repo, the globs of the files of translated text the project's file
+    /// names (`project_file::translation_globs`).
+    pub translation_globs: BTreeMap<String, Vec<String>>,
 }
 
 impl Material {
@@ -45,12 +48,27 @@ impl Material {
         let (project_file, project_text) = crate::lists::project_file::text_if_any(root, project)?;
         let unread_folders =
             crate::lists::project_file::unread_folders(&project_file, &project_text)?;
+        let translation_globs =
+            crate::lists::project_file::translation_globs(&project_file, &project_text)?;
         Ok(Material {
             groups,
             rules,
             project_text,
             unread_folders,
+            translation_globs,
         })
+    }
+
+    /// <globs>, a repo's file globs, with the globs of <repo>'s files of
+    /// translated text, so that only the rules marked `translation: true`
+    /// read those files.
+    pub fn with_translations(&self, repo: &str, globs: Globs) -> Globs {
+        globs.with_translation_files(
+            self.translation_globs
+                .get(repo)
+                .cloned()
+                .unwrap_or_default(),
+        )
     }
 
     /// The folders of <repo> that no review of the project reads.

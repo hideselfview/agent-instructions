@@ -40,6 +40,10 @@ pub struct Rule {
     /// files: it judges the capture files its globs match. Every other rule
     /// judges no capture file, whatever its globs match.
     pub capture: bool,
+    /// True for a rule marked `translation: true`, which judges the words of
+    /// translation files: it judges the translation files its globs match.
+    /// Every other rule judges no translation file, whatever its globs match.
+    pub translation: bool,
     /// The whole file, front matter included, which a reviewer reads.
     pub text: String,
 }
@@ -65,6 +69,8 @@ impl Rule {
             design: value(FileKind::Design.word()).is_some_and(|v| v.eq_ignore_ascii_case("true")),
             capture: value(FileKind::Capture.word())
                 .is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            translation: value(FileKind::Translation.word())
+                .is_some_and(|v| v.eq_ignore_ascii_case("true")),
             text: text.to_string(),
         }
     }
@@ -74,6 +80,7 @@ impl Rule {
         match kind {
             FileKind::Design => self.design,
             FileKind::Capture => self.capture,
+            FileKind::Translation => self.translation,
         }
     }
 

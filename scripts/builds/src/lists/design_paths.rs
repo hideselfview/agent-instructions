@@ -47,11 +47,16 @@ pub struct Globs {
     /// the repo's top: every file below one is a capture file. Empty until
     /// `with_capture_folders` reads them from a checkout.
     pub capture: Vec<String>,
+    /// The globs of the repo's files of translated text, from the project's
+    /// file (`project_file::translation_globs`). Empty until
+    /// `with_translation_files` sets them.
+    pub translations: Vec<String>,
 }
 
 /// A kind of file that only the rules marked for it judge: a design file by
-/// `design: true`, a capture file by `capture: true`. A file of no kind is
-/// code, which every rule whose paths match judges.
+/// `design: true`, a capture file by `capture: true`, a translation file by
+/// `translation: true`. A file of no kind is code, which every rule whose
+/// paths match judges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileKind {
     /// A board, a design-system file or canvas.json (`holds_design_file`).
@@ -59,6 +64,11 @@ pub enum FileKind {
     /// A file under a `shots-declared` folder: it declares which views the
     /// shots capture, and the shots run checks it.
     Capture,
+    /// A file of translated text, such as a string catalog: the text and copy
+    /// rules read it, and no code rule does (the person, 2026-12-04: "we
+    /// should not be code reviewing translation files, we should only review
+    /// those with our text/copy rules").
+    Translation,
 }
 
 impl FileKind {
@@ -68,6 +78,7 @@ impl FileKind {
         match self {
             FileKind::Design => "design",
             FileKind::Capture => "capture",
+            FileKind::Translation => "translation",
         }
     }
 }
@@ -80,6 +91,7 @@ impl Globs {
             sources: Vec::new(),
             spec: Vec::new(),
             capture: Vec::new(),
+            translations: Vec::new(),
         };
         for lists in projects {
             let own = Globs::of(lists, repo);
@@ -124,6 +136,7 @@ impl Globs {
             sources: get(sources),
             spec: get(spec),
             capture: Vec::new(),
+            translations: Vec::new(),
         }
     }
 
@@ -143,13 +156,27 @@ impl Globs {
         Ok(self)
     }
 
+    /// These globs with <translations>, the globs of the repo's files of
+    /// translated text.
+    pub fn with_translation_files(mut self, translations: Vec<String>) -> Globs {
+        self.translations = translations;
+        self
+    }
+
     /// The kind of file <path> is, or None for code. A design file wins over
-    /// a capture file: no repo puts one under the other.
+    /// a capture file, and a capture file over a translation file: no repo
+    /// puts one under the other.
     pub fn kind_of(&self, path: &str) -> Option<FileKind> {
         if self.holds_design_file(path) {
             Some(FileKind::Design)
         } else if self.is_capture(path) {
             Some(FileKind::Capture)
+        } else if self
+            .translations
+            .iter()
+            .any(|glob| Glob::parse(glob).matches(path))
+        {
+            Some(FileKind::Translation)
         } else {
             None
         }

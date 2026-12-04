@@ -8,6 +8,7 @@ paths:
   - design/**
 blocking: false
 design: true
+translation: true
 ---
 
 ## UI text says each thing once, in gentle, plain words

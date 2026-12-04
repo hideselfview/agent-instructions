@@ -740,7 +740,10 @@ fn ask(tool: &Tool, args: &Args, usage: &str) -> Result<Asked> {
     let root = super::rules_root(args)?;
     let material = Material::load(&root, project)?;
     let repo = checkout.repo();
-    let design = Globs::read(&conn, &repo)?.with_capture_folders(&checkout.top)?;
+    let design = material.with_translations(
+        &repo,
+        Globs::read(&conn, &repo)?.with_capture_folders(&checkout.top)?,
+    );
     let unread = material.unread(&repo);
     let scope = Scope {
         material: &material,

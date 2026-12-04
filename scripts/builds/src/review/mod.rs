@@ -326,7 +326,10 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
         });
     }
     let shas = crate::git::commits_in_range(inputs.worktree, &change.base, &change.head)?;
-    let design = Globs::read(&conn, inputs.repo)?.with_capture_folders(inputs.worktree)?;
+    let design = material.with_translations(
+        inputs.repo,
+        Globs::read(&conn, inputs.repo)?.with_capture_folders(inputs.worktree)?,
+    );
     let scope = run::Scope {
         material: &material,
         files: &design,
@@ -1948,19 +1951,23 @@ fn list_groups(tool: &Tool, args: &Args) -> Result<()> {
         return Ok(());
     }
     let project = args.require("project")?;
-    let design = Globs::read(
-        &*Store::named(&tool.places, project)?.open_existing()?,
-        args.require("repo")?,
-    )?;
-    let unread = unread_of(args, project, args.require("repo")?)?;
+    let repo = args.require("repo")?;
+    let material = run::Material::load(&root, project)?;
+    let design = material.with_translations(
+        repo,
+        Globs::read(
+            &*Store::named(&tool.places, project)?.open_existing()?,
+            repo,
+        )?,
+    );
+    let unread = material.unread(repo);
     let changed: Vec<String> = changed
         .into_iter()
         .filter(|path| !unread.covers(path))
         .collect();
-    let project_rules = rules::load(&root, Some(project))?;
     // builds reads no file of the paths, so it counts each as changed in code.
     let changed = groups::Changed::in_code(changed);
-    for (group, members) in groups.pick(&project_rules, &changed, &design) {
+    for (group, members) in material.groups.pick(&material.rules, &changed, &design) {
         print_group(group, members.iter().map(|rule| rule.slug.as_str()));
     }
     Ok(())

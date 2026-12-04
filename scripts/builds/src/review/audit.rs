@@ -289,6 +289,7 @@ pub fn audit(inputs: &Inputs) -> Result<String> {
         );
     };
     let material = Material::load(inputs.root, inputs.project)?;
+    let design = material.with_translations(&row.repo, design);
     let unread = material.unread(&row.repo);
     let diff = run::diff_between(inputs.repo_dir, &last.base, &last.head, &unread)?.diff;
     let ran = groups_ran(&conn, inputs.landing)?;

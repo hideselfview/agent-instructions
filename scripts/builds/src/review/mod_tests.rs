@@ -680,6 +680,39 @@ fn each_group_that_holds_findings_reads_every_changed_file_and_both_run_in_one_r
     assert_eq!(groups, ["alpha", "writing"]);
 }
 
+/// A translation file that the project's file names goes to no code group,
+/// even to a group that holds an open finding and so reads files its rules
+/// do not cover.
+#[test]
+fn a_group_with_an_open_finding_reads_no_translation_file() {
+    let demo = demo("review-translation-held");
+    let fake = fake(&demo.scratch.dir);
+    std::fs::write(
+        fake.root.join("projects/demo.md"),
+        "Demo project facts.\n\n## Translation files\n\n- `demo:**/*.xcstrings`\n",
+    )
+    .unwrap();
+    let side = demo.add_side(1, "agent", "work");
+    demo.commit(&side, "a.rs");
+    fake.answer("alpha", &[("rule-a", Some(BAD))]);
+    let landing = run_review(&demo, &fake, &side, "k").landing.unwrap();
+    let finding = findings_of(&demo, landing)[0].id;
+    settle_as(&demo, finding, "confirmed", "real");
+    fake.prompts();
+    demo.commit(&side, "fix.rs");
+    demo.commit(&side, "Words.xcstrings");
+    fake.closes("alpha", "rule-a", &[finding]);
+    let read = run_review(&demo, &fake, &side, "k");
+    let prompts = fake.prompts();
+    assert_eq!(prompts.len(), 1, "{}", read.text);
+    assert!(prompts[0].1.contains("+fix.rs"), "{}", prompts[0].1);
+    assert!(
+        !prompts[0].1.contains("diff --git a/Words.xcstrings"),
+        "{}",
+        prompts[0].1
+    );
+}
+
 /// A group's reviewer of a whole diff reads every file of it, so the group can
 /// hold an open finding in a file its rules do not cover. A fix of that file
 /// alone asks the group, which reads the fix and closes the finding.

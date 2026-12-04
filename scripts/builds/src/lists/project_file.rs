@@ -1,6 +1,6 @@
 //! A project's file in the rules checkout (projects/<project>.md): the
-//! description every agent of the project starts with, its hard limits and the
-//! folders no review reads.
+//! description every agent of the project starts with, its hard limits, the
+//! folders no review reads and the files of translated text.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -100,6 +100,58 @@ pub fn unread_folders(path: &Path, text: &str) -> Result<BTreeMap<String, Vec<St
         );
     }
     Ok(folders)
+}
+
+/// The heading of the section that names the files of translated text.
+const TRANSLATIONS_HEADING: &str = "## Translation files";
+
+/// Per repo, the globs of the files of translated text that the `##
+/// Translation files` section of <text>, the project file at <path>, names,
+/// each as a line ``- `repo:glob` ``: string catalogs and the like, which
+/// only the rules marked `translation: true` read
+/// (`design_paths::FileKind::Translation`). Other lines of the section are
+/// prose. Empty when the file has no such section. Fails on a list line in
+/// any other form, on a glob builds cannot read, and on a section that names
+/// no glob.
+pub fn translation_globs(path: &Path, text: &str) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut globs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let Some(lines) = section(text, TRANSLATIONS_HEADING) else {
+        return Ok(globs);
+    };
+    for line in lines {
+        let Some(entry) = line.strip_prefix("- ") else {
+            continue;
+        };
+        let entry = entry.trim_end();
+        let Some((repo, glob)) = entry
+            .strip_prefix('`')
+            .and_then(|entry| entry.strip_suffix('`'))
+            .and_then(|entry| entry.split_once(':'))
+            .filter(|(repo, glob)| !repo.is_empty() && !glob.is_empty())
+        else {
+            fail!(
+                "{}: `{line}` under `{TRANSLATIONS_HEADING}` is not a line of the form - `repo:glob`",
+                path.display()
+            );
+        };
+        if let Some(fault) = crate::lists::design_paths::glob_fault(glob) {
+            fail!(
+                "{}: under `{TRANSLATIONS_HEADING}`, {fault}",
+                path.display()
+            );
+        }
+        globs
+            .entry(repo.to_string())
+            .or_default()
+            .push(glob.to_string());
+    }
+    if globs.is_empty() {
+        fail!(
+            "{}: `{TRANSLATIONS_HEADING}` names no glob; name each as - `repo:glob`, or remove the section",
+            path.display()
+        );
+    }
+    Ok(globs)
 }
 
 /// The repo and the folder, without its last slash, of `` `repo:folder/` ``.

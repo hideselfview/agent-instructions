@@ -68,8 +68,11 @@ pub fn replay(inputs: &Inputs) -> Result<Replayed> {
         let row = record::landing(&conn, landing)?;
         let key = row.key;
         // The design files of the landing's repo.
-        let design = crate::lists::design_paths::Globs::read(&conn, &row.repo)?
-            .with_capture_folders(inputs.repo_dir)?;
+        let design = material.with_translations(
+            &row.repo,
+            crate::lists::design_paths::Globs::read(&conn, &row.repo)?
+                .with_capture_folders(inputs.repo_dir)?,
+        );
         let runs = record::runs_of_landing(&conn, landing)?;
         let calls = record::calls_of_landing(&conn, landing)?;
         let verdicts = record::verdicts_of_landing(&conn, landing)?;

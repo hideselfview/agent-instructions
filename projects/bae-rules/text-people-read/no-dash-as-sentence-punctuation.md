@@ -8,6 +8,7 @@ paths:
   - bae-bridge/loc/catalog.toml
   - BaeKit/**/*.swift
 blocking: true
+translation: true
 ---
 
 ## No dash as sentence punctuation in UI strings

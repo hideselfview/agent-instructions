@@ -1501,10 +1501,18 @@ The review checks design files (the boards, the design system and
 canvas.json: the paths of the repo's design globs) only against rules marked
 `design: true` (decision #364), and capture files (the files below each
 `shots-declared` folder) only against rules marked `capture: true` (decision
-#397), besides a group with an open finding there. A rule marked `review:
-false` is one a reviewer cannot check: no review asks it, and builds still
-gives it to the agent that edits a file it covers. Every finding, blocking or
-not, must be settled before the commits land.
+#397), besides a group with an open finding there. Translation files, the
+files of the app's text in every language that a project file names under
+`## Translation files` (`- repo:glob`, one per line; in project bae, its
+string catalogs and Android strings), go only to rules marked `translation:
+true`. Every review refuses to run while such a rule is in a group that is
+not a copy group, so `builds review` gives these files to no group, even a
+group with an open finding there (decision #1190: "Translation and copy files
+(string catalogs and the like) go only to the text and copy rule groups,
+never to a code group, even a group with open findings"). A rule marked
+`review: false` is one a reviewer cannot check: no review asks it, and builds
+still gives it to the agent that edits a file it covers. Every finding,
+blocking or not, must be settled before the commits land.
 
 Before an agent starts on a brief, `builds item take` checks the brief
 against the product spec of each worktree's repo that has spec files

@@ -217,15 +217,23 @@ impl Groups {
             }
         }
         for rule in rules {
-            let in_group = rule
+            let group = rule
                 .group_dir
                 .as_ref()
-                .is_some_and(|dir| self.groups.iter().any(|g| &g.dir == dir));
-            if !in_group {
-                faults.push(format!(
+                .and_then(|dir| self.groups.iter().find(|g| &g.dir == dir));
+            match group {
+                None => faults.push(format!(
                     "{} ({}) is in no group: put it in a folder of rules/ that has a {FILE}",
                     rule.slug, rule.path
-                ));
+                )),
+                // Translation files go only to the text and copy rules, never
+                // to a code review (the person, 2026-12-04: "we should not be
+                // code reviewing translation files").
+                Some(group) if rule.translation && !group.copy => faults.push(format!(
+                    "{} ({}) is marked `translation: true` in group {}, which reviews code: only a copy group (`copy = true`) reads translation files",
+                    rule.slug, rule.path, group.name
+                )),
+                Some(_) => {}
             }
         }
         faults

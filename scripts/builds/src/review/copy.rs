@@ -48,8 +48,11 @@ pub struct Checked {
 /// change touches, with the project's rules, and records the run.
 pub fn check(inputs: &Inputs) -> Result<Checked> {
     let material = run::Material::load(inputs.root, inputs.project)?;
-    let design = Globs::read(&*inputs.store.open_existing()?, inputs.repo)?
-        .with_capture_folders(inputs.worktree)?;
+    let design = material.with_translations(
+        inputs.repo,
+        Globs::read(&*inputs.store.open_existing()?, inputs.repo)?
+            .with_capture_folders(inputs.worktree)?,
+    );
     let unread = material.unread(inputs.repo);
     let change = run::diff_of(inputs.worktree, inputs.base, &unread)?;
     if change.diff.patch.text().trim().is_empty() {

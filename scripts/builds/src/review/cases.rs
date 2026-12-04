@@ -509,9 +509,10 @@ pub fn replay_all(
             .find(|(project, _)| *project == case.project)
             .expect("loaded above");
         let unread = material.unread(&case.repo);
+        let files = material.with_translations(&case.repo, design.clone());
         let scope = Scope {
             material,
-            files: design,
+            files: &files,
             unread: &unread,
         };
         results.push(replay_case(scope, reviewer, case, source_repo));

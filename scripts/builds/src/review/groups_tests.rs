@@ -220,7 +220,7 @@ fn a_review_of_bae_design_files_asks_only_the_rules_that_judge_design_files() {
             "design/system/tokens.json".into(),
         ],
         spec: vec!["spec/bae.md".into()],
-        capture: Vec::new(),
+        ..Globs::default()
     };
     let changed = vec![
         "design/mocks/mac.album.dc.html".to_string(),
@@ -280,6 +280,58 @@ fn a_review_of_capture_files_asks_only_the_rules_that_judge_capture_files() {
             .iter()
             .any(|rule| rule.slug == "write-only-what-is-needed-today")
     }),);
+}
+
+/// bae's translation files, which its project file names, go to no group of
+/// a code review, and only to the text and copy rules of a copy review.
+#[test]
+fn a_change_to_bae_translation_files_asks_no_code_group() {
+    let root = checkout();
+    let material = crate::review::run::Material::load(&root, "bae").unwrap();
+    let files = material.with_translations("bae", Globs::default());
+    let changed = Changed::in_code(vec![
+        "bae-macos/bae/bae/Localizable.xcstrings".to_string(),
+        "BaeKit/Sources/BaeKit/Resources/Gallery.xcstrings".to_string(),
+        "bae-bridge/loc/catalog.toml".to_string(),
+        "bae-android/app/src/main/res/values-de/strings.xml".to_string(),
+    ]);
+    let code: Vec<&str> = material
+        .groups
+        .pick(&material.rules, &changed, &files)
+        .into_iter()
+        .map(|(group, _)| group.name.as_str())
+        .collect();
+    assert!(code.is_empty(), "{code:?}");
+    let copy = material.groups.pick_copy(&material.rules, &changed, &files);
+    assert!(!copy.is_empty());
+    assert!(
+        copy.iter()
+            .all(|(group, members)| group.copy && members.iter().all(|rule| rule.translation)),
+        "{:?}",
+        copy.iter()
+            .map(|(group, _)| &group.name)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_rule_that_reads_translation_files_in_a_code_group_is_a_fault() {
+    let root = checkout();
+    let groups = Groups::load(&root).unwrap();
+    let mut rules = rules::load(&root, None).unwrap();
+    let code = rules
+        .iter_mut()
+        .find(|rule| rule.slug == "write-only-what-is-needed-today")
+        .unwrap();
+    code.translation = true;
+    let faults = groups.faults(&rules);
+    assert!(
+        faults
+            .iter()
+            .any(|fault| fault.contains("write-only-what-is-needed-today")
+                && fault.contains("translation: true")),
+        "{faults:?}"
+    );
 }
 
 #[test]

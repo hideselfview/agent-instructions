@@ -183,6 +183,16 @@ design files.
 
 - `bae:website/`
 
+## Translation files
+
+These files contain bae's text in every language. Only the text and copy rules
+read them, and no code review does: `builds review copy` reads them, and
+`builds review` gives them to no group (`builds help`, LANDING AND REVIEW).
+
+- `bae:**/*.xcstrings`
+- `bae:bae-bridge/loc/catalog.toml`
+- `bae:bae-android/**/res/values*/strings.xml`
+
 ## Making a change
 
 ### Every commit keeps the spec current

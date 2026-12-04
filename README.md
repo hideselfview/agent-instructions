@@ -16,8 +16,9 @@ them into `~/.claude/` and `~/.codex/`, so both tools read the same files.
 - `rules/<group>/*.md` holds one code rule per file, in the folder of its review
   group. Each file's frontmatter gives `paths`, the globs of the files the rule
   covers, and the flags that `builds help LANDING AND REVIEW` explains:
-  `blocking`, `review: false`, `design: true` and `capture: true`. No rule
-  covers a lockfile or a generated file (the list is in `review/rules.rs`).
+  `blocking`, `review: false`, `design: true`, `capture: true` and
+  `translation: true`. No rule covers a lockfile or a generated file (the list
+  is in `review/rules.rs`).
 - `projects/<name>.md` holds a project's always-loaded instructions.
 - `projects/<name>-rules/<group>/*.md` holds a project's rules, with the same
   frontmatter as `rules/`.

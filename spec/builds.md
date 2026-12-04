@@ -333,6 +333,9 @@ The spec uses these words:
 - A review reads design files only under the rules about how a screen, board or
   component looks (decision #364), and capture files only under the rules about
   shots (decision #397).
+- Translation files, the files of an app's text in every language that the
+  project file names, go only to the text and copy rules, never to a code
+  review, even to a group with an open finding there (decision #1190).
 - A change that only moves or renames code, regenerates files or applies a
   codemod lands with no reviewer once its agent names the check that covers it,
   while its net change stays the same.

@@ -468,7 +468,9 @@ or style: the person reviews copy by hand and runs the copy review (`builds
 review copy`). It reads design files (the boards, the design system and
 canvas.json) only under the rules about how a screen, board or component looks
 (decision #364), and screenshot capture files only under the rules about shots
-(decision #397).
+(decision #397). Translation files, the files of the app's text in every
+language that the project file names, go only to the text and copy rules,
+never to a code review (decision #1190 in project builds).
 
 Spend review usage only where a review can find something (decision #401):
 reviews are for code people wrote. `builds review` takes `--kind
