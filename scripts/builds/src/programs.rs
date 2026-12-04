@@ -284,6 +284,9 @@ pub fn cmd_programs(
         &here,
         crate::app_timing::now(),
     )?;
+    // The meter starts before the command, so a meter that cannot start
+    // fails the hold while no command of the step runs.
+    let meter = watch.map(crate::step_meter::start).transpose()?;
     crate::output::finish();
     let mut child = std::process::Command::new(&command[0])
         .args(&command[1..])
@@ -291,7 +294,6 @@ pub fn cmd_programs(
         .env(crate::xcode_cache::ENV, xcode_cache)
         .spawn()
         .context(|| format!("running {}", command[0]))?;
-    let meter = watch.map(crate::step_meter::start).transpose()?;
     let status = child
         .wait()
         .context(|| format!("waiting for {}", command[0]))?;
