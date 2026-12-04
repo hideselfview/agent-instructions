@@ -323,6 +323,9 @@ pub struct Probe {
     pub cores: u32,
     /// The 1, 5 and 15-minute load averages.
     pub load: [f64; 3],
+    /// The share of all the host's cores in use over about a second, in
+    /// whole percent.
+    pub cpu_used_percent: u32,
     pub free_kib: u64,
     pub memory: Memory,
     /// What git printed when it failed on the host, in the shell that a job's
@@ -394,10 +397,12 @@ const PROBE_SCRIPT: &str = r#"case "$os" in
 Darwin)
   echo cores=$(sysctl -n hw.ncpu)
   echo load=$(sysctl -n vm.loadavg | tr -d '{}')
+  echo cpu_used_percent=$(top -l 2 -n 0 -s 1 | awk '/^CPU usage/{idle=$(NF-1)} END{gsub("%","",idle); printf "%d", 100-idle+0.5}')
   ;;
 *)
   echo cores=$(nproc)
   echo load=$(cut -d ' ' -f 1-3 /proc/loadavg)
+  echo cpu_used_percent=$( (head -n 1 /proc/stat; sleep 1; head -n 1 /proc/stat) | awk 'NR==1{for(i=2;i<=NF;i++)a+=$i; ai=$5+$6} NR==2{for(i=2;i<=NF;i++)b+=$i; bi=$5+$6} END{printf "%d", (b-a-(bi-ai))*100/(b-a)+0.5}')
   ;;
 esac
 echo free_kib=$(df -Pk "$HOME" | awk 'NR==2{print $4}')
@@ -447,6 +452,10 @@ pub fn parse_probe(text: &str) -> Result<Probe> {
             value("load")?
         );
     };
+    let cpu = value("cpu_used_percent")?;
+    let Ok(cpu_used_percent) = cpu.parse::<u32>() else {
+        fail!("the host's CPU use is not a percentage: {cpu:?}");
+    };
     let free_kib: u64 = value("free_kib")?
         .parse()
         .context(|| "reading the host's free disk".to_string())?;
@@ -458,6 +467,7 @@ pub fn parse_probe(text: &str) -> Result<Probe> {
         platform: crate::host_platform::Platform::parse(text)?,
         cores,
         load,
+        cpu_used_percent,
         free_kib,
         memory: Memory::parse(text)?,
         git_fails,

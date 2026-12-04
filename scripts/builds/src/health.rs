@@ -2282,7 +2282,10 @@ fn report(
     }
     timing.done("sweep run folders");
     let mut scanned = Scanned::judge(&tool.places, scans, &holders, tool.now);
-    let host_lines = crate::health_hosts::lines(&tool.places, &hosts, &probes, &scanned.scans);
+    let readings = crate::host_usage::recent(projects.as_deref().unwrap_or(&[]), tool.now)
+        .and_then(|recent| {
+            crate::health_hosts::readings(&tool.places, &hosts, &probes, &scanned.scans, &recent)
+        });
     let stops =
         crate::health_fix::stop_orphans(std::mem::take(&mut scanned.orphans), &|host, script| {
             crate::host::output_at(
@@ -2311,8 +2314,20 @@ fn report(
         crate::health_log::routine(&tool.places.home, tool.now, line);
     }
     timing.done("finish health");
-    match host_lines {
-        Ok(lines) => health.hosts = lines,
+    match readings {
+        Ok(readings) => {
+            let waiting = health.queues.iter().map(|queue| queue.queue.len()).sum();
+            let work = crate::health_room::Work::read(&loaded, waiting);
+            health.hosts = readings.iter().map(crate::health_hosts::line).collect();
+            health
+                .hosts
+                .push(crate::health_room::verdict(&readings, &work));
+            health.findings.extend(
+                crate::health_room::findings(&readings, &work)
+                    .into_iter()
+                    .map(|advice| Finding::new(FindingKind::Host, advice)),
+            );
+        }
         Err(error) => health.findings.push(Finding::new(
             FindingKind::Host,
             Advice::said(format!(

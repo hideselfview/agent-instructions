@@ -725,10 +725,15 @@ nothing the person must act on needs no message to them.
 The coordinator's job at a check is to keep work moving. Health prints, in
 this order:
   - The Macs: one line for each build Mac, every time: its load against its
-    cores, the cores builds has booked there, its memory pressure and free
-    memory, its booted simulator devices, and its three busiest processes with
-    what each belongs to ("not builds" when no build step or agent does). Read
-    them beside what builds thinks the Macs do.
+    cores, its 15-minute load and the room that leaves, the cores builds has
+    booked there, its memory pressure and free memory, its CPU use over the
+    last 15 minutes against the 70% target, the simulator steps that waited on
+    a boot, its booted simulator devices, and its three busiest processes with
+    what each belongs to ("not builds" when no build step or agent does). Then
+    one verdict line: which Macs have room (2 cores or more left by the
+    15-minute load, memory under no pressure) and the ready items and waiting
+    builds that could fill it, or that no Mac has room. Read them beside what
+    builds thinks the Macs do.
   - Far from usual: one line for each measure far from its usual value, with
     the usual value beside it. A measure at its usual value prints nothing.
   - Now: one line for each project: its items in flight, its builds waiting,
@@ -745,6 +750,11 @@ this order:
     wait for the judge, items ready with no agent (count and the first three
     in queue order), and items that block others (how many each blocks). A
     line marked `new:` is one that the caller's last report did not print.
+  A needs-action line that names a Mac is one of: a Mac with room beside ready
+  work or waiting builds (start the ready work there), a Mac with room and an
+  empty queue (the backlog holds N items for the person to start), a Mac under
+  its 70% CPU target while work is ready or builds wait, or simulator steps
+  that waited on a boot while work is ready or builds wait.
   Status rows (shells, the dashboard, cleanup, busy processes) print only
   when something is wrong. Far lines name one cause each: items that share a
   worktree are one line that names the worktree and its items. Branches that
@@ -759,6 +769,12 @@ for hours, a branch with many commits and no landing, a lane with many builds
 waiting. It finds the cause from the whole picture, then acts on it in the
 same turn: it starts work, unblocks it, batches it, resumes an agent, stops
 one, or adds capacity. An explanation of why something waits is not an action.
+
+The coordinator also runs the person's flowchart at every check: read each
+Mac's load average and available memory in the Macs lines, read the verdict
+line, and decide whether more work can run. When a Mac has room, the
+coordinator starts ready work on that Mac in the same turn, and when the queue
+is empty it leaves the backlog's items for the person to start.
 
 Health makes each fix that needs no judgment call before it prints, and
 writes one line for each to its log (`builds help`, STATUS, HEALTH AND THE

@@ -2,7 +2,8 @@
 //! daemon asks every host about every `EVERY_SECONDS` seconds and writes each
 //! answer to every project's store, so `builds item times` can show a step's
 //! host load beside the step. Each write also deletes the rows older than
-//! `KEEP_DAYS` days.
+//! `KEEP_DAYS` days. The write also records each host's CPU share
+//! (host_usage.rs).
 
 use std::time::Duration;
 
@@ -27,6 +28,8 @@ pub struct Sample {
     pub cores: u32,
     /// The 1-minute load average.
     pub load_1: f64,
+    /// The share of all the cores in use, in whole percent.
+    pub cpu_used: u32,
     pub memory: Pressure,
 }
 
@@ -40,6 +43,7 @@ pub fn samples_of(answers: &[(Host, std::result::Result<Probe, String>)]) -> Vec
                 host: host.name.clone(),
                 cores: probe.cores,
                 load_1: probe.load[0],
+                cpu_used: probe.cpu_used_percent,
                 memory: probe.memory.pressure,
             }),
             Err(error) => {
@@ -72,6 +76,11 @@ pub fn record(db: &mut Connection, at: i64, samples: &[Sample]) -> Result<()> {
         [at - KEEP_DAYS * 86400],
     )
     .sql()?;
+    let cpu: Vec<(String, u32)> = samples
+        .iter()
+        .map(|sample| (sample.host.clone(), sample.cpu_used))
+        .collect();
+    crate::host_usage::record_cpu(&tx, at, &cpu)?;
     tx.commit().sql()
 }
 

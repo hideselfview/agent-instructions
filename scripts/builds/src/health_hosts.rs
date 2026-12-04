@@ -1,34 +1,81 @@
 //! The first lines of `builds health`: one for each build Mac, saying what
-//! the Mac does now (its load against its cores, the cores builds has booked
-//! there, its memory, its booted simulator devices and its three busiest
-//! processes with whose each is), so a reader sees the Macs' real work beside
-//! what builds thinks they do. Health prints these lines every time.
+//! the Mac does now (its load against its cores and the room left, the cores
+//! builds has booked there, its memory, its CPU use over the last 15 minutes
+//! against the target, the simulator boots a step waited for, its booted
+//! simulator devices and its three busiest processes with whose each is), so
+//! a reader sees the Macs' real work beside what builds thinks they do.
+//! Health prints these lines every time. `health_room` judges them.
 
 use crate::fail::Result;
 use crate::host::{Host, Load, Probe};
+use crate::host_memory::{Memory, Pressure};
 use crate::host_scan::Scan;
+use crate::host_usage::Recent;
 use crate::places::Places;
 use crate::stuck::{Top, top_by_cpu};
 
 /// How many processes a line names.
 const TOP: usize = 3;
 
+/// The share of its CPU each build Mac keeps in use while work waits, in
+/// whole percent.
+pub const CPU_TARGET: u32 = 70;
+
 /// What one host said about itself.
+#[derive(Clone, Debug)]
 pub struct Facts {
     pub name: String,
+    /// The cores and the 1-minute load average.
     pub load: Load,
+    /// The 15-minute load average.
+    pub load_15: f64,
     /// The cores builds has reserved there.
     pub booked: u32,
-    /// `Memory::text`.
-    pub memory: String,
+    pub memory: Memory,
+    /// The mean share of the CPU in use over the last 15 minutes and how
+    /// many samples it comes from; None when the stores hold none.
+    pub cpu: Option<(u32, usize)>,
+    /// How many simulator boots a step waited for in the last 15 minutes.
+    pub boot_waits: usize,
     /// The names of the simulator devices builds last saw booted.
     pub booted: Vec<String>,
     /// The busiest processes, or why they could not be read.
     pub top: std::result::Result<Vec<Top>, String>,
 }
 
-/// The line of one host's <facts>.
-pub fn line(facts: &Facts) -> String {
+/// One host's reading: its facts, or why it gave none.
+pub enum Reading {
+    Answered(Facts),
+    Silent { name: String, error: String },
+}
+
+impl Facts {
+    /// The cores that the 15-minute load leaves free (negative when it is
+    /// over the cores).
+    pub fn room_cores(&self) -> f64 {
+        f64::from(self.load.cores) - self.load_15
+    }
+
+    /// The free memory in GiB.
+    pub fn free_gib(&self) -> f64 {
+        self.memory.total_bytes as f64 * f64::from(self.memory.free_percent)
+            / 100.0
+            / f64::from(1u32 << 30)
+    }
+
+    /// Whether the Mac has room for more work: 2 cores or more left by the
+    /// 15-minute load, and memory under no pressure.
+    pub fn has_room(&self) -> bool {
+        self.room_cores() >= 2.0 && self.memory.pressure == Pressure::Normal
+    }
+}
+
+/// The line of one host's <reading>.
+pub fn line(reading: &Reading) -> String {
+    let facts = match reading {
+        Reading::Answered(facts) => facts,
+        Reading::Silent { name, error } => return format!("{name}: no answer: {error}"),
+    };
     let simulators = if facts.booted.is_empty() {
         "no simulator booted".to_string()
     } else {
@@ -45,33 +92,51 @@ pub fn line(facts: &Facts) -> String {
         ),
         Err(error) => format!("processes not read: {error}"),
     };
+    let cpu = match facts.cpu {
+        Some((percent, _)) => {
+            format!("CPU use {percent}% over 15 minutes (target {CPU_TARGET}%)")
+        }
+        None => format!("CPU use not recorded yet (target {CPU_TARGET}%)"),
+    };
     format!(
-        "{}: load {:.1} on {} cores, {} cores booked, {}, {simulators}, {top}",
-        facts.name, facts.load.one_minute, facts.load.cores, facts.booked, facts.memory
+        "{}: load {:.1} on {} cores, {:.1} over 15 minutes, room {:.1} cores, {} cores booked, {}, {:.1} GiB free, {cpu}, {} waited on a boot in 15 minutes, {simulators}, {top}",
+        facts.name,
+        facts.load.one_minute,
+        facts.load.cores,
+        facts.load_15,
+        facts.room_cores(),
+        facts.booked,
+        facts.memory.text(),
+        facts.free_gib(),
+        crate::text::counted(facts.boot_waits, "simulator step", "simulator steps"),
     )
 }
 
-/// One line for each of <hosts>, from its <probes> and <scans> (each in the
-/// order of <hosts>) and the cores that builds has booked and the simulator
-/// devices it last saw.
-pub fn lines(
+/// What each of <hosts> says of itself, from its <probes> and <scans> (each
+/// in the order of <hosts>), what <recent> records of the last 15 minutes,
+/// the cores that builds has booked and the simulator devices it last saw.
+pub fn readings(
     places: &Places,
     hosts: &[Host],
     probes: &[std::result::Result<Probe, String>],
     scans: &[(Host, std::result::Result<Scan, String>)],
-) -> Result<Vec<String>> {
+    recent: &Recent,
+) -> Result<Vec<Reading>> {
     let booked = crate::reservations::read(places)?.reserved_on();
     let mut out = Vec::new();
     for (host, probe) in hosts.iter().zip(probes) {
         let probe = match probe {
             Ok(probe) => probe,
             Err(error) => {
-                out.push(format!("{}: no answer: {error}", host.name));
+                out.push(Reading::Silent {
+                    name: host.name.clone(),
+                    error: error.clone(),
+                });
                 continue;
             }
         };
         let top = match scans.iter().find(|(scanned, _)| scanned.name == host.name) {
-            Some((_, Ok(scan))) => Ok(top_by_cpu(&scan.rows, TOP)),
+            Some((_, Ok(scan))) => Ok(top_by_cpu(&scan.rows, TOP, &places.root)),
             Some((_, Err(error))) => Err(error.clone()),
             None => Err("no scan".to_string()),
         };
@@ -79,14 +144,17 @@ pub fn lines(
             .into_iter()
             .filter_map(|(name, booted)| booted.then_some(name))
             .collect();
-        out.push(line(&Facts {
+        out.push(Reading::Answered(Facts {
             name: host.name.clone(),
             load: Load {
                 cores: probe.cores,
                 one_minute: probe.load[0],
             },
+            load_15: probe.load[2],
             booked: booked.get(&host.name).copied().unwrap_or(0),
-            memory: probe.memory.text(),
+            memory: probe.memory,
+            cpu: recent.cpu.get(&host.name).copied(),
+            boot_waits: recent.boot_waits.get(&host.name).copied().unwrap_or(0),
             booted,
             top,
         }));
@@ -96,4 +164,4 @@ pub fn lines(
 
 #[cfg(test)]
 #[path = "health_hosts_tests.rs"]
-mod tests;
+pub mod tests;

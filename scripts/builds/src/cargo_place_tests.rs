@@ -208,6 +208,7 @@ fn probe(load: f64) -> std::result::Result<Probe, String> {
         nextest: crate::cargo_program::Has::Nothing,
         mutants: crate::cargo_program::Has::Nothing,
         node: crate::cargo_program::Has::Nothing,
+        cpu_used_percent: 10,
         processes: crate::proc_limit::ProcessUse {
             count: 100,
             limit: 10_000,

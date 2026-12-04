@@ -17,6 +17,8 @@ use crate::health::Advice;
 use crate::host::{Host, Ssh, command_at, command_output};
 use crate::host_scan::{Row, Sustained};
 use crate::shells::{basename, is_agent_argv, shown};
+use std::path::Path;
+
 use crate::text::duration;
 
 /// Busy now: over this share of a core, over the host scan's window, and over
@@ -207,6 +209,18 @@ fn owner_of(by_pid: &HashMap<i32, &Row>, row: &Row, cwds: &HashMap<i32, String>)
     Some(Owner::Other)
 }
 
+/// The checkout (`repo/checkout`) of the builds root <root> that the program
+/// of <command> runs from, as an app that a step launched does: launchd, not
+/// the step, is its parent, so only its path says whose it is.
+fn checkout_under(command: &str, root: &Path) -> Option<String> {
+    let program = command.split_whitespace().next()?;
+    let rest = Path::new(program).strip_prefix(root).ok()?;
+    let mut parts = rest.components();
+    let repo = parts.next()?.as_os_str().to_str()?;
+    let checkout = parts.next()?.as_os_str().to_str()?;
+    Some(format!("{repo}/{checkout}"))
+}
+
 /// One of a host's busiest processes, with whose it is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Top {
@@ -222,7 +236,7 @@ pub struct Top {
 /// The <count> processes of <rows> that used the most CPU, each with what it
 /// belongs to. A working folder is not read, so a checkout shows only when
 /// the process's command line or an ancestor's names it.
-pub fn top_by_cpu(rows: &[Row], count: usize) -> Vec<Top> {
+pub fn top_by_cpu(rows: &[Row], count: usize, root: &Path) -> Vec<Top> {
     let by_pid: HashMap<i32, &Row> = rows.iter().map(|r| (r.pid, r)).collect();
     let mut used: Vec<(&Row, f64)> = rows
         .iter()
@@ -247,7 +261,12 @@ pub fn top_by_cpu(rows: &[Row], count: usize) -> Vec<Top> {
                 }
                 Some(Owner::Agent { checkout, .. }) => format!("an agent's shell{}", at(&checkout)),
                 Some(Owner::Test { checkout }) => format!("a test binary{}", at(&checkout)),
-                Some(Owner::System { .. }) | Some(Owner::Other) | None => "not builds".to_string(),
+                Some(Owner::System { .. }) | Some(Owner::Other) | None => {
+                    match checkout_under(&row.command, root) {
+                        Some(checkout) => format!("builds step's process ({checkout})"),
+                        None => "not builds".to_string(),
+                    }
+                }
             };
             Top {
                 percent,

@@ -548,7 +548,7 @@ pub fn ssh_program(dir: &Path, body: &str) -> crate::host::Ssh {
 /// daemon.
 pub fn probe_answer(load: &str) -> String {
     format!(
-        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_bytes=16000000000\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\nmemory_total=16000000000\\nmemory_reserve=0\\ngradle_running=0\\n'"
+        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\ncpu_used_percent=10\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_bytes=16000000000\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\nmemory_total=16000000000\\nmemory_reserve=0\\ngradle_running=0\\n'"
     )
 }
 

@@ -466,11 +466,18 @@ The spec uses these words:
 - The coordinator's job at a health check is to keep work moving.
   `builds health` prints a report that reads whole, in this order:
   1. The Macs: one line for each build Mac, printed every time, whatever is far
-     from usual: its load against its cores, the cores builds has booked there,
-     its memory pressure and free memory, its booted simulator devices, and its
-     three busiest processes, each with what it belongs to (a build step, an
-     agent's shell, a test binary, or "not builds"), so a reader sees what the
-     Macs do beside what builds thinks they do.
+     from usual: its load against its cores (the 1-minute and the 15-minute load
+     average) and the room the 15-minute load leaves (its cores less that load),
+     the cores builds has booked there, its memory pressure and free memory, its
+     CPU use over the last 15 minutes against the 70% target (measured from the
+     CPU in use, not the load average), the simulator steps in that time that
+     waited on a boot, its booted simulator devices, and its three busiest
+     processes, each with what it belongs to (a build step, an agent's shell, a
+     test binary, an app that a step launched from a builds checkout, or "not
+     builds"), so a reader sees what the Macs do beside what builds thinks they
+     do. One verdict line follows: which Macs have room (2 cores or more left by
+     the 15-minute load, and memory under no pressure) and the ready items and
+     waiting builds that could fill it, or that no Mac has room.
   2. Far from usual: one line for each measure far from its usual value, with
      the measure beside its usual value. A measure at its usual value prints
      nothing. Items that share a worktree are one line that names the worktree
@@ -495,6 +502,17 @@ The spec uses these words:
   the app builds, the reviews, the host samples). A measure is far from its
   usual value by its own norms, never by a cause someone named, and
   `builds health` marks it.
+- At each check the coordinator runs the verdict that the person asked for
+  (decision #1223): look at each Mac's load average and available memory, and
+  decide whether more work can run, then start ready work on a Mac with room in
+  the same turn. While an item is ready with no agent or a build waits, a Mac
+  with room for 2 cores or more is a needs-action line that names the Mac and
+  the items; a Mac with room and no ready work is a needs-action line that says
+  the queue is empty and how many items wait in the backlog for the person to
+  start. The person's target for the build Macs (decision #1221) is that, while
+  an item is ready or a build waits, each Mac's CPU use over the last 15 minutes
+  stays at 70% or more and no simulator step waits on a boot; a Mac that misses
+  either is a needs-action line that names the Mac and the numbers.
 - After those lines, `builds health` lists what else is stuck or needs acting
   on: work that has not moved for 30 minutes (not the design session's items,
   which the coordinator never takes), disk under the floor, junk shells,

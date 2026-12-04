@@ -61,7 +61,7 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
     fn host_has(&self, cores: u32, load: f64, free_kib: u64) {
         std::fs::write(
             self.scratch.dir.join("probe"),
-            format!("os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\nmemory_free_percent=80\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"),
+            format!("os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\ncpu_used_percent=10\nfree_kib={free_kib}\nmemory_free_percent=80\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"),
         )
         .unwrap();
     }
@@ -293,6 +293,7 @@ fn a_host_that_cannot_build_the_mac_lane_takes_no_mac_checkout() {
             nextest: crate::cargo_program::Has::Nothing,
             mutants: crate::cargo_program::Has::Nothing,
             node: crate::cargo_program::Has::Nothing,
+            cpu_used_percent: 10,
             processes: crate::proc_limit::ProcessUse {
                 count: 100,
                 limit: 10_000,
@@ -560,7 +561,7 @@ fn the_floor_removes_a_checkout_an_agent_owns_after_the_others_and_only_while_no
 /// <free_kib> of disk free.
 fn this_mac(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe, String> {
     crate::host::parse_probe(&format!(
-        "os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\nfree_kib={free_kib}\nmemory_free_percent=80\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"
+        "os=Darwin\narch=arm64\ncores={cores}\nload={load} 0 0\ncpu_used_percent=10\nfree_kib={free_kib}\nmemory_free_percent=80\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n"
     ))
     .map_err(|error| error.text())
 }
@@ -718,6 +719,7 @@ fn mac_probe(cores: u32, load: f64) -> Probe {
         nextest: crate::cargo_program::Has::Nothing,
         mutants: crate::cargo_program::Has::Nothing,
         node: crate::cargo_program::Has::Nothing,
+        cpu_used_percent: 10,
         processes: crate::proc_limit::ProcessUse {
             count: 100,
             limit: 10_000,

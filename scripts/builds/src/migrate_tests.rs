@@ -180,3 +180,22 @@ fn a_store_from_before_the_review_limit_gains_its_table() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store from before builds recorded the hosts' CPU use and the simulator
+/// boots a step waited for gains their tables and equals a fresh schema.
+#[test]
+fn a_store_from_before_host_usage_gains_its_tables() {
+    let scratch = Scratch::new("move-host-usage");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_host_usage(),
+        BEFORE_HOST_USAGE_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

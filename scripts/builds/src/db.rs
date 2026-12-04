@@ -197,6 +197,11 @@ pub const COORDINATOR_PART: &str = include_str!("coordinator.sql");
 /// coordinator.
 pub const OVER_CAP_PART: &str = include_str!("review/over_cap.sql");
 
+/// How busy each host's CPU was and each simulator boot a step waited for
+/// (host_usage.sql); the schema holds it after the branches over the review's
+/// cap.
+pub const HOST_USAGE_PART: &str = include_str!("host_usage.sql");
+
 /// Each part of the schema, in the order the schema holds them: the lists'
 /// tables, then the hook stats', then the app-build timings', then the review's, then the hook checks'
 /// starting loads, then the cargo runs', then
@@ -208,10 +213,10 @@ pub const OVER_CAP_PART: &str = include_str!("review/over_cap.sql");
 /// the cargo runs' outcomes, then the commits of the cargo runs and the app
 /// builds, then what the failed hook checks said, then what the failed app
 /// build steps said, then what builds told the judge, then the branches over the
-/// review's cap. A table points at ones earlier or
+/// review's cap, then the hosts' CPU use and the simulator boots a step waited for. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 52] = [
+const SCHEMA_PARTS: [&str; 53] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -264,6 +269,7 @@ const SCHEMA_PARTS: [&str; 52] = [
     APP_BUILD_STEP_USAGE_PART,
     COORDINATOR_PART,
     OVER_CAP_PART,
+    HOST_USAGE_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -318,11 +324,18 @@ pub fn schema() -> String {
     SCHEMA.to_string()
 }
 
+/// The schema as it was before builds recorded the hosts' CPU use and the
+/// simulator boots a step waited for.
+#[cfg(test)]
+pub fn schema_before_host_usage() -> String {
+    schema().replacen(&format!("\n{HOST_USAGE_PART}"), "", 1)
+}
+
 /// The schema as it was before builds recorded the branches over the
 /// review's limit.
 #[cfg(test)]
 pub fn schema_before_over_cap() -> String {
-    schema().replacen(&format!("\n{OVER_CAP_PART}"), "", 1)
+    schema_before_host_usage().replacen(&format!("\n{OVER_CAP_PART}"), "", 1)
 }
 
 /// The schema as it was before builds recorded the project's coordinator.

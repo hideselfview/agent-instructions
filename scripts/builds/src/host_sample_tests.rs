@@ -7,6 +7,7 @@ fn sample(host: &str, load_1: f64) -> Sample {
         host: host.to_string(),
         cores: 10,
         load_1,
+        cpu_used: 10,
         memory: Pressure::Normal,
     }
 }
@@ -39,6 +40,7 @@ fn only_the_hosts_that_answered_have_a_sample() {
         nextest: crate::cargo_program::Has::Nothing,
         mutants: crate::cargo_program::Has::Nothing,
         node: crate::cargo_program::Has::Nothing,
+        cpu_used_percent: 10,
         processes: crate::proc_limit::ProcessUse {
             count: 100,
             limit: 10_000,
@@ -59,6 +61,7 @@ fn only_the_hosts_that_answered_have_a_sample() {
             host: "m1".into(),
             cores: 8,
             load_1: 3.0,
+            cpu_used: 10,
             memory: Pressure::Warning,
         }]
     );

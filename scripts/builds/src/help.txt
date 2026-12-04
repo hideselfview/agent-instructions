@@ -1327,10 +1327,14 @@ STATUS, HEALTH AND THE DASHBOARD
       How work is moving, and what is stuck, within a minute. It exits 1
       when a measure is far from its usual value or something else needs
       acting on, and never runs sudo. It prints, in this order: one line for
-      each build Mac, every time (its load against its cores, the cores builds
-      has booked there, its memory pressure and free memory, its booted
-      simulator devices, and its three busiest processes with what each belongs
-      to); one line for each measure far from its usual value, with the usual value beside it
+      each build Mac, every time (its load against its cores, its 15-minute
+      load and the room that leaves, the cores builds has booked there, its
+      memory pressure and free memory, its CPU use over the last 15 minutes
+      against the 70% target, the simulator steps that waited on a boot, its
+      booted simulator devices, and its three busiest processes with what each
+      belongs to), then one line that says which Macs have room for more work
+      and what could fill it; one line for each measure far from its usual
+      value, with the usual value beside it
       (a measure at its usual value prints nothing); one line for each
       project about now (its items in flight, its builds waiting, the questions
       that wait on you, and the items landed this hour against the usual
