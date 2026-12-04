@@ -283,12 +283,37 @@ fn a_lock_is_idle_after_the_idle_time_since_its_last_release() {
     drop(lease);
     let since = crate::host_lock::free_since(&file).unwrap().unwrap().0;
     assert!(since >= before - std::time::Duration::from_secs(1));
+    let idle = crate::host_lock::IDLE;
     assert!(!crate::host_lock::is_idle(
         since,
-        since + crate::host_lock::IDLE - std::time::Duration::from_secs(1)
+        since + idle - std::time::Duration::from_secs(1),
+        idle
     ));
-    assert!(crate::host_lock::is_idle(
-        since,
-        since + crate::host_lock::IDLE
-    ));
+    assert!(crate::host_lock::is_idle(since, since + idle, idle));
+}
+
+/// Of two booted devices unleased for 11 minutes, the one released last
+/// stays until an hour has passed since its release; with a booted device
+/// leased, neither stays.
+#[test]
+fn the_last_booted_device_stays_for_an_hour_and_the_others_do_not() {
+    let minutes = |count: u64| std::time::Duration::from_secs(count * 60);
+    let start = std::time::SystemTime::UNIX_EPOCH + minutes(10_000);
+    let warm = [
+        ("builds-1".to_string(), start),
+        ("builds-2".to_string(), start + minutes(1)),
+    ];
+    assert_eq!(
+        kept_for_the_hour(&warm, false, start + minutes(12)),
+        Some("builds-2")
+    );
+    assert_eq!(
+        kept_for_the_hour(&warm, false, start + minutes(1 + 59)),
+        Some("builds-2")
+    );
+    assert_eq!(
+        kept_for_the_hour(&warm, false, start + minutes(1 + 60)),
+        None
+    );
+    assert_eq!(kept_for_the_hour(&warm, true, start + minutes(12)), None);
 }

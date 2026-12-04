@@ -274,10 +274,15 @@ pub fn touch(file: &Path, at: std::time::SystemTime) -> Result<()> {
 /// start in 2026-12, nine tenths are under 11 minutes.
 pub const IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
-/// Whether a lock released at <since> has stayed unused for `IDLE` as of
+/// Whether a lock released at <since> has stayed unused for <after> as of
 /// <now>.
-pub fn is_idle(since: std::time::SystemTime, now: std::time::SystemTime) -> bool {
-    now.duration_since(since).is_ok_and(|unused| unused >= IDLE)
+pub fn is_idle(
+    since: std::time::SystemTime,
+    now: std::time::SystemTime,
+    after: std::time::Duration,
+) -> bool {
+    now.duration_since(since)
+        .is_ok_and(|unused| unused >= after)
 }
 
 /// The holder record of the lock file <file>: `<file>.run`.

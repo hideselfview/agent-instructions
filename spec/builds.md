@@ -205,11 +205,12 @@ The spec uses these words:
   daemon running. The next step that leases a booted device skips the boot, and
   a step leases a booted device before any other. The builds daemon shuts down a
   device that no run has leased for 10 minutes, except as many devices as
-  simulator steps wait for the host, and stops the daemons that no Gradle step
-  has used for 10 minutes, unless a Gradle step waits for the host. No other
-  job's need for memory shuts one down. When the daemon cannot shut one down,
-  the dashboard's top bar names the host and shows the error until a later round
-  succeeds.
+  simulator steps wait for the host and, when no booted device is leased, the
+  device leased last, which stays until no run has leased it for an hour, and
+  stops the daemons that no Gradle step has used for 10 minutes, unless a Gradle
+  step waits for the host. No other job's need for memory shuts one down. When
+  the daemon cannot shut one down, the dashboard's top bar names the host and
+  shows the error until a later round succeeds.
 - Each checkout builds into its own folders on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.

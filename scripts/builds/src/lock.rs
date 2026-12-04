@@ -1994,7 +1994,7 @@ pub fn stop_idle_gradle(
 ) -> Result<()> {
     let file = places.app_gradle_lock_file(host);
     if let Some((since, _no_step)) = crate::host_lock::free_since(&file)?
-        && crate::host_lock::is_idle(since, now)
+        && crate::host_lock::is_idle(since, now, crate::host_lock::IDLE)
         && waiting == 0
     {
         run(&stop_daemons_script(), "stopping the idle Gradle daemons")?;
