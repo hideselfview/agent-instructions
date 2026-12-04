@@ -20,6 +20,42 @@ fn split_picks(words: &[String]) -> Result<(Vec<String>, Vec<Pick>)> {
 
 /// A lock of an app lane in <scratch>'s places, held while a test runs steps,
 /// which record the step they run beside it.
+/// The folder of the stand-in `builds` of `write_holding_builds`.
+fn holding_folder() -> &'static Path {
+    static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    FOLDER.get_or_init(|| {
+        let folder = std::env::temp_dir().join(format!("holding-builds-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        crate::testing::write_holding_builds(&folder.join("builds"));
+        folder
+    })
+}
+
+/// `super::run_steps` with the stand-in `builds`.
+#[allow(clippy::too_many_arguments)]
+fn run_steps(
+    top: &Path,
+    held: &lock::Held,
+    steps: &[Step],
+    log: &mut Vec<StepRecord>,
+    shots: &ShotsCache,
+    xcode_settings: &Path,
+    watch: bool,
+    system: &System,
+) -> Result<Ended> {
+    super::run_steps(
+        top,
+        held,
+        steps,
+        log,
+        shots,
+        xcode_settings,
+        watch,
+        system,
+        holding_folder(),
+    )
+}
+
 fn held_in(scratch: &Scratch) -> lock::Held {
     let places = scratch.places();
     places

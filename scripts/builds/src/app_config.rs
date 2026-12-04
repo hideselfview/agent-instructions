@@ -1553,7 +1553,10 @@ pub fn run_command(top: &Path, command: &[String], checkout: CheckoutLock<'_>) -
 /// `run_command`, passing the command's output on as it arrives and keeping
 /// what <keep> asks for, with <xcode_settings> as the file Xcode reads its
 /// settings from (xcode_cache.rs), and with the <variables> (`NAME`, value) in its
-/// environment.
+/// environment. The command runs under the `builds programs hold` of the
+/// folder <programs>, whose process the job's environment marks
+/// (programs.rs).
+#[allow(clippy::too_many_arguments)]
 pub fn run_command_keeping(
     top: &Path,
     command: &[String],
@@ -1562,8 +1565,10 @@ pub fn run_command_keeping(
     xcode_settings: &Path,
     checkout: CheckoutLock<'_>,
     variables: &[(&'static str, String)],
+    programs: &Path,
 ) -> Result<Within> {
-    let mut start = start_of(top, command)?;
+    let held = crate::app_remote::held_by(&programs.to_string_lossy(), command);
+    let mut start = start_of(top, &held)?;
     start.env(crate::xcode_cache::ENV, xcode_settings);
     start.envs(variables.iter().map(|(name, value)| (*name, value)));
     checkout.run_in_group(start, &command[0], limit, keep)

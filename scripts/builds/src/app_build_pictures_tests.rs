@@ -71,6 +71,8 @@ esac"#,
         ),
     );
     let programs = crate::testing::pinned_programs(&scratch.dir, &places.home);
+    // The pinned `builds` runs each step under its `programs hold`.
+    crate::testing::write_holding_builds(&programs.builds());
     let picks = prefixes
         .clone()
         .map(|prefix| Pick::Shots(Lane::MAC, prefix));

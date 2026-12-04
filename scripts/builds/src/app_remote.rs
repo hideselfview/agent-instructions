@@ -212,7 +212,7 @@ impl StepFiles {
 }
 
 /// <command>, run under the `builds programs hold` of the folder <there>.
-fn held_by(there: &str, command: &[String]) -> Vec<String> {
+pub fn held_by(there: &str, command: &[String]) -> Vec<String> {
     let mut held = vec![
         format!("{there}/builds"),
         "programs".to_string(),

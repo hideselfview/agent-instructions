@@ -253,10 +253,13 @@ pub fn remove_others(home: &Path, also: &[String]) -> Result<()> {
 }
 
 /// `builds programs hold -- <command>...`: holds this program's version's
-/// folder, puts it first on PATH, and runs the command in this process's
-/// place, which keeps the hold until it and every process it starts that
-/// keeps the lock's file open end. A lane runs each step on a host this way,
-/// with Xcode's settings for <system>'s Xcode.
+/// folder, puts it first on PATH, and runs the command as its child, ending
+/// with the command's status. The hold lasts until this process and every
+/// process it starts that keeps the lock's file open end. This process stays
+/// the root of the step's processes, which the job's environment marks: the
+/// host reads the environment of a builds program, unlike that of the Apple
+/// programs a step's script runs (job_signal.rs). A lane runs each step this
+/// way, with Xcode's settings for <system>'s Xcode.
 pub fn cmd_programs(
     places: &crate::places::Places,
     system: &crate::system::System,
@@ -273,14 +276,14 @@ pub fn cmd_programs(
     let (_kept, path) = pinned.for_exec(std::env::var_os("PATH").as_deref())?;
     let here = std::env::current_dir().context(|| "reading the step's folder".to_string())?;
     let xcode_cache = crate::xcode_cache::settings_for(places, system, &here)?;
-    use std::os::unix::process::CommandExt;
     crate::output::finish();
-    let error = std::process::Command::new(&command[0])
+    let status = std::process::Command::new(&command[0])
         .args(&command[1..])
         .env("PATH", path)
         .env(crate::xcode_cache::ENV, xcode_cache)
-        .exec();
-    fail!("running {}: {error}", command[0])
+        .status()
+        .context(|| format!("running {}", command[0]))?;
+    std::process::exit(crate::fail::exit_code(status))
 }
 
 #[cfg(test)]

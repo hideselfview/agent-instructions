@@ -88,8 +88,8 @@ fn an_install_removes_the_folders_no_build_holds_and_it_does_not_keep() {
     );
 }
 
-/// `builds programs hold` holds its own version's folder through the exec
-/// of its command: the lock's file stays open across exec, and PATH finds
+/// `builds programs hold` holds its own version's folder through its
+/// command: the lock's file stays open in the command's process, and PATH finds
 /// the folder's builds first.
 #[test]
 fn a_hold_keeps_its_lock_across_exec_and_puts_its_folder_first_on_path() {

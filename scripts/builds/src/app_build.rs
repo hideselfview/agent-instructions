@@ -949,6 +949,7 @@ fn run_steps(
     xcode_settings: &Path,
     watch: bool,
     system: &System,
+    programs: &Path,
 ) -> Result<Ended> {
     run_steps_with(
         held,
@@ -962,6 +963,7 @@ fn run_steps(
             shots,
             xcode_settings,
             system,
+            programs,
         },
     )
 }
@@ -1062,6 +1064,9 @@ struct LocalSteps<'a> {
     shots: &'a ShotsCache,
     xcode_settings: &'a Path,
     system: &'a System,
+    /// The folder of the build's programs, under whose `builds programs hold`
+    /// each step runs (programs.rs).
+    programs: &'a Path,
 }
 
 impl StepRunner for LocalSteps<'_> {
@@ -1136,6 +1141,7 @@ impl StepRunner for LocalSteps<'_> {
             self.xcode_settings,
             self.checkout,
             &step_variables(reservation, simulators),
+            self.programs,
         );
         if kind == StepKind::Shots {
             shots.cache_of(&outcome, &kept, step, &mut LocalRun(top));
@@ -1551,7 +1557,15 @@ impl Site<'_> {
     ) -> Result<Ended> {
         match self {
             Site::Local(top, settings, _, system) => run_steps(
-                top, held, steps, log, with.shots, settings, with.watch, system,
+                top,
+                held,
+                steps,
+                log,
+                with.shots,
+                settings,
+                with.watch,
+                system,
+                with.programs.dir(),
             ),
             Site::Remote(remote) => run_steps_with(
                 held,
