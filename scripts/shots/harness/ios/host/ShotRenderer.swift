@@ -129,7 +129,9 @@ enum ShotRenderer {
                     )
                 )
             }
-            if labels.isEmpty { try picture(of: settled, as: scene.id, into: out) }
+            if labels.isEmpty {
+                try picture(of: settled, as: scene.id, into: out)
+            }
             mark(ShotLaunch.ready(scene.id), 0)
             for tap in labels.indices.map({ $0 + 1 }) {
                 try await settleAfterTap(settled)
@@ -176,17 +178,18 @@ enum ShotRenderer {
         into folder: URL
     ) throws {
         guard shown.tall else { return }
-        let picture = UIGraphicsImageRenderer(size: shown.frame.size).image {
-            context in
-            shown.window.drawHierarchy(
-                in: shown.window.bounds,
-                afterScreenUpdates: true
-            )
-        }
+        let picture = UIGraphicsImageRenderer(size: shown.frame.size)
+            .image {
+                context in
+                shown.window.drawHierarchy(
+                    in: shown.window.bounds,
+                    afterScreenUpdates: true
+                )
+            }
         guard let data = picture.pngData() else {
             throw ShotError.pngEncodingFailed(id)
         }
-        try data.write(to: folder.appendingPathComponent("\(id)@ios.png"))
+        try data.write(to: ShotRequest.picture(of: id, in: folder))
     }
 
     /// Returns once the UI test's next tap of what `shown` taps

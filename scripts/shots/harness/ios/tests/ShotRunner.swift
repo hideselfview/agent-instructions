@@ -164,7 +164,7 @@ enum ShotRunner {
                 for: "what \(tap) opens"
             )
         }
-        let url = out.appendingPathComponent("\(id)@ios.png")
+        let url = ShotRequest.picture(of: id, in: out)
         let screenshot = XCUIScreen.main.screenshot().image
         let elements = try ShotElementList.read(
             board: id,
@@ -173,8 +173,14 @@ enum ShotRunner {
             reached: try ShotLaunch.reached(from: mark.label),
             scale: Int(screenshot.scale)
         )
-        // The host drew the picture of a screen taller than the screen.
-        if !FileManager.default.fileExists(atPath: url.path) {
+        // The host draws the picture of a frame taller than the screen, which
+        // a screenshot would cut short.
+        if mark.frame.height > screenshot.size.height {
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                throw ShotError.noHostPicture(id)
+            }
+        }
+        else {
             try png(of: screenshot, cutTo: mark.frame, scene: id).write(to: url)
         }
         try elements.json()

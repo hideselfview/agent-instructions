@@ -7,6 +7,11 @@ import Foundation
 struct ShotRequest {
     /// The folder each shot is written to.
     let out: URL
+
+    /// The file in `folder` that holds scene `id`'s picture.
+    static func picture(of id: String, in folder: URL) -> URL {
+        folder.appendingPathComponent("\(id)@ios.png")
+    }
     /// The scenes to take, each a board-name prefix or `=` and a whole board
     /// name; nil for every scene.
     let selection: [String]?
