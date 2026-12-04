@@ -216,7 +216,7 @@ impl Volume {
             std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
             std::fs::set_permissions(&path, mode).unwrap();
         }
-        std::fs::write(top.join(".app-build"), config).unwrap();
+        std::fs::write(top.join(".app-build"), common::with_cores(config)).unwrap();
         git(&["add", "."]);
         git(&["commit", "-q", "-m", "Start"]);
         let origin = self.dir.join("origin.git");
