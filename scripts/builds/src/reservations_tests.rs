@@ -97,6 +97,35 @@ fn start_waiter(
     start_waiter_with(places, hosts, (job, priority, GB), name, got)
 }
 
+/// Starts a thread that takes the reservation <asked> makes of <hosts>,
+/// and returns once the job says it waits: the thread, which ends with the
+/// reservation, and the receiver that hears when the job got it.
+fn start_waiting(
+    places: &Places,
+    hosts: &[Capacity],
+    asked: fn(&[Capacity]) -> Ask<'_>,
+) -> (std::thread::JoinHandle<Reservation>, Receiver<()>) {
+    let (places, hosts) = (places.clone(), hosts.to_vec());
+    let (said, waits) = channel();
+    let (got, started) = channel();
+    let handle = std::thread::spawn(move || {
+        let held = reserve(
+            &places,
+            &asked(&hosts),
+            &|_| {
+                said.send(()).ok();
+            },
+            &|| false,
+        )
+        .unwrap()
+        .expect("nothing stopped the wait");
+        got.send(()).unwrap();
+        held
+    });
+    waits.recv().expect("the job says it waits");
+    (handle, started)
+}
+
 /// `start_waiter` for a job that books <memory> on hosts that builds can
 /// book 10 GB of (`tight`).
 fn start_waiter_with(
@@ -680,24 +709,16 @@ fn the_memory_of_running_devices_keeps_a_second_device_waiting() {
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
     let first = take(&places, &in_simulator(&hosts, &tight));
-    let (got, received) = channel();
-    let waiter = {
-        let (places, hosts, got) = (places.clone(), hosts.to_vec(), got.clone());
-        std::thread::spawn(move || {
-            let held = take(&places, &in_simulator(&hosts, &tight));
-            got.send(held.device()).unwrap();
-            held
-        })
-    };
-    while read(&places).unwrap().waiting.is_empty() {
-        std::thread::yield_now();
-    }
-    assert!(received.try_recv().is_err(), "the second device waits");
+    let (waiter, started) = start_waiting(&places, &hosts, |hosts| in_simulator(hosts, &tight));
+    assert!(started.try_recv().is_err(), "the second device waits");
     let ledger = read(&places).unwrap();
     assert_eq!(ledger.reserved.len(), 1, "the waiting job holds nothing");
     drop(first);
-    assert_eq!(received.recv().unwrap(), Some("builds-1".to_string()));
-    drop(waiter.join().unwrap());
+    started.recv().unwrap();
+    assert_eq!(
+        waiter.join().unwrap().device(),
+        Some("builds-1".to_string())
+    );
 }
 
 /// A job that uses the windows alone.
@@ -719,22 +740,11 @@ fn a_window_job_waits_for_the_windows_and_others_pass_it() {
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
     let first = take(&places, &alone(&hosts));
-    let (got, received) = channel();
-    let waiter = {
-        let (places, hosts, got) = (places.clone(), hosts.to_vec(), got.clone());
-        std::thread::spawn(move || {
-            let held = take(&places, &alone(&hosts));
-            got.send(()).unwrap();
-            held
-        })
-    };
-    while read(&places).unwrap().waiting.is_empty() {
-        std::thread::yield_now();
-    }
+    let (waiter, started) = start_waiting(&places, &hosts, alone);
     let other = take_at_once(&places, &ask(Job::Cargo, &hosts, None));
-    assert!(received.try_recv().is_err(), "the window job still waits");
+    assert!(started.try_recv().is_err(), "the window job still waits");
     drop(first);
-    received.recv().unwrap();
+    started.recv().unwrap();
     drop((other, waiter.join().unwrap()));
 }
 
@@ -814,29 +824,17 @@ fn a_job_waits_for_a_lock_held_outside_the_record_until_it_frees() {
     )
     .unwrap()
     .unwrap();
-    let (got, received) = channel();
-    let waiter = {
-        let (places, hosts, got) = (places.clone(), hosts.to_vec(), got.clone());
-        std::thread::spawn(move || {
-            let held = take(
-                &places,
-                &Ask {
-                    things: Things {
-                        window: Some(Access::Shared),
-                        ..Things::default()
-                    },
-                    ..ask(Job::Xcodebuild, &hosts, None)
-                },
-            );
-            got.send(()).unwrap();
-            held
-        })
-    };
-    while read(&places).unwrap().waiting.is_empty() {
-        std::thread::yield_now();
-    }
+    // The job says it waits once it found the lock held, before it watches
+    // the lock.
+    let (waiter, started) = start_waiting(&places, &hosts, |hosts| Ask {
+        things: Things {
+            window: Some(Access::Shared),
+            ..Things::default()
+        },
+        ..ask(Job::Xcodebuild, hosts, None)
+    });
     drop(outside);
-    received.recv().unwrap();
+    started.recv().unwrap();
     drop(waiter.join().unwrap());
 }
 

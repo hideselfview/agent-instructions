@@ -188,9 +188,12 @@ fn two_shot_captures_share_a_host_and_a_focus_run_waits_for_both() {
         announced.recv_timeout(Duration::from_secs(10)).unwrap();
         drop(first);
         assert!(
-            held.recv_timeout(SETTLE).is_err(),
+            crate::flock::try_lock_creating(&places.app_window_lock_file("m1"), libc::LOCK_EX)
+                .unwrap()
+                .is_none(),
             "an exclusive run cannot take the display while a shared capture holds it"
         );
+        assert!(held.try_recv().is_err(), "the focus run still waits");
         drop(second);
         held.recv_timeout(Duration::from_secs(10)).unwrap();
     });
