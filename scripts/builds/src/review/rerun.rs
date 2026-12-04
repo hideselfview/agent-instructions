@@ -142,17 +142,19 @@ pub fn replay(inputs: &Inputs) -> Result<Replayed> {
                 .flat_map(|(group, members)| prompt::answer_names(group, members))
                 .collect();
             let asks = |rule: &str| asked.iter().any(|a| a == rule);
-            let new_calls = run::ask_groups(
-                scope,
-                inputs.reviewer,
-                run::ReviewKind::Check,
-                &picked,
-                diff,
-                None,
-                &[],
-                run::SizeLimit::Enforced,
-            )?
-            .calls;
+            let plan = match run::plan_within_limit(scope, &picked, diff, &[]) {
+                Ok(plan) => plan,
+                Err(too_large) => {
+                    text.push_str(&format!(
+                        "{label} ({key}): not replayed: it is too large to review:\n{}",
+                        too_large.text()
+                    ));
+                    failed = true;
+                    continue;
+                }
+            };
+            let new_calls =
+                run::ask_groups(scope, inputs.reviewer, run::ReviewKind::Check, plan, None).calls;
             let stamp = inputs.stamp;
             let (run_id, now_calls, now_findings, now_verdicts) =
                 inputs

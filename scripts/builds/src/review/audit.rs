@@ -25,7 +25,7 @@ use crate::review::files;
 use crate::review::groups::{Comments, Group};
 use crate::review::model_check;
 use crate::review::prompt;
-use crate::review::record::{self, Finding, Kind, NewCall, NewRun};
+use crate::review::record::{self, Finding, Kind, NewRun};
 use crate::review::render;
 use crate::review::rules::Rule;
 use crate::review::run::{self, Diff, Material};
@@ -350,32 +350,28 @@ pub fn audit(inputs: &Inputs) -> Result<String> {
         files: &design,
         unread: &unread,
     };
+    let picked_rules = picked_of(&per_rule, &matched);
+    let picked_shuffled = picked_of(&shuffled, &matched);
     // An audit starts no reviewer of a diff over the review's limit.
-    for groups in [&per_rule, &shuffled] {
-        if let Some(too_large) = run::too_large(scope, &picked_of(groups, &matched), &diff, &[]) {
-            text.push_str(&format!(
-                "not audited: landing {} ({key}) is too large to review, so an audit starts no reviewer:\n{}",
-                inputs.landing,
-                too_large.text()
-            ));
-            return Ok(text);
+    let mut plans = Vec::new();
+    for picked in [&picked_rules, &picked_shuffled] {
+        match run::plan_within_limit(scope, picked, &diff, &[]) {
+            Ok(plan) => plans.push(plan),
+            Err(too_large) => {
+                text.push_str(&format!(
+                    "not audited: landing {} ({key}) is too large to review, so an audit starts no reviewer:\n{}",
+                    inputs.landing,
+                    too_large.text()
+                ));
+                return Ok(text);
+            }
         }
     }
-    let ask = |groups: &[Group]| -> Result<Vec<NewCall>> {
-        Ok(run::ask_groups(
-            scope,
-            inputs.reviewer,
-            run::ReviewKind::Check,
-            &picked_of(groups, &matched),
-            &diff,
-            None,
-            &[],
-            run::SizeLimit::Enforced,
-        )?
-        .calls)
-    };
-    let calls_rules = ask(&per_rule)?;
-    let calls_shuffled = ask(&shuffled)?;
+    let mut asked = plans.into_iter().map(|plan| {
+        run::ask_groups(scope, inputs.reviewer, run::ReviewKind::Check, plan, None).calls
+    });
+    let calls_rules = asked.next().expect("the plan of one reviewer per rule");
+    let calls_shuffled = asked.next().expect("the plan of the shuffled groups");
     let stamp = inputs.stamp;
     let (runs, findings) =
         inputs

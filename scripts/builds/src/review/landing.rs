@@ -50,7 +50,6 @@ use crate::fail::{Fail, Result};
 use crate::lists::Stamp;
 use crate::lists::design_paths::Globs;
 use crate::lists::store::{Store, resolve_by};
-use crate::review::check;
 use crate::review::commits::{self, Unread};
 use crate::review::files;
 use crate::review::groups::Changed;
@@ -116,7 +115,7 @@ pub enum CodeCheck<'a> {
 }
 
 /// The base builds reads a branch's change from.
-const BRANCH_BASE: &str = "origin/main";
+pub const BRANCH_BASE: &str = "origin/main";
 
 /// What a covering review still lacks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -512,16 +511,6 @@ pub fn judge(
     Ok(verdict)
 }
 
-/// The lines the net change of the branch at <head> adds past origin/main,
-/// and its patch id.
-fn net_of(dir: &Path, head: &str, unread: &Unread) -> Result<(i64, String)> {
-    let net = run::diff_between(dir, BRANCH_BASE, head, unread)?;
-    Ok((
-        check::added_lines(net.diff.patch.text()),
-        marked_mechanical::patch_id(net.diff.patch.text())?,
-    ))
-}
-
 /// The branch <change> at <head> when an agent called its net change
 /// mechanical work; None otherwise.
 fn called_mechanical(
@@ -531,7 +520,7 @@ fn called_mechanical(
     head: &str,
     unread: &Unread,
 ) -> Result<Option<Mechanical>> {
-    let (added, patch_id) = net_of(dir, head, unread)?;
+    let (added, patch_id) = marked_mechanical::net_of(dir, BRANCH_BASE, head, unread)?;
     let branch = marked_mechanical::Branch {
         change,
         patch_id: &patch_id,
@@ -795,7 +784,7 @@ pub fn check_landing_command(tool: &Tool, args: &Args) -> Result<()> {
 /// is over the review's limit and the person has not answered the question
 /// about it, or closed it unanswered; None otherwise.
 fn waits_over_cap(asked: &Asked) -> Result<Option<String>> {
-    let (_, patch_id) = net_of(&asked.dir, "HEAD", &asked.unread)?;
+    let (_, patch_id) = marked_mechanical::net_of(&asked.dir, BRANCH_BASE, "HEAD", &asked.unread)?;
     let branch = marked_mechanical::Branch {
         change: asked.change(),
         patch_id: &patch_id,

@@ -27,9 +27,7 @@ pub fn call_mechanical(
     stamp: &Stamp,
 ) -> Result<String> {
     let (by, checked_by) = call;
-    let net = crate::review::run::diff_between(worktree, base, "HEAD", unread)?;
-    let added = crate::review::check::added_lines(net.diff.patch.text());
-    let patch_id = patch_id(net.diff.patch.text())?;
+    let (added, patch_id) = net_of(worktree, base, "HEAD", unread)?;
     let branch = Branch {
         change: Change { repo, key },
         patch_id: &patch_id,
@@ -59,8 +57,24 @@ pub struct Branch<'a> {
     pub patch_id: &'a str,
 }
 
+/// The lines the net change of the branch at <head> past <base> adds,
+/// leaving out the <unread> folders, and its patch id, which names the net
+/// change (`Branch`).
+pub fn net_of(
+    dir: &std::path::Path,
+    base: &str,
+    head: &str,
+    unread: &Unread,
+) -> Result<(i64, String)> {
+    let net = crate::review::run::diff_between(dir, base, head, unread)?;
+    Ok((
+        crate::review::check::added_lines(net.diff.patch.text()),
+        patch_id(net.diff.patch.text())?,
+    ))
+}
+
 /// The patch id git gives <diff>, the same for a rebase that keeps its lines.
-pub fn patch_id(diff: &str) -> Result<String> {
+fn patch_id(diff: &str) -> Result<String> {
     match crate::git::patch_ids(diff)?.into_iter().next() {
         Some(id) => Ok(id),
         None => crate::fail!("git patch-id gave no id for a diff that adds lines"),

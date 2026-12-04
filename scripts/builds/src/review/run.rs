@@ -808,8 +808,11 @@ fn judges_code(
 /// What a review of <picked> over <diff> asks before any reviewer starts:
 /// each group's view of the diff, the files of each group's units that it
 /// does not read, each group's diff without them, and the units that read
-/// something.
-struct Plan<'p, 'o> {
+/// something. `plan_within_limit` makes one that keeps to `MAX_READ_BYTES`,
+/// and `plan_past_limit` one the person approved; `ask_groups` asks it.
+pub struct Plan<'p, 'o> {
+    picked: &'p [(&'p Group, Vec<&'p Rule>)],
+    diff: &'p Diff,
     views: Vec<GroupView<'o>>,
     not_read: Vec<Vec<String>>,
     diffs: Vec<Diff>,
@@ -820,7 +823,7 @@ struct Plan<'p, 'o> {
 /// capture files <files> and the open findings <open>.
 fn plan<'p, 'o>(
     picked: &'p [(&'p Group, Vec<&'p Rule>)],
-    diff: &Diff,
+    diff: &'p Diff,
     files: &Globs,
     open: &'o [Finding],
 ) -> Plan<'p, 'o> {
@@ -888,6 +891,8 @@ fn plan<'p, 'o>(
         })
         .collect();
     Plan {
+        picked,
+        diff,
         views,
         not_read,
         diffs,
@@ -952,16 +957,6 @@ impl Plan<'_, '_> {
 /// about 1.3 MB of diff at the 2.78 bytes a token measured on bae's diffs).
 pub const MAX_READ_BYTES: usize = 1_000_000;
 
-/// Whether `ask_groups` keeps to `MAX_READ_BYTES`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SizeLimit {
-    /// No reviewer starts when one would read more.
-    Enforced,
-    /// The person answered the question about this branch, so its reviewers
-    /// read the diff whole (`over_cap.rs`).
-    ApprovedByPerson,
-}
-
 /// A reviewer call that would read more than `MAX_READ_BYTES` of diff.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Oversized {
@@ -1016,7 +1011,7 @@ impl TooLarge {
     }
 }
 
-/// A review, audit, replay or copy review that would give a reviewer more
+/// A copy review or a test case's replay that would give a reviewer more
 /// than the limit fails, naming the files.
 impl From<TooLarge> for crate::fail::Fail {
     fn from(too_large: TooLarge) -> Self {
@@ -1041,17 +1036,32 @@ fn largest_until_fit(mut read: Vec<(String, usize)>, bytes: usize) -> Vec<(Strin
         .collect()
 }
 
-/// The reviewer calls of a review of <picked> over <diff>, with the open
-/// findings <open>, that would read more than `MAX_READ_BYTES` of diff; None
-/// when every call fits. `ask_groups` checks the same before it starts any
-/// reviewer.
-pub fn too_large(
+/// The plan of a review of <picked> over <diff>, with the open findings
+/// <open>, when every reviewer call keeps to `MAX_READ_BYTES`; otherwise the
+/// calls that would read more, with the files that make them too large.
+pub fn plan_within_limit<'p, 'o>(
     scope: Scope,
-    picked: &[(&Group, Vec<&Rule>)],
-    diff: &Diff,
-    open: &[Finding],
-) -> Option<TooLarge> {
-    plan(picked, diff, scope.files, open).too_large()
+    picked: &'p [(&'p Group, Vec<&'p Rule>)],
+    diff: &'p Diff,
+    open: &'o [Finding],
+) -> std::result::Result<Plan<'p, 'o>, TooLarge> {
+    let plan = plan(picked, diff, scope.files, open);
+    match plan.too_large() {
+        Some(too_large) => Err(too_large),
+        None => Ok(plan),
+    }
+}
+
+/// The plan of a review of <picked> over <diff>, with the open findings
+/// <open>, whatever its reviewers read: only for a branch whose question
+/// over the limit the person answered (`over_cap.rs`).
+pub fn plan_past_limit<'p, 'o>(
+    scope: Scope,
+    picked: &'p [(&'p Group, Vec<&'p Rule>)],
+    diff: &'p Diff,
+    open: &'o [Finding],
+) -> Plan<'p, 'o> {
+    plan(picked, diff, scope.files, open)
 }
 
 /// Asks the reviewers of <picked> and checks what comes back: one per group,
@@ -1066,28 +1076,19 @@ pub fn too_large(
 /// group of <picked> holds findings of <open>, and each reads every other
 /// file it reads on a first review. The calls of a group come back as one
 /// call with the findings of all.
-/// No reviewer starts when one would read more than `MAX_READ_BYTES` of
-/// diff, unless <limit> says the person approved the review: `ask_groups`
-/// then gives back what made it too large and asks no group.
-#[allow(clippy::too_many_arguments)]
+/// The groups and the diff are <plan>'s (`plan_within_limit`,
+/// `plan_past_limit`).
 pub fn ask_groups(
     scope: Scope,
     reviewer: &crate::review::Program,
     kind: ReviewKind,
-    picked: &[(&Group, Vec<&Rule>)],
-    diff: &Diff,
+    plan: Plan,
     brief: Option<&crate::lists::spec_check::Brief>,
-    open: &[Finding],
-    limit: SizeLimit,
-) -> std::result::Result<Asked, TooLarge> {
+) -> Asked {
     let (material, files) = (scope.material, scope.files);
-    let plan = plan(picked, diff, files, open);
-    if limit == SizeLimit::Enforced
-        && let Some(too_large) = plan.too_large()
-    {
-        return Err(too_large);
-    }
     let Plan {
+        picked,
+        diff,
         views,
         not_read,
         diffs,
@@ -1119,7 +1120,7 @@ pub fn ask_groups(
         Some(Ok(checkout)) => Some(checkout),
         Some(Err(why)) => {
             let why = why.text();
-            return Ok(Asked {
+            return Asked {
                 calls: picked
                     .iter()
                     .enumerate()
@@ -1130,7 +1131,7 @@ pub fn ask_groups(
                 repeat: Ok(call::Tokens::ZERO),
                 nothing_to_read: Vec::new(),
                 not_read: Vec::new(),
-            });
+            };
         }
         None => None,
     };
@@ -1331,7 +1332,7 @@ pub fn ask_groups(
             nothing_to_read.push(group.name.clone());
         }
     }
-    Ok(Asked {
+    Asked {
         calls,
         repeat,
         nothing_to_read,
@@ -1341,7 +1342,7 @@ pub fn ask_groups(
             .filter(|(_, paths)| !paths.is_empty())
             .map(|((group, _), paths)| (group.name.clone(), paths))
             .collect(),
-    })
+    }
 }
 
 /// What a review asked: one call per group, the tokens of the passes after

@@ -79,16 +79,8 @@ pub fn check(inputs: &Inputs) -> Result<Checked> {
         files: &design,
         unread: &unread,
     };
-    let asked = run::ask_groups(
-        scope,
-        inputs.reviewer,
-        run::ReviewKind::Check,
-        &picked,
-        &change.diff,
-        None,
-        &[],
-        run::SizeLimit::Enforced,
-    )?;
+    let plan = run::plan_within_limit(scope, &picked, &change.diff, &[])?;
+    let asked = run::ask_groups(scope, inputs.reviewer, run::ReviewKind::Check, plan, None);
     let stamp = inputs.stamp;
     let (run, calls, findings) =
         inputs

@@ -404,32 +404,29 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
             deleted,
         )?,
     };
-    let (limit, over_limit) = match size_limit(inputs, &conn, scope, &asks, under_review)? {
-        Ok(limit) => limit,
-        Err(reported) => return Ok(reported),
-    };
+    let picked: Vec<Vec<(&groups::Group, Vec<&rules::Rule>)>> = asks
+        .iter()
+        .map(|ask| material.groups.named(&material.rules, &ask.groups))
+        .collect();
+    let Planned { plans, approved } =
+        match planned(inputs, &conn, scope, &asks, &picked, under_review)? {
+            Ok(planned) => planned,
+            Err(reported) => return Ok(reported),
+        };
     let mut running: Vec<(String, Running)> = Vec::new();
     let mut answers = Vec::new();
-    for ask in &asks {
+    for (ask, plan) in asks.iter().zip(plans) {
         if !running.iter().any(|(head, _)| *head == ask.change.head) {
             let file = running_file(&inputs.store.dir, &ask.change.head);
             running.push((ask.change.head.clone(), Running::start(file)?));
         }
-        let picked = material.groups.named(&material.rules, &ask.groups);
-        match run::ask_groups(
+        answers.push(run::ask_groups(
             scope,
             inputs.reviewer,
             run::ReviewKind::Branch,
-            &picked,
-            &ask.change.diff,
+            plan,
             inputs.brief.as_ref(),
-            &ask.open,
-            limit,
-        ) {
-            Ok(asked) => answers.push(asked),
-            // `size_limit` read the same calls, so none is over the limit.
-            Err(too_large) => fail!("{}", too_large.text()),
-        }
+        ));
     }
     let still_found = account_for_repeated_findings(
         inputs.worktree,
@@ -494,7 +491,7 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
     // The run may have closed findings that a wait counts as waiting.
     judge::tell_waits(&inputs.store.dir)?;
     drop(running);
-    let mut text = over_limit.unwrap_or_default();
+    let mut text = approved.unwrap_or_default();
     for (at, ((ask, asked), (run_id, calls, findings))) in
         asks.iter().zip(&answers).zip(&runs).enumerate()
     {
@@ -572,47 +569,70 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
     })
 }
 
-/// The limit the reviewers of <asks>, a review of <change>, keep to, with
-/// what to say of it: the review's own when every reviewer call fits it, or
-/// none when the person answered the question about the branch
-/// (`over_cap.rs`). Otherwise no reviewer starts: the first review of the
-/// branch's net change over the limit asks the person, and the review is
+/// The plans of a review's asks, one for each, and what to say when the
+/// person approved reading them past the review's limit.
+struct Planned<'p, 'o> {
+    plans: Vec<run::Plan<'p, 'o>>,
+    /// Why the reviewers read past `run::MAX_READ_BYTES`, when they do.
+    approved: Option<String>,
+}
+
+/// The plans of <asks>, a review of <change>, each asking the groups of
+/// <picked> at its place: within the review's limit when every reviewer call
+/// fits it, or past it when the person answered the question about the
+/// branch (`over_cap.rs`). Otherwise no reviewer starts: the first review of
+/// the branch's net change over the limit asks the person, and the review is
 /// refused, naming the files that make it too large.
-fn size_limit(
+fn planned<'p, 'o>(
     inputs: &Inputs,
     conn: &Connection,
     scope: run::Scope,
-    asks: &[Ask],
+    asks: &'o [Ask],
+    picked: &'p [Vec<(&'p groups::Group, Vec<&'p rules::Rule>)>],
     change: record::Change,
-) -> Result<std::result::Result<(run::SizeLimit, Option<String>), Reported>> {
-    let material = scope.material;
-    let over: Vec<run::Oversized> = asks
-        .iter()
-        .filter_map(|ask| {
-            let picked = material.groups.named(&material.rules, &ask.groups);
-            run::too_large(scope, &picked, &ask.change.diff, &ask.open)
-        })
-        .flat_map(|too_large| too_large.0)
-        .collect();
+) -> Result<std::result::Result<Planned<'p, 'o>, Reported>>
+where
+    'o: 'p,
+{
+    let mut plans = Vec::new();
+    let mut over = Vec::new();
+    for (ask, picked) in asks.iter().zip(picked) {
+        match run::plan_within_limit(scope, picked, &ask.change.diff, &ask.open) {
+            Ok(plan) => plans.push(plan),
+            Err(too_large) => over.extend(too_large.0),
+        }
+    }
     if over.is_empty() {
-        return Ok(Ok((run::SizeLimit::Enforced, None)));
+        return Ok(Ok(Planned {
+            plans,
+            approved: None,
+        }));
     }
     let too_large = run::TooLarge(over);
-    let net = run::diff_between(
+    let (_, patch_id) = marked_mechanical::net_of(
         inputs.worktree,
-        inputs.base,
+        landing::BRANCH_BASE,
         inputs.head.unwrap_or("HEAD"),
         scope.unread,
     )?;
-    let patch_id = marked_mechanical::patch_id(net.diff.patch.text())?;
     let branch = marked_mechanical::Branch {
         change,
         patch_id: &patch_id,
     };
     let standing = match over_cap::standing(conn, branch)? {
         Some(over_cap::Standing::Approved(id)) => {
+            let plans = asks
+                .iter()
+                .zip(picked)
+                .map(|(ask, picked)| {
+                    run::plan_past_limit(scope, picked, &ask.change.diff, &ask.open)
+                })
+                .collect();
             let said = over_cap::waiting_text(inputs.key, over_cap::Standing::Approved(id));
-            return Ok(Ok((run::SizeLimit::ApprovedByPerson, Some(said))));
+            return Ok(Ok(Planned {
+                plans,
+                approved: Some(said),
+            }));
         }
         Some(standing) => standing,
         None => {

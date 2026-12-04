@@ -389,16 +389,8 @@ pub fn replay_case(
         .collect();
     let diff = diff.without(&unread);
     let picked = scope.pick(&diff.changed);
-    let asked = ask_groups(
-        scope,
-        reviewer,
-        ReviewKind::Check,
-        &picked,
-        &diff,
-        None,
-        &[],
-        crate::review::run::SizeLimit::Enforced,
-    )?;
+    let plan = crate::review::run::plan_within_limit(scope, &picked, &diff, &[])?;
+    let asked = ask_groups(scope, reviewer, ReviewKind::Check, plan, None);
     let (calls, repeat) = (asked.calls, asked.repeat);
     let accepted: Vec<&crate::review::record::NewFinding> = calls
         .iter()
