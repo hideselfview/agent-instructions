@@ -618,14 +618,14 @@ pub fn ready_as_it_is(
     Ok(Ok(udid))
 }
 
-/// The command that lists a host's simulator devices as `DEVICES` does when
-/// the host has Xcode's simulator, and prints nothing on a host with none,
-/// such as a Linux host.
+/// The command that lists a host's simulator devices as `DEVICES` does on a
+/// Mac, which fails as `DEVICES` does when Xcode's simulator does not run,
+/// and prints nothing on Linux, which has no simulator.
 const DEVICES_IF_ANY: &str =
-    "if xcrun --find simctl >/dev/null 2>&1; then xcrun simctl list devices --json; fi";
+    "if [ \"$(uname -s)\" = Darwin ]; then xcrun simctl list devices --json; fi";
 
 /// The host's devices, with <run> as for `ready`, compared with the states
-/// that <log> last saw; None for a host with no simulator.
+/// that <log> last saw; None for a Linux host, which has no simulator.
 pub fn read_devices_if_any(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
     log: &Log,
