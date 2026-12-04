@@ -634,23 +634,34 @@ fn a_job_books_the_number_in_its_booking_for_itself_and_for_each_device() {
     assert_eq!(later.cores, JOB_CORES);
 }
 
-/// A shots step books the cores of the devices its host keeps, not of its
-/// scenes: on this Mac, which keeps 3 devices, with `cores shots ios 1`, 14
-/// scenes ask for 3 devices and book 3 cores, and 2 scenes ask for 2.
-#[test]
-fn a_shots_step_asks_for_no_more_devices_than_its_host_keeps() {
+/// The devices and cores that a shots step of <scenes> scenes books with
+/// `cores shots ios 1` on this Mac, which has 14 cores and keeps 3 devices.
+fn shots_step_books(scenes: usize) -> (usize, u32) {
     let scratch = Scratch::new("cores-scenes");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
     let one = Booking::listed("shots", "ios", 1).unwrap();
-    for (scenes, asked) in [(14, 3), (2, 2)] {
-        assert_eq!(simulators_asked(scenes, || Ok(3)).unwrap(), asked);
-        let mut shots = ask(Job::Simulator, &hosts, None);
-        shots.booking = &one;
-        shots.simulators = simulators_asked(scenes, || Ok(3)).unwrap();
-        let held = take(&places, &shots);
-        assert_eq!((held.devices, held.cores), (asked, asked as u32));
-    }
+    let mut shots = ask(Job::Simulator, &hosts, None);
+    shots.booking = &one;
+    shots.simulators = simulators_asked(scenes, || Ok(3)).unwrap();
+    let held = take(&places, &shots);
+    (held.devices, held.cores)
+}
+
+/// A shots step books the cores of the devices its host keeps, not of its
+/// scenes.
+#[test]
+fn a_shots_step_of_14_scenes_books_the_3_devices_its_host_keeps() {
+    assert_eq!(shots_step_books(14), (3, 3));
+}
+
+#[test]
+fn a_shots_step_of_2_scenes_books_2_devices() {
+    assert_eq!(shots_step_books(2), (2, 2));
+}
+
+#[test]
+fn a_step_that_takes_no_pictures_does_not_read_its_hosts_devices() {
     assert_eq!(simulators_asked(0, || panic!("read")).unwrap(), 0);
 }
 
