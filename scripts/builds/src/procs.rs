@@ -173,16 +173,43 @@ fn accept_gone(error: std::io::Error) -> std::io::Result<()> {
     }
 }
 
-/// The arguments of <pid>: None when it has exited, and an error that names
-/// it when it still runs and builds cannot read its arguments.
+/// How long a read waits for the exec of a process of this user to end.
+/// macOS ends one within milliseconds, so a process that stays unread this
+/// long is stuck.
+const EXEC_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The arguments of <pid>, read after any exec it is in the middle of ends.
+/// None when the process can be no process of builds: it has ended (`ended`)
+/// or another user runs it, since builds runs as this user. Fails, naming
+/// the process, when it runs as this user and its arguments stay unread.
 pub fn live_args(pid: i32) -> std::result::Result<Option<Vec<String>>, String> {
-    match args(pid) {
-        Some(argv) => Ok(Some(argv)),
-        None if !runs(pid) => Ok(None),
-        None => Err(format!(
-            "builds cannot read the arguments of process {pid}, which still runs"
-        )),
+    read_live(pid, args, EXEC_WAIT)
+}
+
+/// `live_args` with <read> to read the arguments, waiting up to <within>
+/// for an exec to end.
+fn read_live(
+    pid: i32,
+    mut read: impl FnMut(i32) -> Option<Vec<String>>,
+    within: std::time::Duration,
+) -> std::result::Result<Option<Vec<String>>, String> {
+    if let Some(argv) = read(pid) {
+        return Ok(Some(argv));
     }
+    if ended(pid) || of_another_user(pid) {
+        return Ok(None);
+    }
+    os::args_after_exec(pid, read, within).map_err(|error| {
+        format!("builds cannot read the arguments of process {pid}, which still runs as this user: {error}")
+    })
+}
+
+/// Does another user run <pid>? This user may not signal another user's
+/// process: signal 0 to it fails with EPERM.
+fn of_another_user(pid: i32) -> bool {
+    // SAFETY: kill touches no caller memory.
+    let signalled = unsafe { libc::kill(pid, 0) };
+    signalled < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// A running `git commit`. Its hooks can run for minutes, and until the
@@ -575,6 +602,124 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(live_args(pid), Ok(None));
+    }
+
+    /// A zombie, a process that exited and waits for its parent to reap it,
+    /// keeps its pid but has no arguments left, and is no process of builds.
+    #[test]
+    fn the_arguments_of_a_zombie_are_none() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        child.kill().unwrap();
+        // Waits for the exit and leaves the child a zombie: WNOWAIT reaps
+        // nothing.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let waited = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        assert_eq!(waited, 0, "{}", std::io::Error::last_os_error());
+        let read = live_args(pid);
+        child.wait().unwrap();
+        assert_eq!(read, Ok(None));
+    }
+
+    /// macOS gives no arguments of another user's process, and builds runs
+    /// none: launchd runs as root.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_arguments_of_another_users_process_are_none() {
+        assert_eq!(args(1), None);
+        assert_eq!(live_args(1), Ok(None));
+    }
+
+    /// A process of this user that builds reads in the middle of an exec
+    /// gives its arguments once the exec ends: the first two reads here
+    /// stand in for macOS's reads during the exec, and the second starts
+    /// the exec, from `bash` to `sleep`, once builds watches the process.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_arguments_of_a_process_in_an_exec_are_read_once_the_exec_ends() {
+        use std::io::Write;
+        let mut child = std::process::Command::new("/bin/bash")
+            .args(["-c", "read -r line; exec sleep 30"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let mut stdin = child.stdin.take().unwrap();
+        let mut reads = 0;
+        let read = read_live(
+            pid,
+            |pid| {
+                reads += 1;
+                match reads {
+                    1 => None,
+                    2 => {
+                        stdin.write_all(b"\n").unwrap();
+                        None
+                    }
+                    _ => args(pid),
+                }
+            },
+            EXEC_WAIT,
+        );
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(read, Ok(Some(vec!["sleep".to_string(), "30".to_string()])));
+    }
+
+    /// A process of this user that exits while builds waits for its exec to
+    /// end is no process of builds.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_process_that_exits_in_an_exec_has_no_arguments() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let mut reads = 0;
+        let read: std::result::Result<Option<Vec<String>>, String> = read_live(
+            pid,
+            |_| {
+                reads += 1;
+                if reads == 2 {
+                    child.kill().unwrap();
+                }
+                None
+            },
+            EXEC_WAIT,
+        );
+        child.wait().unwrap();
+        assert_eq!(read, Ok(None));
+    }
+
+    /// A process of this user that runs and keeps its arguments unread
+    /// could be one of builds' own, so the read fails and names it.
+    #[test]
+    fn the_arguments_of_a_running_process_of_this_user_that_stay_unread_fail() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let read: std::result::Result<Option<Vec<String>>, String> =
+            read_live(pid, |_| None, std::time::Duration::from_millis(50));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let said = read.unwrap_err();
+        assert!(
+            said.contains(&format!("process {pid}, which still runs as this user")),
+            "{said}"
+        );
     }
 
     #[test]

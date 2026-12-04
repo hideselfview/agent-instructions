@@ -191,6 +191,18 @@ pub fn args(pid: i32) -> Option<Vec<String>> {
     )
 }
 
+/// The arguments of <pid>, a process of this user that runs and gave none.
+/// builds watches for no exec on Linux, so the read fails at once.
+pub fn args_after_exec(
+    pid: i32,
+    _read: impl FnMut(i32) -> Option<Vec<String>>,
+    _within: std::time::Duration,
+) -> std::io::Result<Option<Vec<String>>> {
+    Err(std::io::Error::other(format!(
+        "/proc/{pid}/cmdline gave none"
+    )))
+}
+
 /// The environment <pid> started with (/proc/<pid>/environ), as `NAME=value`
 /// strings; None when it exited or can't be read.
 pub fn environment(pid: i32) -> Option<Vec<std::ffi::OsString>> {

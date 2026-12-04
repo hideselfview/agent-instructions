@@ -107,9 +107,14 @@ pub fn list() -> Result<Vec<Process>> {
 /// <sys/proc.h>): one that exited and waits for its parent to reap it.
 const SZOMB: u32 = 5;
 
-/// Has <pid> exited, as a zombie waiting for its parent or gone altogether?
-/// The kernel keeps a zombie's pid, so `runs` says it runs, but it has no
-/// arguments or working directory left to read.
+/// The flag in `proc_bsdinfo.pbi_flags` of a process on its way through
+/// exit() (PROC_FLAG_INEXIT in <sys/proc_info.h>), before it is a zombie.
+const PROC_FLAG_INEXIT: u32 = 4;
+
+/// Has <pid> exited, on its way through exit(), as a zombie waiting for its
+/// parent or gone altogether? The kernel keeps such a process's pid, so
+/// `runs` says it runs, but it has no arguments or working directory left
+/// to read.
 pub fn ended(pid: i32) -> bool {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
@@ -122,7 +127,51 @@ pub fn ended(pid: i32) -> bool {
             size,
         )
     };
-    (read != size && !super::runs(pid)) || (read == size && info.pbi_status == SZOMB)
+    (read != size && !super::runs(pid))
+        || (read == size && (info.pbi_status == SZOMB || info.pbi_flags & PROC_FLAG_INEXIT != 0))
+}
+
+/// The arguments <read> reads of <pid>, a process of this user that runs
+/// and gave none. macOS gives none while a process is in the middle of an
+/// exec, the new process of a posix_spawn among them, and gives them once
+/// the exec ends, so this waits for the kernel's notice that the process
+/// execs or exits and reads again. None when the process exits; fails when
+/// <within> passes with no arguments read.
+pub fn args_after_exec(
+    pid: i32,
+    mut read: impl FnMut(i32) -> Option<Vec<String>>,
+    within: Duration,
+) -> io::Result<Option<Vec<String>>> {
+    use crate::kqueue::{Queue, event};
+    let deadline = Instant::now() + within;
+    let queue = Queue::new()?;
+    match queue.watch_exec_and_exit(pid) {
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
+        watched => watched?,
+    }
+    loop {
+        // The exec may have ended before the watch began.
+        if let Some(argv) = read(pid) {
+            return Ok(Some(argv));
+        }
+        if ended(pid) {
+            return Ok(None);
+        }
+        let mut notices = [event(0, 0, 0, 0)];
+        match queue.wait(&mut notices, Some(deadline)) {
+            Ok(notices) if notices.iter().any(|n| n.fflags & libc::NOTE_EXIT != 0) => {
+                return Ok(None);
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("it ended no exec within {} seconds", within.as_secs_f64()),
+                ));
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// Registers before sending SIGTERM so an exit during the signal is recorded.

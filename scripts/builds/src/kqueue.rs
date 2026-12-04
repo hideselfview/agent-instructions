@@ -43,6 +43,17 @@ impl Queue {
         )])
     }
 
+    /// Registers for the kernel's notifications that <pid> execs a program
+    /// or exits, each time it does.
+    pub fn watch_exec_and_exit(&self, pid: libc::pid_t) -> io::Result<()> {
+        self.change(&[event(
+            pid as libc::uintptr_t,
+            libc::EVFILT_PROC,
+            libc::EV_ADD | libc::EV_CLEAR,
+            libc::NOTE_EXEC | libc::NOTE_EXIT,
+        )])
+    }
+
     pub fn change(&self, changes: &[libc::kevent]) -> io::Result<()> {
         // SAFETY: kevent reads the provided changes and writes no results.
         let result = unsafe {
