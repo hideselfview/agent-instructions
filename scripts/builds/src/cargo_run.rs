@@ -1214,7 +1214,7 @@ mod tests {
         let run =
             |what: &str, watch: &crate::cargo_run_outcome::Watch, say: &(dyn Fn(String) + Sync)| {
                 crate::build_folder::before(&places, &checkout, say, watch, || {
-                    reserve_here(&places, &ssh, standing, what, &booking, say)
+                    reserve_here(&places, &ssh, standing, (what, None), &booking, say)
                 })
                 .unwrap()
             };
