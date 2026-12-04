@@ -362,7 +362,7 @@ The spec uses these words:
 - Before it fetches anything, land refuses: uncommitted changes, an unclaimed
   worktree, a branch with unreviewed changes, unsettled or open findings, an app
   change no app build covers, and a board edit whose shots no passing app build
-  of the branch ran.
+  of the branch ran, less the shots prefixes dropped for the branch.
 - Land runs the whole-tree checks and the compile check on the result, and
   pushes nothing when one fails. When origin/main moves meanwhile, land fetches
   and tries again.
