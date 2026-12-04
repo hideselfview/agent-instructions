@@ -244,13 +244,12 @@ pub fn git_commits(processes: &Processes) -> GitCommits {
     {
         let pid = process.pid;
         let Some(dir) = cwd(pid) else { continue };
-        match args(pid) {
-            Some(argv) if git_subcommand(&argv) == Some("commit") => {
+        match live_args(pid) {
+            Ok(Some(argv)) if git_subcommand(&argv) == Some("commit") => {
                 commits.found.push(GitCommit { pid, dir });
             }
-            Some(_) => {}
-            None if ended(pid) => {}
-            None => commits.unread.push(GitCommit { pid, dir }),
+            Ok(_) => {}
+            Err(_) => commits.unread.push(GitCommit { pid, dir }),
         }
     }
     commits
