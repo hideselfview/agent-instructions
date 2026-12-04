@@ -361,6 +361,35 @@ pub fn open_landing(db: &Connection, change: Change) -> Result<Option<i64>> {
     .sql()
 }
 
+/// The state of each change with a review record, by repo and key.
+pub type ReviewStates = std::collections::BTreeMap<(String, String), String>;
+
+/// The review state (`review_state`) of every change that has an open landing
+/// or a mechanical mark.
+pub fn review_states(db: &Connection) -> Result<ReviewStates> {
+    let mut statement = db
+        .prepare("SELECT repo, key FROM review_landing WHERE landed_at IS NULL AND abandoned_at IS NULL UNION SELECT repo, key FROM review_marked_mechanical")
+        .sql()?;
+    let changes: Vec<(String, String)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .sql()?
+        .collect::<std::result::Result<_, _>>()
+        .sql()?;
+    changes
+        .into_iter()
+        .map(|(repo, key)| {
+            let state = review_state(
+                db,
+                Change {
+                    repo: &repo,
+                    key: &key,
+                },
+            )?;
+            Ok(((repo, key), state))
+        })
+        .collect()
+}
+
 /// What the verdict on <change> reads from the store, as one text that
 /// differs after each write to the review of <change> and after a change to
 /// the repo's design globs: the landing's state, and the count of each record

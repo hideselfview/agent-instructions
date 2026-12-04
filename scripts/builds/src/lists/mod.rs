@@ -116,6 +116,10 @@ pub struct Lists {
     /// The items of other projects that open items wait on, as those
     /// projects' stores held them when this store loaded (item_wait_foreign.rs).
     pub foreign: Vec<item_wait_foreign::ForeignItem>,
+    /// What each change's review verdict reads from this store, for the
+    /// dashboard to judge a branch again only when its own records change.
+    #[serde(skip)]
+    pub review_states: crate::review::record::ReviewStates,
 }
 
 #[cfg(test)]

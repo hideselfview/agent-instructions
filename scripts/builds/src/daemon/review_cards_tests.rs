@@ -60,7 +60,11 @@ fn standing_at(
         branch: Some(branch),
         git,
     };
-    let verdict = reads.verdict_at(&demo.store, &worktree)?;
+    let verdict = reads.verdict_at(
+        &demo.store,
+        &demo.store.load().unwrap().review_states,
+        &worktree,
+    )?;
     super::standing(&demo.store, &git.ahead.first().unwrap().full, &verdict)
 }
 
@@ -177,7 +181,9 @@ fn a_card_whose_project_has_no_store_says_so_and_never_that_land_takes_its_commi
         git: &git,
     };
     assert_eq!(
-        reads.verdict_at(&ghost, &worktree).unwrap_err(),
+        reads
+            .verdict_at(&ghost, &Default::default(), &worktree)
+            .unwrap_err(),
         "there is no store for project ghost"
     );
 }
@@ -239,40 +245,39 @@ fn findings_to_settle_wait_on_the_judge_while_one_listens() {
     );
 }
 
-#[test]
-fn a_worktree_is_judged_once_per_tip_and_again_when_its_branch_or_main_moves() {
-    let demo = demo("review-cards-per-tip");
+/// A worktree judged once at its tip, then left with no git folder: git can
+/// read nothing in it, so only a judgment kept from the first read answers.
+fn judged_then_without_git(name: &str) -> (Demo, Reads, std::path::PathBuf, SideRead) {
+    let demo = demo(name);
     let fake = fake(&demo.scratch.dir);
     let reads = Reads::with_root(fake.root.clone());
     let side = demo.add_side(1, "agent", "work");
     demo.commit(&side, "a.rs");
     let git = read_git(&side, ahead(&side));
     let not_run = Some(ItemWait::RulesReview(ReviewWait::NotRun));
-    assert_eq!(
-        standing_at(&reads, &demo, &side, "work", &git),
-        Ok(not_run.clone())
-    );
-    // With its git folder gone, git can read nothing in the worktree, so
-    // only a judgment kept from the first build answers.
-    let dot_git = side.join(".git");
-    let away = demo.scratch.dir.join("dot-git");
-    std::fs::rename(&dot_git, &away).unwrap();
-    assert_eq!(
-        standing_at(&reads, &demo, &side, "work", &git),
-        Ok(not_run.clone()),
-        "the same tip is judged once"
-    );
-    let mut moved_main = git.clone();
-    moved_main.main = "1".repeat(40);
-    let tips = [
-        ("another branch", "other", &git),
-        ("a moved origin/main", "work", &moved_main),
-    ];
-    for (what, branch, git) in tips {
-        let said = standing_at(&reads, &demo, &side, branch, git);
-        assert!(said.is_err(), "{what} is judged again, from git: {said:?}");
-    }
-    std::fs::rename(&away, &dot_git).unwrap();
+    assert_eq!(standing_at(&reads, &demo, &side, "work", &git), Ok(not_run));
+    std::fs::rename(side.join(".git"), demo.scratch.dir.join("dot-git")).unwrap();
+    (demo, reads, side, git)
+}
+
+#[test]
+fn a_worktree_is_judged_once_for_its_tip() {
+    let (demo, reads, side, git) = judged_then_without_git("review-cards-same-tip");
+    let not_run = Some(ItemWait::RulesReview(ReviewWait::NotRun));
+    assert_eq!(standing_at(&reads, &demo, &side, "work", &git), Ok(not_run));
+}
+
+#[test]
+fn a_worktree_is_judged_again_when_its_branch_moves() {
+    let (demo, reads, side, git) = judged_then_without_git("review-cards-other-branch");
+    assert!(standing_at(&reads, &demo, &side, "other", &git).is_err());
+}
+
+#[test]
+fn a_worktree_is_judged_again_when_origin_main_moves() {
+    let (demo, reads, side, mut git) = judged_then_without_git("review-cards-moved-main");
+    git.main = "1".repeat(40);
+    assert!(standing_at(&reads, &demo, &side, "work", &git).is_err());
 }
 
 #[test]
@@ -289,7 +294,10 @@ fn a_write_that_touches_no_review_record_of_the_branch_leaves_its_verdict_judged
         branch: Some("work"),
         git: &git,
     };
-    let judged = || reads.verdict_at(&demo.store, &worktree).unwrap();
+    let judged = || {
+        let states = demo.store.load().unwrap().review_states;
+        reads.verdict_at(&demo.store, &states, &worktree).unwrap()
+    };
     let first = judged();
     let stamp = Stamp {
         at: NOON,

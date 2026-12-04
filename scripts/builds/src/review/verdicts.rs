@@ -4,7 +4,7 @@
 //!
 //! Judging asks git for the branch's net change, so `Reads` judges a worktree
 //! once for each tip: its branch, HEAD and origin/main's commit, the review
-//! records of its branch, and the rules. It judges again only when one of
+//! records of its change, and the rules. It judges again only when one of
 //! those differs.
 
 use std::collections::{HashMap, VecDeque};
@@ -20,7 +20,7 @@ use crate::lists::store::Store;
 use crate::places::Places;
 use crate::review::commits::{self, Unread};
 use crate::review::landing::{self, CodeCheck, Need, Verdict};
-use crate::review::record::Change;
+use crate::review::record::{Change, ReviewStates};
 use crate::review::run::{Material, Scope};
 use crate::side_git::SideRead;
 
@@ -49,7 +49,7 @@ pub struct Worktree<'a> {
 /// What a worktree's standing is judged from besides the rules. HEAD and
 /// origin/main's commit fix the commits waiting to land and the branch's net
 /// change; the branch names the review's change; the review state moves
-/// with every write to the branch's review records (`record::review_state`).
+/// with every write to the review records of its change (`record::review_state`).
 #[derive(Clone, PartialEq, Eq)]
 struct Tip {
     branch: Option<String>,
@@ -59,34 +59,26 @@ struct Tip {
 }
 
 impl Tip {
-    /// <worktree>'s tip, with the review records <review> says.
-    fn of(worktree: &Worktree, review: String) -> Tip {
+    /// <worktree>'s tip, with the review records <states> gives it: those of
+    /// its branch's change and of every open detached review of its repo,
+    /// since `landing_key` may name one of those, and only git says which.
+    fn of(worktree: &Worktree, states: &ReviewStates) -> Tip {
+        let branch = worktree.branch.map(|name| format!("branch:{name}"));
+        let review = states
+            .iter()
+            .filter(|((repo, key), _)| {
+                repo == worktree.repo
+                    && (key.starts_with("detached:") || Some(key) == branch.as_ref())
+            })
+            .map(|((_, key), state)| format!("{key} {state}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         Tip {
             branch: worktree.branch.map(str::to_string),
             head: worktree.git.head.as_ref().map(|head| head.full.clone()),
             main: worktree.git.main.clone(),
             review,
         }
-    }
-}
-
-impl Tip {
-    /// <worktree>'s tip, reading its branch's review records from <store>.
-    fn read(store: &Store, worktree: &Worktree) -> Result<Tip, String> {
-        let conn = store.open_existing().map_err(Fail::text)?;
-        // A branch names its change with no git read; only a detached HEAD
-        // needs git to find the review that read its commits.
-        let key = match worktree.branch {
-            Some(branch) => format!("branch:{branch}"),
-            None => crate::review::landing_key(&conn, worktree.repo, worktree.top)
-                .map_err(Fail::text)?,
-        };
-        let change = Change {
-            repo: worktree.repo,
-            key: &key,
-        };
-        let review = crate::review::record::review_state(&conn, change).map_err(Fail::text)?;
-        Ok(Tip::of(worktree, review))
     }
 }
 
@@ -227,14 +219,29 @@ impl Reads {
         worktree: &Worktree,
     ) -> Result<Arc<Verdict>, String> {
         let store = Store::named(places, &lists.project).map_err(Fail::text)?;
-        self.verdict_at(&store, worktree)
+        self.verdict_at(&store, &lists.review_states, worktree)
     }
 
     /// The verdict on the commits of <worktree>, a worktree of <store>'s
     /// project.
-    pub fn verdict_at(&self, store: &Store, worktree: &Worktree) -> Result<Arc<Verdict>, String> {
+    pub fn verdict_at(
+        &self,
+        store: &Store,
+        states: &ReviewStates,
+        worktree: &Worktree,
+    ) -> Result<Arc<Verdict>, String> {
+        self.verdict_for(store, worktree, Tip::of(worktree, states))
+    }
+
+    /// The verdict on the commits of <worktree> at <tip>.
+    fn verdict_for(
+        &self,
+        store: &Store,
+        worktree: &Worktree,
+        tip: Tip,
+    ) -> Result<Arc<Verdict>, String> {
         let rules = self.rules(&store.project)?;
-        self.verdict(store, worktree, Tip::read(store, worktree)?, rules)
+        self.verdict(store, worktree, tip, rules)
     }
 
     /// Judges <worktree>'s commits the way `builds land` does, against the
@@ -311,7 +318,7 @@ impl Judging<'_> {
             Judging::Worker(reads, queries) => {
                 let store = Store::named(places, &lists.project).map_err(Fail::text)?;
                 queries
-                    .request(reads, &store, worktree)
+                    .request(reads, &store, &lists.review_states, worktree)
                     .unwrap_or_else(|| {
                         Err("the dashboard is still reading the review records of its branch; run builds health again in a minute".to_string())
                     })
@@ -363,7 +370,7 @@ impl Query {
             branch: self.tip.git_and_store.branch.as_deref(),
             git: &self.git,
         };
-        reads.verdict_at(&self.store, &worktree)
+        reads.verdict_for(&self.store, &worktree, self.tip.git_and_store.clone())
     }
 }
 
@@ -410,13 +417,16 @@ const REVIEW_RETRY: Duration = Duration::from_secs(2);
 impl Queries {
     /// Requests a verdict without waiting for Git. None means the worker
     /// has the request and has yet to give an answer.
-    pub fn request(&self, reads: &Reads, store: &Store, worktree: &Worktree) -> Option<Outcome> {
+    pub fn request(
+        &self,
+        reads: &Reads,
+        store: &Store,
+        states: &ReviewStates,
+        worktree: &Worktree,
+    ) -> Option<Outcome> {
         let place = (worktree.top.to_path_buf(), store.project.clone());
         let tip = QueryTip {
-            git_and_store: match Tip::read(store, worktree) {
-                Ok(tip) => tip,
-                Err(why) => return Some(Err(why)),
-            },
+            git_and_store: Tip::of(worktree, states),
             rules: reads.rules_version(),
         };
         let mut work = self.work.lock().expect("no panic holding it");

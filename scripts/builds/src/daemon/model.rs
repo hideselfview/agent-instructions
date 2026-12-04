@@ -1415,9 +1415,9 @@ impl Model {
         };
         let store = crate::lists::store::Store::named(&self.places, &lists.project)
             .map_err(crate::fail::Fail::text)?;
-        let Some(verdict) = self
-            .review_queries
-            .request(&self.review_reads, &store, worktree)
+        let Some(verdict) =
+            self.review_queries
+                .request(&self.review_reads, &store, &lists.review_states, worktree)
         else {
             return Ok(Some(ItemWait::RulesReview(ReviewWait::Checking)));
         };
