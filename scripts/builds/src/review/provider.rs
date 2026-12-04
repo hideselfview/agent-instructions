@@ -186,6 +186,14 @@ impl std::fmt::Display for Selection {
 
 const CODEX_MODEL: &str = "gpt-6.2-sol";
 
+/// The tokens of context `claude -p` reports (`contextWindow`) for each model
+/// it reviews with: opus, sonnet and haiku.
+const CLAUDE_CONTEXT_TOKENS: usize = 1_000_000;
+
+/// The tokens of context Codex gives CODEX_MODEL: 95% of its 500,000, as its
+/// models cache says (`effective_context_window_percent`).
+const CODEX_CONTEXT_TOKENS: usize = 475_000;
+
 enum Model {
     Claude(String),
     Codex { effort: &'static str },
@@ -238,6 +246,15 @@ impl Selected<'_> {
 
     pub(super) fn program(&self) -> &Program {
         self.program
+    }
+
+    /// The tokens of context the model reads a prompt and the files it opens
+    /// in.
+    pub(super) fn context_tokens(&self) -> usize {
+        match self.model {
+            Model::Claude(_) => CLAUDE_CONTEXT_TOKENS,
+            Model::Codex { .. } | Model::UnsupportedCodex(_) => CODEX_CONTEXT_TOKENS,
+        }
     }
 
     pub(super) fn setup(&self, prompt: String) -> String {

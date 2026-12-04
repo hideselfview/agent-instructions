@@ -1425,7 +1425,15 @@ The rules are in groups, and each group whose rules cover a changed path gets
 one reviewer, in a read-only checkout of the reviewed commit, with the group's
 rules, the project's projects/<project>.md and the brief of the first --item
 that has one. Codex reviews in a Codex session, Claude otherwise; --reviewer
-overrides that. A reviewer raises findings only on lines the changes add or
+overrides that. When a group's prompt is larger than half of its model's
+context (1,000,000 tokens for Claude, 475,000 for Codex), which builds counts
+at 2 bytes a token, builds splits the group's changes between files and gives
+the parts to as many reviewers as they need. Each reads whole files' changes
+with the group's rules, the project file and the brief, and each open finding
+goes to the reviewer that reads its file, or to the first. builds records
+their answers as the group's one answer. When one file's changes alone are
+larger than that, the group fails with a message that names the file. A
+reviewer raises findings only on lines the changes add or
 remove, and it reads the definitions of what the changed lines call and the
 callers of each function the change adds or changes, and raises a finding on
 the changed line when the change does not fit them. A group that has open

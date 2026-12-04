@@ -102,7 +102,8 @@ CREATE TABLE review_call (
 CREATE INDEX review_call_run ON review_call (run_id);
 
 -- One `claude -p` process of a call: a group asks once for each changed file
--- it reads and once for each of its passes. The system prompt and the message
+-- it reads or each part of a diff too large for one prompt, and once for each
+-- of its passes. The system prompt and the message
 -- are what it was sent; the output is its JSON answer, or why it gave none.
 -- The three are kept as the hashes of their texts, which builds keeps on the
 -- build volume for a while (texts.rs).
@@ -110,7 +111,7 @@ CREATE TABLE review_exchange (
     id INTEGER PRIMARY KEY,
     call_id INTEGER NOT NULL REFERENCES review_call (id),
     model TEXT NOT NULL,
-    -- The file the exchange read, empty for a whole diff.
+    -- The file the exchange read, empty for a whole diff or a part of one.
     unit TEXT NOT NULL,
     pass INTEGER NOT NULL,
     system_hash TEXT NOT NULL,

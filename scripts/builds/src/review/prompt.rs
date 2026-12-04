@@ -297,6 +297,13 @@ pub struct Parts {
     pub message: String,
 }
 
+impl Parts {
+    /// The bytes of the system prompt and the message together.
+    pub fn bytes(&self) -> usize {
+        self.system.len() + self.message.len()
+    }
+}
+
 pub fn build(input: &Input) -> Parts {
     Parts {
         system: system_text(input),
