@@ -129,9 +129,6 @@ pub struct StepRecord {
     pub started_at: i64,
     /// How long the step took, the time the Mac slept during it included.
     pub wall_ms: u64,
-    /// User and system CPU time of the step's processes and of the daemons
-    /// that ran its compiles (step_measure.rs); 0 for a step with no measure.
-    pub cpu_ms: Option<u64>,
     /// Whether the step ran at the merge base to make the run the commit's
     /// shots compare with (true) or at the commit (false); None for a step
     /// that builds recorded before it kept this, and until the lane's run of
@@ -217,21 +214,13 @@ impl Timer {
         }
     }
 
-    /// The step's record, with what the step cost when `step_measure`
-    /// measured it.
-    pub fn finish(
-        self,
-        name: &str,
-        kind: StepKind,
-        result: StepResult,
-        measures: Option<crate::step_measure::Measures>,
-    ) -> StepRecord {
+    /// The step's record.
+    pub fn finish(self, name: &str, kind: StepKind, result: StepResult) -> StepRecord {
         StepRecord {
             name: name.to_string(),
             kind,
             started_at: self.started_at,
             wall_ms: self.began.elapsed().as_millis() as u64,
-            cpu_ms: measures.map(|measures| measures.cpu_ms),
             at_merge_base: None,
             result,
             shots: None,
@@ -393,7 +382,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     let id = tx.last_insert_rowid();
     {
         let mut step = tx
-            .prepare("INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, cpu_ms, at_merge_base, result) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
+            .prepare("INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, at_merge_base, result) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
             .context(what)?;
         for (position, s) in run.steps.iter().enumerate() {
             step.execute(params![
@@ -403,7 +392,6 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
                 s.kind.word(),
                 s.started_at,
                 s.wall_ms as i64,
-                s.cpu_ms.map(|cpu| cpu as i64),
                 s.at_merge_base,
                 s.result.word()
             ])
@@ -427,7 +415,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
 
 /// A step's columns as `read_run` reads them: name, kind, start, wall time,
 /// CPU time, whether it ran at the merge base, and result.
-type StepRow = (String, String, i64, i64, Option<i64>, Option<bool>, String);
+type StepRow = (String, String, i64, i64, Option<bool>, String);
 
 /// The one run the database at <path> records, as `record` wrote it: what a
 /// lane's run hands the installed builds when an install moved the stores
@@ -518,7 +506,7 @@ pub fn read_run(
     let mut used = crate::app_build_step_shots::read(&conn, id)?;
     let steps: Vec<StepRow> = conn
         .prepare(
-            "SELECT name, kind, started_at, wall_ms, cpu_ms, at_merge_base, result FROM app_build_steps
+            "SELECT name, kind, started_at, wall_ms, at_merge_base, result FROM app_build_steps
              WHERE run_id = ?1 ORDER BY position",
         )
         .context(what)?
@@ -530,13 +518,12 @@ pub fn read_run(
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
-                row.get(6)?,
             ))
         })
         .context(what)?
         .collect::<std::result::Result<_, _>>()
         .context(what)?;
-    for (position, (name, kind, started_at, wall_ms, cpu_ms, at_merge_base, result)) in
+    for (position, (name, kind, started_at, wall_ms, at_merge_base, result)) in
         steps.into_iter().enumerate()
     {
         let Some(kind) = StepKind::from_word(&kind) else {
@@ -558,7 +545,6 @@ pub fn read_run(
             kind,
             started_at,
             wall_ms: wall_ms as u64,
-            cpu_ms: cpu_ms.map(|cpu| cpu as u64),
             at_merge_base,
             result,
             shots: used.remove(&(position as u32)),

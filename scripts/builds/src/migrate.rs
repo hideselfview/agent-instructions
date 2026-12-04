@@ -20,13 +20,17 @@ const BEFORE_KEPT_OPEN_FINDING_STAMP: i64 = 1_502_772_888;
 /// each app build step's processes had at once.
 const BEFORE_NO_STEP_PEAKS_STAMP: i64 = 1_628_905_613;
 
+/// The stamp of the schema before builds stopped recording the CPU time of
+/// each app build step.
+const BEFORE_NO_STEP_CPU_STAMP: i64 = 1_535_069_852;
+
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
 /// move from the schema before it, since every store carries that stamp: the
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 1_535_069_852;
+const SCHEMA_STAMP: i64 = 1_567_075_959;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -35,7 +39,11 @@ const SCHEMA_STAMP: i64 = 1_535_069_852;
 const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves.
-const STAMPS: [i64; 2] = [BEFORE_KEPT_OPEN_FINDING_STAMP, BEFORE_NO_STEP_PEAKS_STAMP];
+const STAMPS: [i64; 3] = [
+    BEFORE_KEPT_OPEN_FINDING_STAMP,
+    BEFORE_NO_STEP_PEAKS_STAMP,
+    BEFORE_NO_STEP_CPU_STAMP,
+];
 
 /// Moves each project's `builds.sqlite` to today's schema. The moves run in
 /// one transaction, the store is stamped as today's schema, and it must then
@@ -105,6 +113,10 @@ pub fn move_store(path: &Path) -> Result<()> {
     // Every store this moves has the table of each step's peak memory, which
     // builds no longer records.
     tx.execute_batch("DROP TABLE app_build_step_peaks;").sql()?;
+    // Every store this moves has the column of each step's CPU time, which
+    // builds no longer records.
+    tx.execute_batch("ALTER TABLE app_build_steps DROP COLUMN cpu_ms;")
+        .sql()?;
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
         .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))

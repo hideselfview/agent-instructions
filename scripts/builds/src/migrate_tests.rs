@@ -3,14 +3,17 @@ use crate::db::DATABASE;
 use crate::testing::Scratch;
 
 /// A store in <dir> with <schema>, stamped <stamp>, and a table of each
-/// step's peak memory, which every store a move knows has.
+/// step's peak memory and a column of each step's CPU time, which every store
+/// a move knows has.
 fn store_at(dir: &std::path::Path, schema: &str, stamp: i64) -> std::path::PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let path = dir.join(DATABASE);
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(schema).unwrap();
-    conn.execute_batch("CREATE TABLE app_build_step_peaks (run_id INTEGER)")
-        .unwrap();
+    conn.execute_batch(
+        "CREATE TABLE app_build_step_peaks (run_id INTEGER); ALTER TABLE app_build_steps ADD COLUMN cpu_ms INTEGER",
+    )
+    .unwrap();
     conn.pragma_update(None, "user_version", stamp).unwrap();
     path
 }

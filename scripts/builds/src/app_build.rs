@@ -158,7 +158,6 @@ use crate::shots_compose;
 use crate::shots_compose::Saved;
 use crate::shots_declared::ShotDeclarations;
 use crate::step_failure::StepFailure;
-use crate::step_measure::Measures;
 use crate::system::System;
 use crate::tool::Tool;
 use crate::window_lock::Access;
@@ -950,7 +949,6 @@ fn run_steps(
     xcode_settings: &Path,
     watch: bool,
     system: &System,
-    builds: &Path,
 ) -> Result<Ended> {
     run_steps_with(
         held,
@@ -964,16 +962,8 @@ fn run_steps(
             shots,
             xcode_settings,
             system,
-            builds,
         },
     )
-}
-
-/// How a step's run came out, and what the run measured of it.
-struct StepRun {
-    outcome: Result<Within>,
-    /// What the step cost (step_measure.rs); None when it left no measures.
-    measures: Option<Measures>,
 }
 
 /// Where a lane's steps run, and what a step's run needs from the checkout it
@@ -1007,8 +997,7 @@ trait StepRunner {
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
     /// <simulators> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
-    /// reader. The step runs under `builds __measure` on the host that runs
-    /// it, with the cores of its <reservation> in `BUILDS_CORES` and the
+    /// reader. The step runs with the cores of its <reservation> in `BUILDS_CORES` and the
     /// reservation's id, which marks its processes (job_signal.rs).
     #[allow(clippy::too_many_arguments)]
     fn run(
@@ -1020,7 +1009,7 @@ trait StepRunner {
         reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
-    ) -> StepRun;
+    ) -> Result<Within>;
 }
 
 /// The job a step is, which sets the memory it reserves and whether its
@@ -1044,9 +1033,7 @@ fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
 /// in `BUILDS_SIMULATOR` and all of them, comma separated, in
 /// `BUILDS_SIMULATORS`; a command that splits its work takes a part of it in
 /// each. With the reservation's id, they tell the host which processes are
-/// the step's (job_signal.rs), so they go on the step's `builds
-/// __measure`, whose environment the host can read, unlike that of the Apple
-/// programs the step runs.
+/// the step's (job_signal.rs).
 fn step_variables(
     reservation: &crate::reservations::Reservation,
     simulators: &[String],
@@ -1075,9 +1062,6 @@ struct LocalSteps<'a> {
     shots: &'a ShotsCache,
     xcode_settings: &'a Path,
     system: &'a System,
-    /// The build's `builds` program, whose `__measure` runs each step
-    /// (step_measure.rs).
-    builds: &'a Path,
 }
 
 impl StepRunner for LocalSteps<'_> {
@@ -1117,6 +1101,11 @@ impl StepRunner for LocalSteps<'_> {
         .map(|devices| crate::simulator::names(&devices))
     }
 
+    /// A shots run compares with its before run, read where the cache holds
+    /// it, takes the board pictures earlier runs drew from the cache's picture
+    /// folder, and caches the findings it printed. While the shots program
+    /// runs, the step holds the shared lock that keeps the prune from deleting
+    /// what it reads or writes in the folder `shots` (shots_cache.rs).
     fn run(
         &mut self,
         step: &Step,
@@ -1126,42 +1115,6 @@ impl StepRunner for LocalSteps<'_> {
         reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
-    ) -> StepRun {
-        let mut measures = None;
-        let outcome = self.run_measured(
-            step,
-            limit,
-            kind,
-            simulators,
-            reservation,
-            fault,
-            read,
-            &mut measures,
-        );
-        StepRun { outcome, measures }
-    }
-}
-
-impl LocalSteps<'_> {
-    /// `StepRunner::run`, with <measures> set to what the step's file said
-    /// once the step has run.
-    ///
-    /// A shots run compares with its before run, read where the cache holds
-    /// it, takes the board pictures earlier runs drew from the cache's picture
-    /// folder, and caches the findings it printed. While the shots program
-    /// runs, the step holds the shared lock that keeps the prune from deleting
-    /// what it reads or writes in the folder `shots` (shots_cache.rs).
-    #[allow(clippy::too_many_arguments)]
-    fn run_measured(
-        &mut self,
-        step: &Step,
-        limit: Duration,
-        kind: StepKind,
-        simulators: &[String],
-        reservation: &crate::reservations::Reservation,
-        fault: Option<&Found>,
-        read: &lock::EachLine,
-        measures: &mut Option<Measures>,
     ) -> Result<Within> {
         let (top, shots) = (self.top, self.shots);
         let kept = lock::Captured::default();
@@ -1175,7 +1128,6 @@ impl LocalSteps<'_> {
         if step.window.is_some() {
             command = crate::app_remote::keeping_display_on(self.system, step.lane, &command)?;
         }
-        let file = crate::step_measure::MeasureFile::new();
         let outcome = run_command_keeping(
             top,
             &command,
@@ -1183,13 +1135,8 @@ impl LocalSteps<'_> {
             keep,
             self.xcode_settings,
             self.checkout,
-            crate::step_measure::Under {
-                builds: self.builds,
-                file: &file,
-                variables: &step_variables(reservation, simulators),
-            },
+            &step_variables(reservation, simulators),
         );
-        *measures = read_measures(file.read(), &step.name);
         if kind == StepKind::Shots {
             shots.cache_of(&outcome, &kept, step, &mut LocalRun(top));
         }
@@ -1251,9 +1198,8 @@ impl StepRunner for RemoteSteps<'_, '_> {
         reservation: &crate::reservations::Reservation,
         fault: Option<&Found>,
         read: &lock::EachLine,
-    ) -> StepRun {
-        let mut measures = None;
-        let outcome = run_remote_step(
+    ) -> Result<Within> {
+        run_remote_step(
             self.remote,
             step,
             limit,
@@ -1263,9 +1209,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
             self.with,
             fault,
             read,
-            &mut measures,
-        );
-        StepRun { outcome, measures }
+        )
     }
 }
 
@@ -1391,7 +1335,7 @@ fn run_steps_with(
             pictures(text);
             timed(text);
         });
-        let StepRun { outcome, measures } = runner.run(
+        let outcome = runner.run(
             step,
             limit,
             kind,
@@ -1428,18 +1372,6 @@ fn run_steps_with(
         if matches!(&outcome, Ok(Within::Ran(Ran::Finished))) {
             breaches.extend(unread);
         }
-        // A step that ran to its end, passed or failed, leaves its measures
-        // (step_measure.rs): none means the measure did not run or could not
-        // write them, and the step has no cost to record. A passed step then
-        // fails, and a failed one keeps its own failure.
-        if measures.is_none() {
-            let said = "the step ran to its end but left no measures of what it cost";
-            match &outcome {
-                Ok(Within::Ran(Ran::Finished)) => breaches.push(said.to_string()),
-                Err(Fail::Exit(_)) => note(format!("step {}: {said}", step.name)),
-                _ => {}
-            }
-        }
         let failed_pairs =
             kind == StepKind::Shots && !read.failure().failed.is_empty() && !read.host_failed();
         let stopped_by = lock::stop_signal();
@@ -1453,7 +1385,7 @@ fn run_steps_with(
             Ok(Within::TimedOut) => StepResult::TimedOut(read.failure()),
             Err(_) => StepResult::Failed(read.failure()),
         };
-        let mut record = timer.finish(&step.name, kind, result, measures);
+        let mut record = timer.finish(&step.name, kind, result);
         let captures = is_capture(&step.name);
         if kind == StepKind::Shots || captures {
             // A step that ended before its run finished counted no
@@ -1619,15 +1551,7 @@ impl Site<'_> {
     ) -> Result<Ended> {
         match self {
             Site::Local(top, settings, _, system) => run_steps(
-                top,
-                held,
-                steps,
-                log,
-                with.shots,
-                settings,
-                with.watch,
-                system,
-                &with.programs.builds(),
+                top, held, steps, log, with.shots, settings, with.watch, system,
             ),
             Site::Remote(remote) => run_steps_with(
                 held,
@@ -1659,22 +1583,6 @@ struct StepsWith<'a> {
     places: &'a Places,
 }
 
-/// What a step measured, as `MeasureFile::read` or `RemoteApp::take_results`
-/// read it. A file that cannot be read is said and counts as no measures, so
-/// the step fails for having none (`run_steps_with`).
-fn read_measures(read: Result<Option<Measures>>, step: &str) -> Option<Measures> {
-    match read {
-        Ok(measures) => measures,
-        Err(error) => {
-            note(format!(
-                "builds could not read the measures of step {step}: {}",
-                error.text()
-            ));
-            None
-        }
-    }
-}
-
 /// Runs <step> (of <kind>) in the checkout on a host under the build's
 /// programs there, in the simulator devices <simulators> when given, watching for a line of `HOST_FAULTS` in <fault> and
 /// giving each line to <read>; <with> gives what it runs with. A shots run
@@ -1695,7 +1603,6 @@ fn run_remote_step(
     with: &StepsWith,
     fault: Option<&Found>,
     read: &lock::EachLine,
-    measures: &mut Option<Measures>,
 ) -> Result<Within> {
     let StepsWith { results, shots, .. } = *with;
     let store = takes_pictures(step).then_some(shots);
@@ -1720,7 +1627,7 @@ fn run_remote_step(
         }
         _ => step.command.clone(),
     };
-    let (mut held, files) = remote.with_programs_measured(with.programs, &command)?;
+    let (mut held, files) = remote.with_programs_and_files(with.programs, &command)?;
     // A step that opens windows holds the host's display on while it runs.
     if step.window.is_some() {
         held = remote.keeping_display_on(&held)?;
@@ -1746,7 +1653,6 @@ fn run_remote_step(
         .map(|project| Ok(crate::lists::store::Store::named(with.places, project)?.database()))
         .transpose()
         .and_then(|database| remote.take_results(&files, database.as_deref()));
-    *measures = read_measures(taken, &step.name);
     for there in &placed {
         if let Err(error) = remote.remove_temporary(there) {
             note(error.text());
@@ -1766,6 +1672,14 @@ fn run_remote_step(
         if kind == StepKind::Shots {
             store.cache_of(&ran, &kept, step, remote);
         }
+    }
+    // Rows that cannot be recorded fail a step that passed; after a step
+    // that failed, the run notes the error and keeps the step's own result.
+    if let Err(error) = taken {
+        if matches!(ran, Ok(Within::Ran(Ran::Finished))) {
+            return Err(error);
+        }
+        note(error.text());
     }
     if results.is_empty() || matches!(ran, Ok(Within::Ran(Ran::Stopped))) {
         return ran;

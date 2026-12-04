@@ -187,8 +187,6 @@ pub struct RemoteApp<'a> {
 /// checkout's job folder (`remote::run_script` makes it for the step).
 #[derive(Debug)]
 pub struct StepFiles {
-    /// The step's measures (step_measure.rs).
-    measures: String,
     /// The rows of the `builds cargo` runs the step starts, one line each
     /// (cargo_run_return.rs).
     cargo_runs: String,
@@ -199,7 +197,6 @@ impl StepFiles {
     fn in_job_folder(worktree: &str) -> StepFiles {
         let id = job_id();
         StepFiles {
-            measures: format!("{worktree}.job/step-measures-{id}"),
             cargo_runs: format!("{worktree}.job/step-cargo-runs-{id}"),
         }
     }
@@ -213,9 +210,6 @@ impl StepFiles {
         )
     }
 }
-
-/// What `take_results` prints between the step's measures and its cargo runs.
-const END_OF_MEASURES: &str = "builds-end-of-measures";
 
 /// <command>, run under the `builds programs hold` of the folder <there>.
 fn held_by(there: &str, command: &[String]) -> Vec<String> {
@@ -593,55 +587,33 @@ impl<'a> RemoteApp<'a> {
         Ok(held_by(&there, command))
     }
 
-    /// `with_programs`, run under the host's `builds __measure` of the same
-    /// folder (step_measure.rs), which writes what the command cost to a file
-    /// in the checkout's job folder on the host: `take_results` reads it.
-    pub fn with_programs_measured(
+    /// `with_programs`, with the files the step leaves on the host
+    /// (`take_results`).
+    pub fn with_programs_and_files(
         &mut self,
         pinned: &crate::programs::Pinned,
         command: &[String],
     ) -> Result<(Vec<String>, StepFiles)> {
         let there = self.programs_on_host(pinned)?;
         let files = StepFiles::in_job_folder(&self.locate()?);
-        let held = crate::step_measure::measured(
-            &format!("{there}/builds"),
-            &files.measures,
-            &held_by(&there, command),
-        );
-        Ok((held, files))
+        Ok((held_by(&there, command), files))
     }
 
-    /// What the step that wrote <files> left on the host: its measures, None
-    /// when it left none (`MeasureFile::read`), and the rows of its `builds
-    /// cargo` runs, which the function records in the database at <database>
-    /// (None for a repo in no project) as runs on this checkout's host
+    /// The rows of the `builds cargo` runs of the step that wrote <files>,
+    /// which the function records in the database at <database> (None for a
+    /// repo in no project) as runs on this checkout's host
     /// (cargo_run_return.rs). The files are deleted.
-    pub fn take_results(
-        &mut self,
-        files: &StepFiles,
-        database: Option<&Path>,
-    ) -> Result<Option<crate::step_measure::Measures>> {
-        let (measures, runs) = (sh_quote(&files.measures), sh_quote(&files.cargo_runs));
+    pub fn take_results(&mut self, files: &StepFiles, database: Option<&Path>) -> Result<()> {
+        let runs = sh_quote(&files.cargo_runs);
         let said = self.capture(
-            &format!(
-                "if [ -f {measures} ]; then cat {measures}; fi; echo {END_OF_MEASURES}; if [ -f {runs} ]; then cat {runs}; fi; rm -f {measures} {measures}.part {runs}"
-            ),
-            "reading what the step measured and its cargo runs",
+            &format!("if [ -f {runs} ]; then cat {runs}; fi; rm -f {runs}"),
+            "reading the step's cargo runs",
         )?;
-        let Some((measured, runs)) = said.split_once(&format!("{END_OF_MEASURES}\n")) else {
-            fail!(
-                "host {} did not end the step's measures: {said:?}",
-                self.host.name
-            );
-        };
-        let rows = crate::cargo_run_return::parse(runs)?;
+        let rows = crate::cargo_run_return::parse(&said)?;
         if let Some(database) = database {
             crate::cargo_run_return::record(database, &self.host.name, rows)?;
         }
-        if measured.trim().is_empty() {
-            return Ok(None);
-        }
-        crate::step_measure::Measures::parse(measured).map(Some)
+        Ok(())
     }
 
     /// Starts Chrome on the host, as `builds shots chrome` from the host's

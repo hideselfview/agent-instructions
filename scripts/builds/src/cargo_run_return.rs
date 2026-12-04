@@ -3,7 +3,7 @@
 //!
 //! Only this Mac holds the projects' stores, so a `builds cargo` run on a host
 //! cannot record its row there. A step on a host runs with `FILE_VARIABLE`
-//! naming a file on the host (`RemoteApp::with_programs_measured`): each
+//! naming a file on the host (`RemoteApp::with_programs_and_files`): each
 //! `builds cargo` run in the step appends its row to the file as one line of
 //! JSON (`append`), and when the step ends, the build that ran it reads the
 //! file and records each row in the project's store under the host's name

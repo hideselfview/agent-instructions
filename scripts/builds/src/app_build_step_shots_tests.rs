@@ -67,7 +67,6 @@ fn step(name: &str, kind: StepKind, shots: Option<ShotsUse>) -> StepRecord {
         kind,
         started_at: 1_000_002,
         wall_ms: 1,
-        cpu_ms: Some(1),
         at_merge_base: None,
         result: StepResult::Passed,
         shots,

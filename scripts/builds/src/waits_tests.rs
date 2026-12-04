@@ -154,7 +154,6 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
         kind: crate::app_timing::StepKind::Step,
         started_at: 1_100,
         wall_ms,
-        cpu_ms: Some(1),
         result: crate::app_timing::StepResult::Passed,
         shots: None,
     };

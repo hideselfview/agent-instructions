@@ -583,12 +583,11 @@ fn a_step_on_a_host_runs_under_this_builds_programs_there() {
     );
 }
 
-/// A step on a host runs under the `__measure` of the host's folder of this
-/// version, and what the measure wrote in the checkout's job folder and the
-/// rows of the step's `builds cargo` runs come back once: the measures to the
-/// build, and each row to the project's store as a run on the host.
+/// A step on a host runs under `builds programs hold` of the host's folder of
+/// this version, and the rows of the step's `builds cargo` runs come back
+/// once, each to the project's store as a run on the host.
 #[test]
-fn a_step_on_a_host_runs_under_its_measure_and_brings_back_its_measures_and_cargo_rows() {
+fn a_step_on_a_host_brings_back_its_cargo_rows() {
     let s = setup("remote-app-measured", Lane::MAC);
     let bin = s.places.home.join("bin");
     let pinned = crate::testing::pinned_programs(&bin, &s.places.home);
@@ -599,17 +598,12 @@ fn a_step_on_a_host_runs_under_its_measure_and_brings_back_its_measures_and_carg
         .join(env!("BUILDS_SOURCE"));
     let words = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     let (held, files) = app
-        .with_programs_measured(&pinned, &words(&["true"]))
+        .with_programs_and_files(&pinned, &words(&["true"]))
         .unwrap();
     let builds = there.join("builds").display().to_string();
-    assert_eq!(held[..2], [builds.clone(), "__measure".to_string()]);
-    assert_eq!(
-        held[3..],
-        words(&["--", &builds, "programs", "hold", "--", "true"])[..]
-    );
-    // The host's builds is a stand-in whose measure writes the file it is
-    // given, as the real one does when its command ends, and appends a cargo
-    // run's row to the step's file, as a `builds cargo` run in the step does.
+    assert_eq!(held, words(&[&builds, "programs", "hold", "--", "true"]));
+    // The host's builds is a stand-in that appends a cargo run's row to the
+    // step's file, as a `builds cargo` run in the step does.
     let (name, variable) = files.cargo_runs_variable();
     assert_eq!(name, crate::cargo_run_return::FILE_VARIABLE);
     let row = crate::cargo_run_return::Returned {
@@ -632,7 +626,7 @@ fn a_step_on_a_host_runs_under_its_measure_and_brings_back_its_measures_and_carg
     std::fs::write(
         there.join("builds"),
         format!(
-            "#!/bin/sh\n[ \"$1\" = __measure ] || exit 99\necho '{{\"cpu_ms\":1234}}' > \"$2\"\necho '{}' >> \"${name}\"\n",
+            "#!/bin/sh\necho '{}' >> \"${name}\"\n",
             serde_json::to_string(&row).unwrap()
         ),
     )
@@ -644,14 +638,11 @@ fn a_step_on_a_host_runs_under_its_measure_and_brings_back_its_measures_and_carg
         .unwrap()
         .database();
     std::fs::create_dir_all(database.parent().unwrap()).unwrap();
-    assert_eq!(app.take_results(&files, Some(&database)).unwrap(), None);
+    app.take_results(&files, Some(&database)).unwrap();
     assert!(!database.exists(), "no row, so nothing recorded");
     let held = [vec!["env".to_string(), format!("{name}={variable}")], held].concat();
     app.on_host(&shell_line(&held), "running the step").unwrap();
-    assert_eq!(
-        app.take_results(&files, Some(&database)).unwrap(),
-        Some(crate::step_measure::Measures { cpu_ms: 1234 })
-    );
+    app.take_results(&files, Some(&database)).unwrap();
     let conn = crate::db::open_reader(&database).unwrap().unwrap();
     let recorded: Vec<(String, String)> = conn
         .prepare("SELECT host, worktree FROM builds_cargo_runs")
@@ -665,7 +656,7 @@ fn a_step_on_a_host_runs_under_its_measure_and_brings_back_its_measures_and_carg
         [("m1".to_string(), "/h/dev/demo-worktrees/app-1".to_string())]
     );
     // The first read deleted the files, so the next step cannot read them.
-    assert_eq!(app.take_results(&files, Some(&database)).unwrap(), None);
+    app.take_results(&files, Some(&database)).unwrap();
     let conn = crate::db::open_reader(&database).unwrap().unwrap();
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM builds_cargo_runs", [], |row| {

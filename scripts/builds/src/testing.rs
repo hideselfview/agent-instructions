@@ -605,34 +605,6 @@ pub fn booking() -> crate::reservations::Booking {
     crate::reservations::Booking::flagged(2).unwrap()
 }
 
-/// What every step costs by the stand-in `builds` of `write_measuring_builds`.
-pub const STAND_IN_MEASURES: crate::step_measure::Measures =
-    crate::step_measure::Measures { cpu_ms: 5 };
-
-/// Writes at <program> a stand-in `builds` whose `__measure` runs the command
-/// it is given and writes `STAND_IN_MEASURES` to its file, as step_measure.rs
-/// does with what the command cost, for a test of steps that run under the
-/// build's `builds` (`LocalSteps`).
-pub fn write_measuring_builds(program: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let measures = serde_json::to_string(&STAND_IN_MEASURES).unwrap();
-    std::fs::remove_file(program).ok();
-    std::fs::write(
-        program,
-        format!(
-            r#"#!/bin/sh
-[ "$1" = __measure ] || {{ echo "unexpected builds $*" >&2; exit 99; }}
-file=$2; shift 3
-"$@"; status=$?
-echo '{measures}' > "$file"
-exit $status
-"#
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 /// The folder a pin holds.
 pub fn pinned(pin: crate::programs::Pin) -> crate::programs::Pinned {
     match pin {

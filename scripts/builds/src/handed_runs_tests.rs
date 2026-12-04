@@ -27,7 +27,6 @@ fn run() -> RunRecord {
             kind: StepKind::Step,
             started_at: 1_000_002,
             wall_ms: 60_000,
-            cpu_ms: Some(30_000),
             result: StepResult::Passed,
             shots: None,
         }],

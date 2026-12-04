@@ -222,7 +222,6 @@ mod spotlight;
 mod sql_shape;
 mod status;
 mod step_failure;
-mod step_measure;
 mod step_outcomes;
 mod stuck;
 mod system;
@@ -294,18 +293,6 @@ fn run_program() -> ExitCode {
         return match job_signal::cmd_signal(&action.to_string_lossy(), &id.to_string_lossy()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => exit_code_after(job_signal::COMMAND, error),
-        };
-    }
-    if let Some((word, rest)) = args.split_first()
-        && word == step_measure::COMMAND
-    {
-        let rest: Vec<String> = rest
-            .iter()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        return match step_measure::cmd_measure(&rest) {
-            Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
-            Err(error) => exit_code_after(step_measure::COMMAND, error),
         };
     }
     if let [word, worktree] = args.as_slice()

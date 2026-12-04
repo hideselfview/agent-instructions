@@ -268,7 +268,6 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
                 kind: crate::app_timing::StepKind::Step,
                 started_at: T0 + 500,
                 wall_ms: 50_000,
-                cpu_ms: Some(0),
                 result: crate::app_timing::StepResult::Passed,
                 shots: None,
             }],
@@ -599,7 +598,6 @@ fn a_failed_shots_step_names_its_shots_in_the_cards_failures_and_totals() {
                 kind: crate::app_timing::StepKind::Shots,
                 started_at: T0 + 300,
                 wall_ms: 10_000,
-                cpu_ms: Some(0),
                 result: crate::app_timing::StepResult::Failed(crate::step_failure::StepFailure {
                     excerpt: Some("builds shots: 1 pair(s) fail the run: mac.a.one".into()),
                     failed: vec!["mac.a.one".into()],

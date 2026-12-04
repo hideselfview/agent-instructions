@@ -130,11 +130,6 @@ impl Processes {
         found
     }
 
-    /// The pids of <roots> and of every process below them.
-    pub fn with_descendants(&self, roots: impl Iterator<Item = i32>) -> HashSet<i32> {
-        self.descendants_parents_first(roots).into_iter().collect()
-    }
-
     /// <pid> and its ancestors, nearest first.
     pub fn ancestry(&self, pid: i32) -> Vec<&Process> {
         let mut chain = Vec::new();

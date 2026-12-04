@@ -127,10 +127,7 @@ fn a_job_that_spawns_children_in_a_loop_stops_with_none_running_and_none_after()
     send(&id, Action::Stop).unwrap();
     let root = spawner.id() as i32;
     let tree = |processes: &Processes| -> Vec<i32> {
-        let mut pids: Vec<i32> = processes
-            .with_descendants([root].into_iter())
-            .into_iter()
-            .collect();
+        let mut pids = processes.descendants_parents_first([root].into_iter());
         pids.sort();
         pids
     };
