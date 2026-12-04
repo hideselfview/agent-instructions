@@ -578,11 +578,16 @@ impl<'a> RemoteApp<'a> {
         let there = self.programs_on_host(pinned)?;
         let worktree = self.locate()?;
         let (ssh, host) = (self.ssh().clone(), self.host.clone());
-        let script = shell_line(&crate::programs::sample_words(
-            &there,
-            reservation,
-            &worktree,
-        ));
+        // The host's shell sets its builds root, which holds the reports.
+        let script = format!(
+            "{}{}",
+            crate::remote::builds_root_lines(&self.places, &self.host),
+            shell_line(&crate::programs::sample_words(
+                &there,
+                reservation,
+                &worktree,
+            ))
+        );
         Ok(move || {
             let said = crate::programs::sample_said(crate::host::output_at(
                 &ssh,
