@@ -777,7 +777,8 @@ installed program and says so.
       <prefix> in <lane>, which the branch's app builds ran, for the reason in
       --why. Run it in the branch's worktree. `builds land` prints each
       dropped prefix, who dropped it and why. The drop counts for the
-      branch's later runs and landings only.
+      branch's later runs and landings only. A prefix that a board edit of
+      the branch picks needs no run once it is dropped either.
   {app-build --record-handed}
       A lane runs this itself after an install; no one else does.
   {shots findings}

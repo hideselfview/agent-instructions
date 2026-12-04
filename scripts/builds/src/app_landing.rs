@@ -505,6 +505,20 @@ fn unrendered_lines(
     Ok(lines)
 }
 
+/// <boards>, each board's shots prefix with its lane, less the prefixes
+/// <drops> drop in that lane: a dropped prefix needs no run, whether the
+/// branch's builds ran it or its board edit picks it.
+fn undropped_boards(boards: Vec<(Lane, String)>, drops: &DroppedShots) -> Vec<(Lane, String)> {
+    boards
+        .into_iter()
+        .filter(|(lane, prefix)| {
+            !drops
+                .iter()
+                .any(|(own, drops)| own == lane && drops.iter().any(|drop| &drop.prefix == prefix))
+        })
+        .collect()
+}
+
 /// The branch whose own app builds can cover its changed paths.
 pub struct BranchBuilds<'a> {
     top: &'a Path,
@@ -560,7 +574,10 @@ impl<'a> BranchBuilds<'a> {
         // A landing needs the shots of each board and component it edits; a
         // build's requested comparisons name the shots it ran.
         let boards = match shots {
-            ShotsToCover::Landing => self.board_shots(config, changed, records, declarations)?,
+            ShotsToCover::Landing => {
+                let boards = self.board_shots(config, changed, records, declarations)?;
+                undropped_boards(boards, &drops)
+            }
             ShotsToCover::Build(_) => Vec::new(),
         };
         // A landing needs the classes the changed paths name; a build's
