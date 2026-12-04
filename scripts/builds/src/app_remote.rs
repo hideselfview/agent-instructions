@@ -211,18 +211,6 @@ impl StepFiles {
     }
 }
 
-/// <command>, run under the `builds programs hold` of the folder <there>.
-pub fn held_by(there: &str, command: &[String]) -> Vec<String> {
-    let mut held = vec![
-        format!("{there}/builds"),
-        "programs".to_string(),
-        "hold".to_string(),
-        "--".to_string(),
-    ];
-    held.extend(command.iter().cloned());
-    held
-}
-
 fn app_host(
     places: &Places,
     ssh: &Ssh,
@@ -584,7 +572,7 @@ impl<'a> RemoteApp<'a> {
         command: &[String],
     ) -> Result<Vec<String>> {
         let there = self.programs_on_host(pinned)?;
-        Ok(held_by(&there, command))
+        Ok(crate::programs::held_by(&there, command))
     }
 
     /// `with_programs`, with the files the step leaves on the host
@@ -596,7 +584,7 @@ impl<'a> RemoteApp<'a> {
     ) -> Result<(Vec<String>, StepFiles)> {
         let there = self.programs_on_host(pinned)?;
         let files = StepFiles::in_job_folder(&self.locate()?);
-        Ok((held_by(&there, command), files))
+        Ok((crate::programs::held_by(&there, command), files))
     }
 
     /// The rows of the `builds cargo` runs of the step that wrote <files>,

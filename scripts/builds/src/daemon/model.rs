@@ -807,10 +807,12 @@ impl Model {
             // The devices and daemons that no step has used for a while
             // stop; a host that fails keeps them for the next round, and the
             // dashboard shows why.
-            let mut warm_stop_errors = Vec::new();
+            // When the hosts cannot be read, no stop ran, and the page keeps
+            // the errors it has.
             match crate::host::all(&self.places) {
                 Ok(hosts) => {
                     let now = std::time::SystemTime::now();
+                    let mut warm_stop_errors = Vec::new();
                     for host in hosts {
                         if let Err(error) =
                             crate::simulator_lock::stop_idle(&self.places, &ssh, &host, now)
@@ -818,15 +820,13 @@ impl Model {
                             warm_stop_errors.push((host.name, error.text()));
                         }
                     }
+                    let mut state = self.state.lock().expect("no panic holding it");
+                    if state.page.warm_stop_errors != warm_stop_errors {
+                        state.page.warm_stop_errors = warm_stop_errors;
+                        self.changes.advance();
+                    }
                 }
                 Err(error) => crate::output::note(format!("reading the hosts: {}", error.text())),
-            }
-            {
-                let mut state = self.state.lock().expect("no panic holding it");
-                if state.page.warm_stop_errors != warm_stop_errors {
-                    state.page.warm_stop_errors = warm_stop_errors;
-                    self.changes.advance();
-                }
             }
             match super::hosts::read(&self.places, &ssh) {
                 Ok(mut hosts) => {

@@ -286,6 +286,18 @@ pub fn cmd_programs(
     std::process::exit(crate::fail::exit_code(status))
 }
 
+/// <command>, run under the `builds programs hold` of the folder <there>.
+pub fn held_by(there: &str, command: &[String]) -> Vec<String> {
+    let mut held = vec![
+        format!("{there}/builds"),
+        "programs".to_string(),
+        "hold".to_string(),
+        "--".to_string(),
+    ];
+    held.extend(command.iter().cloned());
+    held
+}
+
 #[cfg(test)]
 #[path = "programs_tests.rs"]
 mod tests;

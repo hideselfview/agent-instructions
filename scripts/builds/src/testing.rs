@@ -609,14 +609,11 @@ pub fn booking() -> crate::reservations::Booking {
 /// runs the command, for a test of steps that run under the build's `builds`
 /// (`LocalSteps`).
 pub fn write_holding_builds(program: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::remove_file(program).ok();
-    std::fs::write(
+    executable(
         program,
         "#!/bin/sh\n[ \"$1 $2 $3\" = \"programs hold --\" ] || { echo \"unexpected builds $*\" >&2; exit 99; }\nshift 3\nexec \"$@\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
 }
 
 /// The folder a pin holds.

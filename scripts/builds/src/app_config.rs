@@ -1567,7 +1567,7 @@ pub fn run_command_keeping(
     variables: &[(&'static str, String)],
     programs: &Path,
 ) -> Result<Within> {
-    let held = crate::app_remote::held_by(&programs.to_string_lossy(), command);
+    let held = crate::programs::held_by(&programs.to_string_lossy(), command);
     let mut start = start_of(top, &held)?;
     start.env(crate::xcode_cache::ENV, xcode_settings);
     start.envs(variables.iter().map(|(name, value)| (*name, value)));
