@@ -380,3 +380,21 @@ fn an_open_miss_is_checked_although_another_landing_raised_its_rule_and_file() {
     .unwrap();
     assert!(text.contains("settled confirmed"), "{text}");
 }
+
+/// A reviewer's message that holds the diff that adds <file>.
+fn message_adding(file: &str) -> String {
+    format!(
+        "# Diff\n\n```diff\ndiff --git a/{file} b/{file}\nnew file mode 100644\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1 @@\n+{file}\n```\n"
+    )
+}
+
+#[test]
+fn the_diff_of_a_call_in_parts_is_each_parts_diff_once() {
+    let messages = [
+        message_adding("a.rs"),
+        message_adding("b.rs"),
+        message_adding("a.rs"),
+    ];
+    let diff = diff_of_messages(&messages).unwrap();
+    assert_eq!(diff.patch.paths(), ["a.rs", "b.rs"]);
+}

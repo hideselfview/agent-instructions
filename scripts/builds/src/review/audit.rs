@@ -490,8 +490,8 @@ pub fn open_misses(db: &Connection) -> Result<Vec<(i64, Finding)>> {
     Ok(open)
 }
 
-/// The diff the audit reviewer that raised <miss> read, from the message the
-/// store keeps; the commits it read may be gone from every repo.
+/// The diff the audit reviewer that raised <miss> read, from the messages
+/// the store keeps; the commits it read may be gone from every repo.
 pub(super) fn diff_read(
     db: &Connection,
     texts: &Texts,
@@ -499,12 +499,26 @@ pub(super) fn diff_read(
 ) -> std::result::Result<Diff, String> {
     let messages =
         record::messages_of_call(db, texts, miss.run_id, &miss.group).map_err(|why| why.text())?;
-    let text = messages
-        .first()
-        .and_then(|message| prompt::diff_of_message(message))
-        .ok_or("the store keeps no diff of the call that raised it")?
-        .to_string();
-    let patch = files::Patch::parse(text).map_err(crate::fail::Fail::text)?;
+    diff_of_messages(&messages)
+}
+
+/// The diff a call's <messages> held, each message's diff once, in order: a
+/// call that read its diff in parts, one file or some files a message, or
+/// read it again in a later pass, read the diffs of its messages together.
+fn diff_of_messages(messages: &[String]) -> std::result::Result<Diff, String> {
+    let mut diffs: Vec<&str> = Vec::new();
+    for diff in messages
+        .iter()
+        .filter_map(|message| prompt::diff_of_message(message))
+    {
+        if !diffs.contains(&diff) {
+            diffs.push(diff);
+        }
+    }
+    if diffs.is_empty() {
+        return Err("the store keeps no diff of the call that raised it".to_string());
+    }
+    let patch = files::Patch::parse(diffs.join("\n")).map_err(crate::fail::Fail::text)?;
     Ok(Diff::from_patch(patch, String::new(), None))
 }
 
