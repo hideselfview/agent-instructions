@@ -47,8 +47,21 @@ enum ShotRunner {
         let shot = Result {
             try shootEach(of: host, asked: environment, request, progress)
         }
-        try FileManager.default.removeItem(at: progress)
-        try shot.get()
+        let removed = Result {
+            try FileManager.default.removeItem(at: progress)
+        }
+        switch (shot, removed) {
+        case (.success, .success):
+            return
+        case (.failure(let error), .success), (.success, .failure(let error)):
+            throw error
+        case (.failure(let shooting), .failure(let removing)):
+            // Both failures reach the caller, the scenes' first.
+            let failures = (shooting as? Failed)?.failures ?? ["\(shooting)"]
+            throw Failed(
+                failures: failures + ["removing \(progress.path): \(removing)"]
+            )
+        }
     }
 
     /// Shoots each scene `asked`, the environment, selects, as `capture`
