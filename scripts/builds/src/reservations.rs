@@ -2408,6 +2408,9 @@ fn reserve_stopping_within(
     // keeps its one watching thread through the later passes.
     let change = crate::lock_wake::Change::start(&dir)?;
     let need = ask.need();
+    // The devices passed over for a holder outside the ledger that the wait
+    // has noted (`hold_to_shut_down`).
+    let mut noted_leases = std::collections::BTreeSet::new();
     loop {
         let memories = read_memories(ask)?;
         // Read for a job that may book more than it asks for alone.
@@ -2518,8 +2521,14 @@ fn reserve_stopping_within(
                 }
                 Err(files) => {
                     if paused.is_none() && !ask.standing.person {
-                        shutting =
-                            hold_to_shut_down(places, (&dir, &ledger), ask, (need, mine), &open)?;
+                        shutting = hold_to_shut_down(
+                            places,
+                            (&dir, &ledger),
+                            ask,
+                            (need, mine),
+                            &open,
+                            &mut noted_leases,
+                        )?;
                     }
                     let now_seconds = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
                     if shutting.is_none()
@@ -2603,13 +2612,16 @@ fn reserve_stopping_within(
 /// ledger of <dir>, <ledger>, whose lock the caller holds, so that no job
 /// takes it meanwhile. None when it shuts none down. The job passes over a
 /// device that a process outside the ledger leases, such as a test run whose
-/// builds process ended, since that process uses it.
+/// builds process ended, since that process uses it, and notes it once for
+/// each holder: <noted> keeps the holders the job's wait has noted, by host
+/// and device.
 fn hold_to_shut_down(
     places: &Places,
     (dir, ledger): (&Path, &Ledger),
     ask: &Ask,
     (need, mine): (Need, (Priority, u128, i32, u64)),
     open: &[&HostNow],
+    noted: &mut std::collections::BTreeSet<(String, String, String)>,
 ) -> Result<Option<(Reservation, ShutDown)>> {
     let what = format!("{}'s shutdown of an idle simulator device", ask.what);
     let found = open.iter().find_map(|now| {
@@ -2625,10 +2637,13 @@ fn hold_to_shut_down(
                 ) {
                     Ok(Ok(lease)) => Some(Ok((*now, device, lease))),
                     Ok(Err(holder)) => {
-                        note(format!(
+                        let message = format!(
                             "{}: {}'s idle simulator device {} is not shut down to make room, since {holder} leases it outside builds' record",
                             ask.what, now.host.host, device.name
-                        ));
+                        );
+                        if noted.insert((now.host.host.clone(), device.name.clone(), holder)) {
+                            note(message);
+                        }
                         None
                     }
                     Err(error) => Some(Err(error)),
