@@ -132,12 +132,7 @@ pub fn listening(
     let Some(judge) = registered(db)? else {
         return Ok(None);
     };
-    let available = match &judge.inbox {
-        Messaging::Claude(_) => running
-            .iter()
-            .any(|session| session.session_id == judge.session),
-        Messaging::Codex(thread) => sessions.codex_can_resume(thread)?,
-    };
+    let available = sessions.reaches(&judge.inbox, &judge.session, running)?;
     Ok(available.then_some(judge))
 }
 

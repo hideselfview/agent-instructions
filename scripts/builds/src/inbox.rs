@@ -195,6 +195,22 @@ impl Sessions {
         codex::exists(thread, &self.codex()?)
     }
 
+    /// Whether a message to <to>, the inbox that Claude Code session or Codex
+    /// thread <session> registered, reaches it now: the Claude Code session is
+    /// among <running> (`claude_sessions::running_now`), or the Codex thread
+    /// can be resumed.
+    pub fn reaches(
+        &self,
+        to: &Messaging,
+        session: &str,
+        running: &[crate::claude_sessions::Running],
+    ) -> Result<bool> {
+        match to {
+            Messaging::Claude(_) => Ok(running.iter().any(|run| run.session_id == session)),
+            Messaging::Codex(thread) => self.codex_can_resume(thread),
+        }
+    }
+
     fn codex(&self) -> Result<std::path::PathBuf> {
         self.system.path(crate::system::Program::Codex)
     }
