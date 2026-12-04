@@ -989,7 +989,6 @@ impl Model {
         let (mut claimed, held) =
             claimed_of(&inputs.roots, &inputs.facts, &places, &machine.commits)?;
         let unclaimed = unclaimed_of(
-            &self.places,
             &inputs.roots,
             &inputs.facts,
             &places,
@@ -2137,11 +2136,13 @@ fn claimed_of(
     Ok((claimed, held))
 }
 
-/// The unclaimed side worktrees of <roots>, leaving out the app checkouts
-/// and the worktrees in <kept>, which open items keep. When <kept>
-/// is why builds cannot read the stores, each worktree carries that reason.
+/// The unclaimed side worktrees of <roots>, leaving out the worktrees in
+/// <kept>, which open items keep. No other worktree holds an agent's work:
+/// builds names neither an app checkout nor a job worktree, such as the copy
+/// of a host's app checkout that a step runs in on this Mac, as a side
+/// worktree (lane.rs `require_app_checkout_name`). When <kept> is why builds
+/// cannot read the stores, each worktree carries that reason.
 fn unclaimed_of(
-    tool_places: &Places,
     roots: &[Root],
     facts: &HashMap<PathBuf, Facts>,
     places: &[Place],
@@ -2150,14 +2151,13 @@ fn unclaimed_of(
     let mut unclaimed = Vec::new();
     for root in roots {
         let Some(checkout) = &root.live else { continue };
-        if root.is_app_checkout(tool_places)?
+        if !checkout.is_side()
             || kept
                 .as_ref()
                 .is_ok_and(|kept| kept.contains(&checkout.top.display().to_string()))
         {
             continue;
         }
-        // A main checkout's facts hold a main checkout's read.
         let Some(SideGit::Side(git)) = facts.get(&root.path).and_then(|facts| facts.git.as_ref())
         else {
             continue;
