@@ -370,9 +370,13 @@ fn run_command(args: &[String], session: ack::agent::Session, system: &system::S
         Err(fail) => return exit_code_after(first, fail),
     };
     let nested = std::env::var_os(ack::PASSED).is_some();
-    let _uses = match enter_stores(command, args) {
+    let uses = match enter_stores(command, args) {
         Ok(held) => held,
         Err(fail) => return exit_code_after(first, fail),
+    };
+    let lane_state = match &uses.0 {
+        Some(StateHeld::Lane(lane)) => Some(lane.clone()),
+        _ => None,
     };
     if let Err(fail) = Places::from_env().and_then(|places| {
         ack::gate(&places, &session, &words, project.project())?;
@@ -405,7 +409,7 @@ fn run_command(args: &[String], session: ack::agent::Session, system: &system::S
         Err(fail) => return exit_code_after(first, fail),
     };
     let changed = roots::Changed::default();
-    let result = run(&words, session, &changed, system);
+    let result = run(&words, session, &changed, system, lane_state);
     // The roots the command changed are measured whether it succeeded or
     // not: a failed build left what it wrote.
     if let Ok(places) = Places::from_env() {
@@ -513,10 +517,10 @@ fn failure_code(command: &str) -> u8 {
 /// checkout, whose post-merge hook may run an install (land.rs).
 /// The state use a command holds for its life (install_gate.rs
 /// `enter_state`): its own, or an app build lane's, which it gives up while it
-/// waits in its queue.
+/// waits in its queue, and which the command passes down to that wait.
 enum StateHeld {
     Command { _held: install_gate::Use },
-    Lane { _kept: install_gate::LaneStateKept },
+    Lane(std::sync::Arc<install_gate::LaneState>),
 }
 
 fn enter_stores(
@@ -546,15 +550,9 @@ fn enter_stores(
             })? {
                 install_gate::StateEntry::Use(held) => (
                     Some(match parent_generation {
-                        Some(_) => StateHeld::Lane {
-                            _kept: install_gate::keep_lane_state(
-                                places.clone(),
-                                pid,
-                                &what,
-                                &since,
-                                held,
-                            ),
-                        },
+                        Some(_) => StateHeld::Lane(std::sync::Arc::new(
+                            install_gate::LaneState::new(places.clone(), pid, &what, &since, held),
+                        )),
                         None => StateHeld::Command { _held: held },
                     }),
                     pid as i32,
@@ -616,12 +614,14 @@ pub fn version() -> String {
     format!("builds {}", env!("BUILDS_SOURCE"))
 }
 
-/// Runs the command of <args>.
+/// Runs the command of <args>. <lane_state> is the state use of an app
+/// build lane, which the lane's tool passes down to its waits.
 fn run(
     args: &args::Args,
     session: ack::agent::Session,
     changed: &roots::Changed,
     system: &system::System,
+    lane_state: Option<std::sync::Arc<install_gate::LaneState>>,
 ) -> Result<()> {
     use Command::*;
     use command::*;
@@ -638,6 +638,7 @@ fn run(
             session,
             changed.clone(),
             system.clone(),
+            lane_state.clone(),
         )
     };
     // A tool for a command that runs git in checkouts other than the one it

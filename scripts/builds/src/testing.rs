@@ -163,6 +163,7 @@ impl Scratch {
             crate::ack::agent::Session::Terminal,
             crate::roots::Changed::default(),
             self.system(),
+            None,
         )
         .expect("the test's directory exists");
         tool.reviewer = self.empty_reviewer();

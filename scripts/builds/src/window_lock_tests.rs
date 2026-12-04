@@ -1,7 +1,7 @@
 use super::*;
 use crate::host::Ssh;
 use crate::lane::Lane;
-use crate::lock::{Where, take_where};
+use crate::lock::{Waiter, Where, take_where};
 use crate::places::Places;
 use crate::reservations::{Job, Reservation, Things};
 use crate::testing::Scratch;
@@ -408,7 +408,7 @@ fn health_names_a_window_step_that_a_closed_lid_holds() {
         Lane::MAC,
         Where::Anywhere,
         0,
-        (None, crate::reservations::Need::default()),
+        (Waiter::default(), crate::reservations::Need::default()),
     )
     .unwrap();
     assert_eq!(held.checkout, "m1:mac-1", "no host left can draw");

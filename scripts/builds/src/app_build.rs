@@ -3083,10 +3083,14 @@ fn build_lane(
         return Err(no_lane_steps(lane).into());
     };
     let (_, need) = ask_of(first).need(places, repo, lane, request.of.person)?;
+    let waiter = lock::Waiter {
+        owner,
+        lane: tool.lane_state.as_deref(),
+    };
     let mut held = if draws {
-        lock::take_drawing_owning(places, &ssh, repo, lane, allowed, growth, (owner, need))?
+        lock::take_drawing_owning(places, &ssh, repo, lane, allowed, growth, (waiter, need))?
     } else {
-        lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, (owner, need))?
+        lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, (waiter, need))?
     };
     held.worktree = process_worktree()?;
     held.person = request.of.person;
@@ -3145,7 +3149,7 @@ fn build_lane(
             }
         }
         drop(site);
-        held = held.requeue()?;
+        held = held.requeue(tool.lane_state.as_deref())?;
     }
 }
 

@@ -347,7 +347,7 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
                     "the build was stopped for a takeover; building {commit} again after it"
                 ));
                 drop(site);
-                held = held.requeue()?;
+                held = held.requeue(tool.lane_state.as_deref())?;
             }
             Within::TimedOut => unreachable!("build-app sets no time limit"),
         }

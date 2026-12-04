@@ -234,7 +234,7 @@ pub fn cmd_lock(
                 note(format!(
                     "{command} was stopped for a takeover; it runs again after it"
                 ));
-                held = held.requeue()?;
+                held = held.requeue(None)?;
             }
         }
     }
@@ -593,7 +593,9 @@ impl Held {
     /// the lock and the place up, takes a new place where the old one stood,
     /// and waits for a lock again (the one just freed, or another's). A build
     /// in its agent's checkout waits for that checkout again, with no place.
-    pub fn requeue(self) -> Result<Held> {
+    /// <lane_state> is the state use of the app build lane that waits, if
+    /// the process is one (`Waiter`).
+    pub fn requeue(self, lane_state: Option<&crate::install_gate::LaneState>) -> Result<Held> {
         STOPPED.store(false, Ordering::SeqCst);
         let waiting = Moment::now();
         let ticket = match &self.ticket {
@@ -620,10 +622,10 @@ impl Held {
             lane,
         };
         let mut hosts = Hosts::new(at);
-        // The stopped build waits for a checkout again, as one that has not
-        // started (install_gate.rs `while_queued`).
+        // The stopped build waits for a checkout again holding none, as one
+        // that has not started (install_gate.rs `while_queued`).
         let (ticket, lock, checkout) =
-            crate::install_gate::while_queued(|queued| match (ticket, own) {
+            crate::install_gate::while_queued(lane_state, |queued| match (ticket, own) {
                 (Some(ticket), _) => {
                     queue.wait_for_turn(&ticket.name, queued)?;
                     let wait = Wait::Line(&ticket.name);
@@ -1533,7 +1535,7 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
             need: crate::reservations::Need::default(),
         },
         None,
-        (None, crate::app_timing::now()),
+        (Waiter::default(), crate::app_timing::now()),
     )
 }
 
@@ -1613,8 +1615,17 @@ pub fn take_first<'a>(
             need: crate::reservations::Need::default(),
         },
         grows,
-        (None, crate::app_timing::now()),
+        (Waiter::default(), crate::app_timing::now()),
     )
+}
+
+/// Who waits for an app checkout: the agent <owner> whose build it is, if
+/// any, and the app build <lane> that gives up its state use while it waits
+/// (install_gate.rs `while_queued`), when the process is one.
+#[derive(Clone, Copy, Default)]
+pub struct Waiter<'a> {
+    pub owner: Option<&'a Owner>,
+    pub lane: Option<&'a crate::install_gate::LaneState>,
 }
 
 /// `take_where_owning` for a build of no agent.
@@ -1634,7 +1645,7 @@ pub fn take_where<'a>(
         lane,
         allowed,
         growth,
-        (None, crate::reservations::Need::default()),
+        (Waiter::default(), crate::reservations::Need::default()),
     )
 }
 
@@ -1653,7 +1664,7 @@ pub fn take_where_owning<'a>(
     lane: Lane,
     allowed: Where,
     growth: impl Into<Growth<'a>>,
-    (owner, need): (Option<&Owner>, crate::reservations::Need),
+    (waiter, need): (Waiter, crate::reservations::Need),
 ) -> Result<Held> {
     let grows = (allowed != Where::Here).then(|| growth.into());
     take_in(
@@ -1670,7 +1681,7 @@ pub fn take_where_owning<'a>(
             need,
         },
         grows,
-        (owner, crate::app_timing::now()),
+        (waiter, crate::app_timing::now()),
     )
 }
 
@@ -1686,7 +1697,7 @@ pub fn take_drawing_owning<'a>(
     lane: Lane,
     allowed: Where,
     growth: impl Into<Growth<'a>>,
-    (owner, need): (Option<&Owner>, crate::reservations::Need),
+    (waiter, need): (Waiter, crate::reservations::Need),
 ) -> Result<Held> {
     take_in(
         RepoLane {
@@ -1702,21 +1713,21 @@ pub fn take_drawing_owning<'a>(
             need,
         },
         Some(growth.into()),
-        (owner, crate::app_timing::now()),
+        (waiter, crate::app_timing::now()),
     )
 }
 
 /// Joins the queue and waits for a lock. <grows> is the free-disk floor of
 /// the hosts when the build may add a checkout on one; None when it never
-/// does. <at> is who builds and <started> the agent whose build it is, if
-/// any, and the time the build starts, in seconds since 1970. A build of an
+/// does. <at> is who builds and <started> who waits and the time the build
+/// starts, in seconds since 1970. A build of an
 /// agent whose checkouts can take it takes no place in the line: it waits
 /// only for the lock of the checkout `place_owned` picks.
 fn take_in(
     at: RepoLane,
     takes: Takes,
     grows: Option<Growth>,
-    started: (Option<&Owner>, i64),
+    started: (Waiter, i64),
 ) -> Result<Held> {
     let RepoLane {
         places,
@@ -1724,7 +1735,13 @@ fn take_in(
         repo,
         lane,
     } = at;
-    let (owner, now) = started;
+    let (
+        Waiter {
+            owner,
+            lane: lane_state,
+        },
+        now,
+    ) = started;
     let allowed = takes.allowed.clone();
     let grows = growth_while_waiting(at, &allowed, grows, now)?;
     let mut lacks = Vec::new();
@@ -1769,9 +1786,9 @@ fn take_in(
     let queue = Queue::of(places, repo, lane);
     let waiting = Moment::now();
     let mut hosts = Hosts::new(at);
-    // A lane that waits for a checkout has not started: an install that
-    // changes the state's format waits for none (install_gate.rs).
-    let (ticket, lock, checkout) = crate::install_gate::while_queued(|queued| {
+    // A lane that waits for a checkout holds none: an install that changes
+    // the state's format waits for no such lane (install_gate.rs).
+    let (ticket, lock, checkout) = crate::install_gate::while_queued(lane_state, |queued| {
         acquire(at, &takes, grows, (owner, queued), &mut hosts)
     })?;
     let held = Held {
