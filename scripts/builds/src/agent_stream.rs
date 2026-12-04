@@ -51,6 +51,23 @@ pub fn parse(line: &str) -> Result<Line> {
     }
 }
 
+/// The text of the last `result` line of the agent log at <path>, None when
+/// the log has none.
+pub fn last_result(path: &std::path::Path) -> Result<Option<String>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => fail!("reading {}: {error}", path.display()),
+    };
+    let mut last = None;
+    for line in text.lines() {
+        if let Line::Result(report) = parse(line)? {
+            last = Some(report.text);
+        }
+    }
+    Ok(last)
+}
+
 fn str_of<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(serde_json::Value::as_str)
 }

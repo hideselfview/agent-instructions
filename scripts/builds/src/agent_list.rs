@@ -8,7 +8,6 @@ use std::path::Path;
 
 use crate::agent_launch::LOG_FILE;
 use crate::agent_record::{self, Agent, Context, HANDOFF_TOKENS};
-use crate::agent_stream::Line;
 use crate::args::Args;
 use crate::db;
 use crate::fail;
@@ -94,23 +93,6 @@ pub fn list(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result
     Ok(())
 }
 
-/// The text of the last `result` line of the log at <path>, None when the
-/// log has none.
-fn last_result(path: &Path) -> Result<Option<String>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => fail!("reading {}: {error}", path.display()),
-    };
-    let mut last = None;
-    for line in text.lines() {
-        if let Line::Result(report) = crate::agent_stream::parse(line)? {
-            last = Some(report.text);
-        }
-    }
-    Ok(last)
-}
-
 /// `builds agent show`, printing to <out>.
 pub fn show(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<()> {
     let [session] = args.exactly(1)? else {
@@ -181,7 +163,7 @@ pub fn show(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result
             row.process.message
         ));
     }
-    match last_result(&log)? {
+    match crate::agent_stream::last_result(&log)? {
         Some(text) => say(format!("last result:\n{text}")),
         None => say("last result: none in the log".to_string()),
     }
