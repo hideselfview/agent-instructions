@@ -748,6 +748,32 @@ fn a_window_job_waits_for_the_windows_and_others_pass_it() {
     drop((other, waiter.join().unwrap()));
 }
 
+/// A host has room for a job when its cores and memory cover the job's own
+/// memory and the things it uses, such as the device a job in the simulator
+/// runs in.
+#[test]
+fn a_host_has_room_for_a_job_with_its_things() {
+    let host = capacity("mac", 14);
+    let ledger = Ledger {
+        reserved: vec![held(4, 2, &[], false)],
+        waiting: Vec::new(),
+    };
+    let now = now_of(&host, &ledger, 10, &[]);
+    let need = |things: Things| Need {
+        cores: JOB_CORES,
+        memory: 2 * GB,
+        things,
+    };
+    assert!(now.has_room(need(Things::default())));
+    assert!(
+        !now.has_room(need(Things {
+            simulator: true,
+            ..Things::default()
+        })),
+        "the running device books more than the host has left"
+    );
+}
+
 /// A job ahead in line that waits only for the windows lets a later job that
 /// uses none pass while it keeps the cores and the memory it needs beside
 /// that job, and keeps off one that would take them.

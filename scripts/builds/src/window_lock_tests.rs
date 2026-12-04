@@ -407,7 +407,7 @@ fn health_names_a_window_step_that_a_closed_lid_holds() {
         Lane::MAC,
         Where::Anywhere,
         0,
-        None,
+        (None, crate::reservations::Need::default()),
     )
     .unwrap();
     assert_eq!(held.checkout, "m1:mac-1", "no host left can draw");

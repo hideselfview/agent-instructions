@@ -4,6 +4,18 @@ use crate::testing::Scratch;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+/// What the first step of these tests' builds asks its host for: 2 cores
+/// and 2 GB of memory, with no thing of its host.
+const STEP: crate::reservations::Need = crate::reservations::Need {
+    cores: 2,
+    memory: 2 << 30,
+    things: crate::reservations::Things {
+        simulator: false,
+        gradle: false,
+        window: None,
+    },
+};
+
 const SETTLE: Duration = Duration::from_millis(200);
 
 fn places(scratch: &Scratch) -> Places {
@@ -359,6 +371,7 @@ fn a_build_that_runs_here_never_takes_a_checkout_on_a_host() {
             allowed: Where::Here,
             screen: false,
             first: false,
+            need: STEP,
         },
         None,
         (None, 0),
@@ -384,7 +397,7 @@ fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
             ssh,
             asked: HashMap::new(),
         };
-        let (ordered, skipped, _) = by_room(&mut rooms, entries());
+        let (ordered, skipped, _) = by_room(&mut rooms, entries(), STEP);
         (ordered, skipped)
     };
     let (first, skipped) = ordered(&ssh);
@@ -500,7 +513,7 @@ fn a_build_that_draws_takes_a_host_whose_lid_is_closed_only_when_no_other_can_dr
         Lane::ANDROID,
         Where::Anywhere,
         0,
-        None,
+        (None, STEP),
     )
     .unwrap();
     assert_eq!(held.checkout, "m1:app-1", "no host left can draw");
@@ -520,7 +533,7 @@ fn a_build_that_draws_takes_a_host_whose_lid_is_closed_only_when_no_other_can_dr
         Lane::ANDROID,
         Where::Anywhere,
         0,
-        None,
+        (None, STEP),
     )
     .unwrap();
     assert_eq!(held.checkout, "m2:app-2", "m2 can draw");
@@ -542,7 +555,7 @@ fn a_build_that_draws_takes_this_macs_checkout_without_asking_about_a_lid() {
         Lane::ANDROID,
         Where::Anywhere,
         0,
-        None,
+        (None, STEP),
     )
     .unwrap();
     assert_eq!(held.checkout, "app-2");
@@ -565,7 +578,7 @@ fn a_build_that_draws_takes_a_host_with_its_lid_open_or_another_display() {
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            None,
+            (None, STEP),
         )
         .unwrap();
         assert_eq!(held.checkout, "m1:app-1", "{name}");
@@ -718,7 +731,7 @@ mod owners {
             Lane::MAC,
             Where::Here,
             0,
-            owner,
+            (owner, STEP),
         )
         .unwrap()
     }
@@ -872,7 +885,7 @@ mod owners {
             Lane::MAC,
             Where::Here,
             0,
-            Some(&agent),
+            (Some(&agent), STEP),
         ) else {
             panic!("the record names a checkout the lane does not have");
         };
@@ -990,7 +1003,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            Some(&agent),
+            (Some(&agent), STEP),
         )
         .unwrap();
         let owned_checkout = owned.checkout.clone();
@@ -1008,7 +1021,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Here,
             0,
-            Some(&agent),
+            (Some(&agent), STEP),
         )
         .unwrap();
         // A build that may run only on this Mac cannot use a checkout on a
@@ -1051,7 +1064,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            Some(&agent),
+            (Some(&agent), STEP),
         )
         .unwrap();
         assert_eq!(first.checkout, "m1:app-1");
@@ -1075,7 +1088,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            Some(&agent),
+            (Some(&agent), STEP),
         )
         .unwrap();
         assert_eq!(moved.checkout, "app-2");
@@ -1109,7 +1122,7 @@ mod owner_fallbacks {
                 Lane::ANDROID,
                 Where::Anywhere,
                 0,
-                Some(&agent),
+                (Some(&agent), STEP),
             )
             .unwrap();
             taken.send(held.checkout.clone()).unwrap();
@@ -1138,7 +1151,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            Some(&agent),
+            (Some(&agent), STEP),
         )
         .unwrap();
         assert_eq!(stayed.checkout, "m1:app-1");

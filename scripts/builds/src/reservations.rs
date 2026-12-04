@@ -413,6 +413,16 @@ impl Capacity {
     }
 }
 
+/// What a job asks a host for: the cores it asks for, the memory its own
+/// processes book, and the things it uses. A job that books nothing of its
+/// own asks for none (`Default`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Need {
+    pub cores: u32,
+    pub memory: u64,
+    pub things: Things,
+}
+
 /// The things of a host a job uses besides its cores and memory, which its
 /// reservation holds by name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1382,6 +1392,24 @@ impl<'a> HostNow<'a> {
         self.free >= self.host.least(cores) && self.memory_fits(load)
     }
 
+    /// Whether a job that asks for <need> has room there now: `fits`, with
+    /// the first device it would try (`devices_to_try`) when it uses one.
+    fn has_room(&self, need: Need) -> bool {
+        let device = need
+            .things
+            .simulator
+            .then(|| self.devices_to_try().next())
+            .flatten();
+        self.fits(
+            need.cores,
+            Load {
+                memory: need.memory,
+                devices: device.as_slice(),
+                gradle: need.things.gradle,
+            },
+        )
+    }
+
     /// The devices any reservation there holds.
     fn held_devices(&self) -> Vec<&str> {
         self.held
@@ -1607,26 +1635,15 @@ fn place(
     ask: &Ask,
     hosts: &[&HostNow],
 ) -> Result<std::result::Result<Placed, Unrecorded>> {
-    let device = |now: &HostNow| {
-        ask.things
-            .simulator
-            .then(|| now.devices_to_try().next())
-            .flatten()
+    let need = Need {
+        cores: ask.cores(),
+        memory: ask.memory,
+        things: ask.things,
     };
     let mut fitting: Vec<&HostNow> = hosts
         .iter()
         .copied()
-        .filter(|now| {
-            let device = device(now);
-            now.fits(
-                ask.cores(),
-                Load {
-                    memory: ask.memory,
-                    devices: device.as_slice(),
-                    gradle: ask.things.gradle,
-                },
-            )
-        })
+        .filter(|now| now.has_room(need))
         .collect();
     let whole = |now: &HostNow| {
         Some(now.host.host.as_str()) == ask.preferred && now.free >= now.host.request(ask.cores())
@@ -2380,35 +2397,18 @@ pub fn hold_free(
     })
 }
 
-/// What a host has for a step now.
+/// What a host has for a job now, as `reserve` reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Room {
     /// Its unreserved cores.
     pub free: u32,
-    /// The fewest cores a step starts with there (`Capacity::least`).
-    pub least: u32,
     /// The memory builds can book there that no job or warm thing books.
     pub unbooked: u64,
-    /// Whether a reservation holds cores there: a host where none does
-    /// takes a job whatever its memory.
-    pub busy: bool,
+    /// Whether the job starts there now, as `reserve` admits it.
+    pub starts: bool,
 }
 
 impl Room {
-    /// Whether a step whose processes and things book <memory> starts on
-    /// the host now, as `reserve` admits it.
-    pub fn fits(&self, memory: u64) -> bool {
-        self.free >= self.least && (!self.busy || memory <= self.unbooked)
-    }
-
-    /// Whether a build's next step starts on the host now. A build picks its
-    /// host before it knows each step's booking, so it asks for the fewest
-    /// cores any step starts with (`LEAST`) and the least memory a job books
-    /// with no record (bookings.rs `LEAST`).
-    pub fn admits_a_step(&self) -> bool {
-        self.fits(crate::bookings::LEAST)
-    }
-
     /// The words that say what the host has, after "it has".
     pub fn words(&self) -> String {
         format!(
@@ -2419,13 +2419,15 @@ impl Room {
     }
 }
 
-/// What <host>, reached with <ssh>, which has <cores> cores, has for a step
-/// now: the record's cores and memory there, as `reserve` reads them.
+/// What <host>, reached with <ssh>, which has <cores> cores, has for a job
+/// that asks for <need> now: the record's cores and memory there, as
+/// `reserve` reads them.
 pub fn room(
     places: &Places,
     ssh: &crate::host::Ssh,
     host: &crate::host::Host,
     cores: u32,
+    need: Need,
 ) -> Result<Room> {
     let memory = HostMemory::of(places, ssh, host)?;
     let capacity = Capacity {
@@ -2436,9 +2438,8 @@ pub fn room(
     let now = HostNow::of(places, &capacity, &ledger, memory)?;
     Ok(Room {
         free: now.free,
-        least: capacity.least(LEAST),
         unbooked: memory.measured.bookable().saturating_sub(now.booked(&[])),
-        busy: now.busy,
+        starts: now.has_room(need),
     })
 }
 

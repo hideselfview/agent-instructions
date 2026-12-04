@@ -1012,6 +1012,41 @@ trait StepRunner {
     ) -> Result<Within>;
 }
 
+/// The kind of <step>, by its name: a test class, a shots run or a step.
+fn kind_of(step: &Step) -> StepKind {
+    match pick_kind_of(&step.name) {
+        Some(PickKind::Class) => StepKind::Test,
+        Some(PickKind::Shots) => StepKind::Shots,
+        None => StepKind::Step,
+    }
+}
+
+/// The things of its host that <step>, of <kind>, uses.
+fn things_of(step: &Step, kind: StepKind) -> crate::reservations::Things {
+    crate::reservations::Things {
+        simulator: step.simulator.is_some(),
+        gradle: uses_gradle(step, kind),
+        window: step.window,
+    }
+}
+
+/// What <step> of <repo>'s <lane> lane asks its host's record for
+/// (lock.rs `Held::take`): its booking's cores, the memory it books
+/// (bookings.rs `step`) and the things it uses.
+fn need_of(
+    places: &Places,
+    repo: &str,
+    lane: Lane,
+    step: &Step,
+) -> Result<crate::reservations::Need> {
+    let kind = kind_of(step);
+    Ok(crate::reservations::Need {
+        cores: step.booking.cores,
+        memory: crate::bookings::step(places, repo, lane.word(), &step.name, job_of(step, kind))?,
+        things: things_of(step, kind),
+    })
+}
+
 /// The job a step is: a step in the simulator or one that takes shots is a
 /// simulator job, one of the android lane is Gradle's, and any other is
 /// xcodebuild's.
@@ -1239,11 +1274,7 @@ fn run_steps_with(
         if step.window.is_some() && !held.hold_display(&step.name)? {
             return Ok(Ended::Stopped);
         }
-        let kind = match pick_kind_of(&step.name) {
-            Some(PickKind::Class) => StepKind::Test,
-            Some(PickKind::Shots) => StepKind::Shots,
-            None => StepKind::Step,
-        };
+        let kind = kind_of(step);
         // A run's limit grows with its work, so a long run is not a stuck one.
         let mut scene_count = None;
         let limit = match &step.scenes {
@@ -1267,12 +1298,12 @@ fn run_steps_with(
         // simulator, a shots run among them whatever the number of its
         // scenes, leases one of the host's devices while it readies the
         // device and runs.
-        let things = crate::reservations::Things {
-            simulator: step.simulator.is_some(),
-            gradle: uses_gradle(step, kind),
-            window: step.window,
-        };
-        let Some(reservation) = held.take(&step.name, job_of(step, kind), &step.booking, things)?
+        let Some(reservation) = held.take(
+            &step.name,
+            job_of(step, kind),
+            &step.booking,
+            things_of(step, kind),
+        )?
         else {
             return Ok(Ended::Stopped);
         };
@@ -2866,10 +2897,15 @@ fn build_lane(
         floor_kib,
         here: Some(&here),
     };
+    // The build goes to a host where its first step starts.
+    let need = match steps.first() {
+        Some(step) => need_of(places, repo, lane, step)?,
+        None => crate::reservations::Need::default(),
+    };
     let mut held = if draws {
-        lock::take_drawing_owning(places, &ssh, repo, lane, allowed, growth, owner)?
+        lock::take_drawing_owning(places, &ssh, repo, lane, allowed, growth, (owner, need))?
     } else {
-        lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, owner)?
+        lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, (owner, need))?
     };
     held.worktree = process_worktree()?;
     held.person = request.of.person;

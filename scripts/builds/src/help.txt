@@ -575,9 +575,9 @@ by hand. Every side worktree builds host output only. A
 worktree's name says what it is: side-N for a side worktree, any other name
 for an app checkout.
 
-A build runs on a Mac with room for its steps: at least 2 cores that no step
-has booked, and the 2 GB a step books with no record of memory that no job
-books (CORES).
+A build runs on a Mac where its first step starts: at least 2 cores that no
+step has booked, and unbooked memory for the step and the things it uses
+(CORES).
 Each agent's Claude Code session keeps one app checkout in each lane on each
 Mac it builds on, so each Mac keeps the agent's build output and every build
 there is incremental. Its first `builds app-build` in a lane, from a side

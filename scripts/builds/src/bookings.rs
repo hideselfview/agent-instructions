@@ -28,15 +28,11 @@ const MIB: u64 = 1 << 20;
 /// How many of the latest measured steps a booking reads.
 const RECENT: i64 = 20;
 
-/// The least memory a job books when builds has no record of it: what a
-/// step of an app build books.
-pub const LEAST: u64 = 2_000 * MIB;
-
 /// The memory a job of <job> books when builds has no record of it.
 pub fn by_hand(job: Job) -> u64 {
     match job {
         Job::Cargo => 4_200 * MIB,
-        Job::Xcodebuild | Job::Gradle | Job::Simulator => LEAST,
+        Job::Xcodebuild | Job::Gradle | Job::Simulator => 2_000 * MIB,
     }
 }
 

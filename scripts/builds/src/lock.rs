@@ -327,6 +327,9 @@ struct Takes {
     /// Whether the build goes in front of the lane's waiting builds: the
     /// person's own build does (`take_first`).
     first: bool,
+    /// What the build's first step asks its host for, by which a build picks
+    /// a host where that step starts (`by_room`).
+    need: crate::reservations::Need,
 }
 
 /// A build's reservation of an app checkout and its place in the lane's queue.
@@ -694,19 +697,25 @@ impl<T: Clone> Asked<'_, T> {
     }
 }
 
-/// What a host has for a build's next step now, in the host's record
+/// What a host has for a build's first step now, in the host's record
 /// (reservations.rs `room`), by the rule the record admits a step on. A build
 /// goes where its steps start, not where they wait.
 type Room = crate::reservations::Room;
 
 impl Rooms<'_> {
-    /// <host>'s room for a step (`Room`), or what went wrong asking whether
-    /// it answers. The one place a build reads how much room a host has.
-    fn of(&mut self, host: &str) -> std::result::Result<Room, String> {
+    /// <host>'s room for a step that asks for <need> (`Room`), or what went
+    /// wrong asking whether it answers. The one place a build reads how much
+    /// room a host has.
+    fn of(
+        &mut self,
+        host: &str,
+        need: crate::reservations::Need,
+    ) -> std::result::Result<Room, String> {
         let places = self.places;
         self.ask(host, |ssh, known| {
             let probe = host::probe(places, ssh, known)?;
-            crate::reservations::room(places, ssh, known, probe.cores).map_err(|error| error.text())
+            crate::reservations::room(places, ssh, known, probe.cores, need)
+                .map_err(|error| error.text())
         })
     }
 }
@@ -758,14 +767,15 @@ impl Screens<'_> {
 }
 
 /// <entries> in the order a build tries their locks: the checkouts on a host
-/// with room for a step (`Room::admits_a_step`) first, then by the host's unreserved
-/// cores, most first (the order recorded breaks a tie), with no asking when
-/// every entry is on this Mac. An entry whose host does not answer is left
-/// out, and named in the second list. The third list has the room of each
-/// host asked.
+/// where a step that asks for <need> starts now (`Room::starts`) first, then
+/// by the host's unreserved cores, most first (the order recorded breaks a
+/// tie), with no asking when every entry is on this Mac. An entry whose host
+/// does not answer is left out, and named in the second list. The third list
+/// has the room of each host asked.
 fn by_room(
     rooms: &mut Rooms,
     entries: Vec<String>,
+    need: crate::reservations::Need,
 ) -> (Vec<String>, Vec<String>, HashMap<String, Room>) {
     if entries
         .iter()
@@ -778,7 +788,7 @@ fn by_room(
     let mut asked = HashMap::new();
     for entry in entries {
         let host = host_of(&entry).to_string();
-        match rooms.of(&host) {
+        match rooms.of(&host, need) {
             Ok(room) => {
                 ranked.push((room, entry));
                 asked.insert(host, room);
@@ -786,7 +796,7 @@ fn by_room(
             Err(error) => skipped.push(format!("{entry} (host {host}: {error})")),
         }
     }
-    ranked.sort_by_key(|(room, _)| std::cmp::Reverse((room.admits_a_step(), room.free)));
+    ranked.sort_by_key(|(room, _)| std::cmp::Reverse((room.starts, room.free)));
     (
         ranked.into_iter().map(|(_, entry)| entry).collect(),
         skipped,
@@ -831,12 +841,13 @@ struct Usable {
 }
 
 impl Usable {
-    /// Whether <entry>'s host has room for a step now. A host builds did not
-    /// ask has none, since a build moves only to a host it knows has room.
+    /// Whether the build's first step starts on <entry>'s host now. A host
+    /// builds did not ask has no room, since a build moves only to a host it
+    /// knows has room.
     fn fits(&self, entry: &str) -> bool {
         self.rooms
             .get(host_of(entry))
-            .is_some_and(|room| room.admits_a_step())
+            .is_some_and(|room| room.starts)
     }
 
     /// What <entry>'s host has, for a note, once some host of `ordered` fits:
@@ -888,7 +899,7 @@ fn usable(at: RepoLane, takes: &Takes, hosts: &mut Hosts) -> Result<Usable> {
     } else {
         (checkouts, Vec::new())
     };
-    let (ordered, mut skipped, rooms) = by_room(&mut hosts.rooms, checkouts);
+    let (ordered, mut skipped, rooms) = by_room(&mut hosts.rooms, checkouts, takes.need);
     skipped.extend(undrawn);
     skipped.extend(on_broken.iter().map(|entry| {
         format!(
@@ -1455,6 +1466,8 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
             allowed: Where::Here,
             screen: false,
             first: false,
+            // A build on this Mac alone asks no host for room.
+            need: crate::reservations::Need::default(),
         },
         None,
         (None, crate::app_timing::now()),
@@ -1533,6 +1546,8 @@ pub fn take_first<'a>(
             allowed,
             screen: false,
             first: true,
+            // `builds build-app` books no cores or memory of its own.
+            need: crate::reservations::Need::default(),
         },
         grows,
         (None, crate::app_timing::now()),
@@ -1549,7 +1564,15 @@ pub fn take_where<'a>(
     allowed: Where,
     growth: impl Into<Growth<'a>>,
 ) -> Result<Held> {
-    take_where_owning(places, ssh, repo, lane, allowed, growth, None)
+    take_where_owning(
+        places,
+        ssh,
+        repo,
+        lane,
+        allowed,
+        growth,
+        (None, crate::reservations::Need::default()),
+    )
 }
 
 /// `take` with <allowed>: with `Where::Anywhere`, the checkouts on hosts too,
@@ -1558,7 +1581,8 @@ pub fn take_where<'a>(
 /// host whose free disk stays above <growth>'s floor (lane_size.rs). A build of
 /// <owner>, an agent, runs on a host with room in the checkout the agent owns
 /// there, which the agent's first build on that host takes from the pool
-/// (app_owner.rs, `place_owned`).
+/// (app_owner.rs, `place_owned`). A host has room when the build's first
+/// step, which asks for <need>, starts there now.
 pub fn take_where_owning<'a>(
     places: &Places,
     ssh: &Ssh,
@@ -1566,7 +1590,7 @@ pub fn take_where_owning<'a>(
     lane: Lane,
     allowed: Where,
     growth: impl Into<Growth<'a>>,
-    owner: Option<&Owner>,
+    (owner, need): (Option<&Owner>, crate::reservations::Need),
 ) -> Result<Held> {
     let grows = (allowed != Where::Here).then(|| growth.into());
     take_in(
@@ -1580,6 +1604,7 @@ pub fn take_where_owning<'a>(
             allowed,
             screen: false,
             first: false,
+            need,
         },
         grows,
         (owner, crate::app_timing::now()),
@@ -1598,7 +1623,7 @@ pub fn take_drawing_owning<'a>(
     lane: Lane,
     allowed: Where,
     growth: impl Into<Growth<'a>>,
-    owner: Option<&Owner>,
+    (owner, need): (Option<&Owner>, crate::reservations::Need),
 ) -> Result<Held> {
     take_in(
         RepoLane {
@@ -1611,6 +1636,7 @@ pub fn take_drawing_owning<'a>(
             allowed,
             screen: true,
             first: false,
+            need,
         },
         Some(growth.into()),
         (owner, crate::app_timing::now()),
