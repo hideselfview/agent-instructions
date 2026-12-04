@@ -4,7 +4,7 @@
 //! target that its CPU stays busy while work waits and no step waits on a
 //! cold boot. `health_hosts` reads the Macs.
 
-use crate::health::Advice;
+use crate::health::{Advice, Health};
 use crate::health_hosts::{CPU_TARGET, Facts, Reading};
 use crate::lists::derive::{ItemState, item_state};
 use crate::lists::store::Loaded;
@@ -15,38 +15,41 @@ const SHOWN: usize = 3;
 /// The work that could fill a Mac that has room.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Work {
-    /// The items ready with no agent, as `#N`, with the project when the
-    /// reading holds more than one, in queue order.
+    /// The items ready with no agent, in queue order, named as the "ready
+    /// with no agent" line names them.
     pub ready: Vec<String>,
     /// The app builds waiting in the lanes' queues.
     pub waiting_builds: usize,
     /// The items that wait in the backlog for the person to start.
     pub backlog: usize,
+    /// Each project's lists, or the lists as a whole, that builds could not
+    /// read, so that `ready` and `backlog` leave out its items.
+    pub unread: Vec<String>,
 }
 
 impl Work {
-    /// The work of the projects in <loaded> and the <waiting> builds in the
-    /// lanes' queues.
-    pub fn read(loaded: &std::result::Result<Vec<Loaded>, String>, waiting: usize) -> Work {
-        let all: Vec<_> = loaded
-            .iter()
-            .flatten()
-            .filter_map(|loaded| loaded.lists.as_ref().ok())
-            .collect();
+    /// The work of <health> (its findings of ready items and its lanes'
+    /// queues) and the backlog of the projects in <loaded>.
+    pub fn read(loaded: &std::result::Result<Vec<Loaded>, String>, health: &Health) -> Work {
         let mut work = Work {
-            waiting_builds: waiting,
+            ready: crate::health_actions::ready_names(&health.findings),
+            waiting_builds: health.queues.iter().map(|queue| queue.queue.len()).sum(),
             ..Work::default()
         };
-        for lists in &all {
-            for item in &lists.items {
-                match item_state(lists, item) {
-                    ItemState::Ready => work.ready.push(if all.len() > 1 {
-                        format!("{} {}", lists.project, item.id)
-                    } else {
-                        item.id.to_string()
-                    }),
-                    ItemState::Backlog => work.backlog += 1,
-                    _ => {}
+        match loaded {
+            Err(error) => work.unread.push(error.clone()),
+            Ok(loaded) => {
+                for project in loaded {
+                    match &project.lists {
+                        Ok(lists) => {
+                            work.backlog += lists
+                                .items
+                                .iter()
+                                .filter(|item| item_state(lists, item) == ItemState::Backlog)
+                                .count();
+                        }
+                        Err(error) => work.unread.push(format!("{}: {error}", project.project)),
+                    }
                 }
             }
         }
@@ -87,7 +90,7 @@ fn answered(readings: &[Reading]) -> impl Iterator<Item = &Facts> {
     })
 }
 
-/// The Macs' room in words: "has 4.2 cores and 27.2 GiB free".
+/// The Mac's room in words: "m1 has room (4.2 cores, 27.2 GiB free)".
 fn room_words(facts: &Facts) -> String {
     format!(
         "{} has room ({:.1} cores, {:.1} GiB free)",
@@ -123,6 +126,12 @@ pub fn findings(readings: &[Reading], work: &Work) -> Vec<Advice> {
                     "{}: start ready work there; {} could fill it",
                     room_words(facts),
                     work.words()
+                )
+            } else if !work.unread.is_empty() {
+                format!(
+                    "{}: builds could not read the lists ({}), so it cannot tell what could fill it",
+                    room_words(facts),
+                    work.unread.join("; ")
                 )
             } else {
                 format!(

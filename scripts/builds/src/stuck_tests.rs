@@ -647,7 +647,7 @@ fn the_busiest_processes_name_what_each_belongs_to() {
             "/Volumes/Builds/bae/builds-mac-3/build/bae.app/Contents/MacOS/bae",
         ),
     ];
-    let top = top_by_cpu(&rows, 4, root);
+    let top = top_by_cpu(&rows, 4, Some(root));
     let owners: Vec<(&str, &str)> = top
         .iter()
         .map(|top| (top.program.as_str(), top.owner.as_str()))
@@ -659,6 +659,41 @@ fn the_busiest_processes_name_what_each_belongs_to() {
             ("bae", "builds step's process (bae/builds-mac-3)"),
             ("Chrome", "not builds"),
             ("launchd", "not builds"),
+        ]
+    );
+}
+
+#[test]
+fn an_app_in_a_remote_hosts_builds_root_is_a_steps_process() {
+    let rows = [
+        row(
+            5,
+            1,
+            501,
+            143.0,
+            1.0,
+            60,
+            "/Users/dmitry/builds-root.noindex/bae/builds-mac-1/build/bae.app/Contents/MacOS/bae",
+        ),
+        row(
+            6,
+            1,
+            501,
+            50.0,
+            1.0,
+            60,
+            "/home/dev/builds-root/bae/ios-1/target/debug/bae",
+        ),
+    ];
+    let owners: Vec<String> = top_by_cpu(&rows, 2, None)
+        .into_iter()
+        .map(|top| top.owner)
+        .collect();
+    assert_eq!(
+        owners,
+        [
+            "builds step's process (bae/builds-mac-1)",
+            "builds step's process (bae/ios-1)"
         ]
     );
 }

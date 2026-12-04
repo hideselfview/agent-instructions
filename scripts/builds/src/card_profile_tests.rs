@@ -109,7 +109,7 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
             host: "m1".into(),
             cores: 10,
             load_1: 12.0,
-            cpu_used: 10,
+            cpu_used: Some(10),
             memory: crate::host_memory::Pressure::Warning,
         }],
     )

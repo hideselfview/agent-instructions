@@ -28,8 +28,9 @@ pub struct Sample {
     pub cores: u32,
     /// The 1-minute load average.
     pub load_1: f64,
-    /// The share of all the cores in use, in whole percent.
-    pub cpu_used: u32,
+    /// The share of all the cores in use, in whole percent; None when the
+    /// host could not measure it.
+    pub cpu_used: Option<u32>,
     pub memory: Pressure,
 }
 
@@ -78,7 +79,7 @@ pub fn record(db: &mut Connection, at: i64, samples: &[Sample]) -> Result<()> {
     .sql()?;
     let cpu: Vec<(String, u32)> = samples
         .iter()
-        .map(|sample| (sample.host.clone(), sample.cpu_used))
+        .filter_map(|sample| Some((sample.host.clone(), sample.cpu_used?)))
         .collect();
     crate::host_usage::record_cpu(&tx, at, &cpu)?;
     tx.commit().sql()

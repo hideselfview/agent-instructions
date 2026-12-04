@@ -11,6 +11,7 @@ fn work(ready: &[&str], waiting_builds: usize, backlog: usize) -> Work {
         ready: ready.iter().map(|item| item.to_string()).collect(),
         waiting_builds,
         backlog,
+        unread: Vec::new(),
     }
 }
 
@@ -90,4 +91,22 @@ fn a_mac_at_the_cpu_target_with_no_boot_wait_is_no_line() {
     mac.cpu = Some((70, 28));
     mac.boot_waits = 0;
     assert!(findings(&[answered(mac)], &work(&["#4"], 2, 0)).is_empty());
+}
+
+#[test]
+fn a_mac_with_room_and_lists_builds_could_not_read_does_not_say_the_queue_is_empty() {
+    let mut mac = facts("m1", 8.0, 50, Pressure::Normal);
+    mac.boot_waits = 0;
+    let mut unread = work(&[], 0, 0);
+    unread.unread.push("bae: the store is damaged".to_string());
+    let found: Vec<String> = findings(&[answered(mac)], &unread)
+        .iter()
+        .map(Advice::line)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "m1 has room (6.0 cores, 16.0 GiB free): builds could not read the lists (bae: the store is damaged), so it cannot tell what could fill it"
+        ]
+    );
 }

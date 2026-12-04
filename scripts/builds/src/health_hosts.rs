@@ -37,6 +37,9 @@ pub struct Facts {
     pub cpu: Option<(u32, usize)>,
     /// How many simulator boots a step waited for in the last 15 minutes.
     pub boot_waits: usize,
+    /// Why some of the stores' rows are missing from `cpu` and `boot_waits`:
+    /// each store builds could not read.
+    pub unread: Vec<String>,
     /// The names of the simulator devices builds last saw booted.
     pub booted: Vec<String>,
     /// The busiest processes, or why they could not be read.
@@ -92,14 +95,27 @@ pub fn line(reading: &Reading) -> String {
         ),
         Err(error) => format!("processes not read: {error}"),
     };
+    let unread = facts.unread.join("; ");
     let cpu = match facts.cpu {
         Some((percent, _)) => {
             format!("CPU use {percent}% over 15 minutes (target {CPU_TARGET}%)")
         }
-        None => format!("CPU use not recorded yet (target {CPU_TARGET}%)"),
+        None if facts.unread.is_empty() => {
+            format!("CPU use not recorded yet (target {CPU_TARGET}%)")
+        }
+        None => format!("CPU use not read: {unread} (target {CPU_TARGET}%)"),
     };
+    let boots = format!(
+        "{} waited on a boot in 15 minutes{}",
+        crate::text::counted(facts.boot_waits, "simulator step", "simulator steps"),
+        if facts.unread.is_empty() {
+            String::new()
+        } else {
+            format!(" in the stores that could be read ({unread})")
+        }
+    );
     format!(
-        "{}: load {:.1} on {} cores, {:.1} over 15 minutes, room {:.1} cores, {} cores booked, {}, {:.1} GiB free, {cpu}, {} waited on a boot in 15 minutes, {simulators}, {top}",
+        "{}: load {:.1} on {} cores, {:.1} over 15 minutes, room {:.1} cores, {} cores booked, {}, {:.1} GiB free, {cpu}, {boots}, {simulators}, {top}",
         facts.name,
         facts.load.one_minute,
         facts.load.cores,
@@ -108,7 +124,6 @@ pub fn line(reading: &Reading) -> String {
         facts.booked,
         facts.memory.text(),
         facts.free_gib(),
-        crate::text::counted(facts.boot_waits, "simulator step", "simulator steps"),
     )
 }
 
@@ -136,7 +151,11 @@ pub fn readings(
             }
         };
         let top = match scans.iter().find(|(scanned, _)| scanned.name == host.name) {
-            Some((_, Ok(scan))) => Ok(top_by_cpu(&scan.rows, TOP, &places.root)),
+            Some((_, Ok(scan))) => Ok(top_by_cpu(
+                &scan.rows,
+                TOP,
+                host.target.is_none().then_some(places.root.as_path()),
+            )),
             Some((_, Err(error))) => Err(error.clone()),
             None => Err("no scan".to_string()),
         };
@@ -155,6 +174,7 @@ pub fn readings(
             memory: probe.memory,
             cpu: recent.cpu.get(&host.name).copied(),
             boot_waits: recent.boot_waits.get(&host.name).copied().unwrap_or(0),
+            unread: recent.unread.clone(),
             booted,
             top,
         }));

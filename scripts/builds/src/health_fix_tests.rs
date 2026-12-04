@@ -23,7 +23,7 @@ fn probe(free_gib: f64, git_fails: Option<&str>) -> Probed {
         nextest: crate::cargo_program::Has::Nothing,
         mutants: crate::cargo_program::Has::Nothing,
         node: crate::cargo_program::Has::Nothing,
-        cpu_used_percent: 10,
+        cpu_used_percent: Some(10),
         processes: crate::proc_limit::ProcessUse {
             count: 100,
             limit: 10_000,

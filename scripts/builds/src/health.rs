@@ -2282,10 +2282,13 @@ fn report(
     }
     timing.done("sweep run folders");
     let mut scanned = Scanned::judge(&tool.places, scans, &holders, tool.now);
-    let readings = crate::host_usage::recent(projects.as_deref().unwrap_or(&[]), tool.now)
-        .and_then(|recent| {
-            crate::health_hosts::readings(&tool.places, &hosts, &probes, &scanned.scans, &recent)
-        });
+    let recent = match &projects {
+        Ok(stores) => crate::host_usage::recent(stores, tool.now)
+            .unwrap_or_else(|error| crate::host_usage::Recent::unread(error.text())),
+        Err(error) => crate::host_usage::Recent::unread(error.to_string()),
+    };
+    let readings =
+        crate::health_hosts::readings(&tool.places, &hosts, &probes, &scanned.scans, &recent);
     let stops =
         crate::health_fix::stop_orphans(std::mem::take(&mut scanned.orphans), &|host, script| {
             crate::host::output_at(
@@ -2316,8 +2319,7 @@ fn report(
     timing.done("finish health");
     match readings {
         Ok(readings) => {
-            let waiting = health.queues.iter().map(|queue| queue.queue.len()).sum();
-            let work = crate::health_room::Work::read(&loaded, waiting);
+            let work = crate::health_room::Work::read(&loaded, &health);
             health.hosts = readings.iter().map(crate::health_hosts::line).collect();
             health
                 .hosts

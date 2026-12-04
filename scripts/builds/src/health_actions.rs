@@ -114,9 +114,9 @@ fn judging(causes: &[&Cause]) -> Option<String> {
     })
 }
 
-/// The line of items ready with no agent, then the line of those that block
-/// other items.
-fn unstarted(causes: &[&Cause]) -> Vec<String> {
+/// The items ready with no agent among <causes>, in queue order, as
+/// (project, rank, item, how many items wait on it).
+fn unstarted_items<'a>(causes: &[&'a Cause]) -> Vec<(&'a str, usize, &'a str, usize)> {
     let mut items: Vec<(&str, usize, &str, usize)> = causes
         .iter()
         .filter_map(|cause| match cause {
@@ -129,18 +129,44 @@ fn unstarted(causes: &[&Cause]) -> Vec<String> {
             _ => None,
         })
         .collect();
+    items.sort();
+    items
+}
+
+/// The name of <item> of <project>, with the project when <projects> holds
+/// more than one.
+fn named(projects: &BTreeSet<&str>, project: &str, item: &str) -> String {
+    if projects.len() > 1 {
+        format!("{project} {item}")
+    } else {
+        item.to_string()
+    }
+}
+
+/// The items ready with no agent among <findings>, in queue order, each
+/// named as the "ready with no agent" line names it.
+pub fn ready_names(findings: &[Finding]) -> Vec<String> {
+    let causes: Vec<&Cause> = findings
+        .iter()
+        .filter_map(|finding| finding.cause.as_ref())
+        .collect();
+    let items = unstarted_items(&causes);
+    let projects: BTreeSet<&str> = items.iter().map(|item| item.0).collect();
+    items
+        .iter()
+        .map(|(project, _, item, _)| named(&projects, project, item))
+        .collect()
+}
+
+/// The line of items ready with no agent, then the line of those that block
+/// other items.
+fn unstarted(causes: &[&Cause]) -> Vec<String> {
+    let items = unstarted_items(causes);
     if items.is_empty() {
         return Vec::new();
     }
-    items.sort();
     let projects: BTreeSet<&str> = items.iter().map(|item| item.0).collect();
-    let name = |project: &str, item: &str| {
-        if projects.len() > 1 {
-            format!("{project} {item}")
-        } else {
-            item.to_string()
-        }
-    };
+    let name = |project: &str, item: &str| named(&projects, project, item);
     let first: Vec<String> = items
         .iter()
         .take(SHOWN)

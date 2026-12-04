@@ -61,7 +61,7 @@ fn reads_what_a_host_prints() {
             nextest: crate::cargo_program::Has::Nothing,
             mutants: crate::cargo_program::Has::Nothing,
             node: crate::cargo_program::Has::Nothing,
-            cpu_used_percent: 10,
+            cpu_used_percent: Some(10),
             processes: crate::proc_limit::ProcessUse {
                 count: 300,
                 limit: 8000,
@@ -116,7 +116,7 @@ fn a_nextest_run_passes_over_a_host_without_the_pinned_cargo_nextest() {
             nextest,
             mutants: Has::Nothing,
             node: Has::Version(crate::cargo_program::NODE.version.to_string()),
-            cpu_used_percent: 10,
+            cpu_used_percent: Some(10),
             processes: crate::proc_limit::ProcessUse {
                 count: 100,
                 limit: 10_000,
@@ -194,7 +194,7 @@ fn a_test_run_passes_over_a_host_without_the_pinned_node() {
             nextest: Has::Version(NEXTEST.version.to_string()),
             mutants: Has::Nothing,
             node,
-            cpu_used_percent: 10,
+            cpu_used_percent: Some(10),
             processes: crate::proc_limit::ProcessUse {
                 count: 100,
                 limit: 10_000,
@@ -235,7 +235,7 @@ fn a_host_whose_git_fails_is_passed_over_saying_what_git_said() {
             nextest: crate::cargo_program::Has::Nothing,
             mutants: crate::cargo_program::Has::Nothing,
             node: crate::cargo_program::Has::Nothing,
-            cpu_used_percent: 10,
+            cpu_used_percent: Some(10),
             processes: crate::proc_limit::ProcessUse {
                 count: 100,
                 limit: 10_000,
@@ -439,7 +439,7 @@ fn probe_with(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe
         nextest: crate::cargo_program::Has::Nothing,
         mutants: crate::cargo_program::Has::Nothing,
         node: crate::cargo_program::Has::Nothing,
-        cpu_used_percent: 10,
+        cpu_used_percent: Some(10),
         processes: crate::proc_limit::ProcessUse {
             count: 100,
             limit: 10_000,
@@ -631,7 +631,7 @@ fn a_mutants_run_passes_over_a_host_without_the_pinned_cargo_mutants() {
             nextest: Has::Nothing,
             mutants,
             node: Has::Version(crate::cargo_program::NODE.version.to_string()),
-            cpu_used_percent: 10,
+            cpu_used_percent: Some(10),
             processes: crate::proc_limit::ProcessUse {
                 count: 100,
                 limit: 10_000,
@@ -704,4 +704,17 @@ fn a_removed_host_forgets_that_it_keeps_no_simulator_devices() {
     set_keeps_simulators(&places, "m1", false).unwrap();
     remove(&places, "m1").unwrap();
     assert!(keeps_simulators(&places, "m1").unwrap());
+}
+
+#[test]
+fn a_host_that_could_not_measure_its_cpu_has_none_and_a_wrong_figure_is_refused() {
+    let text = |cpu: &str| {
+        format!(
+            "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\ncpu_used_percent={cpu}\nfree_kib=4\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\n"
+        )
+    };
+    assert_eq!(parse_probe(&text("")).unwrap().cpu_used_percent, None);
+    assert_eq!(parse_probe(&text("42")).unwrap().cpu_used_percent, Some(42));
+    assert!(parse_probe(&text("101")).is_err());
+    assert!(parse_probe(&text("busy")).is_err());
 }

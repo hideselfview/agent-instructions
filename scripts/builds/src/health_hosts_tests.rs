@@ -17,6 +17,7 @@ pub fn facts(name: &str, load_15: f64, free_percent: u32, pressure: Pressure) ->
         },
         cpu: Some((61, 28)),
         boot_waits: 1,
+        unread: Vec::new(),
         booted: vec!["builds-1".to_string(), "builds-2".to_string()],
         top: Ok(vec![
             Top {

@@ -209,16 +209,25 @@ fn owner_of(by_pid: &HashMap<i32, &Row>, row: &Row, cwds: &HashMap<i32, String>)
     Some(Owner::Other)
 }
 
-/// The checkout (`repo/checkout`) of the builds root <root> that the program
-/// of <command> runs from, as an app that a step launched does: launchd, not
-/// the step, is its parent, so only its path says whose it is.
-fn checkout_under(command: &str, root: &Path) -> Option<String> {
-    let program = command.split_whitespace().next()?;
-    let rest = Path::new(program).strip_prefix(root).ok()?;
-    let mut parts = rest.components();
-    let repo = parts.next()?.as_os_str().to_str()?;
-    let checkout = parts.next()?.as_os_str().to_str()?;
-    Some(format!("{repo}/{checkout}"))
+/// The checkout (`repo/checkout`) of a builds root that the program of
+/// <command> runs from, as an app that a step launched does: launchd, not the
+/// step, is its parent, so only its path says whose it is. A builds root is
+/// <local_root> (this Mac's), `/Volumes/Builds`, or a folder named
+/// `REMOTE_ROOT` or `LINUX_ROOT`, which a remote host keeps in its home.
+fn checkout_under(command: &str, local_root: Option<&Path>) -> Option<String> {
+    let program = Path::new(command.split_whitespace().next()?);
+    let name = |part: Option<std::path::Component>| part?.as_os_str().to_str().map(str::to_string);
+    if let Some(rest) = local_root.and_then(|root| program.strip_prefix(root).ok()) {
+        let mut parts = rest.components();
+        return Some(format!("{}/{}", name(parts.next())?, name(parts.next())?));
+    }
+    let parts: Vec<&str> = program.iter().filter_map(|part| part.to_str()).collect();
+    let at = parts.iter().enumerate().find_map(|(at, part)| {
+        let root = [crate::host::REMOTE_ROOT, crate::host::LINUX_ROOT].contains(part)
+            || (*part == "Builds" && at > 0 && parts[at - 1] == "Volumes");
+        root.then_some(at)
+    })?;
+    Some(format!("{}/{}", parts.get(at + 1)?, parts.get(at + 2)?))
 }
 
 /// One of a host's busiest processes, with whose it is.
@@ -235,8 +244,9 @@ pub struct Top {
 
 /// The <count> processes of <rows> that used the most CPU, each with what it
 /// belongs to. A working folder is not read, so a checkout shows only when
-/// the process's command line or an ancestor's names it.
-pub fn top_by_cpu(rows: &[Row], count: usize, root: &Path) -> Vec<Top> {
+/// the process's command line or an ancestor's names it. <local_root> is the
+/// builds root of this Mac, when the rows are this Mac's.
+pub fn top_by_cpu(rows: &[Row], count: usize, local_root: Option<&Path>) -> Vec<Top> {
     let by_pid: HashMap<i32, &Row> = rows.iter().map(|r| (r.pid, r)).collect();
     let mut used: Vec<(&Row, f64)> = rows
         .iter()
@@ -262,7 +272,7 @@ pub fn top_by_cpu(rows: &[Row], count: usize, root: &Path) -> Vec<Top> {
                 Some(Owner::Agent { checkout, .. }) => format!("an agent's shell{}", at(&checkout)),
                 Some(Owner::Test { checkout }) => format!("a test binary{}", at(&checkout)),
                 Some(Owner::System { .. }) | Some(Owner::Other) | None => {
-                    match checkout_under(&row.command, root) {
+                    match checkout_under(&row.command, local_root) {
                         Some(checkout) => format!("builds step's process ({checkout})"),
                         None => "not builds".to_string(),
                     }

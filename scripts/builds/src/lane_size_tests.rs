@@ -293,7 +293,7 @@ fn a_host_that_cannot_build_the_mac_lane_takes_no_mac_checkout() {
             nextest: crate::cargo_program::Has::Nothing,
             mutants: crate::cargo_program::Has::Nothing,
             node: crate::cargo_program::Has::Nothing,
-            cpu_used_percent: 10,
+            cpu_used_percent: Some(10),
             processes: crate::proc_limit::ProcessUse {
                 count: 100,
                 limit: 10_000,
@@ -719,7 +719,7 @@ fn mac_probe(cores: u32, load: f64) -> Probe {
         nextest: crate::cargo_program::Has::Nothing,
         mutants: crate::cargo_program::Has::Nothing,
         node: crate::cargo_program::Has::Nothing,
-        cpu_used_percent: 10,
+        cpu_used_percent: Some(10),
         processes: crate::proc_limit::ProcessUse {
             count: 100,
             limit: 10_000,

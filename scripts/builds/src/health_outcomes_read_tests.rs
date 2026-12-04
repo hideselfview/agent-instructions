@@ -163,7 +163,7 @@ fn a_store_at_its_usual_values_prints_its_two_lines_and_no_far_line() {
             host: "m1".into(),
             cores: 10,
             load_1: 5.0,
-            cpu_used: 10,
+            cpu_used: Some(10),
             memory: crate::host_memory::Pressure::Normal,
         }],
     )
@@ -216,7 +216,7 @@ fn a_host_under_memory_pressure_prints_a_far_line() {
             host: "m1".into(),
             cores: 10,
             load_1: 5.0,
-            cpu_used: 10,
+            cpu_used: Some(10),
             memory: crate::host_memory::Pressure::Warning,
         }],
     )
