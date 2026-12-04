@@ -584,8 +584,8 @@ fn a_host_of_the_earlier_format_takes_the_new_builds_through_setup_here() {
 /// while the lanes gate is open.
 fn lane_use(places: &Places, pid: u32, what: &str) -> Arc<LaneState> {
     match enter_lane(places.clone(), pid, what, "10:00:00").unwrap() {
-        LaneEntry::Lane(lane) => lane,
-        LaneEntry::Covered(holder) => panic!("process {holder} covers the lane"),
+        StateEntry::Use(lane) => lane,
+        StateEntry::Covered(holder) => panic!("process {holder} covers the lane"),
     }
 }
 

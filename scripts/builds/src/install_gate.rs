@@ -433,13 +433,16 @@ pub fn enter_for_life(
     }
 }
 
-/// How a command that reads the stored state entered it.
+/// How a command that reads the stored state entered it: a command with a
+/// state use (`enter_state`), or an app build lane with a lane's use
+/// (`enter_lane`).
 #[derive(Debug)]
-pub enum StateEntry {
-    /// It holds a state use of its own.
-    Use(Use),
-    /// It found the gate closed while the process named here, one of its
-    /// ancestors, held a state use: it runs under that use.
+pub enum StateEntry<T> {
+    /// It holds a use of its own: a state use, or the lane's use, which the
+    /// lane's tool shares with its waits.
+    Use(T),
+    /// It found its gate closed while the process named here, one of its
+    /// ancestors, held a state use or a lane's use: it runs under that use.
     Covered(i32),
 }
 
@@ -460,7 +463,7 @@ pub fn enter_state(
     what: &str,
     since: &str,
     say: &mut dyn FnMut(&str),
-) -> Result<StateEntry> {
+) -> Result<StateEntry<Use>> {
     let covered = || ancestor_state_use(places, pid);
     let gate = match pass_unless_covered(places, Kind::State, pid, (WAITS_FOR_STATE, say), covered)?
     {
@@ -559,22 +562,16 @@ pub struct LaneState {
     life: Mutex<Option<Use>>,
 }
 
-/// How an app build lane entered the stored state.
-pub enum LaneEntry {
-    /// It holds a lane's use of its own, which the lane's tool shares with
-    /// its waits.
-    Lane(Arc<LaneState>),
-    /// It found the lanes gate closed while the process named here, one of
-    /// its ancestors, held a state use or a lane's use: it runs under that
-    /// use.
-    Covered(i32),
-}
-
 /// Passes the lanes gate and takes a use for the app build lane <what> of
 /// process <pid>, started at the local time <since>, waiting while an
 /// install that changes the format waits for the lanes that run. Fails when
 /// that install changed the format (`LaneId::take`).
-pub fn enter_lane(places: Places, pid: u32, what: &str, since: &str) -> Result<LaneEntry> {
+pub fn enter_lane(
+    places: Places,
+    pid: u32,
+    what: &str,
+    since: &str,
+) -> Result<StateEntry<Arc<LaneState>>> {
     let covered = || ancestor_state_use(&places, pid);
     let passed = pass_unless_covered(
         &places,
@@ -585,7 +582,7 @@ pub fn enter_lane(places: Places, pid: u32, what: &str, since: &str) -> Result<L
     )?;
     let gate = match passed {
         Ok((gate, _)) => gate,
-        Err(holder) => return Ok(LaneEntry::Covered(holder)),
+        Err(holder) => return Ok(StateEntry::Covered(holder)),
     };
     let id = LaneId {
         places,
@@ -594,7 +591,7 @@ pub fn enter_lane(places: Places, pid: u32, what: &str, since: &str) -> Result<L
         since: since.to_string(),
     };
     let life = id.take(gate)?;
-    Ok(LaneEntry::Lane(Arc::new(LaneState {
+    Ok(StateEntry::Use(Arc::new(LaneState {
         id,
         life: Mutex::new(Some(life)),
     })))

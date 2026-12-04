@@ -828,8 +828,8 @@ mod tests {
         )
         .unwrap()
         {
-            crate::install_gate::LaneEntry::Lane(held) => held,
-            crate::install_gate::LaneEntry::Covered(holder) => {
+            crate::install_gate::StateEntry::Use(held) => held,
+            crate::install_gate::StateEntry::Covered(holder) => {
                 panic!("process {holder} covers the lane")
             }
         }

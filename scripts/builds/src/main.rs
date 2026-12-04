@@ -556,8 +556,8 @@ fn enter_stores(
     {
         let (held, holder) = match parent_generation {
             Some(_) => match install_gate::enter_lane(places.clone(), pid, &what, &since)? {
-                install_gate::LaneEntry::Lane(lane) => (Some(StateHeld::Lane(lane)), pid as i32),
-                install_gate::LaneEntry::Covered(holder) => (None, holder),
+                install_gate::StateEntry::Use(lane) => (Some(StateHeld::Lane(lane)), pid as i32),
+                install_gate::StateEntry::Covered(holder) => (None, holder),
             },
             None => match install_gate::enter_state(&places, pid, &what, &since, &mut |line| {
                 output::note(line)
