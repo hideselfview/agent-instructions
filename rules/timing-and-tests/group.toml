@@ -1,2 +1,2 @@
 name = "Timing and tests"
-question = "Does code wait on events instead of timers, does each test run the real code and only the work its behavior needs, with animations off and no text recognition, and does each longer time limit say why?"
+question = "Does code wait on events instead of timers, does each test run the real code and only the work its behavior needs, with animations off and no text recognition, does each longer time limit say why, and does each run start an app, device, process or connection once and reset it between units of work?"

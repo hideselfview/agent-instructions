@@ -1,0 +1,7 @@
+project = "builds"
+repo = "agent-instructions"
+clean_for = []
+
+[[finding]]
+rule = "an-expensive-thing-starts-once-and-resets-between-units-of-work"
+file = "scripts/shots/harness/ios/tests/ShotRunner.swift"
