@@ -261,7 +261,13 @@ impl Reviewed {
         self.demo
             .store
             .write(&stamp, "judge listen", |db| {
-                listen(db, inbox, &caller("s-judge", "s-judge"), &stamp)
+                listener::listen(
+                    db,
+                    Role::Judge,
+                    inbox,
+                    &caller("s-judge", "s-judge"),
+                    &stamp,
+                )
             })
             .unwrap();
     }

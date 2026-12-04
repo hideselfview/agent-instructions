@@ -512,7 +512,13 @@ fn recorded_judge(r: &Reviewed, session: &str, tokens: u64) {
     r.demo
         .store
         .write(&stamp, "judge listen", |db| {
-            judge::listen(db, &r.inbox("j.sock"), &caller(session, session), &stamp)
+            crate::listener::listen(
+                db,
+                crate::listener::Role::Judge,
+                &r.inbox("j.sock"),
+                &caller(session, session),
+                &stamp,
+            )
         })
         .unwrap();
 }

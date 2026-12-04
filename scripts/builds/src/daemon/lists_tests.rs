@@ -665,7 +665,14 @@ fn coordinator_board(
             session: session.to_string(),
             id: session.to_string(),
         };
-        crate::coordinator::listen(&db, &inbox, &caller, &stamp(NOON)).unwrap();
+        crate::listener::listen(
+            &db,
+            crate::listener::Role::Coordinator,
+            &inbox,
+            &caller,
+            &stamp(NOON),
+        )
+        .unwrap();
     }
     let composed = compose(
         &Ok(vec![loaded("demo", Ok(read(&db)))]),

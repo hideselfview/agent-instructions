@@ -1,11 +1,11 @@
--- The coordinator of a project (coordinator.rs owns this table and is the
--- only code that writes it): the session that last ran `builds coordinator
--- listen` for the project, as its own inbox and as the agent it is. A later
--- listen replaces it. While the session runs, builds sends it the health
--- reports that need action and each implementing agent that ends without
--- landing. The token is that session's secret for its inbox: it stays in this
--- table, and nothing prints it, logs it, puts it on a page or returns it in
--- JSON.
+-- The coordinator of a project (listener.rs is the only code that writes
+-- this table, as it writes the judge's): the session that last ran `builds
+-- coordinator listen` for the project, as its own inbox and as the agent it
+-- is. A later listen replaces it. While the session runs, builds sends it the
+-- health reports that need action and each implementing agent that ends
+-- without landing. The token is that session's secret for its inbox: it stays
+-- in this table, and nothing prints it, logs it, puts it on a page or returns
+-- it in JSON.
 CREATE TABLE coordinator (
     singleton INTEGER PRIMARY KEY CONSTRAINT coordinator_is_single CHECK (singleton = 1),
     runtime TEXT NOT NULL CONSTRAINT coordinator_runtime_known CHECK (runtime IN ('claude', 'codex')),

@@ -228,7 +228,7 @@ fn findings_to_settle_wait_on_the_judge_while_one_listens() {
     };
     demo.store
         .write(&stamp, "judge listen", |db| {
-            crate::review::judge::listen(db, &judge, &session, &stamp)
+            crate::listener::listen(db, crate::listener::Role::Judge, &judge, &session, &stamp)
         })
         .unwrap();
     crate::testing::running_session(&demo.tool.places, "s-judge");

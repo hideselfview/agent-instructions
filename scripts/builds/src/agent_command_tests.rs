@@ -275,7 +275,13 @@ fn an_agent_that_ends_with_running_items_tells_the_coordinator_with_its_last_mes
     };
     demo.store
         .write(&stamp, "coordinator listen", |db| {
-            crate::coordinator::listen(db, &inbox, &coordinator, &stamp)
+            crate::listener::listen(
+                db,
+                crate::listener::Role::Coordinator,
+                &inbox,
+                &coordinator,
+                &stamp,
+            )
         })
         .unwrap();
     record_running(&demo, "coordinator-session", &socket);

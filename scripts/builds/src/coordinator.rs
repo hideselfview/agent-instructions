@@ -7,40 +7,32 @@
 //! ```
 //!
 //! `listen` keeps the inbox of the session that runs it (inbox.rs) as the
-//! project's coordinator, in place of any earlier one. Only a main session
+//! project's coordinator, in place of any earlier one (listener.rs). Only a main session
 //! coordinates. builds sends the coordinator a message while its Claude Code
 //! session runs or its Codex thread can be resumed (`listening`): each health
 //! report that needs action, which the dashboard's daemon has `builds health
 //! --to-coordinators` make every 5 minutes (health.rs, daemon/coordinators.rs),
 //! and each implementing agent that ends with items that did not land
-//! (agent_command.rs). The table is `coordinator.sql`; this is the only code
-//! that writes it.
+//! (agent_command.rs). The table is `coordinator.sql`; listener.rs is the
+//! only code that writes it.
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::ack::agent::Caller;
-use crate::args::{Args, current_dir};
+use crate::args::Args;
 use crate::claude_sessions::Running;
 use crate::db::Sql;
-use crate::fail;
 use crate::fail::Result;
-use crate::inbox::{Messaging, Sent, Sessions, StoredEndpoint};
-use crate::lists::Stamp;
+use crate::inbox::{Messaging, Sent, Sessions};
+use crate::listener::{self, Listener, Role};
 use crate::lists::store::Store;
 use crate::tool::Tool;
 
 /// The session that coordinates a project.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Coordinator {
-    /// Its session id, which is its main agent's id too.
-    pub session: String,
-    /// The name it listened under.
-    pub by: String,
-    pub inbox: Messaging,
-}
+pub type Coordinator = Listener;
 
 /// The program a coordinator's session runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -99,33 +91,6 @@ pub fn missing(lists: &crate::lists::Lists, running: &[Running]) -> bool {
             .is_some_and(|registration| registration.listens(running))
 }
 
-/// The session that last listened as the project's coordinator, whether or not
-/// it still runs.
-pub fn registered(db: &Connection) -> Result<Option<Coordinator>> {
-    let row = db
-        .query_row(
-            "SELECT runtime, address, token, session, by FROM coordinator",
-            [],
-            |row| {
-                Ok((
-                    StoredEndpoint::read(row)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                ))
-            },
-        )
-        .optional()
-        .sql()?;
-    row.map(|(inbox, session, by)| {
-        Ok(Coordinator {
-            session,
-            by,
-            inbox: inbox.restore()?,
-        })
-    })
-    .transpose()
-}
-
 /// The registration the project's lists show, None when no session listened.
 pub fn registration(db: &Connection) -> Result<Option<Registration>> {
     db.query_row(
@@ -151,11 +116,7 @@ pub fn listening(
     sessions: &Sessions,
     running: &[Running],
 ) -> Result<Option<Coordinator>> {
-    let Some(coordinator) = registered(db)? else {
-        return Ok(None);
-    };
-    let reached = sessions.reaches(&coordinator.inbox, &coordinator.session, running)?;
-    Ok(reached.then_some(coordinator))
+    listener::listening(db, Role::Coordinator, sessions, running)
 }
 
 /// What became of a message to the project's coordinator.
@@ -230,44 +191,9 @@ pub fn send(sessions: &Sessions, to: &Listening, text: &str) -> Result<Sent> {
     sessions.send(&to.coordinator.inbox, &message)
 }
 
-/// Keeps <inbox>, the inbox of <caller>'s session, as the project's
-/// coordinator, in place of any earlier one. Refuses an agent that a session
-/// dispatched.
-pub fn listen(db: &Connection, inbox: &Messaging, caller: &Caller, stamp: &Stamp) -> Result<()> {
-    if caller.is_dispatched() {
-        fail!(
-            "session {} dispatched agent {}, which shares that session's inbox, so builds could not reach the agent: run builds coordinator listen as the main agent of the coordinator's own session",
-            caller.session,
-            caller.id
-        );
-    }
-    let (runtime, address, token) = inbox.stored();
-    db.execute(
-        "INSERT OR REPLACE INTO coordinator (singleton, runtime, address, token, session, at, by) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            runtime,
-            address,
-            token,
-            caller.session,
-            stamp.at,
-            stamp.by
-        ],
-    )
-    .sql()?;
-    Ok(())
-}
-
 /// `builds coordinator listen`.
 pub fn cmd_listen(tool: &Tool, args: &Args) -> Result<()> {
-    let said = listen_command(
-        tool,
-        args,
-        &current_dir()?,
-        tool.session.caller()?.as_ref(),
-        Messaging::for_session(&tool.session)?.as_ref(),
-    )?;
-    crate::output::answer(said);
-    Ok(())
+    listener::cmd_listen(tool, args, listen_command)
 }
 
 /// `listen --project P`, run in <cwd> by <caller>, whose session's inbox is
@@ -279,25 +205,10 @@ pub fn listen_command(
     caller: Option<&Caller>,
     inbox: Option<&Messaging>,
 ) -> Result<String> {
-    args.exactly(0)?;
-    let project = args.require("project")?;
-    let Some(caller) = caller else {
-        fail!(
-            "Run this command from the Codex or Claude Code session that will coordinate the project."
-        );
-    };
-    let Some(inbox) = inbox else {
-        fail!(
-            "This session cannot receive notifications. Run the command from a Codex thread or a Claude Code session with cross-session messaging."
-        );
-    };
-    let store = Store::named(&tool.places, project)?;
-    let stamp = Stamp::resolve(tool.now, args, cwd)?;
-    store.write(&stamp, "coordinator listen", |db| {
-        listen(db, inbox, caller, &stamp)
-    })?;
+    let (store, _) = listener::register(tool, args, cwd, caller, inbox, Role::Coordinator)?;
     Ok(format!(
-        "This session coordinates project {project}. builds sends it the health report every 5 minutes when something needs action, and each implementing agent that ends without landing.\n"
+        "This session coordinates project {}. builds sends it the health report every 5 minutes when something needs action, and each implementing agent that ends without landing.\n",
+        store.project
     ))
 }
 

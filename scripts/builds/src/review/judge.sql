@@ -1,7 +1,7 @@
 -- The judge of a project's reviews, and the agent of each reviewed branch
--- (judge.rs owns these tables and is the only code that writes them): the
--- judge is the standing session that settles the findings of every review of
--- the project's branches.
+-- (judge.rs owns these tables and is the only code that writes them, except
+-- review_judge, which listener.rs writes): the judge is the standing session
+-- that settles the findings of every review of the project's branches.
 
 -- The session that last ran `builds judge listen` for the project, as its own
 -- inbox and as the agent it is. A later listen replaces it. While the session

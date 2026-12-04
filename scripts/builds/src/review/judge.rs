@@ -11,7 +11,7 @@
 //! ```
 //!
 //! `listen` keeps the inbox of the session that runs it (inbox.rs) as the
-//! project's judge, in place of any earlier one. Only a main session judges.
+//! project's judge, in place of any earlier one (listener.rs). Only a main session judges.
 //! A dispatched agent works on a branch the judge may need to settle. Only
 //! the registered judge and the person give a verdict on a finding
 //! (`may_judge`), whether or not the judge's process runs.
@@ -56,11 +56,12 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::ack::agent::Caller;
-use crate::args::{Args, current_dir};
+use crate::args::Args;
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::inbox::{Messaging, Sent, StoredEndpoint};
+use crate::inbox::{Messaging, Sent};
+use crate::listener::{self, Listener, Role};
 use crate::lists::Stamp;
 use crate::lists::store::Store;
 use crate::review::judge_start::{Start, Starter};
@@ -69,48 +70,14 @@ use crate::review::record::{self, Finding};
 use crate::review::render;
 use crate::tool::Tool;
 
-/// The session that judges a project's reviews.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Judge {
-    /// Its session id, which is its main agent's id too.
-    pub session: String,
-    /// The name it listened under, which its settles carry.
-    pub by: String,
-    pub inbox: Messaging,
-}
-
-impl Judge {
-    /// Whether <caller> is this judge: the main agent of its session.
-    pub fn is(&self, caller: &Caller) -> bool {
-        caller.session == self.session && !caller.is_dispatched()
-    }
-}
+/// The session that judges a project's reviews. The name it listened
+/// under is the name its settles carry.
+pub type Judge = Listener;
 
 /// The session that last listened as the project's judge, whether or not it
 /// still runs.
 pub fn registered(db: &Connection) -> Result<Option<Judge>> {
-    let row = db
-        .query_row(
-            "SELECT runtime, address, token, session, by FROM review_judge",
-            [],
-            |row| {
-                Ok((
-                    StoredEndpoint::read(row)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                ))
-            },
-        )
-        .optional()
-        .sql()?;
-    row.map(|(inbox, session, by)| {
-        Ok(Judge {
-            session,
-            by,
-            inbox: inbox.restore()?,
-        })
-    })
-    .transpose()
+    listener::registered(db, Role::Judge)
 }
 
 /// The Claude Code sessions that run now, from one reading of the processes.
@@ -129,11 +96,7 @@ pub fn listening(
     sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
 ) -> Result<Option<Judge>> {
-    let Some(judge) = registered(db)? else {
-        return Ok(None);
-    };
-    let available = sessions.reaches(&judge.inbox, &judge.session, running)?;
-    Ok(available.then_some(judge))
+    listener::listening(db, Role::Judge, sessions, running)
 }
 
 /// How builds reaches the project's registered judge now.
@@ -914,48 +877,14 @@ fn settled_words(db: &Connection, landing: i64, waited: &[i64]) -> Result<String
     Ok(text)
 }
 
-/// Keeps <inbox>, the inbox of <caller>'s session, as the project's judge,
-/// in place of any earlier one. Refuses an agent that a session dispatched.
-pub fn listen(db: &Connection, inbox: &Messaging, caller: &Caller, stamp: &Stamp) -> Result<()> {
-    if caller.is_dispatched() {
-        fail!(
-            "session {} dispatched agent {}, which shares that session's inbox, so builds could not reach the agent: run builds judge listen as the main agent of the judge's own session",
-            caller.session,
-            caller.id
-        );
-    }
-    let (runtime, address, token) = inbox.stored();
-    db.execute(
-        "INSERT OR REPLACE INTO review_judge (singleton, runtime, address, token, session, at, by) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            runtime,
-            address,
-            token,
-            caller.session,
-            stamp.at,
-            stamp.by
-        ],
-    )
-    .sql()?;
-    Ok(())
-}
-
-/// `builds judge <command>`.
 /// `builds judge listen`.
 pub fn cmd_listen(tool: &Tool, args: &Args) -> Result<()> {
-    let said = listen_command(
-        tool,
-        args,
-        &current_dir()?,
-        tool.session.caller()?.as_ref(),
-        Messaging::for_session(&tool.session)?.as_ref(),
-    )?;
-    crate::output::answer(said);
-    Ok(())
+    listener::cmd_listen(tool, args, listen_command)
 }
 
 /// `listen --project P`, run in <cwd> by <caller>, whose session's inbox is
-/// <inbox>.
+/// <inbox>: keeps the session as the judge and tells it of every matter
+/// that waits.
 pub fn listen_command(
     tool: &Tool,
     args: &Args,
@@ -963,28 +892,13 @@ pub fn listen_command(
     caller: Option<&Caller>,
     inbox: Option<&Messaging>,
 ) -> Result<String> {
-    args.exactly(0)?;
-    let project = args.require("project")?;
-    let Some(caller) = caller else {
-        fail!(
-            "Run this command from the Codex or Claude Code session that will judge the project."
-        );
-    };
-    let Some(inbox) = inbox else {
-        fail!(
-            "This session cannot receive notifications. Run the command from a Codex thread or a Claude Code session with cross-session messaging."
-        );
-    };
-    let store = Store::named(&tool.places, project)?;
-    let stamp = Stamp::resolve(tool.now, args, cwd)?;
     let sessions = tool.sessions();
     let starter = tool.judge_starter();
     let running = running_claude(&sessions)?;
-    store.write(&stamp, "judge listen", |db| {
-        listen(db, inbox, caller, &stamp)
-    })?;
+    let (store, stamp) = listener::register(tool, args, cwd, caller, inbox, Role::Judge)?;
     let mut said = format!(
-        "This session judges project {project}. Builds sends it each review finding to settle.\n"
+        "This session judges project {}. Builds sends it each review finding to settle.\n",
+        store.project
     );
     for line in judge_told::tell_waiting(&store, &stamp, (&sessions, &starter), &running)? {
         said.push_str(&line);
