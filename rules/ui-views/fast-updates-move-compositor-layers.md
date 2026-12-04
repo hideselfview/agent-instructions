@@ -11,10 +11,16 @@ blocking: true
 
 ## Fast updates move layers the compositor already holds
 
-A fast update is one a view makes on every display frame, or many times a
-second: a playback position, a transfer's progress, a meter. Each one moves what
-is already drawn on screen. It never draws again or lays out, except text whose
-words changed.
+A fast update is a new value that a view receives from outside itself many times
+a second: a playback position, a transfer's progress, a meter. In bae, the core
+sends a screen its data two ways: live queries, which change slowly, and a keyed
+channel of high-frequency values. A fast update is a value from that channel.
+Each one moves what is already drawn on screen. It never draws again or lays
+out, except text whose words changed.
+
+A view's own animation is not a fast update, and this rule does not cover it:
+keyframes or a spring that the view runs, such as a detail opening, a pane
+sliding in or a window resizing, lay out as their motion needs.
 
 ### Why
 
