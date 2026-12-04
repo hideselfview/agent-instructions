@@ -854,18 +854,11 @@ fn a_worktree_where_an_agent_still_runs_is_not_free_after_its_claim_goes() {
     };
     crate::agent_record::start(&conn, &agent, &process).unwrap();
     drop(conn);
-    let sessions = tool.places.claude_sessions();
-    std::fs::create_dir_all(&sessions).unwrap();
-    let me = std::process::id();
-    let record = sessions.join(format!("{me}.json"));
-    std::fs::write(
-        &record,
-        format!(
-            r#"{{"pid":{me},"sessionId":"s1","startedAt":{}}}"#,
-            crate::job_claim::now_nanos() / 1_000_000
-        ),
-    )
-    .unwrap();
+    crate::testing::running_session(&tool.places, "s1");
+    let record = tool
+        .places
+        .claude_sessions()
+        .join(format!("{}.json", std::process::id()));
 
     assert!(
         find_free(&tool, &main).unwrap().is_none(),
@@ -873,6 +866,18 @@ fn a_worktree_where_an_agent_still_runs_is_not_free_after_its_claim_goes() {
     );
     retire_free(&tool, &tool.roots().unwrap(), Run::Real).unwrap();
     assert!(top.exists(), "a worktree where an agent runs was retired");
+
+    let error = crate::worktree::cmd_retire(
+        &tool,
+        &crate::args::Args::of(
+            crate::command::Command::Retire,
+            &[top.display().to_string()],
+        )
+        .unwrap(),
+    )
+    .unwrap_err();
+    let said = error.text();
+    assert!(said.contains("still runs"), "{said}");
 
     std::fs::remove_file(&record).unwrap();
     assert_eq!(

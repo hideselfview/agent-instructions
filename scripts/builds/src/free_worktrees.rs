@@ -20,6 +20,7 @@ use std::path::Path;
 
 use crate::checkout::{Checkout, Root};
 use crate::claim::Claim;
+use crate::fail;
 use crate::fail::Result;
 use crate::health::places_of;
 use crate::lists::Lists;
@@ -33,7 +34,7 @@ use crate::worktree::retire_checkout;
 /// in any project. An agent keeps running after it lands, to write its
 /// report, and `builds release` has by then removed its claim, so the claim
 /// alone does not say that the agent still works in the folder.
-fn occupied_folders(tool: &Tool) -> Result<Vec<String>> {
+pub(crate) fn occupied_folders(tool: &Tool) -> Result<Vec<String>> {
     let running = crate::claude_sessions::running_sessions(&tool.places)?;
     let mut folders = Vec::new();
     if running.is_empty() {
@@ -41,7 +42,10 @@ fn occupied_folders(tool: &Tool) -> Result<Vec<String>> {
     }
     for store in crate::lists::store::stores(&tool.places)? {
         let Some(conn) = crate::db::open_reader(&store.database())? else {
-            continue;
+            fail!(
+                "{} lost its schema or its file while builds read the running agents",
+                store.database().display()
+            );
         };
         for agent in crate::agent_record::read_all(&conn)? {
             if !running.iter().any(|run| run.session_id == agent.session) {
@@ -105,6 +109,7 @@ pub fn retire_free(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     let processes = Processes::read()?;
     let commits = crate::procs::git_commits(&processes);
     let builds = build_processes(&processes, &places, &BUILD_NAMES);
+    let occupied = occupied_folders(tool)?;
     for root in roots {
         let Some(checkout) = &root.live else { continue };
         if !checkout.is_side() {
@@ -120,7 +125,7 @@ pub fn retire_free(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         if builds.iter().any(|b| b.place == place) {
             continue;
         }
-        if !is_free(checkout, &every, &commits, &occupied_folders(tool)?)? {
+        if !is_free(checkout, &every, &commits, &occupied)? {
             continue;
         }
         // Free a moment ago: check again under the lock, which `builds new`

@@ -403,6 +403,12 @@ pub(crate) fn retire_checkout(
             claim.text()
         );
     }
+    if crate::free_worktrees::occupied_folders(tool)?
+        .iter()
+        .any(|folder| *folder == *checkout.top.to_string_lossy())
+    {
+        fail!("{top} is the folder of an agent that still runs; retire it once the agent ends");
+    }
     let every = crate::lists::store::every_lists(&tool.places)?;
     let commits = crate::procs::git_commits(&crate::procs::Processes::read()?);
     let kept = crate::kept::read(&every, checkout, &commits)?;
