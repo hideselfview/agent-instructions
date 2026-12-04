@@ -1,6 +1,5 @@
 use super::*;
 use crate::host::tests::fake_ssh;
-use crate::host_platform::Os;
 use crate::reservations::{Priority, Standing};
 use crate::testing::{Scratch, fifo, git, gone_pid, host_builds};
 
@@ -1186,32 +1185,36 @@ fn a_finished_job_leaves_no_job_status_lines_on_stderr() {
 }
 
 /// Only one process at a time opens windows on a Mac, and builds cannot tell
-/// whether a command opens any: a job on a Mac holds the host's window lock
-/// while its command runs, naming itself as the holder, and lets it go when
-/// the job ends. A job on a Linux host, which has no display, takes none.
+/// whether a command opens any: a job picked for a Mac holds the host's
+/// windows alone in its reservation, naming itself as the lock's holder, and
+/// lets them go when the pick drops.
 #[test]
-fn a_job_on_a_mac_holds_the_hosts_window_lock_while_it_runs() {
+fn a_job_on_a_mac_holds_the_hosts_windows_while_its_pick_lasts() {
     let s = setup("remote-window");
     let places = s.scratch.places();
+    let remote_hosts = host::hosts_file(&places);
+    std::fs::create_dir_all(remote_hosts.parent().unwrap()).unwrap();
+    std::fs::write(&remote_hosts, "m1 user@m1 10\n").unwrap();
     let holder = places.app_window_lock_file("m1").with_file_name("m1.run");
-    let copy = format!("cat {} > ../holder.txt 2>&1", holder.display());
-    let job = request(What::Ref("main".to_string()), &["sh", "-c", &copy]);
-    let wts = s.home.join("dev/demo-worktrees");
-
-    let code = run_job_on(&places, &s.ssh, &s.host, Os::Mac, &s.source, &job).unwrap();
-    assert_eq!(code, 0);
-    let held = std::fs::read_to_string(wts.join("holder.txt")).unwrap();
-    assert!(
-        held.contains(&format!("demo's job `sh -c {copy}`")),
-        "{held}"
+    let picked = pick_host(
+        &places,
+        &s.ssh,
+        0,
+        Some("m1"),
+        Standing::waits(Priority::Normal),
+        ("demo's job", None),
+        &crate::testing::booking(),
+    )
+    .unwrap();
+    let held = std::fs::read_to_string(&holder).unwrap();
+    assert!(held.contains("demo's job"), "{held}");
+    let ledger = crate::reservations::read(&places).unwrap();
+    assert_eq!(
+        ledger.reserved[0].named.window,
+        Some(crate::host_lock::Access::Exclusive)
     );
+    drop(picked);
     assert!(!holder.exists(), "the job let the lock go");
-
-    std::fs::remove_file(wts.join("holder.txt")).unwrap();
-    let code = run_job_on(&places, &s.ssh, &s.host, Os::Linux, &s.source, &job).unwrap();
-    assert_eq!(code, 1, "cat finds no holder");
-    let held = std::fs::read_to_string(wts.join("holder.txt")).unwrap();
-    assert!(held.contains("No such file"), "{held}");
 }
 
 fn sh(script: &str) -> Command {

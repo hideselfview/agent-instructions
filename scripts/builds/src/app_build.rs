@@ -994,10 +994,6 @@ trait StepRunner {
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>>;
 
-    /// The names of the checkout's host's simulator devices that are booted
-    /// (simulator.rs `booted`), compared with what <log> last saw.
-    fn booted_simulators(&mut self, log: &crate::simulator_log::Log) -> Result<Vec<String>>;
-
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
     /// <simulator> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
@@ -1104,17 +1100,6 @@ impl StepRunner for LocalSteps<'_> {
         )
     }
 
-    fn booted_simulators(&mut self, log: &crate::simulator_log::Log) -> Result<Vec<String>> {
-        let system = self.system;
-        crate::simulator::booted(
-            &mut |script, what| {
-                crate::host::output_of(system.sh(script), what).map_err(Fail::Message)
-            },
-            log,
-        )
-        .map(|devices| crate::simulator::names(&devices))
-    }
-
     /// A shots run compares with its before run, read where the cache holds
     /// it, takes the board pictures earlier runs drew from the cache's picture
     /// folder, and caches the findings it printed. While the shots program
@@ -1200,12 +1185,6 @@ impl StepRunner for RemoteSteps<'_, '_> {
         )
     }
 
-    fn booted_simulators(&mut self, log: &crate::simulator_log::Log) -> Result<Vec<String>> {
-        let remote = &mut *self.remote;
-        crate::simulator::booted(&mut |script, what| remote.on_host(script, what), log)
-            .map(|devices| crate::simulator::names(&devices))
-    }
-
     fn run(
         &mut self,
         step: &Step,
@@ -1257,14 +1236,9 @@ fn run_steps_with(
     // runs after it only read them from the picture folder.
     let mut capture_ran = false;
     for step in steps {
-        let _window = if let Some(access) = step.window {
-            match held.take_window(&step.name, access)? {
-                Some(window) => Some(window),
-                None => return Ok(Ended::Stopped),
-            }
-        } else {
-            None
-        };
+        if step.window.is_some() && !held.hold_display(&step.name)? {
+            return Ok(Ended::Stopped);
+        }
         let kind = match pick_kind_of(&step.name) {
             Some(PickKind::Class) => StepKind::Test,
             Some(PickKind::Shots) => StepKind::Shots,
@@ -1286,39 +1260,35 @@ fn run_steps_with(
             }
             None => step.limit(),
         };
-        // The step's cores are reserved on the checkout's host while the step
-        // runs, and its commands get the cores in `BUILDS_CORES` and the
-        // reservation's id, by which the host finds the step's processes.
-        let Some(reservation) = held.take_cores(&step.name, job_of(step, kind), &step.booking)?
+        // The step asks the checkout's host's record once for its cores, its
+        // memory and the things it uses, and holds them while it runs. Its
+        // commands get the cores in `BUILDS_CORES` and the reservation's id,
+        // by which the host finds the step's processes. A run in the
+        // simulator, a shots run among them whatever the number of its
+        // scenes, leases one of the host's devices while it readies the
+        // device and runs.
+        let things = crate::reservations::Things {
+            simulator: step.simulator.is_some(),
+            gradle: uses_gradle(step, kind),
+            window: step.window,
+        };
+        let Some(reservation) = held.take(&step.name, job_of(step, kind), &step.booking, things)?
         else {
             return Ok(Ended::Stopped);
         };
-        let _gradle = if uses_gradle(step, kind) {
-            let Some(lock) = held.using_gradle(&step.name)? else {
-                return Ok(Ended::Stopped);
-            };
-            Some(lock)
-        } else {
-            None
-        };
-        // A run in the simulator, a shots run among them whatever the number
-        // of its scenes, leases one of the host's devices while it readies the
-        // device and runs.
-        let mut simulator: Option<(crate::simulator_lock::Lease, String)> = None;
+        let mut simulator: Option<(String, String)> = None;
         if let Some(device_type) = &step.simulator {
             let log = held.simulator_log(&step.name);
-            let booted = runner.booted_simulators(&log)?;
-            let Some(lease) = held.take_simulator(&step.name, &booted)? else {
-                return Ok(Ended::Stopped);
-            };
-            match runner.ready_simulator(&log, &lease.device(), device_type)? {
+            let device = reservation
+                .device()
+                .expect("a step in the simulator asks for a device");
+            match runner.ready_simulator(&log, &device, device_type)? {
                 Ok(udid) => {
                     note(format!(
-                        "step {} runs in the simulator device {} ({udid})",
-                        step.name,
-                        lease.device()
+                        "step {} runs in the simulator device {device} ({udid})",
+                        step.name
                     ));
-                    simulator = Some((lease, udid));
+                    simulator = Some((device, udid));
                 }
                 Err(unusable) => {
                     return Ok(Ended::HostFault(AppFault::Simulator, unusable.words()));
@@ -1403,7 +1373,7 @@ fn run_steps_with(
             &step.name,
             &usage,
             &reservation.host,
-            simulator.as_ref().map(|(lease, _)| lease),
+            simulator.as_ref().map(|(device, _)| device.clone()),
         );
         if let Some(used) = &record.usage {
             note(format!(
@@ -1501,15 +1471,11 @@ fn step_usage(
     name: &str,
     usage: &crate::app_build_step_usage::UsageRead,
     host: &str,
-    simulator: Option<&crate::simulator_lock::Lease>,
+    simulator: Option<String>,
 ) -> Option<crate::app_build_step_usage::StepUsage> {
-    let read = usage.measured()?.and_then(|measured| {
-        crate::app_build_step_usage::StepUsage::of(
-            measured,
-            host,
-            simulator.map(crate::simulator_lock::Lease::device),
-        )
-    });
+    let read = usage
+        .measured()?
+        .and_then(|measured| crate::app_build_step_usage::StepUsage::of(measured, host, simulator));
     match read {
         Ok(used) => Some(used),
         Err(why) => {

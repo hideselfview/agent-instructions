@@ -150,15 +150,21 @@ The spec uses these words:
   reports it has compiled, so a run that waits for another run's compile in the
   same folder books no cores while it waits. `builds host list` shows each
   booking's number and the line or flag that gave it. A step starts once its
-  host has 2 cores free and macOS's memory pressure level on the host reads
-  normal. No host leaves 2 or more cores free while a job that can run there
-  waits, and a job can run there only while the host's pressure level reads
-  normal. Jobs that wait start in line order, and no job takes a host that a job
-  ahead of it waits for. A simulator or shots step leases one of its host's
-  simulator devices, whatever the number of its scenes. A host keeps one device
-  for each 4 of its cores and each 16 GB of its memory, whichever gives fewer,
-  and at least one, so a host with 10 cores and 16 GB keeps 1, and runs of
-  different builds use the host's devices at the same time.
+  host has 2 cores free and the memory the step books unbooked. No host leaves 2
+  or more cores free while a job that fits there waits. Jobs that wait start in
+  line order, and no job takes a host that a job ahead of it waits for, unless
+  that job waits there only for a thing another job holds that the later job
+  does not use, such as the windows.
+- builds keeps one record for each host of its cores, its memory, each of its
+  simulator devices by name, its Gradle daemons and its windows, and of who
+  holds each. A job asks the record once for everything it needs (its cores, its
+  memory, and a simulator device, the Gradle daemons or the windows when it uses
+  them), gets all of them at once on one host or waits holding none, and holds
+  them until its last process exits. A simulator or shots step uses one device,
+  whatever the number of its scenes: it takes a booted device that no job holds
+  first, then another device builds knows, then a new one. The memory devices
+  book, not a count, limits how many run on a host, and runs of different builds
+  use the host's devices at the same time.
 - `builds pause --why TEXT` holds every new job and `builds resume` ends the
   hold. While builds is paused, each cargo run, app build step and other job
   that asks for cores, except the person's own job (below), waits on its host
@@ -186,13 +192,18 @@ The spec uses these words:
   job runs while builds is paused, since the pause holds the agents' work and
   never the person's live build. `builds host list` and the dashboard show each
   suspended job and the job it waits for.
-- builds books no memory for a job. A host admits a new job while macOS's memory
-  pressure level on it reads normal, and holds new jobs while it reads warning
-  or critical, since that level counts the compressed and swappable memory that
-  macOS itself goes by; the host swaps rather than leave cores idle while memory
-  is available. A host where no job runs, and the person's own job, start
-  whatever the level. `builds host list` shows each host's pressure level with
-  its free share and swap.
+- Each job books memory, and a host admits a job only when its memory not yet
+  booked covers the job's booking. A step of an app build books the most its own
+  processes used in its last 20 measured runs, less its simulator device and the
+  Gradle daemons, and a job with no record, such as a cargo run, books a size
+  measured by hand. Each simulator device and the Gradle daemons book the most
+  they used on that host while they are up: a device a job runs in books what a
+  device used while a step ran, and a booted device no job runs in books what a
+  device used before a step began. The memory builds can book on a host is its
+  memory less what macOS and the person's own apps use at the moment builds
+  looks for room. A host where no job holds cores, and the person's own job,
+  start whatever the memory. `builds host list` shows each host's booked and
+  bookable memory, and each holder's cores, memory and things.
 - Every job that builds runs for an agent (a cargo run, an app build step and
   the processes of the simulator devices it uses) runs 5 nice values below the
   process that started it, on this Mac and on a host, so the control processes
@@ -243,7 +254,7 @@ The spec uses these words:
   removes a checkout only when its host's disk is under the floor, the one no
   build used for longest first, keeping each lane's last. A build in a lane with
   no checkout adds one. A build runs on a Mac with room for its steps (2 cores
-  free and a memory pressure level that admits a step) when one has a checkout
+  free and memory unbooked for a step) when one has a checkout
   it can take, rather than on the Mac of the checkout it used last. Each agent
   keeps one app checkout per lane on each Mac it builds on, so each Mac keeps
   its build output, its later builds there are incremental, and they wait in no

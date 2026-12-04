@@ -1,24 +1,41 @@
-//! Core reservations, the way Kubernetes schedules by CPU requests. Each host
-//! has its cores as capacity. Every `builds cargo` run and every step of an app
-//! build asks for up to the number of cores that its `.app-build` lists for
-//! its kind of job or that its caller passes (`Booking`), and starts on a host
-//! with at least `LEAST` unreserved cores, reserving what the host has free up
-//! to that number of cores. It runs capped to the cores it got: cargo's `-j`,
-//! the test threads, and `BUILDS_CORES` for the commands of a step, which pass
-//! it to xcodebuild's `-jobs` and Gradle's `--max-workers`. So no host keeps
-//! `LEAST` or more cores unreserved while a job that can run there waits. A job
-//! that fits nowhere waits in line, and starts when a reservation ends or the
-//! host's memory pressure falls back to normal. No load average decides
-//! anything.
+//! Each host's record of what it has and who holds it: its cores, its
+//! memory, each of its simulator devices by name, its Gradle daemons and its
+//! windows. Every `builds cargo` run and every step of an app build asks the
+//! record once for everything it needs (`Ask`): the cores its `.app-build`
+//! lists for its kind of job or that its caller passes (`Booking`), the
+//! memory its kind of job books (bookings.rs), and the things it uses
+//! (`Things`): a simulator device, the Gradle daemons, the windows. It gets
+//! all of them at once on one host, or it waits holding none of them. It
+//! runs capped to the cores it got: cargo's `-j`, the test threads, and
+//! `BUILDS_CORES` for the commands of a step, which pass it to xcodebuild's
+//! `-jobs` and Gradle's `--max-workers`. No load average decides anything.
 //!
-//! A host admits a new job only while macOS's memory pressure level on it
-//! reads normal (host_memory.rs `read`), and holds new jobs while it reads
-//! warning or critical. A host where no job holds a reservation takes a job
-//! whatever its level: a job that waited there would wait while the host runs nothing. Each
-//! job's commands carry its reservation's id, by which the host finds its
-//! processes (job_signal.rs). A step that runs in the simulator leaves its
-//! devices booted, and the builds daemon shuts down the idle ones
-//! (simulator_lock.rs `stop_idle`).
+//! A host admits a job when it has `LEAST` cores unreserved (the job
+//! reserves up to the number it asks for), when the memory booked there with
+//! the job's still fits in the memory the host can book, and when each thing
+//! the job uses is free. The memory the host can book is its memory less the
+//! reserve that macOS and the person's own apps use, which builds reads live
+//! on the host each time the job looks for room (host_room.rs). Each job
+//! books its kind's memory, each simulator device a job leases books a
+//! running device's size, each booted device no job leases books an idle
+//! device's size, and the Gradle daemons book a daemon's size each, as many
+//! as run or as jobs use them, whichever is more (`booked`). A host where no
+//! job holds cores takes a job whatever its memory: a job that waited there
+//! would wait while the host runs nothing. Each job's commands carry its
+//! reservation's id, by which the host finds its processes (job_signal.rs).
+//!
+//! A thing is a lock file on the build volume (host_lock.rs): a device's
+//! lease (simulator_lock.rs), the Gradle lock that steps hold shared and the
+//! stop of idle daemons exclusive, and the window lock (window_lock.rs). The
+//! job takes each one under the ledger's lock and passes the device's and the
+//! windows' lock to its commands, so a lease lasts as long as the processes
+//! that hold it. A reservation names the things it holds, so the record says
+//! who holds each, and a job lets its things go before it removes its
+//! record, so the change to the ledger that wakes a waiting job comes once
+//! they are free. A job takes the first free device of its host, the booted
+//! ones that builds last saw (simulator_log.rs) before the others, and a new
+//! device's name when every device builds knows is leased: the memory that
+//! devices book is what limits how many run at once.
 //!
 //! This Mac places every job, so the ledger is a folder here, `reservations`
 //! beside the file `hosts`: one file per reservation, `reserved.<pid>.<n>`,
@@ -40,21 +57,21 @@
 //! Waiting jobs go by priority (`Priority`: the person's builds, then those of
 //! items placed first, then the rest), and within a priority in the order they
 //! began to wait, for each host: a job takes no host that a job ahead of it
-//! still waits for. Every job needs the same `LEAST` cores, so a job ahead
-//! that waits for a host's cores waits only while that host has fewer than
-//! `LEAST` cores free, and the jobs behind it could not start there either.
-//! A running job keeps the cores it got, unless a person's job
-//! (`Ask::person`) needs them.
+//! waits for, unless that job waits there only for a thing another
+//! reservation holds that the later job does not use (`HostNow::kept_by`). A running job keeps what it got, unless a person's job
+//! (`Ask::person`) needs its cores.
 //!
 //! A person's job starts at once, with the cores its booking says, even when
-//! no host has them free, and while builds is paused. It takes the free cores
+//! no host has them free, whatever the memory, and while builds is paused. It
+//! takes the free cores
 //! of the host that needs the fewest other jobs stopped, and for the rest it
 //! marks as suspended the fewest running jobs of other priorities whose cores
 //! cover them, the lowest priority and newest first (`Suspension`). Each marked
 //! job's own process says in its record that it starts no command from then on
 //! (`Suspended::wait_until_running`), and the person's job then stops the
 //! processes of each marked job once, on the job's host, the tree's root first
-//! (job_signal.rs), and starts once every one has stopped.
+//! (job_signal.rs), and starts once every one has stopped. A person's job
+//! waits for a thing another job holds, as any job does.
 //! A suspended job's cores stay counted as its own, and the person's job
 //! counts only the cores it took from the free ones (`Ledger::reserved_on`), so
 //! the reservations of a host never pass its cores. The job resumes when the
@@ -64,9 +81,12 @@
 //! (`Suspended::quiet_since`).
 //! A waiting job sleeps in a kqueue that watches the folder and the processes
 //! that hold reservations (lock_wake.rs `Change`), and reads the ledger again
-//! when an entry is added or removed or a holder exits. A job that a host's
-//! memory pressure keeps waiting also reads again every `PRESSURE_POLL_SECONDS`,
-//! since the pressure falls with no change to the ledger.
+//! when an entry is added or removed or a holder exits. A thing whose lock a
+//! process holds that no reservation names, such as a test run whose builds
+//! process was killed, frees with no change to the ledger, so the job also
+//! waits for the lock itself (`Change::watch_lock`). A job waits for memory
+//! only on a host where another job holds cores, whose end changes the
+//! ledger.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -76,7 +96,8 @@ use std::time::{Duration, Instant};
 
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::host_memory::Pressure;
+use crate::host_lock::Access;
+use crate::host_room::Measured;
 use crate::job_signal::{Action, Stopper};
 use crate::output::note;
 use crate::places::Places;
@@ -86,8 +107,7 @@ use crate::places::Places;
 pub const BOOKABLE: [u32; 3] = [1, 2, 4];
 
 /// The cores a job books, and where the number came from, for the lines that
-/// name each booking. A simulator or shots job books the number for each
-/// device it boots.
+/// name each booking.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Booking {
     pub cores: u32,
@@ -109,6 +129,15 @@ impl Booking {
     /// The booking of the `.app-build` line `cores <kind> <name> <cores>`.
     pub fn listed(kind: &str, name: &str, cores: u32) -> Result<Booking> {
         Booking::checked(cores, format!("`cores {kind} {name} {cores}`"))
+    }
+
+    /// The booking of a run that uses its host's things and books no cores,
+    /// for the lines that name it: <from> says what it is.
+    pub fn none(from: &str) -> Booking {
+        Booking {
+            cores: 0,
+            from: from.to_string(),
+        }
     }
 
     /// The booking of `--cores <cores>`: 1, 2 or 4.
@@ -366,8 +395,12 @@ pub struct Capacity {
 
 impl Capacity {
     /// The most cores a job that asks for <cores> reserves on this host: what
-    /// it asks for, at most the host's cores, and at least one.
+    /// it asks for, at most the host's cores, and at least one unless it asks
+    /// for none.
     pub fn request(&self, cores: u32) -> u32 {
+        if cores == 0 {
+            return 0;
+        }
         cores.min(self.cores).max(1)
     }
 
@@ -376,6 +409,18 @@ impl Capacity {
     pub fn least(&self, cores: u32) -> u32 {
         self.request(cores).min(LEAST)
     }
+}
+
+/// The things of a host a job uses besides its cores and memory, which its
+/// reservation holds by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Things {
+    /// Whether it runs in one of the host's simulator devices.
+    pub simulator: bool,
+    /// Whether it uses the host's Gradle daemons.
+    pub gradle: bool,
+    /// How it uses the host's windows, when it opens any (window_lock.rs).
+    pub window: Option<Access>,
 }
 
 /// What a job asks for.
@@ -387,6 +432,10 @@ pub struct Ask<'a> {
     pub standing: Standing,
     /// The cores the job books.
     pub booking: &'a Booking,
+    /// The memory the job's own processes book (bookings.rs).
+    pub memory: u64,
+    /// The things of its host the job uses.
+    pub things: Things,
     /// What the job is, for a line that names who holds or waits for cores:
     /// "bae's mac-1, step test".
     pub what: &'a str,
@@ -398,10 +447,10 @@ pub struct Ask<'a> {
     /// The host the job prefers while it has room for the job: the warm host
     /// of a cargo run, the host of an agent's own checkout.
     pub preferred: Option<&'a str>,
-    /// The memory pressure level of the host of each name in <hosts> now
-    /// (host_memory.rs `read`), which the job reads again each time it looks
-    /// for room.
-    pub pressure: &'a (dyn Fn(&str) -> Result<Pressure> + Sync),
+    /// The memory of the host of each name in <hosts> now
+    /// (`HostMemory::of`), which the job reads again each time it looks for
+    /// room.
+    pub memory_of: &'a (dyn Fn(&str) -> Result<HostMemory> + Sync),
     /// What stops and continues the processes of a job on the host of each
     /// name in <hosts>.
     pub stopper: &'a (dyn Fn(&str) -> Arc<dyn Stopper> + Sync),
@@ -420,13 +469,58 @@ impl Ask<'_> {
     }
 }
 
-/// The cores a job holds on a host until the value drops, which deletes the
-/// ledger's record of them.
+/// The locks of the things a reservation holds, which it lets go before it
+/// removes its record.
+#[derive(Default)]
+struct Holds {
+    devices: Vec<crate::simulator_lock::Lease>,
+    gradle: Option<crate::host_lock::Held>,
+    window: Option<crate::host_lock::Held>,
+}
+
+impl Holds {
+    /// What these locks hold, as a reservation's record names it, with the
+    /// window lock held with <window>.
+    fn named(&self, window: Option<Access>) -> Named {
+        Named {
+            devices: self
+                .devices
+                .iter()
+                .map(crate::simulator_lock::Lease::device)
+                .collect(),
+            gradle: self.gradle.is_some(),
+            window,
+        }
+    }
+}
+
+impl std::fmt::Debug for Holds {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output
+            .debug_struct("Holds")
+            .field(
+                "devices",
+                &self
+                    .devices
+                    .iter()
+                    .map(crate::simulator_lock::Lease::device)
+                    .collect::<Vec<_>>(),
+            )
+            .field("gradle", &self.gradle.is_some())
+            .field("window", &self.window.is_some())
+            .finish()
+    }
+}
+
+/// The cores, memory and things a job holds on a host until the value
+/// drops, which lets the things go and deletes the ledger's record of them.
 #[derive(Debug)]
 pub struct Reservation {
     path: PathBuf,
     pub host: String,
     pub cores: u32,
+    /// The locks of its things.
+    holds: Holds,
     /// When the job's commands stood still while a person's job had its
     /// cores.
     suspended: Arc<Suspended>,
@@ -456,6 +550,25 @@ impl Reservation {
         self.suspended.clone()
     }
 
+    /// The name of the simulator device the job leased, when it asked for
+    /// one: `builds-2`.
+    pub fn device(&self) -> Option<String> {
+        self.holds
+            .devices
+            .first()
+            .map(crate::simulator_lock::Lease::device)
+    }
+
+    /// The simulator devices the reservation holds, each with its lease.
+    pub fn devices(&self) -> &[crate::simulator_lock::Lease] {
+        &self.holds.devices
+    }
+
+    /// The lock of the Gradle daemons, when the reservation holds it.
+    pub fn gradle(&self) -> Option<&crate::host_lock::Held> {
+        self.holds.gradle.as_ref()
+    }
+
     /// The words <command> that start a command on a host, under `nice -n 5`
     /// for a job that runs that far below its starter, and as they are for the
     /// person's.
@@ -483,7 +596,7 @@ impl Reservation {
         ));
         std::fs::write(
             &path,
-            format!("{host}\t{cores}\ta test\t\ta test\tnormal\t0\t\n"),
+            format!("{host}\t{cores}\t0\trun\t\t\t\ta test\t\ta test\tnormal\t0\t\n"),
         )
         .unwrap();
         Reservation::for_test(path, host, cores)
@@ -497,6 +610,7 @@ impl Reservation {
             path,
             host: host.to_string(),
             cores,
+            holds: Holds::default(),
             lowered: false,
             suspended: Arc::new(Suspended::default()),
             ending: Arc::new(AtomicBool::new(false)),
@@ -512,6 +626,8 @@ impl Drop for Reservation {
     /// between its look at the record and its write.
     fn drop(&mut self) {
         self.ending.store(true, Ordering::SeqCst);
+        // The things go first, so a job that the removal wakes finds them free.
+        self.holds = Holds::default();
         let removed = lock_dir(&dir_of_record(&self.path)).and_then(|_lock| {
             match std::fs::remove_file(&self.path) {
                 Ok(()) => Ok(()),
@@ -689,6 +805,73 @@ impl Suspension {
     }
 }
 
+/// The things of its host a reservation holds, by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Named {
+    /// The simulator devices it leases: `builds-2`.
+    pub devices: Vec<String>,
+    /// Whether it holds the Gradle lock: shared for a job that uses the
+    /// daemons, exclusive for a stop of idle ones.
+    pub gradle: bool,
+    /// How it holds the window lock.
+    pub window: Option<Access>,
+}
+
+/// What a reservation holds its host's things for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    /// A job runs with them.
+    Run,
+    /// The builds daemon looks at idle devices and daemons to stop them
+    /// (simulator_lock.rs `stop_idle`): it books nothing of its own, and each
+    /// device it holds stays booked as it was.
+    Upkeep,
+}
+
+impl Use {
+    fn word(self) -> &'static str {
+        match self {
+            Use::Run => "run",
+            Use::Upkeep => "upkeep",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Use> {
+        [Use::Run, Use::Upkeep]
+            .into_iter()
+            .find(|uses| uses.word() == word)
+    }
+}
+
+/// The word of <access> in a record: empty for none.
+fn access_word(access: Option<Access>) -> &'static str {
+    match access {
+        None => "",
+        Some(Access::Shared) => "shared",
+        Some(Access::Exclusive) => "exclusive",
+    }
+}
+
+/// The access that <word>, `access_word`'s, names; None for a word that
+/// names none of them.
+fn parse_access(word: &str) -> Option<Option<Access>> {
+    match word {
+        "" => Some(None),
+        "shared" => Some(Some(Access::Shared)),
+        "exclusive" => Some(Some(Access::Exclusive)),
+        _ => None,
+    }
+}
+
+/// The names in <field>, a record's comma-separated list.
+fn names_in(field: &str) -> Vec<String> {
+    field
+        .split(',')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// A reservation in the ledger.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held {
@@ -697,6 +880,12 @@ pub struct Held {
     pub id: String,
     pub host: String,
     pub cores: u32,
+    /// The memory its job's own processes book (bookings.rs).
+    pub memory: u64,
+    /// What it holds its things for.
+    pub uses: Use,
+    /// The things it holds.
+    pub named: Named,
     pub what: String,
     /// The worktree its job is for, when it is for one.
     pub worktree: Option<String>,
@@ -711,12 +900,18 @@ pub struct Held {
 }
 
 impl Held {
-    /// The text of its record in the ledger.
+    /// The text of its record in the ledger, whose last field is the
+    /// suspension (`suspension_in`).
     fn record(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             self.host,
             self.cores,
+            self.memory,
+            self.uses.word(),
+            self.named.devices.join(","),
+            if self.named.gradle { "1" } else { "" },
+            access_word(self.named.window),
             field(&self.what),
             field(self.worktree.as_deref().unwrap_or("")),
             field(&self.from),
@@ -741,6 +936,10 @@ pub struct Waiter {
     pub worktree: Option<String>,
     /// The cores it asks for, before a host's own cores cap them.
     pub cores: u32,
+    /// The memory its own processes book.
+    pub memory: u64,
+    /// The things it asks for.
+    pub things: Things,
     /// The hosts that can take it.
     pub hosts: Vec<String>,
 }
@@ -901,6 +1100,11 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                 [
                     host,
                     cores,
+                    memory,
+                    uses,
+                    devices,
+                    gradle,
+                    window,
                     what,
                     worktree,
                     from,
@@ -909,12 +1113,17 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     suspension,
                 ],
             ) => {
-                let (Ok(cores), Ok(started)) = (cores.parse(), started.parse()) else {
+                let (Ok(cores), Ok(memory), Ok(started)) =
+                    (cores.parse(), memory.parse(), started.parse())
+                else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
-                let (Some(priority), Some(suspension)) =
-                    (Priority::parse(priority), Suspension::parse(suspension))
-                else {
+                let (Some(priority), Some(suspension), Some(uses), Some(window)) = (
+                    Priority::parse(priority),
+                    Suspension::parse(suspension),
+                    Use::parse(uses),
+                    parse_access(window),
+                ) else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
                 ledger.reserved.push(Held {
@@ -922,6 +1131,13 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     id: id_of(&path),
                     host: host.to_string(),
                     cores,
+                    memory,
+                    uses,
+                    named: Named {
+                        devices: names_in(devices),
+                        gradle: *gradle == "1",
+                        window,
+                    },
                     what: what.to_string(),
                     worktree: (!worktree.is_empty()).then(|| worktree.to_string()),
                     from: from.to_string(),
@@ -930,10 +1146,28 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     suspension,
                 });
             }
-            (Name::Waiting { joined, number }, [priority, job, cores, what, worktree, hosts]) => {
-                let (Some(job), Some(priority), Ok(cores)) =
-                    (Job::parse(job), Priority::parse(priority), cores.parse())
-                else {
+            (
+                Name::Waiting { joined, number },
+                [
+                    priority,
+                    job,
+                    cores,
+                    memory,
+                    simulator,
+                    gradle,
+                    window,
+                    what,
+                    worktree,
+                    hosts,
+                ],
+            ) => {
+                let (Some(job), Some(priority), Ok(cores), Ok(memory), Some(window)) = (
+                    Job::parse(job),
+                    Priority::parse(priority),
+                    cores.parse(),
+                    memory.parse(),
+                    parse_access(window),
+                ) else {
                     fail!("{} is not a waiting job: {text:?}", path.display());
                 };
                 ledger.waiting.push(Waiter {
@@ -943,6 +1177,12 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     priority,
                     job,
                     cores,
+                    memory,
+                    things: Things {
+                        simulator: *simulator == "1",
+                        gradle: *gradle == "1",
+                        window,
+                    },
                     what: what.to_string(),
                     worktree: (!worktree.is_empty()).then(|| worktree.to_string()),
                     hosts: hosts.split(',').map(str::to_string).collect(),
@@ -1000,148 +1240,438 @@ pub fn unreserved(places: &Places, hosts: &[Capacity]) -> Result<Vec<(String, u3
         .collect())
 }
 
-/// What a host has for a job, given what the reservations there hold and the
-/// host's memory pressure: the one rule by which a host admits a job, which
-/// `reserve` places by and which an app build reads to pick the host it
-/// runs on (lock.rs).
+/// The memory of a host as a job reads it each time it looks for room: what
+/// the host measured now (host_room.rs), and what each warm thing there
+/// books (bookings.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HostRoom {
-    /// The host's unreserved cores.
-    pub free: u32,
-    /// Whether the unreserved cores reach `Capacity::least`.
-    pub cores: bool,
-    /// Whether the host admits a job now: no job holds a reservation there,
-    /// or its memory pressure is normal.
-    pub admits: bool,
+pub struct HostMemory {
+    pub measured: Measured,
+    pub warm: crate::bookings::Warm,
 }
 
-impl HostRoom {
-    /// What <host> has for a job that asks for <asked> cores, while
-    /// reservations hold <reserved> of its cores (None when none holds any)
-    /// and its memory pressure reads <pressure>.
-    pub fn of(host: &Capacity, reserved: Option<u32>, pressure: Pressure, asked: u32) -> HostRoom {
-        let free = host.cores.saturating_sub(reserved.unwrap_or(0));
-        HostRoom {
-            free,
-            cores: free >= host.least(asked),
-            admits: reserved.is_none() || pressure == Pressure::Normal,
+impl HostMemory {
+    /// The memory of <host> now, reached with <ssh>.
+    pub fn of(
+        places: &Places,
+        ssh: &crate::host::Ssh,
+        host: &crate::host::Host,
+    ) -> Result<HostMemory> {
+        Ok(HostMemory {
+            measured: crate::host_room::of(places, ssh, host)?,
+            warm: crate::bookings::warm(places, &host.name)?,
+        })
+    }
+}
+
+/// What one holder books on its host: its own memory, the devices it runs
+/// in, and whether it uses the Gradle daemons.
+#[derive(Clone, Copy)]
+struct Load<'a> {
+    memory: u64,
+    devices: &'a [String],
+    gradle: bool,
+}
+
+impl Held {
+    /// What it books; nothing for a stop of idle things (`Use::Upkeep`).
+    fn load(&self) -> Option<Load<'_>> {
+        (self.uses == Use::Run).then_some(Load {
+            memory: self.memory,
+            devices: &self.named.devices,
+            gradle: self.named.gradle,
+        })
+    }
+}
+
+/// What one host of an ask has now, given the reservations of the ledger
+/// and the devices builds last saw there.
+struct HostNow<'a> {
+    host: &'a Capacity,
+    memory: HostMemory,
+    /// Its unreserved cores.
+    free: u32,
+    /// Whether a reservation holds cores there.
+    busy: bool,
+    /// The reservations there.
+    held: Vec<&'a Held>,
+    /// The devices of builds there, each with whether builds last saw it
+    /// booted (simulator_log.rs `last_seen`).
+    devices: Vec<(String, bool)>,
+}
+
+impl<'a> HostNow<'a> {
+    /// What <host> has now, with <memory>, given <ledger>.
+    fn of(
+        places: &Places,
+        host: &'a Capacity,
+        ledger: &'a Ledger,
+        memory: HostMemory,
+    ) -> Result<HostNow<'a>> {
+        let held: Vec<&Held> = ledger
+            .reserved
+            .iter()
+            .filter(|held| held.host == host.host)
+            .collect();
+        Ok(HostNow {
+            host,
+            memory,
+            free: host
+                .cores
+                .saturating_sub(ledger.reserved_on().get(&host.host).copied().unwrap_or(0)),
+            busy: held.iter().any(|held| held.cores > 0),
+            held,
+            devices: crate::simulator_log::last_seen(places, &host.host)?,
+        })
+    }
+
+    /// The memory booked on the host, with <extra> besides its
+    /// reservations: each one's own memory, a running device's size for each
+    /// device one runs in, an idle device's size for each booted device none
+    /// runs in, and the Gradle daemons' size for each daemon that runs or
+    /// each holder that uses them, whichever is more.
+    fn booked(&self, extra: Option<Load>) -> u64 {
+        let loads: Vec<Load> = self
+            .held
+            .iter()
+            .filter_map(|held| held.load())
+            .chain(extra)
+            .collect();
+        let running: Vec<&str> = loads
+            .iter()
+            .flat_map(|load| load.devices.iter().map(String::as_str))
+            .collect();
+        let idle = self
+            .devices
+            .iter()
+            .filter(|(name, booted)| *booted && !running.contains(&name.as_str()))
+            .count() as u64;
+        let users = loads.iter().filter(|load| load.gradle).count() as u64;
+        let warm = &self.memory.warm;
+        loads.iter().map(|load| load.memory).sum::<u64>()
+            + warm.device_running * running.len() as u64
+            + warm.device_idle * idle
+            + warm.gradle * users.max(u64::from(self.memory.measured.gradle_daemons))
+    }
+
+    /// Whether the memory booked with <load> fits: no reservation holds
+    /// cores on the host, where a job that waited would wait while it runs
+    /// nothing, or the booked memory fits in what the host can book.
+    fn memory_fits(&self, load: Load) -> bool {
+        !self.busy || self.booked(Some(load)) <= self.memory.measured.bookable()
+    }
+
+    /// Whether a job of <cores> whose processes and things book <load> has
+    /// room: the host has the cores it starts with (`Capacity::least`) and
+    /// the memory (`memory_fits`).
+    fn fits(&self, cores: u32, load: Load) -> bool {
+        self.free >= self.host.least(cores) && self.memory_fits(load)
+    }
+
+    /// The devices any reservation there holds.
+    fn held_devices(&self) -> Vec<&str> {
+        self.held
+            .iter()
+            .flat_map(|held| held.named.devices.iter().map(String::as_str))
+            .collect()
+    }
+
+    /// The devices a job tries there, in order: the booted ones that no
+    /// reservation holds, the other ones builds knows that none holds, then
+    /// a new device of each number that names none of them, from the lowest.
+    fn devices_to_try(&self) -> impl Iterator<Item = String> + '_ {
+        let held = self.held_devices();
+        let free = |booted: bool| {
+            self.devices
+                .iter()
+                .filter(move |(name, is_booted)| {
+                    *is_booted == booted && !self.held_devices().contains(&name.as_str())
+                })
+                .map(|(name, _)| name.clone())
+        };
+        let new = (1..)
+            .map(crate::simulator::device_name)
+            .filter(move |name| {
+                !held.contains(&name.as_str())
+                    && !self.devices.iter().any(|(known, _)| known == name)
+            });
+        free(true).chain(free(false)).chain(new)
+    }
+
+    /// Whether a stop of idle things holds a booted device there, which a
+    /// job waits for rather than start a device of its own.
+    fn stop_holds_booted(&self) -> bool {
+        self.held.iter().any(|held| {
+            held.uses == Use::Upkeep
+                && held.named.devices.iter().any(|device| {
+                    self.devices
+                        .iter()
+                        .any(|(name, booted)| name == device && *booted)
+                })
+        })
+    }
+
+    /// Whether <waiter>, a job ahead of <ask>'s in line, keeps it off the
+    /// host: it waits for the host, unless it waits there for a thing that a
+    /// reservation holds and that <ask>'s job does not use (`waits_for`), so
+    /// that what the job takes leaves the waiter's wait as it is.
+    fn kept_by(&self, waiter: &Waiter, ask: &Ask) -> bool {
+        if !waiter.hosts.contains(&self.host.host) {
+            return false;
+        }
+        let waits = self.waits_for(waiter.things);
+        !((waits.window.is_some() && ask.things.window.is_none())
+            || (waits.gradle && !ask.things.gradle)
+            || (waits.simulator && !ask.things.simulator))
+    }
+
+    /// The things of <things> that a reservation holds there in a way that
+    /// keeps a job that asks for them out: the windows, held alone or wanted
+    /// alone; the Gradle lock, held by a stop of idle daemons; a booted
+    /// device, held by a stop of idle devices (`stop_holds_booted`).
+    fn waits_for(&self, things: Things) -> Things {
+        let window = things.window.filter(|access| {
+            self.held.iter().any(|held| {
+                held.named
+                    .window
+                    .is_some_and(|holds| holds == Access::Exclusive || *access == Access::Exclusive)
+            })
+        });
+        Things {
+            simulator: things.simulator && self.stop_holds_booted(),
+            gradle: things.gradle
+                && self
+                    .held
+                    .iter()
+                    .any(|held| held.uses == Use::Upkeep && held.named.gradle),
+            window,
         }
     }
+}
 
-    /// Whether the job starts on the host now.
-    pub fn starts(&self) -> bool {
-        self.cores && self.admits
+/// The lock files that processes outside the ledger hold and that a job
+/// waits for, each with the flock mode the job wanted: their release changes
+/// nothing in the ledger's folder.
+type Unrecorded = Vec<(PathBuf, libc::c_int)>;
+
+/// What a job got of a host's things, or what it waits for.
+enum Taken {
+    All(Holds),
+    Waits(Unrecorded),
+}
+
+/// Where a job goes: its host, the cores it reserves there, the things it
+/// got and the running jobs it suspends (a person's job only).
+struct Placed {
+    host: String,
+    cores: u32,
+    holds: Holds,
+    victims: Vec<Held>,
+}
+
+/// The flock mode of <access>.
+fn mode_of(access: Access) -> libc::c_int {
+    match access {
+        Access::Shared => libc::LOCK_SH,
+        Access::Exclusive => libc::LOCK_EX,
     }
 }
 
-/// What one host of an ask has for its job.
-struct Room<'a> {
-    host: &'a Capacity,
-    fit: HostRoom,
-}
-
-/// What each host of <ask> that no job ahead in line waits for (<taken>)
-/// has for the job, given the reservations of <ledger> and the memory
-/// pressure of each host (<pressures>).
-fn rooms<'a>(
-    ask: &'a Ask,
-    ledger: &Ledger,
-    pressures: &HashMap<String, Pressure>,
-    taken: &[&str],
-) -> Vec<Room<'a>> {
-    let reserved = ledger.reserved_on();
-    ask.hosts
-        .iter()
-        .filter(|host| !taken.contains(&host.host.as_str()))
-        .map(|host| {
-            let pressure = *pressures
-                .get(&host.host)
-                .expect("`read_pressures` reads every host of the ask");
-            Room {
-                host,
-                fit: HostRoom::of(
-                    host,
-                    reserved.get(&host.host).copied(),
-                    pressure,
-                    ask.cores(),
-                ),
+/// Takes on <now>'s host the things of <ask>: the window lock with its
+/// access, the Gradle lock shared, and the first device of
+/// `devices_to_try` that it can lease, then checks the memory with that
+/// device when <memory> says so. Each lock passes to the job's processes,
+/// but the Gradle lock, which frees when the job's own process ends.
+fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Result<Taken> {
+    let host = now.host.host.as_str();
+    let mut holds = Holds::default();
+    let mut unrecorded = Vec::new();
+    let used = crate::host_lock::Release::Used;
+    if let Some(access) = ask.things.window {
+        let file = places.app_window_lock_file(host);
+        match crate::host_lock::try_hold(
+            &file,
+            ask.what,
+            (access, crate::host_lock::Descriptor::Inherited, used),
+        )? {
+            Ok(held) => holds.window = Some(held),
+            Err(_) => {
+                if !now.held.iter().any(|held| held.named.window.is_some()) {
+                    unrecorded.push((file, mode_of(access)));
+                }
+                return Ok(Taken::Waits(unrecorded));
             }
-        })
-        .collect()
+        }
+    }
+    if ask.things.gradle {
+        let file = places.app_gradle_lock_file(host);
+        match crate::host_lock::try_hold(
+            &file,
+            ask.what,
+            (Access::Shared, crate::host_lock::Descriptor::Closed, used),
+        )? {
+            Ok(held) => holds.gradle = Some(held),
+            Err(_) => {
+                if !now
+                    .held
+                    .iter()
+                    .any(|held| held.uses == Use::Upkeep && held.named.gradle)
+                {
+                    unrecorded.push((file, libc::LOCK_SH));
+                }
+                return Ok(Taken::Waits(unrecorded));
+            }
+        }
+    }
+    if ask.things.simulator {
+        if now.stop_holds_booted() {
+            return Ok(Taken::Waits(unrecorded));
+        }
+        for device in now.devices_to_try() {
+            match crate::simulator_lock::try_take(
+                places,
+                host,
+                &device,
+                ask.what,
+                (crate::host_lock::Descriptor::Inherited, used),
+            )? {
+                Ok(lease) => {
+                    holds.devices.push(lease);
+                    break;
+                }
+                // A process outside the ledger leases it, such as a test run
+                // whose builds process ended.
+                Err(_) => {
+                    unrecorded.push((places.app_simulator_lock_file(host, &device), libc::LOCK_EX))
+                }
+            }
+        }
+    }
+    let devices: Vec<String> = holds
+        .devices
+        .iter()
+        .map(crate::simulator_lock::Lease::device)
+        .collect();
+    let load = Load {
+        memory: ask.memory,
+        devices: &devices,
+        gradle: ask.things.gradle,
+    };
+    if memory && !now.memory_fits(load) {
+        return Ok(Taken::Waits(unrecorded));
+    }
+    Ok(Taken::All(holds))
 }
 
-/// Where <ask> goes, out of <rooms>: the host and the cores reserved on it. A
-/// host has room when it has `Capacity::least` cores unreserved and admits
-/// the job (`Room::admits`), and the job reserves the cores it asks for, or
-/// the host's unreserved cores when they are fewer. The choice: the preferred host when
-/// it has room for the whole request, else the host with the most unreserved cores (the
-/// first of those in the order of the hosts on a tie). None when no host has
-/// room.
-fn place(ask: &Ask, rooms: &[Room]) -> Option<(String, u32)> {
-    let fitting: Vec<&Room> = rooms.iter().filter(|room| room.fit.starts()).collect();
-    let room = fitting
+/// Where <ask> goes, out of <hosts> that no job ahead in line keeps it off,
+/// and what it got there: the host, the cores reserved on it and its things.
+/// A host has room when it has `Capacity::least` cores unreserved and the
+/// memory for the job (`HostNow::fits`), and the job reserves the cores it
+/// asks for, or the host's unreserved cores when they are fewer. The job
+/// tries the preferred host first when it has room for the whole request,
+/// then the hosts with room by their unreserved cores, the most first (the
+/// first in the order of the hosts on a tie), and goes to the first whose
+/// things it gets (`take_things`). Else the lock files of the things it
+/// waits for that processes outside the ledger hold.
+fn place(
+    places: &Places,
+    ask: &Ask,
+    hosts: &[&HostNow],
+) -> Result<std::result::Result<Placed, Unrecorded>> {
+    let device = |now: &HostNow| {
+        ask.things
+            .simulator
+            .then(|| now.devices_to_try().next())
+            .flatten()
+    };
+    let mut fitting: Vec<&HostNow> = hosts
         .iter()
-        .find(|room| {
-            Some(room.host.host.as_str()) == ask.preferred
-                && room.fit.free >= room.host.request(ask.cores())
+        .copied()
+        .filter(|now| {
+            let device = device(now);
+            now.fits(
+                ask.cores(),
+                Load {
+                    memory: ask.memory,
+                    devices: device.as_slice(),
+                    gradle: ask.things.gradle,
+                },
+            )
         })
-        .or_else(|| {
-            // The first of the hosts with the most free cores.
-            fitting
-                .iter()
-                .fold(None, |best: Option<&&Room>, next| match best {
-                    Some(best) if best.fit.free >= next.fit.free => Some(best),
-                    _ => Some(next),
-                })
-        })?;
-    Some((
-        room.host.host.clone(),
-        room.host.request(ask.cores()).min(room.fit.free),
-    ))
+        .collect();
+    let whole = |now: &HostNow| {
+        Some(now.host.host.as_str()) == ask.preferred && now.free >= now.host.request(ask.cores())
+    };
+    // A stable sort keeps the order of the hosts on a tie.
+    fitting.sort_by_key(|now| (!whole(now), std::cmp::Reverse(now.free)));
+    let mut unrecorded = Vec::new();
+    for now in fitting {
+        match take_things(places, ask, now, true)? {
+            Taken::All(holds) => {
+                return Ok(Ok(Placed {
+                    host: now.host.host.clone(),
+                    cores: now.host.request(ask.cores()).min(now.free),
+                    holds,
+                    victims: Vec::new(),
+                }));
+            }
+            Taken::Waits(files) => unrecorded.extend(files),
+        }
+    }
+    Ok(Err(unrecorded))
 }
 
 /// Where a person's <ask> goes, and which running jobs it suspends to start
-/// there at once, whatever the memory pressure: for each host, the jobs that
+/// there at once, whatever the memory: for each of <hosts>, the jobs that
 /// free the cores the job's booking lacks (`fewest`), and the host that needs
 /// the fewest of them, the preferred one, then the one with the most free
-/// cores. The cores the job gets are `place`'s, on that host with the
-/// suspended jobs' cores counted as free. None when no host has the cores the
+/// cores. The job reserves the cores it asks for, or the host's cores with
+/// the suspended jobs' counted as free when they are fewer. It gets the
+/// host's things as any job does (`take_things`), and when it cannot, it
+/// suspends no job and waits for them: the lock files of the things that
+/// processes outside the ledger hold. None when no host has the cores the
 /// other jobs could free.
-fn bump(ask: &Ask, ledger: &Ledger, rooms: &[Room]) -> Option<((String, u32), Vec<Held>)> {
+fn bump(
+    places: &Places,
+    ask: &Ask,
+    ledger: &Ledger,
+    hosts: &[&HostNow],
+) -> Result<Option<std::result::Result<Placed, Unrecorded>>> {
     type Key = (usize, bool, std::cmp::Reverse<u32>);
-    let mut best: Option<(&Room, Vec<&Held>, Key)> = None;
-    for room in rooms {
-        let want = room.host.request(ask.cores());
-        let deficit = want.saturating_sub(room.fit.free);
+    let mut best: Option<(&HostNow, Vec<&Held>, Key)> = None;
+    for now in hosts {
+        let want = now.host.request(ask.cores());
+        let deficit = want.saturating_sub(now.free);
         let victims = if deficit == 0 {
             Vec::new()
         } else {
-            match fewest(ledger, &room.host.host, deficit) {
+            match fewest(ledger, &now.host.host, deficit) {
                 Some(victims) => victims,
                 None => continue,
             }
         };
         let key = (
             victims.len(),
-            Some(room.host.host.as_str()) != ask.preferred,
-            std::cmp::Reverse(room.fit.free),
+            Some(now.host.host.as_str()) != ask.preferred,
+            std::cmp::Reverse(now.free),
         );
         if best.as_ref().is_none_or(|(_, _, at)| key < *at) {
-            best = Some((room, victims, key));
+            best = Some((now, victims, key));
         }
     }
-    let (room, victims, _) = best?;
-    let gained: u32 = victims.iter().map(|held| held.cores).sum();
-    let adjusted = Room {
-        host: room.host,
-        fit: HostRoom {
-            free: room.fit.free + gained,
-            cores: true,
-            admits: true,
-        },
+    let Some((now, victims, _)) = best else {
+        return Ok(None);
     };
-    let placed = place(ask, std::slice::from_ref(&adjusted))?;
-    Some((placed, victims.into_iter().cloned().collect()))
+    let gained: u32 = victims.iter().map(|held| held.cores).sum();
+    let cores = now.host.request(ask.cores()).min(now.free + gained);
+    Ok(Some(match take_things(places, ask, now, false)? {
+        Taken::All(holds) => Ok(Placed {
+            host: now.host.host.clone(),
+            cores,
+            holds,
+            victims: victims.into_iter().cloned().collect(),
+        }),
+        Taken::Waits(files) => Err(files),
+    }))
 }
 
 /// The fewest running jobs on <host> whose cores cover <deficit>, among those
@@ -1154,7 +1684,10 @@ fn fewest<'a>(ledger: &'a Ledger, host: &str, deficit: u32) -> Option<Vec<&'a He
         .reserved
         .iter()
         .filter(|held| {
-            held.host == host && held.priority != Priority::Person && held.suspension.is_none()
+            held.host == host
+                && held.cores > 0
+                && held.priority != Priority::Person
+                && held.suspension.is_none()
         })
         .collect();
     candidates.sort_by_key(|held| {
@@ -1412,12 +1945,12 @@ impl Watch {
 
 impl Reservation {
     /// The reservation of <held>, whose record is <path> in the ledger's
-    /// folder <dir>, with its watcher on the thread that stops and continues
-    /// its commands with <stopper>.
+    /// folder <dir>, with the locks of its things (<holds>), and its watcher
+    /// on the thread that stops and continues its commands with <stopper>.
     fn start(
         dir: &Path,
         path: PathBuf,
-        held: &Held,
+        (held, holds): (&Held, Holds),
         stopper: Arc<dyn Stopper>,
         what: &str,
     ) -> Reservation {
@@ -1454,6 +1987,7 @@ impl Reservation {
             path,
             host: held.host.clone(),
             cores: held.cores,
+            holds,
             lowered,
             suspended,
             ending,
@@ -1462,49 +1996,37 @@ impl Reservation {
     }
 }
 
-/// The memory pressure of each host of <ask> now, read on all of them at
-/// once.
-fn read_pressures(ask: &Ask) -> Result<HashMap<String, Pressure>> {
+/// The memory of each host of <ask> now, read on all of them at once.
+fn read_memories(ask: &Ask) -> Result<HashMap<String, HostMemory>> {
     crate::checkout::parallel_map(ask.hosts, |host| {
-        (ask.pressure)(&host.host).map(|pressure| (host.host.clone(), pressure))
+        (ask.memory_of)(&host.host).map(|memory| (host.host.clone(), memory))
     })
     .into_iter()
     .collect()
 }
 
-/// How often a job that waits for a host's memory pressure reads it again:
-/// the pressure falls with no change to the ledger.
-const PRESSURE_POLL_SECONDS: u64 = 15;
-
-/// Joins the line, waits until a host of <ask> has room, and returns the
-/// reservation. <say> says that the job waits, at first and again each
-/// minute. Returns None when <stopped> says a takeover stopped this build
-/// while it waited. A stop signal fails the wait, and so does a host whose
-/// memory cannot be read.
+/// Joins the line, waits until a host of <ask> has room and its things, and
+/// returns the reservation. <say> says that the job waits, at first and
+/// again each minute. Returns None when <stopped> says a takeover stopped
+/// this build while it waited. A stop signal fails the wait, and so does a
+/// host whose memory cannot be read.
 pub fn reserve(
     places: &Places,
     ask: &Ask,
     say: &dyn Fn(String),
     stopped: &dyn Fn() -> bool,
 ) -> Result<Option<Reservation>> {
-    reserve_polling(
-        places,
-        ask,
-        say,
-        stopped,
-        (Duration::from_secs(PRESSURE_POLL_SECONDS), STOP_WITHIN),
-    )
+    reserve_stopping_within(places, ask, say, stopped, STOP_WITHIN)
 }
 
-/// `reserve`, reading the memory pressure of a host that keeps the job waiting
-/// again every <poll>, and giving up on a suspended job that has not stopped
-/// within <stop_within>.
-fn reserve_polling(
+/// `reserve`, giving up on a suspended job that has not stopped within
+/// <stop_within>.
+fn reserve_stopping_within(
     places: &Places,
     ask: &Ask,
     say: &dyn Fn(String),
     stopped: &dyn Fn() -> bool,
-    (poll, stop_within): (Duration, Duration),
+    stop_within: Duration,
 ) -> Result<Option<Reservation>> {
     if ask.hosts.is_empty() {
         fail!("no host can take {}", ask.what);
@@ -1516,13 +2038,18 @@ fn reserve_polling(
     let joined = crate::job_claim::now_nanos();
     let waiting = dir.join(format!("waiting.{joined:040}.{pid}.{number}"));
     let hosts: Vec<&str> = ask.hosts.iter().map(|host| host.host.as_str()).collect();
+    let flag = |on: bool| if on { "1" } else { "0" };
     crate::whole_file::write(
         &waiting,
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             ask.standing.priority.word(),
             ask.job.word(),
             ask.cores(),
+            ask.memory,
+            flag(ask.things.simulator),
+            flag(ask.things.gradle),
+            access_word(ask.things.window),
             field(ask.what),
             field(ask.worktree.unwrap_or("")),
             hosts.join(",")
@@ -1538,9 +2065,9 @@ fn reserve_polling(
         // The watch starts before the ledger is read, so a change made after
         // the reading wakes the wait.
         let change = crate::lock_wake::Change::start(&dir)?;
-        let pressures = read_pressures(ask)?;
+        let memories = read_memories(ask)?;
         let exits: Vec<i32>;
-        let for_pressure: bool;
+        let unrecorded: Unrecorded;
         let booked: Option<(Reservation, Vec<Held>)>;
         {
             let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
@@ -1551,85 +2078,103 @@ fn reserve_polling(
                 .iter()
                 .filter(|waiter| waiter.order() < mine)
                 .collect();
-            let taken: Vec<&str> = ahead
+            let mut now = Vec::new();
+            for host in ask.hosts {
+                let memory = *memories
+                    .get(&host.host)
+                    .expect("`read_memories` reads every host of the ask");
+                now.push(HostNow::of(places, host, &ledger, memory)?);
+            }
+            let open: Vec<&HostNow> = now
                 .iter()
-                .flat_map(|waiter| waiter.hosts.iter().map(String::as_str))
+                .filter(|now| !ahead.iter().any(|waiter| now.kept_by(waiter, ask)))
                 .collect();
-            let rooms = rooms(ask, &ledger, &pressures, &taken);
             // Read under the ledger's lock, which `pause::set` takes too, so
             // a job that waits in line when builds is paused books nothing.
             // A person's job runs through the pause.
             let paused = crate::pause::read(places)?;
             let chosen = if paused.is_some() && !ask.standing.person {
-                None
+                Err(Vec::new())
             } else if ask.standing.person {
-                bump(ask, &ledger, &rooms)
+                match bump(places, ask, &ledger, &now.iter().collect::<Vec<_>>())? {
+                    Some(placed) => placed,
+                    None => Err(Vec::new()),
+                }
             } else {
-                place(ask, &rooms).map(|placed| (placed, Vec::new()))
+                place(places, ask, &open)?
             };
-            if let Some(((host, cores), victims)) = chosen {
-                let path = dir.join(format!("reserved.{pid}.{number}"));
-                let id = format!("{pid}.{number}");
-                // The suspended jobs first: a failure on the way leaves marks
-                // that name no reservation, which count for nothing.
-                for victim in &victims {
-                    let marked = Held {
-                        suspension: Some(Suspension::Asked { by: id.clone() }),
-                        ..victim.clone()
-                    };
-                    crate::whole_file::write(
-                        &dir.join(format!("reserved.{}", victim.id)),
-                        marked.record(),
-                    )?;
-                }
-                let held = Held {
-                    pid: pid as i32,
-                    id,
-                    host: host.clone(),
+            match chosen {
+                Ok(Placed {
+                    host,
                     cores,
-                    what: ask.what.to_string(),
-                    worktree: ask.worktree.map(str::to_string),
-                    from: ask.booking.from.clone(),
-                    priority: ask.standing.priority,
-                    started: crate::job_claim::now_nanos(),
-                    suspension: None,
-                };
-                crate::whole_file::write(&path, held.record())?;
-                let reservation =
-                    Reservation::start(&dir, path, &held, (ask.stopper)(&host), ask.what);
-                booked = Some((reservation, victims));
-                exits = Vec::new();
-                for_pressure = false;
-            } else {
-                let now = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
-                if said.is_none_or(|at| now - at >= SAY_EVERY_SECONDS)
-                    || paused.is_some() != said_paused
-                {
-                    said = Some(now);
-                    said_paused = paused.is_some();
-                    if let Some(pause) = &paused {
-                        say(format!("{}: {}", ask.what, pause.line()));
-                    } else {
-                        say(format!(
-                            "{}: {} ahead in line, and no host has {} unreserved and a normal memory pressure to take it ({})",
-                            ask.what,
-                            ahead.len(),
-                            crate::text::counted(
-                                ask.hosts
-                                    .iter()
-                                    .map(|host| host.least(ask.cores()))
-                                    .min()
-                                    .unwrap_or(1) as usize,
-                                "core",
-                                "cores"
-                            ),
-                            describe(ask.hosts, &ledger, Some(&pressures))
-                        ));
+                    holds,
+                    victims,
+                }) => {
+                    let path = dir.join(format!("reserved.{pid}.{number}"));
+                    let id = format!("{pid}.{number}");
+                    // The suspended jobs first: a failure on the way leaves
+                    // marks that name no reservation, which count for nothing.
+                    for victim in &victims {
+                        let marked = Held {
+                            suspension: Some(Suspension::Asked { by: id.clone() }),
+                            ..victim.clone()
+                        };
+                        crate::whole_file::write(
+                            &dir.join(format!("reserved.{}", victim.id)),
+                            marked.record(),
+                        )?;
                     }
+                    let held = Held {
+                        pid: pid as i32,
+                        id,
+                        host: host.clone(),
+                        cores,
+                        memory: ask.memory,
+                        uses: Use::Run,
+                        named: holds.named(ask.things.window),
+                        what: ask.what.to_string(),
+                        worktree: ask.worktree.map(str::to_string),
+                        from: ask.booking.from.clone(),
+                        priority: ask.standing.priority,
+                        started: crate::job_claim::now_nanos(),
+                        suspension: None,
+                    };
+                    crate::whole_file::write(&path, held.record())?;
+                    let reservation = Reservation::start(
+                        &dir,
+                        path,
+                        (&held, holds),
+                        (ask.stopper)(&host),
+                        ask.what,
+                    );
+                    booked = Some((reservation, victims));
+                    exits = Vec::new();
+                    unrecorded = Vec::new();
                 }
-                booked = None;
-                exits = ledger.reserved.iter().map(|held| held.pid).collect();
-                for_pressure = rooms.iter().any(|room| room.fit.cores && !room.fit.admits);
+                Err(files) => {
+                    let now_seconds = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
+                    if said.is_none_or(|at| now_seconds - at >= SAY_EVERY_SECONDS)
+                        || paused.is_some() != said_paused
+                    {
+                        said = Some(now_seconds);
+                        said_paused = paused.is_some();
+                        if let Some(pause) = &paused {
+                            say(format!("{}: {}", ask.what, pause.line()));
+                        } else {
+                            say(format!(
+                                "{}: {} ahead in line, and no host has room for it and the things it uses ({}; it books {} of memory{})",
+                                ask.what,
+                                ahead.len(),
+                                describe(&ledger, &now.iter().map(Shown::of).collect::<Vec<_>>()),
+                                crate::text::human_bytes(ask.memory),
+                                things_words(ask.things)
+                            ));
+                        }
+                    }
+                    booked = None;
+                    exits = ledger.reserved.iter().map(|held| held.pid).collect();
+                    unrecorded = files;
+                }
             }
         }
         if let Some((reservation, victims)) = booked {
@@ -1657,36 +2202,245 @@ fn reserve_polling(
             }
             return Ok(Some(reservation));
         }
-        let deadline = for_pressure.then(|| std::time::Instant::now() + poll);
-        if !change.wait(&exits, ask.what, stopped, deadline)? {
+        for (file, mode) in &unrecorded {
+            change.watch_lock(file, *mode)?;
+        }
+        if !change.wait(&exits, ask.what, stopped, None)? {
             return Ok(None);
         }
     }
 }
 
-/// Each of <hosts> with its reserved and total cores, its memory pressure
-/// when the caller read it (<pressures>), and what holds the cores: "m1 has 8
-/// of 10 cores reserved, and its memory pressure is normal (bae's mac-1, step
-/// test: 4 cores from `cores step test 4`)".
-fn describe(
-    hosts: &[Capacity],
-    ledger: &Ledger,
-    pressures: Option<&HashMap<String, Pressure>>,
-) -> String {
-    let reserved = ledger.reserved_on();
-    hosts
+/// The words after a job's memory that name the things it uses: ", and a
+/// simulator device, the Gradle daemons and the windows".
+fn things_words(things: Things) -> String {
+    let named: Vec<String> = [
+        things.simulator.then_some("a simulator device"),
+        things.gradle.then_some("the Gradle daemons"),
+        things.window.map(|access| match access {
+            Access::Shared => "the windows, shared",
+            Access::Exclusive => "the windows alone",
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::to_string)
+    .collect();
+    if named.is_empty() {
+        String::new()
+    } else {
+        format!(", and uses {}", crate::text::and_list(&named))
+    }
+}
+
+/// Holds the things of <host> that the builds daemon's stop of idle devices
+/// and daemons (<what>) looks at, when no job holds or waits for them: each
+/// of the <devices> that no reservation holds and no other process leases,
+/// and the Gradle lock exclusively when <gradle> says so. It holds no device
+/// while a job waits for one there, and not the Gradle lock while a job uses
+/// the daemons or waits for them. The reservation, of `Use::Upkeep`, names
+/// what it holds, books nothing, and lets each lock go as it drops, keeping
+/// the time of its last use.
+pub fn hold_free(
+    places: &Places,
+    host: &str,
+    what: &str,
+    devices: &[String],
+    gradle: bool,
+) -> Result<Reservation> {
+    let (dir, lock) = open(places)?;
+    let ledger = read_locked(&dir, &lock)?;
+    let wanted = |thing: fn(&Things) -> bool| {
+        ledger
+            .waiting
+            .iter()
+            .any(|waiter| thing(&waiter.things) && waiter.hosts.iter().any(|name| name == host))
+    };
+    let held_here: Vec<&Held> = ledger
+        .reserved
         .iter()
-        .map(|host| {
+        .filter(|held| held.host == host)
+        .collect();
+    let looked = (
+        crate::host_lock::Descriptor::Closed,
+        crate::host_lock::Release::Looked,
+    );
+    let mut holds = Holds::default();
+    if !wanted(|things| things.simulator) {
+        for device in devices {
+            if held_here
+                .iter()
+                .any(|held| held.named.devices.contains(device))
+            {
+                continue;
+            }
+            if let Ok(lease) = crate::simulator_lock::try_take(places, host, device, what, looked)?
+            {
+                holds.devices.push(lease);
+            }
+        }
+    }
+    if gradle
+        && !wanted(|things| things.gradle)
+        && !held_here.iter().any(|held| held.named.gradle)
+        && let Ok(held) = crate::host_lock::try_hold(
+            &places.app_gradle_lock_file(host),
+            what,
+            (Access::Exclusive, looked.0, looked.1),
+        )?
+    {
+        holds.gradle = Some(held);
+    }
+    let pid = std::process::id();
+    let number = MADE.fetch_add(1, Ordering::SeqCst);
+    let path = dir.join(format!("reserved.{pid}.{number}"));
+    let held = Held {
+        pid: pid as i32,
+        id: format!("{pid}.{number}"),
+        host: host.to_string(),
+        cores: 0,
+        memory: 0,
+        uses: Use::Upkeep,
+        named: holds.named(None),
+        what: what.to_string(),
+        worktree: None,
+        from: "the stop of idle devices and daemons".to_string(),
+        priority: Priority::Normal,
+        started: crate::job_claim::now_nanos(),
+        suspension: None,
+    };
+    crate::whole_file::write(&path, held.record())?;
+    Ok(Reservation {
+        path,
+        host: host.to_string(),
+        cores: 0,
+        holds,
+        suspended: Arc::new(Suspended::default()),
+        lowered: false,
+        ending: Arc::new(AtomicBool::new(false)),
+        watcher: None,
+    })
+}
+
+/// What a host has for a step now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// Its unreserved cores.
+    pub free: u32,
+    /// The fewest cores a step starts with there (`Capacity::least`).
+    pub least: u32,
+    /// The memory builds can book there that no job or warm thing books.
+    pub unbooked: u64,
+    /// Whether a reservation holds cores there: a host where none does
+    /// takes a job whatever its memory.
+    pub busy: bool,
+}
+
+impl Room {
+    /// Whether a step whose processes and things book <memory> starts on
+    /// the host now, as `reserve` admits it.
+    pub fn fits(&self, memory: u64) -> bool {
+        self.free >= self.least && (!self.busy || memory <= self.unbooked)
+    }
+
+    /// Whether a build's next step starts on the host now. A build picks its
+    /// host before it knows each step's booking, so it asks for the fewest
+    /// cores any step starts with (`LEAST`) and the least memory a job books
+    /// with no record (bookings.rs `LEAST`).
+    pub fn admits_a_step(&self) -> bool {
+        self.fits(crate::bookings::LEAST)
+    }
+
+    /// The words that say what the host has, after "it has".
+    pub fn words(&self) -> String {
+        format!(
+            "{} cores unreserved and {} of memory unbooked",
+            self.free,
+            crate::text::human_bytes(self.unbooked)
+        )
+    }
+}
+
+/// What <host>, reached with <ssh>, which has <cores> cores, has for a step
+/// now: the record's cores and memory there, as `reserve` reads them.
+pub fn room(
+    places: &Places,
+    ssh: &crate::host::Ssh,
+    host: &crate::host::Host,
+    cores: u32,
+) -> Result<Room> {
+    let memory = HostMemory::of(places, ssh, host)?;
+    let capacity = Capacity {
+        host: host.name.clone(),
+        cores,
+    };
+    let ledger = read(places)?;
+    let now = HostNow::of(places, &capacity, &ledger, memory)?;
+    Ok(Room {
+        free: now.free,
+        least: capacity.least(LEAST),
+        unbooked: memory.measured.bookable().saturating_sub(now.booked(None)),
+        busy: now.busy,
+    })
+}
+
+/// What one host's line says: the host's cores, and when it was read, its
+/// memory and what is booked of it.
+struct Shown<'a> {
+    host: &'a Capacity,
+    memory: Option<(u64, u64)>,
+}
+
+impl<'a> Shown<'a> {
+    fn of(now: &HostNow<'a>) -> Shown<'a> {
+        Shown {
+            host: now.host,
+            memory: Some((now.booked(None), now.memory.measured.bookable())),
+        }
+    }
+}
+
+/// Each host of <shown> with its reserved and total cores, the memory booked
+/// of what it can book when the caller read it, and what holds them: "m1 has
+/// 8 of 10 cores reserved and 30.1G of its 52.0G of bookable memory booked
+/// (bae's mac-1, step test: 4 cores from `cores step test 4`, 2.0G, and
+/// builds-1)".
+fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
+    let reserved = ledger.reserved_on();
+    shown
+        .iter()
+        .map(|shown| {
+            let host = shown.host;
             let holders: Vec<String> = ledger
                 .reserved
                 .iter()
                 .filter(|held| held.host == host.host)
                 .map(|held| {
+                    let things: Vec<String> = held
+                        .named
+                        .devices
+                        .iter()
+                        .cloned()
+                        .chain(held.named.gradle.then(|| "the Gradle daemons".to_string()))
+                        .chain(held.named.window.map(|_| "the windows".to_string()))
+                        .collect();
                     format!(
-                        "{}: {} from {}{}",
+                        "{}: {}{}{}",
                         held.what,
-                        crate::text::counted(held.cores as usize, "core", "cores"),
-                        held.from,
+                        match held.uses {
+                            Use::Run => format!(
+                                "{} from {}, {}",
+                                crate::text::counted(held.cores as usize, "core", "cores"),
+                                held.from,
+                                crate::text::human_bytes(held.memory)
+                            ),
+                            Use::Upkeep => "no cores".to_string(),
+                        },
+                        if things.is_empty() {
+                            String::new()
+                        } else {
+                            format!(", and {}", crate::text::and_list(&things))
+                        },
                         match &held.suspension {
                             Some(suspension) => format!(
                                 ", suspended until {} ends",
@@ -1707,8 +2461,12 @@ fn describe(
                 host.host,
                 reserved.get(&host.host).copied().unwrap_or(0),
                 host.cores,
-                match pressures.and_then(|pressures| pressures.get(&host.host)) {
-                    Some(pressure) => format!(", and its memory pressure is {}", pressure.word()),
+                match shown.memory {
+                    Some((booked, bookable)) => format!(
+                        " and {} of its {} of bookable memory booked",
+                        crate::text::human_bytes(booked),
+                        crate::text::human_bytes(bookable)
+                    ),
                     None => String::new(),
                 },
                 if holders.is_empty() {
@@ -1722,9 +2480,9 @@ fn describe(
         .join("; ")
 }
 
-/// The lines that say, for each of <hosts>, how many of its cores and how
-/// much memory are reserved and by what, and which jobs wait for it: for
-/// `builds host list` and health.
+/// The lines that say, for each of <hosts>, how many of its cores are
+/// reserved, what holds them and its things, and which jobs wait for it:
+/// for `builds host list` and health.
 pub fn lines(places: &Places, hosts: &[Capacity]) -> Result<Vec<String>> {
     // The commands that print it (`health`, `host list`) hold no state use, so
     // they fail on a ledger that an install moved.
@@ -1739,8 +2497,7 @@ pub fn lines(places: &Places, hosts: &[Capacity]) -> Result<Vec<String>> {
     let ledger = read(places)?;
     let mut lines = Vec::new();
     for host in hosts {
-        let capacity = std::slice::from_ref(host);
-        let mut line = describe(capacity, &ledger, None);
+        let mut line = describe(&ledger, &[Shown { host, memory: None }]);
         let waiting: Vec<String> = ledger
             .waiting
             .iter()

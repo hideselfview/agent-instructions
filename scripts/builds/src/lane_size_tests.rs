@@ -20,6 +20,8 @@ impl World {
         std::fs::create_dir_all(places.root.join("demo")).unwrap();
         std::fs::create_dir_all(&places.home).unwrap();
         std::fs::create_dir_all(scratch.dir.join("host-home/dev")).unwrap();
+        // The host's builds, which says how much memory the host has.
+        crate::testing::host_builds(&scratch.dir.join("host-home"), "exit 0");
         std::fs::write(places.app_checkouts_file("demo", Lane::ANDROID), android).unwrap();
         let program = scratch.dir.join("ssh");
         crate::testing::executable(

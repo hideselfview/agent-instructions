@@ -15,12 +15,12 @@ fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
     let joined = now - 3 * 60_000_000_000;
     std::fs::write(
         dir.join(format!("waiting.{joined:040}.{pid}.0")),
-        "normal\txcodebuild\t4\tbae's mac-1, step test\t/d/side-25\tm1,m2\n",
+        "normal\txcodebuild\t4\t2097152000\t0\t0\t\tbae's mac-1, step test\t/d/side-25\tm1,m2\n",
     )
     .unwrap();
     std::fs::write(
         dir.join(format!("reserved.{pid}.1")),
-        "m1\t2\tbuilds cargo test in /d/side-25\t/d/side-25\t`--cores 2`\tnormal\t100\t\n",
+        "m1\t2\t4404019200\trun\t\t\t\tbuilds cargo test in /d/side-25\t/d/side-25\t`--cores 2`\tnormal\t100\t\n",
     )
     .unwrap();
     let ledger = crate::reservations::read(&places).unwrap();

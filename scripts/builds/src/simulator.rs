@@ -2,11 +2,11 @@
 //! lane whose platform uses the simulator (app_platform.rs) run in. builds
 //! help (DISK, iOS simulators) keeps one iOS runtime on a Mac, the read-only
 //! image every device boots from, so a host that can take such runs has
-//! exactly one iOS runtime. builds keeps `device_count` devices on it, named
-//! `builds-1` to `builds-<n>`, each of the device type the repo's
-//! `.app-build` names (`simulator <app> <device type id>`, app_config.rs),
-//! and each run leases one (simulator_lock.rs), so runs on one host go at
-//! once, each in a device of its own.
+//! exactly one iOS runtime. builds keeps devices on it named `builds-1`,
+//! `builds-2` and on, each of the device type the repo's `.app-build` names
+//! (`simulator <app> <device type id>`, app_config.rs), and each run leases
+//! one (simulator_lock.rs), so runs on one host go at once, each in a device
+//! of its own, as many as the host's memory books (reservations.rs).
 //!
 //! Holding its lease, before a run, builds reads the host's runtimes and
 //! devices, and `plan` decides what to do with no side effects: use the
@@ -47,10 +47,6 @@ use crate::fail;
 use crate::fail::Result;
 use crate::host::sh_quote;
 use crate::simulator_log::{Change, Log};
-
-/// The cores a host needs for each device builds keeps on it: a device used
-/// 3.4 cores at a scene's launch on 2026-11-29. A job books fewer.
-const DEVICE_CORES: u64 = 4;
 
 /// The command that lists a host's simulator runtimes.
 pub const RUNTIMES: &str = "xcrun simctl list runtimes --json";
@@ -114,23 +110,6 @@ pub fn device_number(name: &str) -> Option<usize> {
         .then(|| number.parse().ok())
         .flatten()
         .filter(|number| *number > 0)
-}
-
-/// The memory of a device: a host keeps one for each of this many bytes.
-const DEVICE_MEMORY: u64 = 16 << 30;
-
-/// The most devices builds keeps on a host with <cores> cores: one for each
-/// `DEVICE_CORES` of them, and at least one.
-pub fn most_devices(cores: u32) -> usize {
-    (u64::from(cores) / DEVICE_CORES).max(1) as usize
-}
-
-/// How many devices builds keeps on a host with <cores> cores and <memory>
-/// bytes of memory: one for each `DEVICE_CORES` of its cores and each
-/// `DEVICE_MEMORY` of its memory, the fewer of the two, and at least one. The
-/// memory is a fixed fact of the host, like its cores, and books nothing.
-pub fn device_count(cores: u32, memory: u64) -> usize {
-    most_devices(cores).min((memory / DEVICE_MEMORY).max(1) as usize)
 }
 
 /// The variable that gives a run the id of the booted device.
@@ -685,11 +664,6 @@ pub fn booted(run: &mut dyn FnMut(&str, &str) -> Result<String>, log: &Log) -> R
     Ok(listed.into_iter().filter(|device| device.booted).collect())
 }
 
-/// The names of <devices>.
-pub fn names(devices: &[Device]) -> Vec<String> {
-    devices.iter().map(|device| device.name.clone()).collect()
-}
-
 /// Boots the device <name>, whose id is <udid> and which is shut down, for
 /// the run that leased it, and returns once it has booted and its
 /// `launchd_sim` runs `NICE` below where it started, with <run> as for
@@ -841,17 +815,14 @@ pub struct Setup {
     pub delete_devices: Vec<String>,
     /// The images of the other iOS runtimes, by id.
     pub delete_images: Vec<String>,
-    /// builds' devices numbered past the host's count, by id.
-    pub retire_devices: Vec<String>,
 }
 
 /// What `builds host setup` does on a host with <images> and <devices> to
-/// leave it with the iOS runtime <build> and builds' <count> devices:
-/// install that build when no image is of it, delete every other iOS image
-/// and the devices on one, and delete each device of builds' it no longer
-/// keeps. A device on a runtime id that the kept image also has stays,
-/// since another build of the same iOS version has the same runtime id.
-pub fn setup_plan(images: &[Image], devices: &[Device], build: &str, count: usize) -> Setup {
+/// leave it with the iOS runtime <build>: install that build when no image
+/// is of it, and delete every other iOS image and the devices on one. A
+/// device on a runtime id that the kept image also has stays, since another
+/// build of the same iOS version has the same runtime id.
+pub fn setup_plan(images: &[Image], devices: &[Device], build: &str) -> Setup {
     let ios: Vec<&Image> = images
         .iter()
         .filter(|image| image.platform == IMAGE_PLATFORM)
@@ -873,14 +844,6 @@ pub fn setup_plan(images: &[Image], devices: &[Device], build: &str, count: usiz
         .collect();
     Setup {
         download: kept.is_none(),
-        retire_devices: devices
-            .iter()
-            .filter(|device| {
-                device_number(&device.name).is_some_and(|number| number > count)
-                    && !delete_devices.contains(&device.udid)
-            })
-            .map(|device| device.udid.clone())
-            .collect(),
         delete_devices,
         delete_images: others
             .iter()
@@ -898,14 +861,14 @@ pub fn setup_plan(images: &[Image], devices: &[Device], build: &str, count: usiz
 /// its Xcode chooses for the SDK, checks that the host has it, moves the
 /// data of each of builds' devices that keeps it in the home folder to
 /// <root>, the host's builds root, by deleting and creating the device again
-/// under its lease, and then removes the host's record of having no runtime
-/// it can use. When a run leases such a device, setup moves the others and
-/// then fails naming it, keeping the record, since a run on that device
-/// would fail. Returns what it says about the host.
+/// while the host's record holds it (reservations.rs `hold_free`), and then
+/// removes the host's record of having no runtime it can use. When a run
+/// leases such a device, or waits for one, setup moves the others and then
+/// fails naming it, keeping the record, since a run on that device would
+/// fail. Returns what it says about the host.
 pub fn set_up(
     places: &crate::places::Places,
     name: &str,
-    cores: u32,
     at_terminal: bool,
     root: &BuildsRoot,
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
@@ -916,14 +879,12 @@ pub fn set_up(
         &run(INDEX, "reading Apple's index of simulator runtimes")?,
         &choice.sdk_build,
     )?;
-    let count = device_count(cores, crate::host_memory::total_bytes(run)?);
     let log = Log::new(places, name, "`builds host setup`");
     let devices = read_devices(run, &log)?;
     let plan = setup_plan(
         &images(&run(IMAGES, "reading the host's simulator runtime images")?)?,
         &devices,
         &build,
-        count,
     );
     let mut did = Vec::new();
     if plan.download {
@@ -953,25 +914,6 @@ pub fn set_up(
             &format!("xcrun simctl runtime delete {}", sh_quote(image)),
             "deleting another iOS simulator runtime",
         )?;
-    }
-    for udid in &plan.retire_devices {
-        delete(
-            run,
-            &log,
-            root,
-            listed(&devices, udid),
-            "builds no longer keeps a device of that number on the host",
-        )?;
-    }
-    if !plan.retire_devices.is_empty() {
-        did.push(format!(
-            "deleted {} builds no longer keeps",
-            crate::text::counted(
-                plan.retire_devices.len(),
-                "simulator device",
-                "simulator devices"
-            )
-        ));
     }
     if !plan.delete_images.is_empty() {
         did.push(format!(
@@ -1021,7 +963,6 @@ pub fn set_up(
         device_number(&device.name).is_some()
             && device.runtime == runtime.identifier
             && !plan.delete_devices.contains(&device.udid)
-            && !plan.retire_devices.contains(&device.udid)
     });
     let mut moved = Vec::new();
     let mut held = Vec::new();
@@ -1029,31 +970,38 @@ pub fn set_up(
         if is_linked(run, root, &device.name, &device.udid)? {
             continue;
         }
-        match crate::simulator_lock::try_take(
+        let hold = crate::reservations::hold_free(
             places,
             name,
-            &device.name,
             "`builds host setup`, which moves the device's data to the build volume",
-        )? {
-            Ok(_lease) => {
-                delete(
-                    run,
-                    &log,
-                    root,
-                    device,
-                    "setup creates it again with its data on the build volume",
-                )?;
-                create(
-                    run,
-                    &log,
-                    root,
-                    (&device.name, &device.device_type, &runtime),
-                    "setup moves its data to the build volume",
-                )?;
-                moved.push(device.name.clone());
-            }
-            Err(holder) => held.push(format!("{} ({holder} leases it)", device.name)),
+            std::slice::from_ref(&device.name),
+            false,
+        )?;
+        if hold.devices().is_empty() {
+            held.push(
+                match crate::simulator_lock::holder(places, name, &device.name)? {
+                    Some(holder) => format!("{} ({holder} leases it)", device.name),
+                    // `hold_free` leaves every device while a run waits for one.
+                    None => format!("{} (a run waits for a device)", device.name),
+                },
+            );
+            continue;
         }
+        delete(
+            run,
+            &log,
+            root,
+            device,
+            "setup creates it again with its data on the build volume",
+        )?;
+        create(
+            run,
+            &log,
+            root,
+            (&device.name, &device.device_type, &runtime),
+            "setup moves its data to the build volume",
+        )?;
+        moved.push(device.name.clone());
     }
     if !moved.is_empty() {
         did.push(format!(
@@ -1063,7 +1011,7 @@ pub fn set_up(
     }
     if !held.is_empty() {
         fail!(
-            "{}{} still keeps the data of {} in the home folder, since a run leases each: run `builds host setup {name}` again once it ends",
+            "{}{} still keeps the data of {} in the home folder, since a run uses each: run `builds host setup {name}` again once it ends",
             if did.is_empty() {
                 String::new()
             } else {
@@ -1078,14 +1026,10 @@ pub fn set_up(
         crate::host::Refused::AppBuilds(crate::host::AppFault::Simulator),
         name,
     )?;
-    let runs = format!(
-        "runs {} at once, each in a simulator device of its own",
-        crate::text::counted(count, "iOS run", "iOS runs")
-    );
     Ok(if did.is_empty() {
-        format!("has one iOS simulator runtime, {build}, the build its Xcode chose, and {runs}")
+        format!("has one iOS simulator runtime, {build}, the build its Xcode chose")
     } else {
-        format!("{}; {runs}", did.join("; "))
+        did.join("; ")
     })
 }
 

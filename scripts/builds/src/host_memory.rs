@@ -1,12 +1,10 @@
 //! A host's memory, which the probe script (host.rs) reads: the kernel's
-//! memory pressure level, which `read` reads to decide whether a host admits
-//! a new job (reservations.rs), and the free share and swap in use, which
-//! health and the host samples only report, and its size, a fixed fact of the
-//! host that sets how many simulator devices it keeps (simulator.rs).
+//! memory pressure level, the free share and swap in use, and its size, which
+//! health and the host samples report. Whether a host admits a job is the
+//! memory its record books (reservations.rs, host_room.rs).
 
 use crate::fail;
 use crate::fail::Result;
-use crate::host::{Host, Ssh};
 
 /// A host's memory pressure level, numbered 1, 2 and 4 as macOS's kernel
 /// numbers its own (`kern.memorystatus_vm_pressure_level`); on Linux the
@@ -126,36 +124,6 @@ impl Memory {
             swap_used_mib: 0.0,
             pressure: Pressure::Normal,
         }
-    }
-}
-
-/// What a host runs to print its memory: the platform's lines, which set `os`,
-/// then `SCRIPT`.
-fn script() -> String {
-    format!("{}\n{SCRIPT}", crate::host_platform::SCRIPT)
-}
-
-/// The memory of a host in bytes, which <run> reads by running the memory
-/// script on the host and returning what it printed.
-pub fn total_bytes(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<u64> {
-    Ok(Memory::parse(&run(&script(), "reading the host's memory")?)?.total_bytes)
-}
-
-/// The memory pressure level of <host> now, which a host that admits a new
-/// job reads (reservations.rs). A test's stand-in system has no memory of its
-/// own, so this Mac reads normal there.
-pub fn read(ssh: &Ssh, host: &Host) -> Result<Pressure> {
-    if host.target.is_none() && ssh.system().is_stand_in() {
-        return Ok(Pressure::Normal);
-    }
-    let what = format!("reading the memory of {}", crate::host::place(&host.name));
-    let said = match crate::host::output_at(ssh, host, &script(), &what) {
-        Ok(said) => said,
-        Err(error) => fail!("{error}"),
-    };
-    match Memory::parse(&said) {
-        Ok(memory) => Ok(memory.pressure),
-        Err(error) => fail!("{what}: {}", error.text()),
     }
 }
 

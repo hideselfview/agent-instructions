@@ -519,7 +519,7 @@ pub fn choose(
         ssh,
         &hosts,
         (placing.standing, placing.what, placing.worktree),
-        placing.booking,
+        (placing.booking, reservations::Things::default()),
         preferred,
         say,
     )?;
@@ -535,8 +535,8 @@ pub fn choose(
     Ok((choice, reserved))
 }
 
-/// Reserves a cargo job's cores and memory on one of <hosts>, each with the
-/// cores it has, waiting in line for room (reservations.rs): the preferred
+/// Reserves a cargo job's cores and memory, and <things>, on one of <hosts>,
+/// each with the cores it has, waiting in line for room (reservations.rs): the preferred
 /// host while it has room for the whole job, else the host with the most
 /// unreserved cores. <priority> and <what> say where the job stands in line
 /// and name it for the lines that say who holds cores.
@@ -545,7 +545,7 @@ pub fn reserve_among(
     ssh: &Ssh,
     hosts: &[(Host, u32)],
     (standing, what, worktree): (reservations::Standing, &str, Option<&str>),
-    booking: &reservations::Booking,
+    (booking, things): (&reservations::Booking, reservations::Things),
     preferred: Option<&str>,
     say: &dyn Fn(String),
 ) -> Result<reservations::Reservation> {
@@ -568,12 +568,14 @@ pub fn reserve_among(
         &reservations::Ask {
             job: reservations::Job::Cargo,
             booking,
+            memory: crate::bookings::by_hand(reservations::Job::Cargo),
+            things,
             standing,
             what,
             worktree,
             hosts: &capacities,
             preferred,
-            pressure: &|name| crate::host_memory::read(ssh, asked_host(name)),
+            memory_of: &|name| reservations::HostMemory::of(places, ssh, asked_host(name)),
             stopper: &|name| crate::job_signal::Over::on(places, ssh, asked_host(name)),
         },
         say,

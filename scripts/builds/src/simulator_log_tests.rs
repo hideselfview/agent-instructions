@@ -43,10 +43,18 @@ fn a_device_another_process_shut_down_is_logged_with_the_run_that_leased_it() {
         at(0),
     )
     .unwrap();
-    let _lease =
-        crate::simulator_lock::try_take(&places, "m1", "builds-1", "bae's ios-1, step shots")
-            .unwrap()
-            .unwrap();
+    let _lease = crate::simulator_lock::try_take(
+        &places,
+        "m1",
+        "builds-1",
+        "bae's ios-1, step shots",
+        (
+            crate::host_lock::Descriptor::Inherited,
+            crate::host_lock::Release::Used,
+        ),
+    )
+    .unwrap()
+    .unwrap();
     // xcodebuild shuts builds-1 down; the person's own device changes too,
     // and builds leaves it alone.
     log.saw(

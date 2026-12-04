@@ -655,8 +655,8 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
   cores <kind> <name> <N>
                     the cores a job books, 1, 2 or 4: `cores step <step>`,
                     `cores test <app>[:<program>]` and `cores shots <app>`
-                    (for each simulator device) for each step, test line and
-                    shots line, which need one, and `cores cargo
+                    for each step, test line and shots line, which need one,
+                    and `cores cargo
                     <subcommand>`, `cores lake <subcommand>` and `cores
                     remote <program>` for `builds cargo`, `builds lake` and
                     `builds remote run` in the repo
@@ -987,8 +987,8 @@ or 4, the number that the repo's `.app-build` lists for the job's kind (`cores`
 lines, APP BUILDS) or that the caller passes with `--cores N`. builds refuses a job that has neither, before it reserves
 anything, and says to add the line or pass the flag; it books no default.
 builds runs the job on a host with at least 2 unreserved cores (or all the
-cores of a host that has fewer) and macOS's memory pressure level on the host
-at normal, reserving as many cores as the job asks for or the host has free,
+cores of a host that has fewer) and the memory the job books unbooked
+(below), reserving as many cores as the job asks for or the host has free,
 whichever is fewer, so no host keeps 2 cores idle while a job that can run
 there waits for it. The job runs capped to the cores it reserved: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
 commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
@@ -1000,31 +1000,49 @@ A `builds cargo` run takes a lock on its checkout's build folder before it
 books cores, and keeps the lock until cargo reports it has compiled, so a run
 that waits for another run's compile in the same folder books no cores while it
 waits and says so.
-A simulator or shots step leases one of the host's simulator devices, whatever
-the number of its scenes. A host keeps one device for each 4 of its cores and
-each 16 GB of its memory, whichever gives fewer, and at least one, so runs of
-different builds can use the host's devices at the same time.
+builds keeps one record on this Mac for each host, of its cores, its memory,
+each of its simulator devices by name, its Gradle daemons and its windows, and
+of who holds each. A job asks the record once for everything it needs: its cores,
+its memory, and the things it uses (a simulator device for a simulator or
+shots step whatever the number of its scenes, the Gradle daemons for a step
+of the android lane, the windows for a step that opens them, and the windows
+alone for `builds remote run` on a Mac). It gets all of them at once on one
+host, or waits holding none of them, and holds them until its last process
+exits. A job takes a booted device that no job holds first, then another
+device builds knows, then a new one (`builds-1`, `builds-2` and on): the
+memory that devices book, not a count, limits how many run on a host.
 
-builds books no memory for a job. A host admits a new job only while macOS's
-memory pressure level on it reads normal, the level that counts compressed and
-swappable memory, and holds new jobs while it reads warning or critical. A
-host where no job runs, and the person's job, start whatever the level. builds finds a job's processes by its
+A job books the memory its kind of job used: a step of an app build books
+the most its own processes used in its last 20 measured runs (`builds item
+times`), less its device and Gradle daemons, and a job with no record, a
+`builds cargo` run among them, books a size measured by hand (4.2 GB for
+cargo, 2 GB for any other). Each warm thing books its own size on its host:
+a device that a job runs in books the most a device used while a step ran,
+a booted device that no job runs in books the most a device used before a
+step began, and the Gradle daemons book the most they used, once for each
+daemon that runs or each job that uses them, whichever is more. The memory
+builds can book on a host is its memory less what macOS and the person's own
+apps use now, which builds reads on the host each time a job looks for room
+(`builds host memory-here`). A host where no job holds cores, and the
+person's job, start whatever the memory. builds finds a job's processes by its
 reservation, which the job's commands carry in `BUILDS_RESERVATION`. Every
 job runs 5 nice values below the process that started it, and the
 `launchd_sim` of each simulator device it boots too, so the control processes
 keep their CPU share; the person's job keeps its starter's nice value.
 
-A job for which no host has 2 unreserved cores and a normal memory pressure
+A job for which no host has the cores, the memory and the things it needs
 waits, says so each minute (the wait does not count against a step's time
-limit), and starts when a reservation ends or the host's pressure falls: a job
-that waits for the pressure reads it again every 15 seconds. Waiting jobs take
-freed cores in this order, then by when they began to wait: the person's
-own builds (run from a main checkout), then the builds of items placed first
-in the queue, then every other job, and no job takes a host that a job ahead
-of it waits for. builds stops a running job only for the
-person's job (below). `builds host list` and `builds health` show each host's
-reserved and total cores, what holds them (each with the line or flag that
-gave its cores) and what waits.
+limit), and starts when a reservation ends or a thing it waits for frees,
+such as a device that a run whose builds process ended still holds. Waiting
+jobs take what frees in this order, then by when they began to wait: the
+person's own builds (run from a main checkout), then the builds of items
+placed first in the queue, then every other job. No job takes a host that a
+job ahead of it waits for, unless that job waits there only for a thing
+another job holds that the later job does not use, such as the windows.
+builds stops a running job only for the person's job (below). `builds host
+list` and `builds health` show each host's reserved and total cores, what
+holds them (each with the line or flag that gave its cores, its memory and
+its things) and what waits.
 
 `builds app-build ... --person` and `builds cargo --person ...` mark one command
 as the person's, for each step it runs, until it ends; the dashboard's shots
@@ -1130,6 +1148,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
   {host add}
   {host setup}
   {host setup-here}
+  {host memory-here}
   {host list}
   {host cache}
   {host remove}
@@ -1142,7 +1161,10 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       turns on the UI test settings, turns off Spotlight on the build volume
       and leaves one iOS simulator runtime (above); `setup local` does the
       last three on this Mac. builds runs `setup-here` on a host itself,
-      which stamps the host's state with this builds' format first.
+      which stamps the host's state with this builds' format first, and
+      `memory-here`, which prints the host's memory, the memory macOS and the
+      person's own apps use now, and how many of builds' Gradle daemons run
+      (CORES).
       `list` asks every host for its OS, load per core, reserved and total
       cores, memory, free disk,
       whether it answers and whether it refuses jobs. `cache` prints each

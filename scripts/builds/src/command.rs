@@ -256,6 +256,7 @@ declare! {
                 "builds host setup local",
             ];
             SetupHere => [["host", "setup-here"]], ["builds host setup-here [<version>...]"];
+            MemoryHere => [["host", "memory-here"]], ["builds host memory-here"];
             List => [["host", "list"]], ["builds host list"];
             Cache => [["host", "cache"]], ["builds host cache"];
             Remove => [["host", "remove"]], ["builds host remove <name>"];

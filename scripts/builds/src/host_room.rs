@@ -1,0 +1,254 @@
+//! A host's memory as its record books it (reservations.rs): the memory it
+//! has, and the reserve that macOS and the person's own apps use, which
+//! builds reads live on the host each time a job asks for room, and the
+//! Gradle daemons of builds that run there.
+//!
+//! The reserve is the memory in use less what builds' own processes use: the
+//! processes whose environment carries a reservation (job_signal.rs), which
+//! include the Gradle and Kotlin daemons a step started, and each
+//! `launchd_sim` of one of builds' simulator devices, a device whose data is
+//! in the builds root (simulator.rs `DATA_FOLDER`), with every process below
+//! them. On macOS the memory in use is what Activity Monitor calls Memory
+//! Used (the anonymous pages less the purgeable ones, the wired pages and the
+//! compressor's), and a process's use is its physical footprint; on Linux it
+//! is MemTotal less MemAvailable, and a process's use is its resident memory.
+//!
+//! This Mac reads its own memory in this process; a host reads its own with
+//! `builds host memory-here`, which prints the lines `Measured::parse` reads.
+
+use std::collections::HashSet;
+
+use crate::fail;
+use crate::fail::{Context, Result};
+use crate::places::Places;
+
+/// What a host's memory holds now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Measured {
+    /// The memory the host has, in bytes.
+    pub total: u64,
+    /// The memory that macOS and the person's own apps use now: the memory
+    /// in use less builds' own.
+    pub reserve: u64,
+    /// The Gradle daemons of builds that run on the host.
+    pub gradle_daemons: u32,
+}
+
+impl Measured {
+    /// The memory builds can book on the host: its memory less the reserve.
+    pub fn bookable(&self) -> u64 {
+        self.total.saturating_sub(self.reserve)
+    }
+
+    /// The lines `builds host memory-here` prints.
+    fn lines(&self) -> String {
+        format!(
+            "memory_total={}\nmemory_reserve={}\ngradle_daemons={}\n",
+            self.total, self.reserve, self.gradle_daemons
+        )
+    }
+
+    /// What <text>, the lines `builds host memory-here` printed, says.
+    pub fn parse(text: &str) -> Result<Measured> {
+        let number = |key: &str| -> Result<u64> {
+            match crate::host::answer_value(text, key).map(str::parse::<u64>) {
+                Some(Ok(value)) => Ok(value),
+                _ => fail!("`builds host memory-here` printed no number for {key}: {text:?}"),
+            }
+        };
+        Ok(Measured {
+            total: number("memory_total")?,
+            reserve: number("memory_reserve")?,
+            gradle_daemons: number("gradle_daemons")? as u32,
+        })
+    }
+}
+
+/// The name in a Gradle daemon's arguments.
+const GRADLE_DAEMON: &str = "GradleDaemon";
+
+/// This host's memory now, with <places>' root, which keeps the data of
+/// builds' simulator devices.
+pub fn here(places: &Places) -> Result<Measured> {
+    let (total, used) = os::total_and_used()?;
+    let devices = device_ids(places)?;
+    let processes = crate::procs::Processes::read()?;
+    let mut roots = Vec::new();
+    let mut gradle_daemons = 0;
+    for process in &processes.list {
+        let builds_job = crate::procs::environment(process.pid).is_some_and(|environment| {
+            crate::procs::environment_value(&environment, crate::job_signal::VARIABLE).is_some()
+        });
+        let args = || crate::procs::args(process.pid).unwrap_or_default();
+        if builds_job {
+            roots.push(process.pid);
+            if args().iter().any(|arg| arg.contains(GRADLE_DAEMON)) {
+                gradle_daemons += 1;
+            }
+        } else if process.name == "launchd_sim"
+            && args()
+                .iter()
+                .any(|arg| devices.iter().any(|udid| arg.contains(udid.as_str())))
+        {
+            roots.push(process.pid);
+        }
+    }
+    let builds: u64 = processes
+        .descendants_parents_first(roots.into_iter())
+        .into_iter()
+        .filter_map(|pid| crate::procs::usage(pid).map(|(_, bytes)| bytes))
+        .sum();
+    Ok(Measured {
+        total,
+        reserve: used.saturating_sub(builds),
+        gradle_daemons,
+    })
+}
+
+/// The ids of builds' simulator devices on this host: the folders that keep
+/// their data in <places>' root.
+fn device_ids(places: &Places) -> Result<HashSet<String>> {
+    let folder = places.root.join(crate::simulator::DATA_FOLDER);
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashSet::new()),
+        Err(error) => fail!("listing {}: {error}", folder.display()),
+    };
+    let mut ids = HashSet::new();
+    for entry in entries {
+        let entry = entry.context(|| format!("listing {}", folder.display()))?;
+        ids.insert(crate::checkout::file_name(&entry.path()));
+    }
+    Ok(ids)
+}
+
+/// `builds host memory-here`: prints this host's memory now.
+pub fn cmd_memory_here(places: &Places) -> Result<()> {
+    crate::output::answer(here(places)?.lines());
+    Ok(())
+}
+
+/// The memory of <host> now, reached with <ssh>: this Mac's in this process
+/// with <places>' root, a host's from its `builds host memory-here`. A test's
+/// stand-in system has no memory of its own, so this Mac has `STAND_IN`
+/// there.
+pub fn of(places: &Places, ssh: &crate::host::Ssh, host: &crate::host::Host) -> Result<Measured> {
+    if host.target.is_none() {
+        if ssh.system().is_stand_in() {
+            return Ok(STAND_IN);
+        }
+        return here(places);
+    }
+    let what = format!("reading the memory of {}", crate::host::place(&host.name));
+    match crate::host::output_at(
+        ssh,
+        host,
+        "exec \"$HOME/.local/bin/builds\" host memory-here",
+        &what,
+    ) {
+        Ok(said) => Measured::parse(&said),
+        Err(error) => fail!("{error}"),
+    }
+}
+
+/// This Mac's memory under a test's stand-in system: 64 GiB, none of it
+/// reserved, with no Gradle daemon.
+const STAND_IN: Measured = Measured {
+    total: 64 << 30,
+    reserve: 0,
+    gradle_daemons: 0,
+};
+
+#[cfg(target_os = "macos")]
+mod os {
+    use crate::fail;
+    use crate::fail::Result;
+
+    /// This Mac's memory and the memory in use, in bytes: what Activity
+    /// Monitor calls Memory Used, the anonymous pages less the purgeable
+    /// ones, the wired pages and the pages the compressor occupies.
+    pub fn total_and_used() -> Result<(u64, u64)> {
+        let mut total: u64 = 0;
+        let mut size = std::mem::size_of::<u64>();
+        // SAFETY: hw.memsize is a 64-bit number, which sysctlbyname writes
+        // into <total>, whose size <size> gives.
+        let read = unsafe {
+            libc::sysctlbyname(
+                c"hw.memsize".as_ptr(),
+                (&mut total as *mut u64).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if read != 0 {
+            fail!(
+                "reading this Mac's memory size: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+        let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        // SAFETY: host_statistics64 writes at most <count> integers of the
+        // statistics into <stats>, which holds them. libc marks its Mach
+        // functions deprecated in favor of the mach2 crate; the call is the
+        // same.
+        #[allow(deprecated)]
+        let status = unsafe {
+            libc::host_statistics64(
+                libc::mach_host_self(),
+                libc::HOST_VM_INFO64,
+                (&mut stats as *mut libc::vm_statistics64).cast(),
+                &mut count,
+            )
+        };
+        if status != libc::KERN_SUCCESS {
+            fail!("reading this Mac's memory in use: host_statistics64 returned {status}");
+        }
+        // SAFETY: sysconf reads the page size and cannot fail on macOS.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+        let pages = u64::from(stats.internal_page_count)
+            .saturating_sub(u64::from(stats.purgeable_count))
+            + u64::from(stats.wire_count)
+            + u64::from(stats.compressor_page_count);
+        Ok((total, pages * page))
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod os {
+    use crate::fail;
+    use crate::fail::Result;
+
+    /// This host's memory and the memory in use, in bytes: MemTotal, and
+    /// MemTotal less MemAvailable, the memory the kernel cannot give without
+    /// swapping.
+    pub fn total_and_used() -> Result<(u64, u64)> {
+        let text = match std::fs::read_to_string("/proc/meminfo") {
+            Ok(text) => text,
+            Err(error) => fail!("reading /proc/meminfo: {error}"),
+        };
+        let kib = |key: &str| -> Result<u64> {
+            let value = text.lines().find_map(|line| {
+                line.strip_prefix(key)?
+                    .strip_prefix(':')?
+                    .trim()
+                    .strip_suffix("kB")?
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            });
+            match value {
+                Some(value) => Ok(value),
+                None => fail!("/proc/meminfo has no {key}: {text:?}"),
+            }
+        };
+        let total = kib("MemTotal")? * 1024;
+        let available = kib("MemAvailable")? * 1024;
+        Ok((total, total.saturating_sub(available)))
+    }
+}
+
+#[cfg(test)]
+#[path = "host_room_tests.rs"]
+mod tests;

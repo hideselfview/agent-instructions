@@ -357,14 +357,14 @@ pub fn cmd_cargo(
                     cargo_place::note_runs_here(named.as_deref(), &why);
                     (
                         Choice::Here(why),
-                        Reserved::Held(reserve_here(
+                        Reserved::Held(Box::new(reserve_here(
                             &places,
                             &ssh,
                             standing,
                             (&what, worktree.as_deref()),
                             booking,
                             &say,
-                        )?),
+                        )?)),
                     )
                 }
                 (Cores::Books(booking), None) => {
@@ -403,7 +403,7 @@ pub fn cmd_cargo(
                         },
                         &say,
                     )?;
-                    (choice, Reserved::Held(reserved))
+                    (choice, Reserved::Held(Box::new(reserved)))
                 }
             },
         )
@@ -457,14 +457,14 @@ pub fn cmd_cargo(
             &mut reservation,
             Reserved::Inherited(cores),
         ));
-        reservation = Reserved::Held(reserve_here(
+        reservation = Reserved::Held(Box::new(reserve_here(
             &places,
             &ssh,
             standing,
             (&what, worktree.as_deref()),
             booking,
             &say,
-        )?);
+        )?));
     }
     let cores = reservation.cores();
     let (host, load) = match (&job, picked) {
@@ -891,7 +891,7 @@ enum Cores {
 /// The cores a run holds: the ones it reserved, or the ones it inherited.
 enum Reserved {
     Inherited(u32),
-    Held(crate::reservations::Reservation),
+    Held(Box<crate::reservations::Reservation>),
 }
 
 impl Reserved {
@@ -932,8 +932,8 @@ impl Reserved {
     }
 }
 
-/// Reserves the cores of a cargo run on this Mac, waiting in line while it has
-/// too few cores unreserved or its memory pressure is not normal.
+/// Reserves the cores and memory of a cargo run on this Mac, waiting in line
+/// while it has too few cores unreserved or too little memory unbooked.
 pub fn reserve_here(
     places: &Places,
     ssh: &crate::host::Ssh,
@@ -952,12 +952,14 @@ pub fn reserve_here(
         &crate::reservations::Ask {
             job: crate::reservations::Job::Cargo,
             booking,
+            memory: crate::bookings::by_hand(crate::reservations::Job::Cargo),
+            things: crate::reservations::Things::default(),
             standing,
             what,
             worktree,
             hosts: &hosts,
             preferred: None,
-            pressure: &|_| crate::host_memory::read(ssh, &local),
+            memory_of: &|_| crate::reservations::HostMemory::of(places, ssh, &local),
             stopper: &|_| crate::job_signal::Over::on(places, ssh, &local),
         },
         say,
@@ -1127,13 +1129,14 @@ mod tests {
             host: "mac".to_string(),
             cores: 8,
         }];
-        let pressure = |_: &str| Ok(crate::host_memory::Pressure::Normal);
         let booking = crate::reservations::Booking::flagged(4).unwrap();
         let held = crate::reservations::reserve(
             &places,
             &crate::reservations::Ask {
                 job: crate::reservations::Job::Xcodebuild,
                 booking: &booking,
+                memory: 0,
+                things: crate::reservations::Things::default(),
                 standing: crate::reservations::Standing::waits(
                     crate::reservations::Priority::Normal,
                 ),
@@ -1141,7 +1144,13 @@ mod tests {
                 worktree: None,
                 hosts: &hosts,
                 preferred: None,
-                pressure: &pressure,
+                memory_of: &|_| {
+                    crate::reservations::HostMemory::of(
+                        &places,
+                        &scratch.ssh(),
+                        &crate::host::Host::local(),
+                    )
+                },
                 stopper: &|_| crate::job_signal::Recording::standing_by(),
             },
             &|_| {},

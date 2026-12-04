@@ -331,9 +331,6 @@ struct Takes {
 
 /// A build's reservation of an app checkout and its place in the lane's queue.
 pub struct Held {
-    /// How many simulator devices builds keeps on the checkout's host, once
-    /// `devices` has read it.
-    devices: std::sync::OnceLock<usize>,
     /// The shared hold on the checkout's build guard (`checkout_guard`),
     /// declared first so it drops first: no deletion of the checkout's build
     /// files may start while the build still uses the checkout, and none is
@@ -380,31 +377,14 @@ impl Held {
         )
     }
 
-    /// Takes the window lock of this checkout's host for <step>, waiting
-    /// while another run that opens windows holds it (window_lock.rs), and
-    /// then, in the mac lane, while the host's display gives a reason it
-    /// cannot show the step's windows (host_display.rs), recording that hold
-    /// beside its lock (`holds`). None when a takeover or an install stopped
-    /// this build while it waited.
-    pub fn take_window(
-        &self,
-        step: &str,
-        access: crate::window_lock::Access,
-    ) -> Result<Option<crate::window_lock::Window>> {
-        let host_name = host_of(&self.checkout);
-        let Some(window) = crate::window_lock::take_access(
-            &self.places,
-            host_name,
-            &job_what(&self.repo, &self.checkout, step),
-            access,
-            &|words| note(words),
-            &|| STOPPED.load(Ordering::SeqCst),
-        )?
-        else {
-            return Ok(None);
-        };
+    /// Waits, in the mac lane, while the display of this checkout's host
+    /// gives a reason it cannot show the windows of <step> (host_display.rs),
+    /// recording that hold beside its lock (`holds`). Returns false when a
+    /// takeover or an install stopped this build while it waited. The step
+    /// then asks for the window lock with the rest of what it needs (`take`).
+    pub fn hold_display(&self, step: &str) -> Result<bool> {
         if !crate::app_platform::of(self.lane).opens_windows() {
-            return Ok(Some(window));
+            return Ok(true);
         }
         let host = self.host()?;
         // This Mac always draws window scenes (`Takes`).
@@ -417,7 +397,7 @@ impl Held {
             step: step.to_string(),
             worktree: self.worktree.clone(),
         };
-        let ready = crate::host_display::hold(
+        crate::host_display::hold(
             &self.ssh,
             &host,
             draws,
@@ -431,8 +411,7 @@ impl Held {
                 )
             },
             &|holds| self.holds(step, holds),
-        )?;
-        Ok(ready.then_some(window))
+        )
     }
 
     /// The host this checkout is on.
@@ -445,29 +424,17 @@ impl Held {
         }
     }
 
-    /// How many simulator devices builds keeps on this checkout's host
-    /// (simulator.rs `device_count`), which the first call reads from the host.
-    fn devices(&self) -> Result<usize> {
-        if let Some(count) = self.devices.get() {
-            return Ok(*count);
-        }
-        let host = self.host()?;
-        let memory = crate::host_memory::total_bytes(&mut |script, what| {
-            host::output_at(&self.ssh, &host, script, what).map_err(Fail::Message)
-        })?;
-        let count = crate::simulator::device_count(host.cores, memory);
-        Ok(*self.devices.get_or_init(|| count))
-    }
-
-    /// Reserves the cores of <booking> for <job> on this checkout's host for
-    /// <step>, waiting in line while the host has too few cores unreserved or
-    /// its memory pressure is not normal (reservations.rs). None when a takeover or an install stopped this
-    /// build while it waited.
-    pub fn take_cores(
+    /// Asks this checkout's host's record for what <step> needs, as a job of
+    /// <job>: the cores of <booking>, the memory the step books
+    /// (bookings.rs `step`) and <things>, and waits in line until the host
+    /// has room and the things (reservations.rs). None when a takeover or an
+    /// install stopped this build while it waited.
+    pub fn take(
         &self,
         step: &str,
         job: crate::reservations::Job,
         booking: &crate::reservations::Booking,
+        things: crate::reservations::Things,
     ) -> Result<Option<crate::reservations::Reservation>> {
         let host = self.host()?;
         let priority = if self.takes.first {
@@ -489,12 +456,15 @@ impl Held {
             }
             _ => booking,
         };
+        let memory = crate::bookings::step(&self.places, &self.repo, self.lane.word(), step, job)?;
         let stopper = crate::job_signal::Over::on(&self.places, &self.ssh, &host);
         crate::reservations::reserve(
             &self.places,
             &crate::reservations::Ask {
                 job,
                 booking,
+                memory,
+                things,
                 standing: crate::reservations::Standing::of(priority, self.person.is_some()),
                 what: &what,
                 worktree: self.worktree.as_deref(),
@@ -503,7 +473,7 @@ impl Held {
                     cores: host.cores,
                 }],
                 preferred: None,
-                pressure: &|_| crate::host_memory::read(&self.ssh, &host),
+                memory_of: &|_| crate::reservations::HostMemory::of(&self.places, &self.ssh, &host),
                 stopper: &|_| stopper.clone(),
             },
             &|words| note(words),
@@ -524,46 +494,6 @@ impl Held {
             &self.places,
             host_of(&self.checkout),
             &job_what(&self.repo, &self.checkout, step),
-        )
-    }
-
-    /// Leases one of the simulator devices of this checkout's host for
-    /// <step>, one named in <booted> first, waiting while other runs lease
-    /// every one (simulator_lock.rs `take`). None when a takeover or an
-    /// install stopped this build while it waited.
-    pub fn take_simulator(
-        &self,
-        step: &str,
-        booted: &[String],
-    ) -> Result<Option<crate::simulator_lock::Lease>> {
-        crate::simulator_lock::take(
-            &self.places,
-            host_of(&self.checkout),
-            (self.devices()?, booted),
-            &job_what(&self.repo, &self.checkout, step),
-            &|words| note(words),
-            &|| STOPPED.load(Ordering::SeqCst),
-        )
-    }
-
-    /// Locks this checkout's host's Gradle file shared for <step> until the
-    /// lock drops, so that no stop of idle daemons reaches a daemon the step
-    /// uses (simulator_lock.rs `stop_idle`). None when a takeover or an
-    /// install stopped this build while it waited for a stop to end.
-    pub fn using_gradle(&self, step: &str) -> Result<Option<crate::host_lock::Held>> {
-        let host = host_of(&self.checkout);
-        crate::host_lock::HostLock {
-            file: self.places.app_gradle_lock_file(host),
-            host,
-            resource: "Gradle daemons",
-            descriptor: crate::host_lock::Descriptor::Closed,
-            in_order: false,
-        }
-        .take(
-            &job_what(&self.repo, &self.checkout, step),
-            crate::host_lock::Access::Shared,
-            &|words| note(words),
-            &|| STOPPED.load(Ordering::SeqCst),
         )
     }
 
@@ -690,7 +620,6 @@ impl Held {
             waited: waited + waiting.elapsed(),
             worktree,
             person,
-            devices: Default::default(),
         };
         held.record(None)?;
         queue::repoint(&held.places, &held.repo, held.lane)?;
@@ -765,33 +694,10 @@ impl<T: Clone> Asked<'_, T> {
     }
 }
 
-/// What a host has for a build's next step now, by the rule reservations.rs
-/// admits a step on (`reservations::HostRoom`), with the host's memory
-/// pressure for the notes that name it. A build goes where its steps start,
-/// not where they wait.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Room {
-    fit: crate::reservations::HostRoom,
-    pressure: crate::host_memory::Pressure,
-}
-
-impl Room {
-    /// Whether a step starts on the host now. A build picks its host before
-    /// it knows each step's booking, so it asks for the fewest cores any step
-    /// starts with (`reservations::LEAST`).
-    fn fits(&self) -> bool {
-        self.fit.starts()
-    }
-
-    /// The words that say what the host has, after "it has".
-    fn words(&self) -> String {
-        format!(
-            "{} cores unreserved and its memory pressure is {}",
-            self.fit.free,
-            self.pressure.word()
-        )
-    }
-}
+/// What a host has for a build's next step now, in the host's record
+/// (reservations.rs `room`), by the rule the record admits a step on. A build
+/// goes where its steps start, not where they wait.
+type Room = crate::reservations::Room;
 
 impl Rooms<'_> {
     /// <host>'s room for a step (`Room`), or what went wrong asking whether
@@ -800,21 +706,7 @@ impl Rooms<'_> {
         let places = self.places;
         self.ask(host, |ssh, known| {
             let probe = host::probe(places, ssh, known)?;
-            let capacity = crate::reservations::Capacity {
-                host: known.name.clone(),
-                cores: probe.cores,
-            };
-            let ledger = crate::reservations::read(places).map_err(|error| error.text())?;
-            let pressure = probe.memory.pressure;
-            Ok(Room {
-                fit: crate::reservations::HostRoom::of(
-                    &capacity,
-                    ledger.reserved_on().get(&capacity.host).copied(),
-                    pressure,
-                    crate::reservations::LEAST,
-                ),
-                pressure,
-            })
+            crate::reservations::room(places, ssh, known, probe.cores).map_err(|error| error.text())
         })
     }
 }
@@ -866,7 +758,7 @@ impl Screens<'_> {
 }
 
 /// <entries> in the order a build tries their locks: the checkouts on a host
-/// with room for a step (`Room::fits`) first, then by the host's unreserved
+/// with room for a step (`Room::admits_a_step`) first, then by the host's unreserved
 /// cores, most first (the order recorded breaks a tie), with no asking when
 /// every entry is on this Mac. An entry whose host does not answer is left
 /// out, and named in the second list. The third list has the room of each
@@ -894,7 +786,7 @@ fn by_room(
             Err(error) => skipped.push(format!("{entry} (host {host}: {error})")),
         }
     }
-    ranked.sort_by_key(|(room, _)| std::cmp::Reverse((room.fits(), room.fit.free)));
+    ranked.sort_by_key(|(room, _)| std::cmp::Reverse((room.admits_a_step(), room.free)));
     (
         ranked.into_iter().map(|(_, entry)| entry).collect(),
         skipped,
@@ -944,7 +836,7 @@ impl Usable {
     fn fits(&self, entry: &str) -> bool {
         self.rooms
             .get(host_of(entry))
-            .is_some_and(|room| room.fits())
+            .is_some_and(|room| room.admits_a_step())
     }
 
     /// What <entry>'s host has, for a note, once some host of `ordered` fits:
@@ -1805,7 +1697,6 @@ fn take_in(
         waited: waiting.elapsed(),
         worktree: None,
         person: None,
-        devices: Default::default(),
     };
     held.record(None)?;
     // The waiters behind read the locks and the holders' records again: a
@@ -2204,26 +2095,21 @@ fn stop_daemons_script() -> String {
     )
 }
 
-/// Stops the Gradle and Kotlin daemons of builds on <host> with <run>, when no
-/// step has used them for the idle time as of <now> and <waiting> Gradle steps
-/// wait for the host. A Gradle step holds the lock shared as it runs
-/// (`using_gradle`) and touches it as it ends, so the lock's time is the last
-/// use; the stop holds the lock while it acts, and touches it at <now>, so the
-/// next look is the idle time later.
+/// Stops the Gradle and Kotlin daemons of builds on <host> with <run> when
+/// no step has used them for the idle time as of <now>, holding their lock
+/// (<gradle>) exclusively. A Gradle step holds the lock shared as it runs
+/// and touches it as it ends, so the lock's time is the last use; the stop
+/// touches it at <now>, so the next look is the idle time later.
 pub fn stop_idle_gradle(
     places: &Places,
     host: &str,
     now: std::time::SystemTime,
-    waiting: usize,
+    gradle: &crate::host_lock::Held,
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
 ) -> Result<()> {
-    let file = places.app_gradle_lock_file(host);
-    if let Some((since, _no_step)) = crate::host_lock::free_since(&file)?
-        && crate::host_lock::is_idle(since, now, crate::host_lock::IDLE)
-        && waiting == 0
-    {
+    if crate::host_lock::is_idle(gradle.last_used()?, now, crate::host_lock::IDLE) {
         run(&stop_daemons_script(), "stopping the idle Gradle daemons")?;
-        crate::host_lock::touch(&file, now)?;
+        crate::host_lock::touch(&places.app_gradle_lock_file(host), now)?;
     }
     Ok(())
 }

@@ -42,6 +42,7 @@ mod app_timing;
 mod app_tree;
 mod args;
 mod awake;
+mod bookings;
 mod branch_end;
 mod brief;
 mod build_app;
@@ -137,6 +138,7 @@ mod host_linux;
 mod host_lock;
 mod host_memory;
 mod host_platform;
+mod host_room;
 mod host_sample;
 mod host_scan;
 mod host_setup;
@@ -162,7 +164,6 @@ mod listener;
 mod lists;
 mod lock;
 mod lock_diff;
-mod lock_line;
 mod lock_wait;
 mod lock_wake;
 mod main_broken;
@@ -783,6 +784,7 @@ fn run(
             crate::host::cmd_setup(tool, ssh, args)
         }),
         Host(host::SetupHere) => crate::host::cmd_setup_here(&tool(session)?, args.positional()),
+        Host(host::MemoryHere) => crate::host_room::cmd_memory_here(&Places::from_env()?),
         Host(host::List) => with_ssh(session, &|tool, ssh| crate::host::cmd_list(tool, ssh)),
         Host(host::Cache) => crate::host::cmd_cache(&tool(session)?),
         Host(host::Remove) => crate::host::cmd_remove(&tool(session)?, args),

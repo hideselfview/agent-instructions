@@ -1,23 +1,23 @@
-//! The leases on a host's iOS simulator devices. builds keeps several
-//! devices on a host, `builds-1` to `builds-<n>` (simulator.rs `device_count`),
-//! and each test and shots run of a lane whose platform uses the simulator
-//! (app_platform.rs) leases one while it runs, on this Mac as on a host,
-//! across repos, so two runs never install their apps over each other's. A
-//! run takes the first free device, and while every device is leased it
-//! waits for the first to free. The lane's build steps lease none.
+//! The leases on a host's iOS simulator devices. builds keeps devices on a
+//! host named `builds-1`, `builds-2` and on, and each test and shots run of
+//! a lane whose platform uses the simulator (app_platform.rs) leases one
+//! while it runs, on this Mac as on a host, across repos, so two runs never
+//! install their apps over each other's. The run asks the host's record for
+//! its device with the rest of what it needs (reservations.rs), which takes
+//! the lease; the memory that devices book limits how many run at once. The
+//! lane's build steps lease none.
 //!
 //! A lease is the host lock (host_lock.rs) in the file
 //! `<root>/.app-simulators/<host>.<device>`, so it frees when the run's last
 //! process exits, a run that dies among them.
 
 use crate::fail::Result;
-use crate::host_lock::Held;
+use crate::host_lock::{Access, Descriptor, Held, Release};
 use crate::places::Places;
-use crate::simulator::device_name;
 
-/// A run's lease on one of a host's simulator devices, held until it drops.
+/// A lease on one of a host's simulator devices, held until it drops.
 pub struct Lease {
-    _held: Held,
+    held: Held,
     device: String,
 }
 
@@ -26,67 +26,33 @@ impl Lease {
     pub fn device(&self) -> String {
         self.device.clone()
     }
+
+    /// When a run last used the device (host_lock.rs `Held::last_used`).
+    pub fn last_used(&self) -> Result<std::time::SystemTime> {
+        self.held.last_used()
+    }
 }
 
-/// The lease file of <host>'s device <number>.
-fn device_file(places: &Places, host: &str, number: usize) -> std::path::PathBuf {
-    places.app_simulator_lock_file(host, &device_name(number))
-}
-
-/// Leases one of <host>'s <devices> simulator devices for the run <what>
-/// describes: the first free one, one named in <booted> before any other.
-/// While every one is leased, `take` gives
-/// <announce> the words that name the runs that lease them, then waits for
-/// the first to free. Returns None when <stopped> says a takeover stopped
-/// this build while it waited.
-pub fn take(
-    places: &Places,
-    host: &str,
-    (devices, booted): (usize, &[String]),
-    what: &str,
-    announce: &dyn Fn(&str),
-    stopped: &dyn Fn() -> bool,
-) -> Result<Option<Lease>> {
-    let order = booted_first(devices, booted);
-    let files: Vec<std::path::PathBuf> = order
-        .iter()
-        .map(|number| device_file(places, host, *number))
-        .collect();
-    let resources = format!("{host}'s simulator devices");
-    Ok(
-        crate::host_lock::take_one_of(&files, &resources, what, announce, stopped)?.map(
-            |(index, held)| Lease {
-                _held: held,
-                device: device_name(order[index]),
-            },
-        ),
-    )
-}
-
-/// The numbers of <host>'s <devices> devices in the order a run leases them:
-/// the devices named in <booted> first, then the others, each in number order.
-fn booted_first(devices: usize, booted: &[String]) -> Vec<usize> {
-    let (warm, cold): (Vec<usize>, Vec<usize>) =
-        (1..=devices).partition(|number| booted.contains(&device_name(*number)));
-    [warm, cold].concat()
-}
-
-/// Leases <host>'s device <device> for the step <what> describes when no
-/// run leases it: the lease, or the words that name the run that leases it.
+/// Leases <host>'s device <device> for the run <what> describes when no
+/// other run leases it, passing the lease to the run's processes as
+/// <descriptor> says and recording its release as <release> says: the
+/// lease, or the words that name the run that leases it.
 pub fn try_take(
     places: &Places,
     host: &str,
     device: &str,
     what: &str,
+    (descriptor, release): (Descriptor, Release),
 ) -> Result<std::result::Result<Lease, String>> {
-    Ok(
-        crate::host_lock::try_take(&places.app_simulator_lock_file(host, device), what)?.map(
-            |held| Lease {
-                _held: held,
-                device: device.to_string(),
-            },
-        ),
-    )
+    Ok(crate::host_lock::try_hold(
+        &places.app_simulator_lock_file(host, device),
+        what,
+        (Access::Exclusive, descriptor, release),
+    )?
+    .map(|held| Lease {
+        held,
+        device: device.to_string(),
+    }))
 }
 
 /// What the run that leases <host>'s device <device> runs, when one that
@@ -97,7 +63,6 @@ pub fn holder(places: &Places, host: &str, device: &str) -> Result<Option<String
         host,
         resource: "simulator device",
         descriptor: crate::host_lock::Descriptor::Inherited,
-        in_order: false,
     }
     .holder()
 }
@@ -126,63 +91,53 @@ fn kept_for_the_hour(
 /// Compares <host>'s simulator devices with the states builds last saw of
 /// them, which writes each change that another process made to the host's
 /// simulator log (simulator_log.rs), and then stops what <host> kept warm as
-/// of <now>, reaching it with <ssh>: the
-/// booted devices of builds that no run has leased for `host_lock::IDLE`,
-/// past as many as simulator steps wait for and past the host's last booted
-/// device, which stays for `KEPT_IDLE`, and the Gradle and Kotlin daemons of
-/// builds when no Gradle step runs or waits. A lease and a Gradle step touch their lock
-/// file as they end (host_lock.rs `Held`), so a lock's time is its last use.
-/// The stop holds each free lock while it acts, so a step that wants a device
-/// or the daemons waits, and touches the lock of a device it stopped, of a
-/// device that is not booted and of the daemons at <now>, so the next look at
-/// each is the idle time later.
+/// of <now>, reaching it with <ssh>: the booted devices of builds that no
+/// run has leased for `host_lock::IDLE`, past the host's last booted device,
+/// which stays for `KEPT_IDLE`, and the Gradle and Kotlin daemons of builds
+/// when no step has used them for that long. A lease and a Gradle step touch
+/// their lock file as they end (host_lock.rs `Held`), so a lock's time is its
+/// last use. The stop holds the devices and the daemons in the host's record
+/// while it acts (reservations.rs `hold_free`), which leaves the devices
+/// while a step waits for one and the daemons while a step uses or waits
+/// for them, and touches the lock of a device it stopped, of a device that
+/// is not booted and of the daemons at <now>, so the next look at each is
+/// the idle time later.
 pub fn stop_idle(
     places: &Places,
     ssh: &crate::host::Ssh,
     host: &crate::host::Host,
     now: std::time::SystemTime,
 ) -> Result<()> {
-    use crate::reservations::Job;
-    let waiting = |job: Job| -> Result<usize> {
-        Ok(crate::reservations::read(places)?
-            .waiting
-            .iter()
-            .filter(|waiter| waiter.job == job && waiter.hosts.contains(&host.name))
-            .count())
-    };
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
     };
+    let what = "the builds daemon's stop of idle simulator devices and Gradle daemons";
     let log = crate::simulator_log::Log::new(places, &host.name, "the builds daemon");
-    if crate::simulator::read_devices_if_any(&mut run, &log)?.is_none() {
-        return crate::lock::stop_idle_gradle(
-            places,
-            &host.name,
-            now,
-            waiting(Job::Gradle)?,
-            &mut run,
-        );
-    }
-    // Every device no run leases, with its last release and its lock, held
-    // until the loop ends so no run leases it meanwhile.
+    let names: Vec<String> = match crate::simulator::read_devices_if_any(&mut run, &log)? {
+        Some(devices) => devices
+            .into_iter()
+            .map(|device| device.name)
+            .filter(|name| crate::simulator::device_number(name).is_some())
+            .collect(),
+        None => Vec::new(),
+    };
+    let hold = crate::reservations::hold_free(places, &host.name, what, &names, true)?;
     let mut free = Vec::new();
-    let mut leased = Vec::new();
-    for number in 1..=crate::simulator::most_devices(host.cores) {
-        let name = device_name(number);
-        let file = places.app_simulator_lock_file(&host.name, &name);
-        match crate::host_lock::free_since(&file)? {
-            Some((since, lock)) => free.push((name, since, file, lock)),
-            None => leased.push(name),
-        }
+    for lease in hold.devices() {
+        free.push((lease.device(), lease.last_used()?));
     }
+    let leased: Vec<&String> = names
+        .iter()
+        .filter(|name| !free.iter().any(|(held, _)| held == *name))
+        .collect();
     let idle = |since| crate::host_lock::is_idle(since, now, crate::host_lock::IDLE);
-    if free.iter().any(|(_, since, ..)| idle(*since)) {
+    if free.iter().any(|(_, since)| idle(*since)) {
         let booted = crate::simulator::booted(&mut run, &log)?;
-        let leased_booted = booted.iter().any(|device| leased.contains(&device.name));
+        let leased_booted = booted.iter().any(|device| leased.contains(&&device.name));
         let mut warm: Vec<_> = booted
             .iter()
             .filter_map(|device| {
-                let (_, since, ..) = free.iter().find(|(name, ..)| *name == device.name)?;
+                let (_, since) = free.iter().find(|(name, _)| *name == device.name)?;
                 Some((device, *since))
             })
             .collect();
@@ -192,12 +147,11 @@ pub fn stop_idle(
             .map(|(device, since)| (device.name.clone(), *since))
             .collect();
         let kept = kept_for_the_hour(&times, leased_booted, now);
-        // The devices that queued steps will use stay warm.
-        let stopping = warm
-            .iter()
-            .filter(|(device, since)| idle(*since) && Some(device.name.as_str()) != kept);
         let mut stopped = Vec::new();
-        for (device, since) in stopping.skip(waiting(Job::Simulator)?) {
+        for (device, since) in warm
+            .iter()
+            .filter(|(device, since)| idle(*since) && Some(device.name.as_str()) != kept)
+        {
             crate::simulator::shut_down(
                 &mut run,
                 &log,
@@ -217,14 +171,17 @@ pub fn stop_idle(
         // A device that is not booted, or that this stopped, is not looked at
         // again until the idle time passes. A booted one keeps its last
         // release, which the hour for the kept device counts from.
-        for (name, since, file, _lock) in &free {
+        for (name, since) in &free {
             let booted_now = booted.iter().any(|device| device.name == *name);
             if idle(*since) && (!booted_now || stopped.contains(&name.as_str())) {
-                crate::host_lock::touch(file, now)?;
+                crate::host_lock::touch(&places.app_simulator_lock_file(&host.name, name), now)?;
             }
         }
     }
-    crate::lock::stop_idle_gradle(places, &host.name, now, waiting(Job::Gradle)?, &mut run)
+    match hold.gradle() {
+        Some(gradle) => crate::lock::stop_idle_gradle(places, &host.name, now, gradle, &mut run),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

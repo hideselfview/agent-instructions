@@ -337,6 +337,10 @@ impl Change {
     ) -> Result<bool> {
         unreachable!("Change::start fails off macOS")
     }
+
+    pub fn watch_lock(&self, _path: &std::path::Path, _mode: libc::c_int) -> Result<()> {
+        unreachable!("Change::start fails off macOS")
+    }
 }
 
 /// A wait for a folder to change or a process to exit, which a signal ends
@@ -384,9 +388,50 @@ impl Change {
         })
     }
 
+    /// Makes `wait` return once no other process holds a lock on <path>, a
+    /// lock file, that keeps out <mode>: for a lock that a process holds
+    /// whose release changes nothing in the folder. A thread blocks in
+    /// `flock` on the file, lets the lock go as soon as it has it, and writes
+    /// a byte to the wait's pipe.
+    pub fn watch_lock(&self, path: &std::path::Path, mode: libc::c_int) -> Result<()> {
+        let write = self.wake.notifier()?;
+        let opened = match File::open(path) {
+            Ok(opened) => opened,
+            Err(error) => {
+                // SAFETY: <write> is this wait's own descriptor.
+                unsafe { libc::close(write) };
+                fail!("opening {} to wait for its lock: {error}", path.display());
+            }
+        };
+        let path = path.to_path_buf();
+        std::thread::spawn(move || {
+            if let Err(error) = crate::flock::lock_io(&opened, mode) {
+                crate::output::note(format!(
+                    "builds could not wait for the lock on {}, so it reads the record again now: {error}",
+                    path.display()
+                ));
+            }
+            drop(opened);
+            // SAFETY: <write> is this thread's own descriptor.
+            let sent = unsafe { libc::write(write, [0u8].as_ptr().cast(), 1) };
+            let error = std::io::Error::last_os_error();
+            // SAFETY: <write> is this thread's own descriptor.
+            unsafe { libc::close(write) };
+            // A wait that ended closed its end of the pipe.
+            if sent != 1 && error.raw_os_error() != Some(libc::EPIPE) {
+                crate::output::note(format!(
+                    "builds could not wake the wait for the lock on {}: {error}",
+                    path.display()
+                ));
+            }
+        });
+        Ok(())
+    }
+
     /// Blocks until the folder changed since `start` or since the last
     /// `wait`, a process of <exits> exits (one that has exited already
-    /// counts), or <deadline> passes, and returns true; returns false as soon
+    /// counts), a lock that `watch_lock` watches frees, or <deadline> passes,
+    /// and returns true; returns false as soon
     /// as <stopped> says a takeover stopped this build. A stop signal fails
     /// the wait (lock.rs `refuse_when_stopped`), saying the build
     /// <waiting_for>.
@@ -420,7 +465,7 @@ impl Change {
             for event in reported {
                 match event.filter {
                     libc::EVFILT_SIGNAL => crate::lock::signal_reported(event.ident as libc::c_int),
-                    libc::EVFILT_VNODE | libc::EVFILT_PROC => changed = true,
+                    libc::EVFILT_VNODE | libc::EVFILT_PROC | libc::EVFILT_READ => changed = true,
                     _ => {}
                 }
             }

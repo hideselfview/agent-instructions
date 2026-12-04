@@ -49,9 +49,6 @@ pub struct HostLock<'a> {
     /// What the lock guards, after the host's name: "display".
     pub resource: &'a str,
     pub descriptor: Descriptor,
-    /// Whether runs that wait for the lock take it in the order they began to
-    /// wait (lock_line.rs).
-    pub in_order: bool,
 }
 
 /// What the run that holds a lock runs.
@@ -62,18 +59,43 @@ struct Holder {
     what: String,
 }
 
+/// What a lock's release records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Release {
+    /// The release is the resource's last use, which the lock file's time
+    /// records (`free_since`): a step's.
+    Used,
+    /// The holder only looked at the resource, and the file keeps the time
+    /// of its last use: the stop of idle devices and daemons.
+    Looked,
+}
+
 /// A host's lock, held until this value drops.
 pub struct Held {
     /// Dropped after `drop` runs, so the lock outlasts the run file.
     _lock: File,
     run_file: Option<PathBuf>,
-    /// The lock file, which `drop` touches (`free_since`).
+    /// The lock file, which `drop` touches (`free_since`) for a release of
+    /// `Release::Used`.
     file: PathBuf,
+    release: Release,
+}
+
+impl Held {
+    /// When the resource was last used: the time of the lock file, which
+    /// each release of `Release::Used` records.
+    pub fn last_used(&self) -> Result<std::time::SystemTime> {
+        std::fs::metadata(&self.file)
+            .and_then(|data| data.modified())
+            .context(|| format!("reading when {} was last held", self.file.display()))
+    }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        if let Err(error) = touch(&self.file, std::time::SystemTime::now()) {
+        if self.release == Release::Used
+            && let Err(error) = touch(&self.file, std::time::SystemTime::now())
+        {
             note(error.text());
         }
         // Removed while the lock is still held, so a waiter never reads the
@@ -115,24 +137,17 @@ impl HostLock<'_> {
             Access::Exclusive => libc::LOCK_EX,
         };
         let held_by = format!("{}'s {}", self.host, self.resource);
-        let lock = if self.in_order {
-            match self.take_in_order(mode, &held_by, announce, stopped)? {
-                Some(lock) => lock,
-                None => return Ok(None),
-            }
-        } else {
-            match crate::flock::try_lock_creating(file, mode)? {
-                Some(lock) => lock,
-                None => {
-                    self.announce_holder(&held_by, announce)?;
-                    match crate::lock_wake::wait_for_lock_mode(file, &held_by, stopped, mode)? {
-                        Some(lock) => lock,
-                        None => return Ok(None),
-                    }
+        let lock = match crate::flock::try_lock_creating(file, mode)? {
+            Some(lock) => lock,
+            None => {
+                self.announce_holder(&held_by, announce)?;
+                match crate::lock_wake::wait_for_lock_mode(file, &held_by, stopped, mode)? {
+                    Some(lock) => lock,
+                    None => return Ok(None),
                 }
             }
         };
-        hold(file, lock, what, access, self.descriptor).map(Some)
+        hold(file, lock, what, (access, self.descriptor, Release::Used)).map(Some)
     }
 
     /// Tells <announce> which run holds the lock.
@@ -141,98 +156,25 @@ impl HostLock<'_> {
         announce(&format!("waiting for {other} to release {held_by}"));
         Ok(())
     }
-
-    /// Takes the lock in <mode> once every run that began to wait before this
-    /// one has taken it or gone (lock_line.rs).
-    fn take_in_order(
-        &self,
-        mode: libc::c_int,
-        held_by: &str,
-        announce: &dyn Fn(&str),
-        stopped: &dyn Fn() -> bool,
-    ) -> Result<Option<File>> {
-        let file = &self.file;
-        let ticket = crate::lock_line::join(file)?;
-        let mut announced = false;
-        if ticket.is_waiting()? {
-            self.announce_holder(held_by, announce)?;
-            announced = true;
-            if !ticket.wait_for_turn(held_by, stopped)? {
-                return Ok(None);
-            }
-        }
-        // The ticket stays until the lock is taken, so runs behind it wait.
-        if let Some(lock) = crate::flock::try_lock_creating(file, mode)? {
-            return Ok(Some(lock));
-        }
-        if !announced {
-            self.announce_holder(held_by, announce)?;
-        }
-        crate::lock_wake::wait_for_lock_mode(file, held_by, stopped, mode)
-    }
 }
 
-/// Takes the first of <files>, one host's lock files on its resources of
-/// one kind, that is free, exclusively, for the step <what> describes, and
-/// returns its index with it. While every one is held, `take_one_of` gives
-/// <announce> the words that name the runs that hold them and <resources>,
-/// what the locks guard together ("m1's simulator devices"), then waits for
-/// the first to free. Returns None when <stopped> says a takeover stopped
-/// this build while it waited.
-pub fn take_one_of(
-    files: &[PathBuf],
-    resources: &str,
+/// Takes the lock file <file> with <access> for the step <what> describes,
+/// passing it to the step's processes as <descriptor> says and recording
+/// its release as <release> says, when no run holds it in a way that
+/// excludes <access>: the held lock, or the words that name the run that
+/// holds it.
+pub fn try_hold(
+    file: &Path,
     what: &str,
-    announce: &dyn Fn(&str),
-    stopped: &dyn Fn() -> bool,
-) -> Result<Option<(usize, Held)>> {
-    for file in files {
-        create_folder_of(file)?;
-    }
-    for (index, file) in files.iter().enumerate() {
-        if let Some(lock) = crate::flock::try_lock_creating(file, libc::LOCK_EX)? {
-            return Ok(Some((
-                index,
-                hold(file, lock, what, Access::Exclusive, Descriptor::Inherited)?,
-            )));
-        }
-    }
-    let mut others = Vec::new();
-    for file in files {
-        others.push(holder_of(file)?.unwrap_or_else(|| "another run".to_string()));
-    }
-    announce(&format!(
-        "waiting for {} to release {resources}",
-        crate::text::and_list(&others)
-    ));
-    match crate::lock_wake::wait_for_any_lock(files, resources, stopped, libc::LOCK_EX)? {
-        Some((index, lock)) => Ok(Some((
-            index,
-            hold(
-                &files[index],
-                lock,
-                what,
-                Access::Exclusive,
-                Descriptor::Inherited,
-            )?,
-        ))),
-        None => Ok(None),
-    }
-}
-
-/// Takes the lock file <file>, one host's lock on one resource,
-/// exclusively for the step <what> describes, when it is free: the held
-/// lock, or the words that name the run that holds it.
-pub fn try_take(file: &Path, what: &str) -> Result<std::result::Result<Held, String>> {
+    (access, descriptor, release): (Access, Descriptor, Release),
+) -> Result<std::result::Result<Held, String>> {
     create_folder_of(file)?;
-    match crate::flock::try_lock_creating(file, libc::LOCK_EX)? {
-        Some(lock) => Ok(Ok(hold(
-            file,
-            lock,
-            what,
-            Access::Exclusive,
-            Descriptor::Inherited,
-        )?)),
+    let mode = match access {
+        Access::Shared => libc::LOCK_SH,
+        Access::Exclusive => libc::LOCK_EX,
+    };
+    match crate::flock::try_lock_creating(file, mode)? {
+        Some(lock) => Ok(Ok(hold(file, lock, what, (access, descriptor, release))?)),
         None => Ok(Err(
             holder_of(file)?.unwrap_or_else(|| "another run".to_string())
         )),
@@ -243,21 +185,6 @@ pub fn try_take(file: &Path, what: &str) -> Result<std::result::Result<Held, Str
 pub fn create_folder_of(file: &Path) -> Result<()> {
     let dir = file.parent().expect("a lock file has a folder");
     std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))
-}
-
-/// When the lock file <file> was last released, with the lock taken
-/// exclusively until the file returned drops, or None while a run holds it:
-/// `touch` records each release, and a file nobody ever held reads as made.
-pub fn free_since(file: &Path) -> Result<Option<(std::time::SystemTime, File)>> {
-    create_folder_of(file)?;
-    let Some(lock) = crate::flock::try_lock_creating(file, libc::LOCK_EX)? else {
-        return Ok(None);
-    };
-    let modified = lock
-        .metadata()
-        .and_then(|data| data.modified())
-        .context(|| format!("reading when {} was last held", file.display()))?;
-    Ok(Some((modified, lock)))
 }
 
 /// Records that a run released the lock file <file> at <at>.
@@ -300,13 +227,13 @@ fn holder_of(file: &Path) -> Result<Option<String>> {
 
 /// <lock>, the lock file <file> locked with <access>, held for the step
 /// <what> describes: passed to the step's processes when <descriptor> says
-/// so, and for an exclusive holder, named in the holder record.
+/// so, for an exclusive holder named in the holder record, and released as
+/// <release> says.
 fn hold(
     file: &Path,
     lock: File,
     what: &str,
-    access: Access,
-    descriptor: Descriptor,
+    (access, descriptor, release): (Access, Descriptor, Release),
 ) -> Result<Held> {
     if descriptor == Descriptor::Inherited
         && let Err(error) = crate::flock::inherit(lock.as_raw_fd())
@@ -321,6 +248,7 @@ fn hold(
         _lock: lock,
         run_file: (access == Access::Exclusive).then(|| holder_file(file)),
         file: file.to_path_buf(),
+        release,
     };
     if let Some(run_file) = &held.run_file {
         let holder = Holder {

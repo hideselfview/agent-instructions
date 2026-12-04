@@ -387,6 +387,32 @@ fn known(device: &Device, at: u64) -> Known {
 }
 
 /// The word of a device's state.
+/// The devices of builds on <host> that builds last saw, by name in number
+/// order, each with whether it was booted; none when builds has not watched
+/// the host yet.
+pub fn last_seen(places: &Places, host: &str) -> Result<Vec<(String, bool)>> {
+    let file = places.app_simulator_seen_file(host);
+    crate::host_lock::create_folder_of(&file)?;
+    let _lock = crate::flock::lock_creating(&lock_file(&file), libc::LOCK_EX)?;
+    let seen = match std::fs::read(&file) {
+        Ok(text) => match serde_json::from_slice::<Seen>(&text) {
+            Ok(seen) => seen,
+            Err(error) => fail!("reading {}: {error}", file.display()),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => fail!("reading {}: {error}", file.display()),
+    };
+    // Two ids of one name, as a delete and a create leave them until the
+    // next reading, count as one device, booted when either is.
+    let mut named: BTreeMap<String, bool> = BTreeMap::new();
+    for known in seen.devices.into_values() {
+        *named.entry(known.name).or_default() |= known.booted;
+    }
+    let mut devices: Vec<(String, bool)> = named.into_iter().collect();
+    devices.sort_by_key(|(name, _)| crate::simulator::device_number(name));
+    Ok(devices)
+}
+
 fn state(booted: bool) -> &'static str {
     if booted { "booted" } else { "shut down" }
 }

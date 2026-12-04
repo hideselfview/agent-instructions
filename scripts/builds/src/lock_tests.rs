@@ -1023,15 +1023,16 @@ mod owner_fallbacks {
         );
     }
 
-    /// An ssh whose hosts, this Mac's stand-in among them, each say they have
-    /// 4 cores and the memory pressure level <level>.
-    fn ssh_with_pressure(dir: &std::path::Path, level: u8) -> Ssh {
-        let answer = crate::testing::probe_answer("0.00")
-            .replace("cores=1", "cores=4")
-            .replace(
-                "memory_pressure_level=1",
-                &format!("memory_pressure_level={level}"),
-            );
+    /// An ssh whose hosts each say they have 4 cores, and, when <full> says
+    /// so, that macOS and the person's apps use all their memory; this Mac's
+    /// stand-in has its own memory (host_room.rs `STAND_IN`).
+    fn ssh_with_memory(dir: &std::path::Path, full: bool) -> Ssh {
+        let answer = crate::testing::probe_answer("0.00").replace("cores=1", "cores=4");
+        let answer = if full {
+            answer.replace("memory_reserve=0", "memory_reserve=16000000000")
+        } else {
+            answer
+        };
         let ssh = crate::testing::ssh_program(dir, &answer);
         crate::testing::stand_in_top(dir);
         ssh
@@ -1041,7 +1042,7 @@ mod owner_fallbacks {
     /// m1:app-1, with the lane's set then naming <entries>.
     fn owning_on_m1(scratch: &Scratch, entries: &str) -> (Places, Owner) {
         let places = places_with_host(scratch, "m1:app-1\n");
-        let ssh = ssh_with_pressure(&scratch.dir.join("first"), 1);
+        let ssh = ssh_with_memory(&scratch.dir.join("first"), false);
         let agent = owner_in(scratch, "agent");
         let first = take_where_owning(
             &places,
@@ -1063,9 +1064,9 @@ mod owner_fallbacks {
     fn an_agents_build_runs_on_a_host_with_room_when_its_checkouts_host_has_none() {
         let scratch = Scratch::new("lock-owner-room");
         let (places, agent) = owning_on_m1(&scratch, "m1:app-1\napp-2\n");
-        // m1 runs a step and its memory pressure reads warning, so it admits
-        // no other step; this Mac runs none.
-        let ssh = ssh_with_pressure(&scratch.dir.join("warning"), 2);
+        // m1 runs a step and has no memory left to book, so it admits no
+        // other step; this Mac runs none.
+        let ssh = ssh_with_memory(&scratch.dir.join("full"), true);
         let _busy = crate::reservations::Reservation::in_ledger_for_test(&places, "m1", 1);
         let moved = take_where_owning(
             &places,
@@ -1092,7 +1093,7 @@ mod owner_fallbacks {
             let _guard = Queue::of(&places, "demo", Lane::ANDROID).guard().unwrap();
             crate::app_owner::give(&places, "demo", Lane::ANDROID, &agent, "app-2").unwrap();
         }
-        let ssh = ssh_with_pressure(&scratch.dir.join("warning"), 2);
+        let ssh = ssh_with_memory(&scratch.dir.join("full"), true);
         let _busy = crate::reservations::Reservation::in_ledger_for_test(&places, "m1", 1);
         // A build of no agent finds no checkout of the pool, so it runs in
         // the agent's app-2, lent.
@@ -1125,7 +1126,7 @@ mod owner_fallbacks {
     fn an_agents_build_stays_in_its_checkout_when_the_host_with_room_has_no_free_checkout() {
         let scratch = Scratch::new("lock-owner-no-free");
         let (places, agent) = owning_on_m1(&scratch, "m1:app-1\napp-2\n");
-        let ssh = ssh_with_pressure(&scratch.dir.join("warning"), 2);
+        let ssh = ssh_with_memory(&scratch.dir.join("full"), true);
         let _busy = crate::reservations::Reservation::in_ledger_for_test(&places, "m1", 1);
         // Another build holds this Mac's checkout.
         let other = take_where(&places, &ssh, "demo", Lane::ANDROID, Where::Here, 0).unwrap();

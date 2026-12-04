@@ -1293,12 +1293,11 @@ pub fn run_job(
     }
 }
 
-/// The host a job runs on, the OS it runs, the line that says why
-/// `pick_host` picked it, and the cores and memory the job reserved there,
-/// which it keeps until the value drops.
+/// The host a job runs on, the line that says why `pick_host` picked it, and
+/// the cores, memory and windows the job reserved there, which it keeps
+/// until the value drops.
 pub struct Picked {
     pub host: Host,
-    pub os: Os,
     pub why: String,
     pub _reservation: crate::reservations::Reservation,
 }
@@ -1307,7 +1306,11 @@ pub struct Picked {
 /// `builds cargo` run does (reservations.rs): the one named, or the one of
 /// this machine's OS above the free-disk floor with the most unreserved
 /// cores. A job that fits no host waits in line, as <standing> says; <what> names
-/// it for the lines that say who holds cores.
+/// it for the lines that say who holds cores. Only one process at a time
+/// opens windows on a Mac, and builds cannot tell whether a command opens
+/// any, so a job on a Mac also holds the host's windows alone (window_lock.rs)
+/// until it ends, and waits for them while an app build's step or another
+/// job holds them. A Linux host has no display, so a job there holds none.
 pub fn pick_host(
     places: &Places,
     ssh: &Ssh,
@@ -1359,12 +1362,23 @@ pub fn pick_host(
         .iter()
         .map(|(host, probe)| (host.clone(), probe.cores))
         .collect();
+    // The candidates all run one OS: the named host's, or this machine's.
+    let window = candidates
+        .iter()
+        .all(|(_, probe)| probe.platform.os == Os::Mac)
+        .then_some(crate::host_lock::Access::Exclusive);
     let reservation = crate::cargo_place::reserve_among(
         places,
         ssh,
         &hosts,
         (standing, what, worktree),
-        booking,
+        (
+            booking,
+            crate::reservations::Things {
+                window,
+                ..Default::default()
+            },
+        ),
         None,
         &|words| note(words),
     )?;
@@ -1384,41 +1398,20 @@ pub fn pick_host(
     }
     Ok(Picked {
         host,
-        os: probe.platform.os,
         why,
         _reservation: reservation,
     })
 }
 
-/// Runs <request> on <host>, which runs <os>, as `run_job` does. Only one
-/// process at a time opens windows on a Mac, and builds cannot tell whether a
-/// command opens any, so a job on a Mac holds the host's window lock
-/// (window_lock.rs) from before it sends the commit until it ends, and waits
-/// for the lock while an app build's step or another job holds it. A Linux
-/// host has no display, so a job there takes no lock. The wait comes before
-/// `stop_on_signals`, so a stop signal ends a job that waits at once.
+/// Runs <request> on <host>, as `run_job` does, once `pick_host` reserved
+/// what it needs there.
 pub fn run_job_on(
     places: &Places,
     ssh: &Ssh,
     host: &Host,
-    os: Os,
     source: &Path,
     request: &Request,
 ) -> Result<i32> {
-    let _window = match os {
-        Os::Mac => {
-            let what = format!("{}'s job `{}`", request.repo, request.command.join(" "));
-            let taken =
-                crate::window_lock::take(places, &host.name, &what, &|words| note(words), &|| {
-                    false
-                })?;
-            let Some(window) = taken else {
-                unreachable!("nothing ends the wait for the window lock but the lock");
-            };
-            Some(window)
-        }
-        Os::Linux => None,
-    };
     // A stop during the send or the claim stops the command once it starts.
     stop_on_signals();
     run_job(places, ssh, host, source, request)
@@ -1482,14 +1475,7 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
         &booking,
     )?;
     note(picked.why);
-    match run_job_on(
-        &tool.places,
-        ssh,
-        &picked.host,
-        picked.os,
-        &source,
-        &request,
-    )? {
+    match run_job_on(&tool.places, ssh, &picked.host, &source, &request)? {
         0 => Ok(()),
         code => Err(Fail::Exit(code)),
     }

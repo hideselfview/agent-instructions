@@ -27,10 +27,6 @@ pub(crate) fn matches(chosen: &str) -> String {
     )
 }
 
-/// What the memory script prints on a host with 32 GiB.
-const MEMORY_SAID: &str =
-    "memory_free_percent=80\nmemory_bytes=34359738368\nswap_used_mib=0\nmemory_pressure_level=1\n";
-
 fn device(udid: &str, name: &str, device_type: &str, runtime: &str) -> Device {
     Device {
         udid: udid.to_string(),
@@ -268,21 +264,19 @@ fn setup_keeps_the_runtime_of_the_hosts_xcode_and_deletes_the_others_with_their_
         device("D2", "builds-1", PHONE, RUNTIME),
     ];
     assert_eq!(
-        setup_plan(&images, &devices, "24B8117", 1),
+        setup_plan(&images, &devices, "24B8117"),
         Setup {
             download: false,
             delete_devices: vec!["D1".to_string()],
             delete_images: vec!["OLD".to_string()],
-            retire_devices: vec![],
         }
     );
     assert_eq!(
-        setup_plan(&images[..1], &devices, "24B8117", 1),
+        setup_plan(&images[..1], &devices, "24B8117"),
         Setup {
             download: true,
             delete_devices: vec!["D1".to_string()],
             delete_images: vec!["OLD".to_string()],
-            retire_devices: vec![],
         }
     );
 }
@@ -296,51 +290,13 @@ fn setup_keeps_the_devices_on_the_runtime_id_that_another_build_shares() {
     ];
     let devices = [device("D2", "builds-1", PHONE, RUNTIME)];
     assert_eq!(
-        setup_plan(&images, &devices, "24B8117", 1),
+        setup_plan(&images, &devices, "24B8117"),
         Setup {
             download: false,
             delete_devices: vec![],
             delete_images: vec!["FALLBACK".to_string()],
-            retire_devices: vec![],
         }
     );
-}
-
-#[test]
-fn setup_deletes_the_devices_numbered_past_the_hosts_count_and_leaves_the_others() {
-    let images = [image("NEW", "24B8117", RUNTIME, PHONES)];
-    let devices = [
-        device("MINE", "iPhone 17", PHONE, RUNTIME),
-        device("NAMED", "builds-not", PHONE, RUNTIME),
-        device("SINGLE", "builds", PHONE, RUNTIME),
-        device("ONE", "builds-1", PHONE, RUNTIME),
-        device("TWO", "builds-2", PHONE, RUNTIME),
-        device("THREE", "builds-3", PHONE, RUNTIME),
-    ];
-    assert_eq!(
-        setup_plan(&images, &devices, "24B8117", 2).retire_devices,
-        ["THREE"]
-    );
-}
-
-/// One test for each host: a device for each share of its cores and of its
-/// memory, the fewer of the two, and at least one.
-macro_rules! keeps_devices {
-    ($($name:ident: ($cores:expr, $gib:expr) => $devices:expr,)*) => {
-        $(
-            #[test]
-            fn $name() {
-                assert_eq!(device_count($cores, ($gib as u64) << 30), $devices);
-            }
-        )*
-    };
-}
-
-keeps_devices! {
-    m1_with_10_cores_and_16_gib_keeps_one_device: (10, 16) => 1,
-    a_mac_with_14_cores_and_48_gib_keeps_three_devices: (14, 48) => 3,
-    a_host_with_4_cores_and_64_gib_keeps_one_device: (4, 64) => 1,
-    a_host_with_2_cores_and_8_gib_keeps_one_device: (2, 8) => 1,
 }
 
 /// A host whose Xcode has the iOS SDK 24B8118 and chose the runtime build
@@ -366,7 +322,6 @@ fn set_up_host(
             IMAGES => "{}".to_string(),
             DEVICES => r#"{"devices": {}}"#.to_string(),
             RUNTIMES => runtimes_after.to_string(),
-            script if script.ends_with(crate::host_memory::SCRIPT) => MEMORY_SAID.to_string(),
             "xcrun simctl runtime match set 'iphoneos27.2' '24B8117'" => {
                 *chosen.borrow_mut() = "24B8117".to_string();
                 String::new()
@@ -377,7 +332,6 @@ fn set_up_host(
     let said = set_up(
         places,
         crate::host::LOCAL,
-        10,
         at_terminal,
         &BuildsRoot::here(std::path::Path::new("/V")),
         &mut run,
@@ -401,7 +355,7 @@ fn setup_installs_the_runtime_build_xcode_names_through_sudo_and_clears_the_host
     let (said, asked) = set_up_host(&places, true, &runtimes(&[("iOS", "27.2", "24B8117")]));
     assert_eq!(
         said.unwrap(),
-        "installed the iOS simulator runtime 24B8117; set 24B8117 as the runtime its Xcode chooses for iphoneos27.2; runs 2 iOS runs at once, each in a simulator device of its own"
+        "installed the iOS simulator runtime 24B8117; set 24B8117 as the runtime its Xcode chooses for iphoneos27.2"
     );
     assert!(
         asked.contains(
@@ -486,7 +440,6 @@ esac
             RUNTIMES => runtimes(&[("iOS", "27.2", "24B8117")]),
             MATCHES => matches("24B8117"),
             DEVICES => devices.clone(),
-            script if script.ends_with(crate::host_memory::SCRIPT) => MEMORY_SAID.to_string(),
             INDEX => INDEX_SAID.to_string(),
             IMAGES => format!(
                 r#"{{"NEW": {{"identifier": "NEW", "build": "24B8117", "runtimeIdentifier": "{RUNTIME}", "platformIdentifier": "{PHONES}"}}}}"#
@@ -622,7 +575,12 @@ fn the_booted_devices_are_the_ones_the_listing_says_are() {
     let scratch = crate::testing::Scratch::new("simulator-booted");
     let places = scratch.places();
     let log = Log::new(&places, "local", "a test");
-    assert_eq!(names(&booted(&mut run, &log).unwrap()), ["builds-1"]);
+    let booted: Vec<String> = booted(&mut run, &log)
+        .unwrap()
+        .into_iter()
+        .map(|device| device.name)
+        .collect();
+    assert_eq!(booted, ["builds-1"]);
 }
 
 #[test]
@@ -727,28 +685,18 @@ fn setup_moves_the_data_of_each_device_no_run_holds_and_fails_naming_a_leased_on
         ),
     );
     // A run holds builds-2.
-    let first = crate::simulator_lock::take(
+    let _second = crate::simulator_lock::try_take(
         &places,
         crate::host::LOCAL,
-        (2, &[]),
-        "demo's ios-1, step test",
-        &|_| (),
-        &|| false,
-    )
-    .unwrap()
-    .unwrap();
-    let second = crate::simulator_lock::take(
-        &places,
-        crate::host::LOCAL,
-        (2, &[]),
+        "builds-2",
         "demo's ios-2, step shots",
-        &|_| (),
-        &|| false,
+        (
+            crate::host_lock::Descriptor::Inherited,
+            crate::host_lock::Release::Used,
+        ),
     )
     .unwrap()
     .unwrap();
-    assert_eq!(second.device(), "builds-2");
-    drop(first);
     crate::host::record_refusal(
         &places,
         crate::host::Refused::AppBuilds(crate::host::AppFault::Simulator),
@@ -759,7 +707,6 @@ fn setup_moves_the_data_of_each_device_no_run_holds_and_fails_naming_a_leased_on
     let error = set_up(
         &places,
         crate::host::LOCAL,
-        10,
         true,
         &root,
         &mut run,

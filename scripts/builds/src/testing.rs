@@ -274,8 +274,9 @@ pub fn git_out(dir: &Path, args: &[&str]) -> String {
 
 /// Writes a host's `builds` into <home>'s ~/.local/bin, where host setup
 /// installs it: a shell script that says it keeps the host awake when a job's
-/// script asks it to, taking no assertion, and runs the lines <body> for every
-/// other command.
+/// script asks it to, taking no assertion, prints a host of 16 GB with none
+/// of it reserved for `builds host memory-here` (host_room.rs), and runs the
+/// lines <body> for every other command.
 pub fn host_builds(home: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     let bin = crate::links::bin(home);
@@ -286,7 +287,8 @@ pub fn host_builds(home: &Path, body: &str) {
         crate::awake::HOLD_COMMAND,
         crate::held_connection::HELD
     );
-    std::fs::write(&program, format!("#!/bin/sh\n{hold}\n{body}\n")).expect("writable");
+    let memory = "[ \"$1 $2\" != 'host memory-here' ] || { printf 'memory_total=16000000000\\nmemory_reserve=0\\ngradle_daemons=0\\n'; exit 0; }";
+    std::fs::write(&program, format!("#!/bin/sh\n{hold}\n{memory}\n{body}\n")).expect("writable");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("the fake builds can be made runnable");
 }
@@ -540,10 +542,12 @@ pub fn ssh_program(dir: &Path, body: &str) -> crate::host::Ssh {
 }
 
 /// What a host that is a Mac of one core, with the load <load>, prints for
-/// a probe, as a `printf` command.
+/// a probe, as a `printf` command, with the lines it prints for `builds host
+/// memory-here` (host_room.rs): 16 GB, none of it reserved, with no Gradle
+/// daemon.
 pub fn probe_answer(load: &str) -> String {
     format!(
-        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_bytes=16000000000\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n'"
+        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_bytes=16000000000\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\nmemory_total=16000000000\\nmemory_reserve=0\\ngradle_daemons=0\\n'"
     )
 }
 

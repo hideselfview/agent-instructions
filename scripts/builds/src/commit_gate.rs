@@ -100,7 +100,6 @@ pub fn take(
         host: &host,
         resource: &resource,
         descriptor: Descriptor::Closed,
-        in_order: false,
     };
     let gate = lock
         .take(

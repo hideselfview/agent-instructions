@@ -2,6 +2,8 @@ use super::*;
 use crate::host::Ssh;
 use crate::lane::Lane;
 use crate::lock::{Where, take_where};
+use crate::places::Places;
+use crate::reservations::{Job, Reservation, Things};
 use crate::testing::Scratch;
 use std::sync::mpsc::channel;
 use std::time::Duration;
@@ -30,6 +32,80 @@ fn held_on(places: &Places, ssh: &Ssh) -> crate::lock::Held {
     take_where(places, ssh, "demo", Lane::ANDROID, Where::Anywhere, 0).unwrap()
 }
 
+/// What runs with <host>'s window lock alone, as its holder record says.
+fn window_holder(places: &Places, host: &str) -> Option<String> {
+    crate::host_lock::HostLock {
+        file: places.app_window_lock_file(host),
+        host,
+        resource: "display",
+        descriptor: crate::host_lock::Descriptor::Inherited,
+    }
+    .holder()
+    .unwrap()
+}
+
+/// The reservation of a job <what> that uses <host>'s windows with
+/// <access> and books no cores, waiting in line while it lacks them:
+/// <announce> hears each line that says it waits. None when <stopped> says a
+/// takeover stopped it.
+fn window(
+    places: &Places,
+    host: &str,
+    (what, access): (&str, Access),
+    announce: &dyn Fn(String),
+    stopped: &dyn Fn() -> bool,
+) -> Option<Reservation> {
+    crate::reservations::reserve(
+        places,
+        &crate::reservations::Ask {
+            job: Job::Xcodebuild,
+            booking: &crate::reservations::Booking::none("a test"),
+            memory: 0,
+            things: Things {
+                window: Some(access),
+                ..Things::default()
+            },
+            standing: crate::reservations::Standing::waits(crate::reservations::Priority::Normal),
+            what,
+            worktree: None,
+            hosts: &[crate::reservations::Capacity {
+                host: host.to_string(),
+                cores: 4,
+            }],
+            preferred: None,
+            memory_of: &|_| {
+                Ok(crate::reservations::HostMemory {
+                    measured: crate::host_room::Measured {
+                        total: 64 << 30,
+                        reserve: 0,
+                        gradle_daemons: 0,
+                    },
+                    warm: crate::bookings::Warm::default(),
+                })
+            },
+            stopper: &|_| crate::job_signal::Recording::standing_by(),
+        },
+        announce,
+        stopped,
+    )
+    .unwrap()
+}
+
+/// The step <step> of <held>'s build, which uses the windows alone.
+fn window_step(held: &crate::lock::Held, step: &str) -> Reservation {
+    held.take(
+        step,
+        Job::Xcodebuild,
+        &crate::testing::booking(),
+        Things {
+            window: Some(Access::Exclusive),
+            ..Things::default()
+        },
+    )
+    .unwrap()
+    .unwrap()
+}
+
 #[test]
 fn a_second_window_run_on_one_host_waits_for_the_first_and_names_it() {
     let scratch = Scratch::new("window-one-host");
@@ -38,12 +114,9 @@ fn a_second_window_run_on_one_host_waits_for_the_first_and_names_it() {
     let second_held = held_on(&places, &ssh);
     assert_eq!(host_of_checkout(&first_held), "m1");
     assert_eq!(host_of_checkout(&second_held), "m1");
-    let first = first_held
-        .take_window("test one", Access::Exclusive)
-        .unwrap()
-        .unwrap();
+    let first = window_step(&first_held, "test one");
     assert_eq!(
-        lock_of(&places, "m1").holder().unwrap().unwrap(),
+        window_holder(&places, "m1").unwrap(),
         format!("demo's {}, step test one", first_held.checkout)
     );
 
@@ -52,17 +125,16 @@ fn a_second_window_run_on_one_host_waits_for_the_first_and_names_it() {
     let host = host_of_checkout(&second_held).to_string();
     let waiter_places = places.clone();
     let waiter = std::thread::spawn(move || {
-        let window = take(
+        let taken = window(
             &waiter_places,
             &host,
-            "demo's second, step test two",
-            &|words| announced.send(words.to_string()).unwrap(),
+            ("demo's second, step test two", Access::Exclusive),
+            &|words| announced.send(words).unwrap(),
             &|| false,
         )
-        .unwrap()
         .unwrap();
         said.send(()).unwrap();
-        drop(window);
+        drop(taken);
         second_held.release();
     });
     let words = waiting
@@ -79,7 +151,7 @@ fn a_second_window_run_on_one_host_waits_for_the_first_and_names_it() {
     drop(first);
     heard.recv_timeout(Duration::from_secs(10)).unwrap();
     waiter.join().unwrap();
-    assert_eq!(lock_of(&places, "m1").holder().unwrap(), None);
+    assert_eq!(window_holder(&places, "m1"), None);
     first_held.release();
 }
 
@@ -88,15 +160,13 @@ fn two_shot_captures_share_a_host_and_a_focus_run_waits_for_both() {
     let scratch = Scratch::new("window-shared-display");
     let places = scratch.places();
     let shared = || {
-        take_access(
+        window(
             &places,
             "m1",
-            "window shots",
-            Access::Shared,
-            &|_| (),
-            &|| true,
+            ("window shots", Access::Shared),
+            &|said| panic!("{said}"),
+            &|| false,
         )
-        .unwrap()
         .expect("window shots can join another capture on the shared display")
     };
     let first = shared();
@@ -105,23 +175,20 @@ fn two_shot_captures_share_a_host_and_a_focus_run_waits_for_both() {
     let (acquired, held) = channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let _focus = take(
+            let _focus = window(
                 &places,
                 "m1",
-                "focus shots",
+                ("focus shots", Access::Exclusive),
                 &|_| waiting.send(()).unwrap(),
                 &|| false,
             )
-            .unwrap()
             .unwrap();
             acquired.send(()).unwrap();
         });
         announced.recv_timeout(Duration::from_secs(10)).unwrap();
         drop(first);
         assert!(
-            crate::flock::try_lock_creating(&places.app_window_lock_file("m1"), libc::LOCK_EX)
-                .unwrap()
-                .is_none(),
+            held.recv_timeout(SETTLE).is_err(),
             "an exclusive run cannot take the display while a shared capture holds it"
         );
         drop(second);
@@ -131,48 +198,41 @@ fn two_shot_captures_share_a_host_and_a_focus_run_waits_for_both() {
 
 /// Runs the case both tests below name on <host>.
 fn runs_take_the_display_in_the_order_they_began_to_wait(host: &str) {
-    {
-        let scratch = Scratch::new("window-order");
-        let places = scratch.places();
-        let first = take_access(&places, host, "shots", Access::Shared, &|_| (), &|| false)
-            .unwrap()
-            .unwrap();
-        let (taken, order) = channel();
-        std::thread::scope(|scope| {
-            let mut waiters = Vec::new();
-            for (name, access) in [("ui tests", Access::Exclusive), ("shots", Access::Shared)] {
-                let (announced, waiting) = channel();
-                let taken = taken.clone();
-                let places = &places;
-                waiters.push(scope.spawn(move || {
-                    let window = take_access(
-                        places,
-                        host,
-                        name,
-                        access,
-                        &|_| announced.send(()).unwrap(),
-                        &|| false,
-                    )
-                    .unwrap()
-                    .unwrap();
-                    taken.send(name).unwrap();
-                    drop(window);
-                }));
-                // The run joined the line and found the display held before
-                // the next one begins to wait.
-                waiting.recv_timeout(Duration::from_secs(10)).unwrap();
-            }
-            assert!(
-                order.recv_timeout(SETTLE).is_err(),
-                "a run took the display while the first capture held it"
-            );
-            drop(first);
-            let names: Vec<&str> = (0..2)
-                .map(|_| order.recv_timeout(Duration::from_secs(10)).unwrap())
-                .collect();
-            assert_eq!(names, ["ui tests", "shots"], "on {host}");
-        });
-    }
+    let scratch = Scratch::new("window-order");
+    let places = scratch.places();
+    let first = window(&places, host, ("shots", Access::Shared), &|_| (), &|| false).unwrap();
+    let (taken, order) = channel();
+    std::thread::scope(|scope| {
+        for (name, access) in [("ui tests", Access::Exclusive), ("shots", Access::Shared)] {
+            let (announced, waiting) = channel();
+            let taken = taken.clone();
+            let places = &places;
+            scope.spawn(move || {
+                let held = window(
+                    places,
+                    host,
+                    (name, access),
+                    &|_| announced.send(()).unwrap(),
+                    &|| false,
+                )
+                .unwrap();
+                taken.send(name).unwrap();
+                drop(held);
+            });
+            // The run joined the line and found the display held before the
+            // next one begins to wait.
+            waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        assert!(
+            order.recv_timeout(SETTLE).is_err(),
+            "a run took the display while the first capture held it"
+        );
+        drop(first);
+        let names: Vec<&str> = (0..2)
+            .map(|_| order.recv_timeout(Duration::from_secs(10)).unwrap())
+            .collect();
+        assert_eq!(names, ["ui tests", "shots"], "on {host}");
+    });
 }
 
 /// A shared capture holds the display, an exclusive run begins to wait, and
@@ -196,18 +256,12 @@ fn window_runs_on_two_hosts_run_at_once() {
     let one = held_on(&places, &ssh);
     let two = held_on(&places, &ssh);
     assert_ne!(host_of_checkout(&one), host_of_checkout(&two));
-    let first = one
-        .take_window("test one", Access::Exclusive)
-        .unwrap()
-        .unwrap();
+    let first = window_step(&one, "test one");
     let (said, heard) = channel();
     let other = std::thread::spawn(move || {
-        let window = two
-            .take_window("test two", Access::Exclusive)
-            .unwrap()
-            .unwrap();
+        let taken = window_step(&two, "test two");
         said.send(()).unwrap();
-        drop(window);
+        drop(taken);
         two.release();
     });
     heard
@@ -222,9 +276,14 @@ fn window_runs_on_two_hosts_run_at_once() {
 fn a_takeover_ends_the_wait_for_the_display() {
     let scratch = Scratch::new("window-takeover");
     let places = scratch.places();
-    let held = take(&places, "m1", "test one", &|_| (), &|| false)
-        .unwrap()
-        .unwrap();
+    let held = window(
+        &places,
+        "m1",
+        ("test one", Access::Exclusive),
+        &|_| (),
+        &|| false,
+    )
+    .unwrap();
     // The signal reaches the wait's kqueue even when the process ignores it.
     unsafe { libc::signal(libc::SIGUSR2, libc::SIG_IGN) };
     let (announced, waiting) = channel();
@@ -232,14 +291,13 @@ fn a_takeover_ends_the_wait_for_the_display() {
     let waiter_stop = stop.clone();
     let waiter_places = places.clone();
     let waiter = std::thread::spawn(move || {
-        take(
+        window(
             &waiter_places,
             "m1",
-            "test two",
+            ("test two", Access::Exclusive),
             &|_| announced.send(()).unwrap(),
             &|| waiter_stop.load(std::sync::atomic::Ordering::SeqCst),
         )
-        .unwrap()
         .is_none()
     });
     waiting.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -284,10 +342,10 @@ fn the_mac_lane_holds_a_window_step_while_the_hosts_screen_is_locked() {
     let ssh = locked_ssh(&scratch.dir.join("ssh"), 2);
     crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
     let held = take_where(&places, &ssh, "demo", Lane::MAC, Where::Anywhere, 0).unwrap();
-    let window = held
-        .take_window("shots", Access::Exclusive)
-        .unwrap()
-        .expect("the step went on once the screen unlocked");
+    assert!(
+        held.hold_display("shots").unwrap(),
+        "the step went on once the screen unlocked"
+    );
     let readings: u32 = std::fs::read_to_string(scratch.dir.join("ssh/readings"))
         .unwrap()
         .trim()
@@ -300,7 +358,6 @@ fn the_mac_lane_holds_a_window_step_while_the_hosts_screen_is_locked() {
         2,
         "the lane waited on the host's unlock between readings"
     );
-    drop(window);
     held.release();
 }
 
@@ -370,7 +427,7 @@ fn health_names_a_window_step_that_a_closed_lid_holds() {
     std::thread::scope(|scope| {
         let opens = OpensTheLid(&open);
         let step = scope.spawn(|| {
-            let taken = held.take_window("shots", Access::Exclusive);
+            let taken = held.hold_display("shots");
             // A lane that ended before its wait leaves the test reading
             // the FIFO: a writer that opens it without blocking ends that
             // read, and finds no reader once the test has read.
@@ -414,11 +471,7 @@ fn health_names_a_window_step_that_a_closed_lid_holds() {
             ]
         );
         drop(opens);
-        let window = step
-            .join()
-            .unwrap()
-            .expect("the step went on once the lid opened");
-        drop(window);
+        assert!(step.join().unwrap(), "the step went on once the lid opened");
     });
     assert!(!holds(), "the hold's end cleared it from the record");
     held.release();
@@ -450,16 +503,15 @@ fn the_mac_lane_holds_a_window_step_while_this_macs_screen_is_locked() {
         )
         .unwrap();
     let held = crate::lock::take(&places, &scratch.ssh(), "demo", Lane::MAC).unwrap();
-    let window = held
-        .take_window("shots", Access::Exclusive)
-        .unwrap()
-        .expect("the step went on once the screen unlocked");
+    assert!(
+        held.hold_display("shots").unwrap(),
+        "the step went on once the screen unlocked"
+    );
     let readings = std::fs::read_to_string(scratch.dir.join("readings")).unwrap();
     assert_eq!(
         readings.lines().count(),
         3,
         "the lane's reading, the wait's and the lane's next one"
     );
-    drop(window);
     held.release();
 }

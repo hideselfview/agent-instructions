@@ -102,7 +102,7 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// files of the app lanes and the other files a running builds reads that
 /// another builds process writes. A change of any raises it, and `builds
 /// install` then waits for every state use before it moves them.
-pub const FORMAT: u32 = 6;
+pub const FORMAT: u32 = 7;
 
 /// The install generation an app build passes to each lane it starts.
 const LANE_GENERATION: &str = "BUILDS_APP_BUILD_GENERATION";
@@ -1017,8 +1017,9 @@ impl crate::command::Command {
         use crate::command::Command::*;
         use crate::command::*;
         // `host setup-here` is how a host moves to the format: it stamps the
-        // format before it reads any state.
-        if self == Host(host::SetupHere) {
+        // format before it reads any state. `host memory-here` reads the
+        // host's memory and processes, none of the state.
+        if matches!(self, Host(host::SetupHere | host::MemoryHere)) {
             return false;
         }
         matches!(
@@ -1059,7 +1060,7 @@ impl crate::command::Command {
             | SccacheTmpdir
             | Toolchain
             | Agent(agent::Start)
-            | Host(host::SetupHere)
+            | Host(host::SetupHere | host::MemoryHere)
             | Dashboard(dashboard::Serve | dashboard::Stage)
             | Shots(shots::Checker)
             | Web(web::Picture) => Stores::Storeless,
