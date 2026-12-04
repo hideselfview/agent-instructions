@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod common;
+#[path = "common/cores.rs"]
+mod cores;
 mod programs;
 mod stand_in;
 
@@ -91,7 +93,7 @@ impl World {
         run(&source, &["config", "user.name", "test"]);
         std::fs::write(source.join(".build-dirs"), "target 1G\n").unwrap();
         std::fs::write(source.join(".gitignore"), "target\nout\n").unwrap();
-        std::fs::write(source.join(".app-build"), common::with_cores(APP_BUILD)).unwrap();
+        std::fs::write(source.join(".app-build"), cores::with_cores(APP_BUILD)).unwrap();
         script(
             &source.join("hello.sh"),
             "#!/bin/sh\necho \"hello from $(basename \"$PWD\")\"\necho oops >&2\n",

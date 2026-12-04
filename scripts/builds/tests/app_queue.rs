@@ -9,6 +9,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod common;
+#[path = "common/cores.rs"]
+mod cores;
 mod pruned;
 use pruned::pruned_now;
 mod test_dir;
@@ -216,7 +218,7 @@ impl Volume {
             std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
             std::fs::set_permissions(&path, mode).unwrap();
         }
-        std::fs::write(top.join(".app-build"), common::with_cores(config)).unwrap();
+        std::fs::write(top.join(".app-build"), cores::with_cores(config)).unwrap();
         git(&["add", "."]);
         git(&["commit", "-q", "-m", "Start"]);
         let origin = self.dir.join("origin.git");
