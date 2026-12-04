@@ -361,15 +361,11 @@ pub fn open_landing(db: &Connection, change: Change) -> Result<Option<i64>> {
     .sql()
 }
 
-/// The key of a repo's entry in `ReviewStates` for its design globs, which
-/// decide whether a commit needs a review. No change has this key.
-pub const DESIGN_GLOBS: &str = "design globs";
-
 /// The state of each change with a review record, by repo and key.
 pub type ReviewStates = std::collections::BTreeMap<(String, String), String>;
 
 /// The review state (`review_state`) of every change that has an open landing
-/// or a mechanical mark, and each repo's design globs.
+/// or a mechanical mark.
 pub fn review_states(db: &Connection) -> Result<ReviewStates> {
     let mut statement = db
         .prepare("SELECT repo, key FROM review_landing WHERE landed_at IS NULL AND abandoned_at IS NULL UNION SELECT repo, key FROM review_marked_mechanical")
@@ -389,18 +385,6 @@ pub fn review_states(db: &Connection) -> Result<ReviewStates> {
             },
         )?;
         states.insert((repo, key), state);
-    }
-    let mut statement = db
-        .prepare("SELECT repo, group_concat(kind || glob) FROM design_glob GROUP BY repo")
-        .sql()?;
-    let globs = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .sql()?;
-    for glob in globs {
-        let (repo, text) = glob.sql()?;
-        states.insert((repo, DESIGN_GLOBS.to_string()), text);
     }
     Ok(states)
 }

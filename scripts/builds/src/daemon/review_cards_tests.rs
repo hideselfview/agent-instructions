@@ -60,11 +60,7 @@ fn standing_at(
         branch: Some(branch),
         git,
     };
-    let verdict = reads.verdict_at(
-        &demo.store,
-        &demo.store.load().unwrap().review_states,
-        &worktree,
-    )?;
+    let verdict = reads.verdict_at(&demo.store, &demo.store.load().unwrap(), &worktree)?;
     super::standing(&demo.store, &git.ahead.first().unwrap().full, &verdict)
 }
 
@@ -182,7 +178,7 @@ fn a_card_whose_project_has_no_store_says_so_and_never_that_land_takes_its_commi
     };
     assert_eq!(
         reads
-            .verdict_at(&ghost, &Default::default(), &worktree)
+            .verdict_at(&ghost, &demo.store.load().unwrap(), &worktree)
             .unwrap_err(),
         "there is no store for project ghost"
     );
@@ -295,8 +291,9 @@ fn a_write_that_touches_no_review_record_of_the_branch_leaves_its_verdict_judged
         git: &git,
     };
     let judged = || {
-        let states = demo.store.load().unwrap().review_states;
-        reads.verdict_at(&demo.store, &states, &worktree).unwrap()
+        reads
+            .verdict_at(&demo.store, &demo.store.load().unwrap(), &worktree)
+            .unwrap()
     };
     let first = judged();
     let stamp = Stamp {
