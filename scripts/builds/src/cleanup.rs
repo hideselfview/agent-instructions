@@ -1,7 +1,8 @@
-//! The cleanup service: the one process on a host that deletes from the build
-//! volume. The service manager (launchd or systemd, cleanup_service.rs) runs
+//! The cleanup: the one process on a host that deletes from the build volume.
+//! The service manager (launchd or systemd, cleanup_service.rs) runs
 //! `builds cleanup` every CLEANUP_HOURS hours and when a command asks it to
-//! (`ask`). The cleanup deletes whole folders only: it renames each into the
+//! (`ask`), and a build that adds an app checkout on this Mac runs it to make
+//! the checkout's room and waits for it (`make_room`). The cleanup deletes whole folders only: it renames each into the
 //! trash and removes the trash (evict.rs, trash.rs), never a file or a cargo
 //! unit inside a folder it keeps.
 //!
@@ -222,6 +223,28 @@ pub fn state(tool: &Tool) -> String {
     format!("{job}; {last}{running}")
 }
 
+/// Brings this Mac's free space up to <need_kib> for a new app checkout
+/// (lane_size.rs `grow_here`) when it has less: runs `builds cleanup --free
+/// <need_kib>` and waits for it to end, so that the caller's next reading of
+/// the disk counts what it deleted. The cleanup runs in a process group of
+/// its own, and a stop signal ends it and fails the build, as for every
+/// command a build runs (lock.rs `run_in_group`).
+pub fn make_room(tool: &Tool, need_kib: u64) -> Result<()> {
+    if tool.free_kib()? >= need_kib {
+        return Ok(());
+    }
+    let mut cleanup = std::process::Command::new(crate::this_program()?);
+    cleanup.args(["cleanup", "--free", &need_kib.to_string()]);
+    match crate::lock::run_in_group(cleanup, "builds cleanup")? {
+        crate::lock::Ran::Finished => Ok(()),
+        crate::lock::Ran::Stopped => {
+            fail!(
+                "a takeover or an install stopped the cleanup that made room for a new app checkout"
+            )
+        }
+    }
+}
+
 /// What `builds setup`, `builds cargo` and the other commands that need free
 /// space do about the volume's: nothing while it has the floor free; under
 /// the floor, ask the service for a cleanup and go on; under the hard floor,
@@ -265,18 +288,49 @@ pub fn require_room(tool: &Tool) -> Result<()> {
     Ok(())
 }
 
-/// `builds cleanup`: the service's run. Reads what `builds prune` asked for,
-/// takes the cleanup lock without waiting (another run on this host does
-/// what this would, so this exits), cleans (prune.rs `clean`) and records
-/// what it did.
+/// `builds cleanup`: the service's run, or a build's run for a new app
+/// checkout's room (`make_room`). Reads what `builds prune` asked for, takes
+/// the cleanup lock, cleans (prune.rs `clean`) and records what it did. The
+/// service's run takes the lock without waiting: another run on this host
+/// does what this one would, so this one exits. A run with --free waits for
+/// another run to end, since that run may free less than <KiB>, and then
+/// cleans until the volume has <KiB> free, unless it has already.
 pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
-    if !args.positional().is_empty() || !args.words().is_empty() {
+    if !args.positional().is_empty() {
         fail!("{}", crate::command::Command::Cleanup.usage_text());
     }
+    let room_kib: u64 = match args.value("free")? {
+        None => 0,
+        Some(kib) => kib.parse().ok().filter(|kib| *kib > 0).ok_or_else(|| {
+            crate::fail::Fail::Message(format!("cleanup: --free takes KiB, not {kib:?}"))
+        })?,
+    };
     tool.places.require_volume()?;
-    let Some(_running) = hold(&tool.places)? else {
-        note(BUSY);
-        return Ok(());
+    let _running = if room_kib == 0 {
+        let Some(running) = hold(&tool.places)? else {
+            note(BUSY);
+            return Ok(());
+        };
+        running
+    } else {
+        let dir = tool.places.daemon_dir();
+        std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
+        let lock = crate::flock::wait_for(
+            &tool.places.cleanup_lock(),
+            libc::LOCK_EX,
+            "cleans the build volume",
+            &|words| note(words),
+        )?;
+        let free = tool.free_kib()?;
+        if free >= room_kib {
+            note(format!(
+                "the build volume has {} free, the {} asked for",
+                human(free),
+                human(room_kib)
+            ));
+            return Ok(());
+        }
+        Running { _lock: lock }
     };
     let request_file = tool.places.cleanup_request();
     let request = match std::fs::read_to_string(&request_file) {
@@ -296,8 +350,8 @@ pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let folders = crate::prune::clean(
         tool,
         Run::Real,
-        request.idle,
-        request.warm,
+        (request.idle, request.warm),
+        room_kib,
         &request.words(),
     )?;
     record(
@@ -336,7 +390,7 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     if args.switch("dry-run") {
         let mut words = request.words();
         words.insert(0, "--dry-run".to_string());
-        return crate::prune::clean(tool, Run::Dry, idle, warm, &words).map(drop);
+        return crate::prune::clean(tool, Run::Dry, (idle, warm), 0, &words).map(drop);
     }
     match ask(tool, request)? {
         Asked::Started => note(format!("asked the cleanup service to run. {}", state(tool))),

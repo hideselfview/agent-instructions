@@ -357,12 +357,13 @@ pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
     prune_scratchpads(tool, run)
 }
 
-/// Prune build tools and check free space after the other cleanup steps.
-pub fn prune_tools_and_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
+/// Prune build tools and check free space after the other cleanup steps,
+/// bringing it up to <room_kib> as well (floor.rs `keep_floor`).
+pub fn prune_tools_and_floor(tool: &Tool, roots: &[Root], run: Run, room_kib: u64) -> Result<()> {
     prune_cargo_git(tool, roots, run)?;
     prune_installed(tool, roots, run)?;
     crate::built_tools::prune_tools(&tool.places, roots, run)?;
-    crate::floor::keep_floor(tool, roots, run)
+    crate::floor::keep_floor(tool, roots, run, room_kib)
 }
 
 /// The entries one listing rule picks, deleted together, or counted on a
@@ -770,7 +771,15 @@ fn naming_texts(tops: &[&Path], files: &[String]) -> std::result::Result<Vec<Str
 /// worktrees on the hosts that no checkout's jobs use, asks each host's
 /// own prune with <options> (`prune_hosts`), and then removes app
 /// checkouts on a host still under the floor (`lane_size::relieve_hosts`).
-pub fn clean(tool: &Tool, run: Run, idle: u64, warm: bool, options: &[String]) -> Result<usize> {
+/// This Mac's volume ends with the floor and its margin free, or <room_kib>
+/// when that is more (floor.rs `keep_floor`).
+pub fn clean(
+    tool: &Tool,
+    run: Run,
+    (idle, warm): (u64, bool),
+    room_kib: u64,
+    options: &[String],
+) -> Result<usize> {
     let before = tool.deleted.folders();
     // Before the roots are pruned: a worktree about to go has nothing to prune.
     retire_free(tool, &tool.roots()?, run)?;
@@ -820,7 +829,7 @@ pub fn clean(tool: &Tool, run: Run, idle: u64, warm: bool, options: &[String]) -
     prune_shared(tool, run)?;
     prune_agents(tool, run)?;
     // Read again: the roots of the checkouts that are gone were deleted above.
-    prune_tools_and_floor(tool, &tool.roots()?, run)?;
+    prune_tools_and_floor(tool, &tool.roots()?, run, room_kib)?;
     if !run.dry() {
         empty_trash(tool)?;
     }

@@ -589,7 +589,7 @@ fn grow_here_while_a_build_holds_the_lane(
             asked.set(at + 1);
             probes[at.min(probes.len() - 1)].clone()
         },
-        make_room: &|| {
+        make_room: &|_| {
             rooms.set(rooms.get() + 1);
             Ok(())
         },
@@ -853,7 +853,7 @@ fn this_mac_takes_a_checkout_for_an_empty_lane_though_every_core_is_reserved() {
     let added = std::cell::RefCell::new(Vec::new());
     let here = Here {
         probe: &|| this_mac(14, 14.0, 900_000_000),
-        make_room: &|| Ok(()),
+        make_room: &|_| Ok(()),
         add: &|added_by| {
             let entry = "builds-android-1".to_string();
             world

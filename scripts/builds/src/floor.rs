@@ -240,7 +240,8 @@ pub fn remove_worktree(
 }
 
 /// Brings the volume's free space up to the target, the floor plus its
-/// margin, once it is under the target, waiting for each deletion so the
+/// margin or <room_kib> when that is more (a new app checkout's room, lane_size.rs
+/// `grow_here`), once it is under the target, waiting for each deletion so the
 /// next free-space reading counts it: the trash, the roots of checkouts that
 /// are gone, DerivedData's entries, then whole build folders of the
 /// checkouts, then the shared caches' idle contents (`shrink_caches`), each
@@ -251,15 +252,17 @@ pub fn remove_worktree(
 /// volume is still under the floor, it warns, naming the biggest folders.
 /// Only the cleanup service calls this (cleanup.rs). A dry <run> deletes
 /// nothing and says what it would delete.
-pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
+pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run, room_kib: u64) -> Result<()> {
     let floor = tool.rules.floor_kib;
-    let target = tool.rules.floor_target_kib();
+    let target = tool.rules.floor_target_kib().max(room_kib);
     let start = tool.free_kib()?;
     if start >= target {
         return Ok(());
     }
     let under = if start < floor {
         format!("the {} floor", human(floor))
+    } else if room_kib > tool.rules.floor_target_kib() {
+        format!("the {} a new app checkout needs", human(room_kib))
     } else {
         format!(
             "the {} floor plus its {} margin",

@@ -53,7 +53,7 @@ fn under_the_floor_whole_idle_folders_of_side_worktrees_go_but_main_stays() {
     three_checkouts(&scratch, &tool);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor(&tool, &roots, Run::Real, 0).unwrap();
     let root = tool.places.root.join("demo");
     assert!(
         root.join("main/target/blob").exists(),
@@ -71,6 +71,27 @@ fn under_the_floor_whole_idle_folders_of_side_worktrees_go_but_main_stays() {
     }
 }
 
+/// A cleanup for a new app checkout's room deletes the idle folders of the
+/// side worktrees until the volume has that room, though it is above the
+/// floor and its margin.
+#[test]
+fn a_cleanup_for_a_checkouts_room_frees_more_than_the_target() {
+    let scratch = Scratch::new("floor-room");
+    let tool = scratch.tool(0);
+    three_checkouts(&scratch, &tool);
+    // No volume is under a floor and margin of 0, and none has 1 EiB free.
+    let tool = scratch.tool(0);
+    let roots = all_roots(&tool.places).unwrap();
+    let root = tool.places.root.join("demo");
+    keep_floor(&tool, &roots, Run::Real, 0).unwrap();
+    assert!(root.join("side-2/target/blob").exists());
+    keep_floor(&tool, &roots, Run::Real, 1 << 50).unwrap();
+    assert!(
+        !root.join("side-2/target/blob").exists(),
+        "the cleanup kept the idle folder short of the checkout's room"
+    );
+}
+
 /// A dry run deletes nothing, and a real run deletes the idle folders of the
 /// side worktrees once the volume is under the target (the floor plus its
 /// margin), though above the floor.
@@ -84,12 +105,12 @@ fn a_cleanup_brings_the_volume_up_to_the_target_above_the_floor() {
     tool.rules.floor_margin_kib = 1 << 50;
     let roots = all_roots(&tool.places).unwrap();
     let root = tool.places.root.join("demo");
-    keep_floor(&tool, &roots, Run::Dry).unwrap();
+    keep_floor(&tool, &roots, Run::Dry, 0).unwrap();
     assert!(
         root.join("side-2/target/blob").exists(),
         "a dry run deleted a folder"
     );
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor(&tool, &roots, Run::Real, 0).unwrap();
     assert!(
         !root.join("side-2/target/blob").exists(),
         "the cleanup kept the idle folder under the target"
@@ -137,7 +158,7 @@ fn an_app_checkout_keeps_warm_only_the_folders_its_lane_builds_into() {
     }
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor(&tool, &roots, Run::Real, 0).unwrap();
     let root = tool.places.root.join("demo");
     for (side, own, other) in [("app-1", "xcode", "gradle"), ("app-2", "gradle", "xcode")] {
         assert!(
@@ -183,7 +204,7 @@ fn under_the_floor_a_job_worktree_goes_unless_a_job_claims_it() {
     std::fs::create_dir(scratch.dir.join("demo-worktrees/remote-side-2.job")).unwrap();
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor(&tool, &roots, Run::Real, 0).unwrap();
     let root = tool.places.root.join("demo");
     assert!(
         !root.join("remote-side-1/target/blob").exists(),
@@ -246,7 +267,7 @@ fn under_the_floor_prune_shrinks_the_caches_then_removes_an_app_checkout() {
     fill(&caches.join("sccache/a/c/new"), 64);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor(&tool, &roots, Run::Real, 0).unwrap();
     assert!(
         !caches.join("gradle/files/blob").exists(),
         "an idle shared cache was kept"

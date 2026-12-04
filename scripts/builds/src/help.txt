@@ -1221,7 +1221,9 @@ builds keeps disk use bounded with one cleanup service on each host, which
 runs every 6 hours and whenever a builds command finds the volume under the
 floor, and deletes only whole folders that no build uses. `builds health`
 shows when the last cleanup finished and what it did, and lists it as needing
-action when none finished in 12 hours. No other builds command deletes.
+action when none finished in 12 hours. No other builds command deletes, except
+that a build that adds an app checkout on this Mac runs the cleanup itself
+when the disk lacks the checkout's room above the floor, and waits for it.
 
 Each build folder has a cap (the smaller of its `.build-dirs` cap and 20 GiB):
 the cleanup deletes a folder over its cap whole while no build runs in it, and
@@ -1277,7 +1279,9 @@ after a toolchain upgrade is fine.
       would delete.
   {cleanup}
       The cleanup service's run, which the service starts. Run it by hand
-      only to test the service.
+      only to test the service. --free <KiB> waits for a cleanup that runs to
+      end, then deletes until the volume has <KiB> free: a build runs it to
+      make room for a new app checkout on this Mac.
   {units git-checkouts}
       A step of the cleanup; no one runs it by hand.
   {du}                        the KiB each path takes, counting blocks that

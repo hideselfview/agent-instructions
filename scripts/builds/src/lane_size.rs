@@ -464,10 +464,11 @@ pub fn ensure_on(at: RepoLane, floor_kib: u64, name: &str, now: i64) -> Result<(
 pub struct Here<'a> {
     /// Asks this Mac for its cores, load and free disk (host.rs `probe`).
     pub probe: &'a dyn Fn() -> std::result::Result<Probe, String>,
-    /// Frees disk on this Mac by deleting what the free-space floor may
-    /// (floor.rs `keep_floor`): the build folders of worktrees no agent
-    /// works in, and shared caches' idle contents.
-    pub make_room: &'a dyn Fn() -> Result<()>,
+    /// Frees disk on this Mac until it has the KiB it is given, by deleting
+    /// what the free-space floor may (floor.rs `keep_floor`): the build
+    /// folders of worktrees no agent works in, shared caches' idle contents
+    /// and app checkouts no build holds (cleanup.rs `make_room`).
+    pub make_room: &'a dyn Fn(u64) -> Result<()>,
     /// Makes a new local checkout of the lane, recorded with the adder it is
     /// given, and returns its entry (worktree.rs
     /// `add_builds_local_app_checkout`).
@@ -482,7 +483,7 @@ pub struct Here<'a> {
 /// checkout: so one Mac never idles while every build of the lane waits on another. This Mac
 /// takes one only with disk above <floor_kib> by one checkout of the lane;
 /// when it lacks that, `Here::make_room` deletes what the floor may delete
-/// first, once. The checkout is recorded as builds' own, <now> is the time the record gives, in
+/// until it has that, once, and waits for the deletion to end. The checkout is recorded as builds' own, <now> is the time the record gives, in
 /// seconds since 1970. Returns why this Mac takes none when it should have
 /// taken one, and None when it added one or none was needed.
 pub fn grow_here(
@@ -510,6 +511,8 @@ pub fn grow_here(
         let (fits, lacks) = fitting(at, floor_kib, &probes, room)?;
         // Short of disk and nothing else: the host fits when its disk is
         // taken as free.
+        let needed_kib =
+            floor_kib + new_checkout_kib(lane, crate::app_clone::has_source(at, &local.name)?);
         let short_of_disk = match &probe {
             Ok(read) => {
                 let roomy = [(
@@ -519,16 +522,13 @@ pub fn grow_here(
                         ..read.clone()
                     }),
                 )];
-                !fitting(at, 0, &roomy, room)?.0.is_empty()
-                    && read.free_kib
-                        < floor_kib
-                            + new_checkout_kib(lane, crate::app_clone::has_source(at, &local.name)?)
+                !fitting(at, 0, &roomy, room)?.0.is_empty() && read.free_kib < needed_kib
             }
             Err(_) => false,
         };
         if short_of_disk && !made_room {
             made_room = true;
-            (here.make_room)()?;
+            (here.make_room)(needed_kib)?;
             probe = (here.probe)();
             continue;
         }
@@ -1157,7 +1157,7 @@ pub fn place_on_this_mac(
     let local = crate::host::Host::local();
     let here = crate::lane_size::Here {
         probe: &|| crate::host::probe(places, ssh, &local),
-        make_room: &|| crate::cleanup::require_room(tool),
+        make_room: &|needed_kib| crate::cleanup::make_room(tool, needed_kib),
         add: &|added_by| {
             crate::worktree::add_builds_local_app_checkout(tool, ssh, repo, lane, added_by)
         },

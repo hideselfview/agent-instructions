@@ -143,7 +143,7 @@ declare! {
         AppClone => [["app-clone"]], ["builds app-clone <app> <source> <new>"];
         SccacheTmpdir => [["sccache-tmpdir"]], ["builds sccache-tmpdir <pid>"];
         Prune => [["prune"]], ["builds prune [--dry-run] [--idle <minutes> [--include-warm]]"];
-        Cleanup => [["cleanup"]], ["builds cleanup"];
+        Cleanup => [["cleanup"]], ["builds cleanup [--free <KiB>]"];
         Du => [["du"]], ["builds du <path>..."];
         Status => [["status"]], [
             "builds status",
