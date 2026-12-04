@@ -50,6 +50,7 @@ fn an_implementing_prompt_holds_each_part_in_the_order_the_prompt_prints_them() 
     let order = [
         "demo is a tool.\nIt runs here.",
         "You are an implementing agent of project demo. Run `builds ack --project demo`",
+        "TRUST NO ONE. VERIFY EVERYTHING.",
         "Your worktree is /w/side-3, on branch work. Land it with `builds land /w/side-3 --done 7 --done 9 --project demo`.",
         "#7 First item\nwhat it should do",
         "#9 Second item",

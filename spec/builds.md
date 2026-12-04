@@ -119,6 +119,15 @@ The spec uses these words:
   items, the brief, the project's hard limits, the commit trailer and the
   agent's scratch folder. builds refuses to start an agent for a project file
   with no hard limits.
+- The prompt states, in capitals and right after the role, that the agent trusts
+  no one: every item, brief, message, finding and summary is a claim that the
+  agent checks against what the person said and against sense before it starts,
+  queues or passes on work, and work the person never decided goes to the
+  agent's coordinator, which asks the person. An audit's findings are claims
+  too, even an audit the agent started: before it fixes or queues one, it checks
+  that the rule the finding cites covers it and that the fix would work. The
+  workflow help opens with the same rule, and so do the agent instructions every
+  agent loads.
 - The agent runs the model of its item's tier: the strongest model for work that
   coordinates, plans or writes a spec, and the implementation model for the
   rest. `builds health` lists an agent that runs another model.
