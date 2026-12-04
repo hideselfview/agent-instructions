@@ -227,6 +227,9 @@ struct PageRead {
     /// Each host's Rust compile cache hit rates over the last hour, day and week.
     compile_cache: Vec<crate::sccache_history::HostRates>,
     compile_cache_error: Option<String>,
+    /// The hosts whose idle devices or daemons could not be stopped in the
+    /// last round, each with what went wrong.
+    warm_stop_errors: Vec<(String, String)>,
     host_scan: Option<Arc<crate::health::Scanned>>,
 }
 
@@ -802,7 +805,9 @@ impl Model {
                 return;
             }
             // The devices and daemons that no step has used for a while
-            // stop; a host that fails keeps them for the next round.
+            // stop; a host that fails keeps them for the next round, and the
+            // dashboard shows why.
+            let mut warm_stop_errors = Vec::new();
             match crate::host::all(&self.places) {
                 Ok(hosts) => {
                     let now = std::time::SystemTime::now();
@@ -810,15 +815,18 @@ impl Model {
                         if let Err(error) =
                             crate::simulator_lock::stop_idle(&self.places, &ssh, &host, now)
                         {
-                            crate::output::note(format!(
-                                "stopping the idle warm devices and daemons of {}: {}",
-                                host.name,
-                                error.text()
-                            ));
+                            warm_stop_errors.push((host.name, error.text()));
                         }
                     }
                 }
                 Err(error) => crate::output::note(format!("reading the hosts: {}", error.text())),
+            }
+            {
+                let mut state = self.state.lock().expect("no panic holding it");
+                if state.page.warm_stop_errors != warm_stop_errors {
+                    state.page.warm_stop_errors = warm_stop_errors;
+                    self.changes.advance();
+                }
             }
             match super::hosts::read(&self.places, &ssh) {
                 Ok(mut hosts) => {
@@ -1642,6 +1650,7 @@ impl Model {
             hosts: state.hosts,
             compile_cache: state.compile_cache,
             compile_cache_error: state.compile_cache_error,
+            warm_stop_errors: state.warm_stop_errors,
             repos,
         })
     }
@@ -2148,6 +2157,9 @@ pub struct Page {
     pub compile_cache: Vec<crate::sccache_history::HostRates>,
     /// Why the history behind `compile_cache` could not be read.
     pub compile_cache_error: Option<String>,
+    /// The hosts whose idle devices or daemons could not be stopped, each
+    /// with what went wrong.
+    pub warm_stop_errors: Vec<(String, String)>,
     pub repos: Vec<RepoPage>,
 }
 

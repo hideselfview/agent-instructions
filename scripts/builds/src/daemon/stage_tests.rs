@@ -23,6 +23,7 @@ fn state() -> Value {
         "hosts": [],
         "compile_cache": [],
         "compile_cache_error": null,
+        "warm_stop_errors": [],
         "repos": [],
     })
 }
