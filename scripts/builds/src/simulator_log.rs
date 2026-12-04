@@ -127,16 +127,7 @@ impl<'a> Log<'a> {
         change: impl FnOnce(&mut Option<Seen>) -> Result<(T, Vec<String>)>,
     ) -> Result<T> {
         let file = self.seen_file();
-        crate::host_lock::create_folder_of(&file)?;
-        let _lock = crate::flock::lock_creating(&lock_file(&file), libc::LOCK_EX)?;
-        let mut seen = match std::fs::read(&file) {
-            Ok(text) => match serde_json::from_slice::<Seen>(&text) {
-                Ok(seen) => Some(seen),
-                Err(error) => fail!("reading {}: {error}", file.display()),
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => fail!("reading {}: {error}", file.display()),
-        };
+        let (_lock, mut seen) = read_locked(&file)?;
         let before = seen.clone();
         let (value, lines) = change(&mut seen)?;
         if let Some(seen) = &seen
@@ -386,21 +377,30 @@ fn known(device: &Device, at: u64) -> Known {
     }
 }
 
-/// The word of a device's state.
+/// The seen file <file> under its lock: the lock, which the caller holds
+/// while it uses what it read, and the file's states, None when builds has
+/// not watched the host yet.
+fn read_locked(file: &Path) -> Result<(std::fs::File, Option<Seen>)> {
+    crate::host_lock::create_folder_of(file)?;
+    let lock = crate::flock::lock_creating(&lock_file(file), libc::LOCK_EX)?;
+    let seen = match std::fs::read(file) {
+        Ok(text) => match serde_json::from_slice::<Seen>(&text) {
+            Ok(seen) => Some(seen),
+            Err(error) => fail!("reading {}: {error}", file.display()),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => fail!("reading {}: {error}", file.display()),
+    };
+    Ok((lock, seen))
+}
+
 /// The devices of builds on <host> that builds last saw, by name in number
 /// order, each with whether it was booted; none when builds has not watched
 /// the host yet.
 pub fn last_seen(places: &Places, host: &str) -> Result<Vec<(String, bool)>> {
-    let file = places.app_simulator_seen_file(host);
-    crate::host_lock::create_folder_of(&file)?;
-    let _lock = crate::flock::lock_creating(&lock_file(&file), libc::LOCK_EX)?;
-    let seen = match std::fs::read(&file) {
-        Ok(text) => match serde_json::from_slice::<Seen>(&text) {
-            Ok(seen) => seen,
-            Err(error) => fail!("reading {}: {error}", file.display()),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => fail!("reading {}: {error}", file.display()),
+    let (_lock, seen) = read_locked(&places.app_simulator_seen_file(host))?;
+    let Some(seen) = seen else {
+        return Ok(Vec::new());
     };
     // Two ids of one name, as a delete and a create leave them until the
     // next reading, count as one device, booted when either is.
@@ -413,6 +413,7 @@ pub fn last_seen(places: &Places, host: &str) -> Result<Vec<(String, bool)>> {
     Ok(devices)
 }
 
+/// The word of a device's state.
 fn state(booted: bool) -> &'static str {
     if booted { "booted" } else { "shut down" }
 }
