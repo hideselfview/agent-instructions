@@ -28,6 +28,7 @@
 use std::path::PathBuf;
 
 use crate::fail::Result;
+use crate::percentile::percentile;
 use crate::places::Places;
 use crate::reservations::Job;
 
@@ -173,12 +174,9 @@ pub fn busy(places: &Places, repo: &str, work: &str) -> Result<Option<Busy>> {
     let (Some(&most), runs) = (busy.last(), busy.len()) else {
         return Ok(None);
     };
-    // The nearest rank: the smallest value that at least PERCENTILE percent
-    // of the runs reach or stay under.
-    let rank = (runs * PERCENTILE).div_ceil(100);
     Ok(Some(Busy {
         work: work.to_string(),
-        high: busy[rank - 1],
+        high: percentile(&busy, PERCENTILE),
         most,
         runs,
     }))

@@ -183,6 +183,7 @@ mod output;
 mod output_excerpt;
 mod owned_tree;
 mod pause;
+mod percentile;
 mod places;
 mod proc_limit;
 mod process;

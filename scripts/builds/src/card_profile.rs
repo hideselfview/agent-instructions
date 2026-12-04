@@ -22,6 +22,7 @@ use crate::hook_stats::seconds;
 use crate::host::LOCAL;
 use crate::lists::item_event::{self, Kind as EventKind};
 use crate::lists::{Closed, Id, Item, Lists, Record, SpanKind};
+use crate::percentile::percentile;
 use crate::review::short;
 use crate::step_failure::{RunResult, StepFailure};
 use crate::step_outcomes::{Attempt, Finding, StepKind};
@@ -1222,12 +1223,6 @@ fn duration_fine(seconds: i64) -> String {
     }
 }
 
-/// The value at fraction <p> of <sorted>, which must not be empty.
-fn percentile(sorted: &[i64], p: f64) -> i64 {
-    let at = ((sorted.len() as f64 * p).ceil() as usize).clamp(1, sorted.len()) - 1;
-    sorted[at]
-}
-
 /// The totals over <cards>: the time by kind, then the slowest steps.
 pub fn totals_text(cards: &[Card]) -> String {
     let mut out = String::new();
@@ -1274,8 +1269,8 @@ pub fn totals_text(cards: &[Card]) -> String {
             out,
             "  {:>3}%  median {:>6}  p90 {:>6}  {:>4} cards  {}",
             times.iter().sum::<i64>() * 100 / every.max(1),
-            duration_fine(percentile(&times, 0.5)),
-            duration_fine(percentile(&times, 0.9)),
+            duration_fine(percentile(&times, 50)),
+            duration_fine(percentile(&times, 90)),
             times.len(),
             kind.words()
         );
@@ -1292,8 +1287,8 @@ pub fn totals_text(cards: &[Card]) -> String {
             out,
             "  {:>3}%  median {:>6}  p90 {:>6}  {:>5} runs  {name}",
             times.iter().sum::<i64>() * 100 / every.max(1),
-            duration_fine(percentile(&times, 0.5)),
-            duration_fine(percentile(&times, 0.9)),
+            duration_fine(percentile(&times, 50)),
+            duration_fine(percentile(&times, 90)),
             times.len(),
         );
     }
@@ -1315,8 +1310,8 @@ pub fn totals_text(cards: &[Card]) -> String {
             out,
             "  {:>3}%  median {:>6}  p90 {:>6}  {:>4} cards  {state}",
             times.iter().sum::<i64>() * 100 / every.max(1),
-            duration_fine(percentile(&times, 0.5)),
-            duration_fine(percentile(&times, 0.9)),
+            duration_fine(percentile(&times, 50)),
+            duration_fine(percentile(&times, 90)),
             times.len(),
         );
     }
