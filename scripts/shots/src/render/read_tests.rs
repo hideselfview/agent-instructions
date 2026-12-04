@@ -385,6 +385,10 @@ const BOARD: &str = r##"<x-dc><helmet><style>body{margin:0;font:13px sans-serif}
 </x-dc>"##;
 
 async fn read_fixture() -> Vec<Element> {
+    read_fixture_on(Platform::Mac).await
+}
+
+async fn read_fixture_on(platform: Platform) -> Vec<Element> {
     let root = fixture::tree(&[("fixture.roles", BOARD)]);
     let elements = fixture::with_browser(root.path(), async |server, chrome| {
         let page = chrome.new_page().await.unwrap();
@@ -392,7 +396,7 @@ async fn read_fixture() -> Vec<Element> {
         let rendered = render(&page, "fixture.roles", &url, Frame { w: 500, h: 600 })
             .await
             .unwrap();
-        elements(&page, rendered.frame, None, Platform::Mac).await
+        elements(&page, rendered.frame, None, platform).await
     })
     .await;
     elements.unwrap()
@@ -403,6 +407,19 @@ fn find<'a>(elements: &'a [Element], role: Role, label: &str) -> &'a Element {
         .iter()
         .find(|e| e.role == role && e.label.as_deref() == Some(label))
         .unwrap_or_else(|| panic!("no {role:?} {label:?} in {elements:#?}"))
+}
+
+#[tokio::test]
+async fn an_ios_board_gives_a_slider_its_aria_valuetext_and_a_range_with_none_its_number() {
+    let elements = read_fixture_on(Platform::Ios).await;
+    assert_eq!(
+        find(&elements, Role::Slider, "Position").value.as_deref(),
+        Some("1:42")
+    );
+    assert_eq!(
+        find(&elements, Role::Slider, "Volume").value.as_deref(),
+        Some("5")
+    );
 }
 
 #[tokio::test]
@@ -662,8 +679,8 @@ async fn a_board_reads_as_the_shots_do() {
     );
     assert_eq!(
         find(&elements, Role::Slider, "Position").value.as_deref(),
-        Some("1:42"),
-        "a slider with aria-valuetext reads that text, not aria-valuenow"
+        Some("34"),
+        "a Mac shot gives a slider its number, so its board does too"
     );
     assert_eq!(
         find(&elements, Role::Progress, "Import").value.as_deref(),

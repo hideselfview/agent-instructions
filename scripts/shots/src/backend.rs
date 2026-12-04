@@ -32,6 +32,10 @@ pub(crate) struct Reading {
     /// scrolled out of view, as VoiceOver reads them, so a board lists what its
     /// scroll containers clip too.
     pub(crate) keeps_scrolled_off: bool,
+    /// Whether the platform's shot gives a slider or progress bar the text a
+    /// screen reader speaks (VoiceOver's accessibility value), rather than
+    /// its number.
+    pub(crate) range_value_is_spoken: bool,
 }
 
 /// What the board of a component's preview row takes in, which is the frame
@@ -157,6 +161,7 @@ impl Backend for Mac {
             },
             row_board: RowBoard::Cell,
             keeps_scrolled_off: false,
+            range_value_is_spoken: false,
         }
     }
     fn allowances(&self) -> Allowances {
@@ -209,6 +214,7 @@ impl Backend for Ios {
             // A preview row's cell can be wider than the simulator's screen.
             row_board: RowBoard::Contents,
             keeps_scrolled_off: true,
+            range_value_is_spoken: true,
         }
     }
     // The web row's allowances, which hold with no platform branch, but
@@ -255,6 +261,7 @@ impl Backend for Android {
             secure_value: plain_bullets,
             row_board: RowBoard::Cell,
             keeps_scrolled_off: false,
+            range_value_is_spoken: false,
         }
     }
     fn allowances(&self) -> Allowances {
@@ -300,6 +307,7 @@ impl Backend for Web {
             secure_value: plain_bullets,
             row_board: RowBoard::Cell,
             keeps_scrolled_off: false,
+            range_value_is_spoken: false,
         }
     }
     fn allowances(&self) -> Allowances {

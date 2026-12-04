@@ -1064,7 +1064,8 @@ async fn gather(
                         }
                         raw.secret = geometry.secret;
                     }
-                    if matches!(raw.chrome_role.as_str(), "slider" | "progressbar")
+                    if backend::of(platform).reading().range_value_is_spoken
+                        && matches!(raw.chrome_role.as_str(), "slider" | "progressbar")
                         && let Some(text) = geometry.value_text.clone()
                     {
                         raw.value = Some(text);
