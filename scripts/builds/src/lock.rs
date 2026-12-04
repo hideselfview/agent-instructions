@@ -493,11 +493,7 @@ impl Held {
                     cores: host.cores,
                 }],
                 preferred: None,
-                simulators: if simulators == 0 {
-                    0
-                } else {
-                    simulators.min(self.devices()?)
-                },
+                simulators: crate::reservations::simulators_asked(simulators, || self.devices())?,
                 pressure: &|_| crate::host_memory::read(&self.ssh, &host),
                 stopper: &|_| stopper.clone(),
             },

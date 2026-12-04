@@ -634,6 +634,26 @@ fn a_job_books_the_number_in_its_booking_for_itself_and_for_each_device() {
     assert_eq!(later.cores, JOB_CORES);
 }
 
+/// A shots step books the cores of the devices its host keeps, not of its
+/// scenes: on this Mac, which keeps 3 devices, with `cores shots ios 1`, 14
+/// scenes ask for 3 devices and book 3 cores, and 2 scenes ask for 2.
+#[test]
+fn a_shots_step_asks_for_no_more_devices_than_its_host_keeps() {
+    let scratch = Scratch::new("cores-scenes");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let one = Booking::listed("shots", "ios", 1).unwrap();
+    for (scenes, asked) in [(14, 3), (2, 2)] {
+        assert_eq!(simulators_asked(scenes, || Ok(3)).unwrap(), asked);
+        let mut shots = ask(Job::Simulator, &hosts, None);
+        shots.booking = &one;
+        shots.simulators = simulators_asked(scenes, || Ok(3)).unwrap();
+        let held = take(&places, &shots);
+        assert_eq!((held.devices, held.cores), (asked, asked as u32));
+    }
+    assert_eq!(simulators_asked(0, || panic!("read")).unwrap(), 0);
+}
+
 /// A job asked while builds is paused says so and books nothing; it books
 /// once builds resumes, and a job that runs already keeps its cores.
 #[test]

@@ -409,6 +409,18 @@ pub struct Ask<'a> {
     pub stopper: &'a (dyn Fn(&str) -> Arc<dyn Stopper> + Sync),
 }
 
+/// The most simulator devices a step asks for (`Ask::simulators`) when it
+/// <wanted> that many, which is one for each scene it takes: no more than
+/// the host keeps (<kept>, read only for a step that boots any), so that a
+/// step with many scenes books the cores of the devices the host has, not of
+/// the scenes.
+pub fn simulators_asked(wanted: usize, kept: impl FnOnce() -> Result<usize>) -> Result<usize> {
+    if wanted == 0 {
+        return Ok(0);
+    }
+    Ok(wanted.min(kept()?))
+}
+
 impl Ask<'_> {
     /// The cores the job asks for with <devices> devices: its booking for
     /// each one a simulator job boots.
