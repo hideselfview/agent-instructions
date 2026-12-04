@@ -78,7 +78,7 @@ fn to_stop(warm: &[String], leased: usize, wanted: usize) -> Vec<&str> {
 /// them, which writes each change that another process made to the host's
 /// simulator log (simulator_log.rs), and then stops what <host> keeps warm
 /// that no build will use, reaching it with <ssh>: the booted devices of
-/// builds on a host other than this Mac past as many as <demand> counts builds that will use one there,
+/// builds past as many as <demand> counts builds that will use one there,
 /// or as simulator steps wait for the host when more do, and the Gradle and
 /// Kotlin daemons of builds when no build will use them (lane_demand.rs).
 /// The stop holds the devices and the daemons in the host's record while it
@@ -94,16 +94,13 @@ pub fn stop_unused(
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
     };
-    // The person's rule (decision 1149): this is a warm local build box, not
-    // CI; keep warm what later jobs reuse, and swap before shutting anything
-    // down. A cold boot of a device drove this Mac's load to about 99, so
-    // builds never shuts down a simulator device on this Mac, whatever builds
-    // run or wait. Do not put a count or an idle rule in its place.
-    let devices = if stops_idle_devices(&host.name) {
-        stop_unused_devices(places, &host.name, demand.devices, &mut run)
-    } else {
-        Ok(())
-    };
+    let devices = stop_unused_devices(
+        places,
+        &host.name,
+        demand.devices,
+        stops_idle_devices(&host.name),
+        &mut run,
+    );
     let daemons = if demand.gradle {
         Ok(())
     } else {
@@ -113,7 +110,9 @@ pub fn stop_unused(
 }
 
 /// Whether the stop shuts down the idle devices of <host>: every host's but
-/// this Mac's.
+/// this Mac's. This Mac keeps its devices booted, whatever builds run or wait,
+/// so no count or idle rule decides there; the round still reads its devices
+/// and logs each change.
 fn stops_idle_devices(host: &str) -> bool {
     host != crate::host::LOCAL
 }
@@ -134,11 +133,13 @@ fn stop_unused_daemons(
 }
 
 /// The simulator devices' part of `stop_unused`, where <wanted> builds will
-/// use a device on <host>.
+/// use a device on <host>. It reads the host's devices and logs each change
+/// whether or not <stopping> is set, and shuts devices down only when it is.
 fn stop_unused_devices(
     places: &Places,
     host: &str,
     wanted: usize,
+    stopping: bool,
     mut run: &mut dyn FnMut(&str, &str) -> Result<String>,
 ) -> Result<()> {
     let what = "the builds daemon's stop of unused simulator devices";
@@ -151,6 +152,9 @@ fn stop_unused_devices(
             .collect(),
         None => Vec::new(),
     };
+    if !stopping {
+        return Ok(());
+    }
     let upkeep = crate::reservations::hold_free(places, host, what, &names, false)?;
     let free: Vec<String> = upkeep
         .hold

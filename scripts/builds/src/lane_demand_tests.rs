@@ -38,12 +38,12 @@ fn a_waiting_build_counts_once_on_each_host_it_may_use() {
         &keeps_all,
     )
     .unwrap();
-    assert_eq!(demand["local"].devices, 1);
+    assert!(!demand.contains_key("local"));
     assert_eq!(demand["m1"].devices, 1);
 }
 
 #[test]
-fn the_devices_of_a_host_that_keeps_none_are_this_macs() {
+fn no_device_counts_on_this_mac_or_on_a_host_that_keeps_none() {
     let demand = demand_of(
         &[
             build(true, false, &["m1:builds-ios-1"]),
@@ -52,16 +52,7 @@ fn the_devices_of_a_host_that_keeps_none_are_this_macs() {
         &|host| Ok(host != "m1"),
     )
     .unwrap();
-    assert_eq!(
-        demand,
-        BTreeMap::from([(
-            "local".to_string(),
-            Demand {
-                devices: 2,
-                gradle: false
-            }
-        )])
-    );
+    assert_eq!(demand, BTreeMap::new());
 }
 
 #[test]

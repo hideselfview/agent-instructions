@@ -11,8 +11,10 @@
 //! device when it runs test classes or shots; a build of a lane whose steps
 //! use the Gradle daemons will use them. A build that holds a checkout will
 //! use them on the checkout's host, and a waiting build on each host of the
-//! lane's checkouts it may take. The devices of a checkout on a host that
-//! keeps none are this Mac's (host.rs `keeps_simulators`).
+//! lane's checkouts it may take. The devices count only on a host other than
+//! this Mac that keeps simulator devices (host.rs `keeps_simulators`): the
+//! daemon never shuts down a device on this Mac or on a host that keeps none,
+//! so no count decides anything there.
 
 use std::collections::BTreeMap;
 
@@ -153,8 +155,8 @@ fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>
 
 /// The demand of <builds> on each host, by name: a build counts once on each
 /// host it may use, where <keeps> says whether a host keeps simulator
-/// devices, and this Mac's devices serve the checkouts on one that keeps
-/// none.
+/// devices. A build counts a device only on a host other than this Mac that
+/// keeps them.
 pub fn demand_of(
     builds: &[LaneBuild],
     keeps: &dyn Fn(&str) -> Result<bool>,
@@ -165,12 +167,8 @@ pub fn demand_of(
         let mut gradle_hosts = std::collections::BTreeSet::new();
         for entry in &build.checkouts {
             let host = crate::app_remote::host_of(entry);
-            if build.uses.device {
-                device_hosts.insert(if keeps(host)? {
-                    host
-                } else {
-                    crate::host::LOCAL
-                });
+            if build.uses.device && host != crate::host::LOCAL && keeps(host)? {
+                device_hosts.insert(host);
             }
             if build.uses.gradle {
                 gradle_hosts.insert(host);
