@@ -18,3 +18,9 @@ fn with_no_build_to_use_them_every_free_device_stops() {
     let warm = ["builds-1"].map(str::to_string);
     assert_eq!(to_stop(&warm, 2, 0), ["builds-1"]);
 }
+
+#[test]
+fn this_mac_keeps_its_devices_booted_and_another_host_stops_its_idle_ones() {
+    assert!(!stops_idle_devices(crate::host::LOCAL));
+    assert!(stops_idle_devices("m1"));
+}

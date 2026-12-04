@@ -78,7 +78,7 @@ fn to_stop(warm: &[String], leased: usize, wanted: usize) -> Vec<&str> {
 /// them, which writes each change that another process made to the host's
 /// simulator log (simulator_log.rs), and then stops what <host> keeps warm
 /// that no build will use, reaching it with <ssh>: the booted devices of
-/// builds past as many as <demand> counts builds that will use one there,
+/// builds on a host other than this Mac past as many as <demand> counts builds that will use one there,
 /// or as simulator steps wait for the host when more do, and the Gradle and
 /// Kotlin daemons of builds when no build will use them (lane_demand.rs).
 /// The stop holds the devices and the daemons in the host's record while it
@@ -94,13 +94,28 @@ pub fn stop_unused(
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
     };
-    let devices = stop_unused_devices(places, &host.name, demand.devices, &mut run);
+    // The person's rule (decision 1149): this is a warm local build box, not
+    // CI; keep warm what later jobs reuse, and swap before shutting anything
+    // down. A cold boot of a device drove this Mac's load to about 99, so
+    // builds never shuts down a simulator device on this Mac, whatever builds
+    // run or wait. Do not put a count or an idle rule in its place.
+    let devices = if stops_idle_devices(&host.name) {
+        stop_unused_devices(places, &host.name, demand.devices, &mut run)
+    } else {
+        Ok(())
+    };
     let daemons = if demand.gradle {
         Ok(())
     } else {
         stop_unused_daemons(places, &host.name, &mut run)
     };
     fail::both(devices, daemons)
+}
+
+/// Whether the stop shuts down the idle devices of <host>: every host's but
+/// this Mac's.
+fn stops_idle_devices(host: &str) -> bool {
+    host != crate::host::LOCAL
 }
 
 /// The Gradle and Kotlin daemons' part of `stop_unused`, when no build will
