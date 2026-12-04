@@ -70,7 +70,11 @@ The spec uses these words:
   the decision log.
 - A local branch with unlanded commits that no worktree checks out and no item
   names shows in `builds health` as work left behind.
-- builds removes side worktrees that are free, and adds one when none is.
+- builds removes side worktrees that are free, and adds one when none is. A
+  worktree is not free while an agent that builds started still runs in it, even
+  after the agent landed and builds released the worktree's claim, so two agents
+  never work in one folder at once. The worktree becomes free when that agent's
+  process ends.
 
 ## The lists
 
@@ -242,9 +246,8 @@ The spec uses these words:
   it to. The memory builds can book on a host is its memory less what macOS and
   the person's own apps use at the moment builds looks for room. A host where no
   job holds cores, and the person's own job, start whatever the memory.
-  `builds host list` shows each host's booked and bookable memory, each
-  holder's cores, memory and things, and each device no job runs in with what
-  it books.
+  `builds host list` shows each host's booked and bookable memory, each holder's
+  cores, memory and things, and each device no job runs in with what it books.
 - Every job that builds runs for an agent (a cargo run, an app build step and
   the processes of the simulator devices it uses) runs 5 nice values below the
   process that started it, on this Mac and on a host, so the control processes

@@ -384,8 +384,10 @@ origin/main has no commit with the same change.
   {new}
       Hands out a free side worktree with a fresh branch from origin/main, or
       adds the next side-N when none is free, and claims it for <who>
-      (default "builds new"). A free worktree has no claim, no item running
-      in or keeping it, a clean tree and nothing origin/main lacks. -b names
+      (default "builds new"). A free worktree has no claim, no agent that
+      builds started still running in it (an agent keeps running after it
+      lands, to write its report), no item running in or keeping it, a clean
+      tree and nothing origin/main lacks. -b names
       the branch and refuses one that exists. --resume checks out an existing
       branch that no worktree checks out. --project P records which project's
       work it is, and a repo that two projects hold requires it. An agent

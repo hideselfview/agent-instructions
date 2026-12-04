@@ -815,3 +815,69 @@ fn new_never_moves_a_branch_that_holds_work() {
         "a refused new kept its claim"
     );
 }
+
+/// An agent that landed keeps running to write its report: `builds release`
+/// has removed its claim, yet its folder is not free until its process ends.
+#[test]
+fn a_worktree_where_an_agent_still_runs_is_not_free_after_its_claim_goes() {
+    let scratch = Scratch::new("free-live-agent");
+    let (tool, main) = demo(&scratch);
+    let store = crate::lists::fixtures::make_store(&tool.places, &["demo"]);
+    new(&tool, &main, &["--for", "agent"]);
+    new(&tool, &main, &["-b", "work", "--for", "agent"]);
+    release(&scratch, 2);
+    let top = side(&scratch, 2);
+
+    let conn = crate::db::open(&store.database(), crate::db::Make::Allowed).unwrap();
+    let agent = crate::agent_record::Agent {
+        session: "s1".into(),
+        work: crate::agent_record::Work::Implementing {
+            places: vec![crate::agent_record::Place {
+                worktree: top.display().to_string(),
+                branch: "work".into(),
+            }],
+            brief: "b".into(),
+        },
+        model: "claude-sonnet-5-5".into(),
+        tier: crate::model_tier::Tier::Strongest,
+        folder: top.display().to_string(),
+        started_at: 1,
+        started_by: "x".into(),
+        items: Vec::new(),
+        context: None,
+    };
+    let process = crate::agent_record::Process {
+        pid: 1,
+        pid_started: None,
+        started_at: 1,
+        message: "h".into(),
+    };
+    crate::agent_record::start(&conn, &agent, &process).unwrap();
+    drop(conn);
+    let sessions = tool.places.claude_sessions();
+    std::fs::create_dir_all(&sessions).unwrap();
+    let me = std::process::id();
+    let record = sessions.join(format!("{me}.json"));
+    std::fs::write(
+        &record,
+        format!(
+            r#"{{"pid":{me},"sessionId":"s1","startedAt":{}}}"#,
+            crate::job_claim::now_nanos() / 1_000_000
+        ),
+    )
+    .unwrap();
+
+    assert!(
+        find_free(&tool, &main).unwrap().is_none(),
+        "a worktree where an agent runs counted as free"
+    );
+    retire_free(&tool, &tool.roots().unwrap(), Run::Real).unwrap();
+    assert!(top.exists(), "a worktree where an agent runs was retired");
+
+    std::fs::remove_file(&record).unwrap();
+    assert_eq!(
+        find_free(&tool, &main).unwrap().map(|free| free.top),
+        Some(top),
+        "the worktree stayed occupied after the agent ended"
+    );
+}
