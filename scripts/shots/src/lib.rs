@@ -769,6 +769,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ready = dir.path().join("ready");
         std::fs::create_dir_all(&ready).unwrap();
+        // The frames of the boards, which a capture measures before it starts.
+        let canvas = dir.path().join(boards::CANVAS);
+        std::fs::create_dir_all(canvas.parent().unwrap()).unwrap();
+        std::fs::write(&canvas, r#"{"boards": {}}"#).unwrap();
         write_shot(&ready, "mac.welcome.a");
         write_shot(&ready, "mac.settings.b");
         let script = dir.path().join("copy.sh");
