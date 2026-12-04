@@ -93,15 +93,15 @@ fn window(
 
 /// The step <step> of <held>'s build, which uses the windows alone.
 fn window_step(held: &crate::lock::Held, step: &str) -> Reservation {
-    held.take(
+    held.take(crate::lock::StepAsk {
         step,
-        Job::Xcodebuild,
-        &crate::testing::booking(),
-        Things {
+        job: Job::Xcodebuild,
+        booking: &crate::testing::booking(),
+        things: Things {
             window: Some(Access::Exclusive),
             ..Things::default()
         },
-    )
+    })
     .unwrap()
     .unwrap()
 }

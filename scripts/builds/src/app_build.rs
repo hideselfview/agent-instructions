@@ -1030,21 +1030,16 @@ fn things_of(step: &Step, kind: StepKind) -> crate::reservations::Things {
     }
 }
 
-/// What <step> of <repo>'s <lane> lane asks its host's record for
-/// (lock.rs `Held::take`): its booking's cores, the memory it books
-/// (bookings.rs `step`) and the things it uses.
-fn need_of(
-    places: &Places,
-    repo: &str,
-    lane: Lane,
-    step: &Step,
-) -> Result<crate::reservations::Need> {
+/// How <step> asks its host's record for what it needs (lock.rs
+/// `StepAsk`).
+fn ask_of(step: &Step) -> lock::StepAsk<'_> {
     let kind = kind_of(step);
-    Ok(crate::reservations::Need {
-        cores: step.booking.cores,
-        memory: crate::bookings::step(places, repo, lane.word(), &step.name, job_of(step, kind))?,
+    lock::StepAsk {
+        step: &step.name,
+        job: job_of(step, kind),
+        booking: &step.booking,
         things: things_of(step, kind),
-    })
+    }
 }
 
 /// The job a step is: a step in the simulator or one that takes shots is a
@@ -1298,13 +1293,7 @@ fn run_steps_with(
         // simulator, a shots run among them whatever the number of its
         // scenes, leases one of the host's devices while it readies the
         // device and runs.
-        let Some(reservation) = held.take(
-            &step.name,
-            job_of(step, kind),
-            &step.booking,
-            things_of(step, kind),
-        )?
-        else {
+        let Some(reservation) = held.take(ask_of(step))? else {
             return Ok(Ended::Stopped);
         };
         let mut simulator: Option<(String, String)> = None;
@@ -2898,10 +2887,10 @@ fn build_lane(
         here: Some(&here),
     };
     // The build goes to a host where its first step starts.
-    let need = match steps.first() {
-        Some(step) => need_of(places, repo, lane, step)?,
-        None => crate::reservations::Need::default(),
+    let Some(first) = steps.first() else {
+        return Err(no_lane_steps(lane).into());
     };
+    let (_, need) = ask_of(first).need(places, repo, lane, request.of.person)?;
     let mut held = if draws {
         lock::take_drawing_owning(places, &ssh, repo, lane, allowed, growth, (owner, need))?
     } else {

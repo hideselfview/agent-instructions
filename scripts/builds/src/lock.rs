@@ -317,6 +317,45 @@ impl Where {
     }
 }
 
+/// A step of a build, as it asks its host's record (`Held::take`): the
+/// step's name, its job, its booking and the things it uses.
+#[derive(Clone, Copy)]
+pub struct StepAsk<'a> {
+    pub step: &'a str,
+    pub job: crate::reservations::Job,
+    pub booking: &'a crate::reservations::Booking,
+    pub things: crate::reservations::Things,
+}
+
+impl StepAsk<'_> {
+    /// What the step books in <repo>'s <lane> lane, in a run that <person>
+    /// marks as the person's, if it does: its booking, which in the
+    /// person's run is the run's `--cores` for any step but one in the
+    /// simulator, which books for its device; and what it asks for (`Need`):
+    /// the cores `reserve` asks for (`Job::asked_cores`), the memory the
+    /// step books (bookings.rs `step`) and its things.
+    pub fn need(
+        &self,
+        places: &Places,
+        repo: &str,
+        lane: Lane,
+        person: Option<crate::reservations::Person>,
+    ) -> Result<(crate::reservations::Booking, crate::reservations::Need)> {
+        let booking = match person.and_then(|person| person.cores) {
+            Some(cores) if self.job != crate::reservations::Job::Simulator => {
+                crate::reservations::Booking::flagged_for_person(cores)
+            }
+            _ => self.booking.clone(),
+        };
+        let need = crate::reservations::Need {
+            cores: self.job.asked_cores(person.is_some(), booking.cores),
+            memory: crate::bookings::step(places, repo, lane.word(), self.step, self.job)?,
+            things: self.things,
+        };
+        Ok((booking, need))
+    }
+}
+
 /// Which checkouts a build takes: where it may run, and whether it draws
 /// window scenes, so that it takes a host that can when one can
 /// (host_display.rs `WaitReason::LidClosed`). This Mac always can.
@@ -427,18 +466,12 @@ impl Held {
         }
     }
 
-    /// Asks this checkout's host's record for what <step> needs, as a job of
-    /// <job>: the cores of <booking>, the memory the step books
-    /// (bookings.rs `step`) and <things>, and waits in line until the host
-    /// has room and the things (reservations.rs). None when a takeover or an
-    /// install stopped this build while it waited.
-    pub fn take(
-        &self,
-        step: &str,
-        job: crate::reservations::Job,
-        booking: &crate::reservations::Booking,
-        things: crate::reservations::Things,
-    ) -> Result<Option<crate::reservations::Reservation>> {
+    /// Asks this checkout's host's record for what <ask>'s step needs
+    /// (`StepAsk::need`), and waits in line until the host has room and the
+    /// things (reservations.rs). None when a takeover or an install stopped
+    /// this build while it waited.
+    pub fn take(&self, ask: StepAsk) -> Result<Option<crate::reservations::Reservation>> {
+        let StepAsk { step, job, .. } = ask;
         let host = self.host()?;
         let priority = if self.takes.first {
             crate::reservations::Priority::Person
@@ -449,25 +482,15 @@ impl Held {
             }
         };
         let what = job_what(&self.repo, &self.checkout, step);
-        // A step of the person's run books the run's `--cores`, except one
-        // that runs in the simulator, which books for its device.
-        let flagged;
-        let booking = match self.person.and_then(|person| person.cores) {
-            Some(cores) if job != crate::reservations::Job::Simulator => {
-                flagged = crate::reservations::Booking::flagged_for_person(cores);
-                &flagged
-            }
-            _ => booking,
-        };
-        let memory = crate::bookings::step(&self.places, &self.repo, self.lane.word(), step, job)?;
+        let (booking, need) = ask.need(&self.places, &self.repo, self.lane, self.person)?;
         let stopper = crate::job_signal::Over::on(&self.places, &self.ssh, &host);
         crate::reservations::reserve(
             &self.places,
             &crate::reservations::Ask {
                 job,
-                booking,
-                memory,
-                things,
+                booking: &booking,
+                memory: need.memory,
+                things: need.things,
                 standing: crate::reservations::Standing::of(priority, self.person.is_some()),
                 what: &what,
                 worktree: self.worktree.as_deref(),

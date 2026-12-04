@@ -228,6 +228,18 @@ pub enum Job {
 }
 
 impl Job {
+    /// The cores a job of this kind that books <booked> cores asks for: its
+    /// booking, or for a job of the person's (<person>) in the simulator
+    /// one, since the device and the app under test run outside the step's
+    /// processes, so no other job can suspend them for the cores.
+    pub fn asked_cores(self, person: bool, booked: u32) -> u32 {
+        if self == Job::Simulator && person {
+            1
+        } else {
+            booked
+        }
+    }
+
     /// The job of the largest step of an app build in <lane>: Gradle for the
     /// android lane, xcodebuild for any other.
     pub fn of_lane(lane: crate::lane::Lane) -> Job {
@@ -469,15 +481,10 @@ pub struct Ask<'a> {
 }
 
 impl Ask<'_> {
-    /// The cores the job asks for: its booking, or for a person's job in the
-    /// simulator one, since the device and the app under test run outside
-    /// the step's processes, so no other job can suspend them for the cores.
+    /// The cores the job asks for (`Job::asked_cores`).
     fn cores(&self) -> u32 {
-        if self.job == Job::Simulator && self.standing.person {
-            1
-        } else {
-            self.booking.cores
-        }
+        self.job
+            .asked_cores(self.standing.person, self.booking.cores)
     }
 }
 

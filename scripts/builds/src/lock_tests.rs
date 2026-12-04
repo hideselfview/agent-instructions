@@ -1240,3 +1240,30 @@ fn the_stop_script_kills_the_daemons_of_builds_and_fails_when_ps_fails() {
     theirs.kill().unwrap();
     assert!(!run("", 1));
 }
+
+/// A step of the person's run books the run's `--cores`, but one in the
+/// simulator, which books for its device and asks for 1 core; any other
+/// run's step asks for its own booking.
+#[test]
+fn a_step_of_the_persons_run_asks_for_the_runs_cores() {
+    let scratch = Scratch::new("lock-step-ask");
+    let places = scratch.places();
+    let booking = crate::reservations::Booking::flagged(4).unwrap();
+    let ask = |job| StepAsk {
+        step: "test",
+        job,
+        booking: &booking,
+        things: crate::reservations::Things::default(),
+    };
+    let person = Some(crate::reservations::Person {
+        cores: std::num::NonZeroU32::new(8),
+    });
+    let cores = |job, person| {
+        let (booked, need) = ask(job).need(&places, "demo", Lane::MAC, person).unwrap();
+        (booked.cores, need.cores)
+    };
+    use crate::reservations::Job;
+    assert_eq!(cores(Job::Xcodebuild, None), (4, 4));
+    assert_eq!(cores(Job::Xcodebuild, person), (8, 8));
+    assert_eq!(cores(Job::Simulator, person), (4, 1));
+}
