@@ -59,8 +59,13 @@ question before it is built.
 These are examples of the ladder on each platform, not a complete list.
 
 - macOS and iOS (Core Animation):
-  - Set a `CALayer`'s `bounds`, `position`, `transform` or `opacity` with
-    implicit animations off (`CATransaction.setDisableActions(true)`).
+  - Set a `CALayer`'s `bounds`, `position`, `transform` or `opacity`. A layer
+    the code creates refuses implicit animations from its creation, through a
+    delegate whose `action(for:forKey:)` returns `NSNull()`, so no change to it
+    needs a transaction around it. A per-change
+    `CATransaction.setDisableActions(true)` commits on its own when no
+    transaction is open, as in a display-link callback, and sends the render
+    server one more message each frame.
   - A layer with only a `backgroundColor` and a `cornerRadius` has no drawing of
     its own: the render server draws it, so a change of its width is rung 2. A
     progress fill is such a layer.
