@@ -154,6 +154,15 @@ The spec uses these words:
   continues from its handoff file.
 - Each project has one judge, which builds starts when findings wait and no
   judge answers, and resumes for each message.
+- A judge cannot work when builds told it of findings that wait and it has then
+  settled and answered nothing for 10 times the usual review turnaround, and for
+  at least 30 minutes, as a session stopped at a usage-limit prompt or another
+  prompt that waits on the person does. builds counts the wait from the latest
+  of the first message about a finding that still waits, the judge's last
+  `judge listen` and its last verdict. builds then counts the project as having
+  no judge that answers: `builds agent run --role judge` starts one, and so do a
+  review and `builds health`, and the new judge replaces the old one when it
+  runs `builds judge listen`.
 
 ## Builds
 
@@ -591,11 +600,13 @@ The spec uses these words:
 - After those lines, `builds health` lists what else is stuck or needs acting
   on: work that has not moved for 30 minutes (not the design session's items,
   which the coordinator never takes), disk under the floor, junk shells,
-  unlanded work in a worktree no one claims, findings that wait for a judge. It
-  lists no cause that an outcome measure already shows, and no branch that no
-  worktree or item holds (the dashboard's Leftover work list shows it). Before
-  it prints, it makes each fix that needs no judgment, such as releasing claims
-  nothing holds, and writes what each fix did to its log, never to the report.
+  unlanded work in a worktree no one claims, findings that wait for a judge. The
+  line about a judge that cannot work says so, with how long it has settled
+  nothing and the usual review turnaround. `builds health` lists no cause that
+  an outcome measure already shows, and no branch that no worktree or item holds
+  (the dashboard's Leftover work list shows it). Before it prints, it makes each
+  fix that needs no judgment, such as releasing claims nothing holds, and writes
+  what each fix did to its log, never to the report.
 - `builds health` tells a session to release a worktree only when no item runs
   there.
 - `builds health` reads every claim whole. When it cannot read one, it prints

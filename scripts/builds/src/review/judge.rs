@@ -23,8 +23,9 @@
 //! process runs, and otherwise resumes its session with the notice as the
 //! message, in a process of its own (`deliver`), one resume at a time for the
 //! project (`judge_lock`). When the project has no judge, or its judge is
-//! past the handoff size, builds starts one (`start`), which finds every
-//! matter that waits when it runs `builds judge listen`.
+//! past the handoff size or cannot work (judge_stall.rs), builds starts one
+//! (`start`), which finds every matter that waits when it runs `builds judge
+//! listen`.
 //!
 //! An implementing agent reviews its own branch. When a review leaves
 //! findings that nobody has settled, `builds review` tells the judge of them
@@ -64,6 +65,7 @@ use crate::inbox::{Messaging, Sent};
 use crate::listener::{self, Listener, Role};
 use crate::lists::Stamp;
 use crate::lists::store::Store;
+use crate::review::judge_stall::{self, Stall};
 use crate::review::judge_start::{Start, Starter};
 use crate::review::judge_told::{self, Matter};
 use crate::review::record::{self, Finding};
@@ -143,18 +145,23 @@ fn recorded(
         }))
 }
 
-/// How builds reaches the registered judge, None when it reaches none: no
-/// judge is registered, a judge that a session registered by hand has ended,
-/// or a recorded judge is past the handoff size, so that builds starts
-/// another (`start`). <running> are Claude Code's running sessions.
+/// How builds reaches the registered judge at <now>, None when it reaches
+/// none: no judge is registered, the judge cannot work (`stalled`), a judge
+/// that a session registered by hand has ended, or a recorded judge is past
+/// the handoff size, so that builds starts another (`start`). <running> are
+/// Claude Code's running sessions.
 pub fn reach(
     db: &Connection,
     sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
+    now: i64,
 ) -> Result<Option<Reach>> {
     let Some(judge) = registered(db)? else {
         return Ok(None);
     };
+    if judge_stall::stall(db, &judge, now)?.is_some() {
+        return Ok(None);
+    }
     Ok(match recorded(db, &judge.session, running)? {
         Some(Recorded {
             past_handoff: true, ..
@@ -168,13 +175,26 @@ pub fn reach(
     })
 }
 
+/// The stall of the registered judge at <now> (judge_stall.rs), None when
+/// there is no judge or it can work.
+pub fn stalled(db: &Connection, now: i64) -> Result<Option<Stall>> {
+    match registered(db)? {
+        Some(judge) => judge_stall::stall(db, &judge, now),
+        None => Ok(None),
+    }
+}
+
 /// Whether a judge that `builds agent run --role judge` started runs now, is
 /// not past the handoff size and is not the registered judge: it was started
-/// to be the judge, and has not yet run `builds judge listen`.
+/// to be the judge, and has not yet run `builds judge listen`. An agent
+/// started before the registered judge listened is a judge it replaced.
 pub fn is_starting(db: &Connection, running: &[crate::claude_sessions::Running]) -> Result<bool> {
     let registered = registered(db)?.map(|judge| judge.session);
+    let listened = listener::registered_at(db, Role::Judge)?;
     for agent in crate::agent_record::read_all(db)? {
-        if registered.as_deref() == Some(agent.session.as_str()) {
+        if registered.as_deref() == Some(agent.session.as_str())
+            || listened.is_some_and(|at| agent.started_at < at)
+        {
             continue;
         }
         if let Some(Recorded {
@@ -496,13 +516,21 @@ pub fn tell(
         notice.wait_ends
     );
     let asked = &notice.asked;
-    let Some(reach) = reach(&db, sessions, running)? else {
+    let Some(reach) = reach(&db, sessions, running, stamp.at)? else {
+        let none = match stalled(&db, stamp.at)? {
+            Some(stall) => format!(
+                "The judge {} of project {project} cannot work: {}",
+                stall.by,
+                stall.cause()
+            ),
+            None => format!("Project {project} has no judge"),
+        };
         return Ok(match start(store, starter, running)? {
             Started::Started => format!(
-                "Project {project} has no judge, so builds started one. It settles {asked} when it runs `builds judge listen`. {waits}"
+                "{none}, so builds started one. It settles {asked} when it runs `builds judge listen`. {waits}"
             ),
             Started::Starting => format!(
-                "Project {project} has no judge yet, and builds is starting one. It settles {asked} when it runs `builds judge listen`. {waits}"
+                "{none}, and builds is starting one. It settles {asked} when it runs `builds judge listen`. {waits}"
             ),
         });
     };

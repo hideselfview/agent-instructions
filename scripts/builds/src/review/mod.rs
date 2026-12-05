@@ -80,6 +80,7 @@ pub mod groups;
 pub mod idle;
 pub mod judge;
 pub mod judge_ack;
+pub mod judge_stall;
 pub mod judge_start;
 pub mod judge_told;
 mod kept_correction;

@@ -1830,8 +1830,8 @@ impl HostProcesses {
 /// they could not be read.
 pub(crate) type ClaudeSessions = std::result::Result<Vec<crate::claude_sessions::Running>, String>;
 
-/// What health says of each project whose findings wait for a judge that
-/// builds reaches none of, and has not started.
+/// What health says of each project whose findings wait while builds reaches
+/// no judge that can work, and has not started one.
 fn judge_findings(tool: &Tool, stores: &[Store], running: &ClaudeSessions) -> Vec<Finding> {
     let sessions = tool.sessions();
     let running = match running {
@@ -1848,16 +1848,20 @@ fn judge_findings(tool: &Tool, stores: &[Store], running: &ClaudeSessions) -> Ve
     let mut findings = Vec::new();
     for store in stores {
         let project = &store.project;
-        let oldest =
-            crate::review::judge_told::oldest_waiting_without_judge(store, &sessions, running);
-        let waits = match oldest {
-            Ok(oldest) => [
-                (oldest.settle, "finding", "a settle"),
-                (oldest.answer, "dispute", "an answer"),
-            ]
-            .into_iter()
-            .filter_map(|(at, what, matter)| at.map(|at| (at, what, matter)))
-            .collect::<Vec<_>>(),
+        let oldest = crate::review::judge_told::oldest_waiting_without_judge(
+            store, &sessions, running, tool.now,
+        );
+        let (stall, waits) = match oldest {
+            Ok(oldest) => (
+                oldest.stall,
+                [
+                    (oldest.settle, "finding", "a settle"),
+                    (oldest.answer, "dispute", "an answer"),
+                ]
+                .into_iter()
+                .filter_map(|(at, what, matter)| at.map(|at| (at, what, matter)))
+                .collect::<Vec<_>>(),
+            ),
             Err(error) => {
                 findings.push(Finding::new(
                     FindingKind::Judge,
@@ -1871,10 +1875,18 @@ fn judge_findings(tool: &Tool, stores: &[Store], running: &ClaudeSessions) -> Ve
         };
         for (at, what, matter) in waits {
             let age = crate::health_stillness::elapsed(tool.now, at);
+            let none = match &stall {
+                Some(stall) => format!(
+                    "The judge {} of project {project} cannot work: {}.",
+                    stall.by,
+                    stall.cause()
+                ),
+                None => format!("No judge answers for project {project}."),
+            };
             findings.push(Finding::new(
                 FindingKind::Judge,
                 Advice::said(format!(
-                    "No judge answers for project {project}. The oldest {what} has waited {age} for {matter}. builds health starts a judge session for the project (`builds agent run --role judge`), which settles it: when this line stays, read the judge's log with `builds agent list --project {project}`"
+                    "{none} The oldest {what} has waited {age} for {matter}. builds health starts a judge session for the project (`builds agent run --role judge`), which settles it: when this line stays, read the judge's log with `builds agent list --project {project}`"
                 )),
             ));
         }

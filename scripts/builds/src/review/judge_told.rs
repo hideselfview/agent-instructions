@@ -20,7 +20,8 @@
 //!   because of it reaches the judge too;
 //! - from `builds health`, which also forgets a judge that no session can
 //!   judge for any more (`forget_ended`) and starts a judge for a project that
-//!   has none and has matters that wait (`start_missing`).
+//!   has none, or one that cannot work (judge_stall.rs), and has matters that
+//!   wait (`start_missing`).
 
 use std::collections::BTreeSet;
 
@@ -34,6 +35,7 @@ use crate::lists::Stamp;
 use crate::lists::store::Store;
 use crate::procs::Processes;
 use crate::review::judge::{self, Delivery, Judge, ToSettle, Wait, Waiting};
+use crate::review::judge_stall::Stall;
 use crate::review::judge_start::Starter;
 use crate::review::record;
 
@@ -111,8 +113,9 @@ pub fn begin(db: &Connection, matters: &[(i64, Matter)]) -> Result<()> {
 }
 
 /// Marks <matters> told to the judge's session <session>, at <stamp>. A
-/// matter with no row (it waited before builds wrote rows) gets one that
-/// names no running process.
+/// matter the session was told of already keeps the time of the first
+/// message. A matter with no row (it waited before builds wrote rows) gets
+/// one that names no running process.
 pub fn record(
     store: &Store,
     stamp: &Stamp,
@@ -122,7 +125,7 @@ pub fn record(
     store.write(stamp, "judge told", |db| {
         for (finding, matter) in matters {
             db.execute(
-                "INSERT INTO review_judge_told (finding_id, matter, writer_pid, writer_started, told_session, told_at) VALUES (?1, ?2, 0, 0, ?3, ?4) ON CONFLICT (finding_id, matter) DO UPDATE SET told_session = ?3, told_at = ?4",
+                "INSERT INTO review_judge_told (finding_id, matter, writer_pid, writer_started, told_session, told_at) VALUES (?1, ?2, 0, 0, ?3, ?4) ON CONFLICT (finding_id, matter) DO UPDATE SET told_session = ?3, told_at = CASE WHEN told_session IS ?3 THEN told_at ELSE ?4 END",
                 params![finding, matter.word(), session, stamp.at],
             )
             .sql()?;
@@ -159,10 +162,29 @@ fn waiting_in(db: &Connection) -> Result<Vec<Waiting>> {
     Ok(found)
 }
 
+/// When builds first told session <session> of a matter that still waits.
+pub fn first_told(db: &Connection, session: &str) -> Result<Option<i64>> {
+    let mut first: Option<i64> = None;
+    for waiting in waiting_in(db)? {
+        let at: Option<i64> = db
+            .query_row(
+                "SELECT told_at FROM review_judge_told WHERE finding_id = ?1 AND matter = ?2 AND told_session = ?3",
+                params![waiting.finding.id, waiting.wait.matter().word(), session],
+                |row| row.get(0),
+            )
+            .optional()
+            .sql()?;
+        first = first.into_iter().chain(at).min();
+    }
+    Ok(first)
+}
+
 /// When the oldest finding to settle and the oldest dispute to answer
 /// started waiting, if the project has no judge that builds reaches or is
 /// starting.
 pub struct OldestWithoutJudge {
+    /// Why the registered judge cannot work, when that is why there is none.
+    pub stall: Option<Stall>,
     pub settle: Option<i64>,
     pub answer: Option<i64>,
 }
@@ -171,16 +193,20 @@ pub fn oldest_waiting_without_judge(
     store: &Store,
     sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
+    now: i64,
 ) -> Result<OldestWithoutJudge> {
     let conn = store.open_existing()?;
     let read = conn.unchecked_transaction().sql()?;
     let mut oldest = OldestWithoutJudge {
+        stall: None,
         settle: None,
         answer: None,
     };
-    if judge::reach(&read, sessions, running)?.is_some() || judge::is_starting(&read, running)? {
+    if judge::reach(&read, sessions, running, now)?.is_some() || judge::is_starting(&read, running)?
+    {
         return Ok(oldest);
     }
+    oldest.stall = judge::stalled(&read, now)?;
     let older = |known: Option<i64>, at: i64| Some(known.map_or(at, |known| known.min(at)));
     let mut runs = BTreeSet::new();
     for waiting in waiting_in(&read)? {
@@ -239,7 +265,7 @@ pub fn tell_waiting(
     running: &[crate::claude_sessions::Running],
 ) -> Result<Vec<String>> {
     let conn = store.open_existing()?;
-    let Some(reach) = judge::reach(&conn, sessions, running)? else {
+    let Some(reach) = judge::reach(&conn, sessions, running, stamp.at)? else {
         return Ok(Vec::new());
     };
     let judge = reach.judge();
@@ -315,22 +341,33 @@ pub fn tell_waiting(
 }
 
 /// Starts a judge for the project when matters wait for one and builds
-/// reaches none (`judge::start`); returns the line that says so, and None
-/// when nothing waits or a judge is reached or starting.
+/// reaches none (`judge::start`), because there is none or the registered
+/// one cannot work; returns the line that says so, and None when nothing
+/// waits or a judge is reached or starting.
 pub fn start_missing(
     store: &Store,
     (sessions, starter): (&crate::inbox::Sessions, &Starter),
     running: &[crate::claude_sessions::Running],
+    now: i64,
 ) -> Result<Option<String>> {
     let conn = store.open_existing()?;
-    if judge::reach(&conn, sessions, running)?.is_some() || waiting_in(&conn)?.is_empty() {
+    if judge::reach(&conn, sessions, running, now)?.is_some() || waiting_in(&conn)?.is_empty() {
         return Ok(None);
     }
+    let stall = judge::stalled(&conn, now)?;
     Ok(match judge::start(store, starter, running)? {
-        judge::Started::Started => Some(format!(
-            "project {} had findings that wait and no judge, so builds started one",
-            store.project
-        )),
+        judge::Started::Started => Some(match stall {
+            Some(stall) => format!(
+                "the judge {} of project {} cannot work: {}, so builds started another",
+                stall.by,
+                store.project,
+                stall.cause()
+            ),
+            None => format!(
+                "project {} had findings that wait and no judge, so builds started one",
+                store.project
+            ),
+        }),
         judge::Started::Starting => None,
     })
 }

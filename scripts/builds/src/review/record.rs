@@ -1287,6 +1287,21 @@ pub fn rounds_per_landing(db: &Connection, since: i64) -> Result<Vec<(i64, i64)>
     rows.map(|row| row.sql()).collect()
 }
 
+/// When <by> last gave a verdict on a finding: a settle, a second settle or
+/// the answer that keeps a disputed finding.
+pub fn last_verdict_at(db: &Connection, by: &str) -> Result<Option<i64>> {
+    db.query_row(
+        "SELECT MAX(at) FROM (
+             SELECT settled_at AS at FROM review_finding WHERE settled_by = ?1
+             UNION ALL SELECT at FROM review_settle_again WHERE by = ?1
+             UNION ALL SELECT at FROM review_kept WHERE by = ?1
+         )",
+        [by],
+        |row| row.get(0),
+    )
+    .sql()
+}
+
 /// For each review run made at or after <since> whose findings are all
 /// settled: when its last finding was settled and the seconds from the run to
 /// then.

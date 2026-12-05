@@ -282,6 +282,7 @@ fn release_judge_lock(lock: &std::fs::File) -> Result<()> {
 /// `builds agent run --role judge`: starts the project's judge session, in the
 /// folder of the rules checkout, and runs until its process ends. Refuses when
 /// the project has a judge that builds reaches or one starts (review/judge.rs).
+/// builds reaches no judge that cannot work (review/judge_stall.rs).
 fn run_judge(
     tool: &Tool,
     args: &Args,
@@ -300,7 +301,9 @@ fn run_judge(
     let running = judge::running_claude(&sessions)?;
     {
         let db = store.open_existing()?;
-        if judge::reach(&db, &sessions, &running)?.is_some() || judge::is_starting(&db, &running)? {
+        if judge::reach(&db, &sessions, &running, tool.now)?.is_some()
+            || judge::is_starting(&db, &running)?
+        {
             fail!(
                 "project {} has a judge already: send it a message with `builds agent resume`, or wait for it",
                 lists.project

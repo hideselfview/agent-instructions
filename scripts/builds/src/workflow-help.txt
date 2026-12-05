@@ -49,7 +49,10 @@ judge listen --project P` when it starts, and builds keeps it as the judge
 while it idles, resuming its session with each message. A session that sends
 the judge a message resumes it too: `builds agent resume <judge session>
 --message-file F`. A judge that ran a review settles none of its findings, so
-an independent session registers as judge for them.
+an independent session registers as judge for them. A judge that builds told of
+findings and that then settles and answers nothing for 10 times the usual review
+turnaround, and at least 30 minutes, cannot work (such as one stopped at a
+usage-limit prompt): builds starts another, which replaces it.
 
 A design session draws the boards (pictures of screens, kept in the repo) that
 the apps are built to match: new screens, new layouts, and anything that needs

@@ -101,6 +101,15 @@ pub fn registered(db: &Connection, role: Role) -> Result<Option<Listener>> {
     .transpose()
 }
 
+/// When the session registered in <role> last listened.
+pub fn registered_at(db: &Connection, role: Role) -> Result<Option<i64>> {
+    db.query_row(&format!("SELECT at FROM {}", role.table()), [], |row| {
+        row.get(0)
+    })
+    .optional()
+    .sql()
+}
+
 /// The session registered in <role>, while builds reaches it
 /// (`Sessions::reaches`). <running> are the Claude Code sessions that run.
 pub fn listening(

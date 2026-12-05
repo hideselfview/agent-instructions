@@ -618,3 +618,146 @@ fn a_recorded_judge_past_the_handoff_size_is_replaced_by_a_new_one() {
         ["agent run --role judge --project demo --by builds"]
     );
 }
+
+/// <r> with the judge session s-judge, which runs and took the message of
+/// the review's finding at NOON, as a judge that stops at a prompt does.
+fn told_judge(name: &str) -> Reviewed {
+    let r = reviewed(name, Some(&caller("s1", "a1")));
+    end_writers(&r.demo.store);
+    let judge = r.inbox("j.sock");
+    r.listen_as_judge(&judge);
+    running_session(&r.demo.tool.places, "s-judge");
+    let received = FakeInbox::listen(Path::new(judge.stored().1));
+    r.tell();
+    received.received();
+    r
+}
+
+/// `health`, at <now>.
+fn health_at(r: &mut Reviewed, now: i64) -> Vec<String> {
+    r.demo.tool.now = now;
+    let mut lines = crate::health_fix::tell_judges(
+        &r.demo.tool,
+        std::slice::from_ref(&r.demo.store),
+        &crate::claude_sessions::running_now(&r.demo.tool.places.claude_sessions()),
+    );
+    lines.retain(|line| !line.contains(crate::review::judge_ack::ACKNOWLEDGE));
+    lines
+}
+
+fn starts(r: &Reviewed) -> Vec<String> {
+    r.demo.tool.judge_starter().started()
+}
+
+const NEW_JUDGE: &str = "agent run --role judge --project demo --by builds";
+const NOON: i64 = crate::lists::fixtures::NOON;
+
+#[test]
+fn health_replaces_a_judge_that_took_a_message_and_settled_nothing_since() {
+    let mut r = told_judge("told-stuck");
+    // A later message of the same finding does not start the wait again.
+    crate::review::judge_told::record(
+        &r.demo.store,
+        &stamp_at("tester", NOON + 20 * 60),
+        &[(r.finding, Matter::Settle)],
+        "s-judge",
+    )
+    .unwrap();
+    let lines = health_at(&mut r, NOON + 29 * 60);
+    assert!(lines.is_empty(), "{lines:?}");
+    assert!(starts(&r).is_empty());
+
+    r.demo.tool.now = NOON + 6 * 3600;
+    let report = crate::health::lines(&health_report(&r)).join("\n");
+    assert!(
+        report.contains(
+            "The judge judge of project demo cannot work: builds told it of findings that still wait, and it has settled and answered nothing for 6h00m (usual review turnaround: none recorded yet)"
+        ),
+        "{report}"
+    );
+    let lines = health_at(&mut r, NOON + 6 * 3600);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("cannot work") && line.contains("so builds started another")),
+        "{lines:?}"
+    );
+    assert_eq!(starts(&r), [NEW_JUDGE]);
+    // `builds agent run --role judge` refuses only while builds reaches a
+    // judge, and the new judge's `judge listen` gets the finding.
+    let running = crate::testing::running_claude(&r.demo.tool.places);
+    assert_eq!(
+        judge::reach(
+            &r.demo.store.open_existing().unwrap(),
+            &r.demo.tool.sessions(),
+            &running,
+            r.demo.tool.now,
+        )
+        .unwrap(),
+        None
+    );
+    running_session(&r.demo.tool.places, "s-new");
+    let new = r.inbox("new.sock");
+    let received = FakeInbox::listen(Path::new(new.stored().1));
+    crate::review::judge_told::end_writers(&r.demo.store);
+    listen(&r, "s-new", &new);
+    let told = message(&received.received());
+    assert!(
+        told.contains(&format!("findings {} of review landing", r.finding)),
+        "{told}"
+    );
+}
+
+#[test]
+fn a_review_that_finds_the_judge_cannot_work_starts_another() {
+    let mut r = told_judge("told-stuck-review");
+    r.demo.tool.now = NOON + 3600;
+    let said = judge::tell(
+        &r.demo.store,
+        &stamp_at("tester", NOON + 3600),
+        (&r.demo.tool.sessions(), &r.demo.tool.judge_starter()),
+        &crate::testing::running_claude(&r.demo.tool.places),
+        &r.to_settle().notice().unwrap(),
+    )
+    .unwrap();
+    assert!(said.contains("cannot work"), "{said}");
+    assert_eq!(starts(&r), [NEW_JUDGE]);
+}
+
+#[test]
+fn a_judge_that_goes_on_settling_or_listens_again_is_not_replaced() {
+    let mut r = told_judge("told-working");
+    let other = another_review(&r, 2, "work2");
+    end_writers(&r.demo.store);
+    r.demo.tool.now = NOON + 5 * 3600;
+    settle_as_judge(&r, other);
+    health_at(&mut r, NOON + 5 * 3600 + 29 * 60);
+    assert!(starts(&r).is_empty(), "{:?}", starts(&r));
+    // A session that runs `judge listen` again is at work from then.
+    crate::review::judge_told::end_writers(&r.demo.store);
+    r.demo.tool.now = NOON + 8 * 3600;
+    listen(&r, "s-judge", &r.inbox("j.sock"));
+    health_at(&mut r, NOON + 8 * 3600 + 60);
+    assert!(starts(&r).is_empty(), "{:?}", starts(&r));
+}
+
+#[test]
+fn a_judge_has_ten_times_the_usual_turnaround_to_settle() {
+    let mut r = told_judge("told-slow-usual");
+    let other = another_review(&r, 2, "work2");
+    end_writers(&r.demo.store);
+    // The one review whose findings are all settled took 10 minutes, long
+    // before the message.
+    let conn = writable(&r);
+    conn.execute(
+        "UPDATE review_run SET at = ?1 WHERE id = (SELECT c.run_id FROM review_call c JOIN review_finding f ON f.call_id = c.id WHERE f.id = ?2)",
+        params![NOON - 3600, other],
+    )
+    .unwrap();
+    crate::review::record::settle(&conn, other, "dropped", "why", NOON - 3000, "judge").unwrap();
+    drop(conn);
+    health_at(&mut r, NOON + 99 * 60);
+    assert!(starts(&r).is_empty(), "{:?}", starts(&r));
+    health_at(&mut r, NOON + 100 * 60);
+    assert_eq!(starts(&r), [NEW_JUDGE]);
+}

@@ -224,7 +224,7 @@ pub(in crate::review) fn review_under(
 }
 
 impl Reviewed {
-    fn to_settle(&self) -> ToSettle {
+    pub(in crate::review) fn to_settle(&self) -> ToSettle {
         ToSettle {
             project: "demo".to_string(),
             landing: self.landing,

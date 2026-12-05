@@ -253,7 +253,7 @@ pub fn release_stalled_claims(
 /// tells each judge that has not acknowledged the text to acknowledge it
 /// (review/judge_ack.rs), forgets each judge that no session can judge for any
 /// more and starts a judge for each project that has findings that wait and
-/// none (review/judge_told.rs). Returns one line for each message it sent,
+/// none, or one that cannot work (review/judge_told.rs). Returns one line for each message it sent,
 /// each judge it forgot or started and each store it could not read or send
 /// for.
 pub fn tell_judges(
@@ -285,6 +285,7 @@ pub fn tell_judges(
                     store,
                     (&sessions, &starter),
                     running,
+                    stamp.at,
                 )?);
                 crate::review::judge_told::tell_waiting(
                     store,
