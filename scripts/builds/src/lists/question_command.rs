@@ -449,7 +449,10 @@ fn resolve(tool: &Tool, args: &Args, cwd: &Path, words: &str, verb: Verb) -> Res
         Ok((made, ready, dropped))
     })?;
     let ((decision, items), ready, dropped) = resolved;
-    item_command::end_agents_of_works(tool, &store, dropped.iter().flat_map(|(_, works)| works))?;
+    let every = store::every_lists(&tool.places)?;
+    for (item, works) in &dropped {
+        item_command::end_agents_of_works(tool, &store, &every, *item, works)?;
+    }
     dropped::discard_each(&dropped)?;
     let lists = store.load()?;
     let mut out = match (verb, decision) {

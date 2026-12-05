@@ -502,25 +502,42 @@ fn end_agents_of(tool: &Tool, store: &Store, every: &[Lists], item: &Item) -> Re
     Ok(())
 }
 
-/// Ends each agent that works in a worktree of <works>, the work a drop that
-/// already committed throws away: it runs after the drop's write, which holds
-/// every refusal, and before the drop removes the worktree's claim, so a
-/// refused drop ends no agent and no folder goes to another item while the
-/// agent still works in it. The drop's own refusal for a worktree another
-/// open item uses has passed by then.
-pub fn end_agents_of_works<'a>(
+/// Ends each agent that works in a worktree of <works>, the work that dropped
+/// item <id> of the project <store> holds and a drop that already committed
+/// throws away. It runs after the drop's write, which holds every refusal, and
+/// before the drop removes the worktree's claim, so a refused drop ends no
+/// agent and no folder goes to another item while the agent still works in
+/// it. A worktree another open item of <every> (each project's lists) uses
+/// stays with that item's agent: a drop that runs again after an earlier run
+/// freed a worktree finds it there. When ending fails, the drop's record
+/// stays, and the error names the command that finishes it.
+pub fn end_agents_of_works(
     tool: &Tool,
     store: &Store,
-    works: impl IntoIterator<Item = &'a dropped::DroppedWork>,
+    every: &[Lists],
+    id: Id,
+    works: &[dropped::DroppedWork],
 ) -> Result<()> {
-    let works: Vec<&dropped::DroppedWork> = works.into_iter().collect();
-    let worktrees: Vec<&str> = works.iter().map(|work| work.worktree.as_str()).collect();
-    for session in crate::agent_end::end_agents_in(tool, store, &worktrees)? {
-        note(format!(
-            "ended agent {session}, which worked in a dropped item's worktree"
-        ));
+    let worktrees: Vec<&str> = works
+        .iter()
+        .map(|work| work.worktree.as_str())
+        .filter(|worktree| dropped::others_in(every, &store.project, id, worktree).is_empty())
+        .collect();
+    match crate::agent_end::end_agents_in(tool, store, &worktrees) {
+        Ok(ended) => {
+            for session in ended {
+                note(format!(
+                    "ended agent {session}, which worked where {id} ran"
+                ));
+            }
+            Ok(())
+        }
+        Err(error) => fail!(
+            "dropped {id}, but could not end its agent: {}; run `builds item drop {} --why WHY` again to finish",
+            error.text(),
+            id.0
+        ),
     }
-    Ok(())
 }
 
 /// The worktrees open item <item> of project <project> keeps when its run
@@ -706,7 +723,8 @@ fn drop_item(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     }) = store.load()?.closed_record(id)
         && !item.dropped.is_empty()
     {
-        end_agents_of_works(tool, &store, &item.dropped)?;
+        let every = store::every_lists(&tool.places)?;
+        end_agents_of_works(tool, &store, &every, id, &item.dropped)?;
         dropped::discard_all(id, &item.dropped)?;
         note(format!(
             "{id} is closed as dropped already; threw away the rest of the work it held"
@@ -721,7 +739,8 @@ fn drop_item(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         require_can_leave(&lists, id, "drop", true)?;
         dropped::drop_open_item(db, &lists, &other_projects, id, &why, &stamp)
     })?;
-    end_agents_of_works(tool, &store, &works)?;
+    let every = store::every_lists(&tool.places)?;
+    end_agents_of_works(tool, &store, &every, id, &works)?;
     dropped::discard_all(id, &works)?;
     for work in &works {
         note(dropped::thrown_away_line(work));
