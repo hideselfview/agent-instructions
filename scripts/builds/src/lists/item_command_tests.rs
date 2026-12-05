@@ -1345,6 +1345,52 @@ fn a_question_answer_that_drops_an_item_ends_the_agent_where_it_runs() {
     reaper.join().unwrap();
 }
 
+/// An answer that the question's kind refuses leaves the agent running.
+#[test]
+fn a_refused_question_answer_leaves_the_agent_running() {
+    let demo = demo("item-answer-refused-agent");
+    let side = demo.add_side(1, "agent A", "work");
+    let side_arg = side.display().to_string();
+    add(&demo, FIVE, &[]).unwrap();
+    let brief = demo.brief("b.md");
+    item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
+    let db = crate::db::open(&demo.store.database(), crate::db::Make::Never).unwrap();
+    let question = crate::lists::fixtures::question(&db);
+    crate::lists::item::add_wait(&db, Id(1), crate::lists::Wait::Question(question)).unwrap();
+    drop(db);
+    let (pid, reaper) = sleeper();
+    start_agent(&demo, "s1", &side_arg, pid);
+    let request = demo.scratch.dir.join("done.json");
+    std::fs::write(
+        &request,
+        r#"{"blocked": {"1": {"drop": "no longer needed"}}, "no_work": "nothing follows"}"#,
+    )
+    .unwrap();
+    // `done` closes a your-step question, and this one is a question.
+    let words: Vec<String> = [
+        "done",
+        &question.0.to_string(),
+        "--request",
+        &request.display().to_string(),
+        "--project",
+        "demo",
+        "--by",
+        "tester",
+    ]
+    .iter()
+    .map(|word| word.to_string())
+    .collect();
+
+    crate::lists::question_command::run_words(&demo.tool, &words, &demo.scratch.dir).unwrap_err();
+
+    assert!(
+        crate::procs::runs(pid as i32),
+        "a refused answer ended the agent"
+    );
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    reaper.join().unwrap();
+}
+
 /// take refuses another worktree for an item that keeps one and another item
 /// for a kept worktree; finished refuses an item that keeps a worktree.
 #[test]

@@ -77,11 +77,11 @@ The spec uses these words:
   process ends.
 - `builds item stop` and `builds item drop` end each agent that builds started
   and that works in a worktree the item runs in, before they release the
-  worktree, unless another open item also runs or is kept there; a drop that its
-  checks refuse ends no agent. An answer to a question that drops items
-  (`builds question answer`) ends their agents the same way.
-  `builds agent resume` refuses to start an agent in a folder where another
-  running agent works.
+  worktree, unless another open item also runs or is kept there. A drop, which
+  `builds item drop` makes and so does the answer, settle or done of a question
+  that drops items, ends the agents only after the drop's record commits, so a
+  refused drop ends no agent. `builds agent resume` refuses to start an agent in
+  a folder where another running agent works.
 
 ## The lists
 

@@ -502,22 +502,25 @@ fn end_agents_of(tool: &Tool, store: &Store, every: &[Lists], item: &Item) -> Re
     Ok(())
 }
 
-/// Ends the agents of <item>, which the caller is about to drop, once the
-/// drop's refusal for a worktree another open item of <every> uses has
-/// passed, so a refused drop leaves the agents running.
-pub fn end_agents_before_drop(
+/// Ends each agent that works in a worktree of <works>, the work a drop that
+/// already committed throws away: it runs after the drop's write, which holds
+/// every refusal, and before the drop removes the worktree's claim, so a
+/// refused drop ends no agent and no folder goes to another item while the
+/// agent still works in it. The drop's own refusal for a worktree another
+/// open item uses has passed by then.
+pub fn end_agents_of_works<'a>(
     tool: &Tool,
     store: &Store,
-    every: &[Lists],
-    item: &Item,
+    works: impl IntoIterator<Item = &'a dropped::DroppedWork>,
 ) -> Result<()> {
-    let worktrees: Vec<&str> = item
-        .places()
-        .into_iter()
-        .map(|(worktree, _)| worktree)
-        .collect();
-    dropped::require_alone(every, &store.project, item.id, &worktrees)?;
-    end_agents_of(tool, store, every, item)
+    let works: Vec<&dropped::DroppedWork> = works.into_iter().collect();
+    let worktrees: Vec<&str> = works.iter().map(|work| work.worktree.as_str()).collect();
+    for session in crate::agent_end::end_agents_in(tool, store, &worktrees)? {
+        note(format!(
+            "ended agent {session}, which worked in a dropped item's worktree"
+        ));
+    }
+    Ok(())
 }
 
 /// The worktrees open item <item> of project <project> keeps when its run
@@ -679,14 +682,13 @@ fn finished(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `item drop N --why WHY`: ends each agent that works where the item runs
-/// (agent_end.rs), then closes the item as dropped. drop refuses an item
+/// `item drop N --why WHY`: closes the item as dropped. drop refuses an item
 /// while another open item of any project runs or is kept in one of its
 /// worktrees (`dropped::require_alone`). When the item runs or is kept
 /// alone, the drop throws its work away: one store write closes the item
 /// and records each worktree's branch, the commits origin/main lacks and the
-/// files not committed, and then the drop detaches each worktree at
-/// origin/main, discards its changes, deletes the branch and removes its
+/// files not committed, and then the drop ends each agent that works in a
+/// worktree (agent_end.rs), detaches each worktree at origin/main, discards its changes, deletes the branch and removes its
 /// claim (lists/dropped.rs). The record comes first because a rollback
 /// can't undo git: when git fails, the drop names the failure and the
 /// command to run again, and a drop of an item closed as dropped throws away
@@ -704,6 +706,7 @@ fn drop_item(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     }) = store.load()?.closed_record(id)
         && !item.dropped.is_empty()
     {
+        end_agents_of_works(tool, &store, &item.dropped)?;
         dropped::discard_all(id, &item.dropped)?;
         note(format!(
             "{id} is closed as dropped already; threw away the rest of the work it held"
@@ -713,21 +716,12 @@ fn drop_item(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     // In a repo two projects hold, an item of either project may run in any
     // of its worktrees, so drop reads the other projects' items too.
     let other_projects = dropped::other_projects(&tool.places, &store.project)?;
-    // The agents end only once the drop's own refusals have passed, so a
-    // refused drop leaves them running.
-    let lists = store.load()?;
-    require_can_leave(&lists, id, "drop", true)?;
-    let every: Vec<Lists> = other_projects
-        .iter()
-        .cloned()
-        .chain([lists.clone()])
-        .collect();
-    end_agents_before_drop(tool, &store, &every, open_item(&lists, id)?)?;
     let works = store.write(&stamp, &format!("item drop {id}"), |db| {
         let lists = store::read(db)?;
         require_can_leave(&lists, id, "drop", true)?;
         dropped::drop_open_item(db, &lists, &other_projects, id, &why, &stamp)
     })?;
+    end_agents_of_works(tool, &store, &works)?;
     dropped::discard_all(id, &works)?;
     for work in &works {
         note(dropped::thrown_away_line(work));
