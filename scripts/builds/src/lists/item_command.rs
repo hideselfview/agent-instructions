@@ -488,10 +488,9 @@ fn end_agents_of(tool: &Tool, store: &Store, every: &[Lists], item: &Item) -> Re
     let alone =
         |worktree: &&str| dropped::others_in(every, &store.project, item.id, worktree).is_empty();
     let worktrees: Vec<&str> = item
-        .running
-        .iter()
-        .map(|run| run.worktree.as_str())
-        .chain(item.kept.iter().map(|kept| kept.worktree.as_str()))
+        .places()
+        .into_iter()
+        .map(|(worktree, _)| worktree)
         .filter(alone)
         .collect();
     for session in crate::agent_end::end_agents_in(tool, store, &worktrees)? {
@@ -707,10 +706,9 @@ fn drop_item(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         .collect();
     let item = open_item(&lists, id)?;
     let worktrees: Vec<&str> = item
-        .running
-        .iter()
-        .map(|run| run.worktree.as_str())
-        .chain(item.kept.iter().map(|kept| kept.worktree.as_str()))
+        .places()
+        .into_iter()
+        .map(|(worktree, _)| worktree)
         .collect();
     dropped::require_alone(&every, &store.project, id, &worktrees)?;
     end_agents_of(tool, &store, &every, item)?;

@@ -182,16 +182,7 @@ pub fn drop_open_item(
     stamp: &Stamp,
 ) -> Result<Vec<DroppedWork>> {
     let item = open_item(lists, id)?;
-    let places: Vec<(&str, &str)> = item
-        .running
-        .iter()
-        .map(|r| (r.worktree.as_str(), r.branch.as_str()))
-        .chain(
-            item.kept
-                .iter()
-                .map(|p| (p.worktree.as_str(), p.branch.as_str())),
-        )
-        .collect();
+    let places = item.places();
     let worktrees: Vec<&str> = places.iter().map(|(worktree, _)| *worktree).collect();
     require_alone(others.iter().chain([lists]), &lists.project, id, &worktrees)?;
     let works = places

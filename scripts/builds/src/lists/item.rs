@@ -220,6 +220,19 @@ pub struct Item {
 }
 
 impl Item {
+    /// The worktrees the item runs in or keeps, with each one's branch.
+    pub fn places(&self) -> Vec<(&str, &str)> {
+        self.running
+            .iter()
+            .map(|r| (r.worktree.as_str(), r.branch.as_str()))
+            .chain(
+                self.kept
+                    .iter()
+                    .map(|k| (k.worktree.as_str(), k.branch.as_str())),
+            )
+            .collect()
+    }
+
     /// The item as a refusal names it, `#N "title"`, followed by ` of project
     /// P` when <project> gives the item's project P.
     pub fn named(&self, project: Option<&str>) -> String {
