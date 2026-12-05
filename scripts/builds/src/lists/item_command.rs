@@ -431,7 +431,8 @@ fn handoff(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `item stop N --why WHY`: ends the item's run and puts it back in the
+/// `item stop N --why WHY`: ends each agent that works where the item runs
+/// (agent_end.rs), then ends the item's run and puts it back in the
 /// queue. A worktree where the item ran, that holds work origin/main lacks
 /// (commits or files not committed) and where no other item runs, stays the
 /// item's: the item keeps the worktree and branch (lists/kept_work.rs). The
@@ -457,6 +458,9 @@ fn stop(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         }
         return Ok(());
     }
+    end_agents_of(tool, &store, item)?;
+    let lists = store.load()?;
+    let item = open_item(&lists, id)?;
     let every = store::every_lists(&tool.places)?;
     let kept = work_to_keep(&every, &store.project, item, &[id], &stamp)?;
     store.write(&stamp, &format!("item stop {id}"), |db| {
@@ -471,6 +475,26 @@ fn stop(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         ));
     }
     remove_claims(id, &kept, false)?;
+    Ok(())
+}
+
+/// Ends each agent that works in a worktree <item> runs in or keeps, before
+/// the item's stop or drop releases the worktree: an agent left running there
+/// would share the folder with the next item that takes it. Says each agent
+/// it ended.
+fn end_agents_of(tool: &Tool, store: &Store, item: &Item) -> Result<()> {
+    let worktrees: Vec<&str> = item
+        .running
+        .iter()
+        .map(|run| run.worktree.as_str())
+        .chain(item.kept.iter().map(|kept| kept.worktree.as_str()))
+        .collect();
+    for session in crate::agent_end::end_agents_in(tool, store, &worktrees)? {
+        note(format!(
+            "ended agent {session}, which worked where {} ran",
+            item.id
+        ));
+    }
     Ok(())
 }
 
@@ -633,7 +657,8 @@ fn finished(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `item drop N --why WHY`: closes the item as dropped. drop refuses an item
+/// `item drop N --why WHY`: ends each agent that works where the item runs
+/// (agent_end.rs), then closes the item as dropped. drop refuses an item
 /// while another open item of any project runs or is kept in one of its
 /// worktrees (`dropped::require_alone`). When the item runs or is kept
 /// alone, the drop throws its work away: one store write closes the item
@@ -662,6 +687,9 @@ fn drop_item(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
             "{id} is closed as dropped already; threw away the rest of the work it held"
         ));
         return Ok(());
+    }
+    if let Ok(item) = open_item(&store.load()?, id) {
+        end_agents_of(tool, &store, item)?;
     }
     // In a repo two projects hold, an item of either project may run in any
     // of its worktrees, so drop reads the other projects' items too.

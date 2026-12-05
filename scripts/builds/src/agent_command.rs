@@ -1175,6 +1175,21 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
         Some(place) => &place.worktree,
         None => &agent.folder,
     };
+    if let Some(other) = agents.iter().find(|other| {
+        other.session != *session
+            && running_session(&running, &other.session).is_some()
+            && (other.folder == *folder
+                || other
+                    .work
+                    .places()
+                    .iter()
+                    .any(|place| place.worktree == *folder))
+    }) {
+        fail!(
+            "agent {} runs now in {folder}, so builds does not resume agent {session} there: resume it with --item N for an item that runs in its own worktree",
+            other.session
+        );
+    }
     let command = agent_launch::command(&tool.system, &arguments, Path::new(folder))?;
     let started = agent_launch::start(command, &message, Log::append(&log)?)?;
     let (started, number) = record_process(&store, started, &message, tool.now, |db, process| {

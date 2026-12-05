@@ -1147,6 +1147,71 @@ fn stop_keeps_no_worktree_that_holds_no_work() {
     assert!(said.contains("keeps no worktree"), "{said}");
 }
 
+/// A builds-started agent that works where the item runs ends before the
+/// stop or the drop releases the worktree.
+#[test]
+fn stop_and_drop_end_the_agent_that_works_where_the_item_runs() {
+    for verb in ["stop", "drop"] {
+        let demo = demo(&format!("item-{verb}-agent"));
+        let side = demo.add_side(1, "agent A", "work");
+        let side_arg = side.display().to_string();
+        add(&demo, FIVE, &[]).unwrap();
+        let brief = demo.brief("b.md");
+        item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let agent = crate::agent_record::Agent {
+            session: "s1".into(),
+            work: crate::agent_record::Work::Implementing {
+                places: vec![crate::agent_record::Place {
+                    worktree: side_arg.clone(),
+                    branch: "work".into(),
+                }],
+                brief: "b".into(),
+            },
+            model: "claude-sonnet-5-5".into(),
+            tier: crate::model_tier::Tier::Strongest,
+            folder: side_arg.clone(),
+            started_at: 1,
+            started_by: "x".into(),
+            items: vec![1],
+            context: None,
+        };
+        let process = crate::agent_record::Process {
+            pid: 1,
+            pid_started: None,
+            started_at: 1,
+            message: "h".into(),
+        };
+        let conn = crate::db::open(&demo.store.database(), crate::db::Make::Allowed).unwrap();
+        crate::agent_record::start(&conn, &agent, &process).unwrap();
+        drop(conn);
+        let sessions = demo.tool.places.claude_sessions();
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(
+            sessions.join(format!("{pid}.json")),
+            format!(
+                r#"{{"pid":{pid},"sessionId":"s1","startedAt":{}}}"#,
+                crate::job_claim::now_nanos() / 1_000_000
+            ),
+        )
+        .unwrap();
+        let reaper = std::thread::spawn(move || child.wait().unwrap());
+
+        item(&demo, &[verb, "1", "--why", "wrong"]).unwrap();
+
+        assert!(
+            !crate::procs::runs(pid as i32),
+            "{verb} left the agent running in the worktree"
+        );
+        reaper.join().unwrap();
+    }
+}
+
 /// take refuses another worktree for an item that keeps one and another item
 /// for a kept worktree; finished refuses an item that keeps a worktree.
 #[test]

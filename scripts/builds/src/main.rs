@@ -12,6 +12,7 @@
 
 mod ack;
 mod agent_command;
+mod agent_end;
 mod agent_launch;
 mod agent_list;
 mod agent_prompt;

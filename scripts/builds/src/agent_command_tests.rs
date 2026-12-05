@@ -1007,6 +1007,35 @@ fn resume_refuses_an_item_another_running_agent_runs() {
     assert_eq!(recorded_agent(&demo, &session).items, [1, 3]);
 }
 
+/// An agent whose folder another agent now works in is not resumed there.
+#[test]
+fn resume_refuses_a_folder_another_running_agent_works_in() {
+    let (demo, session) = ended_agent("ar-folder");
+    let mine = recorded_agent(&demo, &session);
+    let squatter = Agent {
+        session: "squatter".into(),
+        items: Vec::new(),
+        ..mine.clone()
+    };
+    let conn = db::open(&demo.store.database(), db::Make::Never).unwrap();
+    let process = agent_record::Process {
+        pid: 1,
+        pid_started: None,
+        started_at: 1,
+        message: "h".into(),
+    };
+    agent_record::start(&conn, &squatter, &process).unwrap();
+    drop(conn);
+    record_running(&demo, "squatter", &demo.scratch.dir.join("none.sock"));
+    let message = message_file(&demo, "Go on.\n");
+    let (refused, _) = resume_command(&demo, &["resume", &session, "--message-file", &message]);
+    let error = refused.unwrap_err().text();
+    assert!(
+        error.contains(&format!("agent squatter runs now in {}", mine.folder)),
+        "{error}"
+    );
+}
+
 #[test]
 fn resume_refuses_nothing_to_say_an_unknown_agent_and_an_item_that_does_not_run() {
     let (demo, session) = ended_agent("ar-refuse");
