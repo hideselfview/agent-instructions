@@ -119,24 +119,16 @@ pub fn read(worktree: &str, branch: &str) -> Result<DroppedWork> {
 /// and leaves the work to the other items, and a drop of an item that runs
 /// nowhere throws nothing away.
 pub fn require_alone<'a>(
-    every: impl IntoIterator<Item = &'a Lists>,
+    every: impl IntoIterator<Item = &'a Lists> + Clone,
     project: &str,
     id: Id,
     worktrees: &[&str],
 ) -> Result<()> {
     let mut others: Vec<String> = Vec::new();
-    for lists in every {
-        for worktree in worktrees {
-            let kept = crate::lists::kept_work::kept_in(lists, worktree);
-            for item in running_in(lists, worktree).into_iter().chain(kept) {
-                if lists.project == project && item.id == id {
-                    continue;
-                }
-                let words =
-                    item.named((lists.project != project).then_some(lists.project.as_str()));
-                if !others.contains(&words) {
-                    others.push(words);
-                }
+    for worktree in worktrees {
+        for words in others_in(every.clone(), project, id, worktree) {
+            if !others.contains(&words) {
+                others.push(words);
             }
         }
     }
@@ -148,6 +140,31 @@ pub fn require_alone<'a>(
         others.join(", "),
         id.0
     );
+}
+
+/// The open items of <every> (each project's lists) other than item <id> of
+/// project <project> that run or are kept in <worktree>, as the words that
+/// name each.
+pub fn others_in<'a>(
+    every: impl IntoIterator<Item = &'a Lists>,
+    project: &str,
+    id: Id,
+    worktree: &str,
+) -> Vec<String> {
+    let mut others: Vec<String> = Vec::new();
+    for lists in every {
+        let kept = crate::lists::kept_work::kept_in(lists, worktree);
+        for item in running_in(lists, worktree).into_iter().chain(kept) {
+            if lists.project == project && item.id == id {
+                continue;
+            }
+            let words = item.named((lists.project != project).then_some(lists.project.as_str()));
+            if !others.contains(&words) {
+                others.push(words);
+            }
+        }
+    }
+    others
 }
 
 /// Drops open item <id> of the project that <lists> holds, inside a store

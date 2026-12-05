@@ -485,15 +485,8 @@ fn stop(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
 /// worktree another item uses stays with that item's agent. Says each agent
 /// it ended.
 fn end_agents_of(tool: &Tool, store: &Store, every: &[Lists], item: &Item) -> Result<()> {
-    let alone = |worktree: &&str| {
-        every.iter().all(|lists| {
-            let kept = kept_work::kept_in(lists, worktree);
-            running::running_in(lists, worktree)
-                .into_iter()
-                .chain(kept)
-                .all(|other| lists.project == store.project && other.id == item.id)
-        })
-    };
+    let alone =
+        |worktree: &&str| dropped::others_in(every, &store.project, item.id, worktree).is_empty();
     let worktrees: Vec<&str> = item
         .running
         .iter()
@@ -712,7 +705,15 @@ fn drop_item(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         .cloned()
         .chain([lists.clone()])
         .collect();
-    end_agents_of(tool, &store, &every, open_item(&lists, id)?)?;
+    let item = open_item(&lists, id)?;
+    let worktrees: Vec<&str> = item
+        .running
+        .iter()
+        .map(|run| run.worktree.as_str())
+        .chain(item.kept.iter().map(|kept| kept.worktree.as_str()))
+        .collect();
+    dropped::require_alone(&every, &store.project, id, &worktrees)?;
+    end_agents_of(tool, &store, &every, item)?;
     let works = store.write(&stamp, &format!("item drop {id}"), |db| {
         let lists = store::read(db)?;
         require_can_leave(&lists, id, "drop", true)?;

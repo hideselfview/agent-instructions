@@ -116,12 +116,21 @@ impl Agent {
             .any(|place| place.worktree == worktree)
     }
 
-    /// Does the agent work in <folder>: its process started there, or its
-    /// items run there now? An agent that Claude Code resumed through its
-    /// inbox keeps the folder it started in, whatever places it has taken
-    /// since.
+    /// The folders the agent works in: the one its process started in, which
+    /// stays when Claude Code resumes it through its inbox, and the
+    /// worktrees its items run in now.
+    pub fn folders(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.folder.as_str()).chain(
+            self.work
+                .places()
+                .iter()
+                .map(|place| place.worktree.as_str()),
+        )
+    }
+
+    /// Does the agent work in <folder>?
     pub fn works_in(&self, folder: &str) -> bool {
-        self.folder == folder || self.has_place(folder)
+        self.folders().any(|own| own == folder)
     }
 }
 

@@ -1277,6 +1277,30 @@ fn a_refused_drop_leaves_the_agent_running() {
     reaper.join().unwrap();
 }
 
+/// A drop that the shared worktree refuses leaves the agent running.
+#[test]
+fn a_drop_refused_for_a_shared_worktree_leaves_the_agent_running() {
+    let demo = demo("item-drop-shared-agent");
+    let side = demo.add_side(1, "agent A", "work");
+    let side_arg = side.display().to_string();
+    add(&demo, FIVE, &[]).unwrap();
+    add(&demo, "Do the second thing now", &[]).unwrap();
+    let brief = demo.brief("b.md");
+    item(&demo, &take_args(&side_arg, &brief, &["1", "2"], "work")).unwrap();
+    let (pid, reaper) = sleeper();
+    start_agent(&demo, "s1", &side_arg, pid);
+
+    let said = refusal(item(&demo, &["drop", "1", "--why", "wrong"]));
+
+    assert!(said.contains("shares its worktree"), "{said}");
+    assert!(
+        crate::procs::runs(pid as i32),
+        "a refused drop ended the agent"
+    );
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    reaper.join().unwrap();
+}
+
 /// take refuses another worktree for an item that keeps one and another item
 /// for a kept worktree; finished refuses an item that keeps a worktree.
 #[test]

@@ -51,8 +51,7 @@ pub(crate) fn occupied_folders(tool: &Tool) -> Result<Vec<String>> {
             if !running.iter().any(|run| run.session_id == agent.session) {
                 continue;
             }
-            folders.push(agent.folder.clone());
-            folders.extend(agent.work.places().iter().map(|p| p.worktree.clone()));
+            folders.extend(agent.folders().map(str::to_string));
         }
     }
     Ok(folders)
