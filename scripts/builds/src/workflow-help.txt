@@ -749,7 +749,9 @@ this order:
     agent must fix confirmed findings (worktree and count), findings that
     wait for the judge, items ready with no agent (count and the first three
     in queue order), and items that block others (how many each blocks). A
-    line marked `new:` is one that the caller's last report did not print.
+    line marked `new:` is a finding that the caller's last report did not
+    carry. A busy or wedged process is the same finding while its host and pid
+    stay, whatever its sample file's name says.
   A needs-action line that names a Mac is one of: a Mac with room beside ready
   work or waiting builds (start the ready work there), a Mac with room and an
   empty queue (the backlog holds N items for the person to start), a Mac under

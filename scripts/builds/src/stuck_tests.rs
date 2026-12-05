@@ -344,7 +344,10 @@ fn a_host_that_was_not_read_gives_the_reason_and_no_process_findings() {
     ];
     let found = findings(&hosts);
     assert_eq!(found.len(), 2, "{found:?}");
-    assert_eq!(found[0].text, "busy processes on m1: not read: ssh failed");
+    assert_eq!(
+        found[0].advice.text,
+        "busy processes on m1: not read: ssh failed"
+    );
 }
 
 #[test]
@@ -437,7 +440,10 @@ fn a_wedged_fseventsd_replaces_its_busy_finding() {
     let found = findings(&hosts);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
-        found[0].text.starts_with("fseventsd does not answer"),
+        found[0]
+            .advice
+            .text
+            .starts_with("fseventsd does not answer"),
         "{found:?}"
     );
 }
@@ -582,7 +588,7 @@ esac"#,
     assert!(
         findings(&[complete])
             .iter()
-            .any(|finding| { finding.text.contains("lsof: Permission denied") })
+            .any(|finding| { finding.advice.text.contains("lsof: Permission denied") })
     );
 
     host.target = Some("partial-ps-denied".into());

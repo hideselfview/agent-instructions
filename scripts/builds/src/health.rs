@@ -149,6 +149,11 @@ pub struct Finding {
     /// same: a text run prints one line for each kind of cause.
     #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
     pub cause: Option<Cause>,
+    /// What the finding is, when its printed text changes between runs while
+    /// the finding stays the same (a host, a pid and a kind): `new:` compares
+    /// this, not the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
 }
 
 impl Finding {
@@ -157,7 +162,14 @@ impl Finding {
             kind,
             advice,
             cause: None,
+            identity: None,
         }
+    }
+
+    /// This finding, which <identity> names whatever its text says.
+    pub fn identified(mut self, identity: String) -> Finding {
+        self.identity = Some(identity);
+        self
     }
 
     /// A finding that asks <cause> of the coordinator.
@@ -166,6 +178,7 @@ impl Finding {
             kind,
             advice,
             cause: Some(cause),
+            identity: None,
         }
     }
 }
@@ -1756,11 +1769,7 @@ pub fn host_findings(
         .iter()
         .map(|orphan| Finding::new(FindingKind::Orphan, orphan.finding()))
         .chain(recorded)
-        .chain(
-            crate::stuck::findings(busy)
-                .into_iter()
-                .map(|advice| Finding::new(FindingKind::Busy, advice)),
-        )
+        .chain(crate::stuck::findings(busy))
         .chain(
             refusals
                 .iter()
@@ -2422,7 +2431,7 @@ struct CallerReport {
     /// The views of how work moves first, the findings last.
     lines: Vec<String>,
     /// The needs-action lines, unmarked.
-    printed: Vec<String>,
+    printed: Vec<crate::health_actions::Line>,
 }
 
 impl CallerReport {
@@ -2476,7 +2485,7 @@ fn for_caller(
             .unwrap_or_default(),
     );
     let mut rest = lines(&health);
-    let printed = crate::health_actions::lines(&listed(&health.findings));
+    let printed = crate::health_actions::printed(&listed(&health.findings));
     crate::health_new::mark(&mut rest, &printed, &earlier);
     out.extend(rest);
     Ok((

@@ -3,13 +3,16 @@
 //! person's terminal as `person`), the keys of the lines of its last report:
 //! the last text run's, or the last report `--to-coordinators` sent the
 //! coordinator, whose session id is its main agent's id. They are in
-//! `health-seen/<caller>.json` in builds' caches folder. A line's
-//! key is the line with what changes between runs while the line says the
-//! same thing replaced: times, process ids, loads, CPU shares, sizes.
+//! `health-seen/<caller>.json` in builds' caches folder. A line's key is its
+//! finding's identity (host, pid and kind, for a busy process) when the
+//! finding has one, and otherwise the line with what changes between runs
+//! while the line says the same thing replaced: times, process ids, loads, CPU
+//! shares, sizes.
 
 use std::path::{Path, PathBuf};
 
 use crate::fail::Result;
+use crate::health_actions::Line;
 
 /// The file of the keys that <caller>'s last run printed, under <home>.
 fn file(home: &Path, caller: &str) -> PathBuf {
@@ -33,8 +36,8 @@ pub fn read(home: &Path, caller: &str) -> Result<Vec<String>> {
 
 /// Records the keys of <printed>, the needs-action lines, as what <caller>'s
 /// last run printed.
-pub fn write(home: &Path, caller: &str, printed: &[String]) -> Result<()> {
-    let keys: Vec<String> = printed.iter().map(|line| key(line)).collect();
+pub fn write(home: &Path, caller: &str, printed: &[Line]) -> Result<()> {
+    let keys: Vec<String> = printed.iter().map(key_of).collect();
     crate::readings_file::write_value(&file(home, caller), &keys)
 }
 
@@ -78,14 +81,23 @@ pub fn read_sent_at(home: &Path) -> Result<Option<i64>> {
 /// Marks in <out>, the lines of the report, each of the needs-action lines
 /// <printed> whose key is not among <earlier>, the keys of the caller's last
 /// run. A caller with no earlier run has every line marked.
-pub fn mark(out: &mut [String], printed: &[String], earlier: &[String]) {
+pub fn mark(out: &mut [String], printed: &[Line], earlier: &[String]) {
     let Some(header) = out.iter().position(|line| line == "needs action:") else {
         return;
     };
     for (text, line) in printed.iter().zip(&mut out[header + 1..]) {
-        if !earlier.contains(&key(text)) {
+        if !earlier.contains(&key_of(text)) {
             *line = format!("    new: {}", line.trim_start());
         }
+    }
+}
+
+/// The key of <line>: its finding's identity when it has one, else its text
+/// with the words that change between runs replaced.
+fn key_of(line: &Line) -> String {
+    match &line.identity {
+        Some(identity) => format!("finding {identity}"),
+        None => key(&line.text),
     }
 }
 

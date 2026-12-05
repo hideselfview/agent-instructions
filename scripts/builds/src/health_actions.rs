@@ -36,22 +36,50 @@ pub enum Cause {
     JudgeWaits { findings: usize },
 }
 
+/// A line under "needs action": its text, and what the finding is when the
+/// text changes between runs while the finding stays the same.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub text: String,
+    pub identity: Option<String>,
+}
+
+impl Line {
+    fn of(text: String) -> Line {
+        Line {
+            text,
+            identity: None,
+        }
+    }
+}
+
+/// The text of the lines under "needs action" for <findings>.
+pub fn lines(findings: &[Finding]) -> Vec<String> {
+    printed(findings)
+        .into_iter()
+        .map(|line| line.text)
+        .collect()
+}
+
 /// The lines under "needs action" for <findings>: each finding with no cause
 /// as its own line, then one line for each kind of cause.
-pub fn lines(findings: &[Finding]) -> Vec<String> {
-    let mut out: Vec<String> = findings
+pub fn printed(findings: &[Finding]) -> Vec<Line> {
+    let mut out: Vec<Line> = findings
         .iter()
         .filter(|finding| finding.cause.is_none())
-        .map(|finding| finding.advice.line())
+        .map(|finding| Line {
+            text: finding.advice.line(),
+            identity: finding.identity.clone(),
+        })
         .collect();
     let causes: Vec<&Cause> = findings
         .iter()
         .filter_map(|finding| finding.cause.as_ref())
         .collect();
-    out.extend(landing(&causes));
-    out.extend(fixing(&causes));
-    out.extend(judging(&causes));
-    out.extend(unstarted(&causes));
+    out.extend(landing(&causes).map(Line::of));
+    out.extend(fixing(&causes).map(Line::of));
+    out.extend(judging(&causes).map(Line::of));
+    out.extend(unstarted(&causes).into_iter().map(Line::of));
     out
 }
 

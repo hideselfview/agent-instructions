@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::health::Advice;
+use crate::health::{Advice, Finding, FindingKind};
 use crate::host::{Host, Ssh, command_at, command_output};
 use crate::host_scan::{Row, Sustained};
 use crate::shells::{basename, is_agent_argv, shown};
@@ -694,30 +694,36 @@ fn read_activity(
 }
 
 /// The "needs action" lines for <hosts>.
-pub fn findings(hosts: &[HostBusy]) -> Vec<Advice> {
+pub fn findings(hosts: &[HostBusy]) -> Vec<Finding> {
     let mut out = Vec::new();
+    let said = |advice: Advice| Finding::new(FindingKind::Busy, advice);
     for host in hosts {
         if let Some(error) = host.placement_diagnostic() {
-            out.push(Advice::said(format!(
+            out.push(said(Advice::said(format!(
                 "busy processes on {}: {error}",
                 host.host
-            )));
+            ))));
         }
         if let HostRead::ScanFailed(error) = &host.read {
-            out.push(Advice::said(format!(
+            out.push(said(Advice::said(format!(
                 "busy processes on {}: not read: {error}",
                 host.host
-            )));
+            ))));
         }
         let Ok(read) = host.activity() else { continue };
         // A wedged fseventsd gets its own finding, in place of the busy one.
-        out.extend(read.wedged.iter().map(|w| w.finding.clone()));
+        out.extend(read.wedged.iter().map(|w| {
+            said(w.finding.clone()).identified(format!("wedged {} pid {}", host.host, w.pid))
+        }));
         let skip = read.wedged.as_ref().map(|w| w.pid);
         out.extend(
             read.busy
                 .iter()
                 .filter(|busy| Some(busy.pid) != skip)
-                .filter_map(Busy::finding),
+                .filter_map(|busy| {
+                    let advice = busy.finding()?;
+                    Some(said(advice).identified(format!("busy {} pid {}", busy.host, busy.pid)))
+                }),
         );
     }
     out

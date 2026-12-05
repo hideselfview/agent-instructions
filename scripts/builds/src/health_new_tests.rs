@@ -1,6 +1,45 @@
 use super::*;
-fn finding(text: &str) -> String {
-    text.to_string()
+fn finding(text: &str) -> Line {
+    Line {
+        text: text.to_string(),
+        identity: None,
+    }
+}
+
+fn busy(pid: i32, sample: &str) -> Line {
+    Line {
+        text: format!(
+            "busy: m1 pid {pid} (mediaanalysisd) read a sample of it, and take it with `sudo sample {pid} 5 -file {sample}`"
+        ),
+        identity: Some(format!("busy m1 pid {pid}")),
+    }
+}
+
+fn report(line: &Line) -> Vec<String> {
+    vec!["needs action:".to_string(), format!("    {}", line.text)]
+}
+
+/// Two reports of the same busy daemon whose sample files differ print the
+/// second line without `new:`.
+#[test]
+fn the_same_busy_daemon_with_another_sample_file_is_not_new() {
+    let first = busy(20401, "/s/m1-20401-1796465949.txt");
+    let second = busy(20401, "/s/m1-20401-1796466249.txt");
+    let earlier = vec![key_of(&first)];
+    let mut out = report(&second);
+    mark(&mut out, std::slice::from_ref(&second), &earlier);
+    assert_eq!(out[1], format!("    {}", second.text));
+}
+
+/// A busy process with another pid is another finding.
+#[test]
+fn a_busy_process_with_another_pid_is_new() {
+    let first = busy(20401, "/s/m1-20401-1796465949.txt");
+    let other = busy(20402, "/s/m1-20402-1796466249.txt");
+    let earlier = vec![key_of(&first)];
+    let mut out = report(&other);
+    mark(&mut out, std::slice::from_ref(&other), &earlier);
+    assert_eq!(out[1], format!("    new: {}", other.text));
 }
 
 /// Two runs of the same wait differ in times, process ids, loads and CPU
