@@ -169,12 +169,30 @@ The watcher keeps no other memory between reads:
 ### The apps draw only the rows Rust hands them
 
 The apps (Swift and Kotlin) draw each row as Rust hands it over. They never
-filter, sort, group, count or sum those rows, and never answer from them
-("Answers from the loaded rows" below).
+filter, sort, group, count or sum the data a screen shows, and never answer from
+the rows ("Answers from the loaded rows" below).
 
 - A length or emptiness test is a count.
 - When a screen needs a value from the rows, SQL or Rust's `process` function
   computes it and Rust hands it over in the bridge type.
+
+This rule covers the data a screen shows: which rows it shows, in what order and
+groups, and each count, total or other value it shows. The rule doesn't cover a
+view's layout of what core sent. A view works out where each row, card and group
+goes on screen from values core sent, such as each group's size and which cards
+show an extra line, together with its column count and the sizes it measured.
+That layout math is the view's own work:
+
+- The view may work its layout out again whenever one of the layout's inputs
+  changes, and may keep the layout until one does.
+- The layout only places what core sent. A count or total that the screen shows
+  still comes from core, even when the view adds up the same group sizes to
+  place rows.
+
+A copy of data that the app keeps stops following the database, so the apps keep
+none. A layout that the view keys on the current result doesn't stop following
+it: each new result is a new input, and the view works the layout out again from
+it.
 
 ### Long lists
 
@@ -261,12 +279,17 @@ subscribe_list_count(list)                      -- the count
     reruns, and nothing else from it ("A fast value computed with a live query's
     values").
   - A long list's view holds the latest result of its window's query and of its
-    position's query until each reruns, and the rows on screen the app last
-    reported, and nothing else ("Long lists").
+    position's query until each reruns, the rows on screen the app last
+    reported, and its layout of what core sent, and nothing else ("Long lists").
+  - A view's layout of what core sent, which the view keeps until one of the
+    layout's inputs changes, isn't memory between reads ("The apps draw only the
+    rows Rust hands them").
 - **A side pass.** No second walk over the rows beside the live query to count
   them or note where groups start.
   - A walk that shapes one result for display is that query's `process`
     function, not a side pass.
+  - A view's walk over the group sizes core sent, to place each group on screen,
+    is layout, not a side pass ("The apps draw only the rows Rust hands them").
 - **A forced rerun.** No field written into a request, a table or a version only
   so a query reads again, and no write count kept in a table
   (`additions = additions + 1`) so a reader can tell a write happened. A query
