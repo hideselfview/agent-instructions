@@ -248,22 +248,27 @@ fn only_a_stop_signal_gives_the_status_the_dashboard_reads_as_stopped() {
     assert!(ended(Ok(()), None).is_ok());
 }
 
-/// The Mac build runs inside a reservation of the cores its step's `cores`
-/// line lists: its command gets them in `BUILDS_CORES`, the ledger holds the
+/// Runs the <lane> build of a config whose step of the build's command books
+/// 2 cores: the command gets them in `BUILDS_CORES`, the ledger holds the
 /// reservation while the command runs, and the reservation ends with the run.
-#[test]
-fn the_mac_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_its_step() {
+fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
     let scratch = Scratch::new("build-app-cores");
     let places = scratch.places();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
-    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "app-1\n").unwrap();
+    std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
     let ssh = scratch.ssh();
-    let config = parse_config(
-        "mac build ./build.sh\nmac app out.app\nmac bundle demo.test\nstep mac macos ./build.sh\ncores step macos 2\n",
-    )
+    let word = lane.word();
+    let copied = if lane == Lane::MAC {
+        "mac app out.app\nmac bundle demo.test\n"
+    } else {
+        ""
+    };
+    let config = parse_config(&format!(
+        "{word} build ./build.sh\n{copied}step {word} the-app ./build.sh\ncores step the-app 2\n"
+    ))
     .unwrap();
-    let step = Target::of(Lane::MAC).step(&config).unwrap().unwrap();
-    assert_eq!(step.name, "macos");
+    let step = Target::of(lane).step(&config).unwrap();
+    assert_eq!(step.name, "the-app");
     let person = Some(crate::reservations::Person { cores: None });
     let top = scratch.dir.join("top");
     std::fs::create_dir_all(&top).unwrap();
@@ -284,8 +289,7 @@ fn the_mac_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_its_s
         .need(&places, "demo", person)
         .unwrap()
         .need;
-    let mut held =
-        lock::take_first(&places, &ssh, "demo", Lane::MAC, Where::Here, 0, need).unwrap();
+    let mut held = lock::take_first(&places, &ssh, "demo", lane, Where::Here, 0, need).unwrap();
     held.person = person;
     let mut site = Site::Local(
         top,
@@ -293,7 +297,7 @@ fn the_mac_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_its_s
         held.checkout_lock(),
         scratch.system(),
     );
-    let ran = run_build(&held, &mut site, Some(step), &step.command).unwrap();
+    let ran = run_build(&held, &mut site, step, &step.command).unwrap();
     assert!(matches!(ran, Within::Ran(lock::Ran::Finished)));
     let seen = std::fs::read_to_string(&seen).unwrap();
     let mut lines = seen.lines();
@@ -315,15 +319,26 @@ fn the_mac_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_its_s
     held.release();
 }
 
-/// A Mac build with no step of its command would run with every core of its
-/// host: it is refused, and the Android build, which books nothing, is not.
 #[test]
-fn a_mac_build_that_no_step_names_is_refused() {
+fn the_mac_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_its_step() {
+    assert_the_build_runs_in_its_steps_reservation(Lane::MAC);
+}
+
+#[test]
+fn the_android_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_its_step() {
+    assert_the_build_runs_in_its_steps_reservation(Lane::ANDROID);
+}
+
+/// A build with no step of its command would run with every core of its
+/// host: it is refused in every lane.
+#[test]
+fn a_build_that_no_step_names_is_refused() {
     let config = parse_config(
         "mac build ./build.sh\nmac app out.app\nmac bundle demo.test\nandroid build ./a.sh\n",
     )
     .unwrap();
-    let said = Target::of(Lane::MAC).step(&config).unwrap_err().text();
-    assert!(said.contains("cores step"), "{said}");
-    assert!(Target::of(Lane::ANDROID).step(&config).unwrap().is_none());
+    for lane in [Lane::MAC, Lane::ANDROID] {
+        let said = Target::of(lane).step(&config).unwrap_err().text();
+        assert!(said.contains("cores step"), "{said}");
+    }
 }

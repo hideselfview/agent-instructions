@@ -74,10 +74,7 @@ impl Target {
     /// of the Mac it runs on.
     fn allowed(self, config: &Config) -> Result<Where> {
         match self.install {
-            Install::CopiedApp => {
-                let named: Vec<Step> = self.step(config)?.into_iter().cloned().collect();
-                Ok(place_of(&named))
-            }
+            Install::CopiedApp => Ok(place_of(std::slice::from_ref(self.step(config)?))),
             Install::OnDevice => Ok(Where::Here),
             Install::None => fail!(
                 "{} is an app on the {} platform, which has no build-app",
@@ -91,22 +88,18 @@ impl Target {
         self.lane.word()
     }
 
-    /// The step whose command is the Mac build, which gives the build its
-    /// cores (its `cores step` line), its memory and what it uses. None for
-    /// the Android build, which books nothing. The Mac build with no such
-    /// step is refused, since the build would run with every core of its
-    /// host.
-    fn step(self, config: &Config) -> Result<Option<&Step>> {
-        if self.install != Install::CopiedApp {
-            return Ok(None);
-        }
+    /// The step whose command is the lane's build, which gives the build its
+    /// cores (its `cores step` line), its memory and what it uses. A build
+    /// with no such step is refused, since it would run with every core of
+    /// its host.
+    fn step(self, config: &Config) -> Result<&Step> {
         let build = self.build(config)?;
         match config
             .steps
             .iter()
             .find(|step| step.lane == self.lane && step.command == build)
         {
-            Some(step) => Ok(Some(step)),
+            Some(step) => Ok(step),
             None => fail!(
                 "{CONFIG} has no `step {} <name> {}` line, whose `cores step <name> N` line gives the cores of the {} build",
                 self.word(),
@@ -252,38 +245,31 @@ fn parse_args(args: &crate::args::Args) -> Result<(&String, &str, &str)> {
     }
 }
 
-/// Runs the build <command> in <site>, with no time limit: here, or on the
-/// host through `builds remote step`. A build with a <step> reserves the
-/// cores, memory and things of the step on the checkout's host first, as the
-/// person's own job (`--person` runs the same way), and runs with the reservation's variables
-/// (`BUILDS_CORES` among them), which the build passes on to xcodebuild's
-/// `-jobs` and to its `builds cargo` runs; it ends when a takeover stops it
-/// while it waits for the host (`Ran::Stopped`).
+/// Runs the build <command> of <step> in <site>, with no time limit: here, or
+/// on the host through `builds remote step`. It reserves the cores, memory
+/// and things of the step on the checkout's host first, as the person's own
+/// job (`--person` runs the same way), and runs with the reservation's
+/// variables (`BUILDS_CORES` among them), which the build passes on to its
+/// build tool (xcodebuild's `-jobs`, Gradle's `--max-workers`) and to its
+/// `builds cargo` runs; it ends when a takeover stops it while it waits for
+/// the host (`Ran::Stopped`).
 fn run_build(
     held: &lock::Held,
     site: &mut Site,
-    step: Option<&Step>,
+    step: &Step,
     command: &[String],
 ) -> Result<Within> {
-    let reservation = match step {
-        Some(step) => match held.take(crate::app_build::ask_of(step))? {
-            Some(reservation) => Some(reservation),
-            None => return Ok(Within::Ran(lock::Ran::Stopped)),
-        },
-        None => None,
+    let Some(reservation) = held.take(crate::app_build::ask_of(step))? else {
+        return Ok(Within::Ran(lock::Ran::Stopped));
     };
-    let variables = reservation
-        .as_ref()
-        .map(|reservation| reservation.variables().to_vec())
-        .unwrap_or_default();
+    let variables = reservation.variables();
     match site {
         Site::Local(top, _, checkout, _) => run_command_with(top, command, *checkout, &variables),
         Site::Remote(remote) => {
-            let started = crate::app_build::with_variables(command.to_vec(), &variables);
-            let started = match &reservation {
-                Some(reservation) => reservation.niced(started),
-                None => started,
-            };
+            let started = reservation.niced(crate::app_build::with_variables(
+                command.to_vec(),
+                &variables,
+            ));
             remote.run_step(&started, &command[0], None, lock::Keep::default())
         }
     }
@@ -341,14 +327,9 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let allowed = platform.allowed(&first_config)?;
     // The build goes to a host where its step starts.
     let person = Some(crate::reservations::Person { cores: None });
-    let need = match platform.step(&first_config)? {
-        Some(step) => {
-            crate::app_build::ask_of(step)
-                .need(places, repo, person)?
-                .need
-        }
-        None => crate::reservations::Need::default(),
-    };
+    let need = crate::app_build::ask_of(platform.step(&first_config)?)
+        .need(places, repo, person)?
+        .need;
     if allowed == Where::Here {
         crate::worktree::ensure_local_app_checkout(tool, &ssh, repo, platform.lane())?;
     }
