@@ -1162,7 +1162,17 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
         Some(place) => &place.worktree,
         None => &agent.folder,
     };
-    let socket = running_session(&running, session).and_then(|own| own.messaging_socket.as_deref());
+    let live = running_session(&running, session);
+    // A running session cannot move to another folder, and a message through
+    // its inbox leaves it in the folder it started in, which builds may give
+    // to another item.
+    if live.is_some() && agent.folder != *folder {
+        fail!(
+            "agent {session} runs in {}, and its item runs in {folder}: builds cannot move a running session, so stop the agent, then resume it",
+            agent.folder
+        );
+    }
+    let socket = live.and_then(|own| own.messaging_socket.as_deref());
     if let Some(socket) = socket {
         let inbox = crate::inbox::Messaging::new(socket, None)?;
         if tool.sessions().send(&inbox, &message)? == crate::inbox::Sent::Delivered {

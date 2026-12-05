@@ -83,7 +83,9 @@ The spec uses these words:
   refused drop ends no agent. `builds agent resume` with no `--item` starts the
   agent in the worktree of its item that runs, and an agent with no such item
   keeps its folder. It refuses to start an agent in a folder where another
-  running agent works.
+  running agent works, and it refuses a message for a running session whose item
+  runs in another folder, naming the agent and both folders, because a running
+  session cannot move: the caller stops the agent and resumes it.
 
 ## The lists
 

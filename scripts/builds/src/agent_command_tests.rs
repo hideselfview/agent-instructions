@@ -944,7 +944,7 @@ fn resume_starts_the_agent_in_the_other_worktree_its_new_item_runs_in() {
 /// A running session keeps its process, so the folder its record names stays
 /// until builds starts a process in the new worktree.
 #[test]
-fn a_running_agent_keeps_its_folder_until_a_process_starts_in_its_new_worktree() {
+fn a_running_agent_is_refused_a_message_for_an_item_in_another_worktree() {
     let (demo, session) = ended_agent("ar-moved-in");
     let first = recorded_agent(&demo, &session).folder;
     let side = take_third_in_another_worktree(&demo);
@@ -952,20 +952,40 @@ fn a_running_agent_keeps_its_folder_until_a_process_starts_in_its_new_worktree()
     let inbox = crate::testing::FakeInbox::listen(&socket);
     record_running(&demo, &session, &socket);
     let (result, _) = resume_command(&demo, &["resume", &session, "--item", "3"]);
-    result.unwrap();
-    let folder = side.display().to_string();
-    let message = inbox.received().remove(0);
-    assert!(message.contains(&folder), "{message}");
+    let said = result.unwrap_err().text();
+    assert!(
+        said.contains(&format!(
+            "agent {session} runs in {first}, and its item runs in {}",
+            side.display()
+        )),
+        "{said}"
+    );
     let agent = recorded_agent(&demo, &session);
-    assert_eq!(agent.work.places()[0].worktree, folder);
+    assert_eq!(agent.items, [1]);
     assert_eq!(agent.folder, first);
+    // Once the session has ended, the resume starts a process in the new
+    // worktree.
+    drop(inbox);
     std::fs::remove_dir_all(demo.tool.places.claude_sessions()).unwrap();
     let init = init_line(TOOLS_JSON, "[]", "[]", "claude-sonnet-5-5");
     fake_claude(&demo, &[&init, RESULT], 0);
     let message = message_file(&demo, "Go on.\n");
-    let (result, _) = resume_command(&demo, &["resume", &session, "--message-file", &message]);
+    let (result, _) = resume_command(
+        &demo,
+        &[
+            "resume",
+            &session,
+            "--item",
+            "3",
+            "--message-file",
+            &message,
+        ],
+    );
     result.unwrap();
-    assert_eq!(recorded_agent(&demo, &session).folder, folder);
+    assert_eq!(
+        recorded_agent(&demo, &session).folder,
+        side.display().to_string()
+    );
 }
 
 /// A message with no item starts the agent where its item runs now, not in
