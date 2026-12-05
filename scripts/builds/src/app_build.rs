@@ -940,7 +940,7 @@ fn test_times_of(
 
 /// <command> run with the variables <set> (`NAME`, value) in its
 /// environment; <command> itself when there are none.
-fn with_variables(command: Vec<String>, set: &[(&str, String)]) -> Vec<String> {
+pub(crate) fn with_variables(command: Vec<String>, set: &[(&str, String)]) -> Vec<String> {
     if set.is_empty() {
         return command;
     }
@@ -1057,7 +1057,7 @@ fn things_of(step: &Step, kind: StepKind) -> crate::reservations::Things {
 
 /// How <step> asks its host's record for what it needs (lock.rs
 /// `StepAsk`).
-fn ask_of(step: &Step) -> lock::StepAsk<'_> {
+pub(crate) fn ask_of(step: &Step) -> lock::StepAsk<'_> {
     let kind = kind_of(step);
     lock::StepAsk {
         step: &step.name,

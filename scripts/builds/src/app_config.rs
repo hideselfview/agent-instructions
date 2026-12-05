@@ -1586,17 +1586,20 @@ fn start_of(top: &Path, command: &[String]) -> Result<Command> {
     Ok(start)
 }
 
-/// Runs <command> in the checkout <top>, in a process group of its own.
-pub fn run_command(top: &Path, command: &[String], checkout: CheckoutLock<'_>) -> Result<Within> {
-    checkout.run_in_group(
-        start_of(top, command)?,
-        &command[0],
-        None,
-        lock::Keep::default(),
-    )
+/// Runs <command> in the checkout <top>, in a process group of its own, with
+/// the <variables> (`NAME`, value) in its environment.
+pub fn run_command_with(
+    top: &Path,
+    command: &[String],
+    checkout: CheckoutLock<'_>,
+    variables: &[(&'static str, String)],
+) -> Result<Within> {
+    let mut start = start_of(top, command)?;
+    start.envs(variables.iter().map(|(name, value)| (*name, value)));
+    checkout.run_in_group(start, &command[0], None, lock::Keep::default())
 }
 
-/// `run_command`, passing the command's output on as it arrives and keeping
+/// `run_command_with`, passing the command's output on as it arrives and keeping
 /// what <keep> asks for, with <xcode_settings> as the file Xcode reads its
 /// settings from (xcode_cache.rs), and with the <variables> (`NAME`, value) in its
 /// environment. The command runs under the `builds programs hold` of the

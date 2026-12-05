@@ -200,10 +200,11 @@ fn no_ref_builds_the_origin_main_the_fetch_brought_not_a_stale_local_main() {
         newer,
         "built the stale local main"
     );
-    run_command(
+    run_command_with(
         &top,
         &config.test_app_of(Lane::MAC).unwrap().build,
         checkout,
+        &[],
     )
     .unwrap();
     assert!(top.join("out.app").is_dir() && top.join("newer").exists());
@@ -245,4 +246,81 @@ fn only_a_stop_signal_gives_the_status_the_dashboard_reads_as_stopped() {
         assert!(matches!(failed, Err(fail::Fail::Exit(1))), "{code}");
     }
     assert!(ended(Ok(()), None).is_ok());
+}
+
+/// The Mac build runs inside a reservation of the cores its step's `cores`
+/// line lists: its command gets them in `BUILDS_CORES`, the ledger holds the
+/// reservation while the command runs, and the reservation ends with the run.
+#[test]
+fn the_mac_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_its_step() {
+    let scratch = Scratch::new("build-app-cores");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.root.join("demo")).unwrap();
+    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "app-1\n").unwrap();
+    let ssh = scratch.ssh();
+    let config = parse_config(
+        "mac build ./build.sh\nmac app out.app\nmac bundle demo.test\nstep mac macos ./build.sh\ncores step macos 2\n",
+    )
+    .unwrap();
+    let step = Target::of(Lane::MAC).step(&config).unwrap().unwrap();
+    assert_eq!(step.name, "macos");
+    let top = scratch.dir.join("top");
+    std::fs::create_dir_all(&top).unwrap();
+    let ledger = crate::reservations::dir_of(&places);
+    let seen = scratch.dir.join("seen");
+    let script = top.join("build.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\necho \"$BUILDS_CORES\" > {seen}\nls {ledger} | grep \"^reserved.$BUILDS_RESERVATION$\" >> {seen}\n",
+            seen = seen.display(),
+            ledger = ledger.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let need = crate::app_build::ask_of(step)
+        .need(&places, "demo", None)
+        .unwrap()
+        .need;
+    let held = lock::take_first(&places, &ssh, "demo", Lane::MAC, Where::Here, 0, need).unwrap();
+    let mut site = Site::Local(
+        top,
+        scratch.dir.join("settings"),
+        held.checkout_lock(),
+        scratch.system(),
+    );
+    let ran = run_build(&held, &mut site, Some(step), &step.command).unwrap();
+    assert!(matches!(ran, Within::Ran(lock::Ran::Finished)));
+    let seen = std::fs::read_to_string(&seen).unwrap();
+    let mut lines = seen.lines();
+    assert_eq!(lines.next(), Some("2"));
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("reserved.")),
+        "the ledger held the reservation while the command ran: {seen:?}"
+    );
+    assert!(
+        crate::reservations::read(&places)
+            .unwrap()
+            .reserved
+            .is_empty(),
+        "the reservation ends with the run"
+    );
+    drop(site);
+    held.release();
+}
+
+/// A Mac build with no step of its command would run with every core of its
+/// host: it is refused, and the Android build, which books nothing, is not.
+#[test]
+fn a_mac_build_that_no_step_names_is_refused() {
+    let config = parse_config(
+        "mac build ./build.sh\nmac app out.app\nmac bundle demo.test\nandroid build ./a.sh\n",
+    )
+    .unwrap();
+    let said = Target::of(Lane::MAC).step(&config).unwrap_err().text();
+    assert!(said.contains("cores step"), "{said}");
+    assert!(Target::of(Lane::ANDROID).step(&config).unwrap().is_none());
 }

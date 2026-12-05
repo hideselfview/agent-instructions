@@ -1814,7 +1814,8 @@ impl From<u64> for Growth<'_> {
 /// `take_where` for the person's own build, which goes in front of every
 /// build that waits in the lane's line and takes the next checkout any build
 /// lets go of. When every checkout is held it adds one, on a host or, through
-/// <growth>'s `here`, on this Mac, whichever comes first.
+/// <growth>'s `here`, on this Mac, whichever comes first. A host has room when
+/// the build's step, which asks for <need>, starts there now.
 pub fn take_first<'a>(
     places: &Places,
     ssh: &Ssh,
@@ -1822,6 +1823,7 @@ pub fn take_first<'a>(
     lane: Lane,
     allowed: Where,
     growth: impl Into<Growth<'a>>,
+    need: crate::reservations::Need,
 ) -> Result<Held> {
     let grows = (allowed != Where::Here).then(|| growth.into());
     take_in(
@@ -1835,8 +1837,7 @@ pub fn take_first<'a>(
             allowed,
             windows: Default::default(),
             first: true,
-            // `builds build-app` books no cores or memory of its own.
-            need: crate::reservations::Need::default(),
+            need,
         },
         grows,
         (Waiter::default(), crate::app_timing::now()),

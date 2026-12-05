@@ -25,7 +25,7 @@ use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
 use crate::app_build::{config_at, place_of};
-use crate::app_config::{CONFIG, Config, CopiedApp, Step, run_command};
+use crate::app_config::{CONFIG, Config, CopiedApp, Step, run_command_with};
 use crate::app_lock_guard::CheckoutLock;
 use crate::app_platform::{self, Install};
 use crate::app_site::Site;
@@ -95,6 +95,31 @@ impl Target {
 
     fn word(&self) -> &str {
         self.lane.word()
+    }
+
+    /// The step whose command is the Mac build, which gives the build its
+    /// cores (its `cores step` line), its memory and what it uses. None for
+    /// the Android build, which books nothing. The Mac build with no such
+    /// step is refused, since the build would run with every core of its
+    /// host.
+    fn step(self, config: &Config) -> Result<Option<&Step>> {
+        if self.install != Install::CopiedApp {
+            return Ok(None);
+        }
+        let build = self.build(config)?;
+        match config
+            .steps
+            .iter()
+            .find(|step| step.lane == self.lane && step.command == build)
+        {
+            Some(step) => Ok(Some(step)),
+            None => fail!(
+                "{CONFIG} has no `step {} <name> {}` line, whose `cores step <name> N` line gives the cores of the {} build",
+                self.word(),
+                build.join(" "),
+                self.word()
+            ),
+        }
     }
 
     fn build(self, config: &Config) -> Result<&[String]> {
@@ -234,11 +259,39 @@ fn parse_args(args: &crate::args::Args) -> Result<(&String, &str, &str)> {
 }
 
 /// Runs the build <command> in <site>, with no time limit: here, or on the
-/// host through `builds remote step`.
-fn run_build(site: &mut Site, command: &[String]) -> Result<Within> {
+/// host through `builds remote step`. A build with a <step> reserves the
+/// cores, memory and things of the step on the checkout's host first, at the
+/// person's priority, and runs with the reservation's variables
+/// (`BUILDS_CORES` among them), which the build passes on to xcodebuild's
+/// `-jobs` and to its `builds cargo` runs; it ends when a takeover stops it
+/// while it waits for the host (`Ran::Stopped`).
+fn run_build(
+    held: &lock::Held,
+    site: &mut Site,
+    step: Option<&Step>,
+    command: &[String],
+) -> Result<Within> {
+    let Some(step) = step else {
+        return match site {
+            Site::Local(top, _, checkout, _) => run_command_with(top, command, *checkout, &[]),
+            Site::Remote(remote) => {
+                remote.run_step(command, &command[0], None, lock::Keep::default())
+            }
+        };
+    };
+    let Some(reservation) = held.take(crate::app_build::ask_of(step))? else {
+        return Ok(Within::Ran(lock::Ran::Stopped));
+    };
+    let variables = reservation.variables();
     match site {
-        Site::Local(top, _, checkout, _) => run_command(top, command, *checkout),
-        Site::Remote(remote) => remote.run_step(command, &command[0], None, lock::Keep::default()),
+        Site::Local(top, _, checkout, _) => run_command_with(top, command, *checkout, &variables),
+        Site::Remote(remote) => {
+            let started = reservation.niced(crate::app_build::with_variables(
+                command.to_vec(),
+                &variables,
+            ));
+            remote.run_step(&started, &command[0], None, lock::Keep::default())
+        }
     }
 }
 
@@ -292,6 +345,15 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         platform.word()
     ));
     let allowed = platform.allowed(&first_config)?;
+    // The build goes to a host where its step starts.
+    let need = match platform.step(&first_config)? {
+        Some(step) => {
+            crate::app_build::ask_of(step)
+                .need(places, repo, None)?
+                .need
+        }
+        None => crate::reservations::Need::default(),
+    };
     if allowed == Where::Here {
         crate::worktree::ensure_local_app_checkout(tool, &ssh, repo, platform.lane())?;
     }
@@ -311,7 +373,7 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         here: Some(&here),
     };
     // The person waits on this build, so it goes before every agent's build.
-    let mut held = lock::take_first(places, &ssh, repo, platform.lane(), allowed, growth)?;
+    let mut held = lock::take_first(places, &ssh, repo, platform.lane(), allowed, growth, need)?;
     // A takeover stops the build; it runs again from a checkout, behind the
     // build that took over.
     let (bundle, app, copied) = loop {
@@ -326,7 +388,12 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         )?;
         note(format!("building in {}", held.checkout));
         let config = site.check_out(places, repo, commit)?.config;
-        let ran = run_build(&mut site, platform.build(&config)?);
+        let ran = run_build(
+            &held,
+            &mut site,
+            platform.step(&config)?,
+            platform.build(&config)?,
+        );
         lock::refuse_when_stopped(&format!("built {commit}'s {} app", platform.word()))?;
         match ran? {
             Within::Ran(lock::Ran::Finished) => {

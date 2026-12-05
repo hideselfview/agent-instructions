@@ -103,10 +103,11 @@ fn the_commit_named_is_checked_out_and_built_in_the_checkout() {
         run_git(&top, &["symbolic-ref", "-q", "HEAD"]).is_err(),
         "the checkout is detached"
     );
-    run_command(
+    run_command_with(
         &top,
         &config.test_app_of(Lane::MAC).unwrap().build,
         checkout,
+        &[],
     )
     .unwrap();
     assert!(top.join("out.app").is_dir());
