@@ -75,13 +75,7 @@ impl Target {
     fn allowed(self, config: &Config) -> Result<Where> {
         match self.install {
             Install::CopiedApp => {
-                let build = self.build(config)?;
-                let named: Vec<Step> = config
-                    .steps
-                    .iter()
-                    .filter(|step| step.command == build)
-                    .cloned()
-                    .collect();
+                let named: Vec<Step> = self.step(config)?.into_iter().cloned().collect();
                 Ok(place_of(&named))
             }
             Install::OnDevice => Ok(Where::Here),
@@ -260,8 +254,8 @@ fn parse_args(args: &crate::args::Args) -> Result<(&String, &str, &str)> {
 
 /// Runs the build <command> in <site>, with no time limit: here, or on the
 /// host through `builds remote step`. A build with a <step> reserves the
-/// cores, memory and things of the step on the checkout's host first, at the
-/// person's priority, and runs with the reservation's variables
+/// cores, memory and things of the step on the checkout's host first, as the
+/// person's own job (`--person` runs the same way), and runs with the reservation's variables
 /// (`BUILDS_CORES` among them), which the build passes on to xcodebuild's
 /// `-jobs` and to its `builds cargo` runs; it ends when a takeover stops it
 /// while it waits for the host (`Ran::Stopped`).
@@ -271,25 +265,25 @@ fn run_build(
     step: Option<&Step>,
     command: &[String],
 ) -> Result<Within> {
-    let Some(step) = step else {
-        return match site {
-            Site::Local(top, _, checkout, _) => run_command_with(top, command, *checkout, &[]),
-            Site::Remote(remote) => {
-                remote.run_step(command, &command[0], None, lock::Keep::default())
-            }
-        };
+    let reservation = match step {
+        Some(step) => match held.take(crate::app_build::ask_of(step))? {
+            Some(reservation) => Some(reservation),
+            None => return Ok(Within::Ran(lock::Ran::Stopped)),
+        },
+        None => None,
     };
-    let Some(reservation) = held.take(crate::app_build::ask_of(step))? else {
-        return Ok(Within::Ran(lock::Ran::Stopped));
-    };
-    let variables = reservation.variables();
+    let variables = reservation
+        .as_ref()
+        .map(|reservation| reservation.variables().to_vec())
+        .unwrap_or_default();
     match site {
         Site::Local(top, _, checkout, _) => run_command_with(top, command, *checkout, &variables),
         Site::Remote(remote) => {
-            let started = reservation.niced(crate::app_build::with_variables(
-                command.to_vec(),
-                &variables,
-            ));
+            let started = crate::app_build::with_variables(command.to_vec(), &variables);
+            let started = match &reservation {
+                Some(reservation) => reservation.niced(started),
+                None => started,
+            };
             remote.run_step(&started, &command[0], None, lock::Keep::default())
         }
     }
@@ -346,10 +340,11 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     ));
     let allowed = platform.allowed(&first_config)?;
     // The build goes to a host where its step starts.
+    let person = Some(crate::reservations::Person { cores: None });
     let need = match platform.step(&first_config)? {
         Some(step) => {
             crate::app_build::ask_of(step)
-                .need(places, repo, None)?
+                .need(places, repo, person)?
                 .need
         }
         None => crate::reservations::Need::default(),
@@ -374,6 +369,7 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     };
     // The person waits on this build, so it goes before every agent's build.
     let mut held = lock::take_first(places, &ssh, repo, platform.lane(), allowed, growth, need)?;
+    held.person = person;
     // A takeover stops the build; it runs again from a checkout, behind the
     // build that took over.
     let (bundle, app, copied) = loop {

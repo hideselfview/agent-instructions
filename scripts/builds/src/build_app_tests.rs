@@ -264,6 +264,7 @@ fn the_mac_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_its_s
     .unwrap();
     let step = Target::of(Lane::MAC).step(&config).unwrap().unwrap();
     assert_eq!(step.name, "macos");
+    let person = Some(crate::reservations::Person { cores: None });
     let top = scratch.dir.join("top");
     std::fs::create_dir_all(&top).unwrap();
     let ledger = crate::reservations::dir_of(&places);
@@ -280,10 +281,12 @@ fn the_mac_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_its_s
     .unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let need = crate::app_build::ask_of(step)
-        .need(&places, "demo", None)
+        .need(&places, "demo", person)
         .unwrap()
         .need;
-    let held = lock::take_first(&places, &ssh, "demo", Lane::MAC, Where::Here, 0, need).unwrap();
+    let mut held =
+        lock::take_first(&places, &ssh, "demo", Lane::MAC, Where::Here, 0, need).unwrap();
+    held.person = person;
     let mut site = Site::Local(
         top,
         scratch.dir.join("settings"),

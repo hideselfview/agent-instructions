@@ -981,8 +981,8 @@ installed program and says so.
       runs; the android build installs the app on this Mac's device. It
       opens nothing. The ios and web platforms have no build-app. The
       dashboard runs it from the Build… item of each lane. The mac build
-      runs as the step of `.app-build` whose command is the build's, at the
-      person's priority: it reserves the cores of that step's `cores step`
+      runs as the step of `.app-build` whose command is the build's, as the
+      person's own job (it starts at once, as a --person run does): it reserves the cores of that step's `cores step`
       line and the step's memory, and its command gets the cores in
       BUILDS_CORES, so xcodebuild and the build's `builds cargo` runs
       compile within them. A mac build with no such step is refused. The
