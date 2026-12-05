@@ -159,12 +159,19 @@ struct ShotElementList: Encodable {
             box.maxX > area.minX && box.minX < area.maxX
             && box.maxY > area.minY && box.minY < area.maxY
         guard overlaps, !isScrollIndicator(node) else { return }
-        // An element that fits in `area` is shown only when at least half of
-        // its height is, as the boards count it, so a sliver of a row at a
-        // bar's edge is no row on either side. A taller element can never
-        // show whole, so any part of it shows. A text's lines clip one by
-        // one, so any part of a text shows.
+        // An element a person sees as one piece, one that VoiceOver reaches
+        // or that holds no node, and that fits in `area` is shown only when
+        // at least half of its height is, as the boards count it, so a
+        // sliver of a row at a bar's edge is no row on either side. A
+        // taller element can never show whole, so any part of it shows. A
+        // text's lines clip one by one, so any part of a text shows. A
+        // container VoiceOver does not reach is no such piece: its box may
+        // span the screen though what it holds is small, as a menu's
+        // collection view does, so it goes on to its children, and each
+        // child takes this rule on its own.
+        let isReached = reached.contains { same($0, box) }
         if node.elementType != .staticText, box.height <= area.height,
+            isReached || node.children.isEmpty,
             area.intersection(box).height < box.height / 2
         {
             return
@@ -190,7 +197,6 @@ struct ShotElementList: Encodable {
             }
         }
         let holdsKept = elements.count > held.index + 1
-        let isReached = reached.contains { same($0, box) }
         if holder != nil, !isReached, !holdsKept { elements.removeLast() }
     }
 
