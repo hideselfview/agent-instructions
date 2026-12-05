@@ -1301,6 +1301,50 @@ fn a_drop_refused_for_a_shared_worktree_leaves_the_agent_running() {
     reaper.join().unwrap();
 }
 
+/// An answer that drops the item running in a worktree ends the agent there.
+#[test]
+fn a_question_answer_that_drops_an_item_ends_the_agent_where_it_runs() {
+    let demo = demo("item-answer-drop-agent");
+    let side = demo.add_side(1, "agent A", "work");
+    let side_arg = side.display().to_string();
+    add(&demo, FIVE, &[]).unwrap();
+    let brief = demo.brief("b.md");
+    item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
+    let db = crate::db::open(&demo.store.database(), crate::db::Make::Never).unwrap();
+    let question = crate::lists::fixtures::question(&db);
+    crate::lists::item::add_wait(&db, Id(1), crate::lists::Wait::Question(question)).unwrap();
+    drop(db);
+    let (pid, reaper) = sleeper();
+    start_agent(&demo, "s1", &side_arg, pid);
+    let request = demo.scratch.dir.join("answer.json");
+    std::fs::write(
+        &request,
+        r#"{"decision": {"title": "Drop it", "body": "Because.", "by": "person"}, "blocked": {"1": {"drop": "no longer needed"}}, "no_work": "nothing follows"}"#,
+    )
+    .unwrap();
+    let words: Vec<String> = [
+        "answer",
+        &question.0.to_string(),
+        "--request",
+        &request.display().to_string(),
+        "--project",
+        "demo",
+        "--by",
+        "tester",
+    ]
+    .iter()
+    .map(|word| word.to_string())
+    .collect();
+
+    crate::lists::question_command::run_words(&demo.tool, &words, &demo.scratch.dir).unwrap();
+
+    assert!(
+        !crate::procs::runs(pid as i32),
+        "the answer's drop left the agent running in the worktree"
+    );
+    reaper.join().unwrap();
+}
+
 /// take refuses another worktree for an item that keeps one and another item
 /// for a kept worktree; finished refuses an item that keeps a worktree.
 #[test]

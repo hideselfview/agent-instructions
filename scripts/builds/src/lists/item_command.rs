@@ -502,6 +502,24 @@ fn end_agents_of(tool: &Tool, store: &Store, every: &[Lists], item: &Item) -> Re
     Ok(())
 }
 
+/// Ends the agents of <item>, which the caller is about to drop, once the
+/// drop's refusal for a worktree another open item of <every> uses has
+/// passed, so a refused drop leaves the agents running.
+pub fn end_agents_before_drop(
+    tool: &Tool,
+    store: &Store,
+    every: &[Lists],
+    item: &Item,
+) -> Result<()> {
+    let worktrees: Vec<&str> = item
+        .places()
+        .into_iter()
+        .map(|(worktree, _)| worktree)
+        .collect();
+    dropped::require_alone(every, &store.project, item.id, &worktrees)?;
+    end_agents_of(tool, store, every, item)
+}
+
 /// The worktrees open item <item> of project <project> keeps when its run
 /// stops at <stamp> together with the items <stopping> of the project: each
 /// worktree it runs in, where no item but those runs and that holds work origin/main lacks (commits, or files not committed). Reads
@@ -704,14 +722,7 @@ fn drop_item(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         .cloned()
         .chain([lists.clone()])
         .collect();
-    let item = open_item(&lists, id)?;
-    let worktrees: Vec<&str> = item
-        .places()
-        .into_iter()
-        .map(|(worktree, _)| worktree)
-        .collect();
-    dropped::require_alone(&every, &store.project, id, &worktrees)?;
-    end_agents_of(tool, &store, &every, item)?;
+    end_agents_before_drop(tool, &store, &every, open_item(&lists, id)?)?;
     let works = store.write(&stamp, &format!("item drop {id}"), |db| {
         let lists = store::read(db)?;
         require_can_leave(&lists, id, "drop", true)?;

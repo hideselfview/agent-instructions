@@ -18,7 +18,10 @@ use crate::lists::decision::{NewDecision, add_decision};
 use crate::lists::derive::{self, ItemState};
 use crate::lists::draft::{require_draft_briefs, work_or_why};
 use crate::lists::dropped;
-use crate::lists::item::{ItemDraft, RecordWait, add_item, add_wait, move_waits_to_question};
+use crate::lists::item::{
+    ItemDraft, RecordWait, add_item, add_wait, move_waits_to_question, open_item,
+};
+use crate::lists::item_command;
 use crate::lists::question::{self, Blocked, BlockedMap, NewQuestion, Spot, apply_blocked};
 use crate::lists::record::close;
 use crate::lists::show::{blocks_lines, kind_words, stack_entry, stack_line};
@@ -397,6 +400,20 @@ fn resolve(tool: &Tool, args: &Args, cwd: &Path, words: &str, verb: Verb) -> Res
     // worktree an answer's dropped item keeps, so the drop reads the other
     // projects' items too.
     let other_projects = dropped::other_projects(&tool.places, &store.project)?;
+    // The agents of the items the answer drops end once the answer's own
+    // refusals have passed, so a refused answer leaves them running.
+    let lists = store.load()?;
+    question::check_blocked(&lists, id, &blocked)?;
+    let every: Vec<Lists> = other_projects
+        .iter()
+        .cloned()
+        .chain([lists.clone()])
+        .collect();
+    for (item, fate) in &blocked {
+        if matches!(fate, Blocked::Drop(_)) {
+            item_command::end_agents_before_drop(tool, &store, &every, open_item(&lists, *item)?)?;
+        }
+    }
     let resolved = store.write(&stamp, words, |db| {
         let lists = &store::read(db)?;
         let question = open_question(lists, id)?.clone();
