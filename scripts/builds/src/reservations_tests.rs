@@ -919,6 +919,39 @@ fn the_stop_of_idle_things_holds_what_no_job_holds() {
     drop((stop, running));
 }
 
+/// A process that holds an upkeep hold for itself (the dashboard's stop of
+/// unused devices) is no job: a run it started inherits nothing from the hold,
+/// and still inherits from the reservation of a job that started it.
+#[test]
+fn a_run_inherits_from_the_job_that_started_it_never_from_its_parents_upkeep() {
+    use crate::procs::{Process, Processes};
+    let scratch = Scratch::new("ancestor-upkeep");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let me = std::process::id() as i32;
+    let process = |pid, ppid| Process {
+        pid,
+        ppid,
+        uid: 0,
+        name: "builds".to_string(),
+        started: 0,
+    };
+    let listing = Processes::of(vec![process(4_000_000, me), process(me, 1)]);
+    let stop = hold_free(&places, "mac", "the stop", &[], true)
+        .unwrap()
+        .hold;
+    assert_eq!(
+        held_by_ancestor(&places, &listing, 4_000_000).unwrap(),
+        None
+    );
+    let job = take_at_once(&places, &ask(Job::Xcodebuild, &hosts, None));
+    let found = held_by_ancestor(&places, &listing, 4_000_000)
+        .unwrap()
+        .expect("the job's reservation");
+    assert_eq!(found.id, job.id());
+    drop((stop, job));
+}
+
 /// A simulator job books its booking once, for its one device, whatever the
 /// host has free.
 #[test]

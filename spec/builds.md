@@ -180,22 +180,25 @@ The spec uses these words:
   cores, also for a step or cargo run whose booking comes from its measured
   runs, since those runs used that many. A cargo run that a step started runs
   inside the step's booking, and fails when it finds that booking without
-  `BUILDS_CORES`. A cargo run books its cores only once it can compile: it first
-  takes a lock on its checkout's build folder, which it keeps until cargo
-  reports it has compiled, so a run that waits for another run's compile in the
-  same folder books no cores while it waits. `builds host list` shows each
-  booking's number, the line, flag or measured runs that gave it, and the cores
-  its tools run with when they differ. A job starts once its host has the cores
-  it books free, or all the cores of a host that has fewer, and the memory it
-  books unbooked. No host keeps a job waiting that its free cores and unbooked
-  memory cover, unless a job ahead of it in line waits for that host. Jobs that
-  wait start in line order, and no job takes a host that a job ahead of it waits
-  for, unless that job waits there only for a thing another job holds that the
-  later job does not use, such as the windows, and still has the cores and the
-  memory it needs there with the later job running, or unless the later job is a
-  simulator step that starts on one of this Mac's booted devices that no job
-  runs in while the job ahead waits only for memory that such devices book
-  (below).
+  `BUILDS_CORES`. A run inherits only from the reservation of a job that started
+  it, never from the hold a process takes for its own upkeep: a build the person
+  starts from the dashboard reserves its own cores while the dashboard holds its
+  stop of unused simulator devices. A cargo run books its cores only once it can
+  compile: it first takes a lock on its checkout's build folder, which it keeps
+  until cargo reports it has compiled, so a run that waits for another run's
+  compile in the same folder books no cores while it waits. `builds host list`
+  shows each booking's number, the line, flag or measured runs that gave it, and
+  the cores its tools run with when they differ. A job starts once its host has
+  the cores it books free, or all the cores of a host that has fewer, and the
+  memory it books unbooked. No host keeps a job waiting that its free cores and
+  unbooked memory cover, unless a job ahead of it in line waits for that host.
+  Jobs that wait start in line order, and no job takes a host that a job ahead
+  of it waits for, unless that job waits there only for a thing another job
+  holds that the later job does not use, such as the windows, and still has the
+  cores and the memory it needs there with the later job running, or unless the
+  later job is a simulator step that starts on one of this Mac's booted devices
+  that no job runs in while the job ahead waits only for memory that such
+  devices book (below).
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build

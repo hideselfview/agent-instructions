@@ -1054,7 +1054,9 @@ commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
 the test threads. A step or cargo run whose booking comes from its measured
 runs keeps its line's number for its tools, since those runs used that many. A `builds cargo`
 run inside a step reserves nothing more: it finds the step's reservation by the
-process it descends from, and fails, naming the reservation and `BUILDS_CORES`,
+process it descends from (never a process's hold for its own upkeep, such as
+the dashboard's stop of unused simulator devices, which books no cores and
+belongs to no job), and fails, naming the reservation and `BUILDS_CORES`,
 when a script between them dropped the variable or changed it from the cores of
 the step's tools.
 A `builds cargo` run takes a lock on its checkout's build folder before it

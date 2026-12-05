@@ -1167,9 +1167,12 @@ fn id_of(path: &Path) -> String {
         .to_string()
 }
 
-/// The reservation held by a process that <pid> descends from, if one does:
-/// the nearest one, by the processes <processes> lists. A job's commands run
-/// below the process that holds its reservation.
+/// The reservation of the job that started <pid>, if one did: the nearest
+/// reservation of `Use::Run` held by a process that <pid> descends from, by
+/// the processes <processes> lists. A job's commands run below the process
+/// that holds its reservation. A reservation of `Use::Upkeep` belongs to no
+/// job: a long-lived process (the dashboard) holds one for its own upkeep,
+/// and the runs it starts are not inside it.
 pub fn held_by_ancestor(
     places: &Places,
     processes: &crate::procs::Processes,
@@ -1183,7 +1186,12 @@ pub fn held_by_ancestor(
         .ancestry(pid)
         .into_iter()
         .skip(1)
-        .find_map(|ancestor| ledger.reserved.iter().find(|held| held.pid == ancestor.pid))
+        .find_map(|ancestor| {
+            ledger
+                .reserved
+                .iter()
+                .find(|held| held.pid == ancestor.pid && matches!(held.uses, Use::Run { .. }))
+        })
         .cloned())
 }
 
