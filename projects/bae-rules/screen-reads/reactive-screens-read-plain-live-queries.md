@@ -189,6 +189,16 @@ That layout math is the view's own work:
   still comes from core, even when the view adds up the same group sizes to
   place rows.
 
+bae still prefers layout math in Rust, so that every app shares one copy of it.
+Layout math that each app would otherwise write, such as where a grid's rows and
+groups start from the group sizes core sent, goes in a Rust function that every
+app calls, when Rust can give the layout in the frame that needs it:
+
+- The function is a plain function of its inputs, and the view calls it in the
+  same frame. The function is never a live query that the view waits on.
+- A view does the layout math itself only when Rust can't give the layout in
+  that frame, or when only that view has the inputs.
+
 A copy of data that the app keeps stops following the database, so the apps keep
 none. A layout that the view keys on the current result doesn't stop following
 it: each new result is a new input, and the view works the layout out again from
