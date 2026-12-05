@@ -34,6 +34,9 @@ pub enum Cause {
     MustFix { worktree: String, confirmed: usize },
     /// A review with findings that wait for the judge or the coordinator.
     JudgeWaits { findings: usize },
+    /// A finding that prints its own line and stays one finding while its
+    /// identity (a host, a pid and a kind) stays, whatever its text says.
+    Identified { identity: String },
 }
 
 /// A line under "needs action": its text, and what the finding is when the
@@ -62,14 +65,18 @@ pub fn lines(findings: &[Finding]) -> Vec<String> {
 }
 
 /// The lines under "needs action" for <findings>: each finding with no cause
-/// as its own line, then one line for each kind of cause.
+/// or an identity as its own line, then one line for each kind of cause.
 pub fn printed(findings: &[Finding]) -> Vec<Line> {
     let mut out: Vec<Line> = findings
         .iter()
-        .filter(|finding| finding.cause.is_none())
-        .map(|finding| Line {
+        .filter_map(|finding| match &finding.cause {
+            None => Some((finding, None)),
+            Some(Cause::Identified { identity }) => Some((finding, Some(identity.clone()))),
+            Some(_) => None,
+        })
+        .map(|(finding, identity)| Line {
             text: finding.advice.line(),
-            identity: finding.identity.clone(),
+            identity,
         })
         .collect();
     let causes: Vec<&Cause> = findings

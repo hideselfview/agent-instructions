@@ -146,14 +146,10 @@ pub struct Finding {
     #[serde(flatten)]
     pub advice: Advice,
     /// What the finding asks of the coordinator, when other findings ask the
-    /// same: a text run prints one line for each kind of cause.
+    /// same: a text run prints one line for each kind of cause. A finding
+    /// with the cause `Identified` prints its own line.
     #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
     pub cause: Option<Cause>,
-    /// What the finding is, when its printed text changes between runs while
-    /// the finding stays the same (a host, a pid and a kind): `new:` compares
-    /// this, not the text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity: Option<String>,
 }
 
 impl Finding {
@@ -162,14 +158,14 @@ impl Finding {
             kind,
             advice,
             cause: None,
-            identity: None,
         }
     }
 
-    /// This finding, which <identity> names whatever its text says.
-    pub fn identified(mut self, identity: String) -> Finding {
-        self.identity = Some(identity);
-        self
+    /// A finding that stays one finding, whatever its text says, while
+    /// <identity> stays: it prints its own line, and `new:` compares the
+    /// identity, not the text.
+    pub fn identified(kind: FindingKind, advice: Advice, identity: String) -> Finding {
+        Finding::because(kind, advice, Cause::Identified { identity })
     }
 
     /// A finding that asks <cause> of the coordinator.
@@ -178,7 +174,6 @@ impl Finding {
             kind,
             advice,
             cause: Some(cause),
-            identity: None,
         }
     }
 }

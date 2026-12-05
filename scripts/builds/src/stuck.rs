@@ -697,6 +697,8 @@ fn read_activity(
 pub fn findings(hosts: &[HostBusy]) -> Vec<Finding> {
     let mut out = Vec::new();
     let said = |advice: Advice| Finding::new(FindingKind::Busy, advice);
+    let same =
+        |advice: Advice, identity: String| Finding::identified(FindingKind::Busy, advice, identity);
     for host in hosts {
         if let Some(error) = host.placement_diagnostic() {
             out.push(said(Advice::said(format!(
@@ -713,7 +715,10 @@ pub fn findings(hosts: &[HostBusy]) -> Vec<Finding> {
         let Ok(read) = host.activity() else { continue };
         // A wedged fseventsd gets its own finding, in place of the busy one.
         out.extend(read.wedged.iter().map(|w| {
-            said(w.finding.clone()).identified(format!("wedged {} pid {}", host.host, w.pid))
+            same(
+                w.finding.clone(),
+                format!("wedged {} pid {}", host.host, w.pid),
+            )
         }));
         let skip = read.wedged.as_ref().map(|w| w.pid);
         out.extend(
@@ -722,7 +727,7 @@ pub fn findings(hosts: &[HostBusy]) -> Vec<Finding> {
                 .filter(|busy| Some(busy.pid) != skip)
                 .filter_map(|busy| {
                     let advice = busy.finding()?;
-                    Some(said(advice).identified(format!("busy {} pid {}", busy.host, busy.pid)))
+                    Some(same(advice, format!("busy {} pid {}", busy.host, busy.pid)))
                 }),
         );
     }
