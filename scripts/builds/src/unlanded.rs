@@ -409,14 +409,9 @@ pub fn named_branches<'a>(
     let mut named = BTreeSet::new();
     for lists in lists {
         for item in &lists.items {
-            let places = item
-                .running
-                .iter()
-                .map(|r| (&r.worktree, &r.branch))
-                .chain(item.kept.iter().map(|p| (&p.worktree, &p.branch)));
-            for (worktree, branch) in places {
+            for (worktree, branch) in item.places() {
                 if let Some((repo, _)) = crate::lists::side_worktree_parts(worktree) {
-                    named.insert((repo, branch.clone()));
+                    named.insert((repo, branch.to_string()));
                 }
             }
         }
