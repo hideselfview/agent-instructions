@@ -540,6 +540,31 @@ pub fn end_agents_of_works(
     }
 }
 
+/// For each of <dropped> (item, recorded work), ends the agents that work in
+/// its worktrees and then throws its work away, trying every item even when
+/// one fails; the failure names each item whose agents or work stay and the
+/// drop that finishes it. An item whose agents did not end keeps its work.
+pub fn end_and_discard_each(
+    tool: &Tool,
+    store: &Store,
+    every: &[Lists],
+    dropped: &[(Id, Vec<dropped::DroppedWork>)],
+) -> Result<()> {
+    let failures: Vec<String> = dropped
+        .iter()
+        .filter_map(|(id, works)| {
+            end_agents_of_works(tool, store, every, *id, works)
+                .and_then(|()| dropped::discard_all(*id, works))
+                .err()
+        })
+        .map(|error| error.text())
+        .collect();
+    if !failures.is_empty() {
+        fail!("{}", failures.join("\n"));
+    }
+    Ok(())
+}
+
 /// The worktrees open item <item> of project <project> keeps when its run
 /// stops at <stamp> together with the items <stopping> of the project: each
 /// worktree it runs in, where no item but those runs and that holds work origin/main lacks (commits, or files not committed). Reads

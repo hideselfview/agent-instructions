@@ -398,6 +398,7 @@ fn resolve(tool: &Tool, args: &Args, cwd: &Path, words: &str, verb: Verb) -> Res
     // worktree an answer's dropped item keeps, so the drop reads the other
     // projects' items too.
     let other_projects = dropped::other_projects(&tool.places, &store.project)?;
+    let every = store::every_lists(&tool.places)?;
     let resolved = store.write(&stamp, words, |db| {
         let lists = &store::read(db)?;
         let question = open_question(lists, id)?.clone();
@@ -449,11 +450,7 @@ fn resolve(tool: &Tool, args: &Args, cwd: &Path, words: &str, verb: Verb) -> Res
         Ok((made, ready, dropped))
     })?;
     let ((decision, items), ready, dropped) = resolved;
-    let every = store::every_lists(&tool.places)?;
-    for (item, works) in &dropped {
-        item_command::end_agents_of_works(tool, &store, &every, *item, works)?;
-    }
-    dropped::discard_each(&dropped)?;
+    item_command::end_and_discard_each(tool, &store, &every, &dropped)?;
     let lists = store.load()?;
     let mut out = match (verb, decision) {
         (Verb::Answer, Some(decision)) => {

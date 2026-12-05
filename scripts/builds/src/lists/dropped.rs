@@ -205,21 +205,6 @@ pub fn other_projects(places: &crate::places::Places, project: &str) -> Result<V
         .collect())
 }
 
-/// Throws away the work of each of <dropped> (item, recorded work), trying
-/// every item even when one fails; the failure names each item whose work
-/// stays and the drop that finishes it.
-pub fn discard_each(dropped: &[(Id, Vec<DroppedWork>)]) -> Result<()> {
-    let failures: Vec<String> = dropped
-        .iter()
-        .filter_map(|(id, works)| discard_all(*id, works).err())
-        .map(|error| error.text())
-        .collect();
-    if !failures.is_empty() {
-        fail!("{}", failures.join("\n"));
-    }
-    Ok(())
-}
-
 /// Throws away <works>, the recorded work of dropped item <id>; a failure
 /// names the drop to run again.
 pub fn discard_all(id: Id, works: &[DroppedWork]) -> Result<()> {
