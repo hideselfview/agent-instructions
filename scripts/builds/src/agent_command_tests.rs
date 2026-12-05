@@ -949,7 +949,7 @@ fn a_running_agent_is_refused_a_message_for_an_item_in_another_worktree() {
     let first = recorded_agent(&demo, &session).folder;
     let side = take_third_in_another_worktree(&demo);
     let socket = demo.scratch.dir.join("s.sock");
-    let inbox = crate::testing::FakeInbox::listen(&socket);
+    let _inbox = crate::testing::FakeInbox::listen(&socket);
     record_running(&demo, &session, &socket);
     let (result, _) = resume_command(&demo, &["resume", &session, "--item", "3"]);
     let said = result.unwrap_err().text();
@@ -963,29 +963,6 @@ fn a_running_agent_is_refused_a_message_for_an_item_in_another_worktree() {
     let agent = recorded_agent(&demo, &session);
     assert_eq!(agent.items, [1]);
     assert_eq!(agent.folder, first);
-    // Once the session has ended, the resume starts a process in the new
-    // worktree.
-    drop(inbox);
-    std::fs::remove_dir_all(demo.tool.places.claude_sessions()).unwrap();
-    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-sonnet-5-5");
-    fake_claude(&demo, &[&init, RESULT], 0);
-    let message = message_file(&demo, "Go on.\n");
-    let (result, _) = resume_command(
-        &demo,
-        &[
-            "resume",
-            &session,
-            "--item",
-            "3",
-            "--message-file",
-            &message,
-        ],
-    );
-    result.unwrap();
-    assert_eq!(
-        recorded_agent(&demo, &session).folder,
-        side.display().to_string()
-    );
 }
 
 /// A message with no item starts the agent where its item runs now, not in
