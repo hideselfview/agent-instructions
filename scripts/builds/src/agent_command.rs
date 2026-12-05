@@ -1020,6 +1020,18 @@ fn join(
         }
         return Ok(unchanged);
     }
+    // A resume with no item continues the agent's items that still run, in
+    // their worktree; an agent with none keeps its folder.
+    let items = if items.is_empty() && matches!(agent.work, Work::Implementing { .. }) {
+        agent
+            .items
+            .iter()
+            .filter_map(|number| lists.item(Id(*number)))
+            .filter(|item| !item.running.is_empty())
+            .collect()
+    } else {
+        items
+    };
     for item in &items {
         if item.running.is_empty() {
             fail!(
@@ -1144,6 +1156,12 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
         agent.tier.trailer(),
     );
     let new_ids: Vec<u32> = ids.iter().map(|id| id.0).collect();
+    // Claude Code finds a session by its id from any folder, so a new process
+    // runs where the agent's items now run.
+    let folder = match joined.work.places().first() {
+        Some(place) => &place.worktree,
+        None => &agent.folder,
+    };
     let socket = running_session(&running, session).and_then(|own| own.messaging_socket.as_deref());
     if let Some(socket) = socket {
         let inbox = crate::inbox::Messaging::new(socket, None)?;
@@ -1169,12 +1187,6 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
         .join(agent_launch::LOG_FILE);
     let name = agent_name(&lists.project, agent.work.role(), &agent.items);
     let arguments = agent_launch::arguments(&agent.model, &name, Session::Resume(session));
-    // Claude Code finds a session by its id from any folder, so the new
-    // process runs where the agent's items now run.
-    let folder = match joined.work.places().first() {
-        Some(place) => &place.worktree,
-        None => &agent.folder,
-    };
     if let Some(other) = agents.iter().find(|other| {
         other.session != *session
             && running_session(&running, &other.session).is_some()

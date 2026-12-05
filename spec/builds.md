@@ -80,8 +80,10 @@ The spec uses these words:
   worktree, unless another open item also runs or is kept there. A drop, which
   `builds item drop` makes and so does the answer, settle or done of a question
   that drops items, ends the agents only after the drop's record commits, so a
-  refused drop ends no agent. `builds agent resume` refuses to start an agent in
-  a folder where another running agent works.
+  refused drop ends no agent. `builds agent resume` with no `--item` starts the
+  agent in the worktree of its item that runs, and an agent with no such item
+  keeps its folder. It refuses to start an agent in a folder where another
+  running agent works.
 
 ## The lists
 

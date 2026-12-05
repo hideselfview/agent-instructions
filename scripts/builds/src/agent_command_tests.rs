@@ -968,6 +968,42 @@ fn a_running_agent_keeps_its_folder_until_a_process_starts_in_its_new_worktree()
     assert_eq!(recorded_agent(&demo, &session).folder, folder);
 }
 
+/// A message with no item starts the agent where its item runs now, not in
+/// the folder it ran in before.
+#[test]
+fn resume_with_no_item_starts_the_agent_where_its_running_item_runs() {
+    let (demo, session) = ended_agent("ar-no-item");
+    item_words(
+        &demo.tool,
+        &crate::testing::no_ssh(),
+        &words(&["stop", "1", "--why", "moved"]),
+    )
+    .unwrap();
+    let side = demo.add_side(2, "agent B", "elsewhere");
+    take(
+        &demo,
+        &["1"],
+        &side,
+        "elsewhere",
+        &demo.brief("elsewhere.md"),
+    );
+    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-sonnet-5-5");
+    let dir = fake_claude(&demo, &[&init, RESULT], 0);
+    let message = message_file(&demo, "Go on.\n");
+
+    let (result, out) = resume_command(&demo, &["resume", &session, "--message-file", &message]);
+    result.unwrap();
+
+    let folder = side.display().to_string();
+    assert!(out.contains(&format!("resumed in {folder}")), "{out}");
+    assert_eq!(
+        std::fs::canonicalize(std::fs::read_to_string(dir.join("cwd.txt")).unwrap().trim())
+            .unwrap(),
+        std::fs::canonicalize(&side).unwrap()
+    );
+    assert_eq!(recorded_agent(&demo, &session).folder, folder);
+}
+
 #[test]
 fn resume_refuses_an_item_another_running_agent_runs() {
     let (demo, session) = ended_agent("ar-theirs");
