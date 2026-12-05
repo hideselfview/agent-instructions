@@ -106,6 +106,25 @@ pub struct Agent {
     pub context: Option<Context>,
 }
 
+impl Agent {
+    /// Does the agent have <worktree> among its places, the worktrees its
+    /// items run in now?
+    pub fn has_place(&self, worktree: &str) -> bool {
+        self.work
+            .places()
+            .iter()
+            .any(|place| place.worktree == worktree)
+    }
+
+    /// Does the agent work in <folder>: its process started there, or its
+    /// items run there now? An agent that Claude Code resumed through its
+    /// inbox keeps the folder it started in, whatever places it has taken
+    /// since.
+    pub fn works_in(&self, folder: &str) -> bool {
+        self.folder == folder || self.has_place(folder)
+    }
+}
+
 /// The context of an agent's last turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Context {

@@ -312,3 +312,36 @@ pub fn output_paths(pid: i32) -> impl Iterator<Item = PathBuf> {
         .into_iter()
         .map(move |fd| PathBuf::from(format!("/proc/{pid}/fd/{fd}")))
 }
+
+/// Sends SIGTERM to <pid> and waits for its exit, as the macOS version does.
+pub fn terminate_and_wait(pid: i32) -> std::io::Result<()> {
+    exit_after(pid, || super::terminate(pid))
+}
+
+/// Opens a handle on <pid> that the kernel signals at its exit, runs <act>,
+/// and waits for the exit; a process that has already exited needs no wait.
+/// Fails if the kernel does not report the exit within ten seconds.
+pub fn exit_after(pid: i32, act: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+    // SAFETY: pidfd_open takes no pointers.
+    let handle = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if handle < 0 {
+        return super::accept_gone(std::io::Error::last_os_error());
+    }
+    let handle = handle as libc::c_int;
+    let waited = act().and_then(|()| {
+        let mut poll = libc::pollfd {
+            fd: handle,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: <poll> is one valid pollfd.
+        match unsafe { libc::poll(&mut poll, 1, 10_000) } {
+            0 => Err(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+            n if n < 0 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    });
+    // SAFETY: <handle> is the descriptor opened above.
+    unsafe { libc::close(handle) };
+    waited
+}

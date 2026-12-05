@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_record::{Agent, Place, Process};
+use crate::agent_record::{Agent, Place, Process, Work};
 use crate::lists::fixtures::make_store;
 use crate::testing::Scratch;
 

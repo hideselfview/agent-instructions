@@ -1178,12 +1178,7 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
     if let Some(other) = agents.iter().find(|other| {
         other.session != *session
             && running_session(&running, &other.session).is_some()
-            && (other.folder == *folder
-                || other
-                    .work
-                    .places()
-                    .iter()
-                    .any(|place| place.worktree == *folder))
+            && other.works_in(folder)
     }) {
         fail!(
             "agent {} runs now in {folder}, so builds does not resume agent {session} there: resume it with --item N for an item that runs in its own worktree",

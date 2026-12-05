@@ -458,10 +458,10 @@ fn stop(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         }
         return Ok(());
     }
-    end_agents_of(tool, &store, item)?;
+    let every = store::every_lists(&tool.places)?;
+    end_agents_of(tool, &store, &every, item)?;
     let lists = store.load()?;
     let item = open_item(&lists, id)?;
-    let every = store::every_lists(&tool.places)?;
     let kept = work_to_keep(&every, &store.project, item, &[id], &stamp)?;
     store.write(&stamp, &format!("item stop {id}"), |db| {
         stop_in(db, id, &stamp, &why, &kept)
@@ -478,16 +478,28 @@ fn stop(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Ends each agent that works in a worktree <item> runs in or keeps, before
-/// the item's stop or drop releases the worktree: an agent left running there
-/// would share the folder with the next item that takes it. Says each agent
+/// Ends each agent that works in a worktree <item> runs in or keeps and no
+/// other open item of <every> (each project's lists) runs or is kept in,
+/// before the item's stop or drop releases the worktree: an agent left
+/// running there would share the folder with the next item that takes it. A
+/// worktree another item uses stays with that item's agent. Says each agent
 /// it ended.
-fn end_agents_of(tool: &Tool, store: &Store, item: &Item) -> Result<()> {
+fn end_agents_of(tool: &Tool, store: &Store, every: &[Lists], item: &Item) -> Result<()> {
+    let alone = |worktree: &&str| {
+        every.iter().all(|lists| {
+            let kept = kept_work::kept_in(lists, worktree);
+            running::running_in(lists, worktree)
+                .into_iter()
+                .chain(kept)
+                .all(|other| lists.project == store.project && other.id == item.id)
+        })
+    };
     let worktrees: Vec<&str> = item
         .running
         .iter()
         .map(|run| run.worktree.as_str())
         .chain(item.kept.iter().map(|kept| kept.worktree.as_str()))
+        .filter(alone)
         .collect();
     for session in crate::agent_end::end_agents_in(tool, store, &worktrees)? {
         note(format!(
@@ -688,12 +700,19 @@ fn drop_item(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
         ));
         return Ok(());
     }
-    if let Ok(item) = open_item(&store.load()?, id) {
-        end_agents_of(tool, &store, item)?;
-    }
     // In a repo two projects hold, an item of either project may run in any
     // of its worktrees, so drop reads the other projects' items too.
     let other_projects = dropped::other_projects(&tool.places, &store.project)?;
+    // The agents end only once the drop's own refusals have passed, so a
+    // refused drop leaves them running.
+    let lists = store.load()?;
+    require_can_leave(&lists, id, "drop", true)?;
+    let every: Vec<Lists> = other_projects
+        .iter()
+        .cloned()
+        .chain([lists.clone()])
+        .collect();
+    end_agents_of(tool, &store, &every, open_item(&lists, id)?)?;
     let works = store.write(&stamp, &format!("item drop {id}"), |db| {
         let lists = store::read(db)?;
         require_can_leave(&lists, id, "drop", true)?;

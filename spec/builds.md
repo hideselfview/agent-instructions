@@ -75,6 +75,11 @@ The spec uses these words:
   after the agent landed and builds released the worktree's claim, so two agents
   never work in one folder at once. The worktree becomes free when that agent's
   process ends.
+- `builds item stop` and `builds item drop` end each agent that builds started
+  and that works in a worktree the item runs in, before they release the
+  worktree, unless another open item also runs or is kept there; a drop that its
+  checks refuse ends no agent. `builds agent resume` refuses to start an agent
+  in a folder where another running agent works.
 
 ## The lists
 

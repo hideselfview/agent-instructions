@@ -17,12 +17,9 @@ mod os;
 #[path = "procs_linux.rs"]
 pub(crate) mod os;
 
-#[cfg(all(test, target_os = "macos"))]
-pub use os::exit_after;
-#[cfg(target_os = "macos")]
-pub use os::terminate_and_wait;
 pub use os::{
-    args, cwd, ended, environment, locked_files, open_files, output_paths, tree_cpu, usage,
+    args, cwd, ended, environment, exit_after, locked_files, open_files, output_paths,
+    terminate_and_wait, tree_cpu, usage,
 };
 
 /// The bytes of one value in the process's NUL-separated environment.
