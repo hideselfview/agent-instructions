@@ -10,9 +10,11 @@ blocking: true
 ## Native views draw fast-changing values
 
 Some values change many times a second: playback position, the bytes a file
-upload or download has moved, transfer rates, meter levels. Core sends them on
-keyed streams, not in tables. In every bae app, a view that the stream sets
-directly draws them, never the UI framework's observed state.
+upload or download has moved, transfer rates, meter levels, and a window's size
+while it resizes. Core sends the ones it has on keyed streams, not in tables. In
+every bae app, a view that the stream sets directly draws them, never the UI
+framework's observed state. The window and the views make the others ("Values
+the window makes").
 
 Observed state (SwiftUI `@Observable` or `@State`, Compose state read in
 composition, an Avalonia view-model property behind a binding) reruns the
@@ -88,12 +90,29 @@ A desktop control reads the key's latest value on its compositor's frame
 callback and sets a composition visual's offset, scale or opacity, never binding
 it through a view model's change notifications.
 
+### Values the window makes
+
+A window's or pane's size during a live resize, a scroll offset and a motion's
+progress also change on every frame, though no stream carries them: AppKit or a
+view's own clock makes them. The UI framework never carries them either. No
+SwiftUI root, environment value or view input takes one, since each new value
+there rebuilds every view under it on every frame. The AppKit view that lays out
+by the value reads it where AppKit has it, such as its own bounds or its clip
+view's origin, in its own layout pass. On Android and the desktop, no Compose
+state read in composition and no view-model property behind a binding carries
+such a value, and the View or control that lays out by it reads it in its own
+layout pass.
+
+This section is about which code sees the value, not how a view draws it. It
+never asks to move layout or a motion to compositor layers or transforms. A view
+that lays out by its size keeps laying out on each frame, in AppKit.
+
 ### Which values change fast
 
-A fast value changes more than about once a second while it is active, and at
-least one of the values it comes from lives in Rust's memory, not in a table.
-Counts of stored rows are state from tables, however often a scan changes them,
-and reach the screen through a live query like any other row data.
+A fast value that core sends changes more than about once a second while it is
+active, and at least one of the values it comes from lives in Rust's memory, not
+in a table. Counts of stored rows are state from tables, however often a scan
+changes them, and reach the screen through a live query like any other row data.
 
 ### Signs of a violation
 
