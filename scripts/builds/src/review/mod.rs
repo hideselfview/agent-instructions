@@ -1487,6 +1487,7 @@ fn settle(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()> {
     if again {
         store.write(&stamp, &format!("review settle {id} again"), |db| {
             judge::may_judge(db, id, caller)?;
+            judge_stall::record_verdict(db, caller, stamp.at)?;
             record::settle_again(db, id, why, stamp.at, &stamp.by)
         })?;
         judge::tell_waits(&store.dir)?;
@@ -1508,6 +1509,7 @@ fn settle(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()> {
     }
     let held = store.write(&stamp, &format!("review settle {id}"), |db| {
         judge::may_judge(db, id, caller)?;
+        judge_stall::record_verdict(db, caller, stamp.at)?;
         record::settle(db, id, how, why, stamp.at, &stamp.by)?;
         let Some(landing) = record::finding_of(db, id)?.landing_id else {
             return Ok(None);
@@ -1599,6 +1601,7 @@ fn keep_command(tool: &Tool, args: &Args, caller: Option<&Caller>) -> Result<()>
     let running = judge::running_claude(&sessions)?;
     store.write(&stamp, &format!("review keep {id}"), |db| {
         judge::may_judge(db, id, caller)?;
+        judge_stall::record_verdict(db, caller, stamp.at)?;
         if again {
             judge::correct_keep(db, id, why, &stamp)
         } else {

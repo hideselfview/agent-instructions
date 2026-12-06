@@ -147,9 +147,24 @@ fn another_review(r: &Reviewed, n: usize, branch: &str) -> i64 {
         .id
 }
 
+/// `another_review` of branch work2, whose run builds records at <at>: a
+/// settle of its finding soon after leaves the usual turnaround short.
+fn another_review_at(r: &Reviewed, at: i64) -> i64 {
+    let finding = another_review(r, 2, "work2");
+    end_writers(&r.demo.store);
+    crate::review::record::set_run_at_for_finding(&writable(r), finding, at).unwrap();
+    finding
+}
+
 /// Settles finding <finding> as dropped, as the judge session s-judge's main
 /// agent, with the command `builds review settle`.
 fn settle_as_judge(r: &Reviewed, finding: i64) {
+    settle_as(r, finding, "judge", Some(&caller("s-judge", "s-judge")));
+}
+
+/// Settles finding <finding> as dropped with the command `builds review
+/// settle`, run by <caller> (None for the person) with `--by` <by>.
+fn settle_as(r: &Reviewed, finding: i64, by: &str, caller: Option<&crate::ack::agent::Caller>) {
     crate::review::settle(
         &r.demo.tool,
         &crate::args::Args::of(
@@ -162,11 +177,11 @@ fn settle_as_judge(r: &Reviewed, finding: i64) {
                 "--project",
                 "demo",
                 "--by",
-                "judge",
+                by,
             ]),
         )
         .unwrap(),
-        Some(&caller("s-judge", "s-judge")),
+        caller,
     )
     .unwrap();
 }
@@ -727,8 +742,7 @@ fn a_review_that_finds_the_judge_cannot_work_starts_another() {
 #[test]
 fn a_judge_that_goes_on_settling_or_listens_again_is_not_replaced() {
     let mut r = told_judge("told-working");
-    let other = another_review(&r, 2, "work2");
-    end_writers(&r.demo.store);
+    let other = another_review_at(&r, NOON + 5 * 3600 - 60);
     r.demo.tool.now = NOON + 5 * 3600;
     settle_as_judge(&r, other);
     health_at(&mut r, NOON + 5 * 3600 + 29 * 60);
@@ -749,15 +763,31 @@ fn a_judge_has_ten_times_the_usual_turnaround_to_settle() {
     // The one review whose findings are all settled took 10 minutes, long
     // before the message.
     let conn = writable(&r);
-    conn.execute(
-        "UPDATE review_run SET at = ?1 WHERE id = (SELECT c.run_id FROM review_call c JOIN review_finding f ON f.call_id = c.id WHERE f.id = ?2)",
-        params![NOON - 3600, other],
-    )
-    .unwrap();
+    crate::review::record::set_run_at_for_finding(&conn, other, NOON - 3600).unwrap();
     crate::review::record::settle(&conn, other, "dropped", "why", NOON - 3000, "judge").unwrap();
     drop(conn);
     health_at(&mut r, NOON + 99 * 60);
     assert!(starts(&r).is_empty(), "{:?}", starts(&r));
     health_at(&mut r, NOON + 100 * 60);
+    assert_eq!(starts(&r), [NEW_JUDGE]);
+}
+
+#[test]
+fn a_verdict_counts_by_the_judges_session_whatever_by_names() {
+    let mut r = told_judge("told-verdict-session");
+    let other = another_review_at(&r, NOON + 3600 - 60);
+    r.demo.tool.now = NOON + 3600;
+    settle_as(&r, other, "reviewer", Some(&caller("s-judge", "s-judge")));
+    health_at(&mut r, NOON + 3600 + 60);
+    assert!(starts(&r).is_empty(), "{:?}", starts(&r));
+}
+
+#[test]
+fn the_persons_verdict_under_the_judges_name_is_not_the_judges() {
+    let mut r = told_judge("told-verdict-person");
+    let other = another_review_at(&r, NOON + 3600 - 60);
+    r.demo.tool.now = NOON + 3600;
+    settle_as(&r, other, "judge", None);
+    health_at(&mut r, NOON + 3600 + 60);
     assert_eq!(starts(&r), [NEW_JUDGE]);
 }

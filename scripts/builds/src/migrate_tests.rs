@@ -259,3 +259,22 @@ fn a_store_from_before_cargo_run_usage_gains_its_table() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store from before builds recorded when each judge last gave a verdict
+/// gains the table and equals a fresh schema.
+#[test]
+fn a_store_from_before_judge_verdicts_gains_their_table() {
+    let scratch = Scratch::new("move-judge-verdict");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_judge_verdict(),
+        BEFORE_JUDGE_VERDICT_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

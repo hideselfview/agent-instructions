@@ -9,10 +9,13 @@
 //! The wait is counted from the latest of: the first message that told the
 //! judge's session of a matter that still waits, the session's last `judge
 //! listen`, and its last verdict. A judge that works through a long queue
-//! gives a verdict now and then, so each one starts the wait again.
+//! gives a verdict now and then, so each one starts the wait again. builds
+//! records each verdict by the session that gave it (judge_stall.sql).
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::ack::agent::Caller;
+use crate::db::Sql;
 use crate::fail::Result;
 use crate::listener::{self, Role};
 use crate::review::judge::Judge;
@@ -57,7 +60,7 @@ pub fn stall(db: &Connection, judge: &Judge, now: i64) -> Result<Option<Stall>> 
         return Ok(None);
     };
     let listened = listener::registered_at(db, Role::Judge)?;
-    let verdict = record::last_verdict_at(db, &judge.by)?;
+    let verdict = last_verdict_at(db, &judge.session)?;
     let since = [listened, verdict]
         .into_iter()
         .flatten()
@@ -74,4 +77,29 @@ pub fn stall(db: &Connection, judge: &Judge, now: i64) -> Result<Option<Stall>> 
         waited: now - since,
         usual,
     }))
+}
+
+/// Records that <caller>, the judge, gave a verdict at <at>, in the
+/// transaction of the verdict. The person (no caller) is no judge.
+pub fn record_verdict(db: &Connection, caller: Option<&Caller>, at: i64) -> Result<()> {
+    let Some(caller) = caller else {
+        return Ok(());
+    };
+    db.execute(
+        "INSERT INTO review_judge_verdict (session, at) VALUES (?1, ?2) ON CONFLICT (session) DO UPDATE SET at = ?2",
+        params![caller.session, at],
+    )
+    .sql()?;
+    Ok(())
+}
+
+/// When session <session> last gave a verdict as the judge.
+fn last_verdict_at(db: &Connection, session: &str) -> Result<Option<i64>> {
+    db.query_row(
+        "SELECT at FROM review_judge_verdict WHERE session = ?1",
+        [session],
+        |row| row.get(0),
+    )
+    .optional()
+    .sql()
 }

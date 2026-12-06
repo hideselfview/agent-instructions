@@ -1287,19 +1287,15 @@ pub fn rounds_per_landing(db: &Connection, since: i64) -> Result<Vec<(i64, i64)>
     rows.map(|row| row.sql()).collect()
 }
 
-/// When <by> last gave a verdict on a finding: a settle, a second settle or
-/// the answer that keeps a disputed finding.
-pub fn last_verdict_at(db: &Connection, by: &str) -> Result<Option<i64>> {
-    db.query_row(
-        "SELECT MAX(at) FROM (
-             SELECT settled_at AS at FROM review_finding WHERE settled_by = ?1
-             UNION ALL SELECT at FROM review_settle_again WHERE by = ?1
-             UNION ALL SELECT at FROM review_kept WHERE by = ?1
-         )",
-        [by],
-        |row| row.get(0),
+/// Records <at> as when the run that raised finding <finding> was made.
+#[cfg(test)]
+pub(super) fn set_run_at_for_finding(db: &Connection, finding: i64, at: i64) -> Result<()> {
+    db.execute(
+        "UPDATE review_run SET at = ?1 WHERE id = (SELECT c.run_id FROM review_call c JOIN review_finding f ON f.call_id = c.id WHERE f.id = ?2)",
+        params![at, finding],
     )
-    .sql()
+    .sql()?;
+    Ok(())
 }
 
 /// For each review run made at or after <since> whose findings are all
