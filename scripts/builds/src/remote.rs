@@ -1037,6 +1037,22 @@ pub fn run_command_holding(
     cargo: Option<&crate::cargo_run_outcome::Watch>,
     hold: Hold,
 ) -> Result<(i32, Option<Duration>)> {
+    let (code, waited, dropped) = run_command_said(transport, worktree, command, cargo, hold)?;
+    if let Some(dropped) = dropped {
+        note(dropped);
+    }
+    Ok((code, waited))
+}
+
+/// `run_command_holding`, which also returns what builds says about an exit
+/// of ssh with status 255 (`sleeps::why_dropped`) instead of saying it.
+fn run_command_said(
+    transport: &Transport,
+    worktree: &str,
+    command: &[String],
+    cargo: Option<&crate::cargo_run_outcome::Watch>,
+    hold: Hold,
+) -> Result<(i32, Option<Duration>, Option<String>)> {
     use std::os::unix::io::IntoRawFd;
     use std::os::unix::process::CommandExt;
     stop_on_signals();
@@ -1055,7 +1071,7 @@ pub fn run_command_holding(
         } else {
             crate::output::inherit()
         })
-        // ssh's own messages pass through `host::RefusalSpy`.
+        // ssh's own messages pass through `host::Tail`.
         .stderr(Stdio::piped())
         // Its own process group: a Ctrl-C reaches builds, which stops the
         // command on the host itself.
@@ -1063,23 +1079,25 @@ pub fn run_command_holding(
         .spawn()
         .context(|| format!("running the command on host {}", transport.host.name))?;
     lifeline.hold(child.stdin.take().expect("stdin was piped").into_raw_fd());
-    let refusal = host::RefusalSpy::default();
+    let tail = host::Tail::default();
     let stderr = child.stderr.take().expect("stderr was piped");
     let (timing, copy) = match cargo {
         Some(watch) => (
             Some(crate::lock_wait::relay(
                 stderr,
-                refusal.wrap(crate::cargo_run_outcome::Tee::new(
-                    crate::output::child_stderr(),
+                // The tail sits inside the `Tee`, which keeps the usage line
+                // away from the caller and so from the report.
+                crate::cargo_run_outcome::Tee::new(
+                    tail.wrap(crate::output::child_stderr()),
                     watch.clone(),
-                )),
+                ),
             )),
             None,
         ),
         None => (
             None,
             Some(std::thread::spawn({
-                let to = refusal.wrap(crate::output::child_stderr());
+                let to = tail.wrap(crate::output::child_stderr());
                 move || crate::output::copy_lines(stderr, to, |_| {})
             })),
         ),
@@ -1104,26 +1122,13 @@ pub fn run_command_holding(
     let status = status.context(|| "waiting for the command".to_string())?;
     let waited = waited();
     if STOPPED.load(Ordering::SeqCst) {
-        return Ok((STOPPED_EXIT, waited));
+        return Ok((STOPPED_EXIT, waited, None));
     }
     let code = crate::fail::exit_code(status);
-    if code == SSH_FAILED
-        && let Some(said) = refusal.said()
-    {
-        fail!(
-            "the ssh connection to host {} refused the handoff of the command's stdin, stdout and stderr, so the command did not start there; nothing ran it again (ssh said: {said})",
-            transport.host.name
-        );
-    }
-    if code == SSH_FAILED && transport.host.target.is_some() {
-        note(crate::sleeps::why_dropped(
-            transport.ssh,
-            transport.host,
-            started,
-            ended,
-        ));
-    }
-    Ok((code, waited))
+    let dropped = (code == SSH_FAILED && transport.host.target.is_some()).then(|| {
+        crate::sleeps::why_dropped(transport.ssh, transport.host, started, ended, &tail.said())
+    });
+    Ok((code, waited, dropped))
 }
 
 /// Passes the host's stdout <from> on to this process's stdout, giving each

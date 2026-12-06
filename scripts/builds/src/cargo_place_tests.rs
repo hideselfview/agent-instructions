@@ -645,10 +645,7 @@ fn a_host_that_drops_fails_loudly_naming_it() {
     else {
         panic!("expected a failure");
     };
-    assert!(
-        message.contains("the connection to host m1 failed"),
-        "{message}"
-    );
+    assert!(message.contains("ssh to host m1 exited 255"), "{message}");
     assert!(
         message.contains("nothing ran the command again"),
         "{message}"

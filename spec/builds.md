@@ -172,13 +172,13 @@ The spec uses these words:
   host goes to the host with the most unreserved cores, and to another host
   before this Mac when they have the same, so that both Macs take work at once.
   A command that needs this Mac stays here.
-- The command of a job on another host starts whatever the caller's stdin,
-  stdout and stderr are. When ssh's shared connection to the host nevertheless
-  refuses to take them, builds fails the job's command with a message that says
-  the connection refused the handoff of the command's stdin, stdout and stderr,
-  so the command did not start there, and gives ssh's own lines. It does not
-  report this as a lost connection or check the Macs' power logs, and it does
-  not run the command again.
+- When ssh to a host exits 255 under a job's command, builds fails the run and
+  reports the last lines ssh printed on its stderr, with what each Mac's power
+  log records of sleeps while the command ran. It does not run the command
+  again. An ssh command line longer than 4096 bytes runs on a connection of its
+  own, not through the host's shared connection, because the shared connection's
+  socket cannot take a longer request together with the command's stdin, stdout
+  and stderr.
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
 - Each step of an app build books the cores that 9 of every 10 of the last 20

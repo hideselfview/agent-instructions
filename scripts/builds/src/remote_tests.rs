@@ -1356,11 +1356,11 @@ fn a_group_that_ends_before_its_sigterm_fails_no_job() {
 }
 
 #[test]
-fn a_refused_descriptor_handoff_fails_the_command_as_that_and_not_as_a_lost_connection() {
-    let scratch = Scratch::new("remote-refused-fds");
+fn an_ssh_exit_of_255_reports_what_ssh_printed() {
+    let scratch = Scratch::new("remote-ssh-255");
     let places = scratch.places();
     let ssh = crate::testing::ssh_program(
-        &scratch.dir.join("refusing-bin"),
+        &scratch.dir.join("failing-bin"),
         "echo 'mm_send_fd: sendmsg(2): Message too long' >&2\necho 'mux_client_request_session: send fds failed' >&2\nexit 255\n",
     );
     let host = Host {
@@ -1373,11 +1373,14 @@ fn a_refused_descriptor_handoff_fails_the_command_as_that_and_not_as_a_lost_conn
         ssh: &ssh,
         host: &host,
     };
-    let error = run_command(&transport, "wt", &args(&["true"]), None)
-        .unwrap_err()
-        .text();
-    assert_eq!(
-        error,
-        "the ssh connection to host m1 refused the handoff of the command's stdin, stdout and stderr, so the command did not start there; nothing ran it again (ssh said: mm_send_fd: sendmsg(2): Message too long; mux_client_request_session: send fds failed)"
+    let (code, _, said) =
+        run_command_said(&transport, "wt", &args(&["true"]), None, Hold::Script).unwrap();
+    assert_eq!(code, 255);
+    let said = said.expect("builds reports an ssh exit of 255");
+    assert!(
+        said.contains(
+            "The last lines on its stderr: mm_send_fd: sendmsg(2): Message too long; mux_client_request_session: send fds failed."
+        ),
+        "{said}"
     );
 }

@@ -151,50 +151,51 @@ impl Ssh {
     }
 }
 
-/// The lines of ssh's stderr that say its master refused the handoff of the
-/// command's stdin, stdout and stderr (`REQUEST_LIMIT` says when), shared
-/// between the writers `wrap` makes and the caller.
-#[derive(Clone, Default)]
-pub struct RefusalSpy(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+/// How many of ssh's last stderr lines `Tail` keeps.
+const TAIL_LINES: usize = 5;
 
-impl RefusalSpy {
-    /// <inner>, which passes on every line and notes those of the refusal.
+/// The last lines a command printed on stderr, which for ssh are its own
+/// messages (such as "Connection reset by peer") and, after them, those of the
+/// command it ran. Shared between the writers `wrap` makes and the caller.
+#[derive(Clone, Default)]
+pub struct Tail(std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>);
+
+impl Tail {
+    /// <inner>, which passes on every write and keeps its lines here.
     pub fn wrap<W: std::io::Write + Send + 'static>(
         &self,
         inner: W,
     ) -> impl std::io::Write + Send + 'static {
-        Spying {
+        Tailing {
             inner,
             lines: self.clone(),
         }
     }
 
-    /// The refusal's lines, joined, when ssh printed it.
-    pub fn said(&self) -> Option<String> {
-        let lines = self.0.lock().expect("the spy does not panic");
-        lines
-            .iter()
-            .any(|line| line.contains(SEND_FDS_FAILED))
-            .then(|| lines.join("; "))
+    /// The kept lines, oldest first, joined with `; `, or `none`.
+    pub fn said(&self) -> String {
+        let lines = self.0.lock().expect("the tail does not panic");
+        if lines.is_empty() {
+            return "none".to_string();
+        }
+        lines.iter().cloned().collect::<Vec<_>>().join("; ")
     }
 }
 
-/// What ssh's mux client prints when it cannot send its descriptors.
-const SEND_FDS_FAILED: &str = "send fds failed";
-
-struct Spying<W> {
+struct Tailing<W> {
     inner: W,
-    lines: RefusalSpy,
+    lines: Tail,
 }
 
-impl<W: std::io::Write> std::io::Write for Spying<W> {
+impl<W: std::io::Write> std::io::Write for Tailing<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let text = String::from_utf8_lossy(buf);
-        let mut lines = self.lines.0.lock().expect("the spy does not panic");
-        for line in text.lines() {
-            if line.starts_with("mm_send_fd") || line.contains(SEND_FDS_FAILED) {
-                lines.push(line.trim().to_string());
+        let mut lines = self.lines.0.lock().expect("the tail does not panic");
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            if lines.len() == TAIL_LINES {
+                lines.pop_front();
             }
+            lines.push_back(line.to_string());
         }
         drop(lines);
         self.inner.write(buf)

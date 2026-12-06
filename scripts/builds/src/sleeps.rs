@@ -126,11 +126,13 @@ fn read(ssh: &Ssh, host: &Host, from: i64, to: i64) -> std::result::Result<Vec<S
         .collect())
 }
 
-/// Why ssh to <host> exited 255 under a command that ran from <from> to
-/// <to>: the sleeps this Mac's power log and the host's record in that time.
-pub fn why_dropped(ssh: &Ssh, host: &Host, from: i64, to: i64) -> String {
+/// What ssh to <host> printed (<said>) when it exited 255 under a command
+/// that ran from <from> to <to>, and the sleeps this Mac's power log and the
+/// host's record in that time.
+pub fn why_dropped(ssh: &Ssh, host: &Host, from: i64, to: i64, said: &str) -> String {
     explain(
         &host.name,
+        said,
         read(ssh, &Host::local(), from, to),
         read(ssh, host, from, to),
     )
@@ -140,22 +142,21 @@ pub fn why_dropped(ssh: &Ssh, host: &Host, from: i64, to: i64) -> String {
 /// and host <name>'s (<there>), or what stopped builds reading each.
 fn explain(
     name: &str,
+    said: &str,
     here: std::result::Result<Vec<Sleep>, String>,
     there: std::result::Result<Vec<Sleep>, String>,
 ) -> String {
-    let mut slept = false;
-    let mut said = Vec::new();
+    let mut facts = Vec::new();
     for (whose, read) in [
-        ("this Mac's".to_string(), here),
+        ("This Mac's".to_string(), here),
         (format!("host {name}'s"), there),
     ] {
-        said.push(match read {
+        facts.push(match read {
             Err(error) => format!("builds could not read {whose} power log: {error}"),
             Ok(sleeps) if sleeps.is_empty() => {
                 format!("{whose} power log shows no sleep while the command ran")
             }
             Ok(sleeps) => {
-                slept = true;
                 let each: Vec<String> = sleeps.iter().map(Sleep::text).collect();
                 format!(
                     "{whose} power log shows that it slept {} while the command ran",
@@ -164,14 +165,9 @@ fn explain(
             }
         });
     }
-    let then = if slept {
-        ". A Mac that sleeps answers nothing on its connections, so the connection ended"
-    } else {
-        ""
-    };
     format!(
-        "ssh to host {name} exited 255, as it does when its connection fails or the command exits 255: {}{then}",
-        said.join("; ")
+        "ssh to host {name} exited 255, as it does when its connection fails, its master refuses the handoff of the command's stdin, stdout and stderr, or the command exits 255. The last lines on its stderr: {said}. {}",
+        facts.join("; ")
     )
 }
 

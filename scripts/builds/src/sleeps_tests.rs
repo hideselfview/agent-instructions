@@ -83,17 +83,23 @@ fn a_sleep_counts_when_it_began_or_lasted_into_the_command() {
 fn names_each_sleep_and_says_when_neither_mac_slept() {
     let at = local_second(1_795_197_080);
     assert_eq!(
-        explain("m1", Ok(vec![clamshell()]), Ok(Vec::new())),
+        explain(
+            "m1",
+            "mux_client_request_session: send fds failed",
+            Ok(vec![clamshell()]),
+            Ok(Vec::new())
+        ),
         format!(
-            "ssh to host m1 exited 255, as it does when its connection fails or the command exits 255: this Mac's power log shows that it slept at {at} for 58 seconds (Clamshell Sleep, on battery) while the command ran; host m1's power log shows no sleep while the command ran. A Mac that sleeps answers nothing on its connections, so the connection ended"
+            "ssh to host m1 exited 255, as it does when its connection fails, its master refuses the handoff of the command's stdin, stdout and stderr, or the command exits 255. The last lines on its stderr: mux_client_request_session: send fds failed. This Mac's power log shows that it slept at {at} for 58 seconds (Clamshell Sleep, on battery) while the command ran; host m1's power log shows no sleep while the command ran"
         )
     );
     assert_eq!(
         explain(
             "m1",
+            "none",
             Ok(Vec::new()),
             Err("sh: pmset: not found".to_string())
         ),
-        "ssh to host m1 exited 255, as it does when its connection fails or the command exits 255: this Mac's power log shows no sleep while the command ran; builds could not read host m1's power log: sh: pmset: not found"
+        "ssh to host m1 exited 255, as it does when its connection fails, its master refuses the handoff of the command's stdin, stdout and stderr, or the command exits 255. The last lines on its stderr: none. This Mac's power log shows no sleep while the command ran; builds could not read host m1's power log: sh: pmset: not found"
     );
 }

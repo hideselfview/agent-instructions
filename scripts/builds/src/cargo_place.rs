@@ -810,7 +810,7 @@ pub fn finish_untimed(job: Job) -> Result<i32> {
 fn answered(host: &str, code: i32) -> Result<()> {
     if code == SSH_FAILED {
         fail!(
-            "the connection to host {host} failed while the command ran (ssh exited {SSH_FAILED}); nothing ran the command again"
+            "ssh to host {host} exited {SSH_FAILED} while the command ran, and the lines above say what ssh printed; nothing ran the command again"
         );
     }
     Ok(())
