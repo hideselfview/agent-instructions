@@ -703,27 +703,40 @@ fn a_waiting_build_checks_again_when_a_watched_folder_changes_until_its_turn() {
     let name = last.name.clone();
     let folders = vec![watched.clone()];
     let (checked, checks) = channel();
+    let (blocked, blocks) = channel();
     let (done, finished) = channel();
     std::thread::spawn(move || {
+        let mut check = || {
+            checked.send(()).unwrap();
+            Ok(())
+        };
         waiting
-            .wait_for_turn_watching(&name, &Default::default(), &folders, || {
-                checked.send(()).unwrap();
-                Ok(())
-            })
+            .wait_for_turn_with(
+                &name,
+                &Default::default(),
+                Some((&folders, &mut check)),
+                || blocked.send(()).unwrap(),
+            )
             .unwrap();
         done.send(()).unwrap();
     });
-    checks
+    blocks
         .recv_timeout(Duration::from_secs(10))
-        .expect("the wait checks before its first read");
-    assert!(
-        checks.recv_timeout(SETTLE).is_err(),
-        "nothing changed, so the wait checks no more"
+        .expect("the wait blocks for an event");
+    assert_eq!(
+        checks.try_iter().count(),
+        1,
+        "one check before the first read"
     );
     std::fs::write(watched.join("reservation"), "").unwrap();
-    checks
+    blocks
         .recv_timeout(Duration::from_secs(10))
-        .expect("an entry added to a watched folder makes the wait check");
+        .expect("an entry added to a watched folder wakes the wait, which blocks again");
+    assert_eq!(
+        checks.try_iter().count(),
+        1,
+        "the wake made one more check before the wait read the line again"
+    );
     assert!(finished.try_recv().is_err(), "the holder still holds");
     drop(holder);
     finished.recv_timeout(Duration::from_secs(10)).unwrap();

@@ -313,28 +313,32 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
     let queue = Queue::of(places, repo, lane);
     // A look with no demand asks no host: a build looks at every change that
     // may have made room, and asking takes a second or more. The demand is
-    // read again under the lane's guard below.
-    if !empty {
-        match demand(&queue, lane)? {
-            Demand::Waits(_) => {}
-            Demand::None => return Ok(Grew::Unneeded),
+    // read again under the guard that the addition holds, below.
+    let needed = |queue: &Queue| -> Result<Option<String>> {
+        let demanded = if empty {
+            Demand::Waits(format!(
+                "no app checkout of the {} lane is recorded",
+                lane.word()
+            ))
+        } else {
+            demand(queue, lane)?
+        };
+        Ok(match demanded {
+            Demand::None => None,
             Demand::AtCap(said) => {
                 note(format!("{repo}'s {said}, so builds adds none"));
-                return Ok(Grew::Unneeded);
+                None
             }
+            Demand::Waits(reason) => Some(reason),
+        })
+    };
+    if !empty {
+        let _guard = queue.guard()?;
+        if needed(&queue)?.is_none() {
+            return Ok(Grew::Unneeded);
         }
     }
     let probes = host::probe_all(places, ssh, host::read_remote(places)?);
-    let needed = |queue: &Queue| -> Result<Demand> {
-        if empty {
-            Ok(Demand::Waits(format!(
-                "no app checkout of the {} lane is recorded",
-                lane.word()
-            )))
-        } else {
-            demand(queue, lane)
-        }
-    };
     let room = if empty {
         Room::Optional
     } else {
@@ -345,13 +349,8 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
     if empty && !set.is_empty() {
         return Ok(Grew::Unneeded);
     }
-    let reason = match needed(&queue)? {
-        Demand::None => return Ok(Grew::Unneeded),
-        Demand::AtCap(said) => {
-            note(format!("{repo}'s {said}, so builds adds none"));
-            return Ok(Grew::Unneeded);
-        }
-        Demand::Waits(reason) => reason,
+    let Some(reason) = needed(&queue)? else {
+        return Ok(Grew::Unneeded);
     };
     let (fits, mut lacks) = fitting(at, floor_kib, &probes, room)?;
     for fit in fits {
