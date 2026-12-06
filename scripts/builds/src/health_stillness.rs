@@ -1062,6 +1062,35 @@ impl Progress {
     }
 }
 
+/// The finding that counts the junk shells in <shells>, which are the ones the
+/// report prints and `--stop-junk` stops.
+pub fn shells_finding(shells: &crate::shells::Shells) -> Option<Finding> {
+    if shells.junk.is_empty() {
+        return None;
+    }
+    Some(Finding::new(
+        FindingKind::Shells,
+        Advice::run(
+            format!(
+                "{} in the list of shells. Stop them with",
+                crate::text::counted(shells.junk.len(), "junk shell runs", "junk shells run")
+            ),
+            "builds health --stop-junk".to_string(),
+        ),
+    ))
+}
+
+/// Replaces the shells of <health>, which may come from the daemon's reading
+/// minutes old, with <current>, and the finding that counts them.
+pub fn replace_shells(health: &mut Health, mut current: crate::shells::Shells) {
+    current.drop_idle();
+    health
+        .findings
+        .retain(|finding| finding.kind != FindingKind::Shells);
+    health.findings.extend(shells_finding(&current));
+    health.shells = current;
+}
+
 pub fn append(
     health: &mut Health,
     loaded: &std::result::Result<Vec<Loaded>, String>,
@@ -1140,26 +1169,8 @@ pub fn append(
         tree.idle_for_release &= has_progress && local_scan;
     }
     health.findings.extend(graph.findings(&times, now, limit));
-    health
-        .shells
-        .junk
-        .retain(|shell| !matches!(shell.reason, crate::shells::Reason::Idle { .. }));
-    if !health.shells.junk.is_empty() {
-        health.findings.push(Finding::new(
-            FindingKind::Shells,
-            Advice::run(
-                format!(
-                    "{} in the list of shells. Stop them with",
-                    crate::text::counted(
-                        health.shells.junk.len(),
-                        "junk shell runs",
-                        "junk shells run"
-                    )
-                ),
-                "builds health --stop-junk".to_string(),
-            ),
-        ));
-    }
+    health.shells.drop_idle();
+    health.findings.extend(shells_finding(&health.shells));
     if let Some(scanned) = scanned {
         if let Err(error) = &scanned.install {
             health.findings.push(Finding::new(

@@ -1416,7 +1416,8 @@ STATUS, HEALTH AND THE DASHBOARD
       wait for the judge, items ready with no agent, items that block
       others), with the count and the names to act on: a host that
       does not answer or refuses jobs, low free disk, an sccache server that
-      stalls, junk agent shells (--stop-junk stops them), busy processes that
+      stalls, junk agent shells (each line names the pid, age and command of a
+      shell that runs now, and --stop-junk stops those shells), busy processes that
       look stuck, each lane whose app origin/main did not build ("origin/main
       is broken for <lane>", which an app build of a branch also says, since
       the branch did not cause it), whether the dashboard runs, and each open

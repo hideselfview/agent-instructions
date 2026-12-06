@@ -1431,7 +1431,26 @@ pub fn lists_findings(
     Ok(lists)
 }
 
+/// The agent shells that run now, read from the process list, with the junk
+/// among them that `builds health` reports. The report and `--stop-junk` both
+/// take their shells from here.
+fn current_shells(tool: &Tool) -> Result<Shells> {
+    let roots = tool.roots()?;
+    let machine = sample(
+        &places_of(&roots),
+        &crate::host::all(&tool.places)?,
+        &locks_of(&tool.places, &roots)?,
+        &tool.places,
+        tool.now,
+        sccache_reading(&tool.system, &tool.places.home, tool.now)?,
+    )?;
+    let mut shells = machine.shells;
+    shells.drop_idle();
+    Ok(shells)
+}
+
 /// Gathers the machine's health now, reading everything itself.
+#[cfg(test)]
 pub fn health(tool: &Tool) -> Result<Health> {
     let projects = stores(&tool.places);
     let mut timing = crate::health_timing::Timing::start("the health reading");
@@ -2177,7 +2196,7 @@ fn report(
     timing.done("forward mains, close reviews");
     if stop_junk {
         // Judge the shells now, never from the daemon's last reading.
-        let (mut lines, mut failed) = crate::shells::stop(&health(tool)?.shells, &tool.places)?;
+        let (mut lines, mut failed) = crate::shells::stop(&current_shells(tool)?, &tool.places)?;
         if lines.is_empty() {
             crate::output::say("no junk shells");
         }
@@ -2205,7 +2224,10 @@ fn report(
     }
     timing.done("tell judges");
     let mut loaded = project_lists(&projects);
-    let health = report_health(tool, &loaded, &projects, timing)?;
+    let mut health = report_health(tool, &loaded, &projects, timing)?;
+    // The daemon's reading is minutes old, and a shell in it may have ended.
+    // The report names the shells that run now, as `--stop-junk` stops them.
+    crate::health_stillness::replace_shells(&mut health, current_shells(tool)?);
     // builds health reads the busy processes itself: the daemon's health
     // holds none, and builds health prints every busy process, not only the
     // ones stuck.rs judges stuck.
@@ -2963,6 +2985,93 @@ mod tests {
                 "host m1 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of bae has waited 5 minutes on checkout m1:mac-1 to run step shots. builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it. Open the lid of host m1, or attach a display to it."
             ]
         );
+    }
+
+    /// The daemon's reading names a shell that has ended: the report names the
+    /// shells that run now, with their pid, age and command, and its count.
+    #[test]
+    fn the_report_names_the_junk_shells_that_run_now() {
+        use crate::shells::{Junk, Reason};
+        let now = 1_800_000_000;
+        let junk = |pid: i32, minutes: i64, reason: Reason, command: &str| Junk {
+            pid,
+            parent: 83123,
+            agent: None,
+            minutes,
+            worktree: "bae/side-2".to_string(),
+            reason,
+            command: command.to_string(),
+        };
+        let waits = || Reason::Waits("an until loop".to_string());
+        let mut health = assess(
+            now,
+            DiskSpace {
+                free_kib: 100 << 20,
+                floor_kib: 30 << 20,
+                hard_floor_kib: 10 << 20,
+            },
+            Machine {
+                at: now,
+                load: [1.0; 3],
+                cores: 8,
+                builds: Vec::new(),
+                remote_runs: Vec::new(),
+                app_builds: Vec::new(),
+                landings: Vec::new(),
+                design_runs: Vec::new(),
+                unread: Vec::new(),
+                commits: Default::default(),
+                sccache: SccacheHealth {
+                    server: SccacheServer::Read {
+                        executed: 1,
+                        compared: None,
+                    },
+                    waiting: Vec::new(),
+                },
+                shells: Shells {
+                    running: 1,
+                    junk: vec![junk(83928, 1, waits(), "until gh run view --job 1")],
+                    active: Vec::new(),
+                },
+                agents: Vec::new(),
+                claude_sessions: Vec::new(),
+                paused: None,
+                locks: Vec::new(),
+                queues: Vec::new(),
+            },
+            &[],
+            Vec::new(),
+            LeftBehind::default(),
+            Vec::new(),
+        );
+        health.findings.push(Finding::new(
+            FindingKind::Shells,
+            Advice::said("1 junk shell runs in the list of shells.".to_string()),
+        ));
+        let current = Shells {
+            running: 3,
+            junk: vec![
+                junk(75292, 40, waits(), "until gh run view 3"),
+                junk(75291, 12, waits(), "until gh run view 2"),
+                junk(75293, 50, Reason::Idle { percent: 0.0 }, "sleep 3000"),
+            ],
+            active: Vec::new(),
+        };
+        crate::health_stillness::replace_shells(&mut health, current);
+        let printed = crate::shells::lines(&health.shells);
+        assert!(printed[0].contains("3 running, 2 junk"), "{printed:?}");
+        assert!(printed[1].contains("pid 75292") && printed[1].contains("40m"));
+        assert!(printed[2].contains("pid 75291") && printed[2].contains("12m"));
+        assert!(printed[2].contains("until gh run view 2"));
+        assert!(!printed.iter().any(|line| line.contains("83928")));
+        let findings: Vec<String> = health
+            .findings
+            .iter()
+            .filter(|finding| finding.kind == FindingKind::Shells)
+            .map(|finding| finding.advice.line())
+            .collect();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].contains("2 junk shells run"), "{findings:?}");
     }
 
     /// While builds is paused, health prints the pause first and no line for

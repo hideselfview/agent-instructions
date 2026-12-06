@@ -606,6 +606,12 @@ The spec uses these words:
   (the dashboard's Leftover work list shows it). Before it prints, it makes each
   fix that needs no judgment, such as releasing claims nothing holds, and writes
   what each fix did to its log, never to the report.
+- Each junk-shell line in `builds health` names a process that runs when the
+  report is made, with its pid, age and command: builds reads the process list
+  again for the report and does not copy the shells from the dashboard's earlier
+  reading, in which a shell may have ended. `builds health --stop-junk` reads
+  the same list in the same way and stops the shells the report names, and no
+  other. Idle shells appear in neither.
 - `builds health` tells a session to release a worktree only when no item runs
   there.
 - `builds health` reads every claim whole. When it cannot read one, it prints

@@ -48,6 +48,15 @@ pub struct Shells {
     pub active: Vec<String>,
 }
 
+impl Shells {
+    /// Leaves out the idle shells, which `builds health` neither reports nor
+    /// stops.
+    pub fn drop_idle(&mut self) {
+        self.junk
+            .retain(|shell| !matches!(shell.reason, Reason::Idle { .. }));
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Junk {
     pub pid: i32,

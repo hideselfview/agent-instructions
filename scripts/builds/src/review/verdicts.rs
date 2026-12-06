@@ -215,6 +215,7 @@ impl Reads {
 
     /// The verdict on the commits of <worktree>, a worktree of <lists>'
     /// project.
+    #[cfg(test)]
     pub fn verdict_of(
         &self,
         places: &Places,
@@ -227,6 +228,7 @@ impl Reads {
 
     /// The verdict on the commits of <worktree>, a worktree of <store>'s
     /// project.
+    #[cfg(test)]
     pub fn verdict_at(
         &self,
         store: &Store,
@@ -300,6 +302,7 @@ impl Reads {
 #[derive(Clone, Copy)]
 pub enum Judging<'a> {
     /// Judges each branch now, one after another.
+    #[cfg(test)]
     Now(&'a Reads),
     /// Takes the verdicts the dashboard's worker has judged, and asks it for
     /// the rest, which a later reading finds.
@@ -318,6 +321,7 @@ impl Judging<'_> {
         worktree: &Worktree,
     ) -> Result<Arc<Verdict>, String> {
         match self {
+            #[cfg(test)]
             Judging::Now(reads) => reads.verdict_of(places, lists, worktree),
             Judging::Worker(reads, queries) => {
                 let store = Store::named(places, &lists.project).map_err(Fail::text)?;
