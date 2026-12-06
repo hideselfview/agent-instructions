@@ -48,8 +48,15 @@ Each fast update works as high on this ladder as it can:
    app then does nothing on each frame.
 
 Text is the one exception: a label is set again only when its words change. Its
-size does not depend on its words, such as a fixed width that fits the widest
-words it can show, so new words draw that label again and lay out nothing.
+size does not depend on its words, so new words draw that label again and lay
+out nothing. This holds for every label whose text changes over time while
+nothing else on screen does, such as a playback clock, a transfer's speed or a
+count that ticks, whether or not a fast update sets it. Such a label takes its
+size from the widest words it can show, declared once in one shared helper that
+every such label uses, and no label sets its own fixed width or overrides its
+intrinsic size. A toolkit's own label does not qualify: AppKit's and UIKit's
+labels invalidate their intrinsic size whenever their text is set, which lays
+out every view above them.
 
 Any other fast update that cannot fit the ladder goes to the person as a
 question before it is built.
@@ -95,4 +102,7 @@ These are examples of the ladder on each platform, not a complete list.
   as `NSSlider`, `NSProgressIndicator` or `UISlider`.
 - Text formatted on every frame from a value whose shown words change less
   often, such as a clock formatted from a position in milliseconds.
-- A label whose size follows its words, set by a fast update.
+- A label whose size follows its words, set by a fast update or by a value that
+  ticks over time.
+- A label of a toolkit's own label class that shows a value which ticks over
+  time.
