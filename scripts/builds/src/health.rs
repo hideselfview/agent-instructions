@@ -1492,14 +1492,16 @@ fn report_health(
         .then(|| crate::daemon::client::health(&tool.places))
         .flatten();
     timing.done("ask the daemon");
-    let mut health = match cached {
-        Some(health) => health,
-        None => read_health(tool, loaded, projects, Judging::Skipped, timing)?,
-    };
-    // The daemon's reading is minutes old, and a shell in it may have ended.
-    // The report names the shells that run now, as `--stop-junk` stops them.
-    health.shells = current_shells(tool)?;
-    Ok(health)
+    match cached {
+        // The daemon's reading is minutes old, and a shell in it may have
+        // ended. The report names the shells that run now, as `--stop-junk`
+        // stops them.
+        Some(mut health) => {
+            health.shells = current_shells(tool)?;
+            Ok(health)
+        }
+        None => read_health(tool, loaded, projects, Judging::Skipped, timing),
+    }
 }
 
 fn read_health(
