@@ -301,9 +301,8 @@ fn run_judge(
     let running = judge::running_claude(&sessions)?;
     {
         let db = store.open_existing()?;
-        if judge::reach(&db, &sessions, &running, tool.now)?.is_some()
-            || judge::is_starting(&db, &running)?
-        {
+        let reached = judge::reach(&db, &sessions, &running, tool.now)?;
+        if matches!(reached, judge::Reached::Judge(_)) || judge::is_starting(&db, &running)? {
             fail!(
                 "project {} has a judge already: send it a message with `builds agent resume`, or wait for it",
                 lists.project

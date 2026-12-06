@@ -701,7 +701,7 @@ fn health_replaces_a_judge_that_took_a_message_and_settled_nothing_since() {
     // `builds agent run --role judge` refuses only while builds reaches a
     // judge, and the new judge's `judge listen` gets the finding.
     let running = crate::testing::running_claude(&r.demo.tool.places);
-    assert_eq!(
+    assert!(matches!(
         judge::reach(
             &r.demo.store.open_existing().unwrap(),
             &r.demo.tool.sessions(),
@@ -709,8 +709,8 @@ fn health_replaces_a_judge_that_took_a_message_and_settled_nothing_since() {
             r.demo.tool.now,
         )
         .unwrap(),
-        None
-    );
+        judge::Reached::CannotWork(_)
+    ));
     running_session(&r.demo.tool.places, "s-new");
     let new = r.inbox("new.sock");
     let received = FakeInbox::listen(Path::new(new.stored().1));

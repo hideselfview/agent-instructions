@@ -145,24 +145,32 @@ fn recorded(
         }))
 }
 
-/// How builds reaches the registered judge at <now>, None when it reaches
-/// none: no judge is registered, the judge cannot work (`stalled`), a judge
-/// that a session registered by hand has ended, or a recorded judge is past
-/// the handoff size, so that builds starts another (`start`). <running> are
-/// Claude Code's running sessions.
+/// Whether builds reaches a judge, and how.
+pub enum Reached {
+    Judge(Reach),
+    /// The registered judge cannot work (judge_stall.rs).
+    CannotWork(Stall),
+    /// No judge is registered, a judge that a session registered by hand has
+    /// ended, or a recorded judge is past the handoff size.
+    Nobody,
+}
+
+/// How builds reaches the registered judge at <now>. When it reaches none,
+/// builds starts another (`start`). <running> are Claude Code's running
+/// sessions.
 pub fn reach(
     db: &Connection,
     sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
     now: i64,
-) -> Result<Option<Reach>> {
+) -> Result<Reached> {
     let Some(judge) = registered(db)? else {
-        return Ok(None);
+        return Ok(Reached::Nobody);
     };
-    if judge_stall::stall(db, &judge, now)?.is_some() {
-        return Ok(None);
+    if let Some(stall) = judge_stall::stall(db, &judge, now)? {
+        return Ok(Reached::CannotWork(stall));
     }
-    Ok(match recorded(db, &judge.session, running)? {
+    let reach = match recorded(db, &judge.session, running)? {
         Some(Recorded {
             past_handoff: true, ..
         }) => None,
@@ -172,16 +180,8 @@ pub fn reach(
             Reach::Idle(judge)
         }),
         None => listening(db, sessions, running)?.map(Reach::Inbox),
-    })
-}
-
-/// The stall of the registered judge at <now> (judge_stall.rs), None when
-/// there is no judge or it can work.
-pub fn stalled(db: &Connection, now: i64) -> Result<Option<Stall>> {
-    match registered(db)? {
-        Some(judge) => judge_stall::stall(db, &judge, now),
-        None => Ok(None),
-    }
+    };
+    Ok(reach.map_or(Reached::Nobody, Reached::Judge))
 }
 
 /// Whether a judge that `builds agent run --role judge` started runs now, is
@@ -516,23 +516,27 @@ pub fn tell(
         notice.wait_ends
     );
     let asked = &notice.asked;
-    let Some(reach) = reach(&db, sessions, running, stamp.at)? else {
-        let none = match stalled(&db, stamp.at)? {
-            Some(stall) => format!(
-                "The judge {} of project {project} cannot work: {}",
-                stall.by,
-                stall.cause()
-            ),
-            None => format!("Project {project} has no judge"),
-        };
-        return Ok(match start(store, starter, running)? {
+    // Says why builds reaches no judge, and starts one.
+    let replace = |none: String| -> Result<String> {
+        Ok(match start(store, starter, running)? {
             Started::Started => format!(
                 "{none}, so builds started one. It settles {asked} when it runs `builds judge listen`. {waits}"
             ),
             Started::Starting => format!(
                 "{none}, and builds is starting one. It settles {asked} when it runs `builds judge listen`. {waits}"
             ),
-        });
+        })
+    };
+    let reach = match reach(&db, sessions, running, stamp.at)? {
+        Reached::Judge(reach) => reach,
+        Reached::CannotWork(stall) => {
+            return replace(format!(
+                "The judge {} of project {project} cannot work: {}",
+                stall.by,
+                stall.cause()
+            ));
+        }
+        Reached::Nobody => return replace(format!("Project {project} has no judge")),
     };
     let judge = reach.judge();
     if has_owner(&db, notice, |owner| would_settle(judge, owner))? {

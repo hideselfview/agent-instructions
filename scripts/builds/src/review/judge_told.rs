@@ -34,7 +34,7 @@ use crate::inbox::Sent;
 use crate::lists::Stamp;
 use crate::lists::store::Store;
 use crate::procs::Processes;
-use crate::review::judge::{self, Delivery, Judge, ToSettle, Wait, Waiting};
+use crate::review::judge::{self, Delivery, Judge, Reached, ToSettle, Wait, Waiting};
 use crate::review::judge_stall::Stall;
 use crate::review::judge_start::Starter;
 use crate::review::record;
@@ -202,11 +202,13 @@ pub fn oldest_waiting_without_judge(
         settle: None,
         answer: None,
     };
-    if judge::reach(&read, sessions, running, now)?.is_some() || judge::is_starting(&read, running)?
-    {
+    let reached = judge::reach(&read, sessions, running, now)?;
+    if matches!(reached, Reached::Judge(_)) || judge::is_starting(&read, running)? {
         return Ok(oldest);
     }
-    oldest.stall = judge::stalled(&read, now)?;
+    if let Reached::CannotWork(stall) = reached {
+        oldest.stall = Some(stall);
+    }
     let older = |known: Option<i64>, at: i64| Some(known.map_or(at, |known| known.min(at)));
     let mut runs = BTreeSet::new();
     for waiting in waiting_in(&read)? {
@@ -265,7 +267,7 @@ pub fn tell_waiting(
     running: &[crate::claude_sessions::Running],
 ) -> Result<Vec<String>> {
     let conn = store.open_existing()?;
-    let Some(reach) = judge::reach(&conn, sessions, running, stamp.at)? else {
+    let Reached::Judge(reach) = judge::reach(&conn, sessions, running, stamp.at)? else {
         return Ok(Vec::new());
     };
     let judge = reach.judge();
@@ -351,19 +353,19 @@ pub fn start_missing(
     now: i64,
 ) -> Result<Option<String>> {
     let conn = store.open_existing()?;
-    if judge::reach(&conn, sessions, running, now)?.is_some() || waiting_in(&conn)?.is_empty() {
+    let reached = judge::reach(&conn, sessions, running, now)?;
+    if matches!(reached, Reached::Judge(_)) || waiting_in(&conn)?.is_empty() {
         return Ok(None);
     }
-    let stall = judge::stalled(&conn, now)?;
     Ok(match judge::start(store, starter, running)? {
-        judge::Started::Started => Some(match stall {
-            Some(stall) => format!(
+        judge::Started::Started => Some(match reached {
+            Reached::CannotWork(stall) => format!(
                 "the judge {} of project {} cannot work: {}, so builds started another",
                 stall.by,
                 store.project,
                 stall.cause()
             ),
-            None => format!(
+            Reached::Judge(_) | Reached::Nobody => format!(
                 "project {} had findings that wait and no judge, so builds started one",
                 store.project
             ),
