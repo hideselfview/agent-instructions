@@ -4,7 +4,7 @@
 //! next line once it holds the lock. `relay` passes cargo's stderr through and
 //! adds up the time from each such line to the line after it.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -12,28 +12,6 @@ use crate::clock::Moment;
 
 /// The words cargo starts a line with while it waits for a file lock.
 const BLOCKING: &[u8] = b"Blocking waiting for file lock";
-
-/// Copies every line of <from> to <to> as it arrives until <from> ends, and
-/// gives each line to <each>.
-pub fn copy_lines(from: impl Read, mut to: impl Write, mut each: impl FnMut(&[u8])) {
-    let mut reader = BufReader::new(from);
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(error) => {
-                crate::output::note(format!("reading the command's messages stopped: {error}"));
-                break;
-            }
-        }
-        // If writing to stderr fails, nobody can read the messages, so
-        // the copy ignores the error.
-        let _ = to.write_all(&line);
-        each(&line);
-    }
-}
 
 /// Copies every line of <from> to <to> as it arrives, and returns, once <from>
 /// ends, how long cargo waited for its file locks.
@@ -44,7 +22,7 @@ pub fn relay(
     std::thread::spawn(move || {
         let mut waited = Duration::ZERO;
         let mut blocked: Option<Moment> = None;
-        copy_lines(from, to, |line| {
+        crate::output::copy_lines(from, to, |line| {
             let blocking = line
                 .windows(BLOCKING.len())
                 .any(|window| window == BLOCKING);

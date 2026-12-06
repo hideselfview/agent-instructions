@@ -1080,7 +1080,7 @@ pub fn run_command_holding(
             None,
             Some(std::thread::spawn({
                 let to = refusal.wrap(crate::output::child_stderr());
-                move || crate::lock_wait::copy_lines(stderr, to, |_| {})
+                move || crate::output::copy_lines(stderr, to, |_| {})
             })),
         ),
     };

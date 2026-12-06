@@ -255,6 +255,29 @@ pub fn child_stderr() -> std::io::Stderr {
     std::io::stderr()
 }
 
+/// Copies every line of <from> to <to> as it arrives until <from> ends, and
+/// gives each line to <each>.
+pub fn copy_lines(from: impl std::io::Read, mut to: impl Write, mut each: impl FnMut(&[u8])) {
+    use std::io::BufRead;
+    let mut reader = std::io::BufReader::new(from);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) => {
+                note(format!("reading the command's messages stopped: {error}"));
+                break;
+            }
+        }
+        // If writing fails, nobody can read the messages, so the copy
+        // ignores the error.
+        let _ = to.write_all(&line);
+        each(&line);
+    }
+}
+
 /// This process's stream, for a child to write to itself.
 pub fn inherit() -> Stdio {
     Stdio::inherit()
