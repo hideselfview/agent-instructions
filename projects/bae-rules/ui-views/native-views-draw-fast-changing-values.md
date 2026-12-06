@@ -93,18 +93,33 @@ it through a view model's change notifications.
 
 A window's or pane's size during a live resize, a scroll offset and a motion's
 progress also change on every frame, though no stream carries them: AppKit or a
-view's own clock makes them. The UI framework never carries them either. No
-SwiftUI root, environment value or view input takes one, since each new value
-there rebuilds every view under it on every frame. The AppKit view that lays out
-by the value reads it where AppKit has it, such as its own bounds or its clip
-view's origin, in its own layout pass. On Android and the desktop, no Compose
-state read in composition and no view-model property behind a binding carries
-such a value, and the View or control that lays out by it reads it in its own
-layout pass.
+view's own clock makes them. Such a value never enters the view tree's data,
+where view code runs again for each new value. The value may reach only the UI
+framework's layout engine, which places views without running their code.
 
-This section is about which code sees the value, not how a view draws it. It
+- Banned: the value enters the view tree's data in SwiftUI, so view code runs
+  again on every frame. Code puts it in state, an observed object, the
+  environment, a view's inputs or a new root view, or a `GeometryReader` closure
+  or a geometry callback (`onGeometryChange`, `onScrollGeometryChange`, a
+  preference) writes it to state that a `body` reads. The fix moves where the
+  code reads the value: to a native view's own layout pass, such as an AppKit
+  view that reads its own bounds or its clip view's origin, or to SwiftUI's
+  layout engine.
+- Allowed until a profile shows a cost: only SwiftUI's layout engine sees the
+  value, through a custom `Layout` or a size-relative frame
+  (`containerRelativeFrame`), and no view code runs again. Such a layout moves
+  to a native view only when a profile of the motion shows that its layout pass
+  costs something the person would notice.
+- The test that tells the two apart counts how many times view code runs during
+  each step of the motion (a resize, a scroll, a drag or a clock frame), waits
+  for layout after each step before it takes the next, and counts none.
+- On Android and the desktop, a value that composition or a view-model binding
+  reads is banned, and a value that only a custom layout's measure or place
+  step, or drawing, reads is allowed.
+
+The section says which code sees the value, not how a view draws it. The section
 never asks to move layout or a motion to compositor layers or transforms. A view
-that lays out by its size keeps laying out on each frame, in AppKit.
+that lays out by its size keeps laying out on each frame.
 
 ### Which values change fast
 
@@ -133,6 +148,9 @@ from the line:
 - A stream or a table write that sends a playing position while it follows its
   line.
 - A `Text("\(rate)")` fed from a throughput stream.
+- A window's size, a scroll offset or a motion's progress that a SwiftUI `body`,
+  a composable or a binding reads, through state, the environment, a view's
+  inputs or a geometry callback that writes state.
 - A fast stream that carries a plain query result, with no fast-changing part,
   or a table that core writes several times a second so a screen's query can
   show progress.
