@@ -109,6 +109,23 @@ Start from the plain query over the domain's own tables. When that query is too
 slow, add an index; when it would compute a rule, store the rule's result in the
 write instead.
 
+### A query outputs what its view renders
+
+When the data a view shows is in the database, the view's query produces what
+the view renders, as directly as it can, so that the rows it returns need little
+more work in Rust or in the app.
+
+- A setting that shapes a row is an input to the row's SQL. The row outputs what
+  it shows, such as `rating_shown` (stars, a heart or nothing), and the setting
+  itself isn't a column that each row carries along for Rust or the app to
+  apply.
+- When a view also needs the setting itself, such as to draw an empty rating
+  control the person can set, the read that view uses outputs what that control
+  shows.
+- A function that SQL calls, such as one that applies the setting to a row's
+  stars, is part of the query. A Rust function that works the same value out
+  after the query returns belongs in the query.
+
 ### Shaping one result in Rust
 
 Rust may run a pure, stateless function over one live query result when the
