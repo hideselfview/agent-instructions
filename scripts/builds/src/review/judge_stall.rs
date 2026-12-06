@@ -47,8 +47,7 @@ impl Stall {
         format!(
             "builds told it of findings that still wait, and it has settled and answered nothing for {} (usual review turnaround: {})",
             crate::text::duration(self.waited),
-            self.usual
-                .map_or("none recorded yet".to_string(), crate::text::duration)
+            crate::health_outcomes::usual_time(self.usual)
         )
     }
 }

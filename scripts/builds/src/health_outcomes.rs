@@ -71,7 +71,8 @@ pub fn far_count(value: i64, usual: Option<i64>) -> bool {
     usual.is_some_and(|usual| value >= usual * FAR_FACTOR && value - usual >= FAR_COUNT)
 }
 
-fn usual_time(usual: Option<i64>) -> String {
+/// A usual time as the health lines word it.
+pub fn usual_time(usual: Option<i64>) -> String {
     usual.map_or("none recorded yet".to_string(), duration)
 }
 
