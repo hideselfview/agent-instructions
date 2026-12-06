@@ -13,30 +13,38 @@ use crate::clock::Moment;
 /// The words cargo starts a line with while it waits for a file lock.
 const BLOCKING: &[u8] = b"Blocking waiting for file lock";
 
+/// Copies every line of <from> to <to> as it arrives until <from> ends, and
+/// gives each line to <each>.
+pub fn copy_lines(from: impl Read, mut to: impl Write, mut each: impl FnMut(&[u8])) {
+    let mut reader = BufReader::new(from);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) => {
+                crate::output::note(format!("reading the command's messages stopped: {error}"));
+                break;
+            }
+        }
+        // If writing to stderr fails, nobody can read the messages, so
+        // the copy ignores the error.
+        let _ = to.write_all(&line);
+        each(&line);
+    }
+}
+
 /// Copies every line of <from> to <to> as it arrives, and returns, once <from>
 /// ends, how long cargo waited for its file locks.
 pub fn relay(
     from: impl Read + Send + 'static,
-    mut to: impl Write + Send + 'static,
+    to: impl Write + Send + 'static,
 ) -> JoinHandle<Duration> {
     std::thread::spawn(move || {
-        let mut reader = BufReader::new(from);
         let mut waited = Duration::ZERO;
         let mut blocked: Option<Moment> = None;
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            match reader.read_until(b'\n', &mut line) {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(error) => {
-                    crate::output::note(format!("reading cargo's messages stopped: {error}"));
-                    break;
-                }
-            }
-            // If writing to stderr fails, nobody can read the messages, so
-            // relay ignores the error.
-            let _ = to.write_all(&line);
+        copy_lines(from, to, |line| {
             let blocking = line
                 .windows(BLOCKING.len())
                 .any(|window| window == BLOCKING);
@@ -48,7 +56,7 @@ pub fn relay(
                 }
                 _ => {}
             }
-        }
+        });
         if let Some(since) = blocked {
             waited += since.elapsed();
         }

@@ -1078,10 +1078,10 @@ pub fn run_command_holding(
         ),
         None => (
             None,
-            Some(copy_lines(
-                stderr,
-                refusal.wrap(crate::output::child_stderr()),
-            )),
+            Some(std::thread::spawn({
+                let to = refusal.wrap(crate::output::child_stderr());
+                move || crate::lock_wait::copy_lines(stderr, to, |_| {})
+            })),
         ),
     };
     let out = child
@@ -1124,31 +1124,6 @@ pub fn run_command_holding(
         ));
     }
     Ok((code, waited))
-}
-
-/// Copies every line of <from> to <to> as it arrives, until <from> ends.
-fn copy_lines(
-    from: impl std::io::Read + Send + 'static,
-    mut to: impl std::io::Write + Send + 'static,
-) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        use std::io::BufRead;
-        let mut reader = std::io::BufReader::new(from);
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            match reader.read_until(b'\n', &mut line) {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(error) => {
-                    note(format!("reading the command's messages stopped: {error}"));
-                    break;
-                }
-            }
-            // If writing to stderr fails, nobody can read the messages.
-            let _ = to.write_all(&line);
-        }
-    })
 }
 
 /// Passes the host's stdout <from> on to this process's stdout, giving each
