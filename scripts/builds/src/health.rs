@@ -2030,13 +2030,12 @@ pub fn attach_outcomes(
 ) {
     match crate::health_outcomes_read::read(places, loaded, stores, health, since_from, now) {
         Ok(outcomes) => {
-            health.findings.extend(outcomes.far.iter().map(|far| {
-                Finding::identified(
-                    FindingKind::Far,
-                    Advice::said(far.text.clone()),
-                    far.identity.clone(),
-                )
-            }));
+            health.findings.extend(
+                outcomes
+                    .far
+                    .iter()
+                    .map(|far| Finding::new(FindingKind::Far, Advice::said(far.text.clone()))),
+            );
             health.outcomes = Some(outcomes);
         }
         Err(error) => health.findings.push(Finding::new(
