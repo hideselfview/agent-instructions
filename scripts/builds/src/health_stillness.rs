@@ -1064,7 +1064,7 @@ impl Progress {
 
 /// The finding that counts the junk shells in <shells>, which are the ones the
 /// report prints and `--stop-junk` stops.
-pub fn shells_finding(shells: &crate::shells::Shells) -> Option<Finding> {
+fn shells_finding(shells: &crate::shells::Shells) -> Option<Finding> {
     if shells.junk.is_empty() {
         return None;
     }
@@ -1078,17 +1078,6 @@ pub fn shells_finding(shells: &crate::shells::Shells) -> Option<Finding> {
             "builds health --stop-junk".to_string(),
         ),
     ))
-}
-
-/// Replaces the shells of <health>, which may come from the daemon's reading
-/// minutes old, with <current>, and the finding that counts them.
-pub fn replace_shells(health: &mut Health, mut current: crate::shells::Shells) {
-    current.drop_idle();
-    health
-        .findings
-        .retain(|finding| finding.kind != FindingKind::Shells);
-    health.findings.extend(shells_finding(&current));
-    health.shells = current;
 }
 
 pub fn append(
@@ -1169,7 +1158,6 @@ pub fn append(
         tree.idle_for_release &= has_progress && local_scan;
     }
     health.findings.extend(graph.findings(&times, now, limit));
-    health.shells.drop_idle();
     health.findings.extend(shells_finding(&health.shells));
     if let Some(scanned) = scanned {
         if let Err(error) = &scanned.install {

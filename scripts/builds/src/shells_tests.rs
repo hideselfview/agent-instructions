@@ -871,3 +871,27 @@ fn stopping_a_junk_shell_leaves_what_builds_detached_to_run() {
     assert_eq!(failed, 0, "{lines:?}");
     assert!(lines[0].contains("and 1 processes under it"), "{lines:?}");
 }
+
+#[test]
+fn dropping_idle_shells_leaves_the_others() {
+    let junk = |pid: i32, reason: Reason| Junk {
+        pid,
+        parent: 1,
+        agent: None,
+        minutes: 5,
+        worktree: "demo/side-1".to_string(),
+        reason,
+        command: "sleep 9".to_string(),
+    };
+    let mut shells = Shells {
+        running: 2,
+        junk: vec![
+            junk(10, Reason::Idle { percent: 0.0 }),
+            junk(11, Reason::Waits("a sleep".to_string())),
+        ],
+        active: Vec::new(),
+    };
+    shells.drop_idle();
+    let pids: Vec<i32> = shells.junk.iter().map(|j| j.pid).collect();
+    assert_eq!(pids, [11]);
+}

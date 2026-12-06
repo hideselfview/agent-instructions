@@ -881,7 +881,7 @@ pub fn sample(
         ),
     };
     let sessions: std::collections::HashSet<i32> = claude_sessions.iter().map(|s| s.pid).collect();
-    let shells = crate::shells::judge(
+    let mut shells = crate::shells::judge(
         &crate::shells::gather(&processes, machine.uid),
         now,
         &machine.home,
@@ -889,6 +889,7 @@ pub fn sample(
         &queued,
         &sessions,
     );
+    shells.drop_idle();
     let (agents, unread_agents) = crate::model_tier::read(&processes, &sessions, places);
     unread.extend(unread_agents);
     let paused = match crate::pause::read(machine) {
@@ -1432,7 +1433,7 @@ pub fn lists_findings(
 }
 
 /// The agent shells that run now, read from the process list, with the junk
-/// among them that `builds health` reports. The report and `--stop-junk` both
+/// among them that `builds health` reports (`sample` leaves out idle ones). The report and `--stop-junk` both
 /// take their shells from here.
 fn current_shells(tool: &Tool) -> Result<Shells> {
     let roots = tool.roots()?;
@@ -1444,9 +1445,7 @@ fn current_shells(tool: &Tool) -> Result<Shells> {
         tool.now,
         sccache_reading(&tool.system, &tool.places.home, tool.now)?,
     )?;
-    let mut shells = machine.shells;
-    shells.drop_idle();
-    Ok(shells)
+    Ok(machine.shells)
 }
 
 /// Gathers the machine's health now, reading everything itself.
@@ -1493,10 +1492,14 @@ fn report_health(
         .then(|| crate::daemon::client::health(&tool.places))
         .flatten();
     timing.done("ask the daemon");
-    match cached {
-        Some(health) => Ok(health),
-        None => read_health(tool, loaded, projects, Judging::Skipped, timing),
-    }
+    let mut health = match cached {
+        Some(health) => health,
+        None => read_health(tool, loaded, projects, Judging::Skipped, timing)?,
+    };
+    // The daemon's reading is minutes old, and a shell in it may have ended.
+    // The report names the shells that run now, as `--stop-junk` stops them.
+    health.shells = current_shells(tool)?;
+    Ok(health)
 }
 
 fn read_health(
@@ -2224,10 +2227,7 @@ fn report(
     }
     timing.done("tell judges");
     let mut loaded = project_lists(&projects);
-    let mut health = report_health(tool, &loaded, &projects, timing)?;
-    // The daemon's reading is minutes old, and a shell in it may have ended.
-    // The report names the shells that run now, as `--stop-junk` stops them.
-    crate::health_stillness::replace_shells(&mut health, current_shells(tool)?);
+    let health = report_health(tool, &loaded, &projects, timing)?;
     // builds health reads the busy processes itself: the daemon's health
     // holds none, and builds health prints every busy process, not only the
     // ones stuck.rs judges stuck.
@@ -2987,10 +2987,10 @@ mod tests {
         );
     }
 
-    /// The daemon's reading names a shell that has ended: the report names the
-    /// shells that run now, with their pid, age and command, and its count.
+    /// The report lists the junk shells of its reading with their pid, age and
+    /// command, and one finding that counts them.
     #[test]
-    fn the_report_names_the_junk_shells_that_run_now() {
+    fn the_report_counts_and_lists_its_junk_shells_once() {
         use crate::shells::{Junk, Reason};
         let now = 1_800_000_000;
         let junk = |pid: i32, minutes: i64, reason: Reason, command: &str| Junk {
@@ -3044,20 +3044,23 @@ mod tests {
             LeftBehind::default(),
             Vec::new(),
         );
-        health.findings.push(Finding::new(
-            FindingKind::Shells,
-            Advice::said("1 junk shell runs in the list of shells.".to_string()),
-        ));
-        let current = Shells {
+        health.shells = Shells {
             running: 3,
             junk: vec![
                 junk(75292, 40, waits(), "until gh run view 3"),
                 junk(75291, 12, waits(), "until gh run view 2"),
-                junk(75293, 50, Reason::Idle { percent: 0.0 }, "sleep 3000"),
             ],
             active: Vec::new(),
         };
-        crate::health_stillness::replace_shells(&mut health, current);
+        crate::health_stillness::append(
+            &mut health,
+            &Ok(Vec::new()),
+            &Err("no progress read".to_string()),
+            None,
+            &crate::testing::Scratch::new("health-shells").places(),
+            now,
+            60,
+        );
         let printed = crate::shells::lines(&health.shells);
         assert!(printed[0].contains("3 running, 2 junk"), "{printed:?}");
         assert!(printed[1].contains("pid 75292") && printed[1].contains("40m"));
