@@ -26,9 +26,9 @@ Two kinds of value reach a screen outside its queries' rows:
   (`native-views-draw-fast-changing-values.md`), and its view shows each value
   by moving layers the compositor already holds
   (`rules/ui-views/fast-updates-move-compositor-layers.md`).
-  - The value lives in Rust's memory (playback position, transfer bytes, rates,
-    levels), or a Rust watcher computes it from such a value and a live query's
-    values ("A fast value computed with a live query's values").
+  - The value lives in Rust's memory (transfer bytes, rates, levels), or a Rust
+    watcher computes it from such a value and a live query's values ("A fast
+    value computed with a live query's values").
   - Core never writes such a value to a table for a query to read: each such
     write makes coven rerun screen queries many times a second to deliver one
     number.
@@ -159,11 +159,10 @@ A `process` function never does any of these:
 ### A fast value computed with a live query's values
 
 A fast stream may carry a value that Rust computes from a value in its memory
-that changes many times a second, such as transfer progress or playback
-position, together with a live query's values. An upload's bar is one: the
-release's stored bytes, which a live query reads, plus, for each file being
-sent, its size times the share of its bytes that bae has sent so far, which
-coven's transfer watch reports.
+that changes many times a second, such as transfer progress, together with a
+live query's values. An upload's bar is one: the release's stored bytes, which a
+live query reads, plus, for each file being sent, its size times the share of
+its bytes that bae has sent so far, which coven's transfer watch reports.
 
 A Rust watcher in the domain that owns the value computes it:
 

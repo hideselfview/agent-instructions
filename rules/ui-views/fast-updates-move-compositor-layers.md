@@ -12,11 +12,15 @@ blocking: true
 ## Fast updates move layers the compositor already holds
 
 A fast update is a new value that a view receives from outside itself many times
-a second: a playback position, a transfer's progress, a meter. In bae, the core
-sends a screen its data two ways: live queries, which change slowly, and a keyed
-channel of high-frequency values. A fast update is a value from that channel.
-Each one moves what is already drawn on screen. It never draws again or lays
-out, except text whose words changed.
+a second: a transfer's progress, a meter. In bae, the core sends a screen its
+data two ways: live queries, which change slowly, and a keyed channel of
+high-frequency values. A fast update is a value from that channel. Each one
+moves what is already drawn on screen. It never draws again or lays out, except
+text whose words changed.
+
+This rule also covers motion that the app can predict from one value, such as a
+playing position that moves at a known rate, though no new value arrives for
+each frame.
 
 A view's own animation is not a fast update, and this rule does not cover it:
 keyframes or a spring that the view runs, such as a detail opening, a pane
@@ -36,16 +40,23 @@ each change of a width.
 
 ### The ladder
 
-Each fast update works as high on this ladder as it can:
+Motion that the app can predict takes step 3. Steps 1 and 2 are for values that
+the app cannot predict, such as a transfer's bytes or a meter's level, and each
+such update takes the highest of the two that it can:
 
 1. Move a layer that is already drawn. Set a property the compositor applies by
    itself: an offset or translation, a scale, an opacity or a clip.
 2. Change a parameter of a shape the compositor draws by itself, such as how
    much of a stroke it draws, or the size of a plain filled rectangle with
    rounded corners.
-3. Give the compositor a timed animation for motion it can predict, such as a
-   playing position, and correct the animation when the real value arrives. The
-   app then does nothing on each frame.
+3. Give the compositor a timed animation for motion the app can predict, such as
+   a playing position, and replace the animation only when the value leaves it.
+   The app then does nothing on each frame.
+
+A platform may have no animation that the compositor runs by itself, such as for
+an Android View. There the view moves the layer as step 1 does, only on a frame
+where the layer reaches a new pixel: it asks for one frame callback at the time
+of the next pixel, and for none while the value stands.
 
 Text is the one exception: a label is set again only when its words change. Its
 size does not depend on its words, so new words draw that label again and lay
@@ -77,6 +88,8 @@ These are examples of the ladder on each platform, not a complete list.
     its own: the render server draws it, so a change of its width is rung 2. A
     progress fill is such a layer.
   - Set a `CAShapeLayer`'s `strokeEnd` for a ring or an arc.
+  - For motion at a known rate, add one linear `CABasicAnimation` of the layer's
+    width or position, and remove it when the value stands.
   - Never set `needsDisplay` or run `draw(_:)` per frame, and never change a
     view's frame, constraints or intrinsic size per frame.
 - Android:
@@ -86,6 +99,8 @@ These are examples of the ladder on each platform, not a complete list.
     only the layer block again: no recomposition, layout or drawing.
   - A size change runs layout here, so a progress fill is a full-width rounded
     fill moved with `translationX` inside a parent that clips it.
+  - For motion at a known rate, ask for the frame of the next device pixel with
+    `Choreographer.postFrameCallbackDelayed`.
   - Never call `invalidate()` or `requestLayout()` per frame.
 - Desktop toolkits: set a composition visual's offset, scale or opacity, or the
   control's render transform or opacity, through the toolkit's compositor. A
@@ -98,6 +113,8 @@ These are examples of the ladder on each platform, not a complete list.
   `draw(_:)` or `onDraw`.
 - A fast update that changes a frame, a constraint, an intrinsic size or a
   Compose layout modifier.
+- A display link or a frame callback that runs on every frame to move a value
+  that the app can predict.
 - A fast update drawn by a toolkit control that draws through its own code, such
   as `NSSlider`, `NSProgressIndicator` or `UISlider`.
 - Text formatted on every frame from a value whose shown words change less
