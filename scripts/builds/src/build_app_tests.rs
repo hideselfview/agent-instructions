@@ -329,16 +329,23 @@ fn the_android_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_i
     assert_the_build_runs_in_its_steps_reservation(Lane::ANDROID);
 }
 
-/// A build with no step of its command would run with every core of its
-/// host: it is refused in every lane.
-#[test]
-fn a_build_that_no_step_names_is_refused() {
+/// A build of <lane> with no step of its command would run with every core of
+/// its host: it is refused.
+fn assert_a_build_that_no_step_names_is_refused(lane: Lane) {
     let config = parse_config(
         "mac build ./build.sh\nmac app out.app\nmac bundle demo.test\nandroid build ./a.sh\n",
     )
     .unwrap();
-    for lane in [Lane::MAC, Lane::ANDROID] {
-        let said = Target::of(lane).step(&config).unwrap_err().text();
-        assert!(said.contains("cores step"), "{said}");
-    }
+    let said = Target::of(lane).step(&config).unwrap_err().text();
+    assert!(said.contains("cores step"), "{said}");
+}
+
+#[test]
+fn a_mac_build_that_no_step_names_is_refused() {
+    assert_a_build_that_no_step_names_is_refused(Lane::MAC);
+}
+
+#[test]
+fn an_android_build_that_no_step_names_is_refused() {
+    assert_a_build_that_no_step_names_is_refused(Lane::ANDROID);
 }
