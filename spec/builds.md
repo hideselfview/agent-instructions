@@ -638,18 +638,22 @@ The spec uses these words:
   dashboard, cleanup, busy processes) prints only when something is wrong.
 - A session becomes a project's coordinator with `builds coordinator listen`, in
   place of any earlier one. builds runs `builds health` every 5 minutes and
-  sends each coordinator whose session runs the report when it has a far line or
-  a needs-action line, with each finding that its last report did not carry
-  marked new (a busy or wedged process is the same finding while its host and
-  pid stay); when nothing needs action, builds sends nothing. When a run fails,
-  the dashboard shows why at its top until a later run succeeds. While a project
-  has open work for the coordinator outside the backlog and no coordinator
-  session runs, the dashboard's Waiting on you says the project has no
-  coordinator.
-- At each check the coordinator reads the report, takes every line far from
-  usual and anything else that a person who must keep work moving would question
-  (a wait longer than the work it waits for, a worktree with no write for hours,
-  a branch with many commits and no landing, a lane with many builds waiting),
+  sends each coordinator whose session runs the far and needs-action lines that
+  are new since its last report, each on one line, between a line that gives the
+  time and a line that says `builds health` prints the full report; when no line
+  is new, builds sends nothing. A far line is the same line while only its
+  numbers move, a line about a Mac's room, CPU use or boot waits is the same
+  while it says that of the same Mac, a busy or wedged process is the same while
+  its host and pid stay, and a line that comes back after it went away is new
+  again. When a run fails, the dashboard shows why at its top until a later run
+  succeeds. While a project has open work for the coordinator outside the
+  backlog and no coordinator session runs, the dashboard's Waiting on you says
+  the project has no coordinator.
+- The coordinator acts on each far line when it arrives new, and reads the whole
+  report with `builds health` when it needs the rest. It takes each such line,
+  and anything else that a person who must keep work moving would question (a
+  wait longer than the work it waits for, a worktree with no write for hours, a
+  branch with many commits and no landing, a lane with many builds waiting),
   finds the cause from the whole picture, and acts on it in the same turn: it
   starts work, unblocks it, batches it, resumes an agent, stops one, or adds
   capacity. An explanation of why something waits is not an action.

@@ -168,7 +168,10 @@ fn a_lane_with_a_long_queue_and_a_long_wait_is_marked_against_its_usual() {
     let lane = Lane {
         name: "bae mac".to_string(),
         waiting: vec![65 * 60, 10 * 60, 5 * 60],
-        running: vec![40 * 60],
+        running: vec![Running {
+            build: "m1:side-1 pid 7".to_string(),
+            seconds: 40 * 60,
+        }],
         usual: Usual {
             depth: Some(0),
             wait: Some(60),
@@ -247,4 +250,37 @@ fn a_host_under_memory_pressure_is_marked() {
     assert_eq!(measures[0].text, "m1: memory pressure normal; usual normal");
     assert!(!measures[0].far);
     assert!(measures[1].far);
+}
+
+/// A far line whose minutes and counts move keeps its identity, and one whose
+/// far readings change gets another.
+#[test]
+fn a_far_line_keeps_its_identity_while_only_its_numbers_move() {
+    let flow = Flow {
+        landed: vec![(NOW - 60, 60 * 60)],
+        commits: vec![2],
+    };
+    let measure = |age: i64, quiet: i64| {
+        let item = InFlight {
+            id: "#4".to_string(),
+            title: "Compose".to_string(),
+            first: NOW - age,
+            worktrees: vec![Worktree {
+                label: "bae/side-1".to_string(),
+                moved_at: NOW - quiet,
+                commits: Ok(Commits {
+                    last: None,
+                    waiting: 1,
+                }),
+            }],
+        };
+        in_flight_measures(&[item], &flow, Some(10 * 60), NOW).remove(0)
+    };
+    let first = measure(3 * 3600, 60);
+    let later = measure(4 * 3600, 120);
+    let quiet = measure(4 * 3600, 3600);
+    assert!(first.far && later.far && quiet.far);
+    assert_ne!(first.text, later.text);
+    assert_eq!(first.identity, later.identity);
+    assert_ne!(first.identity, quiet.identity);
 }

@@ -93,6 +93,7 @@ pub fn count_measure(label: &str, events: &[i64], clock: Clock) -> Measure {
         ));
     }
     Measure {
+        identity: label.to_string(),
         text: format!("{label}: {}", parts.join(", ")),
         far,
     }
@@ -127,6 +128,7 @@ pub fn median_measure(
         ));
     }
     Measure {
+        identity: label.to_string(),
         text: format!("{label}: {}", parts.join(", ")),
         far: marked,
     }
@@ -180,6 +182,7 @@ pub fn share_measure(label: &str, rows: &[(i64, bool)], clock: Clock, marked: bo
         ));
     }
     Measure {
+        identity: label.to_string(),
         text: format!("{label}: {}", parts.join(", ")),
         far,
     }
@@ -221,7 +224,7 @@ pub fn state_measure(stretches: &[Stretch], clock: Clock) -> Measure {
         .into_iter()
         .map(percents)
         .collect();
-    let mut far = false;
+    let mut far_states = Vec::new();
     let mut parts = Vec::new();
     for (state, percent) in &today {
         let usual = median(
@@ -230,7 +233,9 @@ pub fn state_measure(stretches: &[Stretch], clock: Clock) -> Measure {
                 .map(|day| day.get(state).copied().unwrap_or(0))
                 .collect::<Vec<_>>(),
         );
-        far |= usual.is_some_and(|usual| *percent >= usual * 2 && percent - usual >= FAR_POINTS);
+        if usual.is_some_and(|usual| *percent >= usual * 2 && percent - usual >= FAR_POINTS) {
+            far_states.push(state.as_str());
+        }
         parts.push(format!(
             "{} {percent}% (usual {})",
             state.replace('-', " "),
@@ -238,6 +243,7 @@ pub fn state_measure(stretches: &[Stretch], clock: Clock) -> Measure {
         ));
     }
     Measure {
+        identity: format!("in-flight time by state: {}", far_states.join(", ")),
         text: format!(
             "in-flight time by state today: {}",
             if parts.is_empty() {
@@ -246,7 +252,7 @@ pub fn state_measure(stretches: &[Stretch], clock: Clock) -> Measure {
                 parts.join(", ")
             }
         ),
-        far,
+        far: !far_states.is_empty(),
     }
 }
 

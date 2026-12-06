@@ -216,7 +216,7 @@ pub fn listen_command(
 ) -> Result<String> {
     let (store, _) = listener::register(tool, args, cwd, caller, inbox, Role::Coordinator)?;
     Ok(format!(
-        "This session coordinates project {}. builds sends it the health report every 5 minutes when something needs action, and each implementing agent that ends without landing.\n",
+        "This session coordinates project {}. Every 5 minutes builds sends it the new lines of the health report. builds also sends it each implementing agent that ends without landing.\n",
         store.project
     ))
 }

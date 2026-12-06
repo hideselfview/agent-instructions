@@ -1223,7 +1223,7 @@ mod tests {
     #[test]
     fn five_items_on_a_branch_eleven_reviews_and_24_waiting_items_print_in_about_20_lines() {
         use crate::health_outcomes::{Commits, Flow, InFlight, Worktree, in_flight_measures};
-        use crate::health_outcomes_read::Outcomes;
+        use crate::health_outcomes_read::{FarLine, Outcomes};
         let now = 1_800_000_000;
         let hour = 3600;
         let tree = |commits| Worktree {
@@ -1246,10 +1246,13 @@ mod tests {
             landed: vec![(now - hour, 54 * 60)],
             commits: vec![2, 3, 3],
         };
-        let far: Vec<String> = in_flight_measures(&flying, &flow, Some(12 * 60), now)
+        let far: Vec<FarLine> = in_flight_measures(&flying, &flow, Some(12 * 60), now)
             .into_iter()
             .filter(|measure| measure.far)
-            .map(|measure| format!("bae: {}", measure.text))
+            .map(|measure| FarLine {
+                identity: measure.identity,
+                text: format!("bae: {}", measure.text),
+            })
             .collect();
         let outcomes = Outcomes {
             far,

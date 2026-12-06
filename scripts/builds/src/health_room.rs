@@ -4,7 +4,7 @@
 //! target that its CPU stays busy while work waits and no step waits on a
 //! cold boot. `health_hosts` reads the Macs.
 
-use crate::health::{Advice, Health};
+use crate::health::{Advice, Finding, FindingKind, Health};
 use crate::health_hosts::{CPU_TARGET, Facts, Reading};
 use crate::lists::derive::{ItemState, item_state};
 use crate::lists::store::Loaded;
@@ -116,30 +116,48 @@ pub fn verdict(readings: &[Reading], work: &Work) -> String {
 
 /// The needs-action lines of <readings>: a Mac with room beside ready work,
 /// or beside an empty queue, and each miss of the CPU target or the boot
-/// target while work is ready or builds wait.
-pub fn findings(readings: &[Reading], work: &Work) -> Vec<Advice> {
+/// target while work is ready or builds wait. Each stays one finding while it
+/// says the same of the same Mac, whatever its numbers and items.
+pub fn findings(readings: &[Reading], work: &Work) -> Vec<Finding> {
     let mut out = Vec::new();
     for facts in answered(readings) {
+        let mut said = |what: &str, text: String| {
+            out.push(Finding::identified(
+                FindingKind::Host,
+                Advice::said(text),
+                format!("{what} {}", facts.name),
+            ));
+        };
         if facts.has_room() {
-            out.push(Advice::said(if work.exists() {
-                format!(
-                    "{}: start ready work there; {} could fill it",
-                    room_words(facts),
-                    work.words()
+            let (what, text) = if work.exists() {
+                (
+                    "room beside ready work",
+                    format!(
+                        "{}: start ready work there; {} could fill it",
+                        room_words(facts),
+                        work.words()
+                    ),
                 )
             } else if !work.unread.is_empty() {
-                format!(
-                    "{}: builds could not read the lists ({}), so it cannot tell what could fill it",
-                    room_words(facts),
-                    work.unread.join("; ")
+                (
+                    "room beside unread lists",
+                    format!(
+                        "{}: builds could not read the lists ({}), so it cannot tell what could fill it",
+                        room_words(facts),
+                        work.unread.join("; ")
+                    ),
                 )
             } else {
-                format!(
-                    "{}: the queue is empty and the backlog holds {} for you to start",
-                    room_words(facts),
-                    crate::text::counted(work.backlog, "item", "items")
+                (
+                    "room beside an empty queue",
+                    format!(
+                        "{}: the queue is empty and the backlog holds {} for you to start",
+                        room_words(facts),
+                        crate::text::counted(work.backlog, "item", "items")
+                    ),
                 )
-            }));
+            };
+            said(what, text);
         }
         if !work.exists() {
             continue;
@@ -147,19 +165,25 @@ pub fn findings(readings: &[Reading], work: &Work) -> Vec<Advice> {
         if let Some((percent, samples)) = facts.cpu
             && percent < CPU_TARGET
         {
-            out.push(Advice::said(format!(
-                "{}: CPU use {percent}% over the last 15 minutes ({samples} samples), under the {CPU_TARGET}% target, while {} wait",
-                facts.name,
-                work.words()
-            )));
+            said(
+                "CPU under target",
+                format!(
+                    "{}: CPU use {percent}% over the last 15 minutes ({samples} samples), under the {CPU_TARGET}% target, while {} wait",
+                    facts.name,
+                    work.words()
+                ),
+            );
         }
         if facts.boot_waits > 0 {
-            out.push(Advice::said(format!(
-                "{}: {} waited on a simulator boot in the last 15 minutes, while {} wait",
-                facts.name,
-                crate::text::counted(facts.boot_waits, "step", "steps"),
-                work.words()
-            )));
+            said(
+                "boot waits",
+                format!(
+                    "{}: {} waited on a simulator boot in the last 15 minutes, while {} wait",
+                    facts.name,
+                    crate::text::counted(facts.boot_waits, "step", "steps"),
+                    work.words()
+                ),
+            );
         }
     }
     out

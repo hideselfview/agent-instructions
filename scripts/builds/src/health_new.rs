@@ -1,5 +1,5 @@
-//! The needs-action lines of `builds health` that are new since the same
-//! caller's last report. builds keeps, for each caller (an agent by its id, the
+//! The far and needs-action lines of `builds health` that are new since the
+//! same caller's last report. builds keeps, for each caller (an agent by its id, the
 //! person's terminal as `person`), the keys of the lines of its last report:
 //! the last text run's, or the last report `--to-coordinators` sent the
 //! coordinator, whose session id is its main agent's id. They are in
@@ -34,10 +34,10 @@ pub fn read(home: &Path, caller: &str) -> Result<Vec<String>> {
     crate::readings_file::read_value(&file(home, caller))
 }
 
-/// Records the keys of <printed>, the needs-action lines, as what <caller>'s
-/// last run printed.
-pub fn write(home: &Path, caller: &str, printed: &[Line]) -> Result<()> {
-    let keys: Vec<String> = printed.iter().map(key_of).collect();
+/// Records the keys of <lines>, the far and needs-action lines, as what
+/// <caller>'s last report had.
+pub fn write<'a>(home: &Path, caller: &str, lines: impl Iterator<Item = &'a Line>) -> Result<()> {
+    let keys: Vec<String> = lines.map(key_of).collect();
     crate::readings_file::write_value(&file(home, caller), &keys)
 }
 
@@ -86,10 +86,15 @@ pub fn mark(out: &mut [String], printed: &[Line], earlier: &[String]) {
         return;
     };
     for (text, line) in printed.iter().zip(&mut out[header + 1..]) {
-        if !earlier.contains(&key_of(text)) {
+        if is_new(text, earlier) {
             *line = format!("    new: {}", line.trim_start());
         }
     }
+}
+
+/// Whether <line>'s key is not among <earlier>.
+pub fn is_new(line: &Line, earlier: &[String]) -> bool {
+    !earlier.contains(&key_of(line))
 }
 
 /// The key of <line>: its finding's identity when it has one, else its text

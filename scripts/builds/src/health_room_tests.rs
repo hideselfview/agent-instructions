@@ -43,7 +43,7 @@ fn a_mac_with_room_beside_ready_work_is_a_line_that_names_the_mac_and_the_items(
     mac.cpu = Some((90, 28));
     let found: Vec<String> = findings(&[answered(mac)], &work(&["#4", "#5"], 1, 7))
         .iter()
-        .map(Advice::line)
+        .map(|finding| finding.advice.line())
         .collect();
     assert_eq!(
         found,
@@ -59,7 +59,7 @@ fn a_mac_with_room_and_no_ready_work_says_the_queue_is_empty_and_how_many_wait_i
     mac.boot_waits = 0;
     let found: Vec<String> = findings(&[answered(mac)], &work(&[], 0, 7))
         .iter()
-        .map(Advice::line)
+        .map(|finding| finding.advice.line())
         .collect();
     assert_eq!(
         found,
@@ -74,7 +74,10 @@ fn cpu_under_the_target_or_a_boot_wait_is_a_line_only_while_work_waits() {
     let mut mac = facts("local", 13.9, 50, Pressure::Normal);
     mac.cpu = Some((41, 28));
     let waiting = findings(&[answered(mac.clone())], &work(&["#4"], 0, 0));
-    let lines: Vec<String> = waiting.iter().map(Advice::line).collect();
+    let lines: Vec<String> = waiting
+        .iter()
+        .map(|finding| finding.advice.line())
+        .collect();
     assert_eq!(lines.len(), 2);
     assert!(lines[0].starts_with(
         "local: CPU use 41% over the last 15 minutes (28 samples), under the 70% target, while 1 ready item (#4) and 0 waiting builds wait"
@@ -101,7 +104,7 @@ fn a_mac_with_room_and_lists_builds_could_not_read_does_not_say_the_queue_is_emp
     unread.unread.push("bae: the store is damaged".to_string());
     let found: Vec<String> = findings(&[answered(mac)], &unread)
         .iter()
-        .map(Advice::line)
+        .map(|finding| finding.advice.line())
         .collect();
     assert_eq!(
         found,

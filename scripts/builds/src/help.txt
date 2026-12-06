@@ -1430,18 +1430,18 @@ STATUS, HEALTH AND THE DASHBOARD
       to ~/Library/Caches/builds/health.log (`builds help workflow`, HEALTH
       CHECK). --json prints every finding whole as JSON, with the far
       measures and the lines about now and since the last check under
-      `outcomes`. The dashboard draws none of it. --to-coordinators sends
-      the report to each project's coordinator (`coordinator listen`) in
-      place of printing it, when the report has a far line or a needs-action
-      line, and marks the lines that the coordinator's last report did not
-      have; when nothing needs action it sends nothing. The dashboard runs
+      `outcomes`. The dashboard draws none of it. --to-coordinators, in
+      place of printing the report, sends each project's coordinator
+      (`coordinator listen`) the far and needs-action lines that are new
+      since its last report, each on one line; when no line is new it sends
+      nothing. The dashboard runs
       it every 5 minutes, and a dashboard that restarts runs it 5 minutes
       after the last report that went out.
   {coordinator listen}
       Registers this session as project P's coordinator, replacing any
-      earlier one. While the session runs, builds sends it the health report
-      every 5 minutes when something needs action (`health
-      --to-coordinators`), and each implementing agent of P that ends with
+      earlier one. While the session runs, builds sends it the new lines of
+      the health report every 5 minutes (`health --to-coordinators`), and
+      each implementing agent of P that ends with
       items that did not land, however it was started: the agent's session,
       the items builds stopped, its worktree and its last message. builds
       refuses it outside a session that can take messages, and from an agent
@@ -1458,7 +1458,7 @@ STATUS, HEALTH AND THE DASHBOARD
       phone: anyone on that network can then read the page, and the
       dashboard refuses every button that changes state from any address but
       this Mac's). It runs `builds prune` every 6 hours, sends the
-      coordinators the health report every 5 minutes (`health
+      coordinators the new lines of the health report every 5 minutes (`health
       --to-coordinators`) and shows why a run failed, adds a queue item when a new stable Rust release
       is newer than a project's pin, and keeps every checkout's state
       current. The page shows each host's load and

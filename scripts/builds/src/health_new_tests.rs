@@ -98,7 +98,8 @@ fn a_first_run_marks_every_line() {
 fn each_caller_keeps_its_own_record() {
     let scratch = crate::testing::Scratch::new("health-new");
     assert!(read(&scratch.dir, "a1").unwrap().is_empty());
-    write(&scratch.dir, "a1", &[finding("item #1 last moved 5m ago")]).unwrap();
+    let written = [finding("item #1 last moved 5m ago")];
+    write(&scratch.dir, "a1", written.iter()).unwrap();
     assert_eq!(
         read(&scratch.dir, "a1").unwrap(),
         vec![key("item #1 last moved 9m ago")]

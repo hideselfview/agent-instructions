@@ -1,7 +1,7 @@
 //! The daemon's health runs for the coordinators: every 5 minutes it runs
 //! `builds health --to-coordinators` (health.rs), which sends each project's
-//! coordinator the report when something needs action (coordinator.rs), and
-//! records when it sent one (`health_new::write_sent_at`). A daemon that
+//! coordinator the new lines of its report (coordinator.rs), and records when
+//! it sent some (`health_new::write_sent_at`). A daemon that
 //! restarts waits until 5 minutes after the last such record.
 //! health judges how long work has waited, so the time between reports is
 //! what the schedule sets, and no event stands for it.
@@ -25,7 +25,7 @@ use crate::fail;
 use crate::fail::{Context, Result};
 use crate::output::note;
 
-/// How often the daemon sends the coordinators the health report.
+/// How often the daemon runs health for the coordinators.
 pub const EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// How long the daemon waits before its first run: until `EVERY` after the

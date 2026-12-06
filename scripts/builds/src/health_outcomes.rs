@@ -8,8 +8,6 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
-
 use crate::fail::Result;
 use crate::lists::derive::{FLOW_DAYS, item_times};
 use crate::lists::{How, Lists, Record};
@@ -34,15 +32,23 @@ pub fn history_start(now: i64) -> i64 {
 }
 
 /// One measure as a line, and whether it is far from its usual value.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Measure {
+    /// What the line is about, in words that stay while only its numbers
+    /// move: what is measured and, for a line of several readings, which of
+    /// them are far.
+    pub identity: String,
     pub text: String,
     pub far: bool,
 }
 
 impl Measure {
-    fn new(text: String, far: bool) -> Measure {
-        Measure { text, far }
+    fn new(identity: impl Into<String>, text: String, far: bool) -> Measure {
+        Measure {
+            identity: identity.into(),
+            text,
+            far,
+        }
     }
 }
 
@@ -130,6 +136,7 @@ pub fn flow_measures(flow: &Flow, now: i64) -> Vec<Measure> {
     let mut out = Vec::new();
     out.push(match today_median {
         Some(took) => Measure::new(
+            "start to landing in the last day",
             format!(
                 "start to landing: {} for the {} landed in the last day; usual {}",
                 duration(took),
@@ -139,6 +146,7 @@ pub fn flow_measures(flow: &Flow, now: i64) -> Vec<Measure> {
             far_time(took, usual),
         ),
         None => Measure::new(
+            "start to landing in the last day",
             format!(
                 "start to landing: nothing landed in the last day; usual {}",
                 usual_time(usual)
@@ -156,6 +164,7 @@ pub fn flow_measures(flow: &Flow, now: i64) -> Vec<Measure> {
     };
     let (last_week, week_before) = (in_week(0, 7), in_week(7, 14));
     out.push(Measure::new(
+        "landed per day",
         format!(
             "landed per day: {} in the last day; usual {usual_per_day:.1}; trend {:.1} a day in the last 7 days, {:.1} in the 7 before",
             today.len(),
@@ -245,7 +254,9 @@ pub fn in_flight_measures(
             ([item], false) => format!("{} ({} {:?})", labels_of(&trees), item.id, item.title),
             (_, false) => format!("{} ({})", labels_of(&trees), ids.join(", ")),
         };
+        // Each part is (which reading it is, its text, whether it is far).
         let mut parts = vec![(
+            "age".to_string(),
             format!(
                 "{} old; usual start to landing {}",
                 duration(age),
@@ -256,6 +267,7 @@ pub fn in_flight_measures(
         for tree in &trees {
             let quiet = now - tree.moved_at;
             parts.push((
+                format!("{}write", prefix(&trees, tree)),
                 format!(
                     "{}no write for {}; usual gap {}",
                     prefix(&trees, tree),
@@ -268,6 +280,7 @@ pub fn in_flight_measures(
                 Ok(commits) => commits,
                 Err(error) => {
                     parts.push((
+                        format!("{}git", prefix(&trees, tree)),
                         format!("{}git could not be read: {error}", prefix(&trees, tree)),
                         true,
                     ));
@@ -277,6 +290,7 @@ pub fn in_flight_measures(
             if let Some(commit) = commits.last {
                 let since = now - commit;
                 parts.push((
+                    format!("{}commit", prefix(&trees, tree)),
                     format!(
                         "{}no commit for {}; usual gap {}",
                         prefix(&trees, tree),
@@ -287,6 +301,7 @@ pub fn in_flight_measures(
                 ));
             }
             parts.push((
+                format!("{}waiting", prefix(&trees, tree)),
                 format!(
                     "{}{} waiting to land; usual {} for a branch that lands",
                     prefix(&trees, tree),
@@ -296,13 +311,19 @@ pub fn in_flight_measures(
                 far_count(commits.waiting, usual_waiting),
             ));
         }
-        let far = parts.iter().any(|(_, far)| *far);
-        let shown: Vec<&str> = parts
+        let far = parts.iter().any(|(_, _, far)| *far);
+        let (readings, shown): (Vec<&str>, Vec<&str>) = parts
             .iter()
-            .filter(|(_, part_far)| *part_far || !far)
-            .map(|(text, _)| text.as_str())
-            .collect();
+            .filter(|(_, _, part_far)| *part_far || !far)
+            .map(|(reading, text, _)| (reading.as_str(), text.as_str()))
+            .unzip();
         out.push(Measure::new(
+            format!(
+                "in flight {} {}: {}",
+                labels_of(&trees),
+                ids.join(", "),
+                readings.join(", ")
+            ),
             format!("in flight: {name}: {}", shown.join("; ")),
             far,
         ));
@@ -378,9 +399,16 @@ pub struct Lane {
     pub name: String,
     /// How long each queued build has waited.
     pub waiting: Vec<i64>,
-    /// How long each running build has run.
-    pub running: Vec<i64>,
+    pub running: Vec<Running>,
     pub usual: Usual,
+}
+
+/// A build that runs in a lane.
+pub struct Running {
+    /// Which build it is: its checkout and its process.
+    pub build: String,
+    /// How long it has run.
+    pub seconds: i64,
 }
 
 /// The builds waiting in each lane and each one's wait, and the builds that
@@ -393,6 +421,7 @@ pub fn lane_measures(lanes: &[Lane]) -> Vec<Measure> {
         }
         let depth = lane.waiting.len() as i64;
         out.push(Measure::new(
+            format!("{}: builds waiting", lane.name),
             format!(
                 "{}: {} waiting; usual {}",
                 lane.name,
@@ -406,6 +435,7 @@ pub fn lane_measures(lanes: &[Lane]) -> Vec<Measure> {
             // build normally spends before it runs.
             let normal = lane.usual.wait.max(lane.usual.build);
             out.push(Measure::new(
+                format!("{}: oldest wait", lane.name),
                 format!(
                     "    {}: oldest build has waited {}; usual wait {}, usual build {}",
                     lane.name,
@@ -416,15 +446,16 @@ pub fn lane_measures(lanes: &[Lane]) -> Vec<Measure> {
                 far_time(*oldest, normal),
             ));
         }
-        for ran in &lane.running {
+        for running in &lane.running {
             out.push(Measure::new(
+                format!("{}: running {}", lane.name, running.build),
                 format!(
                     "    {}: a build has run {}; usual build {}",
                     lane.name,
-                    duration(*ran),
+                    duration(running.seconds),
                     usual_time(lane.usual.build)
                 ),
-                far_time(*ran, lane.usual.build),
+                far_time(running.seconds, lane.usual.build),
             ));
         }
     }
@@ -467,8 +498,9 @@ pub fn review_measures(
     ]
     .into_iter()
     .map(|(what, waiting)| match oldest(waiting) {
-        None => Measure::new(format!("reviews: no {what}"), false),
+        None => Measure::new(what, format!("reviews: no {what}"), false),
         Some(oldest) => Measure::new(
+            what,
             format!(
                 "reviews: {} {what}, the oldest for {}; usual review turnaround {}",
                 waiting.len(),
@@ -485,8 +517,13 @@ pub fn review_measures(
 /// the person takes to answer.
 pub fn stack_measure(opened: &[i64], usual_answer: Option<i64>, now: i64) -> Measure {
     match opened.iter().map(|at| now - at).max() {
-        None => Measure::new("the stack: no question waits on you".to_string(), false),
+        None => Measure::new(
+            "the stack",
+            "the stack: no question waits on you".to_string(),
+            false,
+        ),
         Some(oldest) => Measure::new(
+            "the stack",
             format!(
                 "the stack: {} wait on you, the oldest for {}; usual answer time {}",
                 crate::text::counted(opened.len(), "question", "questions"),
@@ -504,6 +541,7 @@ pub fn memory_measures(latest: &[(String, String)]) -> Vec<Measure> {
         .iter()
         .map(|(host, memory)| {
             Measure::new(
+                format!("{host}: memory pressure {memory}"),
                 format!("{host}: memory pressure {memory}; usual normal"),
                 memory != "normal",
             )

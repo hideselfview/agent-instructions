@@ -2,6 +2,7 @@ use super::*;
 
 fn measure(text: &str, far: bool) -> Measure {
     Measure {
+        identity: text.to_string(),
         text: text.to_string(),
         far,
     }
@@ -228,7 +229,10 @@ fn a_host_under_memory_pressure_prints_a_far_line() {
     let outcomes = read(&places, &loaded, &[store], &quiet_health(now), None, now).unwrap();
     assert_eq!(
         outcomes.far,
-        ["hosts: m1: memory pressure warning; usual normal"]
+        [FarLine {
+            identity: "hosts: m1: memory pressure warning".to_string(),
+            text: "hosts: m1: memory pressure warning; usual normal".to_string(),
+        }]
     );
 }
 

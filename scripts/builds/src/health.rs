@@ -8,9 +8,10 @@
 //!
 //! A text run marks each needs-action line that the same caller's last report
 //! did not print (`health_new`). `--to-coordinators`, which the dashboard's
-//! daemon runs every 5 minutes, sends the report to each project's
-//! coordinator (coordinator.rs) in place of printing it, when it needs
-//! action, marked against that coordinator's last report.
+//! daemon runs every 5 minutes, sends each project's coordinator
+//! (coordinator.rs), in place of printing the report, the far and
+//! needs-action lines that its last report did not have, and nothing when
+//! there are none.
 //!
 //! Health exits 1 when work has stopped moving or another finding needs action.
 
@@ -2029,12 +2030,13 @@ pub fn attach_outcomes(
 ) {
     match crate::health_outcomes_read::read(places, loaded, stores, health, since_from, now) {
         Ok(outcomes) => {
-            health.findings.extend(
-                outcomes
-                    .far
-                    .iter()
-                    .map(|line| Finding::new(FindingKind::Far, Advice::said(line.clone()))),
-            );
+            health.findings.extend(outcomes.far.iter().map(|far| {
+                Finding::identified(
+                    FindingKind::Far,
+                    Advice::said(far.text.clone()),
+                    far.identity.clone(),
+                )
+            }));
             health.outcomes = Some(outcomes);
         }
         Err(error) => health.findings.push(Finding::new(
@@ -2056,9 +2058,8 @@ enum Output {
     Json,
     /// Stops the junk shells, and reads nothing else.
     StopJunk,
-    /// Sends the report to each of these coordinators when something needs
-    /// action, marking the lines that coordinator's last report did not
-    /// print.
+    /// Sends each of these coordinators the far and needs-action lines that
+    /// its last report did not have, when there are any.
     Coordinators(Vec<crate::coordinator::Listening>),
 }
 
@@ -2364,11 +2365,9 @@ fn report(
             health
                 .hosts
                 .push(crate::health_room::verdict(&readings, &work));
-            health.findings.extend(
-                crate::health_room::findings(&readings, &work)
-                    .into_iter()
-                    .map(|advice| Finding::new(FindingKind::Host, advice)),
-            );
+            health
+                .findings
+                .extend(crate::health_room::findings(&readings, &work));
         }
         Err(error) => health.findings.push(Finding::new(
             FindingKind::Host,
@@ -2456,20 +2455,43 @@ fn exit_status(health: &Health) -> Result<()> {
     }
 }
 
-/// The text report of a reading for one caller, and the needs-action lines
-/// it prints.
+/// The text report of a reading for one caller, and the lines of it that the
+/// caller's later reports compare against.
 struct CallerReport {
     /// The views of how work moves first, the findings last.
     lines: Vec<String>,
+    /// The far lines.
+    far: Vec<crate::health_actions::Line>,
     /// The needs-action lines, unmarked.
-    printed: Vec<crate::health_actions::Line>,
+    needs_action: Vec<crate::health_actions::Line>,
+    /// The keys of the far and needs-action lines of the caller's last report.
+    earlier: Vec<String>,
 }
 
 impl CallerReport {
-    /// Records this report as <caller>'s last: the lines a later report marks
-    /// new against, and the time its "since the last check" starts from.
+    /// The far and needs-action lines.
+    fn compared(&self) -> impl Iterator<Item = &crate::health_actions::Line> {
+        self.far.iter().chain(&self.needs_action)
+    }
+
+    /// The far and needs-action lines that the caller's last report did not
+    /// have.
+    fn new_lines(&self) -> Vec<&crate::health_actions::Line> {
+        self.compared()
+            .filter(|line| crate::health_new::is_new(line, &self.earlier))
+            .collect()
+    }
+
+    /// Records the far and needs-action lines as those a later report counts
+    /// new lines against.
+    fn record_lines(&self, tool: &Tool, caller: &str) -> Result<()> {
+        crate::health_new::write(&tool.places.home, caller, self.compared())
+    }
+
+    /// Records this report as <caller>'s last: its lines, and the time its
+    /// "since the last check" starts from.
     fn record(&self, tool: &Tool, caller: &str) -> Result<()> {
-        crate::health_new::write(&tool.places.home, caller, &self.printed)?;
+        self.record_lines(tool, caller)?;
         crate::health_new::write_run_at(&tool.places.home, caller, tool.now)
     }
 }
@@ -2516,31 +2538,49 @@ fn for_caller(
             .unwrap_or_default(),
     );
     let mut rest = lines(&health);
-    let printed = crate::health_actions::printed(&listed(&health.findings));
-    crate::health_new::mark(&mut rest, &printed, &earlier);
+    let needs_action = crate::health_actions::printed(&listed(&health.findings));
+    crate::health_new::mark(&mut rest, &needs_action, &earlier);
     out.extend(rest);
+    let far = health
+        .outcomes
+        .iter()
+        .flat_map(|outcomes| &outcomes.far)
+        .map(|far| crate::health_actions::Line {
+            text: far.line(),
+            identity: Some(format!("far {}", far.identity)),
+        })
+        .collect();
     Ok((
         health,
         CallerReport {
             lines: out,
-            printed,
+            far,
+            needs_action,
+            earlier,
         },
     ))
 }
 
-/// Whether <health> has a line that needs the coordinator: a far line or a
-/// needs-action line. A branch that no worktree or item holds is neither:
-/// the dashboard lists it as leftover work.
-pub fn needs_action(health: &Health) -> bool {
-    health
-        .findings
+/// The message that tells a coordinator of <new>, the lines of its report at
+/// <now> that its last report did not have: each on one line, between a line
+/// that dates them and one that says where the rest is.
+fn message(new: &[&crate::health_actions::Line], now: i64) -> String {
+    let lines: Vec<String> = new
         .iter()
-        .any(|finding| finding.kind != FindingKind::Branch)
+        .map(|line| line.text.lines().collect::<Vec<_>>().join(" "))
+        .collect();
+    format!(
+        "`builds health` at {}\n{}\nRun `builds health` to read the full report.",
+        crate::text::local_clock(now),
+        lines.join("\n")
+    )
 }
 
-/// Sends each of <listening>, the coordinators that listen, its report of
-/// <health> when the report needs action, and records it as that
-/// coordinator's last report. A report that needs nothing goes to nobody.
+/// Sends each of <listening>, the coordinators that listen, the far and
+/// needs-action lines of <health> that its last report did not have, and
+/// records the report as that coordinator's last. A coordinator with no new
+/// line gets nothing; builds still records the lines it has now, so one that
+/// goes away and comes back is new again.
 fn send_reports(
     tool: &Tool,
     health: &Health,
@@ -2552,28 +2592,25 @@ fn send_reports(
     for coordinator in listening {
         let caller = &coordinator.coordinator.session;
         let projects_named = coordinator.projects.join(", ");
-        let (read, report) = for_caller(tool, health.clone(), loaded, projects, caller)?;
-        if !needs_action(&read) {
+        let (_, report) = for_caller(tool, health.clone(), loaded, projects, caller)?;
+        let new = report.new_lines();
+        if new.is_empty() {
+            report.record_lines(tool, caller)?;
             crate::output::say(format!(
-                "nothing needs action, so builds sent the coordinator of {projects_named} nothing"
+                "no line is new, so builds sent the coordinator of {projects_named} nothing"
             ));
             continue;
         }
-        let text = format!(
-            "`builds health` at {} needs action. Act on it as `builds help workflow` HEALTH CHECK says.\n\n{}",
-            local_minute(tool.now),
-            report.lines.join("\n")
-        );
-        match crate::coordinator::send(&sessions, coordinator, &text)? {
+        match crate::coordinator::send(&sessions, coordinator, &message(&new, tool.now))? {
             crate::inbox::Sent::Delivered | crate::inbox::Sent::Queued => {
                 report.record(tool, caller)?;
                 crate::health_new::write_sent_at(&tool.places.home, tool.now)?;
                 crate::output::say(format!(
-                    "sent the coordinator of {projects_named} the report"
+                    "sent the coordinator of {projects_named} the new lines"
                 ));
             }
             crate::inbox::Sent::Gone => crate::output::say(format!(
-                "the coordinator of {projects_named} closed its inbox, so builds sent the report to nobody"
+                "the coordinator of {projects_named} closed its inbox, so builds sent the lines to nobody"
             )),
         }
     }
@@ -2699,41 +2736,84 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_report_that_needs_action_goes_to_the_coordinator_with_its_new_lines_marked() {
-        let scratch = crate::testing::Scratch::new("health-to-coordinator");
-        let tool = scratch.tool(0);
-        let mut health = health(&tool).unwrap();
-        health.findings = vec![Finding::new(
-            FindingKind::Disk,
-            Advice::said("disk: the volume is under its floor".to_string()),
-        )];
+    /// A needs-action finding that says <text>.
+    fn disk(text: &str) -> Finding {
+        Finding::new(FindingKind::Disk, Advice::said(text.to_string()))
+    }
+
+    /// The message that a report of <health> sends the coordinator, without
+    /// the opening that names its projects; None when it sends none.
+    fn sent(scratch: &crate::testing::Scratch, tool: &Tool, health: &Health) -> Option<String> {
+        use std::io::BufRead;
         let socket = scratch.dir.join("c.sock");
-        let inbox = crate::testing::FakeInbox::listen(&socket);
+        // The send ends before this reads, so a send is already waiting to be
+        // accepted, and no send leaves nothing to wait for.
+        let inbox = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        inbox.set_nonblocking(true).unwrap();
         send_reports(
-            &tool,
-            &health,
+            tool,
+            health,
             &Ok(Vec::new()),
             &Ok(Vec::new()),
             &[coordinator_at(&socket)],
         )
         .unwrap();
-        let lines = inbox.received();
+        let accepted = inbox.accept();
+        std::fs::remove_file(&socket).unwrap();
+        let stream = match accepted {
+            Ok((stream, _)) => stream,
+            Err(error) => {
+                assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+                return None;
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        let lines: Vec<String> = std::io::BufReader::new(stream)
+            .lines()
+            .map(|line| line.unwrap())
+            .collect();
         assert_eq!(lines.len(), 1, "{lines:?}");
         let line: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
         let text = line["message"]["content"].as_str().unwrap();
-        assert!(
-            text.starts_with("You coordinate project demo: `builds health` at "),
-            "{text}"
-        );
-        assert!(
-            text.ends_with("needs action:\n    new: disk: the volume is under its floor"),
-            "{text}"
+        Some(
+            text.strip_prefix("You coordinate project demo: ")
+                .unwrap()
+                .to_string(),
+        )
+    }
+
+    #[test]
+    fn a_report_sends_only_its_new_lines_and_nothing_when_none_is_new() {
+        let scratch = crate::testing::Scratch::new("health-to-coordinator");
+        let tool = scratch.tool(0);
+        let mut health = health(&tool).unwrap();
+        let at = crate::text::local_clock(tool.now);
+        let message = |line: &str| {
+            format!("`builds health` at {at}\n{line}\nRun `builds health` to read the full report.")
+        };
+        health.findings = vec![disk("disk: the volume is under its floor")];
+        assert_eq!(
+            sent(&scratch, &tool, &health),
+            Some(message("disk: the volume is under its floor"))
         );
         assert_eq!(
             crate::health_new::read_run_at(&tool.places.home, "coordinator-session").unwrap(),
             Some(tool.now),
             "the report is the coordinator's last"
+        );
+        assert_eq!(sent(&scratch, &tool, &health), None, "only repeated lines");
+        health.findings.push(disk("disk: another volume\nis full"));
+        assert_eq!(
+            sent(&scratch, &tool, &health),
+            Some(message("disk: another volume is full"))
+        );
+        health.findings.clear();
+        assert_eq!(sent(&scratch, &tool, &health), None);
+        health.findings = vec![disk("disk: the volume is under its floor")];
+        assert_eq!(
+            sent(&scratch, &tool, &health),
+            Some(message("disk: the volume is under its floor")),
+            "a line that comes back is new"
         );
     }
 
@@ -2746,22 +2826,7 @@ mod tests {
             FindingKind::Branch,
             Advice::said("a branch no worktree holds".to_string()),
         )];
-        let socket = scratch.dir.join("c.sock");
-        let inbox = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        inbox.set_nonblocking(true).unwrap();
-        send_reports(
-            &tool,
-            &health,
-            &Ok(Vec::new()),
-            &Ok(Vec::new()),
-            &[coordinator_at(&socket)],
-        )
-        .unwrap();
-        assert_eq!(
-            inbox.accept().unwrap_err().kind(),
-            std::io::ErrorKind::WouldBlock,
-            "nobody connected to the coordinator's inbox"
-        );
+        assert_eq!(sent(&scratch, &tool, &health), None);
         assert_eq!(
             crate::health_new::read_run_at(&tool.places.home, "coordinator-session").unwrap(),
             None

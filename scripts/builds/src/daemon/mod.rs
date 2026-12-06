@@ -2,7 +2,7 @@
 //! killed. It follows every checkout (model.rs), reads the sizes that commands
 //! record for the build volume's folders (sizes.rs) and never watches the
 //! volume, serves the page (http.rs) on 127.0.0.1, sends the coordinators the
-//! health report every 5 minutes (coordinators.rs), and answers commands'
+//! new health lines every 5 minutes (coordinators.rs), and answers commands'
 //! questions on <root>/.builds-daemon/socket, one daemon per root.
 //!
 //! A question is one JSON line, a `Question`; the answer one JSON line, a

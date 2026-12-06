@@ -14,7 +14,7 @@ use crate::card_state::Stretch;
 use crate::fail::Result;
 use crate::health::Health;
 use crate::health_outcomes::{
-    BuildRun, Commits, Flow, InFlight, Lane, Measure, Usual, Worktree, flow_measures,
+    BuildRun, Commits, Flow, InFlight, Lane, Measure, Running, Usual, Worktree, flow_measures,
     history_start, in_flight_measures, lane_measures, median, memory_measures, review_measures,
     stack_measure, usual_gap,
 };
@@ -33,20 +33,36 @@ struct Section {
     measures: Vec<Measure>,
 }
 
+/// The line of a measure far from its usual value, with the section it
+/// belongs to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FarLine {
+    /// What the line is about (`Measure::identity`), within its section.
+    pub identity: String,
+    pub text: String,
+}
+
 /// What `builds health` prints about how work moves, and the dashboard's
 /// health reading carries: each measure far from its usual value, one line
 /// for each project about now, and one for each project about what changed
 /// since the caller's last run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outcomes {
-    /// Each far measure, with the section it belongs to.
-    pub far: Vec<String>,
+    /// Each far measure.
+    pub far: Vec<FarLine>,
     /// One line for each project.
     pub now: Vec<String>,
     /// When the window of `since` began, seconds since 1970.
     pub since_from: i64,
     /// One line for each project.
     pub since: Vec<String>,
+}
+
+impl FarLine {
+    /// The line as `builds health` prints it.
+    pub fn line(&self) -> String {
+        format!("far from usual: {}", self.text)
+    }
 }
 
 impl Outcomes {
@@ -65,7 +81,10 @@ impl Outcomes {
                     .measures
                     .iter()
                     .filter(|m| m.far)
-                    .map(|measure| format!("{}: {}", section.title, measure.text.trim_start()))
+                    .map(|measure| FarLine {
+                        identity: format!("{}: {}", section.title, measure.identity),
+                        text: format!("{}: {}", section.title, measure.text.trim_start()),
+                    })
             })
             .collect();
         Outcomes {
@@ -86,7 +105,7 @@ impl Outcomes {
                 .map(|line| format!("{label}: {line}"))
                 .collect::<Vec<_>>()
         };
-        let mut out = labeled("far from usual", &self.far);
+        let mut out: Vec<String> = self.far.iter().map(FarLine::line).collect();
         out.extend(labeled("now", &self.now));
         out.extend(labeled("since the last check", &self.since));
         out
@@ -182,7 +201,7 @@ fn lane_runs(places: &Places, repo: &str, lane: &str, since: i64) -> Result<Vec<
 /// The lanes of <health>: each lane's queued builds and the builds that hold
 /// its checkouts, with what is usual in the lane.
 fn lanes(places: &Places, health: &Health, now: i64) -> Result<Vec<Lane>> {
-    let mut by_lane: BTreeMap<(String, String), (Vec<i64>, Vec<i64>)> = BTreeMap::new();
+    let mut by_lane: BTreeMap<(String, String), (Vec<i64>, Vec<Running>)> = BTreeMap::new();
     for queue in &health.queues {
         by_lane
             .entry((queue.repo.clone(), queue.lane.word().to_string()))
@@ -196,7 +215,10 @@ fn lanes(places: &Places, health: &Health, now: i64) -> Result<Vec<Lane>> {
                 .entry((lock.repo.clone(), lock.lane.word().to_string()))
                 .or_default()
                 .1
-                .push(holder.minutes * 60);
+                .push(Running {
+                    build: format!("{} pid {}", lock.checkout, holder.pid),
+                    seconds: holder.minutes * 60,
+                });
         }
     }
     by_lane
