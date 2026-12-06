@@ -200,6 +200,49 @@ fn two_builds_that_wait_at_once_each_add_a_checkout_of_their_own() {
 }
 
 #[test]
+fn a_waiting_build_adds_a_checkout_once_a_hosts_cores_free_up() {
+    let world = World::new("size-wait-cores", "m1:app-1\n");
+    let (said, heard) = channel();
+    let free = world.build_on_thread(said);
+    assert_eq!(
+        heard.recv_timeout(Duration::from_secs(30)).unwrap(),
+        "m1:app-1"
+    );
+    // Every core of m1 is reserved.
+    let busy = world.reserve("m1", 10);
+    let queue = Queue::of(&world.places, "demo", Lane::ANDROID);
+    let (ticket, _) = queue.join(Where::Anywhere, 4).unwrap();
+    let ledger = crate::reservations::dir_of(&world.places);
+    let (looked, looks) = channel();
+    let (places, ssh) = (world.places.clone(), world.ssh.clone());
+    let waiting = queue.clone();
+    let name = ticket.name.clone();
+    std::thread::spawn(move || {
+        let at = RepoLane {
+            places: &places,
+            ssh: &ssh,
+            repo: "demo",
+            lane: Lane::ANDROID,
+        };
+        waiting
+            .wait_for_turn_watching(&name, &Default::default(), &[ledger], || {
+                looked.send(super::grow(at, 0, NOW)?).unwrap();
+                Ok(())
+            })
+            .unwrap();
+    });
+    let first = looks.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(matches!(first, Grew::NoHost { .. }), "no host has room");
+    drop(busy);
+    // The ledger's folder changed: the wait looks again and adds one.
+    let second = looks.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(matches!(second, Grew::Added), "the cores freed up");
+    assert_eq!(world.entries(), ["m1:app-1", "m1:builds-android-1"]);
+    free.send(()).unwrap();
+    drop(ticket);
+}
+
+#[test]
 fn a_lane_at_its_cap_or_a_host_with_no_room_gets_no_checkout() {
     let full: String = (1..=LANE_CAP).map(|n| format!("m1:app-{n}\n")).collect();
     let world = World::new("size-cap", &full);
@@ -575,6 +618,16 @@ fn grow_here_while_a_build_holds_the_lane(
     probes: Vec<std::result::Result<Probe, String>>,
     rooms: &std::cell::Cell<usize>,
 ) -> (Option<Vec<String>>, Vec<String>) {
+    grow_here_cleaning(world, probes, rooms, Cleaning::May)
+}
+
+/// `grow_here_while_a_build_holds_the_lane` with <cleaning> for the call.
+fn grow_here_cleaning(
+    world: &World,
+    probes: Vec<std::result::Result<Probe, String>>,
+    rooms: &std::cell::Cell<usize>,
+    cleaning: Cleaning,
+) -> (Option<Vec<String>>, Vec<String>) {
     let (said, heard) = channel();
     let free = world.build_on_thread(said);
     heard.recv_timeout(Duration::from_secs(30)).unwrap();
@@ -611,7 +664,7 @@ fn grow_here_while_a_build_holds_the_lane(
         30 << 20,
         NOW,
         "1 build waited for the android lane's 1 checkout",
-        Room::Required,
+        (Room::Required, cleaning),
         &here,
     )
     .unwrap();
@@ -680,6 +733,22 @@ fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
         Grew::Added
     ));
     free.send(()).unwrap();
+}
+
+#[test]
+fn a_look_while_waiting_runs_no_cleanup_when_this_macs_disk_is_short() {
+    let world = World::new("size-here-no-cleaning", "m1:app-1\n");
+    let _busy = world.reserve("m1", 10);
+    let rooms = std::cell::Cell::new(0);
+    let (did, added) = grow_here_cleaning(
+        &world,
+        vec![this_mac(14, 6.0, 33 << 20), this_mac(14, 6.0, 60 << 20)],
+        &rooms,
+        Cleaning::Not,
+    );
+    assert!(did.is_some(), "{did:?}");
+    assert!(added.is_empty());
+    assert_eq!(rooms.get(), 0);
 }
 
 #[test]
@@ -891,7 +960,7 @@ fn this_mac_takes_a_checkout_for_an_empty_lane_though_every_core_is_reserved() {
         30 << 20,
         NOW,
         reason,
-        Room::Required,
+        (Room::Required, Cleaning::May),
         &here,
     )
     .unwrap();
@@ -902,7 +971,7 @@ fn this_mac_takes_a_checkout_for_an_empty_lane_though_every_core_is_reserved() {
         30 << 20,
         NOW,
         reason,
-        Room::Optional,
+        (Room::Optional, Cleaning::May),
         &here,
     )
     .unwrap();
@@ -915,7 +984,7 @@ fn a_build_of_an_empty_lane_fails_naming_each_host_that_lacks_disk() {
     let world = World::new("size-empty-nodisk", "");
     // m1 has 10 GiB free under a 30 GiB floor; this Mac lacks disk too.
     world.host_has(10, 2.0, 10 << 20);
-    let here = |_: &str, room: Room| -> Result<Option<Vec<String>>> {
+    let here = |_: &str, room: Room, _: Cleaning| -> Result<Option<Vec<String>>> {
         assert!(room == Room::Optional);
         Ok(Some(vec!["this Mac has 5 GiB free".to_string()]))
     };

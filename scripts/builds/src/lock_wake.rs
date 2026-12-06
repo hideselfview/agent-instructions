@@ -61,6 +61,11 @@ impl Wake {
         unreachable!("Wake::new fails off macOS")
     }
 
+    #[cfg(not(target_os = "macos"))]
+    pub fn watch_folder(&self, _folder: &std::path::Path) -> Result<std::os::fd::OwnedFd> {
+        unreachable!("Wake::new fails off macOS")
+    }
+
     /// Starts a wait for <signal> and the stop signals, counted from now on.
     #[cfg(target_os = "macos")]
     pub fn new(signal: libc::c_int) -> Result<Wake> {
@@ -186,7 +191,8 @@ impl Wake {
         while self.message().is_some() {}
     }
 
-    /// Blocks until a signal came or a thread reported.
+    /// Blocks until a signal came, a thread reported or a folder from
+    /// `watch_folder` changed.
     #[cfg(target_os = "macos")]
     pub fn wait(&self) -> Result<Woke> {
         // Room for every signal the kqueue counts and the pipe.
@@ -204,6 +210,36 @@ impl Wake {
             .iter()
             .any(|event| event.filter == libc::EVFILT_READ);
         Ok(Woke { ready })
+    }
+
+    /// Makes `wait` return when an entry is added, removed or renamed in
+    /// <folder>, which exists, for as long as the descriptor returned lives.
+    #[cfg(target_os = "macos")]
+    pub fn watch_folder(&self, folder: &std::path::Path) -> Result<std::os::fd::OwnedFd> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(folder.as_os_str().as_bytes())
+            .map_err(|_| crate::fail::Fail::Message(format!("{} holds a NUL", folder.display())))?;
+        // SAFETY: open returns a new descriptor or -1.
+        let fd = unsafe { libc::open(path.as_ptr(), libc::O_EVTONLY | libc::O_CLOEXEC) };
+        if fd < 0 {
+            fail!(
+                "watching {}: {}",
+                folder.display(),
+                std::io::Error::last_os_error()
+            );
+        }
+        // SAFETY: fd is a descriptor this function just opened.
+        let folder_fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+        self.kqueue
+            .change(&[event(
+                folder_fd.as_raw_fd() as usize,
+                libc::EVFILT_VNODE,
+                libc::EV_ADD | libc::EV_CLEAR,
+                libc::NOTE_WRITE | libc::NOTE_DELETE | libc::NOTE_RENAME | libc::NOTE_LINK,
+            )])
+            .context(|| format!("watching {}", folder.display()))?;
+        Ok(folder_fd)
     }
 
     /// The next report: the wait it is for and what its thread got.
@@ -362,30 +398,8 @@ impl Change {
     /// Starts watching <folder>, which exists, for entries added, removed or
     /// renamed in it.
     pub fn start(folder: &std::path::Path) -> Result<Change> {
-        use std::os::fd::{AsRawFd, FromRawFd};
-        use std::os::unix::ffi::OsStrExt;
         let wake = Wake::new(libc::SIGUSR2)?;
-        let path = std::ffi::CString::new(folder.as_os_str().as_bytes())
-            .map_err(|_| crate::fail::Fail::Message(format!("{} holds a NUL", folder.display())))?;
-        // SAFETY: open returns a new descriptor or -1.
-        let fd = unsafe { libc::open(path.as_ptr(), libc::O_EVTONLY | libc::O_CLOEXEC) };
-        if fd < 0 {
-            fail!(
-                "watching {}: {}",
-                folder.display(),
-                std::io::Error::last_os_error()
-            );
-        }
-        // SAFETY: fd is a descriptor this function just opened.
-        let folder_fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
-        wake.kqueue
-            .change(&[event(
-                folder_fd.as_raw_fd() as usize,
-                libc::EVFILT_VNODE,
-                libc::EV_ADD | libc::EV_CLEAR,
-                libc::NOTE_WRITE | libc::NOTE_DELETE | libc::NOTE_RENAME | libc::NOTE_LINK,
-            )])
-            .context(|| format!("watching {}", folder.display()))?;
+        let folder_fd = wake.watch_folder(folder)?;
         Ok(Change {
             wake,
             _folder: folder_fd,

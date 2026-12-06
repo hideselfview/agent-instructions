@@ -3153,8 +3153,15 @@ fn build_lane(
             && steps.iter().any(|step| step.window.is_some()),
     };
     let owner = request.owner;
-    let here = |reason: &str, room| {
-        crate::lane_size::place_on_this_mac(tool, &ssh, repo, lane, floor_kib, (reason, room))
+    let here = |reason: &str, room, cleaning| {
+        crate::lane_size::place_on_this_mac(
+            tool,
+            &ssh,
+            repo,
+            lane,
+            floor_kib,
+            (reason, room, cleaning),
+        )
     };
     let growth = lock::Growth {
         floor_kib,

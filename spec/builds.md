@@ -351,7 +351,11 @@ The spec uses these words:
   explicit full run, and a step that only CI runs.
 - App builds run in app checkouts that builds hands to no agent. builds adds app
   checkouts while builds wait, on the host with the most unreserved cores
-  (another Mac before this Mac on a tie), and removes a checkout only when its
+  (another Mac before this Mac on a tie). A build that joins a lane's queue and
+  must wait looks for room at once, and looks again whenever a build's cores
+  free up or a cleanup ends, so a lane adds a checkout when that room appears
+  while builds wait, not only when a build joins. Only the look at joining runs
+  the cleanup for this Mac's disk. builds removes a checkout only when its
   host's disk is under the floor, or this Mac's disk lacks a new checkout's
   room, the one no build used for longest first, keeping each lane's last. When
   no host can take a checkout and this Mac has the cores but not the disk for

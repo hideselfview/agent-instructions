@@ -5,7 +5,11 @@
 //!
 //! App checkouts are one pool that the lanes share: the checkouts follow the
 //! waiting builds. A build that joins a lane's queue and has to wait adds a
-//! checkout (`grow`): on the host with the most unreserved cores, of those
+//! checkout (`grow`), and each build that keeps waiting tries again whenever
+//! the reservation ledger's folder or the cleanup's folder changes: a build's
+//! cores freed, a cleanup ended (queue.rs `wait_for_turn_watching`). Only the
+//! first look may run the cleanup for this Mac's disk (`Cleaning`). `grow` adds one only while the queue has more waiting
+//! builds than the lane has checkouts: on the host with the most unreserved cores, of those
 //! with room for the lane's build step, disk free above the floor by one
 //! checkout of the lane, and fewer than `HOST_CAP` app checkouts, while the
 //! lane has fewer than `LANE_CAP`. A host's unreserved cores are the ones no
@@ -85,6 +89,16 @@ pub enum Room {
     /// Any host takes it: the lane has no checkout, and a build's steps wait
     /// in line for cores whichever host the checkout is on.
     Optional,
+}
+
+/// Whether `grow_here` may run the cleanup when this Mac is short of disk for
+/// a checkout. A build that joins the queue may. A build that looks again
+/// because room may have appeared (`lock.rs` `look_for_room`) may not, since
+/// the cleanup takes minutes and the build must keep watching for its turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cleaning {
+    May,
+    Not,
 }
 
 /// A host that may take a checkout: what `fitting_hosts` returns for it.
@@ -296,8 +310,21 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
         repo,
         lane,
     } = at;
-    let probes = host::probe_all(places, ssh, host::read_remote(places)?);
     let queue = Queue::of(places, repo, lane);
+    // A look with no demand asks no host: a build looks at every change that
+    // may have made room, and asking takes a second or more. The demand is
+    // read again under the lane's guard below.
+    if !empty {
+        match demand(&queue, lane)? {
+            Demand::Waits(_) => {}
+            Demand::None => return Ok(Grew::Unneeded),
+            Demand::AtCap(said) => {
+                note(format!("{repo}'s {said}, so builds adds none"));
+                return Ok(Grew::Unneeded);
+            }
+        }
+    }
+    let probes = host::probe_all(places, ssh, host::read_remote(places)?);
     let needed = |queue: &Queue| -> Result<Demand> {
         if empty {
             Ok(Demand::Waits(format!(
@@ -489,7 +516,8 @@ pub struct Here<'a> {
 /// checkout: so one Mac never idles while every build of the lane waits on another. This Mac
 /// takes one only with disk above <floor_kib> by one checkout of the lane;
 /// when it lacks that, `Here::make_room` deletes what the floor may delete
-/// until it has that, once, and waits for the deletion to end. The checkout is recorded as builds' own, <now> is the time the record gives, in
+/// until it has that, once, and waits for the deletion to end, unless
+/// <cleaning> says it may not. The checkout is recorded as builds' own, <now> is the time the record gives, in
 /// seconds since 1970. Returns why this Mac takes none when it should have
 /// taken one, and None when it added one or none was needed.
 pub fn grow_here(
@@ -497,7 +525,7 @@ pub fn grow_here(
     floor_kib: u64,
     now: i64,
     reason: &str,
-    room: Room,
+    (room, cleaning): (Room, Cleaning),
     here: &Here,
 ) -> Result<Option<Vec<String>>> {
     let RepoLane {
@@ -532,7 +560,7 @@ pub fn grow_here(
             }
             Err(_) => false,
         };
-        if short_of_disk && !made_room {
+        if short_of_disk && !made_room && cleaning == Cleaning::May {
             made_room = true;
             (here.make_room)(needed_kib)?;
             probe = (here.probe)();
@@ -1152,7 +1180,7 @@ pub fn place_on_this_mac(
     repo: &str,
     lane: Lane,
     floor_kib: u64,
-    (reason, room): (&str, Room),
+    (reason, room, cleaning): (&str, Room, Cleaning),
 ) -> Result<Option<Vec<String>>> {
     let places = &tool.places;
     let at = crate::lane_size::RepoLane {
@@ -1178,7 +1206,7 @@ pub fn place_on_this_mac(
             floor_kib,
             crate::app_timing::now(),
             reason,
-            room,
+            (room, cleaning),
             &here,
         )?,
     };

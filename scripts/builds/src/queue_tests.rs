@@ -228,7 +228,7 @@ fn a_signal_between_reading_the_order_and_waiting_is_not_lost() {
     std::thread::spawn(move || {
         let mut sent = false;
         waiting
-            .wait_for_turn_with(&name, &Default::default(), || {
+            .wait_for_turn_with(&name, &Default::default(), None, || {
                 // The order changes and its signal comes in the gap: the wait
                 // on the second ticket is already started, no event waited
                 // for yet.
@@ -539,7 +539,7 @@ fn a_live_ticket_of_an_earlier_builds_is_a_build_to_wait_behind() {
     let name = mine.name.clone();
     std::thread::spawn(move || {
         let result = waiting
-            .wait_for_turn_with(&name, &Default::default(), || {
+            .wait_for_turn_with(&name, &Default::default(), None, || {
                 let _ = reached.send(());
             })
             .map_err(|_| "wait failed");
@@ -689,4 +689,43 @@ fn an_agents_checkout_is_the_pools_again_when_its_session_ends() {
     assert_eq!(queue.pool_size().unwrap(), 1);
     crate::app_owner::tests::end_session(&scratch, "agent");
     assert_eq!(queue.pool_size().unwrap(), 2);
+}
+
+#[test]
+fn a_waiting_build_checks_again_when_a_watched_folder_changes_until_its_turn() {
+    let scratch = Scratch::new("queue-checks");
+    let queue = queue(&scratch);
+    let watched = scratch.dir.join("watched");
+    std::fs::create_dir(&watched).unwrap();
+    let (holder, _) = queue.join(Where::Anywhere, 4).unwrap();
+    let (last, _) = queue.join(Where::Anywhere, 4).unwrap();
+    let waiting = queue.clone();
+    let name = last.name.clone();
+    let folders = vec![watched.clone()];
+    let (checked, checks) = channel();
+    let (done, finished) = channel();
+    std::thread::spawn(move || {
+        waiting
+            .wait_for_turn_watching(&name, &Default::default(), &folders, || {
+                checked.send(()).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        done.send(()).unwrap();
+    });
+    checks
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the wait checks before its first read");
+    assert!(
+        checks.recv_timeout(SETTLE).is_err(),
+        "nothing changed, so the wait checks no more"
+    );
+    std::fs::write(watched.join("reservation"), "").unwrap();
+    checks
+        .recv_timeout(Duration::from_secs(10))
+        .expect("an entry added to a watched folder makes the wait check");
+    assert!(finished.try_recv().is_err(), "the holder still holds");
+    drop(holder);
+    finished.recv_timeout(Duration::from_secs(10)).unwrap();
+    drop(last);
 }

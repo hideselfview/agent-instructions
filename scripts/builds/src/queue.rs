@@ -319,6 +319,10 @@ pub fn guard_at(path: &Path) -> Result<Guard> {
     Ok(Guard { _lock: lock })
 }
 
+/// What a wait watches and does at each change (`wait_for_turn_watching`):
+/// the folders, and the check that runs before each read of the line.
+type Watching<'a> = (&'a [PathBuf], &'a mut dyn FnMut() -> Result<()>);
+
 impl Queue {
     pub fn of(places: &Places, repo: &str, lane: Lane) -> Queue {
         Queue::in_repo_dir(&places.root.join(repo), places.claude_sessions(), lane)
@@ -729,7 +733,23 @@ impl Queue {
     /// A lane's reads take a state use for each round (install_gate.rs
     /// `while_queued`), as <queued> says, which ends before it waits.
     pub fn wait_for_turn(&self, mine: &str, queued: &crate::install_gate::Queued) -> Result<()> {
-        self.wait_for_turn_with(mine, queued, || {})
+        self.wait_for_turn_with(mine, queued, None, || {})
+    }
+
+    /// `wait_for_turn` that also calls <check> before each read of the order,
+    /// and so each time something in the folders <watching> changed: where
+    /// builds changes what a waiting build looks for, such as the room for
+    /// another checkout (a build's cores freed, a cleanup's disk). <check>
+    /// runs before the order is read, so what it changes in the set or the
+    /// line is read at once.
+    pub fn wait_for_turn_watching(
+        &self,
+        mine: &str,
+        queued: &crate::install_gate::Queued,
+        watching: &[PathBuf],
+        mut check: impl FnMut() -> Result<()>,
+    ) -> Result<()> {
+        self.wait_for_turn_with(mine, queued, Some((watching, &mut check)), || {})
     }
 
     /// `wait_for_turn`, calling <after_read> once the order is read and the
@@ -739,12 +759,20 @@ impl Queue {
         &self,
         mine: &str,
         queued: &crate::install_gate::Queued,
+        mut watching: Option<Watching>,
         mut after_read: impl FnMut(),
     ) -> Result<()> {
         route_repoint_signal();
         // Before the first read: a signal sent for a change this read
         // misses is counted from here on.
         let wake = Wake::new(libc::SIGUSR1)?;
+        // Kept open for the whole wait: a descriptor's close ends its watch.
+        let mut _folders = Vec::new();
+        if let Some((folders, _)) = &watching {
+            for folder in *folders {
+                _folders.push(wake.watch_folder(folder)?);
+            }
+        }
         let shared = Arc::new(Mutex::new(Shared {
             current: std::collections::HashSet::new(),
             open: true,
@@ -758,6 +786,9 @@ impl Queue {
                     "waited for its turn in {}",
                     self.dir.display()
                 ))?;
+                if let Some((_, check)) = watching.as_mut() {
+                    check()?;
+                }
                 let round = queued.round()?;
                 let order = self.order()?;
                 let Some(at) = order.iter().position(|name| name == mine) else {

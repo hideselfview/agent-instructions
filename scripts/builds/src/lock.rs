@@ -1640,16 +1640,28 @@ fn acquire(
                 "{ahead} ahead in {repo}'s {} app queue",
                 lane.word()
             ));
-            if let Some(growth) = grows {
-                growth.fall_back(crate::lane_size::grow(
-                    at,
-                    growth.floor_kib,
-                    crate::app_timing::now(),
-                )?)?;
-            }
         }
         drop(round);
-        queue.wait_for_turn(&ticket.name, queued)?;
+        match grows {
+            // Room for another checkout appears while the build waits: a
+            // build's cores free up (the ledger's folder changes) or a cleanup
+            // ends (it records itself in the daemon's folder). The wait looks
+            // for room when the build joins and at each such change.
+            Some(growth) => {
+                let folders = [crate::reservations::dir_of(places), places.daemon_dir()];
+                for folder in &folders {
+                    std::fs::create_dir_all(folder)
+                        .context(|| format!("creating {}", folder.display()))?;
+                }
+                let mut cleaning = crate::lane_size::Cleaning::May;
+                queue.wait_for_turn_watching(&ticket.name, queued, &folders, || {
+                    let looked = look_for_room(at, &growth, cleaning);
+                    cleaning = crate::lane_size::Cleaning::Not;
+                    looked
+                })?;
+            }
+            None => queue.wait_for_turn(&ticket.name, queued)?,
+        }
         let name = ticket.name.clone();
         let Taken::Locked(lock, checkout, round) =
             take_free_lock(at, takes, (&queue, queued), Wait::Line(&name), owner, hosts)?
@@ -1658,6 +1670,22 @@ fn acquire(
         };
         return Ok(((Some(ticket), lock, checkout), round));
     }
+}
+
+/// A waiting build's look for room to add a checkout of <at>'s lane: on a
+/// host, or on this Mac when no host takes one (`Growth::fall_back`), with the
+/// cleanup as <cleaning> says. Adds none when the lane's queue needs none
+/// (lane_size.rs `grow`).
+fn look_for_room(
+    at: RepoLane,
+    growth: &Growth,
+    cleaning: crate::lane_size::Cleaning,
+) -> Result<()> {
+    growth.fall_back(
+        crate::lane_size::grow(at, growth.floor_kib, crate::app_timing::now())?,
+        cleaning,
+    )?;
+    Ok(())
 }
 
 /// <checkout>'s own lock among <repo>'s app locks for <lane>, waiting until
@@ -1766,7 +1794,11 @@ pub fn take(
 /// What a caller does when builds wait and no host can take a checkout: it
 /// is given why the build waits and whether this Mac needs cores for the
 /// checkout, and returns what this Mac lacks, none when it added one.
-pub type PlaceHere<'a> = &'a dyn Fn(&str, crate::lane_size::Room) -> Result<Option<Vec<String>>>;
+pub type PlaceHere<'a> = &'a dyn Fn(
+    &str,
+    crate::lane_size::Room,
+    crate::lane_size::Cleaning,
+) -> Result<Option<Vec<String>>>;
 
 /// How a build that has to wait asks for another app checkout: the free-disk
 /// floor a host keeps above (lane_size.rs `grow`), and, for a caller that can
@@ -1783,7 +1815,11 @@ impl Growth<'_> {
     /// no host could take a checkout, it asks this Mac to, if its caller can
     /// make one here, on the room terms the hosts had. Returns what every
     /// host lacked when no checkout was added, and nothing otherwise.
-    fn fall_back(&self, grew: crate::lane_size::Grew) -> Result<Vec<String>> {
+    fn fall_back(
+        &self,
+        grew: crate::lane_size::Grew,
+        cleaning: crate::lane_size::Cleaning,
+    ) -> Result<Vec<String>> {
         let crate::lane_size::Grew::NoHost {
             reason,
             mut lacks,
@@ -1793,7 +1829,7 @@ impl Growth<'_> {
             return Ok(Vec::new());
         };
         if let Some(here) = self.here {
-            match here(&reason, room)? {
+            match here(&reason, room, cleaning)? {
                 None => return Ok(Vec::new()),
                 Some(more) => lacks.extend(more),
             }
@@ -1980,7 +2016,10 @@ fn take_in(
     {
         // The lane lost its checkouts (builds removes an idle one), so the
         // build adds one as a waiting build does, on any host with the disk.
-        lacks = growth.fall_back(crate::lane_size::grow_empty(at, growth.floor_kib, now)?)?;
+        lacks = growth.fall_back(
+            crate::lane_size::grow_empty(at, growth.floor_kib, now)?,
+            crate::lane_size::Cleaning::May,
+        )?;
     }
     let has_one = places
         .app_checkouts_of(repo, lane)?
