@@ -401,6 +401,19 @@ fn host_load_measures(rows: &[(String, i64, i64)], clock: Clock) -> Vec<Measure>
         .collect()
 }
 
+/// The usual review turnaround of <db>'s project at <now>: the median seconds
+/// from a review run to its last settle, over the history the usual values
+/// come from; None when it records none.
+pub fn usual_turnaround(db: &rusqlite::Connection, now: i64) -> Result<Option<i64>> {
+    let turnarounds = crate::review::record::turnarounds_since(db, history_start(now))?;
+    Ok(median(
+        &turnarounds
+            .iter()
+            .map(|(_, secs)| *secs)
+            .collect::<Vec<_>>(),
+    ))
+}
+
 /// The views at <now>. <since_from> is when the caller's last run was, or
 /// None for a caller with no earlier run, which gets the last hour.
 pub fn read(
@@ -465,16 +478,10 @@ pub fn read(
         let flying = in_flight(&project, health)?;
         let mut measures = in_flight_measures(&flying, &flow, gap, now);
         let waits = crate::review::judge_told::waits(&project.conn)?;
-        let turnarounds = crate::review::record::turnarounds_since(&project.conn, from)?;
         measures.extend(review_measures(
             &waits.settle,
             &waits.answer,
-            median(
-                &turnarounds
-                    .iter()
-                    .map(|(_, secs)| *secs)
-                    .collect::<Vec<_>>(),
-            ),
+            usual_turnaround(&project.conn, now)?,
             now,
         ));
         measures.push(stack_measure(

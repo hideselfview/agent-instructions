@@ -19,7 +19,7 @@ use crate::db::Sql;
 use crate::fail::Result;
 use crate::listener::{self, Role};
 use crate::review::judge::Judge;
-use crate::review::{judge_told, record};
+use crate::review::judge_told;
 
 /// A judge cannot work once it has given no verdict for this many times the
 /// usual review turnaround.
@@ -65,12 +65,7 @@ pub fn stall(db: &Connection, judge: &Judge, now: i64) -> Result<Option<Stall>> 
         .into_iter()
         .flatten()
         .fold(told, i64::max);
-    let from = crate::health_outcomes::history_start(now);
-    let turnarounds: Vec<i64> = record::turnarounds_since(db, from)?
-        .into_iter()
-        .map(|(_, secs)| secs)
-        .collect();
-    let usual = crate::health_outcomes::median(&turnarounds);
+    let usual = crate::health_outcomes_read::usual_turnaround(db, now)?;
     let limit = usual.map_or(SHORTEST, |usual| (usual * TURNAROUNDS).max(SHORTEST));
     Ok((now - since >= limit).then(|| Stall {
         by: judge.by.clone(),
