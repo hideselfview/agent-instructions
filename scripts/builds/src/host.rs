@@ -60,6 +60,17 @@ const ALIVE_MISSES: u32 = 4;
 /// How long a host's master connection stays up with no command on it.
 const MASTER_IDLE_SECONDS: u32 = 600;
 
+/// The most bytes the command line of an ssh command may have to go through
+/// the shared master. ssh writes the command line into the master's socket,
+/// whose buffer holds 8192 bytes (`net.local.stream.recvspace`), and then
+/// sends its stdin, stdout and stderr as descriptors on the same socket.
+/// While the master has not read the request, the unread bytes leave less
+/// room than a descriptor message needs, and macOS refuses that `sendmsg`
+/// with EMSGSIZE ("Message too long") instead of waiting. A command line of
+/// about 8070 to 8115 bytes always fails that way, and a line near that
+/// races the master. A longer command gets a connection of its own.
+pub const REQUEST_LIMIT: usize = 4096;
+
 /// How builds runs a script on a host: over the system's ssh to another Mac,
 /// or with sh on this Mac, with the system's programs (system.rs) either way.
 #[derive(Clone, Debug)]
@@ -86,7 +97,7 @@ impl Ssh {
     /// connection, which stays up `MASTER_IDLE_SECONDS` after the last
     /// command. A master whose host stopped answering ends within a minute
     /// (`ALIVE_SECONDS`), failing the commands waiting on it with status 255.
-    fn options(&self) -> Result<[String; 14]> {
+    fn options(&self, shared: bool) -> Result<[String; 14]> {
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
             .create(&self.masters)
             .context(|| format!("making the folder {}", self.masters.display()))?;
@@ -104,22 +115,29 @@ impl Ssh {
             "-o".to_string(),
             format!("ControlPersist={MASTER_IDLE_SECONDS}"),
             "-o".to_string(),
-            format!("ControlPath={}/%C", self.masters.display()),
+            // ssh takes the first value an option gets, so `none` here is
+            // the one that counts.
+            if shared {
+                format!("ControlPath={}/%C", self.masters.display())
+            } else {
+                "ControlPath=none".to_string()
+            },
         ])
     }
 
     /// `ssh <options> [-t] <target> sh -c <script>`, with the system's
     /// programs (`System::script`) and a terminal on the host when
     /// <terminal> says so.
+    /// A command line longer than `REQUEST_LIMIT` runs on a connection of
+    /// its own, not through the host's master (`REQUEST_LIMIT` says why).
     pub fn command(&self, target: &str, script: &str, terminal: Terminal) -> Result<Command> {
+        let line = format!("sh -c {}", sh_quote(&self.system.script(script)));
         let mut command = self.system.command(Program::Ssh)?;
-        command.args(self.options()?);
+        command.args(self.options(line.len() <= REQUEST_LIMIT)?);
         if terminal == Terminal::Person {
             command.arg("-t");
         }
-        command
-            .arg(target)
-            .arg(format!("sh -c {}", sh_quote(&self.system.script(script))));
+        command.arg(target).arg(line);
         Ok(command)
     }
 
@@ -128,7 +146,7 @@ impl Ssh {
         Ok(format!(
             "{} {}",
             sh_quote(&self.system.path(Program::Ssh)?.to_string_lossy()),
-            self.options()?.join(" ")
+            self.options(true)?.join(" ")
         ))
     }
 }

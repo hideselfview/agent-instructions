@@ -1055,22 +1055,24 @@ pub fn run_command_holding(
         } else {
             crate::output::inherit()
         })
-        .stderr(if cargo.is_some() {
-            Stdio::piped()
-        } else {
-            crate::output::inherit()
-        })
+        // ssh's own messages pass through `RefusalSpy`.
+        .stderr(Stdio::piped())
         // Its own process group: a Ctrl-C reaches builds, which stops the
         // command on the host itself.
         .process_group(0)
         .spawn()
         .context(|| format!("running the command on host {}", transport.host.name))?;
     lifeline.hold(child.stdin.take().expect("stdin was piped").into_raw_fd());
-    let relay = child.stderr.take().zip(cargo).map(|(stderr, watch)| {
-        crate::lock_wait::relay(
+    let refusal = RefusalSpy::default();
+    let relay = child.stderr.take().map(|stderr| match cargo {
+        Some(watch) => crate::lock_wait::relay(
             stderr,
-            crate::cargo_run_outcome::Tee::new(crate::output::child_stderr(), watch.clone()),
-        )
+            refusal.wrap(crate::cargo_run_outcome::Tee::new(
+                crate::output::child_stderr(),
+                watch.clone(),
+            )),
+        ),
+        None => crate::lock_wait::relay(stderr, refusal.wrap(crate::output::child_stderr())),
     });
     let out = child
         .stdout
@@ -1087,11 +1089,20 @@ pub fn run_command_holding(
     let ended = crate::app_timing::now();
     drop(lifeline);
     let status = status.context(|| "waiting for the command".to_string())?;
-    let waited = waited();
+    // Only a cargo run's relay times file locks.
+    let waited = waited().filter(|_| cargo.is_some());
     if STOPPED.load(Ordering::SeqCst) {
         return Ok((STOPPED_EXIT, waited));
     }
     let code = crate::fail::exit_code(status);
+    if code == SSH_FAILED
+        && let Some(said) = refusal.said()
+    {
+        fail!(
+            "the ssh connection to host {} refused the handoff of the command's stdin, stdout and stderr, so the command did not start there; nothing ran it again (ssh said: {said})",
+            transport.host.name
+        );
+    }
     if code == SSH_FAILED && transport.host.target.is_some() {
         note(crate::sleeps::why_dropped(
             transport.ssh,
@@ -1101,6 +1112,60 @@ pub fn run_command_holding(
         ));
     }
     Ok((code, waited))
+}
+
+/// The lines of ssh's stderr that say its master refused the handoff of the
+/// command's stdin, stdout and stderr (`REQUEST_LIMIT` says when), shared
+/// between the writers `wrap` makes and the caller.
+#[derive(Clone, Default)]
+struct RefusalSpy(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl RefusalSpy {
+    /// <inner>, which passes on every line and notes those of the refusal.
+    fn wrap<W: std::io::Write + Send + 'static>(
+        &self,
+        inner: W,
+    ) -> impl std::io::Write + Send + 'static {
+        Spying {
+            inner,
+            lines: self.clone(),
+        }
+    }
+
+    /// The refusal's lines, joined, when ssh printed it.
+    fn said(&self) -> Option<String> {
+        let lines = self.0.lock().expect("the spy does not panic");
+        lines
+            .iter()
+            .any(|line| line.contains(SEND_FDS_FAILED))
+            .then(|| lines.join("; "))
+    }
+}
+
+/// What ssh's mux client prints when it cannot send its descriptors.
+const SEND_FDS_FAILED: &str = "send fds failed";
+
+struct Spying<W> {
+    inner: W,
+    lines: RefusalSpy,
+}
+
+impl<W: std::io::Write> std::io::Write for Spying<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let text = String::from_utf8_lossy(buf);
+        let mut lines = self.lines.0.lock().expect("the spy does not panic");
+        for line in text.lines() {
+            if line.starts_with("mm_send_fd") || line.contains(SEND_FDS_FAILED) {
+                lines.push(line.trim().to_string());
+            }
+        }
+        drop(lines);
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// Passes the host's stdout <from> on to this process's stdout, giving each

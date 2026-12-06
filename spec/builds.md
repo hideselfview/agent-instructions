@@ -172,6 +172,13 @@ The spec uses these words:
   host goes to the host with the most unreserved cores, and to another host
   before this Mac when they have the same, so that both Macs take work at once.
   A command that needs this Mac stays here.
+- A command on another host starts whatever the caller's stdin, stdout and
+  stderr are. When ssh's shared connection to the host nevertheless refuses to
+  take them, builds fails the command with a message that says the connection
+  refused the handoff of the command's stdin, stdout and stderr, so the command
+  did not start there, and gives ssh's own lines. It does not report this as a
+  lost connection or check the Macs' power logs, and it does not run the command
+  again.
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
 - Each step of an app build books the cores that 9 of every 10 of the last 20

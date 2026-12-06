@@ -718,3 +718,25 @@ fn a_host_that_could_not_measure_its_cpu_has_none_and_a_wrong_figure_is_refused(
     assert!(parse_probe(&text("101")).is_err());
     assert!(parse_probe(&text("busy")).is_err());
 }
+
+/// The value ssh takes for `ControlPath` from <command>'s options: its first.
+fn control_path(command: &std::process::Command) -> String {
+    command
+        .get_args()
+        .filter_map(|arg| arg.to_str()?.strip_prefix("ControlPath=").map(String::from))
+        .next()
+        .unwrap()
+}
+
+#[test]
+fn a_command_line_that_would_fill_the_masters_socket_runs_on_a_connection_of_its_own() {
+    let scratch = Scratch::new("host-request-limit");
+    let ssh = crate::system::System::Real.ssh(&scratch.dir);
+    // 8100 bytes of command line always failed the descriptor handoff to a
+    // shared master (`REQUEST_LIMIT`).
+    let long = format!("true {}", "x".repeat(8100));
+    let command = ssh.command("user@m1", &long, Terminal::None).unwrap();
+    assert_eq!(control_path(&command), "none");
+    let command = ssh.command("user@m1", "true", Terminal::None).unwrap();
+    assert!(control_path(&command).ends_with("/%C"));
+}
