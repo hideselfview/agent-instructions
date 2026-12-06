@@ -1055,7 +1055,7 @@ pub fn run_command_holding(
         } else {
             crate::output::inherit()
         })
-        // ssh's own messages pass through `RefusalSpy`.
+        // ssh's own messages pass through `host::RefusalSpy`.
         .stderr(Stdio::piped())
         // Its own process group: a Ctrl-C reaches builds, which stops the
         // command on the host itself.
@@ -1063,17 +1063,27 @@ pub fn run_command_holding(
         .spawn()
         .context(|| format!("running the command on host {}", transport.host.name))?;
     lifeline.hold(child.stdin.take().expect("stdin was piped").into_raw_fd());
-    let refusal = RefusalSpy::default();
-    let relay = child.stderr.take().map(|stderr| match cargo {
-        Some(watch) => crate::lock_wait::relay(
-            stderr,
-            refusal.wrap(crate::cargo_run_outcome::Tee::new(
-                crate::output::child_stderr(),
-                watch.clone(),
+    let refusal = host::RefusalSpy::default();
+    let stderr = child.stderr.take().expect("stderr was piped");
+    let (timing, copy) = match cargo {
+        Some(watch) => (
+            Some(crate::lock_wait::relay(
+                stderr,
+                refusal.wrap(crate::cargo_run_outcome::Tee::new(
+                    crate::output::child_stderr(),
+                    watch.clone(),
+                )),
+            )),
+            None,
+        ),
+        None => (
+            None,
+            Some(copy_lines(
+                stderr,
+                refusal.wrap(crate::output::child_stderr()),
             )),
         ),
-        None => crate::lock_wait::relay(stderr, refusal.wrap(crate::output::child_stderr())),
-    });
+    };
     let out = child
         .stdout
         .take()
@@ -1083,14 +1093,16 @@ pub fn run_command_holding(
         if let Some(out) = out {
             out.join().expect("the relay does not panic");
         }
-        relay.map(|relay| relay.join().expect("the relay does not panic"))
+        if let Some(copy) = copy {
+            copy.join().expect("the copy does not panic");
+        }
+        timing.map(|relay| relay.join().expect("the relay does not panic"))
     };
     let status = child.wait();
     let ended = crate::app_timing::now();
     drop(lifeline);
     let status = status.context(|| "waiting for the command".to_string())?;
-    // Only a cargo run's relay times file locks.
-    let waited = waited().filter(|_| cargo.is_some());
+    let waited = waited();
     if STOPPED.load(Ordering::SeqCst) {
         return Ok((STOPPED_EXIT, waited));
     }
@@ -1114,58 +1126,29 @@ pub fn run_command_holding(
     Ok((code, waited))
 }
 
-/// The lines of ssh's stderr that say its master refused the handoff of the
-/// command's stdin, stdout and stderr (`REQUEST_LIMIT` says when), shared
-/// between the writers `wrap` makes and the caller.
-#[derive(Clone, Default)]
-struct RefusalSpy(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
-
-impl RefusalSpy {
-    /// <inner>, which passes on every line and notes those of the refusal.
-    fn wrap<W: std::io::Write + Send + 'static>(
-        &self,
-        inner: W,
-    ) -> impl std::io::Write + Send + 'static {
-        Spying {
-            inner,
-            lines: self.clone(),
-        }
-    }
-
-    /// The refusal's lines, joined, when ssh printed it.
-    fn said(&self) -> Option<String> {
-        let lines = self.0.lock().expect("the spy does not panic");
-        lines
-            .iter()
-            .any(|line| line.contains(SEND_FDS_FAILED))
-            .then(|| lines.join("; "))
-    }
-}
-
-/// What ssh's mux client prints when it cannot send its descriptors.
-const SEND_FDS_FAILED: &str = "send fds failed";
-
-struct Spying<W> {
-    inner: W,
-    lines: RefusalSpy,
-}
-
-impl<W: std::io::Write> std::io::Write for Spying<W> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let text = String::from_utf8_lossy(buf);
-        let mut lines = self.lines.0.lock().expect("the spy does not panic");
-        for line in text.lines() {
-            if line.starts_with("mm_send_fd") || line.contains(SEND_FDS_FAILED) {
-                lines.push(line.trim().to_string());
+/// Copies every line of <from> to <to> as it arrives, until <from> ends.
+fn copy_lines(
+    from: impl std::io::Read + Send + 'static,
+    mut to: impl std::io::Write + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(from);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error) => {
+                    note(format!("reading the command's messages stopped: {error}"));
+                    break;
+                }
             }
+            // If writing to stderr fails, nobody can read the messages.
+            let _ = to.write_all(&line);
         }
-        drop(lines);
-        self.inner.write(buf)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
-    }
+    })
 }
 
 /// Passes the host's stdout <from> on to this process's stdout, giving each

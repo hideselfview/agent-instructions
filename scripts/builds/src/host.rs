@@ -151,6 +151,60 @@ impl Ssh {
     }
 }
 
+/// The lines of ssh's stderr that say its master refused the handoff of the
+/// command's stdin, stdout and stderr (`REQUEST_LIMIT` says when), shared
+/// between the writers `wrap` makes and the caller.
+#[derive(Clone, Default)]
+pub struct RefusalSpy(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl RefusalSpy {
+    /// <inner>, which passes on every line and notes those of the refusal.
+    pub fn wrap<W: std::io::Write + Send + 'static>(
+        &self,
+        inner: W,
+    ) -> impl std::io::Write + Send + 'static {
+        Spying {
+            inner,
+            lines: self.clone(),
+        }
+    }
+
+    /// The refusal's lines, joined, when ssh printed it.
+    pub fn said(&self) -> Option<String> {
+        let lines = self.0.lock().expect("the spy does not panic");
+        lines
+            .iter()
+            .any(|line| line.contains(SEND_FDS_FAILED))
+            .then(|| lines.join("; "))
+    }
+}
+
+/// What ssh's mux client prints when it cannot send its descriptors.
+const SEND_FDS_FAILED: &str = "send fds failed";
+
+struct Spying<W> {
+    inner: W,
+    lines: RefusalSpy,
+}
+
+impl<W: std::io::Write> std::io::Write for Spying<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let text = String::from_utf8_lossy(buf);
+        let mut lines = self.lines.0.lock().expect("the spy does not panic");
+        for line in text.lines() {
+            if line.starts_with("mm_send_fd") || line.contains(SEND_FDS_FAILED) {
+                lines.push(line.trim().to_string());
+            }
+        }
+        drop(lines);
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// Whether a command run over ssh gets a terminal on the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Terminal {

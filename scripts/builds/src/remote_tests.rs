@@ -1357,36 +1357,25 @@ fn a_group_that_ends_before_its_sigterm_fails_no_job() {
 
 #[test]
 fn a_refused_descriptor_handoff_fails_the_command_as_that_and_not_as_a_lost_connection() {
-    let s = setup("remote-refused-fds");
-    let places = s.scratch.places();
-    let dir = s.scratch.dir.join("refusing-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let program = dir.join("ssh");
-    std::fs::write(
-        &program,
-        "#!/bin/bash\necho 'mm_send_fd: sendmsg(2): Message too long' >&2\necho 'mux_client_request_session: send fds failed' >&2\nexit 255\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(
-        &program,
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
-    let ssh = crate::testing::ssh_at(&program);
-    let wt = app_checkout(&s);
+    let scratch = Scratch::new("remote-refused-fds");
+    let places = scratch.places();
+    let ssh = crate::testing::ssh_program(
+        &scratch.dir.join("refusing-bin"),
+        "echo 'mm_send_fd: sendmsg(2): Message too long' >&2\necho 'mux_client_request_session: send fds failed' >&2\nexit 255\n",
+    );
+    let host = Host {
+        name: "m1".to_string(),
+        target: Some("user@m1".to_string()),
+        cores: 10,
+    };
     let transport = Transport {
         places: &places,
         ssh: &ssh,
-        host: &s.host,
+        host: &host,
     };
-    let error = run_command(
-        &transport,
-        &wt.display().to_string(),
-        &args(&["true"]),
-        None,
-    )
-    .unwrap_err()
-    .text();
+    let error = run_command(&transport, "wt", &args(&["true"]), None)
+        .unwrap_err()
+        .text();
     assert_eq!(
         error,
         "the ssh connection to host m1 refused the handoff of the command's stdin, stdout and stderr, so the command did not start there; nothing ran it again (ssh said: mm_send_fd: sendmsg(2): Message too long; mux_client_request_session: send fds failed)"
