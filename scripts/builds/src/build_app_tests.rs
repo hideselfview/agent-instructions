@@ -297,7 +297,7 @@ fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
         held.checkout_lock(),
         scratch.system(),
     );
-    let ran = run_build(&held, &mut site, step, &step.command).unwrap();
+    let ran = run_build(&held, &mut site, step).unwrap();
     assert!(matches!(ran, Within::Ran(lock::Ran::Finished)));
     let seen = std::fs::read_to_string(&seen).unwrap();
     let mut lines = seen.lines();

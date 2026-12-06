@@ -245,29 +245,25 @@ fn parse_args(args: &crate::args::Args) -> Result<(&String, &str, &str)> {
     }
 }
 
-/// Runs the build <command> of <step> in <site>, with no time limit: here, or
-/// on the host through `builds remote step`. It reserves the cores, memory
+/// Runs the command of <step>, the lane's build, in <site>, with no time
+/// limit: here, or on the host through `builds remote step`. It reserves the cores, memory
 /// and things of the step on the checkout's host first, as the person's own
 /// job (`--person` runs the same way), and runs with the reservation's
 /// variables (`BUILDS_CORES` among them), which the build passes on to its
 /// build tool (xcodebuild's `-jobs`, Gradle's `--max-workers`) and to its
 /// `builds cargo` runs; it ends when a takeover stops it while it waits for
 /// the host (`Ran::Stopped`).
-fn run_build(
-    held: &lock::Held,
-    site: &mut Site,
-    step: &Step,
-    command: &[String],
-) -> Result<Within> {
+fn run_build(held: &lock::Held, site: &mut Site, step: &Step) -> Result<Within> {
     let Some(reservation) = held.take(crate::app_build::ask_of(step))? else {
         return Ok(Within::Ran(lock::Ran::Stopped));
     };
     let variables = reservation.variables();
+    let command = &step.command;
     match site {
         Site::Local(top, _, checkout, _) => run_command_with(top, command, *checkout, &variables),
         Site::Remote(remote) => {
             let started = reservation.niced(crate::app_build::with_variables(
-                command.to_vec(),
+                command.clone(),
                 &variables,
             ));
             remote.run_step(&started, &command[0], None, lock::Keep::default())
@@ -365,12 +361,7 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         )?;
         note(format!("building in {}", held.checkout));
         let config = site.check_out(places, repo, commit)?.config;
-        let ran = run_build(
-            &held,
-            &mut site,
-            platform.step(&config)?,
-            platform.build(&config)?,
-        );
+        let ran = run_build(&held, &mut site, platform.step(&config)?);
         lock::refuse_when_stopped(&format!("built {commit}'s {} app", platform.word()))?;
         match ran? {
             Within::Ran(lock::Ran::Finished) => {
