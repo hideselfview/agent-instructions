@@ -455,6 +455,11 @@ extension AccessibilityTree {
             status: Int32
         )
         case noFrameOrRole(String, element: String)
+        case scrollAreaWithNoScrollView(
+            String,
+            frame: CGRect,
+            scrollViews: [CGRect]
+        )
 
         /// A failed read of one attribute, which the reader of a tree knows
         /// nothing more of than the element.
@@ -494,6 +499,15 @@ extension AccessibilityTree {
             case .noFrameOrRole(let subject, let element):
                 "the accessibility tree gives no frame or no role for "
                     + "\(element) in \(subject)'s window"
+            case .scrollAreaWithNoScrollView(
+                let subject,
+                let frame,
+                let scrollViews
+            ):
+                "the accessibility tree lists a scroll area at \(frame) in "
+                    + "\(subject)'s window, where no AppKit scroll view is, so "
+                    + "the list cannot tell which of its rows show; the "
+                    + "window's scroll views are at \(scrollViews)"
             }
         }
     }
@@ -649,34 +663,57 @@ extension AccessibilityTree {
 }
 
 extension AccessibilityTree {
+    /// An AppKit scroll view of a window, in points from the window's
+    /// top-left: the frame the accessibility API gives its scroll area, and
+    /// the box its clip view shows its content in. The frame leaves out the
+    /// scroll view's content insets, such as a safe-area padding, which the
+    /// content scrolls through and the picture shows.
+    struct ScrollView: Equatable {
+        let frame: CGRect
+        let clip: CGRect
+    }
+
     /// This tree without the nodes a person cannot see: a node whose box lies
-    /// wholly outside the window's content rect, or wholly outside the box
-    /// the scroll area that holds it shows its content in, is a row scrolled
+    /// wholly outside the window's content rect, or wholly outside the clip
+    /// box of the scroll view whose scroll area holds it, is a row scrolled
     /// out of view or clipped. The nodes such a node holds go with it.
-    ///
-    /// A scroll area shows its content in its scroll view's clip box, the
-    /// smallest of `clips` that holds the area's frame: the frame leaves out
-    /// the scroll view's content insets, such as a safe-area padding, which
-    /// the content scrolls through and the picture shows. A scroll area that
-    /// no clip holds, which no AppKit scroll view draws, shows its content in
-    /// its frame.
+    /// Each scroll area is one of `scrollViews`, the one its frame is; a
+    /// scroll area that none is fails, since the list cannot say which of
+    /// its rows show.
     func leavingOutWhatIsNotVisible(
         windowSize: CGSize,
-        clips: [CGRect]
-    ) -> Self {
+        scrollViews: [ScrollView],
+        subject: String
+    ) throws -> Self {
+        func clip(of node: Node) -> CGRect? {
+            scrollViews.first { view in
+                abs(view.frame.minX - node.frame.minX) <= 0.5
+                    && abs(view.frame.minY - node.frame.minY) <= 0.5
+                    && abs(view.frame.maxX - node.frame.maxX) <= 0.5
+                    && abs(view.frame.maxY - node.frame.maxY) <= 0.5
+            }?
+            .clip
+        }
+        if let area = nodes.first(where: {
+            $0.role == kAXScrollAreaRole && clip(of: $0) == nil
+        }) {
+            throw ReadError.scrollAreaWithNoScrollView(
+                subject,
+                frame: area.frame,
+                scrollViews: scrollViews.map(\.frame)
+            )
+        }
         // What a node shows through: the window's rect, cut down by the
-        // scroll area that holds it.
-        pruned(from: CGRect(origin: .zero, size: windowSize)) { node, area in
+        // clip of each scroll view that holds it.
+        return pruned(from: CGRect(origin: .zero, size: windowSize)) {
+            node,
+            area in
             let box = node.frame
             let overlaps =
                 box.maxX > area.minX && box.minX < area.maxX
                 && box.maxY > area.minY && box.minY < area.maxY
-            guard node.role == kAXScrollAreaRole else {
-                return (overlaps, area)
-            }
-            let shown =
-                clips.filter { $0.insetBy(dx: -0.5, dy: -0.5).contains(box) }
-                .min { $0.width * $0.height < $1.width * $1.height } ?? box
+            guard node.role == kAXScrollAreaRole, let shown = clip(of: node)
+            else { return (overlaps, area) }
             return (overlaps, area.intersection(shown))
         }
     }

@@ -35,8 +35,6 @@ struct ShotElementList: Encodable {
         let width: Double
         let height: Double
 
-        var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
-
         /// This box moved `x`, `y` points.
         func moved(x dx: Double, y dy: Double) -> Self {
             Self(x: x + dx, y: y + dy, width: width, height: height)
@@ -100,6 +98,7 @@ struct ShotElementList: Encodable {
     ) throws -> Self {
         var tree = try AccessibilityTree.read(of: window, subject: board)
         var clips = try scrollClips(of: window, subject: board)
+        var scrollViews = try Self.scrollViews(of: window, subject: board)
         // An overlay is a separate window over this one, so this list adds
         // its elements where it draws them over this window.
         let windowRoot = tree.nodes.lastIndex { $0.parent == nil }
@@ -121,12 +120,20 @@ struct ShotElementList: Encodable {
             )
             clips += try scrollClips(of: panel, subject: board)
                 .map { $0.moved(x: x, y: y) }
+            scrollViews += try Self.scrollViews(of: panel, subject: board)
+                .map {
+                    AccessibilityTree.ScrollView(
+                        frame: $0.frame.offsetBy(dx: x, dy: y),
+                        clip: $0.clip.offsetBy(dx: x, dy: y)
+                    )
+                }
         }
         // A row scrolled out of its pane, or clipped by the window, is not on
         // the screen, so the list leaves it out.
-        tree = tree.leavingOutWhatIsNotVisible(
+        tree = try tree.leavingOutWhatIsNotVisible(
             windowSize: size,
-            clips: clips.map(\.rect)
+            scrollViews: scrollViews,
+            subject: board
         )
         // The window's own buttons are the platform's frame, not the view:
         // a board draws them and hides them from its reading order. A scroll
@@ -184,6 +191,52 @@ struct ShotElementList: Encodable {
             throw ShotError.noFrameView(subject)
         }
         return clips(in: frame)
+    }
+
+    /// Each scroll view of `window` that shows, with the frame the
+    /// accessibility API gives its scroll area and its clip view's whole
+    /// box, in points from the window's top-left. The clip box is not cut
+    /// to what an outer scroll view or the window shows: the list cuts a
+    /// row by each scroll view that holds it, and by the window.
+    @MainActor
+    static func scrollViews(
+        of window: NSWindow,
+        subject: String
+    ) throws -> [AccessibilityTree.ScrollView] {
+        let top = window.frame.maxY
+        func views(in view: NSView) -> [AccessibilityTree.ScrollView] {
+            guard !view.isHidden else { return [] }
+            var own: [AccessibilityTree.ScrollView] = []
+            if let scroll = view as? NSScrollView {
+                let clip = scroll.contentView
+                let box = clip.convert(clip.bounds, to: nil)
+                let frame = scroll.accessibilityFrame()
+                own = [
+                    AccessibilityTree.ScrollView(
+                        frame: CGRect(
+                            x: frame.minX - window.frame.minX,
+                            y: top - frame.maxY,
+                            width: frame.width,
+                            height: frame.height
+                        ),
+                        clip: CGRect(
+                            x: box.minX,
+                            y: window.frame.height - box.maxY,
+                            width: box.width,
+                            height: box.height
+                        )
+                    )
+                ]
+            }
+            return own + view.subviews.flatMap(views(in:))
+        }
+        guard let content = window.contentView else {
+            throw ShotError.noContentView(subject)
+        }
+        guard let frame = content.superview else {
+            throw ShotError.noFrameView(subject)
+        }
+        return views(in: frame)
     }
 
     /// The subroles of a stepper's two arrow buttons.
