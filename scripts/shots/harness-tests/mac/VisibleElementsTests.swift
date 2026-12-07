@@ -56,7 +56,8 @@ struct VisibleElementsTests {
             scrollViews: [
                 .init(
                     frame: CGRect(x: 0, y: 0, width: 400, height: 200),
-                    clip: CGRect(x: 0, y: 0, width: 400, height: 200)
+                    clip: CGRect(x: 0, y: 0, width: 400, height: 200),
+                    shown: CGRect(x: 0, y: 0, width: 400, height: 200)
                 )
             ],
             subject: "rows"
@@ -95,7 +96,8 @@ struct VisibleElementsTests {
             scrollViews: [
                 .init(
                     frame: CGRect(x: 0, y: 24, width: 400, height: 200),
-                    clip: CGRect(x: 0, y: 0, width: 400, height: 248)
+                    clip: CGRect(x: 0, y: 0, width: 400, height: 248),
+                    shown: CGRect(x: 0, y: 0, width: 400, height: 248)
                 )
             ],
             subject: "rows"
