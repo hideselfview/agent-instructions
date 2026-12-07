@@ -27,6 +27,12 @@ on each frame" covers it: keyframes or a spring that the view runs, such as a
 detail opening, a pane sliding in or a window resizing, lay out as their motion
 needs.
 
+A view's own animation that follows a fixed script, such as a logo that floats
+or an illustration that loops, is motion the app can predict too. It runs as
+compositor animations on layers it draws once (step 3), which repeat while it
+shows, and no display link or frame callback drives it. A platform with no
+compositor animation drives it as the ladder says for that case.
+
 ### Why
 
 A modern UI toolkit draws each part of the screen once into a layer, and a
@@ -140,6 +146,8 @@ These are examples of the ladder on each platform, not a complete list.
 - A view that redraws a large drawing on each frame, such as an illustration of
   many parts or images drawn in `draw(_:)`, `onDraw` or a canvas from a display
   link or a frame callback.
+- A display link or a frame callback that drives a view's own scripted
+  animation, such as a looping illustration or a floating logo.
 - A fast update drawn by a toolkit control that draws through its own code, such
   as `NSSlider`, `NSProgressIndicator` or `UISlider`.
 - Text formatted on every frame from a value whose shown words change less
