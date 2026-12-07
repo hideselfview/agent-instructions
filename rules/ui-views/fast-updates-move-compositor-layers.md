@@ -22,9 +22,10 @@ This rule also covers motion that the app can predict from one value, such as a
 playing position that moves at a known rate, though no new value arrives for
 each frame.
 
-A view's own animation is not a fast update, and this rule does not cover it:
-keyframes or a spring that the view runs, such as a detail opening, a pane
-sliding in or a window resizing, lay out as their motion needs.
+A view's own animation is not a fast update, and only the section "Drawing again
+on each frame" covers it: keyframes or a spring that the view runs, such as a
+detail opening, a pane sliding in or a window resizing, lay out as their motion
+needs.
 
 ### Why
 
@@ -72,6 +73,27 @@ out every view above them.
 Any other fast update that cannot fit the ladder goes to the person as a
 question before it is built.
 
+### Drawing again on each frame
+
+This section covers every view that changes on each frame: a fast update, a
+view's own animation, and a view that follows a value the window makes, such as
+a scroll offset.
+
+A view may draw itself again on each frame when its drawing is small: a line of
+text at a new size, a short label, or a few plain shapes. A heading whose title
+shrinks as its page scrolls is such a view. Drawing that little takes the main
+thread a small part of a frame, and splitting it into layers adds code for no
+difference the person sees.
+
+A view whose drawing is large draws its parts once, each into its own layer, and
+on each frame moves, turns, scales or fades those layers. A drawing is large
+when it has many parts, draws images, or fills much of the window: an
+illustration of many parts redrawn on each frame, such as the import sheep,
+keeps the main thread busy for most of each frame and drops frames.
+
+Either way, a view that draws again on each frame draws only itself and changes
+no frame, constraint or intrinsic size, so nothing around it lays out.
+
 ### On each platform
 
 These are examples of the ladder on each platform, not a complete list.
@@ -115,6 +137,9 @@ These are examples of the ladder on each platform, not a complete list.
   Compose layout modifier.
 - A display link or a frame callback that runs on every frame to move a value
   that the app can predict.
+- A view that redraws a large drawing on each frame, such as an illustration of
+  many parts or images drawn in `draw(_:)`, `onDraw` or a canvas from a display
+  link or a frame callback.
 - A fast update drawn by a toolkit control that draws through its own code, such
   as `NSSlider`, `NSProgressIndicator` or `UISlider`.
 - Text formatted on every frame from a value whose shown words change less
