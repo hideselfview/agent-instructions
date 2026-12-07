@@ -218,7 +218,7 @@ extension ShotElementList.Element {
             role: role,
             native: isSecure ? secureSubrole : node.role,
             label: role == "text"
-                ? Self.words(node.value) : node.controlName,
+                ? Self.nonEmpty(node.words) : node.controlName,
             value: isSecure && value != nil ? "\u{F79A}" : value,
             placeholder: node.placeholder,
             bounds: Self.bounds(of: node),
@@ -254,9 +254,8 @@ extension ShotElementList.Element {
         )
     }
 
-    private static func words(_ value: AccessibilityTree.Value?) -> String? {
-        guard case .text(let text)? = value, !text.isEmpty else { return nil }
-        return text
+    private static func nonEmpty(_ words: String?) -> String? {
+        words?.isEmpty == false ? words : nil
     }
 
     /// A radio's value is 1 while it is chosen and 0 otherwise. The list
@@ -294,6 +293,9 @@ extension ShotElementList.Element {
     /// The element roles by the platform's own role.
     private static let roles: [String: String] = [
         NSAccessibility.Role.staticText.rawValue: "text",
+        // SwiftUI makes a text the app marks as a heading a heading with the
+        // text's words, as a board's heading holds its words as text.
+        kAXHeadingRole: "text",
         NSAccessibility.Role.button.rawValue: "button",
         NSAccessibility.Role.checkBox.rawValue: "toggle",
         NSAccessibility.Role.radioButton.rawValue: "radio",

@@ -131,11 +131,21 @@ struct AccessibilityTree: Sendable {
                 )
             }
             let value = try Self.value(element)
+            let title = try Self.string(element, kAXTitleAttribute)
+            let description = try Self.string(
+                element,
+                kAXDescriptionAttribute
+            )
+            let words = Node.textWords(
+                role: role,
+                value: value,
+                name: description ?? title
+            )
             return Node(
                 role: role,
                 subrole: try Self.string(element, kAXSubroleAttribute),
-                title: try Self.string(element, kAXTitleAttribute),
-                description: try Self.string(element, kAXDescriptionAttribute),
+                title: title,
+                description: description,
                 titleElementWords: try Self.titleElementWords(of: element),
                 placeholder: try Self.string(
                     element,
@@ -153,16 +163,15 @@ struct AccessibilityTree: Sendable {
                 focused: try Self.bool(element, kAXFocusedAttribute),
                 style: try Self.style(
                     of: element,
-                    value: value,
                     role: role,
+                    words: words,
                     subject: subject
                 ),
                 parent: parent,
                 wordsBox:
                     try Self.wordsBox(
                         of: element,
-                        value: value,
-                        role: role,
+                        words: words,
                         subject: subject
                     )
                     .map { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
@@ -270,22 +279,26 @@ struct AccessibilityTree: Sendable {
             }
         }
 
-        /// The look of a text element's words over their whole range.
+        /// The look of a text element's words over their whole range. A
+        /// heading gives no words for a range, and gives them with their
+        /// look as its attributed description.
         private static func style(
             of element: AXUIElement,
-            value: Value?,
             role: String,
+            words: String?,
             subject: String
         ) throws -> TextStyle? {
-            guard
-                let attributed = try wholeRange(
+            let attributed =
+                role == kAXHeadingRole
+                ? try attribute(element, attributedDescription)
+                : try wholeRange(
                     of: element,
                     attribute:
                         kAXAttributedStringForRangeParameterizedAttribute,
-                    value: value,
-                    role: role,
+                    words: words,
                     subject: subject
-                ),
+                )
+            guard
                 let text = attributed as? NSAttributedString,
                 text.length > 0
             else { return nil }
@@ -316,6 +329,10 @@ struct AccessibilityTree: Sendable {
     }
 }
 
+/// The attribute that gives an element's description with the look of its
+/// words, which AppKit names in no constant.
+private let attributedDescription = "AXAttributedDescription"
+
 extension AccessibilityTree.Reader {
     /// The words of the element `element` names itself by, which are the
     /// label's value, without the colon that ends a label: VoiceOver does
@@ -335,21 +352,15 @@ extension AccessibilityTree.Reader {
     }
 
     /// What the tree gives under the parameterized `attribute` for the whole
-    /// range of a static text's words; nil when the element is no static
-    /// text or has nothing to give, and an error when the read fails.
+    /// range of a text's `words` (`Node.textWords`); nil when the element is
+    /// no text or has nothing to give, and an error when the read fails.
     fileprivate static func wholeRange(
         of element: AXUIElement,
         attribute: String,
-        value: AccessibilityTree.Value?,
-        role: String,
+        words: String?,
         subject: String
     ) throws -> CFTypeRef? {
-        guard
-            let words = AccessibilityTree.Node.staticText(
-                role: role,
-                value: value
-            )
-        else { return nil }
+        guard let words else { return nil }
         var range = CFRange(location: 0, length: words.utf16.count)
         guard let rangeValue = AXValueCreate(.cfRange, &range) else {
             throw AccessibilityTree.ReadError.attributeFailed(
@@ -393,16 +404,14 @@ extension AccessibilityTree.Reader {
     /// in the tree's coordinates.
     fileprivate static func wordsBox(
         of element: AXUIElement,
-        value: AccessibilityTree.Value?,
-        role: String,
+        words: String?,
         subject: String
     ) throws -> CGRect? {
         guard
             let bounds = try wholeRange(
                 of: element,
                 attribute: kAXBoundsForRangeParameterizedAttribute,
-                value: value,
-                role: role,
+                words: words,
                 subject: subject
             )
         else { return nil }
@@ -667,13 +676,26 @@ extension AccessibilityTree.Node {
     /// names itself by.
     var controlName: String? { description ?? title ?? titleElementWords }
 
-    fileprivate static func staticText(
+    /// The words of a text (`textWords`); nil for any other element.
+    var words: String? {
+        Self.textWords(role: role, value: value, name: description ?? title)
+    }
+
+    /// The words of a text: a static text's value, or the name of a
+    /// heading, which SwiftUI gives a text the app marks as a heading in
+    /// place of a value. Nil for any other element.
+    static func textWords(
         role: String,
-        value: AccessibilityTree.Value?
+        value: AccessibilityTree.Value?,
+        name: String?
     ) -> String? {
-        guard role == kAXStaticTextRole, case .text(let words)? = value
-        else { return nil }
-        return words
+        switch role {
+        case kAXStaticTextRole:
+            guard case .text(let words)? = value else { return nil }
+            return words
+        case kAXHeadingRole: return name
+        default: return nil
+        }
     }
 
     /// This node moved `dx`, `dy` points, held by the node at `parent`.

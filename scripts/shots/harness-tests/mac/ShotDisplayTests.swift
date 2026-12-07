@@ -399,6 +399,29 @@ struct ShotDisplayTests {
         #expect(marked.isEmpty, "\(marked.prefix(5))")
     }
 
+    /// A text the app marks as a heading is listed as a text with its words
+    /// and look, as a board's heading's words are, so the two compare.
+    @Test
+    func aHeadingTextIsListedAsAText() async throws {
+        let display = try await TestDisplay.get()
+        let scene = ShotScene(
+            id: "a heading",
+            size: CGSize(width: 300, height: 100)
+        ) {
+            ShotStage(
+                Text("Works").font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+            )
+        }
+        let elements = try await render(scene, on: display).elements.elements
+        let heading = try #require(
+            elements.first { $0.label == "Works" },
+            "\(elements.map { "\($0.role) \($0.native) \($0.label ?? "-")" })"
+        )
+        #expect(heading.role == "text")
+        #expect(heading.text != nil)
+    }
+
     /// A window the scene's own teardown leaves up fails the scene that left
     /// it, and is closed, so that no later capture draws it.
     @Test
