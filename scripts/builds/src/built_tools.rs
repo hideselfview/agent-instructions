@@ -154,15 +154,17 @@ pub fn cmd_tool(places: &Places, ssh: &Ssh, args: &crate::args::Args) -> Result<
     };
     // The key and the build run the checkout's toolchain.
     crate::rust_toolchain::ensure_in(places, ssh.system(), &checkout.top, &checkout.top)?;
-    let dest = ensure(places, ssh, &checkout.top, line, prepare)?;
+    let dest = ensure(places, ssh, &checkout.top, line, prepare, &[])?;
     crate::output::answer_line(dest.display());
     Ok(())
 }
 
-/// Puts each tool <top>'s manifest declares in place and links it (setup).
-pub fn ensure_all(places: &Places, ssh: &Ssh, top: &Path) -> Result<()> {
+/// Puts each tool <top>'s manifest declares in place and links it (setup),
+/// each build as a program of the run whose variables are <run>
+/// (`cargo_place::of_run`).
+pub fn ensure_all(places: &Places, ssh: &Ssh, top: &Path, run: &[(&str, String)]) -> Result<()> {
     for line in built_tools(top)? {
-        ensure(places, ssh, top, &line, Prepare::Yes)?;
+        ensure(places, ssh, top, &line, Prepare::Yes, run)?;
     }
     Ok(())
 }
@@ -179,12 +181,13 @@ pub fn ensure(
     top: &Path,
     line: &BuiltTool,
     prepare: Prepare,
+    run: &[(&str, String)],
 ) -> Result<PathBuf> {
     let key = key(top, line)?;
     let dest = key_dir(places, &line.name, &key);
     if !dest.is_dir() {
         match prepare {
-            Prepare::Yes => obtain(places, ssh, top, line, &key, &dest)?,
+            Prepare::Yes => obtain(places, ssh, top, line, (&key, &dest), run)?,
             Prepare::No => fail!(
                 "this Mac has no build of tool {} for the checkout's key ({} {}), and a hook check builds and copies none. Run `builds setup {}` on the Mac you work on: it builds the key, or copies it from a host, and copies it to every host",
                 line.name,
@@ -206,8 +209,8 @@ fn obtain(
     ssh: &Ssh,
     top: &Path,
     line: &BuiltTool,
-    key: &Key,
-    dest: &Path,
+    (key, dest): (&Key, &Path),
+    run: &[(&str, String)],
 ) -> Result<()> {
     let toolchain = dest
         .parent()
@@ -236,7 +239,7 @@ fn obtain(
                 line.name, line.program
             ));
             let staged = staging(toolchain)?;
-            let built = build(places, top, line, &toolchain.join(WORK), &staged)
+            let built = build(places, top, line, (&toolchain.join(WORK), &staged), run)
                 .and_then(|()| check(&staged));
             if let Err(error) = built {
                 return fail::both(Err(error), discard(&staged));
@@ -274,14 +277,22 @@ fn discard(staged: &Path) -> Result<()> {
 
 /// Runs `<program> build <staged>` in <top>, its output on stderr, holding
 /// the pinned toolchain's prepare lock, since a build may add components to
-/// it (rust_toolchain.rs).
-fn build(places: &Places, top: &Path, line: &BuiltTool, work: &Path, staged: &Path) -> Result<()> {
+/// it (rust_toolchain.rs), as a program of the run whose variables are <run>
+/// (`cargo_place::of_run`).
+fn build(
+    places: &Places,
+    top: &Path,
+    line: &BuiltTool,
+    (work, staged): (&Path, &Path),
+    run: &[(&str, String)],
+) -> Result<()> {
     std::fs::create_dir_all(work).context(|| format!("creating {}", work.display()))?;
     let program = top.join(&line.program);
     let toolchain = crate::rust_toolchain::in_checkout(top, top)?;
     let preparing = crate::rust_toolchain::preparing(places, toolchain.as_ref())?;
     let mut command = Command::new(&program);
     preparing.pass_to(&mut command);
+    crate::cargo_place::of_run(&mut command, run);
     let status = command
         .arg("build")
         .arg(staged)

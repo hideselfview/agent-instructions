@@ -204,9 +204,9 @@ pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare)
     }
     // Last, so what they install or build lands after the floor is kept.
     crate::rust_toolchain::ensure_in(&tool.places, ssh.system(), &checkout.top, &checkout.top)?;
-    self::prepare(&tool.places, &checkout.top)?;
+    self::prepare(&tool.places, &checkout.top, &[])?;
     crate::lean::ensure(&tool.places, &checkout.top)?;
-    crate::built_tools::ensure_all(&tool.places, ssh, &checkout.top)?;
+    crate::built_tools::ensure_all(&tool.places, ssh, &checkout.top, &[])?;
     crate::built_tools::send_to_hosts(&tool.places, ssh, &checkout.top)
 }
 
@@ -220,7 +220,7 @@ pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare)
 /// check that the pieces are there.
 /// A program never runs `builds cargo`, which would run it again. The first
 /// that fails stops the rest and fails, naming it.
-pub fn prepare(places: &Places, top: &Path) -> Result<()> {
+pub fn prepare(places: &Places, top: &Path, run: &[(&str, String)]) -> Result<()> {
     let programs = crate::manifest::prepare_programs(top)?;
     if programs.is_empty() {
         return Ok(());
@@ -236,6 +236,7 @@ pub fn prepare(places: &Places, top: &Path) -> Result<()> {
             command.env_remove(name);
         }
         preparing.pass_to(&mut command);
+        crate::cargo_place::of_run(&mut command, run);
         let status = command
             .current_dir(top)
             .stdin(std::process::Stdio::null())

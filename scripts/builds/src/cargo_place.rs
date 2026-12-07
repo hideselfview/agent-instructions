@@ -316,25 +316,38 @@ impl Before {
             .then(|| relative.to_string_lossy().into_owned())
     }
 
-    /// Runs the program in the checkout's top on this Mac and fails when it
-    /// does. The program's environment lacks `BEFORE_VARIABLE`, as on a host,
-    /// so a `builds cargo` it runs runs no program first.
-    pub fn run_here(&self, checkout: &Checkout) -> Result<()> {
+    /// Runs the program in the checkout's top on this Mac, as a program of the
+    /// run whose variables are <run> (`of_run`), and fails when it does.
+    pub fn run_here(&self, checkout: &Checkout, run: &[(&str, String)]) -> Result<()> {
         let program = match self.in_checkout(checkout) {
             Some(relative) => checkout.top.join(relative),
             None => std::path::PathBuf::from(&self.program),
         };
-        let status = std::process::Command::new(&program)
-            .env_remove(BEFORE_VARIABLE)
-            .args(&self.args)
-            .current_dir(&checkout.top)
-            .status();
+        let mut command = std::process::Command::new(&program);
+        of_run(&mut command, run);
+        let status = command.args(&self.args).current_dir(&checkout.top).status();
         match status {
             Ok(status) if status.success() => Ok(()),
             Ok(status) => fail!("{BEFORE_VARIABLE}: {} failed ({status})", program.display()),
             Err(error) => fail!("{BEFORE_VARIABLE}: running {}: {error}", program.display()),
         }
     }
+}
+
+/// Gives <command>, a program builds starts before cargo (a prepare program,
+/// a tool's build, the `Before` program, the Lean runner's lake), the
+/// variables of the run's reservation in <run>: its cores and the mark of its
+/// processes (job_signal.rs), so a `builds cargo` the program runs, as a
+/// tool's build does, runs inside the reservation. <run> is empty for a
+/// command that reserved nothing, such as `builds setup`. `BEFORE_VARIABLE`
+/// and the Lean runner's variable ask something of the one run they were set
+/// for, so the program gets neither: a tool's build that ran the `Before`
+/// program, which may ask for that tool, would wait for itself.
+pub fn of_run(command: &mut std::process::Command, run: &[(&str, String)]) {
+    command
+        .env_remove(BEFORE_VARIABLE)
+        .env_remove(crate::lake_run::RUNNER_VARIABLE)
+        .envs(run.iter().map(|(name, value)| (name, value)));
 }
 
 /// The words a host runs for <args>: `builds cargo` with the forwarded
@@ -347,7 +360,8 @@ impl Before {
 ///
 /// A wrapper that is a file inside <checkout> is named there by its path
 /// relative to the worktree the host runs in (the host `cd`s into it first),
-/// and the `Before` program, when there is one, runs there before cargo.
+/// and the `Before` program, when there is one, runs there before cargo, with
+/// the variables of <reservation> too.
 pub fn host_command(
     args: &[String],
     checkout: &Checkout,
@@ -359,7 +373,15 @@ pub fn host_command(
     if let Some(relative) = Before::from_env(env).and_then(|before| {
         before.in_checkout(checkout).map(|relative| {
             let args: Vec<String> = before.args.iter().map(|arg| host::sh_quote(arg)).collect();
-            format!("\"$PWD\"/{} {}", host::sh_quote(&relative), args.join(" "))
+            let variables: String = reservation
+                .iter()
+                .map(|(name, value)| format!("{name}={} ", host::sh_quote(value)))
+                .collect();
+            format!(
+                "{variables}\"$PWD\"/{} {}",
+                host::sh_quote(&relative),
+                args.join(" ")
+            )
         })
     }) {
         lines.push_str(&format!("{relative} || exit $?\n"));

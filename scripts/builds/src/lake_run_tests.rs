@@ -215,12 +215,12 @@ fn a_runner_is_built_with_lake_query_in_its_package_and_its_path_comes_back() {
     let none = |_: &str| None;
     assert_eq!(
         runner("narrowingRunner")
-            .build_here(&places, &side, &none)
+            .build_here(&places, &side, &none, &[])
             .unwrap(),
         proofs.join(".lake/build/bin/narrowingRunner")
     );
     let message = runner("broken")
-        .build_here(&places, &side, &none)
+        .build_here(&places, &side, &none, &[])
         .unwrap_err()
         .text();
     assert!(

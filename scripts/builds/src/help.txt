@@ -1073,6 +1073,12 @@ the dashboard's stop of unused simulator devices, which books no cores and
 belongs to no job), and fails, naming the reservation and `BUILDS_CORES`,
 when a script between them dropped the variable or changed it from the cores of
 the step's tools.
+Each program that a `builds cargo` run starts before cargo (a `prepare`
+program, a tool's build, the `BUILDS_CARGO_BEFORE` program and the Lean
+runner's build) runs inside the run's reservation and gets `BUILDS_CORES`, so a
+`builds cargo` that the program runs reserves nothing more. Those programs get
+neither `BUILDS_CARGO_BEFORE` nor `BUILDS_CARGO_LEAN`, which apply only to the
+run that the caller set them for.
 A `builds cargo` run takes a lock on its checkout's build folder before it
 books cores, and keeps the lock until cargo reports it has compiled, so a run
 that waits for another run's compile in the same folder books no cores while it

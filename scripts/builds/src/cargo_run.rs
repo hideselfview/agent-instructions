@@ -501,10 +501,11 @@ pub fn cmd_cargo(
         std::thread::spawn(move || crate::tree_state::read(&top))
     });
     reservation.wait_until_running()?;
+    let variables = reservation.variables();
     let exited = match job {
         None if tool == cargo_place::CargoTool::Mutants => {
-            prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env)
-                .and_then(|()| run_before_here(checkout.as_ref(), &env))
+            prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env, &variables)
+                .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
                 .and_then(|()| {
                     let args = mutants_args(given, cores);
                     let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
@@ -520,9 +521,12 @@ pub fn cmd_cargo(
         }
         None => {
             // The reservation lasts until cargo has exited.
-            prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env)
-                .and_then(|()| run_before_here(checkout.as_ref(), &env))
-                .and_then(|()| build_runner_here(&places, checkout.as_ref(), runner.as_ref(), &env))
+            prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env, &variables)
+                .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
+                .and_then(|()| {
+                    let runner = runner.as_ref();
+                    build_runner_here(&places, checkout.as_ref(), runner, &env, &variables)
+                })
                 .and_then(|runner| {
                     let setup = CargoSetup::read(&places, checkout.as_ref(), &env)?
                         .with_runner(runner)
@@ -856,13 +860,16 @@ fn ensure_toolchain_here(system: &crate::system::System) -> Result<()> {
 /// worktree. A run a hook check started runs none: a hook installs and
 /// fetches nothing, and its checks fail when what they need is missing. A
 /// run inside a tool's own build (`BUILDS_TOOL_WORK` set) puts no tool in
-/// place, since that build holds the lock the tool's key needs.
+/// place, since that build holds the lock the tool's key needs. Each program
+/// it starts is one of the run whose variables are <run>
+/// (`cargo_place::of_run`).
 fn prepare_here(
     places: &Places,
     ssh: &Ssh,
     checkout: Option<&Checkout>,
     dir: &Path,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    run: &[(&str, String)],
 ) -> Result<()> {
     let Some(checkout) = checkout else {
         return Ok(());
@@ -871,9 +878,9 @@ fn prepare_here(
     if in_hook(env) {
         return Ok(());
     }
-    crate::setup::prepare(places, &checkout.top)?;
+    crate::setup::prepare(places, &checkout.top, run)?;
     if env(crate::built_tools::WORK_VARIABLE).is_none() {
-        crate::built_tools::ensure_all(places, ssh, &checkout.top)?;
+        crate::built_tools::ensure_all(places, ssh, &checkout.top, run)?;
     }
     Ok(())
 }
@@ -882,12 +889,13 @@ fn prepare_here(
 fn run_before_here(
     checkout: Option<&Checkout>,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    run: &[(&str, String)],
 ) -> Result<()> {
     let Some(before) = cargo_place::Before::from_env(env) else {
         return Ok(());
     };
     match checkout {
-        Some(checkout) => before.run_here(checkout),
+        Some(checkout) => before.run_here(checkout, run),
         None => fail!(
             "{} names a program to run in the checkout, and the working directory is in none",
             cargo_place::BEFORE_VARIABLE
@@ -903,6 +911,7 @@ fn build_runner_here(
     checkout: Option<&Checkout>,
     runner: Option<&crate::lake_run::Runner>,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    run: &[(&str, String)],
 ) -> Result<Option<(String, std::path::PathBuf)>> {
     let Some(runner) = runner else {
         return Ok(None);
@@ -913,7 +922,7 @@ fn build_runner_here(
             crate::lake_run::RUNNER_VARIABLE
         );
     };
-    let path = runner.build_here(places, checkout, env)?;
+    let path = runner.build_here(places, checkout, env, run)?;
     Ok(Some((runner.variable.clone(), path)))
 }
 
@@ -1685,16 +1694,16 @@ mod tests {
         std::fs::write(&program, "#!/bin/sh\necho ran >> prepared.txt\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let checkout = Checkout::at(&top).unwrap();
-        prepare_here(&places, &ssh, checkout.as_ref(), &top, &|_| None).unwrap();
+        prepare_here(&places, &ssh, checkout.as_ref(), &top, &|_| None, &[]).unwrap();
         assert_eq!(
             std::fs::read_to_string(top.join("prepared.txt")).unwrap(),
             "ran\n"
         );
-        prepare_here(&places, &ssh, None, &top, &|_| None).unwrap();
+        prepare_here(&places, &ssh, None, &top, &|_| None, &[]).unwrap();
 
         // A run a hook check started runs none.
         let hook = |name: &str| (name == HOOK_CHECK_VARIABLE).then(|| "1700000000:2".into());
-        prepare_here(&places, &ssh, checkout.as_ref(), &top, &hook).unwrap();
+        prepare_here(&places, &ssh, checkout.as_ref(), &top, &hook, &[]).unwrap();
         assert_eq!(
             std::fs::read_to_string(top.join("prepared.txt")).unwrap(),
             "ran\n"
@@ -1719,7 +1728,7 @@ mod tests {
         std::fs::write(top.join("rust-toolchain"), "1.100.1\n").unwrap();
         let checkout = Checkout::at(&top).unwrap();
         let hook = |name: &str| (name == HOOK_CHECK_VARIABLE).then(|| "1700000000:2".into());
-        let error = prepare_here(&places, &ssh, checkout.as_ref(), &top, &hook)
+        let error = prepare_here(&places, &ssh, checkout.as_ref(), &top, &hook, &[])
             .unwrap_err()
             .text();
         assert!(error.contains("no network"), "{error}");
@@ -1747,13 +1756,13 @@ mod tests {
         // A run a hook check started builds none, and neither does a run
         // inside a tool's own build.
         let hook = |name: &str| (name == HOOK_CHECK_VARIABLE).then(|| "1700000000:2".into());
-        prepare_here(&places, &ssh, checkout.as_ref(), &top, &hook).unwrap();
+        prepare_here(&places, &ssh, checkout.as_ref(), &top, &hook, &[]).unwrap();
         let building =
             |name: &str| (name == crate::built_tools::WORK_VARIABLE).then(|| "/work".into());
-        prepare_here(&places, &ssh, checkout.as_ref(), &top, &building).unwrap();
+        prepare_here(&places, &ssh, checkout.as_ref(), &top, &building, &[]).unwrap();
         assert!(std::fs::symlink_metadata(top.join("built")).is_err());
 
-        prepare_here(&places, &ssh, checkout.as_ref(), &top, &|_| None).unwrap();
+        prepare_here(&places, &ssh, checkout.as_ref(), &top, &|_| None, &[]).unwrap();
         assert!(
             top.join("built/tool").is_file(),
             "the run built the key's tool"

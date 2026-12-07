@@ -276,16 +276,19 @@ impl Runner {
     }
 
     /// Builds the runner on this Mac with `lake query`, in its package in
-    /// <checkout> (`Lake::prepare`), and returns its path. lake's progress
-    /// goes to stderr.
+    /// <checkout> (`Lake::prepare`), as a program of the cargo run whose
+    /// variables are <run> (`cargo_place::of_run`), and returns its path.
+    /// lake's progress goes to stderr.
     pub fn build_here(
         &self,
         places: &Places,
         checkout: &Checkout,
         env: &dyn Fn(&str) -> Option<OsString>,
+        run: &[(&str, String)],
     ) -> Result<std::path::PathBuf> {
         let package = checkout.top.join(&self.package);
         let mut lake = Lake::prepare(places, Some(checkout), &package, env)?;
+        cargo_place::of_run(&mut lake.command, run);
         let output = lake
             .command
             .args(["query", &self.executable])

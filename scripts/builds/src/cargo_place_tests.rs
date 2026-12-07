@@ -182,7 +182,7 @@ fn a_hook_checks_run_tells_the_host_it_runs_for_a_hook() {
     assert_eq!(&words[..2], &args(&["sh", "-c"]));
     assert!(
         words[2].starts_with(
-            "BUILDS_HOOK_CHECK='1700000000:2'; export BUILDS_HOOK_CHECK\n\"$PWD\"/'tools/before.sh'"
+            "BUILDS_HOOK_CHECK='1700000000:2'; export BUILDS_HOOK_CHECK\nBUILDS_CORES='4' \"$PWD\"/'tools/before.sh'"
         ),
         "{}",
         words[2]
@@ -575,7 +575,9 @@ fn a_command_run_in_a_folder_of_the_checkout_runs_in_the_same_folder_on_the_host
     let env = |name: &str| (name == "BUILDS_CARGO_BEFORE").then(|| OsString::from("before.sh"));
     let words = host_command(&args(&["test"]), &side, &folder, &env, &cores(4));
     assert!(
-        words[2].starts_with("\"$PWD\"/'before.sh'  || exit $?\ncd 'crates/one' || exit $?\n"),
+        words[2].starts_with(
+            "BUILDS_CORES='4' \"$PWD\"/'before.sh'  || exit $?\ncd 'crates/one' || exit $?\n"
+        ),
         "the before program runs from the top, then the host moves into the folder: {}",
         words[2]
     );
@@ -672,7 +674,8 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
     );
     assert_eq!(&words[..2], ["sh", "-c"]);
     assert!(
-        words[2].starts_with("\"$PWD\"/'scripts/before.sh' 'one' 'two' || exit $?\n"),
+        words[2]
+            .starts_with("BUILDS_CORES='4' \"$PWD\"/'scripts/before.sh' 'one' 'two' || exit $?\n"),
         "{}",
         words[2]
     );
@@ -683,7 +686,7 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
     );
     // The fake `builds` writes down the wrapper it got; the before program
     // (a file of the checkout, so also in the host's clone) writes its own
-    // arguments and the folder it ran in, before cargo.
+    // arguments, the folder it ran in and the cores it got, before cargo.
     host_builds(
         &r.home,
         "echo \"$RUSTC_WRAPPER\" > ../wrapper.txt\ncat ../before.txt > ../seen-before.txt\n",
@@ -692,7 +695,7 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
     crate::testing::executable(
         &script,
-        "#!/bin/sh\necho \"$* $(basename \"$PWD\")\" > ../before.txt\n",
+        "#!/bin/sh\necho \"$* $(basename \"$PWD\") $BUILDS_CORES\" > ../before.txt\n",
     );
     let code = run_on(
         &places,
@@ -711,7 +714,7 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
     );
     assert_eq!(
         read(&wts.join("seen-before.txt")).trim(),
-        "one two remote-side-1"
+        "one two remote-side-1 4"
     );
 
     // A program that fails stops the command before cargo, with its status.
@@ -749,13 +752,13 @@ fn a_before_program_outside_the_checkout_keeps_the_command_here_and_runs_here() 
     crate::testing::executable(&script, "#!/bin/sh\necho \"$1\" > ran-here.txt\n");
     Before::from_env(&|_| Some(OsString::from("scripts/before.sh hello")))
         .unwrap()
-        .run_here(&side)
+        .run_here(&side, &[])
         .unwrap();
     assert_eq!(read(&side.top.join("ran-here.txt")).trim(), "hello");
     assert!(
         Before::from_env(&|_| Some(OsString::from("scripts/missing.sh")))
             .unwrap()
-            .run_here(&side)
+            .run_here(&side, &[])
             .is_err()
     );
 }
