@@ -1,5 +1,6 @@
 //! What a `builds cargo` run that booked its own cores used
-//! (cargo_run_usage.sql): the CPU time of every process cargo started and how
+//! (cargo_run_usage.sql): the CPU time of every process cargo started, over
+//! the whole run and in each interval of it (cargo_run_cpu.sql), and how
 //! long cargo ran, measured on the host that ran it with the meter that
 //! measures an app build's steps (step_meter.rs).
 //!
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::Sql;
 use crate::fail::Result;
+use crate::step_meter::CpuSample;
 
 /// The variable that tells the `builds cargo` that a host runs for a run
 /// here to measure cargo; its value is `1`.
@@ -30,9 +32,10 @@ pub const MARKER: &str = "builds cargo usage: ";
 pub struct Used {
     pub cpu_ms: u64,
     pub wall_ms: u64,
-    /// The CPU time of each interval of the run, in order (job_record.rs);
-    /// None for a run builds recorded before it kept them.
-    pub cpu: Option<Vec<crate::step_meter::CpuSample>>,
+    /// The CPU time of each interval of the run, in order
+    /// (cargo_run_cpu.sql); None for a run builds recorded before it kept
+    /// them, and for one that `hook_runs` (cargo_run.rs) reads.
+    pub cpu: Option<Vec<CpuSample>>,
 }
 
 impl Used {
@@ -90,7 +93,8 @@ impl Metered {
     }
 }
 
-/// Records that run <run> used <usage>.
+/// Records that run <run> used <usage>, with the CPU time of each interval
+/// of its run (cargo_run_cpu.rs).
 pub fn record(tx: &Transaction, run: i64, usage: &RunUsage) -> Result<()> {
     tx.execute(
         "INSERT INTO builds_cargo_run_usage (run_id, repo, kind, cpu_ms, wall_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -103,6 +107,9 @@ pub fn record(tx: &Transaction, run: i64, usage: &RunUsage) -> Result<()> {
         ],
     )
     .sql()?;
+    if let Some(cpu) = &usage.used.cpu {
+        crate::cargo_run_cpu::record(tx, run, cpu)?;
+    }
     Ok(())
 }
 

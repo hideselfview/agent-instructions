@@ -67,7 +67,7 @@ const BEFORE_JOB_RECORD_STAMP: i64 = 130_531_711;
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 1_638_661_102;
+const SCHEMA_STAMP: i64 = 1_813_767_683;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -202,7 +202,9 @@ pub fn move_store(path: &Path) -> Result<()> {
         }
         tx.execute_batch(db::APP_BUILD_PICTURE_RUN_PART).sql()?;
     }
-    tx.execute_batch(db::JOB_RECORD_PART).sql()?;
+    for part in db::JOB_RECORD_PARTS {
+        tx.execute_batch(part).sql()?;
+    }
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
         .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))

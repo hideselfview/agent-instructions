@@ -1,5 +1,6 @@
 //! What each step of an app build used (app_build_step_usage.sql): the host
-//! it ran on, the CPU time and the most memory of every process it started,
+//! it ran on, the CPU time over the whole step and in each interval of it
+//! (app_build_step_cpu.sql) and the most memory of every process it started,
 //! and the memory of the simulator device and of the Gradle daemons it used,
 //! when it began and at most while it ran. The `builds programs hold` that
 //! runs the step measures it on the step's host and prints the figures as the
@@ -22,7 +23,7 @@ use crate::fail;
 use crate::fail::Result;
 use crate::hook_stats::seconds;
 use crate::lock::EachLine;
-use crate::step_meter::{Measured, WarmMemory};
+use crate::step_meter::{CpuSample, Measured, WarmMemory};
 use crate::text::human_bytes;
 
 /// The simulator device a step ran in, by its name, with its memory.
@@ -39,8 +40,9 @@ pub struct StepUsage {
     pub host: String,
     pub cpu_ms: u64,
     /// The CPU time of each interval of the step's run, in order
-    /// (job_record.rs); None for a step builds recorded before it kept them.
-    pub cpu: Option<Vec<crate::step_meter::CpuSample>>,
+    /// (app_build_step_cpu.sql); None for a step builds recorded before it
+    /// kept them.
+    pub cpu: Option<Vec<CpuSample>>,
     /// The most memory the step's processes, its device and daemons
     /// included, had at once.
     pub peak_bytes: u64,
@@ -198,6 +200,9 @@ pub fn record(tx: &Transaction, run_id: i64, steps: &[StepRecord]) -> Result<()>
                     .transpose()?,
             ])
             .sql()?;
+        if let Some(cpu) = &usage.cpu {
+            crate::app_build_step_cpu::record(tx, (run_id, position as i64), cpu)?;
+        }
     }
     Ok(())
 }
@@ -217,9 +222,9 @@ type StoredStep = (
 );
 
 /// What each measured step of run <run_id> used, by its position, with the
-/// CPU time of each interval of its run (job_record.rs).
+/// CPU time of each interval of its run (app_build_step_cpu.rs).
 pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, StepUsage>> {
-    let mut cpu = crate::job_record::steps_cpu(db, run_id)?;
+    let mut cpu = crate::app_build_step_cpu::read(db, run_id)?;
     let rows: Vec<StoredStep> = db
         .prepare(
             "SELECT position, host, cpu_ms, peak_bytes, device, device_idle_bytes, device_peak_bytes, gradle_idle_bytes, gradle_peak_bytes

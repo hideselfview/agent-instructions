@@ -17,7 +17,7 @@
 //! Gradle daemons it used, from its record.
 //!
 //! When a job asked and how long it waited come from its grant
-//! (job_record.rs) when it has one. A cargo run recorded before builds kept
+//! (reservations.rs `Granted`) when it has one. A cargo run recorded before builds kept
 //! grants asked when it started and waited for the time cargo did not run
 //! less cargo's own lock wait; a step recorded before then asked when the
 //! step before it in its build ended, or when it began for the first step,
@@ -28,9 +28,8 @@ use std::path::Path;
 
 use crate::app_config::{Config, PickKind};
 use crate::fail::Result;
-use crate::job_record::Granted;
 use crate::lane::Lane;
-use crate::reservations::{Booking, Job, Priority, Rule, Things, WindowUse};
+use crate::reservations::{Booking, Granted, Job, Priority, Rule, Things, WindowUse};
 use crate::step_meter::CpuSample;
 
 use super::sim::{self, Arrival, Stretch};
@@ -236,7 +235,7 @@ fn read_cargo(
         .prepare(
             "SELECT r.id, r.worktree, r.started_at, r.subcommand, r.host, r.ms, r.lock_wait_ms,
                     u.repo, u.kind, u.cpu_ms, u.wall_ms,
-                    g.asked_ms, g.granted_ms, g.cores, g.tools
+                    g.asked_ms, g.granted_ms, g.tools
              FROM builds_cargo_runs r JOIN builds_cargo_run_usage u ON u.run_id = r.id
              LEFT JOIN builds_cargo_run_reservation g ON g.run_id = r.id
              WHERE r.started_at >= ?1 AND r.started_at < ?2",
@@ -254,15 +253,7 @@ fn read_cargo(
                     row.get(6)?,
                 ),
                 (row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?),
-                match row.get::<_, Option<i64>>(11)? {
-                    Some(asked_ms) => Some(Granted {
-                        asked_ms,
-                        granted_ms: row.get(12)?,
-                        cores: row.get(13)?,
-                        tools: row.get(14)?,
-                    }),
-                    None => None,
-                },
+                Granted::joined(row, 11)?,
             ))
         })
         .sql_context(Path::new("a store"))?
@@ -307,7 +298,7 @@ fn read_cargo(
             ),
             (None, None) => (started_at * 1000, None, 0),
         };
-        let cpu = crate::job_record::cargo_cpu(db, id)?;
+        let cpu = crate::cargo_run_cpu::read(db, id)?;
         record.jobs.push(Recorded {
             what: format!("builds cargo {subcommand} in {worktree}"),
             agent: Agent::Worktree(worktree.clone()),
@@ -407,7 +398,7 @@ fn read_steps(
             "SELECT s.run_id, s.position, s.name, s.started_at, s.wall_ms,
                     r.repo, r.lane, r.checkout,
                     u.host, u.cpu_ms, u.device, u.gradle_peak_bytes, w.work,
-                    g.asked_ms, g.granted_ms, g.cores, g.tools
+                    g.asked_ms, g.granted_ms, g.tools
              FROM app_build_steps s JOIN app_build_runs r ON r.id = s.run_id
              JOIN app_build_step_usage u ON u.run_id = s.run_id AND u.position = s.position
              JOIN app_build_step_work w ON w.run_id = s.run_id AND w.position = s.position
@@ -421,15 +412,7 @@ fn read_steps(
                 (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
                 (row.get(5)?, row.get(6)?, row.get(7)?),
                 (row.get(8)?, row.get(9)?, row.get(10)?, row.get(11)?, row.get(12)?),
-                match row.get::<_, Option<i64>>(13)? {
-                    Some(asked_ms) => Some(Granted {
-                        asked_ms,
-                        granted_ms: row.get(14)?,
-                        cores: row.get(15)?,
-                        tools: row.get(16)?,
-                    }),
-                    None => None,
-                },
+                Granted::joined(row, 13)?,
             ))
         })
         .sql_context(store_path)?
@@ -445,7 +428,7 @@ fn read_steps(
     ) in rows
     {
         if let std::collections::hash_map::Entry::Vacant(entry) = intervals.entry(run) {
-            entry.insert(crate::job_record::steps_cpu(db, run)?);
+            entry.insert(crate::app_build_step_cpu::read(db, run)?);
         }
         let config = config_of(places, configs, &repo)?;
         let lane = match config {

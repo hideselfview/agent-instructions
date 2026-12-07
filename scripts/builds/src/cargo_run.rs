@@ -71,10 +71,8 @@ pub fn hook_runs(
     let mut statement = conn
         .prepare(
             "SELECT r.hook_position, r.started_at, r.subcommand, r.host, r.cores, r.load, r.lock_wait_ms, r.ms,
-                    u.repo, u.kind, u.cpu_ms, u.wall_ms,
-                    g.asked_ms, g.granted_ms, g.cores, g.tools, r.id
+                    u.repo, u.kind, u.cpu_ms, u.wall_ms
              FROM builds_cargo_runs r LEFT JOIN builds_cargo_run_usage u ON u.run_id = r.id
-             LEFT JOIN builds_cargo_run_reservation g ON g.run_id = r.id
              WHERE r.worktree = ?1 AND r.hook_started_at = ?2 ORDER BY r.ms",
         )
         .context(what)?;
@@ -101,35 +99,23 @@ pub fn hook_runs(
                         used: crate::cargo_run_usage::Used {
                             cpu_ms: row.get::<_, i64>(10)?.max(0) as u64,
                             wall_ms: row.get::<_, i64>(11)?.max(0) as u64,
-                            // Read below, from the run's own rows.
+                            // The hook's stats read no intervals.
                             cpu: None,
                         },
                     }),
                     None => None,
                 },
-                granted: match row.get::<_, Option<i64>>(12)? {
-                    Some(asked_ms) => Some(crate::job_record::Granted {
-                        asked_ms,
-                        granted_ms: row.get(13)?,
-                        cores: row.get(14)?,
-                        tools: row.get(15)?,
-                    }),
-                    None => None,
-                },
+                // The hook's stats read no grant.
+                granted: None,
             };
-            Ok((position, run, row.get::<_, i64>(16)?))
+            Ok((position, run))
         })
         .context(what)?;
     let mut found = HashMap::new();
     // The query sorts the longest run last, so its insert replaces the
     // shorter ones.
     for row in rows {
-        let (position, mut run, id) = row.context(what)?;
-        if let Some(usage) = &mut run.usage {
-            // A run that builds recorded before it kept its intervals has none.
-            let cpu = crate::job_record::cargo_cpu(conn, id)?;
-            usage.used.cpu = (!cpu.is_empty()).then_some(cpu);
-        }
+        let (position, run) = row.context(what)?;
         found.insert(position, run);
     }
     Ok(found)
@@ -185,9 +171,9 @@ pub struct CargoRun {
     /// that cargo's exit, not a signal, ended.
     pub usage: Option<crate::cargo_run_usage::RunUsage>,
     /// When the run asked for the cores it booked and got them, and the cores
-    /// it got (job_record.rs); None for a run inside a step's or a job's
-    /// booking, and for one builds recorded before it kept them.
-    pub granted: Option<crate::job_record::Granted>,
+    /// its tools ran with (cargo_run_reservation.rs); None for a run inside a
+    /// step's or a job's booking.
+    pub granted: Option<crate::reservations::Granted>,
 }
 
 /// Writes <run>, which named <crates>, ended as <outcome> says and ran on
@@ -227,17 +213,9 @@ pub fn record_run(
     if let Some(usage) = &run.usage {
         crate::cargo_run_usage::record(&tx, id, usage)?;
     }
-    crate::job_record::record_cargo(
-        &tx,
-        id,
-        run.granted.as_ref(),
-        run.usage
-            .iter()
-            .flat_map(|usage| usage.used.cpu.iter().flatten())
-            .copied()
-            .collect::<Vec<_>>()
-            .as_slice(),
-    )?;
+    if let Some(granted) = &run.granted {
+        crate::cargo_run_reservation::record(&tx, id, granted)?;
+    }
     if let Some(tree) = tree {
         crate::cargo_run_commit::record(&tx, id, Path::new(&run.worktree), tree)?;
     }
@@ -612,7 +590,7 @@ pub fn cmd_cargo(
                     _ => None,
                 },
                 granted: match &reservation {
-                    Reserved::Held(held) => Some(crate::job_record::Granted::of(held)),
+                    Reserved::Held(held) => Some(crate::reservations::Granted::of(held)),
                     Reserved::Inherited(_) => None,
                 },
             };

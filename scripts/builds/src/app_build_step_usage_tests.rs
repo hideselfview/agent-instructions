@@ -108,10 +108,9 @@ fn a_run_read_back_holds_what_each_step_used() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     drop(crate::db::open(&path, crate::db::Make::Allowed).unwrap());
     let step = |name: &str, usage: Option<StepUsage>| StepRecord {
-        granted: usage.as_ref().map(|_| crate::job_record::Granted {
+        granted: usage.as_ref().map(|_| crate::reservations::Granted {
             asked_ms: 1_000_000_500,
             granted_ms: 1_000_001_500,
-            cores: 3,
             tools: 2,
         }),
         work: format!("step {name}"),

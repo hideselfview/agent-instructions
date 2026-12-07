@@ -224,10 +224,34 @@ pub const SHOT_WARNING_CALL_PART: &str = include_str!("shot_warning_calls.sql");
 /// warnings.
 pub const APP_BUILD_PICTURE_RUN_PART: &str = include_str!("app_build_purpose.sql");
 
-/// What each job that booked its own cores was granted and the CPU time of
-/// each interval of its run (job_record.sql); the schema holds it after the
-/// app builds that make pictures.
-pub const JOB_RECORD_PART: &str = include_str!("job_record.sql");
+/// What each `builds cargo` run that booked its own cores was granted
+/// (cargo_run_reservation.sql); the schema holds it after the app builds that
+/// make pictures.
+pub const CARGO_RUN_RESERVATION_PART: &str = include_str!("cargo_run_reservation.sql");
+
+/// The CPU time of each interval of each measured `builds cargo` run
+/// (cargo_run_cpu.sql); the schema holds it after what each cargo run was
+/// granted.
+pub const CARGO_RUN_CPU_PART: &str = include_str!("cargo_run_cpu.sql");
+
+/// What each step of an app build was granted
+/// (app_build_step_reservation.sql); the schema holds it after the CPU time
+/// of the cargo runs' intervals.
+pub const APP_BUILD_STEP_RESERVATION_PART: &str = include_str!("app_build_step_reservation.sql");
+
+/// The CPU time of each interval of each measured step of an app build
+/// (app_build_step_cpu.sql); the schema holds it after what each step was
+/// granted.
+pub const APP_BUILD_STEP_CPU_PART: &str = include_str!("app_build_step_cpu.sql");
+
+/// The parts that record what each job was granted and the CPU time of each
+/// interval of its run, in the order the schema holds them.
+pub const JOB_RECORD_PARTS: [&str; 4] = [
+    CARGO_RUN_RESERVATION_PART,
+    CARGO_RUN_CPU_PART,
+    APP_BUILD_STEP_RESERVATION_PART,
+    APP_BUILD_STEP_CPU_PART,
+];
 
 /// Each part of the schema, in the order the schema holds them: the lists'
 /// tables, then the hook stats', then the app-build timings', then the review's, then the hook checks'
@@ -243,7 +267,7 @@ pub const JOB_RECORD_PART: &str = include_str!("job_record.sql");
 /// review's cap, then the hosts' CPU use and the simulator boots a step waited for, then what work each app build step did and what each cargo run used, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then what each job was granted and its CPU time over its run. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 59] = [
+const SCHEMA_PARTS: [&str; 62] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -302,7 +326,10 @@ const SCHEMA_PARTS: [&str; 59] = [
     JUDGE_VERDICT_PART,
     SHOT_WARNING_CALL_PART,
     APP_BUILD_PICTURE_RUN_PART,
-    JOB_RECORD_PART,
+    CARGO_RUN_RESERVATION_PART,
+    CARGO_RUN_CPU_PART,
+    APP_BUILD_STEP_RESERVATION_PART,
+    APP_BUILD_STEP_CPU_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -368,7 +395,9 @@ pub fn schema_before_picture_run() -> String {
 /// and its CPU time over its run.
 #[cfg(test)]
 pub fn schema_before_job_record() -> String {
-    schema().replacen(&format!("\n{JOB_RECORD_PART}"), "", 1)
+    JOB_RECORD_PARTS.iter().fold(schema(), |schema, part| {
+        schema.replacen(&format!("\n{part}"), "", 1)
+    })
 }
 
 /// The schema as it was before builds recorded the calls on shot warnings.

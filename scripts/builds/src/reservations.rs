@@ -687,7 +687,7 @@ pub struct Reservation {
     /// The cores its tools run with (`Booking::tools_with`).
     pub tools: u32,
     /// When its job asked for it and when it got it, in milliseconds since
-    /// 1970 (job_record.rs `Granted`).
+    /// 1970 (`Granted`).
     pub asked_ms: i64,
     pub granted_ms: i64,
     /// The locks of its things.
@@ -703,6 +703,47 @@ pub struct Reservation {
     /// The thread that stops and continues the job's commands as the ledger
     /// says (`watch`); None for a reservation a test wrote.
     watcher: Option<std::thread::JoinHandle<()>>,
+}
+
+/// What a reservation gave its job, as the store records it for a replay
+/// (cargo_run_reservation.rs, app_build_step_reservation.rs): when the job
+/// asked for it and got it, in milliseconds since 1970, and the cores its
+/// tools ran with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Granted {
+    pub asked_ms: i64,
+    pub granted_ms: i64,
+    pub tools: u32,
+}
+
+impl Granted {
+    /// What <reservation> gave its job.
+    pub fn of(reservation: &Reservation) -> Granted {
+        Granted {
+            asked_ms: reservation.asked_ms,
+            granted_ms: reservation.granted_ms,
+            tools: reservation.tools,
+        }
+    }
+
+    /// The grant in the columns of <row> from <at> on: its ask, its grant
+    /// and its tools.
+    pub fn from_row(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Granted> {
+        Ok(Granted {
+            asked_ms: row.get(at)?,
+            granted_ms: row.get(at + 1)?,
+            tools: row.get(at + 2)?,
+        })
+    }
+
+    /// The grant that <row> joined in its columns from <at> on (`from_row`);
+    /// None when it joined none, so that its ask is NULL.
+    pub fn joined(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Option<Granted>> {
+        match row.get::<_, Option<i64>>(at)? {
+            Some(_) => Granted::from_row(row, at).map(Some),
+            None => Ok(None),
+        }
+    }
 }
 
 impl Reservation {

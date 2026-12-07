@@ -80,6 +80,17 @@ pub struct CpuSample {
     pub cpu_ms: u64,
 }
 
+impl CpuSample {
+    /// The interval in the columns of <row> from <at> on: its end and its CPU
+    /// time.
+    pub fn from_row(row: &rusqlite::Row, at: usize) -> rusqlite::Result<CpuSample> {
+        Ok(CpuSample {
+            at_ms: row.get::<_, i64>(at)? as u64,
+            cpu_ms: row.get::<_, i64>(at + 1)? as u64,
+        })
+    }
+}
+
 /// What a step used, as its hold measured it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Measured {

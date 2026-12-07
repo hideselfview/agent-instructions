@@ -1,0 +1,24 @@
+//! What the reservation of a `builds cargo` run that booked its own cores gave
+//! it (cargo_run_reservation.sql, reservations.rs `Granted`). cargo_run.rs
+//! writes it in the transaction that writes the run, and a replay reads it
+//! (replay/record.rs).
+
+use rusqlite::{Transaction, params};
+
+use crate::db::Sql;
+use crate::fail::Result;
+use crate::reservations::Granted;
+
+/// Records that run <run> got <granted>.
+pub fn record(tx: &Transaction, run: i64, granted: &Granted) -> Result<()> {
+    tx.execute(
+        "INSERT INTO builds_cargo_run_reservation (run_id, asked_ms, granted_ms, tools) VALUES (?1, ?2, ?3, ?4)",
+        params![run, granted.asked_ms, granted.granted_ms, granted.tools],
+    )
+    .sql()?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "cargo_run_reservation_tests.rs"]
+mod tests;
