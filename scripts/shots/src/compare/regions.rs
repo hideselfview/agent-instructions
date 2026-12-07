@@ -11,13 +11,15 @@ use super::window::Window;
 use super::{DELTA_E_TOLERANCE, PictureSide, REGION_CELL, Side};
 use crate::shots::{Bounds, Element, Picture, Role};
 
-/// A marked region is alike when no pixel of it is more than this many
-/// levels (a channel's level is 0 to 255) outside the range of the other
-/// picture's pixels within one pixel of it, and those distances average
-/// [`RESIDUAL_LEVELS`] or fewer: ink in the same places on both sides, up to
-/// one pixel apart, differing by the antialiasing of its edges or a colour
-/// rounded by a level, which neither the board nor the app can change. Ink
-/// two pixels apart or more is not alike.
+/// Two pictures are alike when no pixel is more than this many levels (a
+/// channel's level is 0 to 255) outside the range of the other picture's
+/// pixels near it, and those distances average [`RESIDUAL_LEVELS`] or fewer:
+/// ink in the same places on both sides, differing by the antialiasing of its
+/// edges or a colour rounded by a level, which neither the board nor the app
+/// can change. Against the board, a pixel's neighbourhood reaches one point
+/// (`Placed::difference`), since two renderers smooth the same glyphs and
+/// shapes up to a point apart; between two shots of the app, it reaches one
+/// pixel (`apart`).
 pub(super) const EDGE_LEVELS: u8 = 48;
 /// The mean difference, in levels, of a region that is alike.
 pub(super) const RESIDUAL_LEVELS: f64 = 2.0;
@@ -108,13 +110,18 @@ fn colours_of(board: &Side, shot: &Side, [b, s]: [(i64, i64); 2]) -> Option<(Rgb
 }
 
 /// How far each channel of `colour` lies outside the range of that channel
-/// over the pixels within one pixel of (`x`, `y`) in `picture`, leaving out
-/// positions past its edge.
-fn outside_neighbourhood(picture: &Picture, (x, y): (i64, i64), colour: Rgb) -> [u8; 3] {
+/// over the pixels within <reach> pixels of (`x`, `y`) in `picture`, leaving
+/// out positions past its edge.
+fn outside_neighbourhood(
+    picture: &Picture,
+    (x, y): (i64, i64),
+    reach: i64,
+    colour: Rgb,
+) -> [u8; 3] {
     let mut low = [u8::MAX; 3];
     let mut high = [u8::MIN; 3];
-    for ny in y - 1..=y + 1 {
-        for nx in x - 1..=x + 1 {
+    for ny in y - reach..=y + reach {
+        for nx in x - reach..=x + reach {
             if let Some(near) = pixel(picture, nx, ny) {
                 for channel in 0..3 {
                     low[channel] = low[channel].min(near[channel]);
@@ -158,13 +165,19 @@ fn cell_delta(
 /// How two pictures differ at a pixel of each, in each channel: the larger of
 /// how far one's value lies outside the other's range within one pixel of its
 /// pixel, either way round. None where a picture has no such pixel.
-fn apart(
-    (first, at): (&Picture, (i64, i64)),
-    (second, there): (&Picture, (i64, i64)),
+fn apart(first: (&Picture, (i64, i64)), second: (&Picture, (i64, i64))) -> Option<[u8; 3]> {
+    apart_within((first.0, first.1, 1), (second.0, second.1, 1))
+}
+
+/// `apart`, with each picture's neighbourhood reaching its own number of
+/// pixels from its pixel.
+fn apart_within(
+    (first, at, first_reach): (&Picture, (i64, i64), i64),
+    (second, there, second_reach): (&Picture, (i64, i64), i64),
 ) -> Option<[u8; 3]> {
     let (a, b) = (pixel(first, at.0, at.1)?, pixel(second, there.0, there.1)?);
-    let first_outside = outside_neighbourhood(second, there, a);
-    let second_outside = outside_neighbourhood(first, at, b);
+    let first_outside = outside_neighbourhood(second, there, second_reach, a);
+    let second_outside = outside_neighbourhood(first, at, first_reach, b);
     Some(std::array::from_fn(|channel| {
         first_outside[channel].max(second_outside[channel])
     }))
@@ -211,15 +224,15 @@ pub(super) fn scroll_views(now: &[Bounds], base: &[Bounds]) -> Vec<ScrollView> {
 impl Placed<'_> {
     /// How the pictures differ at the point of the board's frame, in each
     /// channel: the larger of how far the board's value lies outside the
-    /// shot's range within one pixel of the pixel it maps to, and how far the
-    /// shot's value lies outside the board's range within one pixel of the
+    /// shot's range within one point of the pixel it maps to, and how far the
+    /// shot's value lies outside the board's range within one point of the
     /// board's pixel. None where the comparison reads no pixel.
     fn difference(&self, board: &Side, point: (f64, f64)) -> Option<[u8; 3]> {
         let [board_pixel, shot_pixel] =
             pixels_at(board, self.shot, self.offset, self.window, point)?;
-        apart(
-            (board.picture, board_pixel),
-            (self.shot.picture, shot_pixel),
+        apart_within(
+            (board.picture, board_pixel, one_point(board)),
+            (self.shot.picture, shot_pixel, one_point(self.shot)),
         )
     }
 
@@ -239,6 +252,11 @@ impl Placed<'_> {
             .flatten()
             .reduce(|a, b| std::array::from_fn(|channel| a[channel].min(b[channel])))
     }
+}
+
+/// The pixels of <side>'s picture in one point, at least one.
+fn one_point(side: &Side) -> i64 {
+    (side.scale.round() as i64).max(1)
 }
 
 /// The middle of every pixel of the board's picture in the cells (columns and

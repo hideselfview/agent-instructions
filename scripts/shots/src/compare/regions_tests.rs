@@ -102,11 +102,41 @@ fn a_one_pixel_move_at_two_pixels_to_the_point_marks_no_region() {
 }
 
 #[test]
-fn a_two_pixel_move_marks_its_region_whatever_else_differs() {
-    // At 2 pixels to the point, two pixels are one point.
+fn a_move_of_one_point_marks_no_region() {
+    // At 2 pixels to the point, two pixels are one point: two renderers draw
+    // the same ink that far apart.
+    let board = picture(128, 128, &[(41, 40, 16)]);
+    let shot = picture(128, 128, &[(43, 40, 16)]);
+    let found = regions(
+        &side(&[], &board, 2.0),
+        &side(&[], &shot, 2.0),
+        (0.0, 0.0),
+        None,
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_shape_drawn_a_point_larger_marks_no_region() {
+    // A glyph or corner one renderer draws heavier or rounder: the shot's
+    // square reaches two pixels, one point, past the board's on each side.
+    let board = picture(128, 128, &[(42, 42, 12)]);
+    let shot = picture(128, 128, &[(40, 40, 16)]);
+    let found = regions(
+        &side(&[], &board, 2.0),
+        &side(&[], &shot, 2.0),
+        (0.0, 0.0),
+        None,
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_move_past_one_point_marks_its_region_whatever_else_differs() {
+    // Three pixels at 2 to the point are a point and a half.
     let board = picture(128, 128, &[(41, 40, 16)]);
     for grey in [GREY, SLIGHTLY_OFF] {
-        let shot = picture_on(grey, 128, 128, &[(43, 40, 16)]);
+        let shot = picture_on(grey, 128, 128, &[(44, 40, 16)]);
         let found = regions(
             &side(&[], &board, 2.0),
             &side(&[], &shot, 2.0),
@@ -115,6 +145,24 @@ fn a_two_pixel_move_marks_its_region_whatever_else_differs() {
         );
         assert_eq!(found.len(), 1, "{grey:?}: {found:?}");
     }
+}
+
+#[test]
+fn the_same_shape_in_another_colour_marks_its_region() {
+    let board = picture(128, 128, &[(40, 40, 16)]);
+    let mut shot = picture(128, 128, &[(40, 40, 16)]);
+    for pixel in shot.pixels.chunks_exact_mut(4) {
+        if pixel[..3] == WHITE {
+            pixel[..3].copy_from_slice(&[240, 120, 120]);
+        }
+    }
+    let found = regions(
+        &side(&[], &board, 2.0),
+        &side(&[], &shot, 2.0),
+        (0.0, 0.0),
+        None,
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
 }
 
 #[test]

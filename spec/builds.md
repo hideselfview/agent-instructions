@@ -497,10 +497,11 @@ The spec uses these words:
 - A warning that the pictures differ in an area is new by its pixels, not its
   outline: the run fails only when the branch's shot changed there and differs
   from the board where the base's shot did not, beyond the checker's tolerances
-  for edges one pixel apart. An outline that grows, shrinks or splits over
-  pixels that stayed the same passes. A pixel stayed the same when it matches
-  the base's shot at the same place of the picture, or at the same place against
-  the board, since the two shots can align with the board differently.
+  for ink one point from the board's and for edges one pixel from the base's. An
+  outline that grows, shrinks or splits over pixels that stayed the same passes.
+  A pixel stayed the same when it matches the base's shot at the same place of
+  the picture, or at the same place against the board, since the two shots can
+  align with the board differently.
 - Content that only moved is not new. An area passes when its pixels are the
   base's shot's, each at its own place or at one shift of up to 4 pt across or
   down, and the area differs from the board no more than that content did where
@@ -518,6 +519,12 @@ The spec uses these words:
   each area where they differ, including what a button, field or other control
   shows inside its box, such as a placeholder or an icon. The picture comparison
   leaves out each text that the checker compares as an element of its own.
+- The checker gives no area warning when each pixel that differs lies within one
+  point of the same ink in the other picture and the area differs by no more
+  than a colour rounded by a level or two on average. Two renderers draw the
+  same glyphs and shapes up to a point apart, heavier, lighter or rounder at
+  their edges. Content that moved more than a point, another colour, or another
+  word still warns.
 - In an iOS shot, the checker compares no colour and no picture area inside a
   system menu, which iOS fills with a translucent material that takes its
   colours from what is behind it. It compares the menu's rows, their words,
