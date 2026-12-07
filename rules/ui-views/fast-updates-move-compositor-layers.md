@@ -88,8 +88,8 @@ difference the person sees.
 A view whose drawing is large draws its parts once, each into its own layer, and
 on each frame moves, turns, scales or fades those layers. A drawing is large
 when it has many parts, draws images, or fills much of the window: an
-illustration of many parts redrawn on each frame, such as the import sheep,
-keeps the main thread busy for most of each frame and drops frames.
+illustration of many parts, redrawn on each frame, keeps the main thread busy
+for most of each frame and drops frames.
 
 Either way, a view that draws again on each frame draws only itself and changes
 no frame, constraint or intrinsic size, so nothing around it lays out.
