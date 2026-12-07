@@ -634,20 +634,13 @@ pub fn read_selecting<T>(
 ) -> Result<Option<T>> {
     let _reading = writing(places)?;
     let mut runs = Vec::new();
-    for environment in environments(places, repo, commit, lane)? {
-        let folder = prefixes_folder(places, repo, commit, lane, &environment);
-        for (prefix, captures) in folders_in(&folder)? {
-            if prefix.starts_with('.') || !shots::selects(&prefix, scene) {
-                continue;
-            }
-            for (comparison, run) in folders_in(&captures.join(&versions.capture))? {
-                let versions = Versions {
-                    comparison,
-                    ..versions.clone()
-                };
-                let key = Key::new(repo, commit, lane, &environment, &prefix, &versions);
-                runs.extend(read(&run, &key)?);
-            }
+    let selects = |prefix: &str| shots::selects(prefix, scene);
+    let made = Made::Anywhere;
+    for key in keys_where(places, repo, commit, lane, made, selects, versions)? {
+        for (comparison, run) in folders_in(&captures_folder(places, &key))? {
+            let mut key = key.clone();
+            key.versions.comparison = comparison;
+            runs.extend(read(&run, &key)?);
         }
     }
     runs.sort_by_key(|cached| std::cmp::Reverse(cached.recorded_at()));
@@ -869,6 +862,21 @@ pub fn covering_keys(
     prefix: &str,
     versions: &Versions,
 ) -> Result<Vec<Key>> {
+    let starts = |name: &str| prefix.starts_with(name);
+    keys_where(places, repo, commit, lane, made, starts, versions)
+}
+
+/// The keys, of shots program <versions>, of the prefixes that <wanted>
+/// accepts among those cached for <repo>'s <commit> on <lane>, made in <made>.
+fn keys_where(
+    places: &Places,
+    repo: &str,
+    commit: &str,
+    lane: Lane,
+    made: Made,
+    wanted: impl Fn(&str) -> bool,
+    versions: &Versions,
+) -> Result<Vec<Key>> {
     let environments = match made {
         Made::In(environment) => vec![environment.to_string()],
         Made::Anywhere => environments(places, repo, commit, lane)?,
@@ -877,7 +885,7 @@ pub fn covering_keys(
     for environment in environments {
         let folder = prefixes_folder(places, repo, commit, lane, &environment);
         for (name, _) in folders_in(&folder)? {
-            if name.starts_with('.') || !prefix.starts_with(&name) {
+            if name.starts_with('.') || !wanted(&name) {
                 continue;
             }
             found.push(Key::new(repo, commit, lane, &environment, &name, versions));
