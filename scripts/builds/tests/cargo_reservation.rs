@@ -29,11 +29,13 @@ fn every_program_a_run_starts_gets_its_cores_and_may_run_builds_cargo() {
     let git = Command::new("git").args(["init", "-q"]).arg(&top).status();
     assert!(git.unwrap().success());
     let seen = dir.join("seen");
-    // Each program adds a line: its name, its cores, its reservation and
-    // whether it was asked to measure its cargo.
+    // Each program adds a line: its name, its cores, its reservation,
+    // whether it was asked to measure its cargo, and what else it sees of
+    // what the run was told: its host, the program before cargo and the Lean
+    // runner.
     let says = |name: &str| {
         format!(
-            "echo {name} \"$BUILDS_CORES\" \"$BUILDS_RESERVATION\" \"${{BUILDS_CARGO_MEASURE-no}}\" >> '{}'\n",
+            "echo {name} \"$BUILDS_CORES\" \"$BUILDS_RESERVATION\" \"${{BUILDS_CARGO_MEASURE-no}}\" \"${{BUILDS_CARGO_HOST-no}},${{BUILDS_CARGO_BEFORE-no}},${{BUILDS_CARGO_LEAN-no}}\" >> '{}'\n",
             seen.display()
         )
     };
@@ -77,6 +79,7 @@ fn every_program_a_run_starts_gets_its_cores_and_may_run_builds_cargo() {
         .env("BUILDS", builds)
         .env("BUILDS_LISTS", dir.join("lists"))
         // What a run on another machine asks of the run it starts here.
+        .env("BUILDS_CARGO_HOST", "local")
         .env("BUILDS_CARGO_MEASURE", "1")
         .env("BUILDS_CARGO_BEFORE", "before.sh")
         .env("BUILDS_CARGO_LEAN", "RUNNER=proofs:runner")
@@ -115,9 +118,11 @@ fn every_program_a_run_starts_gets_its_cores_and_may_run_builds_cargo() {
     for words in &lines {
         assert_eq!(words.get(1), Some(&"2"), "{seen}");
         assert_eq!(words.get(2).copied(), reservation, "{seen}");
-        // Only the run asked to measure passes that on to its cargo.
-        let measure = if words[0] == "cargo" { "1" } else { "no" };
-        assert_eq!(words.get(3), Some(&measure), "{seen}");
+        // What the run was told to do is for builds alone.
+        assert_eq!(words.get(3), Some(&"no"), "{seen}");
+        if words[0].ends_with("cargo") {
+            assert_eq!(words.get(4), Some(&"no,no,no"), "{seen}");
+        }
     }
     assert!(reservation.is_some(), "{seen}");
     std::fs::remove_dir_all(&dir).unwrap();

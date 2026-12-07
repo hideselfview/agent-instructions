@@ -175,6 +175,9 @@ The spec uses these words:
   builds sends a new run to that host only when no other host has room for the
   run, even when that host is warm. A run that has started stays where it is. A
   command that needs this Mac stays here.
+- Build scripts, compilers and test programs get the variables that give them
+  the run's cores and mark their processes. builds passes cargo none of the
+  variables that only tell builds how to run the command.
 - When ssh to a host exits 255 under a job's command, builds fails the run and
   reports the last lines ssh printed on its stderr, with what each Mac's power
   log records of sleeps while the command ran. It does not run the command

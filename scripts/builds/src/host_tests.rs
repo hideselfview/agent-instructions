@@ -6,9 +6,12 @@ use crate::testing::Scratch;
 /// The scratch's stand-in system with a program in place of ssh: it runs the
 /// command it is given in <home> (which stands for the remote Mac's home), and
 /// refuses the host named `unreachable` as ssh refuses a host that does not
-/// answer. Named `ssh`, so git treats it as ssh.
+/// answer. As ssh passes a host none of the caller's variables, the command
+/// gets only the ones set here, whatever the test's own process has. Named
+/// `ssh`, so git treats it as ssh.
 pub fn fake_ssh(scratch: &Scratch, home: &Path) -> Ssh {
-    std::fs::create_dir_all(home).unwrap();
+    // A session on a Mac has a temporary folder of its own.
+    std::fs::create_dir_all(home.join("tmp")).unwrap();
     scratch.stand_in(
         "ssh",
         &format!(
@@ -25,7 +28,7 @@ if [ "$host" = unreachable ]; then
   echo "ssh: connect to host unreachable port 22: Connection refused" >&2
   exit 255
 fi
-cd '{home}' && HOME='{home}' PATH='{system}':"$PATH" BUILDS_VOLUME='{home}/volume' exec sh -c "$*""#,
+cd '{home}' && exec env -i HOME='{home}' PATH='{system}':"$PATH" TMPDIR='{home}/tmp' BUILDS_VOLUME='{home}/volume' sh -c "$*""#,
             home = home.display(),
             system = scratch.dir.join("system").display()
         ),

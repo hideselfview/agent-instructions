@@ -90,7 +90,7 @@ pub fn note_runs_here(named: Option<&str>, why: &str) {
 /// here, and <why>.
 pub fn run_as_given(dir: &Path, args: &[String], named: Option<&str>, why: &str) -> Result<()> {
     note_runs_here(named, why);
-    let status = Command::new("cargo")
+    let status = for_cargo(&mut Command::new("cargo"))
         .args(args)
         .current_dir(dir)
         .status()
@@ -342,18 +342,33 @@ impl Before {
 /// variables of the run's reservation in <run>: its cores and the mark of its
 /// processes (job_signal.rs), so a `builds cargo` the program runs, as a
 /// tool's build does, runs inside the reservation. <run> is empty for a
-/// command that reserved nothing, such as `builds setup`. `BEFORE_VARIABLE`,
-/// the Lean runner's variable and `MEASURE_VARIABLE` ask something of the one
-/// run they were set for, so the program gets none of them: a tool's build
-/// that ran the `Before` program, which may ask for that tool, would wait for
-/// itself, and a `builds cargo` asked to measure prints figures that the run
-/// on the other machine reads as its own.
+/// command that reserved nothing, such as `builds setup`. The program gets
+/// none of the run's requests (`without_requests`): a tool's build that ran
+/// the `Before` program, which may ask for that tool, would wait for itself.
 pub fn of_run(command: &mut std::process::Command, run: &[(&str, String)]) {
+    without_requests(command).envs(run.iter().map(|(name, value)| (name, value)));
+}
+
+/// Removes from <command> the variables that ask something of the one `builds
+/// cargo` run they were set for: `BEFORE_VARIABLE`, the Lean runner's
+/// variable and `MEASURE_VARIABLE`. A `builds cargo` asked to measure prints
+/// figures that the run on the other machine reads as its own.
+fn without_requests(command: &mut std::process::Command) -> &mut std::process::Command {
     command
         .env_remove(BEFORE_VARIABLE)
         .env_remove(crate::lake_run::RUNNER_VARIABLE)
         .env_remove(crate::cargo_run_usage::MEASURE_VARIABLE)
-        .envs(run.iter().map(|(name, value)| (name, value)));
+}
+
+/// Removes from <command>, which runs cargo, what builds alone reads of its
+/// environment, so no build script, compiler or test program gets it: the
+/// run's requests (`without_requests`), the host the run was told to run on
+/// and the hook check that started it. The variables of the run's reservation
+/// stay, which those programs run within.
+pub fn for_cargo(command: &mut std::process::Command) -> &mut std::process::Command {
+    without_requests(command)
+        .env_remove(HOST_VARIABLE)
+        .env_remove(crate::cargo_run::HOOK_CHECK_VARIABLE)
 }
 
 /// The words a host runs for <args>: `builds cargo` with the forwarded

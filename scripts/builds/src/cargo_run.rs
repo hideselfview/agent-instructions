@@ -952,14 +952,13 @@ fn run_here(
         .transpose()?;
     // SAFETY: isatty(2) reads nothing but the descriptor's kind.
     let relayed = unsafe { libc::isatty(libc::STDERR_FILENO) } == 0;
-    let mut child = Command::new("cargo")
+    let mut child = cargo_place::for_cargo(&mut Command::new("cargo"))
         .args(subcommand)
         .arg(format)
         .args(&setup.config)
         .args(locked_flag(args))
         .args(&setup.linker)
         .args(&args[subcommand.len()..])
-        .env_remove(HOOK_CHECK_VARIABLE)
         .envs(setup.env())
         .envs(setup.variables.iter().map(|(name, value)| (*name, value)))
         .stdout(Stdio::piped())
@@ -1266,11 +1265,10 @@ fn run_mutants_here(
             .chain(locked_flag(args))
             .chain(setup.linker.iter().map(String::as_str)),
     );
-    let status = Command::new("cargo")
+    let status = cargo_place::for_cargo(&mut Command::new("cargo"))
         .arg("mutants")
         .args(settings)
         .args(&args[1..])
-        .env_remove(HOOK_CHECK_VARIABLE)
         .envs(setup.env())
         .envs(reservation.variables())
         .status()
