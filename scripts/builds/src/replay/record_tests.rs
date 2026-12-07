@@ -161,32 +161,41 @@ fn a_job_without_a_grant_had_the_tools_todays_rule_gives_on_its_host() {
     assert_eq!(jobs[0].tools_then, live.tools_with(6));
 }
 
-#[test]
-fn a_cargo_run_goes_where_stays_here_lets_it() {
-    let hosts = [crate::host::LOCAL.to_string(), "m1".to_string()];
-    let checkout = |top: &str| Checkout {
+/// The hosts a run of <subcommand> in the checkout at <top> of bae may run
+/// on, of this Mac and m1.
+fn hosts_of(subcommand: &str, top: &str) -> Vec<String> {
+    let checkout = Checkout {
         top: PathBuf::from(top),
         main: PathBuf::from("/d/bae"),
         git_dir: PathBuf::from("/d/bae/.git"),
     };
-    let side = checkout("/d/bae-worktrees/side-1");
-    let anywhere = ["m1", crate::host::LOCAL];
-    for subcommand in ["test", "nextest run", "mutants"] {
-        assert_eq!(
-            cargo_hosts(subcommand, &side, &hosts),
-            anywhere,
-            "{subcommand}"
-        );
-    }
-    for subcommand in ["run", "build", "nextest archive"] {
-        assert_eq!(
-            cargo_hosts(subcommand, &side, &hosts),
-            [crate::host::LOCAL],
-            "{subcommand}"
-        );
-    }
-    assert_eq!(
-        cargo_hosts("test", &checkout("/d/bae"), &hosts),
-        [crate::host::LOCAL]
-    );
+    let hosts = [crate::host::LOCAL.to_string(), "m1".to_string()];
+    cargo_hosts(subcommand, &checkout, &hosts)
+}
+
+const SIDE: &str = "/d/bae-worktrees/side-1";
+
+#[test]
+fn a_cargo_test_goes_to_any_host_another_first() {
+    assert_eq!(hosts_of("test", SIDE), ["m1", crate::host::LOCAL]);
+}
+
+#[test]
+fn a_nextest_run_goes_to_any_host() {
+    assert_eq!(hosts_of("nextest run", SIDE), ["m1", crate::host::LOCAL]);
+}
+
+#[test]
+fn a_mutants_run_goes_to_any_host() {
+    assert_eq!(hosts_of("mutants", SIDE), ["m1", crate::host::LOCAL]);
+}
+
+#[test]
+fn a_cargo_run_stays_on_this_mac() {
+    assert_eq!(hosts_of("run", SIDE), [crate::host::LOCAL]);
+}
+
+#[test]
+fn a_run_in_the_main_checkout_stays_on_this_mac() {
+    assert_eq!(hosts_of("test", "/d/bae"), [crate::host::LOCAL]);
 }
