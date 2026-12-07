@@ -30,3 +30,10 @@ scenes on a virtual display larger than the Mac's own: macOS has no documented
 way to make one, and CI's Mac screen is smaller than some of bae's windows. The
 person decided this. Everything else in the shot tool, and all of the app,
 follows this rule.
+
+The iOS test script (`bae-ios/test.sh`) may turn on the simulator's undocumented
+`com.apple.Accessibility` `ApplicationAccessibilityEnabled` default before it
+runs the tests hosted in the app (`bae-ios/bae/baeAppTests/`): SwiftUI builds
+the accessibility elements those tests read and activate only while the device
+asks for them, and no XCUITest asks during a hosted run. The person decided
+this. The test code itself calls no private API.
