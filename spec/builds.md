@@ -603,7 +603,9 @@ The spec uses these words:
      landings, start to landing, review turnaround and rounds, the share of
      findings confirmed, app builds and their failure rate and queue wait, test
      and hook failures, the share of in-flight time in each card state, and the
-     load on each host's cores.
+     load on each host's cores. For a worktree whose claim note says held,
+     `builds health` measures no time since the last write or the last commit,
+     because no agent works there on purpose. The item's line quotes the note.
   3. Now: one line for each project: its items in flight, its builds waiting,
      the questions that wait on the person, and the items landed this hour
      against the usual hour.

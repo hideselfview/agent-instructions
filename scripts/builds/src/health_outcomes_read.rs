@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::card_state::Stretch;
+use crate::claim::Note;
 use crate::fail::Result;
 use crate::health::Health;
 use crate::health_outcomes::{
@@ -156,6 +157,10 @@ fn in_flight(project: &Project, health: &Health) -> Result<Vec<InFlight>> {
             .filter_map(|running| health.worktree(&running.worktree))
             .map(|tree| Worktree {
                 label: tree.checkout.clone(),
+                held: match &tree.claim.note {
+                    Some(Note::Held(why)) => Some(why.clone()),
+                    _ => None,
+                },
                 moved_at: tree.moved_at,
                 commits: tree
                     .git

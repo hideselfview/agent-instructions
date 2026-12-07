@@ -1228,6 +1228,7 @@ mod tests {
         let hour = 3600;
         let tree = |commits| Worktree {
             label: "bae/side-8".to_string(),
+            held: None,
             moved_at: now - 5 * hour,
             commits: Ok(Commits {
                 last: Some(now - 5 * hour),

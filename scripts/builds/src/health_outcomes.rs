@@ -193,6 +193,8 @@ pub struct InFlight {
 /// What one worktree of an item in flight shows at a reading.
 pub struct Worktree {
     pub label: String,
+    /// Why the worktree is held, when its claim's note holds it.
+    pub held: Option<String>,
     /// When the worktree last moved.
     pub moved_at: i64,
     /// The commits origin/main lacks, or why git could not be read.
@@ -208,10 +210,11 @@ pub struct Commits {
 
 /// One line for each cause among the items in flight. Items that share their
 /// worktrees are one cause: the line names the worktrees and the items, the
-/// age of the oldest, and for each worktree the time since a write and since a
-/// commit against <usual_gap>, and the commits waiting against the usual of a
-/// landed branch. A line names the readings that are far from usual, or all of
-/// them when none is.
+/// age of the oldest, for each worktree that is not held the time since a write
+/// and since a commit against <usual_gap>, and for each worktree the commits
+/// waiting against the usual of a landed branch. A line says why a worktree is
+/// held, and names the readings that are far from usual, or all of them when
+/// none is.
 pub fn in_flight_measures(
     flying: &[InFlight],
     flow: &Flow,
@@ -248,11 +251,19 @@ pub fn in_flight_measures(
         let first = items.iter().map(|item| item.first).min().expect("an item");
         let age = now - first;
         let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        let named = trees
+            .iter()
+            .map(|tree| match &tree.held {
+                Some(why) => format!("{} [held: {why}]", tree.label),
+                None => tree.label.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         let name = match (&items[..], trees.is_empty()) {
             ([item], true) => format!("{} {:?}", item.id, item.title),
             (_, true) => ids.join(", "),
-            ([item], false) => format!("{} ({} {:?})", labels_of(&trees), item.id, item.title),
-            (_, false) => format!("{} ({})", labels_of(&trees), ids.join(", ")),
+            ([item], false) => format!("{named} ({} {:?})", item.id, item.title),
+            (_, false) => format!("{named} ({})", ids.join(", ")),
         };
         // Each part is (which reading it is, its text, whether it is far).
         let mut parts = vec![(
@@ -265,17 +276,21 @@ pub fn in_flight_measures(
             far_time(age, usual_cycle),
         )];
         for tree in &trees {
-            let quiet = now - tree.moved_at;
-            parts.push((
-                format!("{}write", prefix(&trees, tree)),
-                format!(
-                    "{}no write for {}; usual gap {}",
-                    prefix(&trees, tree),
-                    duration(quiet),
-                    usual_time(usual_gap)
-                ),
-                far_time(quiet, usual_gap),
-            ));
+            // No work runs in a held worktree, so its time with no write or
+            // commit measures nothing.
+            if tree.held.is_none() {
+                let quiet = now - tree.moved_at;
+                parts.push((
+                    format!("{}write", prefix(&trees, tree)),
+                    format!(
+                        "{}no write for {}; usual gap {}",
+                        prefix(&trees, tree),
+                        duration(quiet),
+                        usual_time(usual_gap)
+                    ),
+                    far_time(quiet, usual_gap),
+                ));
+            }
             let commits = match &tree.commits {
                 Ok(commits) => commits,
                 Err(error) => {
@@ -287,7 +302,7 @@ pub fn in_flight_measures(
                     continue;
                 }
             };
-            if let Some(commit) = commits.last {
+            if let Some(commit) = commits.last.filter(|_| tree.held.is_none()) {
                 let since = now - commit;
                 parts.push((
                     format!("{}commit", prefix(&trees, tree)),

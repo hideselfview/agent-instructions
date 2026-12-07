@@ -82,6 +82,7 @@ fn flying(waiting: i64, moved_at: i64) -> Vec<InFlight> {
         first: NOW - 6 * HOUR,
         worktrees: vec![Worktree {
             label: "bae/side-3".to_string(),
+            held: None,
             moved_at,
             commits: Ok(Commits {
                 last: Some(NOW - 3 * HOUR),
@@ -115,6 +116,36 @@ fn a_worktree_that_wrote_lately_with_few_commits_is_not_marked() {
         !measures[0].text.contains("no write") && !measures[0].text.contains("waiting"),
         "{measures:?}"
     );
+}
+
+/// `flying` with its worktree held, and both its last write and its last
+/// commit three hours old.
+fn held() -> Vec<InFlight> {
+    let mut flying = flying(3, NOW - 3 * HOUR);
+    flying[0].worktrees[0].held = Some("waits on #8".to_string());
+    flying
+}
+
+#[test]
+fn a_held_worktree_gives_no_write_or_commit_reading() {
+    let usual = flow(&[(NOW - DAY, 6 * HOUR)]);
+    let measures = in_flight_measures(&held(), &usual, Some(12 * 60), NOW);
+    assert!(!measures[0].far, "{measures:?}");
+    assert!(
+        !measures[0].text.contains("no write") && !measures[0].text.contains("no commit"),
+        "{measures:?}"
+    );
+}
+
+#[test]
+fn an_old_item_in_a_held_worktree_is_marked_by_its_age_and_says_why_it_is_held() {
+    let usual = flow(&[(NOW - DAY, HOUR)]);
+    let measures = in_flight_measures(&held(), &usual, Some(12 * 60), NOW);
+    assert_eq!(
+        measures[0].text,
+        "in flight: bae/side-3 [held: waits on #8] (#7 \"Fix it\"): 6h00m old; usual start to landing 1h00m"
+    );
+    assert!(measures[0].far);
 }
 
 #[test]
@@ -267,6 +298,7 @@ fn a_far_line_keeps_its_identity_while_only_its_numbers_move() {
             first: NOW - age,
             worktrees: vec![Worktree {
                 label: "bae/side-1".to_string(),
+                held: None,
                 moved_at: NOW - quiet,
                 commits: Ok(Commits {
                     last: None,
