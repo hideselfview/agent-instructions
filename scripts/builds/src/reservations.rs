@@ -475,6 +475,10 @@ pub struct Things {
     pub window: Option<Access>,
 }
 
+/// Answers whether the host of a name is the only one that can show windows
+/// now.
+pub type ShowsWindowsAlone<'a> = &'a (dyn Fn(&str) -> Result<bool> + Sync);
+
 /// What a job asks for.
 pub struct Ask<'a> {
     pub job: Job,
@@ -507,6 +511,10 @@ pub struct Ask<'a> {
     /// The host the job prefers while it has room for the job: the warm host
     /// of a cargo run, the host of an agent's own checkout.
     pub preferred: Option<&'a str>,
+    /// Asked of a host in <hosts>, for a job that leaves the only host that
+    /// can show windows to the window steps that wait for it while another
+    /// host has room (cargo_place.rs); None for a job that does not.
+    pub shows_windows_alone: Option<ShowsWindowsAlone<'a>>,
     /// The memory of the host of each name in <hosts> now
     /// (`HostMemory::of`), which the job reads again each time it looks for
     /// room.
@@ -691,6 +699,20 @@ impl Reservation {
         )
         .unwrap();
         Reservation::for_test(path, host, cores)
+    }
+
+    /// A job in the ledger of <places> that waits for <host>'s windows, of
+    /// the normal priority, until the test ends.
+    #[cfg(test)]
+    pub fn window_wait_for_test(places: &Places, host: &str) {
+        let dir = dir_of(places);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("waiting.{:040}.{}.0", 1, std::process::id()));
+        std::fs::write(
+            path,
+            format!("normal\txcodebuild\t1\t0\t0\t0\texclusive\ta window step\t\t{host}\n"),
+        )
+        .unwrap();
     }
 
     /// A reservation of <cores> of <host>, whose record is <path>, which a
@@ -1074,6 +1096,13 @@ pub struct Ledger {
 }
 
 impl Ledger {
+    /// Whether a job that opens windows waits for <host>.
+    fn window_job_waits_for(&self, host: &str) -> bool {
+        self.waiting.iter().any(|waiter| {
+            waiter.things.window.is_some() && waiter.hosts.iter().any(|name| name == host)
+        })
+    }
+
     /// The cores reserved on each host that has a reservation. A
     /// suspended job keeps its cores, and the person's job that suspended it
     /// counts only the cores of its own that the suspended jobs' cores leave
@@ -1955,13 +1984,15 @@ fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Resul
 /// then the hosts with room by their unreserved cores, the most first (the
 /// first in the order of the hosts on a tie), and goes to the first whose
 /// things it gets (`take_things`), with the cores `start_cores` gives it
-/// beside the <wanted> cores of each host. Else the lock files of the things
-/// it waits for that processes outside the ledger hold.
+/// beside the <wanted> cores of each host. It tries <left_free>, the host it
+/// leaves to window steps (`host_left_free`), after every other. Else the lock
+/// files of the things it waits for that processes outside the ledger hold.
 fn place(
     places: &Places,
     ask: &Ask,
     hosts: &[&HostNow],
     wanted: &HashMap<String, u32>,
+    left_free: Option<&str>,
 ) -> Result<std::result::Result<Placed, Unrecorded>> {
     let need = ask.need();
     let mut fitting: Vec<&HostNow> = hosts
@@ -1973,7 +2004,13 @@ fn place(
         Some(now.host.host.as_str()) == ask.preferred && now.free >= now.host.request(ask.cores())
     };
     // A stable sort keeps the order of the hosts on a tie.
-    fitting.sort_by_key(|now| (!whole(now), std::cmp::Reverse(now.free)));
+    fitting.sort_by_key(|now| {
+        (
+            left_free == Some(now.host.host.as_str()),
+            !whole(now),
+            std::cmp::Reverse(now.free),
+        )
+    });
     let mut unrecorded = Vec::new();
     for now in fitting {
         match take_things(places, ask, now, true)? {
@@ -2009,8 +2046,9 @@ fn start_cores(now: &HostNow, ask: &Ask, wanted: u32) -> u32 {
 /// Where a person's <ask> goes, and which running jobs it suspends to start
 /// there at once, whatever the memory: for each of <hosts>, the jobs that
 /// free the cores the job's booking lacks (`fewest`), and the host that needs
-/// the fewest of them, the preferred one, then the one with the most free
-/// cores. The job reserves the cores it asks for, or the host's cores with
+/// the fewest of them, one other than <left_free> (`host_left_free`), the
+/// preferred one, then the one with the most free cores. The job reserves the
+/// cores it asks for, or the host's cores with
 /// the suspended jobs' counted as free when they are fewer. It gets the
 /// host's things as any job does (`take_things`), and when it cannot, it
 /// suspends no job and waits for them: the lock files of the things that
@@ -2021,8 +2059,9 @@ fn bump(
     ask: &Ask,
     ledger: &Ledger,
     hosts: &[&HostNow],
+    left_free: Option<&str>,
 ) -> Result<Option<std::result::Result<Placed, Unrecorded>>> {
-    type Key = (usize, bool, std::cmp::Reverse<u32>);
+    type Key = (usize, bool, bool, std::cmp::Reverse<u32>);
     let mut best: Option<(&HostNow, Vec<&Held>, Key)> = None;
     for now in hosts {
         let want = now.host.request(ask.cores());
@@ -2037,6 +2076,7 @@ fn bump(
         };
         let key = (
             victims.len(),
+            left_free == Some(now.host.host.as_str()),
             Some(now.host.host.as_str()) != ask.preferred,
             std::cmp::Reverse(now.free),
         );
@@ -2406,6 +2446,24 @@ pub fn reserve(
     reserve_stopping_within(places, ask, say, stopped, STOP_WITHIN)
 }
 
+/// The host of <ask> that its job leaves to window steps now: one that a job
+/// that opens windows waits for and that alone can show windows
+/// (`Ask::shows_windows_alone`). Asks no host about its windows while no such
+/// job waits, and asks with the ledger unlocked, since the answer comes over
+/// ssh.
+fn host_left_free<'a>(places: &Places, ask: &Ask<'a>) -> Result<Option<&'a str>> {
+    let Some(shows_windows_alone) = ask.shows_windows_alone else {
+        return Ok(None);
+    };
+    let ledger = read(places)?;
+    for capacity in ask.hosts {
+        if ledger.window_job_waits_for(&capacity.host) && shows_windows_alone(&capacity.host)? {
+            return Ok(Some(&capacity.host));
+        }
+    }
+    Ok(None)
+}
+
 /// `reserve`, giving up on a suspended job that has not stopped within
 /// <stop_within>.
 fn reserve_stopping_within(
@@ -2458,6 +2516,7 @@ fn reserve_stopping_within(
     let mut noted_leases = std::collections::BTreeSet::new();
     loop {
         let memories = read_memories(ask)?;
+        let alone = host_left_free(places, ask)?;
         // Read for a job that may book more than it asks for alone.
         let queued = match ask.busy_at_most {
             Some(_) => crate::lane_demand::queued(places)?,
@@ -2471,6 +2530,8 @@ fn reserve_stopping_within(
         {
             let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
             let ledger = read_locked(&dir, &lock)?;
+            // The window job may have started since `host_left_free` read.
+            let left_free = alone.filter(|host| ledger.window_job_waits_for(host));
             let mine = (ask.standing.priority, joined, pid as i32, number);
             let ahead: Vec<&Waiter> = ledger
                 .waiting
@@ -2496,7 +2557,8 @@ fn reserve_stopping_within(
             let chosen = if paused.is_some() && !ask.standing.person {
                 Err(Vec::new())
             } else if ask.standing.person {
-                match bump(places, ask, &ledger, &now.iter().collect::<Vec<_>>())? {
+                let hosts: Vec<&HostNow> = now.iter().collect();
+                match bump(places, ask, &ledger, &hosts, left_free)? {
                     Some(placed) => placed,
                     None => Err(Vec::new()),
                 }
@@ -2520,7 +2582,7 @@ fn reserve_stopping_within(
                         (name.clone(), waiting + builds)
                     })
                     .collect();
-                place(places, ask, &open, &wanted)?
+                place(places, ask, &open, &wanted, left_free)?
             };
             match chosen {
                 Ok(Placed {

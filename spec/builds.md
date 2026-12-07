@@ -171,7 +171,10 @@ The spec uses these words:
   with the same output and exit status as on this Mac. A run that has no warm
   host goes to the host with the most unreserved cores, and to another host
   before this Mac when they have the same, so that both Macs take work at once.
-  A command that needs this Mac stays here.
+  While a job that opens windows waits for the only host that can show windows,
+  builds sends a new run to that host only when no other host has room for the
+  run, even when that host is warm. A run that has started stays where it is. A
+  command that needs this Mac stays here.
 - When ssh to a host exits 255 under a job's command, builds fails the run and
   reports the last lines ssh printed on its stderr, with what each Mac's power
   log records of sleeps while the command ran. It does not run the command

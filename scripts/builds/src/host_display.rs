@@ -222,6 +222,18 @@ pub struct Windows {
     pub drives_ui: bool,
 }
 
+impl Windows {
+    /// What the step needs of a host's reading, which is another host than
+    /// this Mac when <remote>: this Mac has a display, so only another host
+    /// needs one to draw.
+    pub fn on(self, remote: bool) -> Windows {
+        Windows {
+            draws: self.draws && remote,
+            ..self
+        }
+    }
+}
+
 /// Why a host cannot run a step that opens windows, by what builds does
 /// about it.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -453,6 +453,86 @@ fn the_host_of_the_checkouts_last_run_takes_the_run_while_it_fits() {
     ));
 }
 
+/// Two hosts with a checkout's warm run on m1: m1's screen is unlocked, and
+/// this Mac's is unlocked too unless <locked_here>.
+fn screens(name: &str, locked_here: bool) -> Remote {
+    let (r, _main, _side) = remote(name, true, RECORDING_BUILDS);
+    two_hosts(&r.scratch.places());
+    let here = if locked_here { "Yes" } else { "No" };
+    // The fake ssh runs a host's script with the host's home.
+    r.scratch.stand_in(
+        "ioreg",
+        &format!(
+            "case \"$*\" in *AppleClamshellState*) echo '\"AppleClamshellState\" = No'; exit;; esac\nif [ \"$HOME\" = '{home}' ]; then echo '\"IOConsoleLocked\" = No'; else echo '\"IOConsoleLocked\" = {here}'; fi",
+            home = r.home.display()
+        ),
+    );
+    r.scratch
+        .stand_in("lsappinfo", r#"echo '"LSDisplayName"="Terminal" "pid"=1'"#);
+    r.scratch.stand_in("osascript", "exit 0");
+    r.scratch.stand_in("pgrep", "exit 1");
+    r.scratch.stand_in(
+        "automationmodetool",
+        "echo 'This device DOES NOT REQUIRE user authentication to enable Automation Mode.'",
+    );
+    r
+}
+
+/// The host that a run warm on m1 goes to. Its item is placed first, so it
+/// stands ahead of the window job in line.
+fn warm_on_m1(r: &Remote) -> String {
+    let (_choice, reserved) = choose(
+        &r.scratch.places(),
+        &r.ssh,
+        0,
+        &Placing {
+            repo: "demo",
+            wanted: Wanted::Warm(Warm { host: "m1" }),
+            runs: Runs::Cargo,
+            macos: None,
+            standing: crate::reservations::Standing::waits(crate::reservations::Priority::First),
+            what: "a test",
+            worktree: None,
+            booking: &crate::testing::booking(),
+        },
+        &|_| {},
+    )
+    .unwrap();
+    reserved.host.clone()
+}
+
+fn window_job_waits_for_m1(r: &Remote) {
+    crate::reservations::Reservation::window_wait_for_test(&r.scratch.places(), "m1");
+}
+
+#[test]
+fn a_warm_run_leaves_the_only_window_host_to_the_window_job_that_waits_for_it() {
+    let r = screens("place-window-left", true);
+    window_job_waits_for_m1(&r);
+    assert_eq!(warm_on_m1(&r), "local");
+}
+
+#[test]
+fn a_warm_run_stays_on_the_only_window_host_while_no_window_job_waits() {
+    let r = screens("place-window-none", true);
+    assert_eq!(warm_on_m1(&r), "m1");
+}
+
+#[test]
+fn a_warm_run_stays_on_the_only_window_host_when_no_other_host_has_room() {
+    let r = screens("place-window-full", true);
+    window_job_waits_for_m1(&r);
+    let _full = fill(&r.scratch.places(), "local", Host::local().cores);
+    assert_eq!(warm_on_m1(&r), "m1");
+}
+
+#[test]
+fn a_warm_run_stays_while_another_host_can_show_windows_too() {
+    let r = screens("place-window-two", false);
+    window_job_waits_for_m1(&r);
+    assert_eq!(warm_on_m1(&r), "m1");
+}
+
 #[test]
 fn a_named_host_must_answer_and_this_mac_can_be_named() {
     let (r, _main, _side) = remote("place-named", true, RECORDING_BUILDS);

@@ -74,6 +74,7 @@ fn window(
                 cores: 4,
             }],
             preferred: None,
+            shows_windows_alone: None,
             memory_of: &|_| {
                 Ok(crate::reservations::HostMemory {
                     measured: crate::host_room::Measured {

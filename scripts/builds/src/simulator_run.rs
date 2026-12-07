@@ -55,6 +55,7 @@ pub fn cmd_simulator(
                 cores: local.cores,
             }],
             preferred: None,
+            shows_windows_alone: None,
             memory_of: &|_| crate::reservations::HostMemory::of(places, &ssh, &local),
             stopper: &|_| crate::job_signal::Over::on(places, &ssh, &local),
             shut_down: &|shut| crate::simulator_lock::shut_down_idle(places, &ssh, &local, shut),

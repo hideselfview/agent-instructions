@@ -1463,7 +1463,7 @@ pub fn pick_host(
                 ..Default::default()
             },
         ),
-        None,
+        (None, None),
         &|words| note(words),
     )?;
     let (host, probe) = candidates

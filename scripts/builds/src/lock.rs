@@ -625,6 +625,7 @@ impl Held {
                     cores: host.cores,
                 }],
                 preferred: None,
+                shows_windows_alone: None,
                 memory_of: &|_| crate::reservations::HostMemory::of(&self.places, &self.ssh, host),
                 stopper: &|_| stopper.clone(),
                 shut_down: &|shut| {
@@ -925,10 +926,7 @@ impl Screens<'_> {
         };
         for entry in entries {
             let remote = crate::app_remote::split(&entry).is_some();
-            let host_windows = crate::host_display::Windows {
-                draws: windows.draws && remote,
-                ..windows
-            };
+            let host_windows = windows.on(remote);
             if host_windows == crate::host_display::Windows::default() {
                 sorted.drawing.push(entry);
                 continue;

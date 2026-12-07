@@ -12,7 +12,10 @@
 //! command that no host ran for the checkout before, or whose host cannot
 //! take it now, goes to whichever reachable host has the most unreserved cores
 //! (reservations.rs; another host wins a tie against this Mac), and waits in line when none has
-//! room for the run's cores. The host
+//! room for the run's cores. While a job that
+//! opens windows waits for the only host that can show windows
+//! (`shows_windows_alone`), a command goes there only when no other host has
+//! room for it, warm or not. The host
 //! builds what a build here would: the checkout's HEAD plus its working tree
 //! (`What::Working`), in a worktree of its own clone with a warm `target`
 //! (remote.rs). The host runs `builds cargo` itself with
@@ -515,7 +518,9 @@ pub struct Placing<'a> {
 /// Chooses where the command, run by this process, runs, and reserves its
 /// cores and memory there (reservations.rs): the host <wanted> names when it
 /// can take the command, else the warm host while it has room for the
-/// command, else the host with the most unreserved cores that can take it. A command that
+/// command, else the host with the most unreserved cores that can take it. It
+/// leaves the only host that can show windows to the window jobs that wait for
+/// it while another has room (`shows_windows_alone`). A command that
 /// fits no host waits in line. A job that builds <macos>, a package part of
 /// whose code compiles only for macOS (cargo_needs.rs), goes only to a Mac.
 /// The caller has already found that the command may leave this Mac
@@ -527,7 +532,11 @@ pub fn choose(
     placing: &Placing,
     say: &dyn Fn(String),
 ) -> Result<(Choice, reservations::Reservation)> {
-    let (candidates, why) = candidates(places, ssh, floor_kib, placing)?;
+    let Candidates {
+        hosts: candidates,
+        why,
+        macs,
+    } = candidates(places, ssh, floor_kib, placing)?;
     let preferred = match placing.wanted {
         Wanted::Warm(warm) => Some(warm.host),
         Wanted::Named(_) | Wanted::Room => None,
@@ -547,7 +556,10 @@ pub fn choose(
         &hosts,
         (placing.standing, placing.what, placing.worktree),
         (placing.booking, reservations::Things::default()),
-        preferred,
+        (
+            preferred,
+            Some(&|name| shows_windows_alone(places, ssh, &macs, name)),
+        ),
         say,
     )?;
     let at = candidates
@@ -566,14 +578,15 @@ pub fn choose(
 /// each with the cores it has, waiting in line for room (reservations.rs): the preferred
 /// host while it has room for the whole job, else the host with the most
 /// unreserved cores. <priority> and <what> say where the job stands in line
-/// and name it for the lines that say who holds cores.
+/// and name it for the lines that say who holds cores, and
+/// <shows_windows_alone> is the job's `reservations::Ask` field of the name.
 pub fn reserve_among(
     places: &Places,
     ssh: &Ssh,
     hosts: &[(Host, u32)],
     (standing, what, worktree): (reservations::Standing, &str, Option<&str>),
     (booking, things): (&reservations::Booking, reservations::Things),
-    preferred: Option<&str>,
+    (preferred, shows_windows_alone): (Option<&str>, Option<reservations::ShowsWindowsAlone>),
     say: &dyn Fn(String),
 ) -> Result<reservations::Reservation> {
     // Both Macs take work at once: on a tie in unreserved cores the job goes
@@ -608,6 +621,7 @@ pub fn reserve_among(
             worktree,
             hosts: &capacities,
             preferred,
+            shows_windows_alone,
             memory_of: &|name| reservations::HostMemory::of(places, ssh, asked_host(name)),
             stopper: &|name| crate::job_signal::Over::on(places, ssh, asked_host(name)),
             shut_down: &|shut| {
@@ -623,19 +637,62 @@ pub fn reserve_among(
     }
 }
 
-/// The hosts that can take a command, each with its probe unless it is this
-/// Mac.
-type Candidates = Vec<(Host, Option<host::Probe>)>;
+/// Where a command may run.
+struct Candidates {
+    /// The hosts that can take it, in the order builds lists them (this Mac
+    /// first), each with its probe unless it is this Mac.
+    hosts: Vec<(Host, Option<host::Probe>)>,
+    /// What the command's note says of the choice: what each host has, and why
+    /// the others cannot take it.
+    why: String,
+    /// The Macs that answered, whether or not they can take the command, when
+    /// it may go to more than one host.
+    macs: Vec<Host>,
+}
 
-/// The hosts that can take the command, in the order builds lists them (this
-/// Mac first), each with its probe unless it is this Mac, and why the others
-/// cannot.
-fn candidates(
-    places: &Places,
-    ssh: &Ssh,
-    floor_kib: u64,
-    placing: &Placing,
-) -> Result<(Candidates, String)> {
+impl Candidates {
+    /// The one host a command may run on.
+    fn only(host: Host, probe: Option<host::Probe>, why: String) -> Candidates {
+        Candidates {
+            hosts: vec![(host, probe)],
+            why,
+            macs: Vec::new(),
+        }
+    }
+}
+
+/// Whether <name>, one of <macs>, can show windows while none of the others
+/// can.
+fn shows_windows_alone(places: &Places, ssh: &Ssh, macs: &[Host], name: &str) -> Result<bool> {
+    // A Mac whose Xcode cannot start, or whose UI tests time out, runs no
+    // window step of the mac lane (host_display.rs `MoveReason`).
+    let refusing = host::refusing_builds_of(places, crate::lane::Lane::MAC)?;
+    let shows = |mac: &Host| {
+        if refusing.iter().any(|refusal| refusal.host == mac.name) {
+            return false;
+        }
+        let windows = crate::host_display::Windows {
+            draws: true,
+            drives_ui: true,
+        }
+        .on(mac.target.is_some());
+        match crate::host_display::read(ssh, mac) {
+            Ok(reading) => reading.display.reasons(windows).is_empty(),
+            Err(why) => {
+                note(format!(
+                    "builds counts {} as showing no windows: {why}",
+                    mac.name
+                ));
+                false
+            }
+        }
+    };
+    let (named, others): (Vec<&Host>, Vec<&Host>) = macs.iter().partition(|mac| mac.name == name);
+    Ok(named.into_iter().any(shows) && !others.into_iter().any(shows))
+}
+
+/// Where the command may run (`Candidates`).
+fn candidates(places: &Places, ssh: &Ssh, floor_kib: u64, placing: &Placing) -> Result<Candidates> {
     let Placing {
         repo,
         wanted,
@@ -649,8 +706,9 @@ fn candidates(
             fail!("{HOST_VARIABLE} names host {name}, which is not recorded (`builds host list`)");
         };
         if found.target.is_none() {
-            return Ok((
-                vec![(found, None)],
+            return Ok(Candidates::only(
+                found,
+                None,
                 format!("{HOST_VARIABLE} names this Mac"),
             ));
         }
@@ -667,19 +725,31 @@ fn candidates(
         if let Err(error) = has_clone(places, ssh, &found, repo) {
             fail!("host {name} cannot build {repo}: {error}");
         }
-        return Ok((
-            vec![(found, Some(probe))],
+        return Ok(Candidates::only(
+            found,
+            Some(probe),
             format!("named by {HOST_VARIABLE}"),
         ));
     }
     if hosts.len() == 1 {
-        return Ok((
-            vec![(Host::local(), None)],
+        return Ok(Candidates::only(
+            Host::local(),
+            None,
             "no other host is recorded".to_string(),
         ));
     }
     let mut kept_off = Vec::new();
-    let probes: Vec<_> = host::probe_all(places, ssh, hosts)
+    let answers = host::probe_all(places, ssh, hosts);
+    let macs = answers
+        .iter()
+        .filter(|(_, probe)| {
+            probe
+                .as_ref()
+                .is_ok_and(|probe| probe.platform.os == crate::host_platform::Os::Mac)
+        })
+        .map(|(host, _)| host.clone())
+        .collect();
+    let probes: Vec<_> = answers
         .into_iter()
         .filter(|(host, probe)| {
             match probe
@@ -719,7 +789,11 @@ fn candidates(
         // This Mac always takes a command: nothing else could run it.
         taken.push((Host::local(), None));
     }
-    Ok((taken, why))
+    Ok(Candidates {
+        hosts: taken,
+        why,
+        macs,
+    })
 }
 
 /// Why <host>, which answered <probe>, cannot run a job that builds

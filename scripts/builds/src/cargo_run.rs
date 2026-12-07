@@ -1129,6 +1129,7 @@ pub fn reserve_here(
             worktree,
             hosts: &hosts,
             preferred: None,
+            shows_windows_alone: None,
             memory_of: &|_| crate::reservations::HostMemory::of(places, ssh, &local),
             stopper: &|_| crate::job_signal::Over::on(places, ssh, &local),
             shut_down: &|shut| crate::simulator_lock::shut_down_idle(places, ssh, &local, shut),
@@ -1332,6 +1333,7 @@ mod tests {
                 worktree: None,
                 hosts: &hosts,
                 preferred: None,
+                shows_windows_alone: None,
                 memory_of: &|_| {
                     crate::reservations::HostMemory::of(
                         &places,

@@ -56,6 +56,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         worktree: None,
         hosts,
         preferred,
+        shows_windows_alone: None,
         memory_of: &roomy,
         stopper: &|_| Recording::standing_by(),
         shut_down: &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
