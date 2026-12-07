@@ -203,15 +203,19 @@ The spec uses these words:
   agent passes `--cores N` for a job the repo does not list; builds refuses a
   job with neither and books no default. A job's tools run with that number of
   cores, also for a step or cargo run whose booking comes from its measured
-  runs, since those runs used that many. A cargo run that a step started runs
-  inside the step's booking, and fails when it finds that booking without
-  `BUILDS_CORES`. Each program that a cargo run starts before cargo, such as the
-  build of a repo's tool that the host lacks, runs inside the run's booking and
-  gets `BUILDS_CORES`, so a cargo run that the program starts books nothing
-  more. A run inherits only from the reservation of a job that started it, never
-  from the hold a process takes for its own upkeep: a build the person starts
-  from the dashboard reserves its own cores while the dashboard holds its stop
-  of unused simulator devices. The person's own build (`builds build-app`, which
+  runs, since those runs used that many. A job that gets fewer cores than it
+  books, such as one on a host with fewer cores than its booking, runs its tools
+  with that number, or with all the cores it got when it got fewer: a measured
+  booking counts cores that its runs kept busy beyond its tools, such as the
+  threads of the test programs. A cargo run that a step started runs inside the
+  step's booking, and fails when it finds that booking without `BUILDS_CORES`.
+  Each program that a cargo run starts before cargo, such as the build of a
+  repo's tool that the host lacks, runs inside the run's booking and gets
+  `BUILDS_CORES`, so a cargo run that the program starts books nothing more. A
+  run inherits only from the reservation of a job that started it, never from
+  the hold a process takes for its own upkeep: a build the person starts from
+  the dashboard reserves its own cores while the dashboard holds its stop of
+  unused simulator devices. The person's own build (`builds build-app`, which
   the dashboard's Build item runs) of each app runs as the step of `.app-build`
   whose command is the build's: it reserves that step's cores and memory as the
   person's own job (it starts at once, as a `--person` run does) and passes the

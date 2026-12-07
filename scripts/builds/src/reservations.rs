@@ -163,12 +163,17 @@ impl Booking {
         }
     }
 
-    /// The cores the job's tools run with when it got <got> cores: `tools`,
-    /// with the cores it got past its booking, or less the cores it got
-    /// short of it, and at least 1 when it got any.
+    /// The cores the job's tools run with when it got <got> cores: `tools`
+    /// with the cores it got past its booking, or, when it got fewer than it
+    /// books, `tools` or all it got when that is fewer. A measured booking
+    /// counts cores its runs kept busy beyond its tools' count, such as test
+    /// programs' own threads, so the cores it got short of its booking say
+    /// nothing about how many its tools can use.
     pub fn tools_with(&self, got: u32) -> u32 {
-        let tools = (self.tools + got).saturating_sub(self.cores);
-        if got == 0 { 0 } else { tools.max(1) }
+        match got.checked_sub(self.cores) {
+            Some(past) => self.tools + past,
+            None => self.tools.min(got),
+        }
     }
 
     /// The booking of the `.app-build` line `cores <kind> <name> <cores>`.

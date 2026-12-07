@@ -1099,7 +1099,9 @@ job's tools run with its line's or flag's number of cores, and with the extra
 cores it took: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
 commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
 the test threads. A step or cargo run whose booking comes from its measured
-runs keeps its line's number for its tools, since those runs used that many. A `builds cargo`
+runs keeps its line's number for its tools, since those runs used that many,
+and keeps it when it gets fewer cores than it books, unless it got fewer than
+that number, when its tools run with all the cores it got. A `builds cargo`
 run inside a step reserves nothing more: it finds the step's reservation by the
 process it descends from (never a process's hold for its own upkeep, such as
 the dashboard's stop of unused simulator devices, which books no cores and

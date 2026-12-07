@@ -1622,7 +1622,8 @@ fn windows_run(hosts: &[Capacity]) -> Ask<'_> {
 
 /// A step whose booking comes from its measured runs books those cores, and
 /// its tools run with its line's number, with the cores it took past its
-/// booking or less those it got short of it; the host's line names both.
+/// booking, or with all it got when it got fewer than its line's number; the
+/// host's line names both.
 #[test]
 fn a_measured_steps_tools_run_with_its_lines_cores() {
     let line = Booking::flagged(4).unwrap();
@@ -1636,7 +1637,7 @@ fn a_measured_steps_tools_run_with_its_lines_cores() {
     assert_eq!((measured.cores, measured.tools), (7, 4));
     assert_eq!(
         [7, 9, 6, 1, 0].map(|got| measured.tools_with(got)),
-        [4, 6, 3, 1, 0]
+        [4, 6, 4, 1, 0]
     );
     let scratch = Scratch::new("cores-measured");
     let places = scratch.places();
@@ -2012,4 +2013,20 @@ fn a_job_passes_over_a_device_that_a_process_outside_the_ledger_leases() {
             .collect::<Vec<_>>(),
         ["builds-1"]
     );
+}
+
+/// A job that books far more cores than its tools take, such as a cargo test
+/// whose test threads kept 28 busy with tools of 4, keeps its tools' 4 on a
+/// host that gives it 14, and runs them on all it got when it got fewer; a
+/// job that got more than it books runs its tools with the rest too.
+#[test]
+fn a_short_grant_keeps_its_tools_cores_up_to_what_it_got() {
+    let booking = |cores: u32, tools: u32| Booking {
+        cores,
+        tools,
+        from: "a test".to_string(),
+    };
+    assert_eq!(booking(28, 4).tools_with(14), 4);
+    assert_eq!(booking(28, 4).tools_with(2), 2);
+    assert_eq!(booking(4, 4).tools_with(6), 6);
 }
