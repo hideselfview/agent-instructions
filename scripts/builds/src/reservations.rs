@@ -711,13 +711,10 @@ pub struct Reservation {
     path: PathBuf,
     pub host: String,
     pub cores: u32,
-    /// The cores its tools run with (`Booking::tools_with`).
-    pub tools: u32,
-    /// When its job asked for it and when it got it, in milliseconds since
-    /// 1970 (`Grant`).
-    pub asked_ms: i64,
-    pub granted_ms: i64,
-    /// What its job waited for between the two (`WaitClock`).
+    /// When its job asked for it and got it, and the cores its tools run
+    /// with (`Booking::tools_with`).
+    pub grant: Grant,
+    /// What its job waited for between its ask and its grant (`WaitClock`).
     waits: Vec<Waited>,
     /// The locks of its things.
     holds: Holds,
@@ -768,11 +765,7 @@ impl Given {
     /// What <reservation> gave its job.
     pub fn of(reservation: &Reservation) -> Given {
         Given {
-            grant: Grant {
-                asked_ms: reservation.asked_ms,
-                granted_ms: reservation.granted_ms,
-                tools: reservation.tools,
-            },
+            grant: reservation.grant,
             waits: reservation.waits.clone(),
         }
     }
@@ -903,7 +896,7 @@ impl Reservation {
     /// `VARIABLE`).
     pub fn variables(&self) -> [(&'static str, String); 2] {
         [
-            (VARIABLE, self.tools.to_string()),
+            (VARIABLE, self.grant.tools.to_string()),
             (crate::job_signal::VARIABLE, self.id()),
         ]
     }
@@ -995,9 +988,11 @@ impl Reservation {
             path,
             host: host.to_string(),
             cores,
-            tools: cores,
-            asked_ms: now,
-            granted_ms: now,
+            grant: Grant {
+                asked_ms: now,
+                granted_ms: now,
+                tools: cores,
+            },
             waits: Vec::new(),
             holds: Holds::default(),
             lowered: false,
@@ -3026,9 +3021,11 @@ impl Reservation {
             path,
             host: held.host.clone(),
             cores: held.cores,
-            tools: held.tools,
-            asked_ms: millis(asked),
-            granted_ms: millis(held.started),
+            grant: Grant {
+                asked_ms: millis(asked),
+                granted_ms: millis(held.started),
+                tools: held.tools,
+            },
             waits,
             holds,
             lowered,
@@ -3561,10 +3558,12 @@ fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reser
         path,
         host: host.to_string(),
         cores: 0,
-        tools: 0,
         // An upkeep hold takes what is free at once.
-        asked_ms: millis(held.started),
-        granted_ms: millis(held.started),
+        grant: Grant {
+            asked_ms: millis(held.started),
+            granted_ms: millis(held.started),
+            tools: 0,
+        },
         waits: Vec::new(),
         holds,
         suspended: Arc::new(Suspended::default()),

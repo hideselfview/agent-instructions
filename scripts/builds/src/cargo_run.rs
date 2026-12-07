@@ -1079,7 +1079,7 @@ impl Reserved {
     fn cores(&self) -> u32 {
         match self {
             Reserved::Inherited(cores) => *cores,
-            Reserved::Held(held) => held.tools,
+            Reserved::Held(held) => held.grant.tools,
         }
     }
 
@@ -1374,7 +1374,7 @@ mod tests {
             said.contains(&id) && said.contains("BUILDS_CORES"),
             "{said}"
         );
-        let cores = held.tools.to_string();
+        let cores = held.grant.tools.to_string();
         let with = |name: &str| (name == "BUILDS_CORES").then(|| cores.clone().into());
         assert_eq!(
             inherited_cores(&places, &listing, 4_000_000, &with).unwrap(),

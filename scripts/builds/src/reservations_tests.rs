@@ -1632,7 +1632,7 @@ fn a_measured_steps_tools_run_with_its_lines_cores() {
             ..base
         }
     });
-    assert_eq!((step.cores, step.tools), (7, 4));
+    assert_eq!((step.cores, step.grant.tools), (7, 4));
     assert_eq!(step.variables()[0], (VARIABLE, "4".to_string()));
     std::fs::create_dir_all(places.install_dir()).unwrap();
     crate::install_gate::stamp_this_format(&places).unwrap();
@@ -2216,5 +2216,5 @@ fn a_job_whose_tools_take_a_core_count_starts_on_two_free_cores() {
     let hosts = [capacity("mac", 6)];
     let _holder = take(&places, &ask(Job::Cargo, &hosts, None));
     let short = take_at_once(&places, &ask(Job::Cargo, &hosts, None));
-    assert_eq!((short.cores, short.tools), (2, 2));
+    assert_eq!((short.cores, short.grant.tools), (2, 2));
 }
