@@ -211,7 +211,7 @@ fn busy_row(row: &rusqlite::Row) -> rusqlite::Result<(i64, u32)> {
 /// The cores a run that used <cpu_ms> of CPU time over <wall_ms>, above 0,
 /// kept busy: the one over the other, rounded up.
 pub fn kept_busy(cpu_ms: i64, wall_ms: i64) -> u32 {
-    (cpu_ms.max(0) as u64).div_ceil(wall_ms as u64) as u32
+    (cpu_ms as u64).div_ceil(wall_ms as u64) as u32
 }
 
 impl Busy {
