@@ -287,6 +287,36 @@ final class ShotRunnerTests: XCTestCase {
         XCTAssertFalse(list.elements.contains { $0.native == "Keyboard" })
     }
 
+    /// A focused field's caret blinks, so two shots of one screen would
+    /// differ where it shows: the shot draws the field with no caret, as a
+    /// board does.
+    func testAFocusedFieldIsShotWithNoCaret() throws {
+        try capture("=ios.harness.caret")
+        let list = try list("ios.harness.caret")
+        let field = try XCTUnwrap(list.elements.first { $0.role == "field" })
+        let image = try XCTUnwrap(
+            UIImage(
+                contentsOfFile:
+                    out.appendingPathComponent(
+                        "ios.harness.caret@ios.png"
+                    )
+                    .path
+            )?
+            .cgImage
+        )
+        var marked: [String] = []
+        let box = field.bounds.rect
+        for x in Int(box.minX * 3)..<Int(box.maxX * 3) {
+            for y in Int(box.minY * 3)..<Int(box.maxY * 3) {
+                let rgb = try pixel(of: image, x: x, y: y)
+                if rgb.contains(where: { $0 < 250 }) {
+                    marked.append("\(x),\(y): \(rgb)")
+                }
+            }
+        }
+        XCTAssertEqual(marked.count, 0, "\(marked.prefix(5))")
+    }
+
     func testTheKeyboardOfAScenesFieldIsDownInTheNextScenesShot() throws {
         try capture("=ios.harness.keyboard,=ios.harness.segments")
         let image = try XCTUnwrap(

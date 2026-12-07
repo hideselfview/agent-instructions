@@ -7,6 +7,7 @@ use super::{Harness, file};
 pub(crate) static IOS: Harness = Harness {
     bundle: &[
         file!("ios", "host/ShotBoardSizes.swift"),
+        file!("ios", "host/ShotCaret.swift"),
         file!("ios", "host/ShotHost.swift"),
         file!("ios", "host/ShotKeyboard.swift"),
         file!("ios", "host/ShotLook.swift"),

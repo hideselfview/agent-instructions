@@ -312,7 +312,10 @@ enum ShotRenderer {
                 window.layoutIfNeeded()
                 return frames(below: window)
             }
-            if isReady(), isDrawn(host) { return }
+            if isReady(), isDrawn(host) {
+                ShotCaret.hide(below: window)
+                return
+            }
         }
     }
 

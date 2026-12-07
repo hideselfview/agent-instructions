@@ -15,6 +15,7 @@ enum ShotHarnessHost {
         ShotScene(id: "ios.harness.broken") { throw Broken() },
         ShotScene(id: "ios.harness.glyphs") { ShotStage(Glyphs()) },
         ShotScene(id: "ios.harness.keyboard") { ShotStage(Typing()) },
+        ShotScene(id: "ios.harness.caret") { ShotStage(Caret()) },
         ShotScene(id: "ios.harness.segments") { ShotStage(Segments()) },
         ShotScene(id: "ios.harness.progress") {
             ShotStage(ProgressView("Joining", value: 0.45).padding())
@@ -128,6 +129,21 @@ struct Typing: View {
         TextField("Name", text: .constant(""))
             .focused($focused)
             .padding()
+            .onAppear { focused = true }
+    }
+}
+
+/// A field with no words and no placeholder in the middle of the screen,
+/// above the keyboard, that holds the focus, so it draws only its caret.
+struct Caret: View {
+    @FocusState
+    private var focused: Bool
+
+    var body: some View {
+        TextField("", text: .constant(""))
+            .focused($focused)
+            .frame(width: 200, height: 40)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear { focused = true }
     }
 }
