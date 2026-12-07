@@ -448,7 +448,7 @@ pub(crate) enum PictureSide {
     Shot,
 }
 
-/// A difference that is reported and never fails the run.
+/// A difference that fails a run only when the before run lacks it (before.rs).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Warning {
     /// The shot's frame sits this far right and down of the board's.

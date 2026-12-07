@@ -374,7 +374,7 @@ fn a_pair_with_a_finding_fails_a_run_with_no_before_run() {
 
 #[test]
 fn a_worse_pair_with_a_finding_fails_the_run() {
-    let outcome = outcome(vec![pair_with_finding(Some(Against::Worse))]);
+    let outcome = outcome(vec![pair_with_finding(Some(worse_by_finding()))]);
     assert!(!outcome.passed());
     assert_eq!(outcome.failing().count(), 1);
 }
@@ -468,10 +468,17 @@ fn a_problem_fails_a_run_whose_pairs_hold() {
 #[test]
 fn a_line_names_how_its_pair_stands_against_the_base() {
     assert_eq!(mark(Some(&Against::New)), " (new against the base)");
-    assert_eq!(mark(Some(&Against::Worse)), " (worse than the base)");
+    assert_eq!(mark(Some(&worse_by_finding())), " (worse than the base)");
     assert_eq!(mark(Some(&unrendered())), " (the base never rendered it)");
     assert_eq!(mark(Some(&Against::Held)), "");
     assert_eq!(mark(None), "");
+}
+
+fn worse_by_finding() -> Against {
+    Against::Worse {
+        findings: true,
+        warnings: Vec::new(),
+    }
 }
 
 fn unrendered() -> Against {
@@ -498,7 +505,7 @@ fn a_pair_the_base_never_rendered_says_why_the_base_has_no_shot_of_it() {
 #[test]
 fn the_failing_scenes_are_the_pairs_that_fail_the_capture_failures_and_the_problems() {
     let mut run = outcome(vec![
-        pair_with_finding(Some(Against::Worse)),
+        pair_with_finding(Some(worse_by_finding())),
         pair_with_finding(Some(Against::Held)),
     ]);
     run.checked[1].name = name("mac.held.scene");
@@ -519,4 +526,39 @@ fn the_failing_scenes_are_the_pairs_that_fail_the_capture_failures_and_the_probl
     expected.sort();
     assert_eq!(run.failing_scenes(), expected);
     assert!(outcome(Vec::new()).failing_scenes().is_empty());
+}
+
+#[test]
+fn a_pair_that_is_worse_by_a_warning_alone_fails_the_run() {
+    let mut pair = pair_with_finding(Some(Against::Worse {
+        findings: false,
+        warnings: vec![0],
+    }));
+    pair.findings.clear();
+    pair.warnings = vec![Warning::WindowCorners];
+    let outcome = outcome(vec![pair]);
+    assert!(!outcome.passed());
+    assert_eq!(outcome.failing_scenes(), ["mac.welcome.a"]);
+}
+
+#[test]
+fn a_new_warning_s_line_names_its_scene_kind_sentence_and_base() {
+    let mut pair = pair_with_finding(Some(Against::Worse {
+        findings: false,
+        warnings: vec![1],
+    }));
+    pair.warnings = vec![
+        Warning::FrameOffset { dx: 4.0, dy: 0.0 },
+        Warning::WindowCorners,
+    ];
+    assert!(!pair.findings_fail(), "the base has the pair's finding");
+    assert_eq!(
+        new_warning_lines(std::slice::from_ref(&pair), "0a1b2c3d4"),
+        [format!(
+            "FAIL mac.welcome.a: new warning (window-corners), which the run of the base 0a1b2c3d4 lacks: {}",
+            Warning::WindowCorners.sentence()
+        )]
+    );
+    pair.against = Some(Against::Held);
+    assert!(new_warning_lines(&[pair], "0a1b2c3d4").is_empty());
 }

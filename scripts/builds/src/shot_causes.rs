@@ -49,8 +49,12 @@ pub struct Record {
     /// draws it.
     #[serde(default)]
     pub component: Option<String>,
-    /// `finding` (fails the run) or `warning`.
+    /// `finding` or `warning`.
     pub level: String,
+    /// Whether the record is a warning that failed its run, since the run it
+    /// compared with lacks it. The shots program writes it only when true.
+    #[serde(default)]
+    pub new: bool,
     /// The sentence the shots program printed for the record.
     pub sentence: String,
     #[serde(flatten)]
@@ -353,8 +357,9 @@ pub fn lines(run: &Run) -> String {
     let mut out = String::new();
     for record in &run.findings {
         out.push_str(&format!(
-            "{}: {}: {}{}\n",
+            "{}: {}{}: {}{}\n",
             record.scene,
+            if record.new { "new " } else { "" },
             record.level,
             record.sentence,
             record.mark()

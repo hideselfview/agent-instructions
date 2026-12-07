@@ -324,3 +324,12 @@ fn a_report_folder_without_the_file_is_refused_naming_it() {
         .text();
     assert!(error.contains(FILE), "{error}");
 }
+
+#[test]
+fn a_warning_that_failed_its_run_prints_as_new() {
+    let mut new = moved("mac.a.b", None);
+    new["new"] = json!(true);
+    let lines = lines(&run(&[new, moved("mac.a.c", None)], &[]));
+    assert!(lines.contains("mac.a.b: new warning: s\n"), "{lines}");
+    assert!(lines.contains("mac.a.c: warning: s\n"), "{lines}");
+}

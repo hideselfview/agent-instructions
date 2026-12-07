@@ -176,10 +176,18 @@ fn checked_row(pair: &Checked) -> String {
             "findings",
         ),
         (
+            pair.new_warnings()
+                .map(|warning| format!("New warning: {}", warning.sentence()))
+                .collect(),
+            "findings",
+        ),
+        (
             pair.warnings
                 .iter()
-                .map(Warning::sentence)
-                .collect::<Vec<_>>(),
+                .enumerate()
+                .filter(|(at, _)| !pair.warning_is_new(*at))
+                .map(|(_, warning)| warning.sentence())
+                .collect(),
             "warnings",
         ),
     ] {
@@ -227,18 +235,20 @@ figure{margin:0}figcaption{color:var(--muted)}.frame{position:relative;max-width
 .state{border-color:#0091ff}.warning{border-color:#f5d90a}.region{border-color:#12a594;background:#12a59422}\
 .note{color:var(--muted);font-weight:400;font-size:12px}.findings li{color:#e5484d}code{font:12px ui-monospace,monospace}";
 
+/// Whether the report lists the pair under its failures: it has findings,
+/// or a new warning fails it.
+fn in_failures(pair: &Checked) -> bool {
+    !pair.findings.is_empty() || Outcome::gated(pair)
+}
+
 /// The report page. Its pictures are named by [`board_picture`] and
 /// [`shot_picture`].
 pub(crate) fn page(outcome: &Outcome, header: &Header) -> String {
-    let failing: Vec<&Checked> = outcome
-        .checked
-        .iter()
-        .filter(|c| !c.findings.is_empty())
-        .collect();
+    let failing: Vec<&Checked> = outcome.checked.iter().filter(|c| in_failures(c)).collect();
     let warned: Vec<&Checked> = outcome
         .checked
         .iter()
-        .filter(|c| c.findings.is_empty() && !c.warnings.is_empty())
+        .filter(|c| !in_failures(c) && !c.warnings.is_empty())
         .collect();
     let clean: Vec<&Checked> = outcome
         .checked
@@ -357,15 +367,11 @@ fn components_section(listing: &Listing) -> String {
 /// The findings as Markdown for a CI step summary: counts, every failure and
 /// the lists; no pictures.
 pub(crate) fn summary(outcome: &Outcome, header: &Header) -> String {
-    let failing = outcome
-        .checked
-        .iter()
-        .filter(|c| !c.findings.is_empty())
-        .count();
+    let failing = outcome.checked.iter().filter(|c| in_failures(c)).count();
     let warned = outcome
         .checked
         .iter()
-        .filter(|c| c.findings.is_empty() && !c.warnings.is_empty())
+        .filter(|c| !in_failures(c) && !c.warnings.is_empty())
         .count();
     let confirmed = outcome.checked.len() - failing - warned;
     let mut text = format!("## Shots against boards\n\nCommit `{}`", header.commit);
@@ -394,10 +400,18 @@ pub(crate) fn summary(outcome: &Outcome, header: &Header) -> String {
                 failed.why
             );
         }
-        for pair in outcome.checked.iter().filter(|c| !c.findings.is_empty()) {
+        for pair in outcome.checked.iter().filter(|c| in_failures(c)) {
             let note = crate::verify::mark(pair.against.as_ref());
             for finding in &pair.findings {
                 putln!(text, "- `{}`{note}: {}", pair.name, finding.sentence());
+            }
+            for warning in pair.new_warnings() {
+                putln!(
+                    text,
+                    "- `{}`{note}: new warning: {}",
+                    pair.name,
+                    warning.sentence()
+                );
             }
         }
         text.push('\n');

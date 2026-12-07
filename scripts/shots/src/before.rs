@@ -3,10 +3,14 @@
 //! the run of a branch's merge base with origin/main, which it keeps, so a
 //! branch's run fails only on the pairs it makes worse.
 //!
+//! A pair is worse when it has a finding or a warning that the before run's
+//! findings or warnings of the scene do not cover (`Against::Worse`;
+//! warnings.rs says which warning covers which). A finding or warning on an
+//! element the before run could not compare is no new one, as below.
+//!
 //! A pair is new against the before run when that run did not check its
 //! scene, never rendered when the before run tried its scene and the capture
-//! wrote no usable shot of it (its `failed` list), and worse when it has a
-//! finding that no finding of the before run for the scene covers. A finding covers another when both are of one kind
+//! wrote no usable shot of it (its `failed` list). A finding covers another when both are of one kind
 //! about one element (its role and words), and for a state, about one aspect,
 //! and the shot is at least as far from the board in it as in the other
 //! (`Size`). Each before finding covers one finding of the pair. So a value
@@ -21,15 +25,17 @@
 //! unless it names an element that the before run's board or shot (an extra
 //! element's shot) did not hold at all: a row that its shot ended above, which
 //! a branch brings into view, shows its findings for the first time.
-//! Warnings never fail a run, so only findings count. A new pair has no run
-//! to compare with, and a pair the before run never rendered has no picture to
-//! compare with, so the findings of both are listed and fail nothing: a branch
+//! A new pair has no run to compare with, and a pair the before run never
+//! rendered has no picture to compare with, so the findings and warnings of
+//! both are listed and fail nothing: a branch
 //! can add a scene for a board before the screen matches it, and one that
 //! makes a crashed scene render again can land.
 //!
 //! Findings made by another comparison version of the checker would not
 //! compare, so a file whose `version` is not this checker's comparison version
 //! is refused.
+
+mod warnings;
 
 use crate::compare::Aspect;
 use crate::findings_file::{Element, Level, Seen, What};
@@ -52,9 +58,15 @@ pub(crate) enum Against {
     /// so the run has no picture of the pair to compare with. <why> is the
     /// before run's reason, as its `failed` list gives it.
     Unrendered { why: String },
-    /// The pair has a finding the before run lacks for the scene.
-    Worse,
-    /// Every finding of the pair is among the before run's for the scene.
+    /// The pair has what the before run lacks for the scene: a finding
+    /// (<findings>), or the warnings at <warnings>, positions in the pair's
+    /// warnings. At least one of the two is there.
+    Worse {
+        findings: bool,
+        warnings: Vec<usize>,
+    },
+    /// Every finding and warning of the pair is among the before run's for
+    /// the scene.
     Held,
 }
 
@@ -100,7 +112,8 @@ struct Record {
     what: What,
 }
 
-/// A before run: its commit, the scenes it checked and each scene's findings.
+/// A before run: its commit, the scenes it checked and each scene's findings
+/// and warnings.
 #[derive(Debug)]
 pub(crate) struct Before {
     commit: String,
@@ -110,6 +123,7 @@ pub(crate) struct Before {
     /// The elements each checked scene's board and shot held.
     seen: BTreeMap<String, Seen>,
     findings: BTreeMap<String, Vec<What>>,
+    warnings: BTreeMap<String, Vec<What>>,
 }
 
 /// How far the shot is from the board in a finding. A difference between two
@@ -127,8 +141,8 @@ enum Size {
 impl What {
     /// Whether <self> and <other> are of one kind about one element, and for
     /// a state, about one aspect. A role difference is about the board's
-    /// element, whatever role the shot reads it as. The records of warnings
-    /// never reach the comparison, so they are the same as nothing.
+    /// element, whatever role the shot reads it as. The record of a warning
+    /// is the same as no finding.
     fn same_finding(&self, other: &What) -> bool {
         match (self, other) {
             (Self::Missing { element: a }, Self::Missing { element: b })
@@ -227,10 +241,13 @@ impl Before {
             ));
         }
         let mut findings: BTreeMap<String, Vec<What>> = BTreeMap::new();
+        let mut warnings: BTreeMap<String, Vec<What>> = BTreeMap::new();
         for record in file.findings {
-            if record.level == Level::Finding {
-                findings.entry(record.scene).or_default().push(record.what);
-            }
+            let of_level = match record.level {
+                Level::Finding => &mut findings,
+                Level::Warning => &mut warnings,
+            };
+            of_level.entry(record.scene).or_default().push(record.what);
         }
         Ok(Self {
             commit: file.commit,
@@ -242,6 +259,7 @@ impl Before {
                 .collect(),
             seen: file.seen,
             findings,
+            warnings,
         })
     }
 
@@ -264,6 +282,7 @@ impl Before {
             merged.failed.extend(run.failed);
             merged.seen.extend(run.seen);
             merged.findings.extend(run.findings);
+            merged.warnings.extend(run.warnings);
         }
         merged
     }
@@ -277,6 +296,7 @@ impl Before {
             failed: BTreeMap::new(),
             seen: BTreeMap::new(),
             findings: BTreeMap::new(),
+            warnings: BTreeMap::new(),
         }
     }
 
@@ -285,17 +305,30 @@ impl Before {
         &self.commit
     }
 
-    /// Where the pair of <scene>, whose findings are <findings>, stands.
+    /// Where the pair of <scene>, whose findings are <findings> and whose
+    /// warnings are <warnings>, stands.
     /// The pair's findings take before findings farthest first: a before
     /// finding that covers one finding covers every nearer one of the same
     /// element, so which of them it takes does not change the outcome.
-    pub(crate) fn against(&self, scene: &str, findings: &[What]) -> Against {
+    pub(crate) fn against(&self, scene: &str, findings: &[What], warnings: &[What]) -> Against {
         if !self.scenes.contains(scene) {
             return match self.failed.get(scene) {
                 Some(why) => Against::Unrendered { why: why.clone() },
                 None => Against::New,
             };
         }
+        let findings = self.finds_new(scene, findings);
+        let warnings = self.new_warnings(scene, warnings);
+        if findings || !warnings.is_empty() {
+            Against::Worse { findings, warnings }
+        } else {
+            Against::Held
+        }
+    }
+
+    /// Whether <findings> hold one that is new for <scene>, which the before
+    /// run checked.
+    fn finds_new(&self, scene: &str, findings: &[What]) -> bool {
         let had = self.findings.get(scene).map_or(&[][..], Vec::as_slice);
         let mut left: Vec<&What> = had.iter().collect();
         let mut farthest_first: Vec<&What> = findings.iter().collect();
@@ -305,17 +338,43 @@ impl Before {
                 Some(at) => {
                     left.swap_remove(at);
                 }
-                None if finding.compared_element().is_some_and(|element| {
-                    had.iter().any(|before| before.leaves_unmatched(element))
-                }) => {}
+                None if finding
+                    .compared_element()
+                    .is_some_and(|element| self.left_unmatched(scene, element)) => {}
                 None if self
                     .seen
                     .get(scene)
                     .is_some_and(|seen| finding.names_unseen(seen)) => {}
-                None => return Against::Worse,
+                None => return true,
             }
         }
-        Against::Held
+        false
+    }
+
+    /// The positions in <warnings> of those that are new for <scene>, which
+    /// the before run checked: no warning of it covers them, and it could
+    /// compare the element they name.
+    fn new_warnings(&self, scene: &str, warnings: &[What]) -> Vec<usize> {
+        let had = self.warnings.get(scene).map_or(&[][..], Vec::as_slice);
+        let mut new = warnings::uncovered(had, warnings);
+        new.retain(|&at| {
+            !warnings[at].warned_element().is_some_and(|element| {
+                self.left_unmatched(scene, element)
+                    || self
+                        .seen
+                        .get(scene)
+                        .is_some_and(|seen| !seen.board.contains(element))
+            })
+        });
+        new
+    }
+
+    /// Whether the before run reported <element> of <scene> as missing from
+    /// the shot or extra in it.
+    fn left_unmatched(&self, scene: &str, element: &Element) -> bool {
+        self.findings
+            .get(scene)
+            .is_some_and(|had| had.iter().any(|before| before.leaves_unmatched(element)))
     }
 }
 

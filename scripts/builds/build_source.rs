@@ -143,9 +143,10 @@ const CAPTURE_ONLY: [&str; 9] = [
 /// the findings and the report. `verify.rs` also draws the boards it compares,
 /// but the picture of a board is keyed by `design.rs`'s hash of everything it
 /// depends on, so what it draws does not depend on `verify.rs`.
-const COMPARISON_ONLY: [&str; 10] = [
+const COMPARISON_ONLY: [&str; 11] = [
     "compare",
     "compare.rs",
+    "before",
     "before.rs",
     "findings_file.rs",
     "recheck.rs",

@@ -92,6 +92,37 @@ impl Checked {
     fn whats(&self) -> Vec<What> {
         self.findings.iter().map(What::from).collect()
     }
+
+    /// The pair's warnings as records, as `whats` gives its findings.
+    fn warned_whats(&self) -> Vec<What> {
+        self.warnings.iter().map(What::from).collect()
+    }
+
+    /// Whether the pair's findings fail the run.
+    pub(crate) fn findings_fail(&self) -> bool {
+        match self.against {
+            None => !self.findings.is_empty(),
+            Some(Against::Worse { findings, .. }) => findings,
+            Some(Against::New | Against::Held | Against::Unrendered { .. } | Against::Base) => {
+                false
+            }
+        }
+    }
+
+    /// Whether the warning at <at> fails the run, since the before run lacks
+    /// it.
+    pub(crate) fn warning_is_new(&self, at: usize) -> bool {
+        matches!(&self.against, Some(Against::Worse { warnings, .. }) if warnings.contains(&at))
+    }
+
+    /// The warnings that fail the run.
+    pub(crate) fn new_warnings(&self) -> impl Iterator<Item = &Warning> {
+        self.warnings
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| self.warning_is_new(*at))
+            .map(|(_, warning)| warning)
+    }
 }
 
 pub(crate) struct Outcome {
@@ -111,21 +142,23 @@ pub(crate) struct Outcome {
 }
 
 impl Outcome {
-    /// Whether the pair's findings fail the run: it has findings, and the run
-    /// has no before run, or the pair is worse against it. A pair the
-    /// before run did not check shows its findings for the first time, so
-    /// they are listed. A pair the
-    /// before run never rendered has no picture to be worse than, and the
-    /// merge base's own run fails no pair.
-    fn gated(pair: &Checked) -> bool {
-        !pair.findings.is_empty()
-            && !matches!(
-                pair.against,
-                Some(Against::New | Against::Held | Against::Unrendered { .. } | Against::Base)
-            )
+    /// Whether the pair fails the run: the run has no before run and the
+    /// pair has findings, or the pair is worse against the before run. A pair
+    /// the before run did not check shows its findings and warnings for the
+    /// first time, so they are listed. A pair the before run never rendered
+    /// has no picture to be worse than, and the merge base's own run fails no
+    /// pair.
+    pub(crate) fn gated(pair: &Checked) -> bool {
+        match pair.against {
+            None => !pair.findings.is_empty(),
+            Some(Against::Worse { .. }) => true,
+            Some(Against::New | Against::Held | Against::Unrendered { .. } | Against::Base) => {
+                false
+            }
+        }
     }
 
-    /// The pairs whose findings fail the run.
+    /// The pairs that fail the run.
     pub(crate) fn failing(&self) -> impl Iterator<Item = &Checked> {
         self.checked.iter().filter(|c| Self::gated(c))
     }
@@ -144,8 +177,8 @@ impl Outcome {
             .filter(|c| matches!(c.against, Some(Against::Unrendered { .. })))
     }
 
-    /// The scenes that fail the run, sorted and each once: the pairs whose
-    /// findings fail it, the scenes the capture wrote no usable shot of, and
+    /// The scenes that fail the run, sorted and each once: the pairs that
+    /// fail it, the scenes the capture wrote no usable shot of, and
     /// the shots with a problem.
     pub(crate) fn failing_scenes(&self) -> Vec<String> {
         let names: std::collections::BTreeSet<String> = self
@@ -157,7 +190,7 @@ impl Outcome {
         names.into_iter().collect()
     }
 
-    /// Whether nothing fails: no gated finding, no shot without a board and no
+    /// Whether nothing fails: no gated pair, no shot without a board and no
     /// shot the capture failed.
     pub(crate) fn passed(&self) -> bool {
         self.problems.is_empty() && self.failed.is_empty() && self.failing().next().is_none()
@@ -306,7 +339,9 @@ pub(crate) fn verify(job: &Verification) -> Result<Outcome, String> {
         pair.against = match job.comparison {
             Comparison::Nothing => None,
             Comparison::Base => Some(Against::Base),
-            Comparison::Before(before) => Some(before.against(&name.to_string(), &pair.whats())),
+            Comparison::Before(before) => {
+                Some(before.against(&name.to_string(), &pair.whats(), &pair.warned_whats()))
+            }
         };
         checked.push(pair);
     }
@@ -333,7 +368,7 @@ fn hashed_all(declared: &[Declared]) -> Vec<Name> {
 pub(crate) fn note(against: Option<&Against>) -> &'static str {
     match against {
         Some(Against::New) => "new against the base",
-        Some(Against::Worse) => "worse than the base",
+        Some(Against::Worse { .. }) => "worse than the base",
         Some(Against::Unrendered { .. }) => "the base never rendered it",
         Some(Against::Base) => "the merge base's own run",
         Some(Against::Held) | None => "",
@@ -359,39 +394,66 @@ pub(crate) fn unrendered_line(pair: &Checked) -> Option<String> {
     }
 }
 
-/// Prints what the run found: the pairs that fail it first, then the pairs
-/// whose findings are only listed, then a summary naming both.
-pub(crate) fn print(outcome: &Outcome) {
+/// The lines for the warnings that fail the run because the run of <base>
+/// lacks them: each names its scene, the warning and its kind.
+pub(crate) fn new_warning_lines(checked: &[Checked], base: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    for pair in checked {
+        for warning in pair.new_warnings() {
+            lines.push(format!(
+                "FAIL {}: new warning ({}), which the run of the base {base} lacks: {}",
+                pair.name,
+                What::from(warning).kind(),
+                warning.sentence()
+            ));
+        }
+    }
+    lines
+}
+
+/// Prints what the run found: the pairs that fail it first, then
+/// the pairs whose findings are only listed, then a summary naming both.
+/// <base> is the commit of the before run, when the run has one.
+pub(crate) fn print(outcome: &Outcome, base: Option<&str>) {
     for problem in &outcome.problems {
         crate::log::outcome(&problem.sentence);
     }
     crate::capture::print_failed(&outcome.failed);
-    for (label, pairs) in [
-        ("FAIL ", outcome.failing().collect::<Vec<_>>()),
-        (
-            "listed, does not fail the run: ",
-            outcome.listed().collect(),
-        ),
-    ] {
-        for pair in pairs {
+    for (label, fail) in [("FAIL ", true), ("listed, does not fail the run: ", false)] {
+        for pair in outcome.checked.iter().filter(|c| c.findings_fail() == fail) {
+            // A pair that only a new warning fails holds the base's findings.
+            let against = pair
+                .against
+                .as_ref()
+                .filter(|_| fail || !Outcome::gated(pair));
             for finding in &pair.findings {
                 crate::log::outcome(format_args!(
                     "{label}{}{}: {}",
                     pair.name,
-                    mark(pair.against.as_ref()),
+                    mark(against),
                     finding.sentence()
                 ));
             }
         }
     }
+    if let Some(base) = base {
+        for line in new_warning_lines(&outcome.checked, base) {
+            crate::log::outcome(line);
+        }
+    }
     for pair in &outcome.checked {
-        for warning in &pair.warnings {
-            crate::log::outcome(format_args!(
-                "{}{}: warning: {}",
-                pair.name,
-                mark(pair.against.as_ref()),
-                warning.sentence()
-            ));
+        // The mark of a worse pair is for what fails it, not for the warnings
+        // the base has.
+        let against = pair.against.as_ref().filter(|_| !Outcome::gated(pair));
+        for (at, warning) in pair.warnings.iter().enumerate() {
+            if !pair.warning_is_new(at) {
+                crate::log::outcome(format_args!(
+                    "{}{}: warning: {}",
+                    pair.name,
+                    mark(against),
+                    warning.sentence()
+                ));
+            }
         }
     }
     for line in outcome.checked.iter().filter_map(unrendered_line) {

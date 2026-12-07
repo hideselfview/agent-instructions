@@ -236,3 +236,36 @@ fn the_page_lists_each_component_capture_gap_and_the_summary_counts_them() {
         "a capture gap is not a failure: {text}"
     );
 }
+
+#[test]
+fn a_pair_that_a_new_warning_fails_is_under_the_failures_and_marked_new_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut outcome = outcome(dir.path(), "Set up");
+    outcome.checked[1].against = Some(crate::before::Against::Worse {
+        findings: false,
+        warnings: vec![0],
+    });
+    let html = page(&outcome, &header());
+    let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}"));
+    let sentence = esc("New warning: “Continue” moved 4 pt down in the shot");
+    assert!(at(&sentence) < at("<h2>Warnings (0)"));
+    assert!(summary(&outcome, &header()).contains("new warning: “Continue” moved 4 pt down"));
+    let out = dir.path().join("report");
+    write(&out, &outcome, &header()).unwrap();
+    let file: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(out.join(crate::findings_file::FILE)).unwrap(),
+    )
+    .unwrap();
+    let new: Vec<&serde_json::Value> = file["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|record| record["new"] == true)
+        .collect();
+    assert_eq!(new.len(), 1, "{file}");
+    assert_eq!(new[0]["kind"], "moved");
+    assert_eq!(
+        file["failing"],
+        serde_json::json!(["mac.welcome.b", "mac.welcome.gone"])
+    );
+}

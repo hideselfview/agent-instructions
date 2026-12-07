@@ -446,7 +446,13 @@ The spec uses these words:
   nothing.
 - A shots run of a branch compares the app's shots with the boards and fails
   only on the pairs the branch makes worse than its merge base with origin/main.
-  A scene the branch adds lists its findings without failing.
+  A pair is worse when it has a finding or a warning that the base's run of the
+  same scene lacks. A warning is a difference the checker measures and does not
+  call a finding, such as a moved element or another colour. A warning the
+  base's run has keeps passing, and so does one that now differs less from the
+  board. For each new warning the run names the scene, the warning and the base
+  commit it compared with. A scene the branch adds lists its findings and
+  warnings without failing.
 - An iOS shots run uses one simulator device and launches the shots host app on
   it once. The app shows the run's scenes one after another. Before it shows the
   next scene, it closes the scene's windows, drops the scene's view state and

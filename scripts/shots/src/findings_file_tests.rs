@@ -223,12 +223,15 @@ fn a_later_run_compares_with_the_file_as_its_before_run() {
             .iter()
             .map(crate::findings_file::What::from)
             .collect();
-        before.against("mac.welcome.a", &whats)
+        before.against("mac.welcome.a", &whats, &[])
     };
     assert_eq!(against(&[beta]), crate::before::Against::Held);
     assert_eq!(
         against(&[Finding::Missing(entry("Continue", Role::Button))]),
-        crate::before::Against::Worse,
+        crate::before::Against::Worse {
+            findings: true,
+            warnings: Vec::new()
+        },
         "the base compared Continue and had no finding on it"
     );
     assert_eq!(
@@ -334,13 +337,13 @@ fn a_pair_the_base_failed_to_capture_is_unrendered_against_it_and_one_it_never_s
         Role::Button,
     )))];
     assert_eq!(
-        before.against("mac.welcome.crashed", &missing),
+        before.against("mac.welcome.crashed", &missing, &[]),
         crate::before::Against::Unrendered {
             why: "the capture crashed".to_string()
         }
     );
     assert_eq!(
-        before.against("mac.welcome.added", &missing),
+        before.against("mac.welcome.added", &missing, &[]),
         crate::before::Against::New
     );
 }

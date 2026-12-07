@@ -774,9 +774,14 @@ builds caches each --shots and --all-shots run by commit, lane, prefix and the
 host software that took the shots, and reuses a cached run instead of building
 again. A shots run of a commit that origin/main lacks compares with the run
 of its merge base with origin/main, which builds makes when it has none: it
-fails only on the pairs the branch makes worse. A scene the branch adds has
-its findings listed as first observations and fails nothing, and so does a
-pair the merge base could not render; `builds land` prints those pairs. A
+fails only on the pairs the branch makes worse, which have a finding or a
+warning that the base's run of the scene lacks. A warning the base's run has
+passes, and so does one that now differs less from the board, within the
+checker's tolerances. The run prints each new warning with its scene, its kind
+and the base commit, and `builds shots findings` marks it `new warning`. A
+scene the branch adds has its findings listed as first observations and fails
+nothing, and so does a pair the merge base could not render; `builds land`
+prints those pairs. A
 scene with no board, or whose capture wrote no picture, still fails. A run of
 a commit on origin/main compares with nothing. After a change to the shots
 checker's comparison, the next read of a cached run checks it again with the

@@ -21,13 +21,14 @@
 //! `failing`, the scenes that fail the run. A later
 //! run compares its pairs with the file (before.rs).
 //!
-//! A record holds the pair's name (`scene`), its `level` (`finding`, which
-//! can fail a run, or `warning`), its `kind`, the sentence the run printed,
+//! A record holds the pair's name (`scene`), its `level` (`finding` or
+//! `warning`), its `kind`, the sentence the run printed,
 //! the design-system `component` that draws the board element it names
 //! (absent when it names none, or no component draws it), and its kind's
 //! fields: the `element` it names (its role and words), and lengths in points
 //! rounded to a tenth as the sentence writes them. A positive `dx` is right and a positive `dy` is down, in the shot
-//! against the board.
+//! against the board. A warning that fails the run, since the before run
+//! lacks it, also holds `new`.
 
 use crate::capture::Failed;
 use crate::compare::colour::hex;
@@ -94,8 +95,8 @@ struct Component {
     rows: Vec<String>,
 }
 
-/// Whether a record is a finding, which can fail a run, or a warning, which
-/// never does.
+/// Whether a record is a finding or a warning. A run with no before run
+/// fails on findings only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Level {
@@ -115,6 +116,10 @@ struct Record {
     #[serde(flatten)]
     what: What,
     sentence: String,
+    /// Whether the record is a warning that fails the run, since the before
+    /// run lacks it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    new: bool,
 }
 
 /// An element as a record names it.
@@ -206,6 +211,17 @@ pub(crate) enum What {
         delta: f64,
     },
     WindowCorners,
+}
+
+impl What {
+    /// The kind's word, as a record's `kind` field names it.
+    pub(crate) fn kind(&self) -> String {
+        let record = serde_json::to_value(self).expect("the records are plain data");
+        record["kind"]
+            .as_str()
+            .expect("a record names its kind")
+            .to_string()
+    }
 }
 
 /// A length rounded to a tenth of a point, as a sentence writes it.
@@ -336,15 +352,17 @@ fn records(checked: &[Checked]) -> Vec<Record> {
                 component: component(board_entry(finding)),
                 what: finding.into(),
                 sentence: finding.sentence(),
+                new: false,
             });
         }
-        for warning in &pair.warnings {
+        for (at, warning) in pair.warnings.iter().enumerate() {
             findings.push(Record {
                 scene: scene.clone(),
                 level: Level::Warning,
                 component: component(warning.entry()),
                 what: warning.into(),
                 sentence: warning.sentence(),
+                new: pair.warning_is_new(at),
             });
         }
     }

@@ -426,7 +426,7 @@ fn finish(
     header: &report::Header,
     report_dir: &Path,
 ) -> Result<bool, String> {
-    verify::print(outcome);
+    verify::print(outcome, header.base.as_deref());
     report::write(report_dir, outcome, header)?;
     crate::log::note(format_args!(
         "report at {}",

@@ -321,8 +321,8 @@ WHAT AN IMPLEMENTING AGENT DOES
      findings. The review may run while the agent compares the boards.
      - `builds app-build <repo> <branch>` picks the steps, lane and host
        (BUILDS).
-     - A shots check compares against the findings of the commit the branch
-       started from: read them with `builds shots findings`, never by building
+     - A shots check fails on a finding or a warning that the run of the
+       commit the branch started from lacks, and compares against that run: read them with `builds shots findings`, never by building
        that commit, and open the report path it prints, never a checkout's
        shots/ folder.
      - An agent never draws a board or takes a shot itself, and runs no
