@@ -1,16 +1,16 @@
 use super::*;
 
 #[test]
-fn a_rule_is_the_live_rule_with_the_changes_its_words_name() {
-    let rule = rule_named("p70+no-line+share+tracks-cpu").unwrap();
+fn a_rule_is_the_rule_its_words_name() {
+    let rule = rule_named("p70+line+whole+share+tracks-cpu").unwrap();
     assert_eq!(
         rule,
         Rule {
             booking_percentile: 70,
-            line_keeps_hosts: false,
+            line_keeps_hosts: true,
+            starts_short_from: None,
             placement: crate::reservations::Placement::MostFreeShare,
             tracks_cpu: true,
-            ..Rule::LIVE
         }
     );
 }
@@ -18,7 +18,7 @@ fn a_rule_is_the_live_rule_with_the_changes_its_words_name() {
 #[test]
 fn a_rule_word_the_replay_does_not_know_fails() {
     let error = rule_named("p95").unwrap_err().text();
-    assert!(error.contains("p50 to p90, no-line"), "{error}");
+    assert!(error.contains("p50 to p90, line, no-line"), "{error}");
 }
 
 #[test]

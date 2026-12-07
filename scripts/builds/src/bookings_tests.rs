@@ -131,7 +131,7 @@ fn bookings_are_the_most_each_used_in_the_records() {
     );
 }
 
-/// A step books the cores that 9 of 10 of its work's latest measured runs
+/// A step books the cores that 11 of 20 of its work's latest measured runs
 /// kept busy at most, rounded up, and takes idle cores up to the most any
 /// run kept busy; a work with no measured run has no figures.
 #[test]
@@ -163,7 +163,7 @@ fn a_steps_busy_cores_are_the_high_percentile_and_the_most_of_its_works_runs() {
         busy(&places, "bae", "step ios-tests").unwrap(),
         Some(Busy {
             work: "step ios-tests".to_string(),
-            high: 5,
+            high: 4,
             most: 9,
             runs: 20,
         })
@@ -171,7 +171,7 @@ fn a_steps_busy_cores_are_the_high_percentile_and_the_most_of_its_works_runs() {
 }
 
 /// A cargo run books what its kind's latest measured runs of its repo kept
-/// busy, each over the time cargo ran, in any project's store: the 90th
+/// busy, each over the time cargo ran, in any project's store: the 55th
 /// percentile of the last 20, and no figures for another kind, another repo
 /// or a run with no time.
 #[test]
@@ -235,7 +235,7 @@ fn a_cargo_runs_busy_cores_come_from_the_measured_runs_of_its_kind_and_repo() {
         cargo_busy(&places, "bae", "cargo test").unwrap(),
         Some(Busy {
             work: "cargo test".to_string(),
-            high: 5,
+            high: 4,
             most: 5,
             runs: 20,
         })

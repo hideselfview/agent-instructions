@@ -195,7 +195,7 @@ The spec uses these words:
   and stderr.
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
-- Each step of an app build books the cores that 9 of every 10 of the last 20
+- Each step of an app build books the cores that 11 of every 20 of the last 20
   measured runs of its work kept busy at most: a run's CPU time over its time,
   counting the step's app under test and its simulator device. Each cargo run
   books the same of the last 20 measured runs of its repo's cargo runs of its
@@ -231,16 +231,14 @@ The spec uses these words:
   another run's compile in the same folder books no cores while it waits.
   `builds host list` shows each booking's number, the line, flag or measured
   runs that gave it, and the cores its tools run with when they differ. A job
-  starts once its host has the cores it books free, or all the cores of a host
-  that has fewer, and the memory it books unbooked. No host keeps a job waiting
-  that its free cores and unbooked memory cover, unless a job ahead of it in
-  line waits for that host. Jobs that wait start in line order, and no job takes
-  a host that a job ahead of it waits for, unless that job waits there only for
-  a thing another job holds that the later job does not use, such as the
-  windows, and still has the cores and the memory it needs there with the later
-  job running, or unless the later job is a simulator step that starts on one of
-  this Mac's booted devices that no job runs in while the job ahead waits only
-  for memory that such devices book (below).
+  starts once its host has the memory it books unbooked and enough of its cores
+  free. A job whose tools take a core count, a cargo run or a step that runs
+  xcodebuild or Gradle, needs 2 free cores, or all the cores it books when it
+  books fewer, and takes the free cores up to its booking. A step in the
+  simulator needs all the cores it books free, or all the cores of a host that
+  has fewer. No host keeps a job waiting that its free cores and unbooked memory
+  cover, even when a job ahead of it in line waits for that host, unless that
+  job has room there too: jobs that fit start in line order.
 - For each cargo run and each step of an app build that books its own cores,
   builds records when the job asked for its cores and when it got them, the
   cores its tools ran with, the CPU time its processes used in each interval of
@@ -268,14 +266,15 @@ The spec uses these words:
   CPU time its record shows, and a job whose tools take a core count, such as
   cargo or xcodebuild, keeps no more cores busy than its tools get. Every other
   rule makes one or more of these changes to today's rule: each job books
-  another percentile of its measured runs, from the median to 9 of every 10; no
-  job keeps off a host that a job ahead of it waits for; a job whose tools take
-  a core count starts on 2 or more free cores of a host, up to its booking; a
-  job goes to the host with the largest share of its cores free; or a running
-  job's reservation follows the cores its processes keep busy, interval by
-  interval. The replay ends with a table of each rule's waits, the longest wait
-  of one job, each host's CPU use while work waited for it, slowdown and last
-  end. A replay changes no rule that builds runs.
+  another percentile of its measured runs, from the median to 9 of every 10; a
+  job keeps off a host that a job ahead of it waits for, unless that job waits
+  there only for a thing the later job does not use and keeps its room with the
+  later job running; every job waits for all the cores it books; a job goes to
+  the host with the largest share of its cores free; or a running job's
+  reservation follows the cores its processes keep busy, interval by interval.
+  The replay ends with a table of each rule's waits, the longest wait of one
+  job, each host's CPU use while work waited for it, slowdown and last end. A
+  replay changes no rule that builds runs.
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build

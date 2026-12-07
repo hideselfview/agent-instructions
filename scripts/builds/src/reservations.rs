@@ -493,7 +493,8 @@ pub struct Need {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     /// Whether a job keeps off a host that a job ahead of it in line waits
-    /// for (`HostNow::kept_by`).
+    /// for (`HostNow::kept_by`); without it, a job keeps off only a host
+    /// where a job ahead of it has room.
     pub line_keeps_hosts: bool,
     /// The fewest cores a job whose tools take a core count starts with on a
     /// host that has fewer free than it asks for; None when every job waits
@@ -521,11 +522,13 @@ pub enum Placement {
 }
 
 impl Rule {
-    /// The rule every live job runs under.
+    /// The rule every live job runs under: the one whose replay over the
+    /// record of 2026-12-04 to 2026-12-07 kept jobs waiting least while
+    /// crowding slowed their CPU work by under 15% (replay/mod.rs).
     pub const LIVE: Rule = Rule {
-        line_keeps_hosts: true,
-        starts_short_from: None,
-        booking_percentile: 90,
+        line_keeps_hosts: false,
+        starts_short_from: Some(2),
+        booking_percentile: 55,
         placement: Placement::MostFreeCores,
         tracks_cpu: false,
     };
@@ -2017,10 +2020,17 @@ impl<'a> HostNow<'a> {
     /// wait as it is; or unless the job runs in the simulator on a booted
     /// device no job runs in, and the waiter waits only for memory that such
     /// devices book (`waits_for_idle_memory`). Under a rule where the line
-    /// keeps no host (`Rule::line_keeps_hosts`), no waiter keeps a job off.
+    /// keeps no host (`Rule::line_keeps_hosts`), a waiter keeps the job off
+    /// only while it has room there itself and none of its things is held,
+    /// so that the jobs that wake together start in line order, as a
+    /// replay's line starts them.
     fn kept_by(&self, waiter: &Waiter, need: Need) -> bool {
-        if !self.rule.line_keeps_hosts || !waiter.hosts.contains(&self.host.host) {
+        if !waiter.hosts.contains(&self.host.host) {
             return false;
+        }
+        if !self.rule.line_keeps_hosts {
+            return self.has_room(waiter.need())
+                && self.waits_for(waiter.things) == Things::default();
         }
         // The person's rule (decision 1219): "before shutting a simulator
         // down, we should also see if there's any work that could be run on

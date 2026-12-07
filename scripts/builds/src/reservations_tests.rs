@@ -10,6 +10,9 @@ const JOB_CORES: u32 = 4;
 static BOOKING: std::sync::LazyLock<Booking> =
     std::sync::LazyLock::new(|| Booking::flagged(JOB_CORES).unwrap());
 
+static TWO: std::sync::LazyLock<Booking> =
+    std::sync::LazyLock::new(|| Booking::flagged(2).unwrap());
+
 const GB: u64 = 1 << 30;
 
 /// The memory of a host that builds can book <bookable> GB of, with no
@@ -226,35 +229,31 @@ fn a_job_asks_for_at_most_the_cores_of_the_host() {
     assert_eq!(capacity("tiny", 1).request(JOB_CORES), 1);
 }
 
+/// A later job starts on a host with room for it while a job ahead of it
+/// in line waits for more of that host's cores.
 #[test]
-fn a_job_ahead_in_line_keeps_the_jobs_behind_it_off_its_host() {
-    let scratch = Scratch::new("cores-order");
+fn a_later_job_takes_the_room_a_job_ahead_of_it_waits_for() {
+    let scratch = Scratch::new("cores-pass");
     let places = scratch.places();
-    let hosts = [capacity("mac", 4)];
+    let hosts = [capacity("mac", 6)];
     let holder = take(&places, &ask(Job::Cargo, &hosts, None));
     let (got, received) = channel();
     let first = start_waiter(
         &places,
         &hosts,
-        (Job::Cargo, Priority::Normal),
+        (Job::Simulator, Priority::Normal),
         "first",
         &got,
     );
-    let second = start_waiter(
-        &places,
-        &hosts,
-        (Job::Simulator, Priority::Normal),
-        "second",
-        &got,
-    );
-    drop(holder);
+    // 2 cores are free, fewer than the 4 the step in the simulator waits
+    // for; the later job asks for at most 2.
+    let mut later = ask(Job::Cargo, &hosts, None);
+    later.request.booking = &*TWO;
+    let passed = take_at_once(&places, &later);
+    assert_eq!(passed.cores, 2);
+    drop((holder, passed));
     assert_eq!(received.recv(), Ok("first"));
-    // The first job holds every core, so the second still waits.
-    let ledger = read(&places).unwrap();
-    assert_eq!((ledger.reserved.len(), ledger.waiting.len()), (1, 1));
     drop(first.join().unwrap());
-    assert_eq!(received.recv(), Ok("second"));
-    drop(second.join().unwrap());
 }
 
 #[test]
@@ -411,8 +410,8 @@ fn waiting_jobs_take_freed_cores_by_priority_and_then_by_arrival() {
     }
 }
 
-/// A job waits while fewer cores than it books are free, and starts with
-/// all of them once they are.
+/// A step in the simulator waits while fewer cores than it books are free,
+/// and starts with all of them once they are.
 #[test]
 fn a_job_waits_while_fewer_cores_than_it_books_are_free() {
     let scratch = Scratch::new("cores-two-free");
@@ -425,7 +424,7 @@ fn a_job_waits_while_fewer_cores_than_it_books_are_free() {
     let waiter = start_waiter(
         &places,
         &hosts,
-        (Job::Cargo, Priority::Normal),
+        (Job::Simulator, Priority::Normal),
         "third",
         &got,
     );
@@ -510,6 +509,18 @@ fn held(cores: u32, memory: u64, devices: &[&str], gradle: bool) -> Held {
         priority: Priority::Normal,
         started: 100,
         suspension: None,
+    }
+}
+
+/// <now> under the live rule with the line clause: a job keeps off a host
+/// that a job ahead of it waits for (`HostNow::kept_by`).
+fn under_line(now: HostNow<'_>) -> HostNow<'_> {
+    HostNow {
+        rule: Rule {
+            line_keeps_hosts: true,
+            ..Rule::LIVE
+        },
+        ..now
     }
 }
 
@@ -622,37 +633,6 @@ fn a_host_with_the_memory_starts_every_job_its_cores_cover_at_once() {
         .collect();
     assert_eq!(read(&places).unwrap().reserved_on()["mac"], 12);
     drop(held);
-}
-
-/// A job behind one that lacks a host's memory keeps off that host, though
-/// it would fit, and both start in their order as the memory frees.
-#[test]
-fn a_job_behind_one_that_waits_for_a_hosts_memory_keeps_off_it() {
-    let scratch = Scratch::new("memory-order");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let holder = take(&places, &ask(Job::Xcodebuild, &hosts, None));
-    let (got, received) = channel();
-    let first = start_waiter_with(
-        &places,
-        &hosts,
-        (Job::Gradle, Priority::Normal, 10 * GB),
-        "gradle",
-        &got,
-    );
-    let second = start_waiter_with(
-        &places,
-        &hosts,
-        (Job::Simulator, Priority::Normal, GB),
-        "simulator",
-        &got,
-    );
-    assert_eq!(read(&places).unwrap().waiting.len(), 2);
-    drop(holder);
-    assert_eq!(received.recv(), Ok("gradle"));
-    drop(first.join().unwrap());
-    assert_eq!(received.recv(), Ok("simulator"));
-    drop(second.join().unwrap());
 }
 
 #[test]
@@ -823,8 +803,8 @@ fn a_host_has_room_for_a_job_with_its_things() {
     );
 }
 
-/// A job ahead in line that waits only for the windows lets a later job that
-/// uses none pass while it keeps the cores and the memory it needs beside
+/// Under a rule with the line clause, a job ahead in line that waits only
+/// for the windows lets a later job that uses none pass while it keeps the cores and the memory it needs beside
 /// that job, and keeps off one that would take them.
 #[test]
 fn a_later_job_passes_a_window_waiter_only_while_the_waiter_keeps_its_room() {
@@ -865,7 +845,7 @@ fn a_later_job_passes_a_window_waiter_only_while_the_waiter_keeps_its_room() {
         reserved: vec![windows(4)],
         waiting: Vec::new(),
     };
-    let now = now_of(&host, &roomy, 10, &[]);
+    let now = under_line(now_of(&host, &roomy, 10, &[]));
     assert!(!now.kept_by(&waiter, later(1)), "the waiter keeps its room");
     assert!(
         now.kept_by(&waiter, later(5)),
@@ -876,7 +856,7 @@ fn a_later_job_passes_a_window_waiter_only_while_the_waiter_keeps_its_room() {
         waiting: Vec::new(),
     };
     assert!(
-        now_of(&host, &crowded, 64, &[]).kept_by(&waiter, later(1)),
+        under_line(now_of(&host, &crowded, 64, &[])).kept_by(&waiter, later(1)),
         "the later job takes the waiter's cores"
     );
 }
@@ -1763,7 +1743,8 @@ fn waiting_here(joined: u128, cores: u32, memory: u64, simulator: bool) -> Waite
     }
 }
 
-/// Rules 3 and 4 of the person's decision 1219: a job that waits on this
+/// Rules 3 and 4 of the person's decision 1219, under a rule with the line
+/// clause: a job that waits on this
 /// Mac only for the memory idle devices book has the device idle longest
 /// shut down, unless a waiting simulator step can start on an idle device,
 /// which passes the job in line; a job that idle devices' memory could not
@@ -1779,7 +1760,7 @@ fn a_job_short_of_memory_lets_a_simulator_step_use_an_idle_device_before_one_shu
         }],
         waiting: Vec::new(),
     };
-    let now = this_mac_with_two_idle_devices(&host, &ledger);
+    let now = under_line(this_mac_with_two_idle_devices(&host, &ledger));
     let compile = waiting_here(1, 4, 4, false);
     let alone = [compile.clone()];
     let names = |devices: Vec<&DeviceNow>| -> Vec<String> {
@@ -1820,7 +1801,7 @@ fn a_job_short_of_memory_lets_a_simulator_step_use_an_idle_device_before_one_shu
         ],
         waiting: Vec::new(),
     };
-    let behind_windows = this_mac_with_two_idle_devices(&host, &windows_held);
+    let behind_windows = under_line(this_mac_with_two_idle_devices(&host, &windows_held));
     let window_step = Waiter {
         things: Things {
             simulator: true,
@@ -2047,7 +2028,7 @@ fn needing(cores: u32, memory: u64, things: Things) -> Need {
 fn a_host_short_of_cores_keeps_a_job_for_its_cores() {
     let host = capacity("mac", 14);
     let ledger = Ledger {
-        reserved: vec![held(12, 1, &[], false)],
+        reserved: vec![held(13, 1, &[], false)],
         waiting: Vec::new(),
     };
     let now = now_of(&host, &ledger, 64, &[]);
@@ -2189,4 +2170,40 @@ fn a_job_that_waited_for_cores_gives_the_wait_with_its_grant() {
             .collect::<Vec<_>>(),
         [("mac", WaitReason::Cores)]
     );
+}
+
+/// Under the live rule, a job ahead in line keeps a later job off a host
+/// only while it has room there itself, so the jobs that fit start in line
+/// order.
+#[test]
+fn a_job_ahead_keeps_a_host_only_while_it_has_room_there() {
+    let host = capacity("mac", 14);
+    let ahead = waiting_here(1, JOB_CORES, 1, false);
+    let ahead = Waiter {
+        hosts: vec!["mac".to_string()],
+        ..ahead
+    };
+    let later = needing(2, 1, Things::default());
+    let idle = Ledger::default();
+    assert!(now_of(&host, &idle, 64, &[]).kept_by(&ahead, later));
+    let crowded = Ledger {
+        reserved: vec![held(13, 1, &[], false)],
+        waiting: Vec::new(),
+    };
+    assert!(
+        !now_of(&host, &crowded, 64, &[]).kept_by(&ahead, later),
+        "1 core is free, fewer than the 2 the job ahead starts with"
+    );
+}
+
+/// A job whose tools take a core count starts on 2 free cores of the 4 it
+/// books, and its tools run with those 2.
+#[test]
+fn a_job_whose_tools_take_a_core_count_starts_on_two_free_cores() {
+    let scratch = Scratch::new("cores-short");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 6)];
+    let _holder = take(&places, &ask(Job::Cargo, &hosts, None));
+    let short = take_at_once(&places, &ask(Job::Cargo, &hosts, None));
+    assert_eq!((short.cores, short.tools), (2, 2));
 }

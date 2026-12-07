@@ -32,10 +32,11 @@ use sim::{Host, Replay};
 
 /// The rule that <text> names: `live`, builds' rule today, or one or more of
 /// these changes to it joined with `+` (`p70+no-line`): `p<N>`, each job books
-/// the Nth percentile of its kind's measured runs, N from 50 to 90; `no-line`,
-/// no job keeps off a host that a job ahead of it waits for; `short`, a job
-/// whose tools take a core count starts on 2 or more of the free cores of a
-/// host, up to its booking; `share`, a job goes to the host with the largest
+/// the Nth percentile of its kind's measured runs, N from 50 to 90; `line`,
+/// a job keeps off a host that a job ahead of it waits for, and `no-line`,
+/// none does; `short`, a job whose tools take a core count starts on 2 or
+/// more of the free cores of a host, up to its booking, and `whole`, every
+/// job waits for all the cores it books; `share`, a job goes to the host with the largest
 /// share of its cores free; `tracks-cpu`, a running job's reservation follows
 /// the cores it keeps busy.
 fn rule_named(text: &str) -> Result<Rule> {
@@ -45,8 +46,10 @@ fn rule_named(text: &str) -> Result<Rule> {
     let mut rule = Rule::LIVE;
     for word in text.split('+') {
         match word {
+            "line" => rule.line_keeps_hosts = true,
             "no-line" => rule.line_keeps_hosts = false,
             "short" => rule.starts_short_from = Some(2),
+            "whole" => rule.starts_short_from = None,
             "share" => rule.placement = crate::reservations::Placement::MostFreeShare,
             "tracks-cpu" => rule.tracks_cpu = true,
             _ => match word.strip_prefix('p').map(str::parse::<usize>) {
@@ -54,7 +57,7 @@ fn rule_named(text: &str) -> Result<Rule> {
                     rule.booking_percentile = percentile;
                 }
                 _ => fail!(
-                    "--rule takes live, or changes to it joined with +: p50 to p90, no-line, short, share, tracks-cpu; not {word:?}"
+                    "--rule takes live, or changes to it joined with +: p50 to p90, line, no-line, short, whole, share, tracks-cpu; not {word:?}"
                 ),
             },
         }

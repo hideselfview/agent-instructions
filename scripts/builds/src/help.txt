@@ -1078,7 +1078,7 @@ CORES
 
 Each host's cores are its capacity, and every `builds cargo` and `builds lake`
 run and every step of an app build reserves some of them before it starts. A
-step of an app build books the cores that 9 of every 10 of the last 20
+step of an app build books the cores that 11 of every 20 of the last 20
 measured runs of its work kept busy at most: a run's CPU time over its time,
 counting the step's app under test and its simulator device (`builds item
 times`). A `builds cargo` run books the same of the last 20 measured runs of
@@ -1091,9 +1091,12 @@ for the job's kind (`cores` lines, APP BUILDS) or that the caller passes with
 `--cores N`. builds
 refuses a job that has neither, before it reserves anything, and says to add
 the line or pass the flag; it books no default. builds runs the job on a host
-that has the cores it books unreserved (or all the cores of a host that has
-fewer) and the memory it books unbooked (below), so a job waits until its
-whole booking is free. A step of an app build that starts on a host with more
+that has the memory it books unbooked (below) and enough of its cores
+unreserved. A job whose tools take a core count, a cargo run or a step that
+runs xcodebuild or Gradle, needs 2 unreserved cores, or all the cores it books
+when it books fewer, and takes the unreserved cores up to its booking. A step
+in the simulator needs all the cores it books unreserved, or all the cores of
+a host that has fewer. A step of an app build that starts on a host with more
 free cores than that books the rest too, up to the most cores a measured run
 of its work kept busy, less the cores that the other waiting jobs and the
 builds that wait for an app checkout there will need (what the first step of
@@ -1169,10 +1172,9 @@ limit), and starts when a reservation ends or a thing it waits for frees,
 such as a device that a run whose builds process ended still holds. Waiting
 jobs take what frees in this order, then by when they began to wait: the
 person's own builds (run from a main checkout), then the builds of items
-placed first in the queue, then every other job. No job takes a host that a
-job ahead of it waits for, unless that job waits there only for a thing
-another job holds that the later job does not use, such as the windows, and
-still has the cores and the memory it needs there with the later job running.
+placed first in the queue, then every other job. A job takes any host with
+room for it, even one that a job ahead of it waits for, unless that job has
+room there too.
 This Mac keeps its simulator devices booted while no job uses them, and shuts
 one down only for a job that waits for memory: when a waiting job has its cores
 and things on this Mac and would fit with the booted devices no job runs in
@@ -1624,13 +1626,13 @@ runs.
       Replays the span under each rule that --rule names, or under live
       alone. live is builds' rule today. Any other rule names changes to
       it, joined with +: p50 to p90 books that percentile of each kind's
-      measured runs; no-line lets a job take a host that a job ahead of it
-      waits for; short starts a job whose tools take a core count on 2 or
-      more free cores, up to its booking; share sends a job to the host
-      with the largest share of its cores free; tracks-cpu sets a running
-      job's reservation to the cores it keeps busy, as its CPU changes. So
-      p70+no-line books the 70th percentile and drops the line's hold on
-      hosts. Every rule replays on the same reading of the hosts, and a
+      measured runs; line keeps a job off a host that a job ahead of it
+      waits for, and no-line lets it take one; short starts a job whose
+      tools take a core count on 2 or more free cores, up to its booking,
+      and whole makes every job wait for all the cores it books; share sends a job to the host with the largest share of its cores
+      free; tracks-cpu sets a running job's reservation to the cores it
+      keeps busy, as its CPU changes. So p90+line+whole is builds' rule
+      before 2026-12-07. Every rule replays on the same reading of the hosts, and a
       table of each rule's waits, longest wait, CPU use while work waited,
       slowdown and last end ends the output.
 

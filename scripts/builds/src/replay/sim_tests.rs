@@ -127,12 +127,20 @@ fn one_waits_for_the_whole_host() -> [Job; 3] {
     ]
 }
 
+/// The live rule with the line clause, a job keeping off a host that a job
+/// ahead of it waits for, where every job waits for all the cores it books.
+const WITH_LINE: Rule = Rule {
+    line_keeps_hosts: true,
+    starts_short_from: None,
+    ..Rule::LIVE
+};
+
 #[test]
 fn the_line_keeps_a_later_job_off_the_cores_a_job_ahead_waits_for() {
     let replay = run(
         &[host("local", 4, 32 * GB)],
         &one_waits_for_the_whole_host(),
-        Rule::LIVE,
+        WITH_LINE,
     )
     .unwrap();
     assert_eq!(starts(&replay), [0, 100_000, 110_000]);
@@ -145,7 +153,7 @@ fn a_job_waits_in_the_replay_for_the_reason_of_the_lines_last_look() {
     let replay = run(
         &[host("local", 4, 32 * GB)],
         &one_waits_for_the_whole_host(),
-        Rule::LIVE,
+        WITH_LINE,
     )
     .unwrap();
     let waited = |reason, ms| Waited {
@@ -166,6 +174,7 @@ fn a_job_waits_in_the_replay_for_the_reason_of_the_lines_last_look() {
 fn without_the_line_clause_a_later_job_takes_the_free_cores() {
     let rule = Rule {
         line_keeps_hosts: false,
+        starts_short_from: None,
         ..Rule::LIVE
     };
     let replay = run(
