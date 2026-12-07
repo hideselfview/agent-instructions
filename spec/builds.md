@@ -195,7 +195,7 @@ The spec uses these words:
   and stderr.
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
-- Each step of an app build books the cores that 11 of every 20 of the last 20
+- Each step of an app build books the cores that 4 of every 5 of the last 20
   measured runs of its work kept busy at most: a run's CPU time over its time,
   counting the step's app under test and its simulator device. Each cargo run
   books the same of the last 20 measured runs of its repo's cargo runs of its

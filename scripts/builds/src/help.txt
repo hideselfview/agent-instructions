@@ -1078,7 +1078,7 @@ CORES
 
 Each host's cores are its capacity, and every `builds cargo` and `builds lake`
 run and every step of an app build reserves some of them before it starts. A
-step of an app build books the cores that 11 of every 20 of the last 20
+step of an app build books the cores that 4 of every 5 of the last 20
 measured runs of its work kept busy at most: a run's CPU time over its time,
 counting the step's app under test and its simulator device (`builds item
 times`). A `builds cargo` run books the same of the last 20 measured runs of

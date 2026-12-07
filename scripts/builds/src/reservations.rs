@@ -522,14 +522,14 @@ pub enum Placement {
 }
 
 impl Rule {
-    /// The rule every live job runs under: each job books the 55th
+    /// The rule every live job runs under: each job books the 80th
     /// percentile of its measured runs, a job whose tools take a core count
     /// starts on 2 free cores, and a job keeps off only a host where a job
     /// ahead of it has room.
     pub const LIVE: Rule = Rule {
         line_keeps_hosts: false,
         starts_short_from: Some(2),
-        booking_percentile: 55,
+        booking_percentile: 80,
         placement: Placement::MostFreeCores,
         tracks_cpu: false,
     };
