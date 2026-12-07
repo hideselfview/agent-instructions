@@ -24,7 +24,10 @@
 //! and its wait is unknown.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use crate::cargo_place::CargoTool;
+use crate::checkout::Checkout;
 
 use crate::app_config::{Config, PickKind};
 use crate::fail::{Context, Result};
@@ -110,19 +113,24 @@ pub struct Record {
     pub unmeasured_steps: usize,
 }
 
-/// How a run of cargo's <subcommand> in <worktree> of <repo> may leave this
-/// Mac: its hosts, another host first, or this Mac alone.
-fn cargo_hosts(subcommand: &str, main: bool, hosts: &[String]) -> Vec<String> {
-    let goes = matches!(
-        subcommand,
-        "test" | "clippy" | "check" | "doc" | "nextest run" | "nextest list"
-    );
-    if goes && !main {
-        let mut ordered: Vec<String> = hosts.to_vec();
-        ordered.sort_by_key(|host| host == crate::host::LOCAL);
-        ordered
-    } else {
-        vec![crate::host::LOCAL.to_string()]
+/// The hosts a run of cargo's <subcommand> (`test`, `nextest run`) in
+/// <checkout> may run on, as cargo_place.rs `stays_here` places it with no
+/// argument or variable that keeps it here, which the record lacks: each of
+/// <hosts>, another host first, or this Mac alone.
+fn cargo_hosts(subcommand: &str, checkout: &Checkout, hosts: &[String]) -> Vec<String> {
+    let args: Vec<String> = subcommand.split_whitespace().map(str::to_string).collect();
+    let tool = match args.first().map(String::as_str) {
+        Some("nextest") => CargoTool::Nextest,
+        Some("mutants") => CargoTool::Mutants,
+        _ => CargoTool::Cargo,
+    };
+    match crate::cargo_place::stays_here(&args, tool, Some(checkout), &|_| None) {
+        Some(_) => vec![crate::host::LOCAL.to_string()],
+        None => {
+            let mut ordered: Vec<String> = hosts.to_vec();
+            ordered.sort_by_key(|host| host == crate::host::LOCAL);
+            ordered
+        }
     }
 }
 
@@ -259,8 +267,15 @@ fn read_cargo(
     {
         let subcommand =
             subcommand.unwrap_or_else(|| kind.trim_start_matches("cargo ").to_string());
-        let main =
-            Path::new(&worktree) == crate::main_checkout::main_checkout_path(&places.home, &repo);
+        let main_path = crate::main_checkout::main_checkout_path(&places.home, &repo);
+        // stays_here reads a checkout's top and main only; the record keeps
+        // no git dir, and the worktree may be gone.
+        let checkout = Checkout {
+            top: PathBuf::from(&worktree),
+            git_dir: main_path.join(".git"),
+            main: main_path,
+        };
+        let main = checkout.is_main();
         // A run's `cores` line names cargo's subcommand, `nextest` for
         // `nextest run`.
         let name = subcommand.split_whitespace().next().unwrap_or(&subcommand);
@@ -304,7 +319,7 @@ fn read_cargo(
                 Priority::Normal
             },
             things: Things::default(),
-            hosts: cargo_hosts(&subcommand, main, hosts),
+            hosts: cargo_hosts(&subcommand, &checkout, hosts),
             warm: Some(format!("{worktree} {subcommand}")),
             asked_ms,
             waited_ms,

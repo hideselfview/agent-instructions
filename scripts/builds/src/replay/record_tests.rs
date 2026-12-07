@@ -160,3 +160,33 @@ fn a_job_without_a_grant_had_the_tools_todays_rule_gives_on_its_host() {
     let live = &jobs[0].booking;
     assert_eq!(jobs[0].tools_then, live.tools_with(6));
 }
+
+#[test]
+fn a_cargo_run_goes_where_stays_here_lets_it() {
+    let hosts = [crate::host::LOCAL.to_string(), "m1".to_string()];
+    let checkout = |top: &str| Checkout {
+        top: PathBuf::from(top),
+        main: PathBuf::from("/d/bae"),
+        git_dir: PathBuf::from("/d/bae/.git"),
+    };
+    let side = checkout("/d/bae-worktrees/side-1");
+    let anywhere = ["m1", crate::host::LOCAL];
+    for subcommand in ["test", "nextest run", "mutants"] {
+        assert_eq!(
+            cargo_hosts(subcommand, &side, &hosts),
+            anywhere,
+            "{subcommand}"
+        );
+    }
+    for subcommand in ["run", "build", "nextest archive"] {
+        assert_eq!(
+            cargo_hosts(subcommand, &side, &hosts),
+            [crate::host::LOCAL],
+            "{subcommand}"
+        );
+    }
+    assert_eq!(
+        cargo_hosts("test", &checkout("/d/bae"), &hosts),
+        [crate::host::LOCAL]
+    );
+}
