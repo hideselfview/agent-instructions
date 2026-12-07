@@ -304,11 +304,32 @@ final class ShotRunnerTests: XCTestCase {
             )?
             .cgImage
         )
+        // The picture drawn once into bytes of its own, read pixel by pixel.
+        let width = image.width
+        let height = image.height
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(
+            CGContext(
+                data: &rgba,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        context.draw(
+            image,
+            in: CGRect(x: 0, y: 0, width: width, height: height)
+        )
         var marked: [String] = []
         let box = field.bounds.rect
         for x in Int(box.minX * 3)..<Int(box.maxX * 3) {
             for y in Int(box.minY * 3)..<Int(box.maxY * 3) {
-                let rgb = try pixel(of: image, x: x, y: y)
+                // The bytes run from the picture's top row down.
+                let start = (y * width + x) * 4
+                let rgb = Array(rgba[start..<start + 3])
                 if rgb.contains(where: { $0 < 250 }) {
                     marked.append("\(x),\(y): \(rgb)")
                 }
