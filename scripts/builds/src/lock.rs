@@ -1228,9 +1228,10 @@ enum Taken {
 /// those on a host with room first (`by_room`) and none on a host recorded as
 /// refusing the lane's app builds (`host::refusing_builds_of`),
 /// waiting for one to free when the builds ahead
-/// have not yet taken theirs or a stopped build is still going down; returns
-/// it with the checkout's name. The lane's queue lets in as many as there are
-/// locks, so a lock is free within moments. The build asks the hosts for
+/// have not yet taken theirs, a stopped build is still going down, or the
+/// agent's own checkout is busy; returns it with the checkout's name. It
+/// sleeps until a lock it tried frees or a record it reads changes. The
+/// build asks the hosts for
 /// their room outside the queue's guard, then reads the set again and takes
 /// the lock under the guard.
 ///
@@ -1258,6 +1259,9 @@ fn take_free_lock(
     // words it said about what it waits for.
     let mut owned_wait = None;
     let mut said = false;
+    // The watch the build sleeps in between rounds, started at its first
+    // wait: a round that finds a lock free waits for nothing.
+    let mut change: Option<crate::lock_wake::Change> = None;
     loop {
         refuse_when_stopped(&format!(
             "waited for a free app checkout of {repo}'s {} lane",
@@ -1269,6 +1273,8 @@ fn take_free_lock(
             ordered, skipped, ..
         } = usable(at, takes, hosts)?;
         let left_the_line;
+        // The lock of each checkout the round tried.
+        let mut tried: Vec<std::path::PathBuf> = Vec::new();
         {
             let _guard = queue.guard()?;
             left_the_line = queue.drop_gone()?;
@@ -1340,6 +1346,7 @@ fn take_free_lock(
                 .chain(lendable.into_iter().map(|checkout| (checkout, true)));
             for (checkout, lent) in candidates {
                 let file = places.app_lock_file(repo, lane, checkout);
+                tried.push(file.clone());
                 if let Some(lock) = crate::flock::try_lock_creating(&file, libc::LOCK_EX)? {
                     if lent {
                         let owned = app_owner::lend(
@@ -1420,7 +1427,29 @@ fn take_free_lock(
             queue::repoint(places, repo, lane)?;
         }
         drop(round);
-        std::thread::sleep(Duration::from_millis(50));
+        // The build reads again when a lock it tried frees, a record it
+        // reads changes (each build's run and end in the locks' folder, the
+        // lane's set and owners in the repo's), or a signal comes; a build
+        // with window steps also once the hosts' answers about their screens
+        // go stale. A watch started after this round's reads may have missed
+        // a change, so the round after the watch starts waits for nothing.
+        let Some(change) = &change else {
+            let mut started = crate::lock_wake::Change::start(&dir)?;
+            started.watch_folder(&places.root.join(repo))?;
+            change = Some(started);
+            continue;
+        };
+        for file in &tried {
+            change.watch_lock(file, libc::LOCK_EX)?;
+        }
+        let deadline = (takes.windows != crate::host_display::Windows::default())
+            .then(|| Instant::now() + SCREEN_FRESH);
+        change.wait(
+            &[],
+            &format!("a free app checkout of {repo}'s {} lane", lane.word()),
+            &|| false,
+            deadline,
+        )?;
     }
 }
 

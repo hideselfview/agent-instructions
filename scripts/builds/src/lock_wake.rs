@@ -377,6 +377,10 @@ impl Change {
     pub fn watch_lock(&self, _path: &std::path::Path, _mode: libc::c_int) -> Result<()> {
         unreachable!("Change::start fails off macOS")
     }
+
+    pub fn watch_folder(&mut self, _folder: &std::path::Path) -> Result<()> {
+        unreachable!("Change::start fails off macOS")
+    }
 }
 
 /// A wait for a folder to change or a process to exit, which a signal ends
@@ -388,7 +392,8 @@ impl Change {
 #[cfg(target_os = "macos")]
 pub struct Change {
     wake: Wake,
-    _folder: std::os::fd::OwnedFd,
+    /// The folders it watches, `start`'s first.
+    _folders: Vec<std::os::fd::OwnedFd>,
     /// The lock files a thread of `watch_lock` blocks on now.
     watched: Arc<Mutex<std::collections::HashSet<PathBuf>>>,
 }
@@ -402,9 +407,17 @@ impl Change {
         let folder_fd = wake.watch_folder(folder)?;
         Ok(Change {
             wake,
-            _folder: folder_fd,
+            _folders: vec![folder_fd],
             watched: Arc::default(),
         })
+    }
+
+    /// Watches <folder>, which exists, as `start` watches its own, from now
+    /// on.
+    pub fn watch_folder(&mut self, folder: &std::path::Path) -> Result<()> {
+        let fd = self.wake.watch_folder(folder)?;
+        self._folders.push(fd);
+        Ok(())
     }
 
     /// Makes `wait` return once no other process holds a lock on <path>, a
