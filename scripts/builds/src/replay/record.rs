@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use crate::app_config::{Config, PickKind};
-use crate::fail::Result;
+use crate::fail::{Context, Result};
 use crate::lane::Lane;
 use crate::reservations::{Booking, Granted, Job, Priority, Rule, Things, WindowUse};
 use crate::step_meter::CpuSample;
@@ -148,7 +148,7 @@ pub fn read(
             continue;
         };
         read_cargo(
-            &db,
+            (&db, &path),
             (since, until),
             places,
             hosts,
@@ -156,26 +156,27 @@ pub fn read(
             &mut record,
         )?;
         read_steps(
-            &db,
+            (&db, &path),
             store,
             (since, until),
             (places, &keeps),
             &mut configs,
             &mut record,
         )?;
-        read_measured(&db, until, &mut record)?;
+        read_measured((&db, &path), until, &mut record)?;
+        let what = || format!("reading {}", path.display());
         let mut statement = db
             .prepare(
                 "SELECT host, at, used_percent FROM host_cpu_sample WHERE at >= ?1 AND at < ?2",
             )
-            .sql_context(&path)?;
+            .context(what)?;
         let rows = statement
             .query_map([since - 3600, until + 3600], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })
-            .sql_context(&path)?;
+            .context(what)?;
         for row in rows {
-            samples.insert(row.sql_context(&path)?);
+            samples.insert(row.context(what)?);
         }
     }
     for (host, at, percent) in samples {
@@ -186,19 +187,6 @@ pub fn read(
     }
     record.jobs.sort_by_key(|job| job.asked_ms);
     Ok(record)
-}
-
-/// `Result` of a store's read, naming the store.
-trait SqlContext<T> {
-    fn sql_context(self, path: &Path) -> Result<T>;
-}
-
-impl<T> SqlContext<T> for rusqlite::Result<T> {
-    fn sql_context(self, path: &Path) -> Result<T> {
-        self.map_err(|error| {
-            crate::fail::Fail::Message(format!("reading {}: {error}", path.display()))
-        })
-    }
 }
 
 /// The `.app-build` of <repo>'s main checkout under <places>, read once
@@ -222,13 +210,14 @@ fn config_of<'c>(
 
 /// Reads the cargo runs of the span that booked their own cores.
 fn read_cargo(
-    db: &rusqlite::Connection,
+    (db, path): (&rusqlite::Connection, &Path),
     (since, until): (i64, i64),
     places: &crate::places::Places,
     hosts: &[String],
     configs: &mut HashMap<String, Option<Config>>,
     record: &mut Record,
 ) -> Result<()> {
+    let what = || format!("reading {}", path.display());
     type Row = (
         (i64, String, i64, Option<String>, String, i64, Option<i64>),
         (String, String, i64, i64),
@@ -243,7 +232,7 @@ fn read_cargo(
              LEFT JOIN builds_cargo_run_reservation g ON g.run_id = r.id
              WHERE r.started_at >= ?1 AND r.started_at < ?2",
         )
-        .sql_context(Path::new("a store"))?
+        .context(what)?
         .query_map([since, until], |row| {
             Ok((
                 (
@@ -259,9 +248,9 @@ fn read_cargo(
                 Granted::joined(row, 11)?,
             ))
         })
-        .sql_context(Path::new("a store"))?
+        .context(what)?
         .collect::<rusqlite::Result<_>>()
-        .sql_context(Path::new("a store"))?;
+        .context(what)?;
     for (
         (id, worktree, started_at, subcommand, host, ms, lock_wait),
         (repo, kind, cpu_ms, wall_ms),
@@ -373,14 +362,14 @@ fn step_line(config: &Config, lane: Lane, work: &str) -> (Option<Booking>, Optio
 
 /// Reads the measured steps of the app builds that began in the span.
 fn read_steps(
-    db: &rusqlite::Connection,
+    (db, path): (&rusqlite::Connection, &Path),
     store: usize,
     (since, until): (i64, i64),
     (places, keeps): (&crate::places::Places, &HashMap<String, bool>),
     configs: &mut HashMap<String, Option<Config>>,
     record: &mut Record,
 ) -> Result<()> {
-    let store_path = Path::new("a store");
+    let what = || format!("reading {}", path.display());
     record.unmeasured_steps += db
         .query_row(
             "SELECT COUNT(*) FROM app_build_steps s JOIN app_build_runs r ON r.id = s.run_id
@@ -389,7 +378,7 @@ fn read_steps(
             [since, until],
             |row| row.get::<_, i64>(0),
         )
-        .sql_context(store_path)? as usize;
+        .context(what)? as usize;
     type Row = (
         (i64, u32, String, i64, i64),
         (String, String, String),
@@ -409,7 +398,7 @@ fn read_steps(
              WHERE r.started_at >= ?1 AND r.started_at < ?2
              ORDER BY s.run_id, s.position",
         )
-        .sql_context(store_path)?
+        .context(what)?
         .query_map([since, until], |row| {
             Ok((
                 (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
@@ -418,9 +407,9 @@ fn read_steps(
                 Granted::joined(row, 13)?,
             ))
         })
-        .sql_context(store_path)?
+        .context(what)?
         .collect::<rusqlite::Result<_>>()
-        .sql_context(store_path)?;
+        .context(what)?;
     let mut intervals: HashMap<i64, HashMap<u32, Vec<CpuSample>>> = HashMap::new();
     let mut ended_before: Option<(i64, i64)> = None;
     for (
@@ -509,8 +498,12 @@ fn read_steps(
 
 /// Reads every measured run of the store that began before <until>, for the
 /// bookings of the span's jobs.
-fn read_measured(db: &rusqlite::Connection, until: i64, record: &mut Record) -> Result<()> {
-    let store_path = Path::new("a store");
+fn read_measured(
+    (db, path): (&rusqlite::Connection, &Path),
+    until: i64,
+    record: &mut Record,
+) -> Result<()> {
+    let what = || format!("reading {}", path.display());
     // builds writes a cargo run when it ends.
     let cargo: Vec<(i64, i64, String, String, i64, i64)> = db
         .prepare(
@@ -518,7 +511,7 @@ fn read_measured(db: &rusqlite::Connection, until: i64, record: &mut Record) -> 
              FROM builds_cargo_run_usage u JOIN builds_cargo_runs r ON r.id = u.run_id
              WHERE r.started_at < ?1",
         )
-        .sql_context(store_path)?
+        .context(what)?
         .query_map([until], |row| {
             Ok((
                 row.get(0)?,
@@ -529,9 +522,9 @@ fn read_measured(db: &rusqlite::Connection, until: i64, record: &mut Record) -> 
                 row.get(5)?,
             ))
         })
-        .sql_context(store_path)?
+        .context(what)?
         .collect::<rusqlite::Result<_>>()
-        .sql_context(store_path)?;
+        .context(what)?;
     for (at, written_ms, repo, kind, cpu_ms, wall_ms) in cargo {
         record.runs.entry((repo, kind)).or_default().push(Measured {
             at,
@@ -565,7 +558,7 @@ fn read_measured(db: &rusqlite::Connection, until: i64, record: &mut Record) -> 
              JOIN app_build_runs r ON r.id = u.run_id
              WHERE r.started_at < ?1",
         )
-        .sql_context(store_path)?
+        .context(what)?
         .query_map([until], |row| {
             Ok((
                 row.get(0)?,
@@ -579,9 +572,9 @@ fn read_measured(db: &rusqlite::Connection, until: i64, record: &mut Record) -> 
                 row.get(8)?,
             ))
         })
-        .sql_context(store_path)?
+        .context(what)?
         .collect::<rusqlite::Result<_>>()
-        .sql_context(store_path)?;
+        .context(what)?;
     for (at, written_ms, repo, work, cpu_ms, wall_ms, peak, device, gradle) in steps {
         record.runs.entry((repo, work)).or_default().push(Measured {
             at,
