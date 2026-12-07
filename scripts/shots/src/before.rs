@@ -13,7 +13,7 @@
 //!
 //! The findings and warnings of a before run are of its shot against its
 //! board. When the run has another board for a scene, the before run's shot is
-//! compared with that board (verify.rs `judge`), and the pair is judged by
+//! compared with that board (verify.rs `against_on_this_board`), and the pair is judged by
 //! what that comparison finds, in the same way. When the before run's report
 //! keeps no picture of the shot, the pair is judged by what the before run
 //! found on its own board, with each region by its outline, and the run says
@@ -75,10 +75,24 @@ pub(crate) enum Against {
     Worse {
         findings: bool,
         warnings: Vec<usize>,
+        /// Whether the pair was judged against what the before run found on
+        /// another board, since that run keeps no picture of its shot.
+        old_board: bool,
     },
     /// Every finding and warning of the pair is among the before run's for
-    /// the scene.
-    Held,
+    /// the scene. <old_board> is as `Worse` has it.
+    Held { old_board: bool },
+}
+
+impl Against {
+    /// This judgement, made against what the before run found on another
+    /// board than the pair's.
+    pub(crate) fn on_old_board(mut self) -> Self {
+        if let Self::Worse { old_board, .. } | Self::Held { old_board } = &mut self {
+            *old_board = true;
+        }
+        self
+    }
 }
 
 /// The parts of a findings.json that the comparison reads. A scene the run
@@ -398,9 +412,13 @@ impl Compared<'_> {
         let findings = self.finds_new(findings);
         let warnings = self.new_warnings(warnings, regions);
         if findings || !warnings.is_empty() {
-            Against::Worse { findings, warnings }
+            Against::Worse {
+                findings,
+                warnings,
+                old_board: false,
+            }
         } else {
-            Against::Held
+            Against::Held { old_board: false }
         }
     }
 

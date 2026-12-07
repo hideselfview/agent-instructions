@@ -34,7 +34,6 @@ fn checked(name: &str, findings: Vec<Finding>, warnings: Vec<Warning>) -> Checke
         findings,
         warnings,
         against: None,
-        on_old_board: false,
         board,
         shot: ElementList::parse(LIST).unwrap(),
         pairs: Vec::new(),
@@ -227,18 +226,22 @@ fn a_later_run_compares_with_the_file_as_its_before_run() {
             .collect();
         before.against("mac.welcome.a", &whats, &[], None)
     };
-    assert_eq!(against(&[beta]), crate::before::Against::Held);
+    assert_eq!(
+        against(&[beta]),
+        crate::before::Against::Held { old_board: false }
+    );
     assert_eq!(
         against(&[Finding::Missing(entry("Continue", Role::Button))]),
         crate::before::Against::Worse {
             findings: true,
-            warnings: Vec::new()
+            warnings: Vec::new(),
+            old_board: false,
         },
         "the base compared Continue and had no finding on it"
     );
     assert_eq!(
         against(&[Finding::Missing(entry("Set up", Role::Button))]),
-        crate::before::Against::Held,
+        crate::before::Against::Held { old_board: false },
         "neither side of the base's pair held Set up, so its finding is a first observation"
     );
 }

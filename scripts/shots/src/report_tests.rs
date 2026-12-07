@@ -72,7 +72,6 @@ fn outcome(dir: &Path, words: &str) -> Outcome {
         findings,
         warnings,
         against: Some(crate::before::Against::New),
-        on_old_board: false,
         board: ElementList::parse(LIST).unwrap(),
         shot: ElementList::parse(LIST).unwrap(),
         pairs: vec![(2, 2)],
@@ -245,6 +244,7 @@ fn a_pair_that_a_new_warning_fails_is_under_the_failures_and_marked_new_in_the_f
     outcome.checked[1].against = Some(crate::before::Against::Worse {
         findings: false,
         warnings: vec![0],
+        old_board: false,
     });
     let html = page(&outcome, &header());
     let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}"));

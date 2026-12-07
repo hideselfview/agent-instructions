@@ -362,7 +362,6 @@ fn pair_with_finding(against: Option<Against>) -> Checked {
         findings: vec![finding],
         warnings: Vec::new(),
         against,
-        on_old_board: false,
     }
 }
 
@@ -409,7 +408,9 @@ fn a_new_pair_still_fails_the_run_when_a_shot_has_no_board_or_a_capture_failed()
 
 #[test]
 fn a_pair_that_holds_only_the_before_runs_findings_is_only_listed() {
-    let outcome = outcome(vec![pair_with_finding(Some(Against::Held))]);
+    let outcome = outcome(vec![pair_with_finding(Some(Against::Held {
+        old_board: false,
+    }))]);
     assert!(outcome.passed());
     assert_eq!(outcome.listed().count(), 1);
 }
@@ -458,7 +459,9 @@ fn outcome_of(pair: Checked) -> Outcome {
 
 #[test]
 fn a_problem_fails_a_run_whose_pairs_hold() {
-    let mut outcome = outcome(vec![pair_with_finding(Some(Against::Held))]);
+    let mut outcome = outcome(vec![pair_with_finding(Some(Against::Held {
+        old_board: false,
+    }))]);
     outcome.problems.push(Problem {
         name: "x".into(),
         sentence: "s".into(),
@@ -471,7 +474,7 @@ fn a_line_names_how_its_pair_stands_against_the_base() {
     assert_eq!(mark(Some(&Against::New)), " (new against the base)");
     assert_eq!(mark(Some(&worse_by_finding())), " (worse than the base)");
     assert_eq!(mark(Some(&unrendered())), " (the base never rendered it)");
-    assert_eq!(mark(Some(&Against::Held)), "");
+    assert_eq!(mark(Some(&Against::Held { old_board: false })), "");
     assert_eq!(mark(None), "");
 }
 
@@ -479,6 +482,7 @@ fn worse_by_finding() -> Against {
     Against::Worse {
         findings: true,
         warnings: Vec::new(),
+        old_board: false,
     }
 }
 
@@ -507,7 +511,7 @@ fn a_pair_the_base_never_rendered_says_why_the_base_has_no_shot_of_it() {
 fn the_failing_scenes_are_the_pairs_that_fail_the_capture_failures_and_the_problems() {
     let mut run = outcome(vec![
         pair_with_finding(Some(worse_by_finding())),
-        pair_with_finding(Some(Against::Held)),
+        pair_with_finding(Some(Against::Held { old_board: false })),
     ]);
     run.checked[1].name = name("mac.held.scene");
     run.failed.push(Failed {
@@ -534,6 +538,7 @@ fn a_pair_that_is_worse_by_a_warning_alone_fails_the_run() {
     let mut pair = pair_with_finding(Some(Against::Worse {
         findings: false,
         warnings: vec![0],
+        old_board: false,
     }));
     pair.findings.clear();
     pair.warnings = vec![Warning::WindowCorners];
@@ -547,6 +552,7 @@ fn a_new_warning_s_lines_name_its_scene_kind_sentence_and_base_and_how_to_call_i
     let mut pair = pair_with_finding(Some(Against::Worse {
         findings: false,
         warnings: vec![1],
+        old_board: false,
     }));
     pair.warnings = vec![
         Warning::FrameOffset { dx: 4.0, dy: 0.0 },
@@ -569,7 +575,7 @@ fn a_new_warning_s_lines_name_its_scene_kind_sentence_and_base_and_how_to_call_i
         "{}",
         lines[1]
     );
-    pair.against = Some(Against::Held);
+    pair.against = Some(Against::Held { old_board: false });
     assert!(new_warning_lines(&[pair], "0a1b2c3d4", "abc123def").is_empty());
 }
 
@@ -701,7 +707,7 @@ fn judged(
 ) -> Checked {
     let before = Before::load(&report.join(crate::findings_file::FILE), "v1").unwrap();
     let (mut pair, shot) = blocks_pair(&dir.join("branch"), board, hash, now);
-    judge(&before, &mut pair, &shot).unwrap();
+    pair.against = Some(against(&before, &pair, &shot).unwrap());
     pair
 }
 
@@ -780,8 +786,7 @@ fn a_difference_the_base_s_shot_has_against_the_redrawn_board_too_is_held() {
     let pair = judged(dir.path(), &report, redrawn(), "redrawn", blank());
     assert!(!pair.findings.is_empty());
     assert_eq!(regions_of(&pair), 1);
-    assert_eq!(pair.against, Some(Against::Held));
-    assert!(!pair.on_old_board);
+    assert_eq!(pair.against, Some(Against::Held { old_board: false }));
 }
 
 #[test]
@@ -804,7 +809,6 @@ fn a_redrawn_board_with_no_picture_of_the_base_s_shot_is_judged_by_the_base_s_fi
     // its shot has it against the redrawn board too.
     let against = pair.against.clone().unwrap();
     assert!(a_region_is_new(&mut pair, against));
-    assert!(pair.on_old_board);
     assert_eq!(
         old_board_line(&pair).unwrap(),
         "mac.welcome.a: the branch changes its board and the base's run keeps no picture of its shot, so it is compared with what the base found on the old board"
