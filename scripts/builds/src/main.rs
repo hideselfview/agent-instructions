@@ -263,6 +263,7 @@ mod ui_test_settings;
 mod units;
 mod unlanded;
 mod usage;
+mod wait_rows;
 mod waits;
 mod warm;
 mod web_picture;
