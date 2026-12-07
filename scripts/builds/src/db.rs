@@ -556,6 +556,19 @@ fn configure(conn: &Connection, path: &Path) -> Result<()> {
         .context(what)
 }
 
+/// The steps of SQLite's plan for <sql>, as `EXPLAIN QUERY PLAN` words them,
+/// with its parameters left unbound.
+#[cfg(test)]
+pub fn query_plan(conn: &Connection, sql: &str) -> Vec<String> {
+    let mut statement = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    let mut rows = statement.raw_query();
+    let mut steps = Vec::new();
+    while let Some(row) = rows.next().unwrap() {
+        steps.push(row.get::<_, String>(3).unwrap());
+    }
+    steps
+}
+
 /// The stamp a file holds: 0 for none.
 pub fn stamp_of(conn: &Connection, path: &Path) -> Result<i64> {
     conn.pragma_query_value(None, "user_version", |row| row.get(0))

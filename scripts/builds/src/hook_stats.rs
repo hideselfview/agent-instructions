@@ -441,25 +441,7 @@ pub fn stats(path: &Path, since: i64, repo: &str) -> Result<Option<Stats>> {
             |row| row.get(0),
         )
         .context(what)?;
-    let mut statement = conn
-        .prepare(&format!(
-            "WITH timed AS (
-                SELECT c.name, c.kind, c.ms,
-                       ROW_NUMBER() OVER (PARTITION BY c.name, c.kind ORDER BY c.ms) AS n,
-                       COUNT(*) OVER (PARTITION BY c.name, c.kind) AS c
-                FROM hook_run_checks c JOIN hook_runs r ON r.id = c.run_id
-                WHERE r.started_at >= ?1 AND r.repo = ?2 AND c.outcome = 'passed'),
-             medians AS (SELECT name, kind, AVG(ms) AS median FROM timed WHERE {MIDDLE} GROUP BY name, kind)
-             SELECT c.name, c.kind,
-                    COALESCE(SUM(c.outcome = 'passed'), 0),
-                    COALESCE(SUM(c.outcome = 'skipped'), 0), COALESCE(MAX(CASE WHEN c.outcome = 'passed' THEN c.ms END), 0), m.median
-             FROM hook_run_checks c JOIN hook_runs r ON r.id = c.run_id
-             LEFT JOIN medians m ON m.name = c.name AND m.kind = c.kind
-             WHERE r.started_at >= ?1 AND r.repo = ?2
-             GROUP BY c.name, c.kind
-             ORDER BY COALESCE(m.median, 0) DESC, c.name"
-        ))
-        .context(what)?;
+    let mut statement = conn.prepare(&checks_figures_sql()).context(what)?;
     let rows = statement
         .query_map(params![since, repo], |row| {
             Ok((
@@ -533,6 +515,31 @@ pub fn stats(path: &Path, since: i64, repo: &str) -> Result<Option<Stats>> {
         over,
         over_limit,
     }))
+}
+
+/// The figures of each check of repo ?2's runs that started at or after ?1:
+/// its passes, skips, slowest pass and median pass, slowest median first.
+/// CROSS JOIN keeps hook_runs the outer loop, found by its start through
+/// idx_hook_runs_started: grouping by check name, the planner otherwise scans
+/// every check ever recorded through idx_hook_run_checks_name.
+fn checks_figures_sql() -> String {
+    format!(
+        "WITH timed AS (
+            SELECT c.name, c.kind, c.ms,
+                   ROW_NUMBER() OVER (PARTITION BY c.name, c.kind ORDER BY c.ms) AS n,
+                   COUNT(*) OVER (PARTITION BY c.name, c.kind) AS c
+            FROM hook_runs r CROSS JOIN hook_run_checks c ON c.run_id = r.id
+            WHERE r.started_at >= ?1 AND r.repo = ?2 AND c.outcome = 'passed'),
+         medians AS (SELECT name, kind, AVG(ms) AS median FROM timed WHERE {MIDDLE} GROUP BY name, kind)
+         SELECT c.name, c.kind,
+                COALESCE(SUM(c.outcome = 'passed'), 0),
+                COALESCE(SUM(c.outcome = 'skipped'), 0), COALESCE(MAX(CASE WHEN c.outcome = 'passed' THEN c.ms END), 0), m.median
+         FROM hook_runs r CROSS JOIN hook_run_checks c ON c.run_id = r.id
+         LEFT JOIN medians m ON m.name = c.name AND m.kind = c.kind
+         WHERE r.started_at >= ?1 AND r.repo = ?2
+         GROUP BY c.name, c.kind
+         ORDER BY COALESCE(m.median, 0) DESC, c.name"
+    )
 }
 
 /// The trend of each check (by name and kind) that ran enough times since

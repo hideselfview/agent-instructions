@@ -787,3 +787,24 @@ fn a_check_comes_back_with_where_it_ran_and_how_loaded_that_host_was() {
         handed_text(&read[0])
     );
 }
+
+/// The checks' figures find the window's runs by their start and each run's
+/// checks by its key. A scan of every check ever recorded took the dashboard
+/// seconds of CPU at each change of a store that keeps months of runs.
+#[test]
+fn the_checks_figures_read_the_windows_runs_and_no_other_checks() {
+    let scratch = Scratch::new("hook-stats-plan");
+    let path = database(&scratch);
+    record(&path, &run(1_000, 900, true, vec![ran("fmt", true, 10)])).unwrap();
+    let conn = open_for_reading(&path).unwrap().unwrap();
+    let plan = crate::db::query_plan(&conn, &checks_figures_sql());
+    assert!(
+        plan.iter()
+            .any(|step| step.contains("idx_hook_runs_started")),
+        "{plan:?}"
+    );
+    assert!(
+        !plan.iter().any(|step| step.starts_with("SCAN c")),
+        "{plan:?}"
+    );
+}
