@@ -72,6 +72,7 @@ fn outcome(dir: &Path, words: &str) -> Outcome {
         findings,
         warnings,
         against: Some(crate::before::Against::New),
+        on_old_board: false,
         board: ElementList::parse(LIST).unwrap(),
         shot: ElementList::parse(LIST).unwrap(),
         pairs: vec![(2, 2)],

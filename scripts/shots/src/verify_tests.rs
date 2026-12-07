@@ -362,6 +362,7 @@ fn pair_with_finding(against: Option<Against>) -> Checked {
         findings: vec![finding],
         warnings: Vec::new(),
         against,
+        on_old_board: false,
     }
 }
 
@@ -616,23 +617,31 @@ fn cells_list(texts: &[(u32, u32)]) -> ElementList {
     list
 }
 
-/// A pair of a board with nothing on it and a shot of <picture> with <texts>,
+/// A picture of a 64 pt square screen and the grid cells of its texts.
+type Screen<'a> = (Picture, &'a [(u32, u32)]);
+
+/// A board with nothing on it.
+fn blank() -> Screen<'static> {
+    (blocks_picture(&[]), &[])
+}
+
+/// The pair of the board <board>, whose hash is <hash>, and a shot of <shot>,
 /// compared in <dir>, with its shot.
-fn blocks_pair(dir: &std::path::Path, picture: Picture, texts: &[(u32, u32)]) -> (Checked, Shot) {
+fn blocks_pair(dir: &std::path::Path, board: Screen, hash: &str, shot: Screen) -> (Checked, Shot) {
     std::fs::create_dir_all(dir).unwrap();
     let board_png = dir.join("board.png");
-    write_png(&board_png, &blocks_picture(&[]));
+    write_png(&board_png, &board.0);
     let shot = Shot {
-        list: cells_list(texts),
-        picture,
+        list: cells_list(shot.1),
+        picture: shot.0,
     };
     let pair = compare_pair(
         &name("mac.welcome.a"),
         Drawn {
-            list: cells_list(&[]),
-            picture: blocks_picture(&[]),
+            list: cells_list(board.1),
+            picture: board.0,
             png: board_png,
-            hash: "board".to_string(),
+            hash: hash.to_string(),
         },
         &shot,
         dir.join("shot.png"),
@@ -651,15 +660,10 @@ fn write_png(path: &std::path::Path, picture: &Picture) {
     .unwrap();
 }
 
-/// Where the branch's pair of <now> stands against the report of a base run
-/// of <base>: each its shot's picture and the cells of its texts.
-fn blocks_against(
-    base: (Picture, &[(u32, u32)]),
-    now: (Picture, &[(u32, u32)]),
-) -> (Checked, Against) {
-    let dir = tempfile::tempdir().unwrap();
-    let (base_pair, base_shot) = blocks_pair(&dir.path().join("base"), base.0, base.1);
-    let report = dir.path().join("report");
+/// The report in <dir> of a base run that compared <base> with <board>.
+fn base_report(dir: &std::path::Path, board: Screen, base: Screen) -> std::path::PathBuf {
+    let (base_pair, base_shot) = blocks_pair(&dir.join("base"), board, "board", base);
+    let report = dir.join("report");
     std::fs::create_dir_all(report.join("img")).unwrap();
     write_png(
         &report.join(crate::report::shot_picture("mac.welcome.a")),
@@ -670,9 +674,8 @@ fn blocks_against(
         serde_json::to_string(&base_shot.list).unwrap(),
     )
     .unwrap();
-    let findings = report.join(crate::findings_file::FILE);
     std::fs::write(
-        &findings,
+        report.join(crate::findings_file::FILE),
         crate::findings_file::text(
             "v1",
             "c1",
@@ -684,9 +687,31 @@ fn blocks_against(
         ),
     )
     .unwrap();
-    let before = Before::load(&findings, "v1").unwrap();
-    let (pair, shot) = blocks_pair(&dir.path().join("branch"), now.0, now.1);
-    let against = against(&before, &pair, &shot).unwrap();
+    report
+}
+
+/// The branch's pair of <now> with the board <board>, whose hash is <hash>,
+/// judged against the base run whose report is <report>.
+fn judged(
+    dir: &std::path::Path,
+    report: &std::path::Path,
+    board: Screen,
+    hash: &str,
+    now: Screen,
+) -> Checked {
+    let before = Before::load(&report.join(crate::findings_file::FILE), "v1").unwrap();
+    let (mut pair, shot) = blocks_pair(&dir.join("branch"), board, hash, now);
+    judge(&before, &mut pair, &shot).unwrap();
+    pair
+}
+
+/// Where the branch's pair of <now> stands against the report of a base run
+/// of <base>, both with a board that has nothing on it.
+fn blocks_against(base: Screen, now: Screen) -> (Checked, Against) {
+    let dir = tempfile::tempdir().unwrap();
+    let report = base_report(dir.path(), blank(), base);
+    let pair = judged(dir.path(), &report, blank(), "board", now);
+    let against = pair.against.clone().unwrap();
     (pair, against)
 }
 
@@ -741,4 +766,47 @@ fn a_region_with_pixels_that_differ_where_the_base_s_shot_matched_the_board_is_n
     let (mut pair, against) =
         blocks_against((blocks_picture(&ring), &[]), (blocks_picture(&filled), &[]));
     assert!(a_region_is_new(&mut pair, against));
+}
+
+/// A redrawn board, which has a block and a text that the blank board lacks.
+fn redrawn() -> Screen<'static> {
+    (blocks_picture(&[(1, 1)]), &[(3, 3)])
+}
+
+#[test]
+fn a_difference_the_base_s_shot_has_against_the_redrawn_board_too_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = base_report(dir.path(), blank(), blank());
+    let pair = judged(dir.path(), &report, redrawn(), "redrawn", blank());
+    assert!(!pair.findings.is_empty());
+    assert_eq!(regions_of(&pair), 1);
+    assert_eq!(pair.against, Some(Against::Held));
+    assert!(!pair.on_old_board);
+}
+
+#[test]
+fn a_difference_only_the_branch_s_shot_has_against_the_redrawn_board_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = base_report(dir.path(), blank(), redrawn());
+    let mut pair = judged(dir.path(), &report, redrawn(), "redrawn", blank());
+    assert!(pair.findings_fail());
+    let against = pair.against.clone().unwrap();
+    assert!(a_region_is_new(&mut pair, against));
+}
+
+#[test]
+fn a_redrawn_board_with_no_picture_of_the_base_s_shot_is_judged_by_the_base_s_findings() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = base_report(dir.path(), blank(), blank());
+    std::fs::remove_file(report.join(crate::report::shot_picture("mac.welcome.a"))).unwrap();
+    let mut pair = judged(dir.path(), &report, redrawn(), "redrawn", blank());
+    // The base found no area on the old board, so the area is new, though
+    // its shot has it against the redrawn board too.
+    let against = pair.against.clone().unwrap();
+    assert!(a_region_is_new(&mut pair, against));
+    assert!(pair.on_old_board);
+    assert_eq!(
+        old_board_line(&pair).unwrap(),
+        "mac.welcome.a: the branch changes its board and the base's run keeps no picture of its shot, so it is compared with what the base found on the old board"
+    );
 }

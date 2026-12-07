@@ -4,13 +4,13 @@
 //! the components' capture files.
 
 use crate::Checker;
-use crate::before::{Against, Before};
+use crate::before::{Against, Before, Compared};
 use crate::capture::Failed;
 use crate::compare::{self, Finding, Side, Slots, Warning};
 use crate::component_files::{self, Listing};
 use crate::declared::Declared;
 use crate::design::{self, DesignSystem};
-use crate::findings_file::What;
+use crate::findings_file::{Seen, What};
 use crate::lint::{self, Problem};
 use crate::lists::{self, Lists};
 use crate::names::{App, Name, Previews};
@@ -85,6 +85,10 @@ pub(crate) struct Checked {
     /// Where the pair stands against the before run; None when the run has
     /// none.
     pub(crate) against: Option<Against>,
+    /// Whether the run has another board than the before run had and that
+    /// run keeps no picture of its shot, so the pair is judged against what
+    /// it found on its own board.
+    pub(crate) on_old_board: bool,
 }
 
 impl Checked {
@@ -267,6 +271,7 @@ pub(crate) fn compare_pair(name: &Name, board: Drawn, shot: &Shot, shot_png: Pat
         findings: result.findings,
         warnings,
         against: None,
+        on_old_board: false,
     }
 }
 
@@ -337,11 +342,11 @@ pub(crate) fn verify(job: &Verification) -> Result<Outcome, String> {
             &shots[name],
             (job.shots_for)(name.app()).join(name.file_name("png")),
         );
-        pair.against = match job.comparison {
-            Comparison::Nothing => None,
-            Comparison::Base => Some(Against::Base),
-            Comparison::Before(before) => Some(against(before, &pair, &shots[name])?),
-        };
+        match job.comparison {
+            Comparison::Nothing => {}
+            Comparison::Base => pair.against = Some(Against::Base),
+            Comparison::Before(before) => judge(before, &mut pair, &shots[name])?,
+        }
         checked.push(pair);
     }
     let ready = design::ready_boards(root).map_err(|e| e.to_string())?;
@@ -358,34 +363,76 @@ pub(crate) fn verify(job: &Verification) -> Result<Outcome, String> {
     })
 }
 
-/// Where <pair>, whose shot is <shot>, stands against the run <before>.
-fn against(before: &Before, pair: &Checked, shot: &Shot) -> Result<Against, String> {
+/// Sets where <pair>, whose shot is <shot>, stands against the run <before>.
+fn judge(before: &Before, pair: &mut Checked, shot: &Shot) -> Result<(), String> {
     let scene = pair.name.to_string();
-    let regions = before
-        .report_of(&scene, &pair.board_hash)
-        .map(|report| regions_past(report, pair, shot))
-        .transpose()?;
-    Ok(before.against(
-        &scene,
-        &pair.whats(),
-        &pair.warned_whats(),
-        regions.as_ref(),
-    ))
+    let (findings, warnings) = (pair.whats(), pair.warned_whats());
+    let has_region = pair
+        .warnings
+        .iter()
+        .any(|w| matches!(w, Warning::Region { .. }));
+    let against = match before.drawn(&scene) {
+        Some((board, report)) if board == pair.board_hash => {
+            // The before shot is read only for a region to judge by it.
+            let regions = if has_region {
+                regions_past(&report::load_shot(report, &scene)?, pair, shot)?
+            } else {
+                BTreeSet::new()
+            };
+            before.against(&scene, &findings, &warnings, Some(&regions))
+        }
+        Some((_, report)) if keeps_shot(report, &scene)? => {
+            let base = report::load_shot(report, &scene)?;
+            let on_this_board = compare_pair(
+                &pair.name,
+                Drawn {
+                    list: pair.board.clone(),
+                    picture: report::load_picture(&pair.board_png)?,
+                    png: pair.board_png.clone(),
+                    hash: pair.board_hash.clone(),
+                },
+                &base,
+                report.join(report::shot_picture(&scene)),
+            );
+            let regions = if has_region {
+                regions_past(&base, pair, shot)?
+            } else {
+                BTreeSet::new()
+            };
+            Compared {
+                findings: &on_this_board.whats(),
+                warnings: &on_this_board.warned_whats(),
+                seen: Some(&Seen::of(&on_this_board)),
+            }
+            .judge(&findings, &warnings, Some(&regions))
+        }
+        drawn => {
+            pair.on_old_board = drawn.is_some();
+            before.against(&scene, &findings, &warnings, None)
+        }
+    };
+    pair.against = Some(against);
+    Ok(())
+}
+
+/// Whether the report in <report> keeps the shot of <scene>: its picture and
+/// its element list.
+fn keeps_shot(report: &Path, scene: &str) -> Result<bool, String> {
+    for file in [report::shot_picture(scene), report::shot_list(scene)] {
+        let path = report.join(file);
+        if !path
+            .try_exists()
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The positions of the region warnings of <pair>, whose shot is <shot>,
-/// where it differs from the board and the shot of the run in <report> did
-/// not. Reads that shot only when the pair has a region warning.
-fn regions_past(report: &Path, pair: &Checked, shot: &Shot) -> Result<BTreeSet<usize>, String> {
-    if !pair
-        .warnings
-        .iter()
-        .any(|w| matches!(w, Warning::Region { .. }))
-    {
-        return Ok(BTreeSet::new());
-    }
-    let scene = pair.name.to_string();
-    let base = report::load_shot(report, &scene)?;
+/// where it differs from the board and the before run's shot <base> did not.
+fn regions_past(base: &Shot, pair: &Checked, shot: &Shot) -> Result<BTreeSet<usize>, String> {
     let board_picture = report::load_picture(&pair.board_png)?;
     let board_unshot = left_out_of(&pair.board);
     let board = Side {
@@ -421,8 +468,8 @@ fn regions_past(report: &Path, pair: &Checked, shot: &Shot) -> Result<BTreeSet<u
             pairs: matched(shot),
         },
         &compare::Matched {
-            side: side(&base),
-            pairs: matched(&base),
+            side: side(base),
+            pairs: matched(base),
         },
         &pair.warnings,
     ))
@@ -461,6 +508,17 @@ pub(crate) fn unrendered_line(pair: &Checked) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// The line that says <pair> is judged against what the before run found on
+/// its own board, when it is.
+pub(crate) fn old_board_line(pair: &Checked) -> Option<String> {
+    pair.on_old_board.then(|| {
+        format!(
+            "{}: the branch changes its board and the base's run keeps no picture of its shot, so it is compared with what the base found on the old board",
+            pair.name
+        )
+    })
 }
 
 /// The lines for the warnings that fail the run because the run of <base>
@@ -531,7 +589,12 @@ pub(crate) fn print(outcome: &Outcome, base: Option<&str>, commit: &str) {
             }
         }
     }
-    for line in outcome.checked.iter().filter_map(unrendered_line) {
+    for line in outcome
+        .checked
+        .iter()
+        .filter_map(unrendered_line)
+        .chain(outcome.checked.iter().filter_map(old_board_line))
+    {
         crate::log::outcome(line);
     }
     for name in &outcome.not_taken {

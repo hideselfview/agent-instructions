@@ -460,12 +460,16 @@ The spec uses these words:
   commit it compared with. A scene the branch adds lists its findings and
   warnings without failing.
 - A warning that the pictures differ in an area is new by its pixels, not its
-  outline, when the base's run drew the same board: the run fails only when the
-  branch's shot changed there and differs from the board where the base's shot
-  did not, beyond the checker's tolerances for edges one pixel apart. An outline
-  that grows, shrinks or splits over pixels that stayed the same passes. When
-  the branch changes the board, the area passes only inside an area of the
-  base's run that differs at least as much.
+  outline: the run fails only when the branch's shot changed there and differs
+  from the board where the base's shot did not, beyond the checker's tolerances
+  for edges one pixel apart. An outline that grows, shrinks or splits over
+  pixels that stayed the same passes.
+- When the branch changes a scene's board, the run compares the base's shot with
+  the branch's board and judges the branch's findings and warnings against that
+  comparison, so a difference that both shots have from the new board passes.
+  When builds keeps no picture of the base's shot, the run says so and judges
+  the scene against what the base found on the old board, where an area passes
+  only inside one of the base's areas that differs at least as much.
 - The checker also compares each shot's picture with its board's and warns for
   each area where they differ, including what a button, field or other control
   shows inside its box, such as a placeholder or an icon. The picture comparison

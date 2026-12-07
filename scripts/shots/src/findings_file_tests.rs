@@ -34,6 +34,7 @@ fn checked(name: &str, findings: Vec<Finding>, warnings: Vec<Warning>) -> Checke
         findings,
         warnings,
         against: None,
+        on_old_board: false,
         board,
         shot: ElementList::parse(LIST).unwrap(),
         pairs: Vec::new(),

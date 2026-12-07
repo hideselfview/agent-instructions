@@ -5,11 +5,19 @@
 //!
 //! A pair is worse when it has a finding or a warning that the before run's
 //! findings or warnings of the scene do not cover (`Against::Worse`;
-//! warnings.rs says which warning covers which). Where the before run drew
-//! the scene's board the same, a region warning is judged by its pixels
-//! instead: it is new when the shot differs from the board where the before
-//! run's shot did not (compare/regions.rs `differs_more`). A finding or warning on an
-//! element the before run could not compare is no new one, as below.
+//! warnings.rs says which warning covers which). A region warning is judged
+//! by its pixels instead: it is new when the shot differs from the board
+//! where the before run's shot did not (compare/regions.rs `differs_more`).
+//! A finding or warning on an element the before run could not compare is no
+//! new one, as below.
+//!
+//! The findings and warnings of a before run are of its shot against its
+//! board. When the run has another board for a scene, the before run's shot is
+//! compared with that board (verify.rs `judge`), and the pair is judged by
+//! what that comparison finds, in the same way. When the before run's report
+//! keeps no picture of the shot, the pair is judged by what the before run
+//! found on its own board, with each region by its outline, and the run says
+//! so.
 //!
 //! A pair is new against the before run when that run did not check its
 //! scene, never rendered when the before run tried its scene and the capture
@@ -130,6 +138,15 @@ pub(crate) struct Before {
     /// Each checked scene's board hash and the report folder of the run that
     /// checked it, which holds the scene's shot.
     drawn: BTreeMap<String, (String, PathBuf)>,
+}
+
+/// What a before run's shot of one scene has against one board: what a pair
+/// of the scene is judged against.
+pub(crate) struct Compared<'a> {
+    pub(crate) findings: &'a [What],
+    pub(crate) warnings: &'a [What],
+    /// The elements of the board and the shot; none when the run records none.
+    pub(crate) seen: Option<&'a Seen>,
 }
 
 /// How far the shot is from the board in a finding. A difference between two
@@ -323,13 +340,12 @@ impl Before {
         }
     }
 
-    /// The report folder that holds the before run's shot of <scene>, when
-    /// the run drew the scene's board as the hash <board> names it.
-    pub(crate) fn report_of(&self, scene: &str, board: &str) -> Option<&Path> {
+    /// The hash of the board that the before run drew for <scene> and the
+    /// report folder that holds its shot, when it checked the scene.
+    pub(crate) fn drawn(&self, scene: &str) -> Option<(&str, &Path)> {
         self.drawn
             .get(scene)
-            .filter(|(hash, _)| hash == board)
-            .map(|(_, report)| report.as_path())
+            .map(|(hash, report)| (hash.as_str(), report.as_path()))
     }
 
     /// The commit the before run checked.
@@ -338,13 +354,8 @@ impl Before {
     }
 
     /// Where the pair of <scene>, whose findings are <findings> and whose
-    /// warnings are <warnings>, stands. <regions> holds the positions of the
-    /// region warnings whose pixels the before run's shot did not differ in,
-    /// when it drew the same board; with none, a region is judged by its
-    /// outline.
-    /// The pair's findings take before findings farthest first: a before
-    /// finding that covers one finding covers every nearer one of the same
-    /// element, so which of them it takes does not change the outcome.
+    /// warnings are <warnings>, stands against what the before run found on
+    /// its own board. <regions> is as `Compared::judge` takes it.
     pub(crate) fn against(
         &self,
         scene: &str,
@@ -358,8 +369,34 @@ impl Before {
                 None => Against::New,
             };
         }
-        let findings = self.finds_new(scene, findings);
-        let warnings = self.new_warnings(scene, warnings, regions);
+        Compared {
+            findings: records_of(&self.findings, scene),
+            warnings: records_of(&self.warnings, scene),
+            seen: self.seen.get(scene),
+        }
+        .judge(findings, warnings, regions)
+    }
+}
+
+/// The records of <scene> in <records>, which lists no scene without one.
+fn records_of<'a>(records: &'a BTreeMap<String, Vec<What>>, scene: &str) -> &'a [What] {
+    records.get(scene).map_or(&[][..], Vec::as_slice)
+}
+
+impl Compared<'_> {
+    /// Where a pair whose findings are <findings> and whose warnings are
+    /// <warnings> stands against this. <regions> holds the positions of the
+    /// region warnings whose pixels the before run's shot did not differ in,
+    /// when the two shots were compared with one board; with none, a region is
+    /// judged by its outline.
+    pub(crate) fn judge(
+        &self,
+        findings: &[What],
+        warnings: &[What],
+        regions: Option<&BTreeSet<usize>>,
+    ) -> Against {
+        let findings = self.finds_new(findings);
+        let warnings = self.new_warnings(warnings, regions);
         if findings || !warnings.is_empty() {
             Against::Worse { findings, warnings }
         } else {
@@ -367,11 +404,12 @@ impl Before {
         }
     }
 
-    /// Whether <findings> hold one that is new for <scene>, which the before
-    /// run checked.
-    fn finds_new(&self, scene: &str, findings: &[What]) -> bool {
-        let had = self.findings.get(scene).map_or(&[][..], Vec::as_slice);
-        let mut left: Vec<&What> = had.iter().collect();
+    /// Whether <findings> hold one that is new. They take the before findings
+    /// farthest first: a before finding that covers one finding covers every
+    /// nearer one of the same element, so which of them it takes does not
+    /// change the outcome.
+    fn finds_new(&self, findings: &[What]) -> bool {
+        let mut left: Vec<&What> = self.findings.iter().collect();
         let mut farthest_first: Vec<&What> = findings.iter().collect();
         farthest_first.sort_by(|a, b| b.size().partial_cmp(&a.size()).expect("sizes are finite"));
         for finding in farthest_first {
@@ -381,28 +419,18 @@ impl Before {
                 }
                 None if finding
                     .compared_element()
-                    .is_some_and(|element| self.left_unmatched(scene, element)) => {}
-                None if self
-                    .seen
-                    .get(scene)
-                    .is_some_and(|seen| finding.names_unseen(seen)) => {}
+                    .is_some_and(|element| self.left_unmatched(element)) => {}
+                None if self.seen.is_some_and(|seen| finding.names_unseen(seen)) => {}
                 None => return true,
             }
         }
         false
     }
 
-    /// The positions in <warnings> of those that are new for <scene>, which
-    /// the before run checked: no warning of it covers them, and it could
-    /// compare the element they name.
-    fn new_warnings(
-        &self,
-        scene: &str,
-        warnings: &[What],
-        regions: Option<&BTreeSet<usize>>,
-    ) -> Vec<usize> {
-        let had = self.warnings.get(scene).map_or(&[][..], Vec::as_slice);
-        let mut new = warnings::uncovered(had, warnings);
+    /// The positions in <warnings> of those that are new: no before warning
+    /// covers them, and the before run could compare the element they name.
+    fn new_warnings(&self, warnings: &[What], regions: Option<&BTreeSet<usize>>) -> Vec<usize> {
+        let mut new = warnings::uncovered(self.warnings, warnings);
         if let Some(regions) = regions {
             new.retain(|&at| !matches!(warnings[at], What::Region { .. }));
             new.extend(regions);
@@ -410,22 +438,19 @@ impl Before {
         }
         new.retain(|&at| {
             !warnings[at].warned_element().is_some_and(|element| {
-                self.left_unmatched(scene, element)
-                    || self
-                        .seen
-                        .get(scene)
-                        .is_some_and(|seen| !seen.board.contains(element))
+                self.left_unmatched(element)
+                    || self.seen.is_some_and(|seen| !seen.board.contains(element))
             })
         });
         new
     }
 
-    /// Whether the before run reported <element> of <scene> as missing from
-    /// the shot or extra in it.
-    fn left_unmatched(&self, scene: &str, element: &Element) -> bool {
+    /// Whether the before run's shot lacks <element> or has it where the board
+    /// does not.
+    fn left_unmatched(&self, element: &Element) -> bool {
         self.findings
-            .get(scene)
-            .is_some_and(|had| had.iter().any(|before| before.leaves_unmatched(element)))
+            .iter()
+            .any(|before| before.leaves_unmatched(element))
     }
 }
 

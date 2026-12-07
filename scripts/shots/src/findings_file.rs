@@ -427,7 +427,7 @@ pub(crate) struct Seen {
 }
 
 impl Seen {
-    fn of(pair: &Checked) -> Self {
+    pub(crate) fn of(pair: &Checked) -> Self {
         let elements = |list: &crate::shots::ElementList| {
             let mut found: Vec<Element> = Vec::new();
             for entry in crate::compare::normalize::entries(&list.elements) {
