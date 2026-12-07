@@ -1386,27 +1386,27 @@ fn lock_files_outside(
     Ok(names)
 }
 
-/// What the lists say, one line each: each fault <integrity> holds, which
-/// SQLite's integrity checks found in a store's database, the running-item
-/// and held-work findings about the claimed worktrees (lists/running.rs,
-/// lists/held.rs),
+/// What the lists in <loaded> say, one line each: each fault <integrity>
+/// holds, which SQLite's integrity checks found in a store's database, the
+/// running-item and held-work findings about the claimed worktrees
+/// (lists/running.rs, lists/held.rs),
 /// each kept item whose worktree is gone (lists/kept_work.rs), and each repo with a design folder and no design globs
 /// (lists/project.rs). It also reads what blocks each claimed worktree's
 /// branch from landing, through <reviews>.
+///
+/// The caller reads <loaded> after the claims in <worktrees>, so an item
+/// started since a claim is seen: lists kept from earlier can lag a write,
+/// while each claim is read from its file when health asks. A store that
+/// does not load is each check's to name.
 pub fn lists_findings(
     places_in: &crate::places::Places,
+    loaded: &std::result::Result<Vec<crate::lists::store::Loaded>, String>,
     integrity: Vec<String>,
     places: &[Place],
     claimed: &mut [Claimed],
     worktrees: &[crate::lists::held::Worktree],
     reviews: crate::review::verdicts::Judging<'_>,
 ) -> Result<Vec<Advice>> {
-    // The lists the dashboard and the health reading keep can be older than
-    // the claims in <worktrees>: they lag a write, while each claim is read
-    // from its file when health asks. Every check below reads the lists once,
-    // here, after the claims, so an item started since the claim is seen. A
-    // store that does not load is each check's to name.
-    let loaded = &crate::lists::store::load_all(places_in);
     let held = crate::lists::held::inspect(loaded, worktrees);
     for one in claimed.iter_mut() {
         let landing = worktrees
@@ -1590,6 +1590,7 @@ fn read_health(
     timing.done("read: claims and git");
     let lists = lists_findings(
         &tool.places,
+        &crate::lists::store::load_all(&tool.places),
         projects
             .iter()
             .flatten()

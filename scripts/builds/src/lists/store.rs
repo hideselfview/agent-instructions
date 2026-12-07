@@ -483,6 +483,16 @@ pub fn load_all(places: &Places) -> std::result::Result<Vec<Loaded>, String> {
     load_paths(places, &database_paths(places).map_err(Fail::text)?)
 }
 
+/// `load_all`, keeping each store of <previous> whose revision has not moved
+/// and whose items of other projects read the same (`reload`).
+pub fn load_all_after(
+    places: &Places,
+    previous: &std::result::Result<Vec<Loaded>, String>,
+) -> std::result::Result<Vec<Loaded>, String> {
+    let paths = database_paths(places).map_err(Fail::text)?;
+    reload(places, &paths, previous).0
+}
+
 /// Loads the projects among the already discovered database paths.
 pub fn load_paths(
     places: &Places,

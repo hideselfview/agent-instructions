@@ -986,9 +986,13 @@ impl Model {
             disk,
         } = sample;
         let places = with_places_of(places, &inputs.roots);
-        let (_, loaded) = self.lists.current();
         let (mut claimed, held) =
             claimed_of(&inputs.roots, &inputs.facts, &places, &machine.commits)?;
+        // Read after the claims, so an item started since a claim is seen:
+        // the feed's lists lag a write. Each store whose revision has not
+        // moved since the feed read it is kept as read.
+        let (_, kept) = self.lists.current();
+        let loaded = crate::lists::store::load_all_after(&self.places, &kept);
         let unclaimed = unclaimed_of(
             &inputs.roots,
             &inputs.facts,
@@ -997,6 +1001,7 @@ impl Model {
         )?;
         let lists = crate::health::lists_findings(
             &self.places,
+            &loaded,
             self.lists.integrity(),
             &places,
             &mut claimed,
