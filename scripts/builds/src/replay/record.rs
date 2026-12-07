@@ -8,7 +8,7 @@
 //! host, where it may run, and when it asks.
 //!
 //! A job's hosts are those the spec places it on: a cargo run that may leave
-//! this Mac (cargo_place.rs `stays_here`) goes to any host, another host
+//! this Mac (cargo_place.rs `may_leave`) goes to any host, another host
 //! first, and any other stays here; a step runs on its checkout's host, but a
 //! step in the simulator of a checkout on a host that keeps no simulator
 //! devices runs here (host.rs `keeps_simulators`). A step's `cores` line, the
@@ -116,9 +116,9 @@ pub struct Record {
 }
 
 /// The hosts a run of cargo's <subcommand> (`test`, `nextest run`) in
-/// <checkout> may run on, as cargo_place.rs `stays_here` places it with no
+/// <checkout> may run on, as cargo_place.rs `may_leave` places it with no
 /// argument or variable that keeps it here, which the record lacks: each of
-/// <hosts>, another host first, or this Mac alone. Fails as `stays_here`
+/// <hosts>, another host first, or this Mac alone. Fails as `may_leave`
 /// does.
 fn cargo_hosts(subcommand: &str, checkout: &Checkout, hosts: &[String]) -> Result<Vec<String>> {
     let args: Vec<String> = subcommand.split_whitespace().map(str::to_string).collect();
@@ -127,11 +127,11 @@ fn cargo_hosts(subcommand: &str, checkout: &Checkout, hosts: &[String]) -> Resul
         Some("mutants") => CargoTool::Mutants,
         _ => CargoTool::Cargo,
     };
-    let stays =
-        crate::cargo_place::stays_here(&args, tool, Some(checkout), &checkout.top, &|_| None)?;
-    Ok(match stays {
-        Some(_) => vec![crate::host::LOCAL.to_string()],
-        None => {
+    let leaves =
+        crate::cargo_place::may_leave(&args, tool, Some(checkout), &checkout.top, &|_| None)?;
+    Ok(match leaves {
+        Err(_) => vec![crate::host::LOCAL.to_string()],
+        Ok(_) => {
             let mut ordered: Vec<String> = hosts.to_vec();
             ordered.sort_by_key(|host| host == crate::host::LOCAL);
             ordered
@@ -277,7 +277,7 @@ fn read_cargo(
         let subcommand =
             subcommand.unwrap_or_else(|| kind.trim_start_matches("cargo ").to_string());
         let main_path = crate::main_checkout::main_checkout_path(&places.home, &repo);
-        // stays_here reads a checkout's top and main only; the record keeps
+        // may_leave reads a checkout's top and main only; the record keeps
         // no git dir, and the worktree may be gone.
         let checkout = Checkout {
             top: PathBuf::from(&worktree),

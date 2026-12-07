@@ -363,17 +363,20 @@ pub fn cmd_cargo(
         )?),
     };
     let watch = crate::cargo_run_outcome::Watch::default();
-    let pick = || -> Result<(Choice, Reserved)> {
+    // The choice, the reservation and, for a run that may leave this Mac,
+    // the arguments a host runs.
+    let pick = || -> Result<(Choice, Reserved, Option<cargo_place::HostArgs>)> {
         Ok(
             match (
                 &own,
-                cargo_place::stays_here(args, tool, checkout.as_ref(), &dir, &env)?,
+                cargo_place::may_leave(args, tool, checkout.as_ref(), &dir, &env)?,
             ) {
                 (Cores::Inherited(cores), _) => (
                     Choice::Here("the cores are reserved already".to_string()),
                     Reserved::Inherited(*cores),
+                    None,
                 ),
-                (Cores::Books(booking), Some(why)) => {
+                (Cores::Books(booking), Err(why)) => {
                     cargo_place::note_runs_here(named.as_deref(), &why);
                     (
                         Choice::Here(why),
@@ -385,9 +388,10 @@ pub fn cmd_cargo(
                             booking,
                             &say,
                         )?)),
+                        None,
                     )
                 }
-                (Cores::Books(booking), None) => {
+                (Cores::Books(booking), Ok(host_args)) => {
                     let checkout = checkout.as_ref().expect("a checkout was found");
                     let key = key.as_ref().expect("a checkout was found");
                     let warm;
@@ -423,14 +427,14 @@ pub fn cmd_cargo(
                         },
                         &say,
                     )?;
-                    (choice, Reserved::Held(Box::new(reserved)))
+                    (choice, Reserved::Held(Box::new(reserved)), Some(host_args))
                 }
             },
         )
     };
     // A run that books cores takes its build folder first, so that a run that
     // waits for another's compile books nothing meanwhile.
-    let (choice, mut reservation) = match (&own, &checkout) {
+    let (choice, mut reservation, host_args) = match (&own, &checkout) {
         (Cores::Books(_), Some(checkout)) if tool != cargo_place::CargoTool::Mutants => {
             crate::build_folder::before(&places, checkout, &say, &watch, pick)?
         }
@@ -451,26 +455,28 @@ pub fn cmd_cargo(
         }
         _ => args,
     };
+    let host_args = host_args.map(|host_args| match tool {
+        cargo_place::CargoTool::Mutants => host_args.mutants_capped(cores),
+        _ => host_args,
+    });
     reservation.wait_until_running()?;
-    let job = match checkout.as_ref() {
-        Some(checkout) => cargo_place::start(
+    let job = match (checkout.as_ref(), host_args) {
+        (Some(checkout), Some(host_args)) => cargo_place::start(
             &places,
             &ssh,
             choice,
             checkout,
             "cargo",
-            || {
-                Ok(reservation.niced(cargo_place::host_command(
-                    args,
-                    checkout,
-                    &dir,
-                    &env,
-                    &reservation.variables(),
-                )?))
-            },
+            reservation.niced(cargo_place::host_command(
+                &host_args,
+                checkout,
+                &dir,
+                &env,
+                &reservation.variables(),
+            )),
             &env,
         )?,
-        None => None,
+        _ => None,
     };
     // A host that refused the job leaves it to this Mac, which reserves the
     // cores the host's reservation held.

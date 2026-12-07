@@ -191,8 +191,8 @@ The spec uses these words:
   host reads the same file in its copy of the worktree. `--release` goes.
   `--target T` goes when the toolchain file of the run's folder lists T, since
   builds installs those targets on the host, and stays when the caller's
-  environment names a C compiler or other C tool for T, which builds does not
-  pass to a host. A path outside the checkout, `--message-format`,
+  environment sets a C tool, linker, runner or flags for T, which builds does
+  not pass to a host. A path outside the checkout, `--message-format`,
   `cargo build`, `cargo run` and `BUILDS_CARGO_HOST=local` keep the run here. A
   measurement that compares its numbers with this Mac's sets
   `BUILDS_CARGO_HOST=local`.

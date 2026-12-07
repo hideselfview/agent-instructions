@@ -22,7 +22,7 @@
 //! `BUILDS_CARGO_HOST=local`, so the build there records its build copies and
 //! prunes as a build here does.
 //!
-//! A command that must see this Mac stays here (`stays_here` says why for
+//! A command that must see this Mac stays here (`may_leave` says why for
 //! each). A host that does not answer when asked for its load, or refuses
 //! jobs (host.rs), is skipped. A host that refuses the job itself, before
 //! cargo starts there (the send of the commit or the claim of a worktree
@@ -137,9 +137,10 @@ pub enum Choice {
     On(Host, Box<host::Probe>, String),
 }
 
-/// Why this command must run on this Mac, or None when a host may run it.
-/// <dir> is the caller's working directory in <checkout>, from which cargo
-/// reads a relative path, and <env> reads the caller's environment.
+/// The command's arguments as a host runs them (`HostArgs`), when a host may
+/// run it; else why it must run on this Mac. <dir> is the caller's working
+/// directory in <checkout>, from which cargo reads a relative path, and <env>
+/// reads the caller's environment.
 ///
 /// - Only subcommands that compile for the checkout's own files and print
 ///   verdicts go: `test`, `clippy`, `check`, `doc`, `nextest run|list` and
@@ -160,16 +161,16 @@ pub enum Choice {
 ///   (`BUILDS_CARGO_HOST=local`), stay where they are.
 ///
 /// Fails when the toolchain file that rustup reads in <dir> does not read.
-pub fn stays_here(
+pub fn may_leave(
     args: &[String],
     tool: CargoTool,
     checkout: Option<&Checkout>,
     dir: &Path,
     env: &dyn Fn(&str) -> Option<OsString>,
-) -> Result<Option<String>> {
+) -> Result<std::result::Result<HostArgs, String>> {
     let checkout = match placeable(checkout) {
         Ok(checkout) => checkout,
-        Err(why) => return Ok(Some(why)),
+        Err(why) => return Ok(Err(why)),
     };
     let subcommand = args.first().map(String::as_str).unwrap_or("");
     let goes = match tool {
@@ -178,13 +179,14 @@ pub fn stays_here(
         CargoTool::Mutants => true,
     };
     if !goes {
-        return Ok(Some(format!(
+        return Ok(Err(format!(
             "cargo {subcommand} leaves products on this Mac, acts on it or measures it"
         )));
     }
-    if let Err(why) = host_args(args, checkout, dir, env)? {
-        return Ok(Some(why));
-    }
+    let host_args = match host_args(args, checkout, dir, env)? {
+        Ok(host_args) => host_args,
+        Err(why) => return Ok(Err(why)),
+    };
     // A compiler wrapper given as a bare program name (sccache) is found on
     // the host's own PATH; one given as a path inside the checkout is the
     // same file in the host's worktree (`host_command` rewrites the path);
@@ -194,7 +196,7 @@ pub fn stays_here(
             && value.to_string_lossy().contains('/')
             && inside(checkout, &value).is_none()
         {
-            return Ok(Some(format!(
+            return Ok(Err(format!(
                 "{variable} names a program outside the checkout, on this Mac"
             )));
         }
@@ -202,21 +204,67 @@ pub fn stays_here(
     if let Some(before) = Before::from_env(env)
         && before.in_checkout(checkout).is_none()
     {
-        return Ok(Some(format!(
+        return Ok(Err(format!(
             "{BEFORE_VARIABLE} names a program outside the checkout, on this Mac"
         )));
     }
     for variable in ["CARGO_TARGET_DIR", "FFMPEG_DIR"] {
         if env(variable).is_some_and(|value| !value.is_empty()) {
-            return Ok(Some(format!("{variable} names a folder on this Mac")));
+            return Ok(Err(format!("{variable} names a folder on this Mac")));
         }
     }
-    Ok(None)
+    Ok(Ok(host_args))
+}
+
+/// The arguments of a cargo run as a host runs them, which only `may_leave`
+/// makes, after it found that a host may run the command.
+#[derive(Debug, PartialEq)]
+pub struct HostArgs(Vec<String>);
+
+impl HostArgs {
+    /// The words, for a host's command line.
+    pub fn words(&self) -> &[String] {
+        &self.0
+    }
+
+    /// The arguments of a mutants run with its jobs capped to <cores>
+    /// (cargo_mutants.rs `capped`), which changes only the count of jobs.
+    pub fn mutants_capped(self, cores: u32) -> HostArgs {
+        HostArgs(crate::cargo_mutants::capped(&self.0, cores).0)
+    }
 }
 
 /// The tools of a C build that the cc crate reads from the environment for
-/// one target, as `<TOOL>_<target>`.
-const TARGET_TOOLS: [&str; 7] = ["CC", "CXX", "AR", "RANLIB", "CFLAGS", "CXXFLAGS", "ARFLAGS"];
+/// one target, as `<TOOL>_<target>`, `<TOOL>_<target with _ for ->` and, for
+/// any target but the host's, `TARGET_<TOOL>`.
+const C_TOOLS: [&str; 7] = ["CC", "CXX", "AR", "RANLIB", "CFLAGS", "CXXFLAGS", "ARFLAGS"];
+
+/// The settings of one target that cargo reads from the environment, as
+/// `CARGO_TARGET_<TARGET>_<SETTING>`, with the target in capitals and `_`
+/// for `-` and `.`.
+const CARGO_TARGET_SETTINGS: [&str; 4] = ["LINKER", "RUNNER", "RUSTFLAGS", "RUSTDOCFLAGS"];
+
+/// The environment variables that set a tool or setting for <target>
+/// (`C_TOOLS`, `CARGO_TARGET_SETTINGS`), none of which a host gets.
+fn target_variables(target: &str) -> Vec<String> {
+    let underscored = target.replace('-', "_");
+    let upper = target.replace(['-', '.'], "_").to_uppercase();
+    C_TOOLS
+        .iter()
+        .flat_map(|tool| {
+            [
+                format!("{tool}_{target}"),
+                format!("{tool}_{underscored}"),
+                format!("TARGET_{tool}"),
+            ]
+        })
+        .chain(
+            CARGO_TARGET_SETTINGS
+                .iter()
+                .map(|setting| format!("CARGO_TARGET_{upper}_{setting}")),
+        )
+        .collect()
+}
 
 /// <args> as a host runs them, in the folder of its worktree that matches
 /// <dir>, the caller's working directory in <checkout>; or why the command
@@ -232,19 +280,20 @@ const TARGET_TOOLS: [&str; 7] = ["CC", "CXX", "AR", "RANLIB", "CFLAGS", "CXXFLAG
 /// - `--target T`, when the toolchain file that rustup reads in <dir>
 ///   (rust_toolchain.rs) lists no target T: the host's `builds cargo`
 ///   installs that file's targets before cargo, and no other. It stays too
-///   when <env> sets a C tool for T (`<TOOL>_<T>`, `TARGET_TOOLS`), such as
-///   the Android NDK's compiler: a host gets none of those variables.
+///   when <env> sets a tool or setting for T (`target_variables`), such as
+///   the Android NDK's compiler or a linker: a host gets none of those
+///   variables.
 /// - A word that names a place outside the checkout: an absolute path, one
 ///   under `~`, or a relative path that leaves the checkout from <dir>.
 ///
 /// The words after `--` are the programs' own and go as they are. Fails when
 /// the toolchain file does not read.
-pub fn host_args(
+fn host_args(
     args: &[String],
     checkout: &Checkout,
     dir: &Path,
     env: &dyn Fn(&str) -> Option<OsString>,
-) -> Result<std::result::Result<Vec<String>, String>> {
+) -> Result<std::result::Result<HostArgs, String>> {
     let mut words = Vec::with_capacity(args.len());
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -303,7 +352,7 @@ pub fn host_args(
             None => words.extend([arg.clone(), value]),
         }
     }
-    Ok(Ok(words))
+    Ok(Ok(HostArgs(words)))
 }
 
 /// Whether a host gets what a build for <target> in <dir> of <checkout>
@@ -322,15 +371,13 @@ fn target_on_host(
             "--target {target} is no target of the toolchain file, and a host gets only those"
         )));
     }
-    let underscored = target.replace('-', "_");
-    for tool in TARGET_TOOLS {
-        for variable in [format!("{tool}_{target}"), format!("{tool}_{underscored}")] {
-            if env(&variable).is_some() {
-                return Ok(Err(format!(
-                    "{variable} names a tool for --target {target} on this Mac, which a host does not get"
-                )));
-            }
-        }
+    if let Some(variable) = target_variables(target)
+        .into_iter()
+        .find(|variable| env(variable).is_some())
+    {
+        return Ok(Err(format!(
+            "{variable} sets a tool or setting for --target {target} on this Mac, which a host does not get"
+        )));
     }
     Ok(Ok(()))
 }
@@ -596,23 +643,18 @@ pub fn for_cargo(command: &mut std::process::Command) -> &mut std::process::Comm
 /// <checkout>: cargo picks the package of the folder it runs in, so a command
 /// run in a crate's folder builds that crate there as it would here.
 ///
-/// <args> go as the host reads them (`host_args`). A wrapper that is a file
+/// <args> are the arguments a host reads (`may_leave`). A wrapper that is a file
 /// inside <checkout> is named there by its path relative to the worktree the
 /// host runs in (the host `cd`s into it first), and the `Before` program,
 /// when there is one, runs there before cargo, with the variables of
-/// <reservation> too. Fails when <args> keep the run on this Mac, which
-/// `stays_here` found first, or the checkout's toolchain file does not read.
+/// <reservation> too.
 pub fn host_command(
-    args: &[String],
+    args: &HostArgs,
     checkout: &Checkout,
     dir: &Path,
     env: &dyn Fn(&str) -> Option<OsString>,
     reservation: &[(&str, String)],
-) -> Result<Vec<String>> {
-    let args = match host_args(args, checkout, dir, env)? {
-        Ok(args) => args,
-        Err(why) => fail!("builds cargo sent to a host a run that stays on this Mac: {why}"),
-    };
+) -> Vec<String> {
     let mut lines = String::new();
     if let Some(relative) = Before::from_env(env).and_then(|before| {
         before.in_checkout(checkout).map(|relative| {
@@ -648,9 +690,7 @@ pub fn host_command(
             .map(|(name, value)| format!("{name}={value}")),
     );
     forwarded.push(format!("{}=1", crate::cargo_run_usage::MEASURE_VARIABLE));
-    Ok(job_words(
-        "cargo", &lines, forwarded, &args, checkout, dir, env,
-    ))
+    job_words("cargo", &lines, forwarded, args.words(), checkout, dir, env)
 }
 
 /// The words a host runs for `builds <command> <args>`, which it runs itself
@@ -763,7 +803,7 @@ pub struct Placing<'a> {
 /// fits no host waits in line. A job that builds <macos>, a package part of
 /// whose code compiles only for macOS (cargo_needs.rs), goes only to a Mac.
 /// The caller has already found that the command may leave this Mac
-/// (`stays_here`). The reservation lasts until the value returned drops.
+/// (`may_leave`). The reservation lasts until the value returned drops.
 pub fn choose(
     places: &Places,
     ssh: &Ssh,
@@ -1104,7 +1144,7 @@ fn needs_mac(host: &Host, probe: &host::Probe, macos: Option<&str>) -> Option<St
 
 /// Starts `builds <command>` where <choice> says. On a host, that sends
 /// <checkout>'s working tree there and claims a worktree, where the job runs
-/// the words <words> makes (`host_command`, `job_words`), and the job comes back to be run
+/// <words> (`host_command`, `job_words`), and the job comes back to be run
 /// (`finish`, `finish_untimed`). A host that refuses the job (the send or the
 /// claim fails there) is recorded as refusing jobs (`remote::start_job`), and
 /// the command runs on this Mac instead, saying so on stderr. Returns None
@@ -1115,13 +1155,12 @@ pub fn start<'a>(
     choice: Choice,
     checkout: &Checkout,
     command: &str,
-    words: impl FnOnce() -> Result<Vec<String>>,
+    words: Vec<String>,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<Option<Job<'a>>> {
     let Choice::On(host, _, why) = choice else {
         return Ok(None);
     };
-    let words = words()?;
     note(format!(
         "builds {command} runs on host {}: {why}",
         host.name

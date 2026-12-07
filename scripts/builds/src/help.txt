@@ -511,8 +511,9 @@ the command again here. These stay on this Mac:
     checkout goes, and the host reads it in its own copy of the worktree.
   - a command with --target T, when the toolchain file that rustup reads in
     the command's folder lists no target T (a host's builds installs only
-    those), or when the environment names a C tool for T, such as
-    CC_<T>=<the NDK's clang>, which a host does not get
+    those), or when the environment sets a C tool, linker, runner or flags
+    for T, such as CC_<T>=<the NDK's clang> or
+    CARGO_TARGET_<T>_LINKER, which a host does not get
   - a command run with CARGO_TARGET_DIR or FFMPEG_DIR set, or with
     RUSTC_WRAPPER, RUSTC_WORKSPACE_WRAPPER or BUILDS_CARGO_BEFORE set to a
     path outside the checkout
