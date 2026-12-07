@@ -191,11 +191,20 @@ impl Placed<'_> {
     }
 
     /// How this shot differs from <other> at the point of the board's frame,
-    /// as `difference` measures two pictures.
+    /// as `difference` measures two pictures. Each channel takes the smaller
+    /// of two readings of <other>: at the same point of the board's frame,
+    /// where content that moved with the frame is, and at the same place of
+    /// the picture, where content that did not move is.
     fn change(&self, other: &Placed, board: &Side, point: (f64, f64)) -> Option<[u8; 3]> {
         let [_, here] = pixels_at(board, self.shot, self.offset, self.window, point)?;
-        let [_, there] = pixels_at(board, other.shot, other.offset, other.window, point)?;
-        apart((self.shot.picture, here), (other.shot.picture, there))
+        let read = |offset| {
+            let [_, there] = pixels_at(board, other.shot, offset, other.window, point)?;
+            apart((self.shot.picture, here), (other.shot.picture, there))
+        };
+        [read(other.offset), read(self.offset)]
+            .into_iter()
+            .flatten()
+            .reduce(|a, b| std::array::from_fn(|channel| a[channel].min(b[channel])))
     }
 }
 

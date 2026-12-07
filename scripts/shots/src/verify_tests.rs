@@ -810,3 +810,24 @@ fn a_redrawn_board_with_no_picture_of_the_base_s_shot_is_judged_by_the_base_s_fi
         "mac.welcome.a: the branch changes its board and the base's run keeps no picture of its shot, so it is compared with what the base found on the old board"
     );
 }
+
+#[test]
+fn pixels_that_stayed_in_place_are_held_when_the_frame_s_offset_changed() {
+    // The base's texts sit one cell below the board's and the branch's do
+    // not, while the block stays where it was.
+    let board = || (blocks_picture(&[]), &[(0, 0), (0, 1)][..]);
+    let block = || blocks_picture(&[(2, 1)]);
+    let dir = tempfile::tempdir().unwrap();
+    let report = base_report(dir.path(), board(), (block(), &[(0, 1), (0, 2)]));
+    let mut pair = judged(
+        dir.path(),
+        &report,
+        board(),
+        "board",
+        (block(), &[(0, 0), (0, 1)]),
+    );
+    assert_eq!(pair.offset, (0.0, 0.0));
+    assert_eq!(regions_of(&pair), 1);
+    let against = pair.against.clone().unwrap();
+    assert!(!a_region_is_new(&mut pair, against));
+}

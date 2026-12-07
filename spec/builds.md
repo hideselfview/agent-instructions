@@ -463,7 +463,9 @@ The spec uses these words:
   outline: the run fails only when the branch's shot changed there and differs
   from the board where the base's shot did not, beyond the checker's tolerances
   for edges one pixel apart. An outline that grows, shrinks or splits over
-  pixels that stayed the same passes.
+  pixels that stayed the same passes. A pixel stayed the same when it matches
+  the base's shot at the same place of the picture, or at the same place against
+  the board, since the two shots can align with the board differently.
 - When the branch changes a scene's board, the run compares the base's shot with
   the branch's board and judges the branch's findings and warnings against that
   comparison, so a difference that both shots have from the new board passes.
