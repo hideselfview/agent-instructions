@@ -1328,6 +1328,28 @@ impl Job<'_> {
         ))
     }
 
+    /// Removes the job's ref and claim without running its command, for a
+    /// job that ends before its command starts; a failure of the removal is
+    /// said, beside the caller's own failure.
+    pub fn end_unrun(self) {
+        if let Err(error) = self.release() {
+            note(error.text());
+        }
+    }
+
+    /// Removes the job's ref and claim on its host.
+    fn release(&self) -> Result<String> {
+        Transport {
+            places: self.places,
+            ssh: self.ssh,
+            host: &self.host,
+        }
+        .capture(
+            &release_script(&self.repo, Some(&self.worktree), &self.id),
+            "removing the job's ref and claim",
+        )
+    }
+
     fn run_with(
         self,
         cargo: Option<&crate::cargo_run_outcome::Watch>,
@@ -1338,10 +1360,7 @@ impl Job<'_> {
             host: &self.host,
         };
         let ran = run_command(&transport, &self.worktree, &self.command, cargo);
-        let released = transport.capture(
-            &release_script(&self.repo, Some(&self.worktree), &self.id),
-            "removing the job's ref and claim",
-        );
+        let released = self.release();
         let ran = match ran {
             Ok(ran) => ran,
             Err(error) => {
@@ -1503,12 +1522,15 @@ pub fn run_picked(
     stop_on_signals();
     let request = Request { command, ..request };
     match start_job(places, ssh, &picked.host, source, &request)? {
-        Start::Started(job) => {
-            // A person's job that took the cores during the send stops no
-            // process of this one, which had none yet.
-            suspended.wait_until_running()?;
-            job.run()
-        }
+        // A person's job that took the cores during the send stops no
+        // process of this one, which had none yet.
+        Start::Started(job) => match suspended.wait_until_running() {
+            Ok(()) => job.run(),
+            Err(error) => {
+                job.end_unrun();
+                Err(error)
+            }
+        },
         // A host that refuses the job fails it, saying what the host said.
         Start::Refused(said) => fail!("{said}"),
     }

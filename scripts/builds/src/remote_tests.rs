@@ -205,6 +205,25 @@ fn runs_a_commit_in_a_worktree_and_cleans_up() {
     assert!(!wts.join("remote-demo.2").exists());
 }
 
+/// A job that ends before its command starts, such as one a stop signal ends
+/// while it waits for a person's job, leaves no ref and no claim on the host.
+#[test]
+fn a_job_ended_before_its_command_leaves_nothing_on_the_host() {
+    let s = setup("remote-unrun");
+    let places = s.scratch.places();
+    let job = request(What::Ref("main".to_string()), &["touch", "../ran.txt"]);
+    let Start::Started(started) = start_job(&places, &s.ssh, &s.host, &s.source, &job).unwrap()
+    else {
+        panic!("the host refused the job");
+    };
+    let wts = s.home.join("dev/demo-worktrees");
+    assert!(wts.join("remote-demo.job").exists(), "the job claimed it");
+    started.end_unrun();
+    assert!(!wts.join("remote-demo.job").exists());
+    assert_eq!(refs(&s.home.join("dev/demo")), "");
+    assert!(!wts.join("ran.txt").exists(), "the command never ran");
+}
+
 #[test]
 fn a_busy_worktree_sends_the_next_job_to_another() {
     let s = setup("remote-busy");
