@@ -522,9 +522,10 @@ pub enum Placement {
 }
 
 impl Rule {
-    /// The rule every live job runs under: the one whose replay over the
-    /// record of 2026-12-04 to 2026-12-07 kept jobs waiting least while
-    /// crowding slowed their CPU work by under 15% (replay/mod.rs).
+    /// The rule every live job runs under: each job books the 55th
+    /// percentile of its measured runs, a job whose tools take a core count
+    /// starts on 2 free cores, and a job keeps off only a host where a job
+    /// ahead of it has room.
     pub const LIVE: Rule = Rule {
         line_keeps_hosts: false,
         starts_short_from: Some(2),
