@@ -575,6 +575,9 @@ The spec uses these words:
   person's keyboard, mouse or trackpad, so that nothing the person does at the
   Mac changes a scene. A scene's window is key and takes the keyboard while the
   app is not active.
+- A Mac shot shows a system sheet that hangs from a panel over the scene's
+  window, such as an app's modal layer, with its shadow, as it shows a sheet on
+  the window itself. The top sheet takes the keyboard.
 - No agent draws a board or takes a shot itself: it asks builds for the picture
   with `builds shots picture`. builds gives the picture from any cached run of
   the commit that took the scene, and runs an app build only when none did.

@@ -114,21 +114,29 @@ enum ShotRenderer {
         )
     }
 
-    /// Takes down `window` and the sheets over it, the top one first. Each
-    /// lets go of its content, so work the content queued, such as a pop-up
-    /// it raises over its own window, finds its view in no window.
+    /// Takes down `window`, the sheets over it and the sheets of its child
+    /// windows, such as a layer panel's, the top one first. Each lets go of
+    /// its content, so work the content queued, such as a pop-up it raises
+    /// over its own window, finds its view in no window.
     private static func tearDown(_ window: NSWindow) {
-        if let sheet = window.attachedSheet {
-            // Ordering a window out plays its animation, during which the
-            // window server still shows it.
-            sheet.animationBehavior = .none
-            window.endSheet(sheet)
-            sheet.orderOut(nil)
-            tearDown(sheet)
+        for child in window.childWindows ?? [] {
+            takeDownSheet(of: child)
         }
+        takeDownSheet(of: window)
         window.contentViewController = nil
         window.contentView = nil
         window.close()
+    }
+
+    /// Ends `window`'s sheet, if it has one, and takes it down.
+    private static func takeDownSheet(of window: NSWindow) {
+        guard let sheet = window.attachedSheet else { return }
+        // Ordering a window out plays its animation, during which the
+        // window server still shows it.
+        sheet.animationBehavior = .none
+        window.endSheet(sheet)
+        sheet.orderOut(nil)
+        tearDown(sheet)
     }
 
     /// The pixels of `host` and the elements below it, once settled.

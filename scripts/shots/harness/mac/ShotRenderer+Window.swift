@@ -11,6 +11,13 @@ struct WindowNotDrawn: Error {
     let frame: CGRect
 }
 
+/// A sheet whose shadow the capture lays, and the windows above the sheet,
+/// which cover its shadow.
+struct SheetShadow: Sendable {
+    let sheet: CGWindowID
+    let under: [CGWindowID]
+}
+
 extension ShotRenderer {
     /// Put `window` wholly on `display`, at the top left of its free area:
     /// the screen capture takes only what is on a display, and would cut off
@@ -103,11 +110,12 @@ extension ShotRenderer {
         )
     }
 
-    /// Wait for the window or its top sheet or alert to be key, asking
-    /// for that again whenever it loses it: the window server draws a title
-    /// bar and toolbar as inactive otherwise, which the app never shows in
-    /// use. The window and the alert panels over it are non-activating
-    /// panels, key while another app holds the focus.
+    /// Wait for the window, its top sheet or alert, or the sheet of that
+    /// alert or layer, to be key, asking for that again whenever it loses
+    /// it: the window server draws a title bar and toolbar as inactive
+    /// otherwise, which the app never shows in use. The window and the
+    /// alert panels over it are non-activating panels, key while another app
+    /// holds the focus.
     /// Fails, naming the front app, when the window never becomes key.
     static func becomeKey(
         _ window: NSWindow,
@@ -125,10 +133,10 @@ extension ShotRenderer {
             try await Wait.until(notices: changes) {
                 // An alert over the window holds the key, and the window draws
                 // as active under it: the buttons of an alert whose panel is
-                // not key draw as inactive.
-                let keyed =
-                    dressing.overlays.last?.panel ?? window.attachedSheet
-                    ?? window
+                // not key draw as inactive. A panel with a sheet hands the key
+                // to its sheet.
+                let top = dressing.overlays.last?.panel ?? window
+                let keyed = top.attachedSheet ?? top
                 if keyed.isKeyWindow { return true }
                 keyed.makeKeyAndOrderFront(nil)
                 return false
@@ -223,17 +231,31 @@ extension ShotRenderer {
         on display: ShotDisplay,
         scene: ShotScene
     ) async throws -> Data {
-        let sheets = window.attachedSheet.map { [$0] } ?? []
-        let shown = [window] + sheets + dressing.overlays.map(\.panel)
+        let overlays = dressing.overlays.map(\.panel)
+        // The window's sheet lies under every overlay, and an overlay's sheet
+        // under the overlays above that one.
+        let hung =
+            (window.attachedSheet.map { [($0, overlays)] } ?? [])
+            + overlays.enumerated()
+            .compactMap { index, panel in
+                panel.attachedSheet.map {
+                    ($0, Array(overlays.dropFirst(index + 1)))
+                }
+            }
+        let sheets = hung.map(\.0)
+        let shown = [window] + sheets + overlays
+        func id(_ window: NSWindow) -> CGWindowID {
+            CGWindowID(window.windowNumber)
+        }
         do {
             try await shownOnScreen(shown, scene: scene)
             try await hideCarets(in: shown, scene: scene)
             return try await windowPNG(
-                CGWindowID(window.windowNumber),
-                sheets: sheets.map { CGWindowID($0.windowNumber) },
-                shadowed: sheets.filter(\.hasShadow)
-                    .map { CGWindowID($0.windowNumber) },
-                overlays: panels.map { CGWindowID($0.windowNumber) },
+                id(window),
+                sheets: sheets.map(id),
+                shadows: hung.filter { $0.0.hasShadow }
+                    .map { SheetShadow(sheet: id($0.0), under: $0.1.map(id)) },
+                overlays: panels.map(id),
                 on: display.id,
                 sceneId: scene.id
             )
@@ -250,9 +272,10 @@ extension ShotRenderer {
         }
     }
 
-    /// The window, its sheets and its overlays as the window server composes
-    /// them on the screen, with the shadows of the sheets that cast one
-    /// (`shadowed`, laid by `ShotSheetShadow`), as PNG bytes: a window's toolbar draws its controls on glass,
+    /// The window, its sheets, its overlays and theirs as the window server
+    /// composes them on the screen, with the shadows of the sheets that cast
+    /// one (`shadows`, laid by `ShotSheetShadow`), as PNG bytes: a window's
+    /// toolbar draws its controls on glass,
     /// and sheets and alerts are windows of their own. The capture takes what
     /// the screen shows over the parent window's frame.
     /// The window server must already show every one of the windows
@@ -264,7 +287,7 @@ extension ShotRenderer {
     nonisolated static func windowPNG(
         _ windowID: CGWindowID,
         sheets: [CGWindowID],
-        shadowed: [CGWindowID],
+        shadows: [SheetShadow],
         overlays: [CGWindowID],
         on displayID: CGDirectDisplayID,
         sceneId: String
@@ -310,13 +333,16 @@ extension ShotRenderer {
             height: configuration.height,
             sceneId: sceneId
         )
-        let shaded = try await ShotSheetShadow.cast(
-            by: held.filter { shadowed.contains($0.windowID) },
-            under: held.filter { overlays.contains($0.windowID) },
-            on: scaled,
-            of: parent,
-            sceneId: sceneId
-        )
+        var shaded = scaled
+        for shadow in shadows {
+            shaded = try await ShotSheetShadow.cast(
+                by: held.filter { $0.windowID == shadow.sheet },
+                under: held.filter { shadow.under.contains($0.windowID) },
+                on: shaded,
+                of: parent,
+                sceneId: sceneId
+            )
+        }
         let rep = NSBitmapImageRep(cgImage: shaded)
         rep.size = parent.frame.size
         guard let data = rep.representation(using: .png, properties: [:])
