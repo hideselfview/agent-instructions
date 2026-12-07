@@ -1,5 +1,7 @@
 //! Refuses a `--shots` prefix that starts no declared shot when an agent
-//! starts an app build, so a mistyped prefix costs no turn in a lane's queue.
+//! starts an app build, so a mistyped prefix costs no turn in a lane's queue,
+//! and a `builds shots picture` of a scene with no declared shot, which no
+//! build could make.
 //! The declared shots come from the harnesses' source at the build's commit
 //! (the `shots-declared` lines of its `.app-build`, read by the shots checker),
 //! so the check runs no test and builds no app. A prefix whose run the store
@@ -41,17 +43,36 @@ pub fn refuse_undeclared(top: &Path, commit: &str, picks: &[Pick]) -> Result<()>
         if starts_a_shot(declared, prefix) {
             continue;
         }
-        let near = nearest(declared, prefix);
-        let hint = if near.is_empty() {
-            "The repo declares no shot on that platform.".to_string()
-        } else {
-            format!("The nearest declared prefixes are {}.", near.join(", "))
-        };
+        let hint = hint(declared, prefix);
         fail!(
             "no shot that the repo declares at {commit} starts with {prefix}, so the build would fail after it waited in its lane's queue. {hint}"
         );
     }
     Ok(())
+}
+
+/// Fails when the harness for <lane> declares no shot named exactly <scene>
+/// at <commit> of the repo at <top>: no run can take that scene's pictures,
+/// even when the name starts other shots.
+pub fn refuse_undeclared_scene(top: &Path, commit: &str, lane: Lane, scene: &str) -> Result<()> {
+    let declared = declared_names_in_lane(top, commit, lane)?;
+    if declared.iter().any(|name| name == scene) {
+        return Ok(());
+    }
+    let hint = hint(&declared, scene);
+    fail!(
+        "the repo declares no shot named {scene} at {commit}, so no app build can make its board or shot picture. {hint}"
+    );
+}
+
+/// What a refusal of <prefix> says of the declared prefixes near it.
+fn hint(declared: &[String], prefix: &str) -> String {
+    let near = nearest(declared, prefix);
+    if near.is_empty() {
+        "The repo declares no shot on that platform.".to_string()
+    } else {
+        format!("The nearest declared prefixes are {}.", near.join(", "))
+    }
 }
 
 /// The shots prefixes that need a display, with the access each needs.

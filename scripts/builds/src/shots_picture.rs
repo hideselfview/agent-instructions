@@ -2,7 +2,8 @@
 //! picture of a scene's board or shot at a commit. An agent never runs the board drawer or
 //! the shots program itself, so it asks builds, which hands back the picture
 //! from the pictures of any cached run of that commit that took the scene,
-//! and makes a run only when none did. The run is `builds app-build <repo> <ref> --shots
+//! and makes a run only when none did and the commit declares a shot of that
+//! name. The run is `builds app-build <repo> <ref> --shots
 //! <scene>`, which takes its turn in the lane's queue and draws only the
 //! boards, and shoots only the app trees, that the repo's picture folder lacks
 //! (shots_cache.rs, app_tree.rs).
@@ -54,11 +55,12 @@ pub fn cmd(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         );
     };
     let lane = lane_of(&tool.places, repo, scene)?;
-    let commit = crate::shot_findings::commit_of(&tool.places, repo, git_ref)?;
+    let (top, commit, _) = crate::app_build::commit_and_config(&tool.places, repo, git_ref)?;
     let find = || picture_file(&tool.places, repo, &commit, lane, scene, side);
     let picture = match find()? {
         Some(picture) => picture,
         None => {
+            crate::shots_declared::refuse_undeclared_scene(&top, &commit, lane, scene)?;
             note(format!(
                 "no cached run of {git_ref} holds the {side} of {scene}; asking for one with `builds app-build {repo} {git_ref} --shots {scene}`",
                 side = side.word()
@@ -82,7 +84,7 @@ pub fn cmd(tool: &Tool, args: &crate::args::Args) -> Result<()> {
                     side.word()
                 ),
                 (None, None) => fail!(
-                    "the app build of {git_ref} made no {} of {scene}: the commit declares no such scene, or the run took no picture of it",
+                    "the app build of {git_ref} made no {} of {scene}: the run took no picture of it",
                     side.word()
                 ),
             }

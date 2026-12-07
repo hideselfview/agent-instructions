@@ -213,3 +213,24 @@ fn a_prefix_with_a_trailing_dot_starts_the_shot_of_its_own_name() {
     assert!(starts_a_shot(&declared, "android.settings.play"));
     assert!(!starts_a_shot(&declared, "android.settings.playbacks."));
 }
+
+#[test]
+fn a_scene_with_no_declared_shot_is_refused_though_it_starts_other_shots() {
+    let scratch = Scratch::new("shots-declared-scene");
+    let top = declaring(&scratch);
+    let refused = refuse_undeclared_scene(&top, "HEAD", Lane::MAC, "mac.settings")
+        .unwrap_err()
+        .text();
+    assert!(
+        refused.contains("declares no shot named mac.settings"),
+        "{refused}"
+    );
+    assert!(refused.contains("mac.settings."), "{refused}");
+}
+
+#[test]
+fn a_declared_scene_passes() {
+    let scratch = Scratch::new("shots-declared-scene-pass");
+    let top = declaring(&scratch);
+    refuse_undeclared_scene(&top, "HEAD", Lane::MAC, "mac.settings.general").unwrap();
+}
