@@ -212,12 +212,16 @@ fn a_store_edited_outside_builds_reaches_the_feeds_integrity_findings() {
     let scratch = Scratch::new("daemon-integrity");
     let places = scratch.places();
     let store = make_store(&places, &["bae", "coven"]);
-    let feed = Feed::start(places);
+    let now = Arc::new(AtomicI64::new(NOON));
+    let clock = now.clone();
+    let feed = Feed::start_with_clock(places, Box::new(move || clock.load(Ordering::SeqCst)));
     assert_eq!(*feed.integrity(), Vec::<String>::new());
     let (sent, moved) = mpsc::channel();
     feed.listen(Box::new(move |_| {
         let _ = sent.send(());
     }));
+    // The check at the start was a pace ago.
+    now.store(NOON + INTEGRITY_EVERY_SECONDS, Ordering::SeqCst);
 
     // Written with the foreign keys off, as the sqlite3 shell does.
     let db = crate::db::open(&store.database(), crate::db::Make::Never).unwrap();
@@ -238,6 +242,52 @@ fn a_store_edited_outside_builds_reaches_the_feeds_integrity_findings() {
             break found;
         }
     };
+    assert!(
+        found
+            .iter()
+            .any(|f| f.contains("item_wait_item") && f.contains("points at nothing")),
+        "{found:?}"
+    );
+}
+
+/// A store whose database changes within `INTEGRITY_EVERY_SECONDS` of its
+/// last integrity check is checked again once that time has passed since the
+/// check, not at the change. The reading thread makes the same calls, and
+/// they find the same at each time the clock gives.
+#[test]
+fn a_store_that_changes_is_checked_again_once_the_pace_has_passed() {
+    let scratch = Scratch::new("daemon-integrity-pace");
+    let places = scratch.places();
+    let store = make_store(&places, &["bae"]);
+    let now = Arc::new(AtomicI64::new(NOON));
+    let clock = now.clone();
+    let feed = Feed::start_with_clock(places, Box::new(move || clock.load(Ordering::SeqCst)));
+    // Written with the foreign keys off, as the sqlite3 shell does.
+    let db = crate::db::open(&store.database(), crate::db::Make::Never).unwrap();
+    db.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    crate::lists::item::plant(
+        &db,
+        "item_wait_item",
+        &[("item_id", 41_i64.into()), ("on_item", 42_i64.into())],
+    )
+    .unwrap();
+    drop(db);
+    feed.check_integrity(&[store.database()]);
+    assert_eq!(
+        feed.integrity(),
+        Vec::<String>::new(),
+        "checked at the start"
+    );
+    now.store(NOON + INTEGRITY_EVERY_SECONDS - 1, Ordering::SeqCst);
+    feed.check_integrity(&[]);
+    assert_eq!(
+        feed.integrity(),
+        Vec::<String>::new(),
+        "the pace has not passed"
+    );
+    now.store(NOON + INTEGRITY_EVERY_SECONDS, Ordering::SeqCst);
+    feed.check_integrity(&[]);
+    let found = feed.integrity();
     assert!(
         found
             .iter()

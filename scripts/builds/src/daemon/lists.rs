@@ -12,8 +12,11 @@
 //! store changed are counted. The hook runs' figures are read again whenever
 //! a database changed, and each minute, since they count the runs of a window
 //! that ends now. A store whose database changed gets SQLite's integrity
-//! checks again (`Store::integrity`), which read the whole database. A store
-//! that fails its check is served as the JSON's `error`; nothing repairs it.
+//! checks again (`Store::integrity`), at most once every
+//! `INTEGRITY_EVERY_SECONDS`: the checks read the whole database, which
+//! costs more than every other read of the feed together, and only a write
+//! from outside builds breaks what they check. A store that fails its check
+//! is served as the JSON's `error`; nothing repairs it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -43,6 +46,12 @@ struct Readings {
 /// agent writes to them) would otherwise keep the reading thread reading
 /// without a pause, and a read costs a second or more of one core.
 const REST: Duration = Duration::from_secs(1);
+/// The least time between two integrity checks of one store, in seconds: a
+/// store whose database changes meanwhile is checked once this time has
+/// passed since its last check, at the reading thread's next read, which
+/// comes at least once a minute.
+const INTEGRITY_EVERY_SECONDS: i64 = 5 * 60;
+
 /// How many times as long as its last read took the reading thread rests
 /// before the next one, when that is longer than `REST`: it spends at most
 /// a fifth of its time reading.
@@ -56,6 +65,17 @@ fn rest_after(took: Duration) -> Duration {
     (took * REST_PER_READ).max(REST)
 }
 
+/// The last integrity check of a store's database.
+#[derive(Clone)]
+struct Checked {
+    /// What the checks found.
+    found: Vec<String>,
+    /// When they ran, by the feed's clock.
+    at: i64,
+    /// Whether the database changed since.
+    owed: bool,
+}
+
 pub struct Feed {
     places: Places,
     /// The version counts reads that changed what is served; the snapshot is
@@ -66,15 +86,15 @@ pub struct Feed {
     /// The minute (seconds since 1970 over 60) the hook runs' JSON was built
     /// in.
     hooks_minute: AtomicI64,
-    /// The time the hook runs' 12-hour window ends at, in seconds since
-    /// 1970; the wall clock, except in a test that sets it.
+    /// The time now, in seconds since 1970, at which the hook runs' 12-hour
+    /// window ends and from which the integrity checks are paced; the wall
+    /// clock, except in a test that sets it.
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
     /// Each database file in a store's folder, by path, with what tells
     /// whether it changed.
     watches: Mutex<HashMap<PathBuf, crate::db::Watch>>,
-    /// What the integrity checks found in each store's database when it last
-    /// changed, by project.
-    integrity: Mutex<BTreeMap<String, Vec<String>>>,
+    /// The last integrity check of each store's database, by project.
+    integrity: Mutex<BTreeMap<String, Checked>>,
     dirty: AtomicBool,
     wake: Condvar,
     wake_lock: Mutex<()>,
@@ -186,32 +206,48 @@ impl Feed {
             .lock()
             .expect("no panic holding it")
             .values()
-            .flatten()
+            .flat_map(|checked| &checked.found)
             .cloned()
             .collect()
     }
 
-    /// Checks again the integrity of each store whose database is among
-    /// <moved> or was never checked, and forgets the stores that are gone.
-    /// Returns whether any store's findings differ.
+    /// Checks the integrity of each store that was never checked, and of
+    /// each whose database is among <moved> or changed since its last check,
+    /// once `INTEGRITY_EVERY_SECONDS` have passed since that check; forgets
+    /// the stores that are gone. Returns whether any store's findings differ.
     fn check_integrity(&self, moved: &[PathBuf]) -> bool {
         let Ok(stores) = stores(&self.places) else {
             // No store is known to check; the read of the stores names why
             // their folder can't be listed.
             return self.clear_integrity();
         };
+        let now = (self.clock)();
         let before = self.integrity.lock().expect("no panic holding it").clone();
-        let checked: BTreeMap<String, Vec<String>> = stores
+        let checked: BTreeMap<String, Checked> = stores
             .iter()
             .map(|store| {
-                let found = match before.get(&store.project) {
-                    Some(found) if !moved.contains(&store.database()) => found.clone(),
-                    _ => store.integrity(),
+                let owed = moved.contains(&store.database());
+                let next = match before.get(&store.project) {
+                    Some(last) if !(last.owed || owed) => last.clone(),
+                    Some(last) if now - last.at < INTEGRITY_EVERY_SECONDS => Checked {
+                        owed: true,
+                        ..last.clone()
+                    },
+                    _ => Checked {
+                        found: store.integrity(),
+                        at: now,
+                        owed: false,
+                    },
                 };
-                (store.project.clone(), found)
+                (store.project.clone(), next)
             })
             .collect();
-        let changed = checked != before;
+        let found = |held: &BTreeMap<String, Checked>| -> Vec<(String, Vec<String>)> {
+            held.iter()
+                .map(|(project, checked)| (project.clone(), checked.found.clone()))
+                .collect()
+        };
+        let changed = found(&checked) != found(&before);
         *self.integrity.lock().expect("no panic holding it") = checked;
         changed
     }
@@ -318,10 +354,10 @@ impl Feed {
             self.tell(stores_changed);
         }
         // After the lists and figures are out: the checks read every page
-        // of the database.
+        // of the database. A read with no database moved still checks a
+        // store whose check an earlier change left owed.
         let integrity_changed = match scan {
-            Ok(scan) if moved => self.check_integrity(&scan.moved),
-            Ok(_) => false,
+            Ok(scan) => self.check_integrity(&scan.moved),
             Err(_) => self.clear_integrity(),
         };
         if integrity_changed {
