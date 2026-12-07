@@ -247,6 +247,7 @@ fn compare_with_window(scene: &str, cut: Option<f64>, board: Picture, shot: Pict
         slots: Vec::new(),
         unshot: Vec::new(),
         window,
+        clips: Vec::new(),
     };
     let window = cut.map(|radius| crate::shots::WindowShape {
         frame: crate::shots::Bounds {

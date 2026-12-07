@@ -21,6 +21,8 @@ struct ShotElementList: Encodable {
     let size: Size
     let scale: Int
     let elements: [Element]
+    /// The box each scroll view shows its content in (`scrollClips`).
+    let clips: [Bounds]
 
     struct Size: Encodable, Equatable {
         let width: Double
@@ -32,6 +34,11 @@ struct ShotElementList: Encodable {
         let y: Double
         let width: Double
         let height: Double
+
+        /// This box moved `x`, `y` points.
+        func moved(x dx: Double, y dy: Double) -> Self {
+            Self(x: x + dx, y: y + dy, width: width, height: height)
+        }
     }
 
     /// The style a text element draws its words in.
@@ -90,6 +97,7 @@ struct ShotElementList: Encodable {
         scale: Int
     ) throws -> Self {
         var tree = try AccessibilityTree.read(of: window, subject: board)
+        var clips = scrollClips(of: window)
         // An overlay is a separate window over this one, so this list adds
         // its elements where it draws them over this window.
         let windowRoot = tree.nodes.lastIndex { $0.parent == nil }
@@ -101,12 +109,15 @@ struct ShotElementList: Encodable {
             case .before(let index): before = index(tree, windowRoot)
             }
             let panel = overlay.panel
+            let x = panel.frame.minX - window.frame.minX
+            let y = window.frame.maxY - panel.frame.maxY
             tree = tree.adding(
                 try AccessibilityTree.read(of: panel, subject: board),
-                atX: panel.frame.minX - window.frame.minX,
-                y: window.frame.maxY - panel.frame.maxY,
+                atX: x,
+                y: y,
                 before: before
             )
+            clips += scrollClips(of: panel).map { $0.moved(x: x, y: y) }
         }
         // A row scrolled out of its pane, or clipped by the window, is not on
         // the screen, so the list leaves it out.
@@ -126,8 +137,39 @@ struct ShotElementList: Encodable {
             board: board,
             size: Size(width: size.width, height: size.height),
             scale: scale,
-            elements: tree.nodes.map(Element.init(node:))
+            elements: tree.nodes.map(Element.init(node:)),
+            clips: clips
         )
+    }
+
+    /// The box each scroll view of `window` shows its content in, in points
+    /// from the window's top-left. It is the clip view's own box: a scroll
+    /// view's accessibility frame leaves out its content insets, such as a
+    /// safe-area padding, which the content scrolls through.
+    @MainActor
+    static func scrollClips(of window: NSWindow) -> [Bounds] {
+        func clips(in view: NSView) -> [Bounds] {
+            guard !view.isHidden else { return [] }
+            var own: [Bounds] = []
+            if let clip = (view as? NSScrollView)?.contentView {
+                let shown = clip.convert(clip.visibleRect, to: nil)
+                if !shown.isEmpty {
+                    own = [
+                        Bounds(
+                            x: shown.minX,
+                            y: window.frame.height - shown.maxY,
+                            width: shown.width,
+                            height: shown.height
+                        )
+                    ]
+                }
+            }
+            return own + view.subviews.flatMap(clips(in:))
+        }
+        // The view that holds the content view holds the title bar and the
+        // toolbar too.
+        guard let content = window.contentView else { return [] }
+        return clips(in: content.superview ?? content)
     }
 
     /// The subroles of a stepper's two arrow buttons.

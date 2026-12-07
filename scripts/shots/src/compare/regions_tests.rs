@@ -318,8 +318,10 @@ fn an_area_the_board_marks_as_not_in_the_shot_is_left_out() {
 
 /// Whether a shot of <now> differs in <cells> from a board of <board> where a
 /// base shot of <base> did not, all of them 32 pt square at two pixels to the
-/// point, each given as its white squares.
+/// point, each given as its white squares. The shot's scroll views show their
+/// content in <clips>.
 fn new_since_in(
+    clips: &[Bounds],
     cells: &[(usize, usize)],
     board: &[(u32, u32, u32)],
     base: &[(u32, u32, u32)],
@@ -335,13 +337,17 @@ fn new_since_in(
         shot,
         offset: (0.0, 0.0),
         window: None,
+        clips,
     };
     differs_more(&board, &placed(&now), &placed(&base), cells)
 }
 
-/// `new_since_in` over the whole picture.
+/// The cells of a 32 pt square picture.
+const ALL_CELLS: [(usize, usize); 4] = [(0, 0), (1, 0), (0, 1), (1, 1)];
+
+/// `new_since_in` over the whole picture, with no scroll view.
 fn new_since(board: &[(u32, u32, u32)], base: &[(u32, u32, u32)], now: &[(u32, u32, u32)]) -> bool {
-    new_since_in(&[(0, 0), (1, 0), (0, 1), (1, 1)], board, base, now)
+    new_since_in(&[], &ALL_CELLS, board, base, now)
 }
 
 #[test]
@@ -373,6 +379,7 @@ fn a_difference_beside_pixels_that_stayed_does_not_excuse_a_move_off_the_board()
     // its place.
     let below = (16, 32, 32);
     assert!(new_since_in(
+        &[],
         &[(0, 0), (1, 0)],
         &[(4, 15, 8), below],
         &[(4, 15, 8)],
@@ -395,11 +402,63 @@ fn content_past_the_end_of_the_base_s_picture_is_new() {
         shot,
         offset: (0.0, 0.0),
         window: None,
+        clips: &[],
     };
     assert!(differs_more(
         &board,
         &placed(&now),
         &placed(&base),
         &[(0, 0), (1, 0), (0, 1), (1, 1)],
+    ));
+}
+
+/// A scroll view that shows its content down to row 40, 20 pt.
+const CLIPPED_AT_20: [Bounds; 1] = [Bounds {
+    x: 0.0,
+    y: 0.0,
+    width: 32.0,
+    height: 20.0,
+}];
+
+/// Content that moved 2.5 pt up in that scroll view: the base shows one square
+/// of it, and the shot shows it higher with the top of the next one, which was
+/// past the edge.
+const BEFORE_THE_MOVE: [(u32, u32, u32); 1] = [(20, 24, 6)];
+const AFTER_THE_MOVE: [(u32, u32, u32); 2] = [(20, 19, 6), (36, 37, 3)];
+
+#[test]
+fn rows_a_move_brings_into_view_at_a_scroll_view_s_edge_are_not_new() {
+    assert!(!new_since_in(
+        &CLIPPED_AT_20,
+        &ALL_CELLS,
+        &[],
+        &BEFORE_THE_MOVE,
+        &AFTER_THE_MOVE,
+    ));
+    // With no scroll view there, nothing says the base could not draw them.
+    assert!(new_since(&[], &BEFORE_THE_MOVE, &AFTER_THE_MOVE));
+}
+
+#[test]
+fn content_added_inside_a_scroll_view_is_new_though_the_rest_moved() {
+    let mut added = AFTER_THE_MOVE.to_vec();
+    added.push((50, 8, 6));
+    assert!(new_since_in(
+        &CLIPPED_AT_20,
+        &ALL_CELLS,
+        &[],
+        &BEFORE_THE_MOVE,
+        &added,
+    ));
+}
+
+#[test]
+fn content_added_at_a_scroll_view_s_edge_is_new_when_nothing_moved() {
+    assert!(new_since_in(
+        &CLIPPED_AT_20,
+        &ALL_CELLS,
+        &[],
+        &BEFORE_THE_MOVE,
+        &[(20, 24, 6), (36, 37, 3)],
     ));
 }

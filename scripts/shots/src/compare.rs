@@ -529,6 +529,8 @@ fn window_of(
 pub(crate) struct Matched<'a> {
     pub(crate) side: Side<'a>,
     pub(crate) pairs: Vec<(Entry, Entry)>,
+    /// The boxes the shot's scroll views show their content in.
+    pub(crate) clips: &'a [Bounds],
 }
 
 /// What the before run's shot says of the warnings of a shot of the same
@@ -596,6 +598,7 @@ pub(crate) fn since_base(
             shot: &matched.side,
             offset: *offset,
             window: window.as_ref(),
+            clips: matched.clips,
         }
     }
     let (now_placed, base_placed) = (placed(now, &now_at), placed(base, &base_at));

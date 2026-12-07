@@ -181,6 +181,7 @@ impl Drawn {
             unshot: Vec::new(),
             slots: Vec::new(),
             window: None,
+            clips: Vec::new(),
         }
     }
 }

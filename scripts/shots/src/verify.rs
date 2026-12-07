@@ -460,10 +460,12 @@ fn since_base(base: &Shot, board_picture: &Picture, pair: &Checked, shot: &Shot)
         &compare::Matched {
             side: side(shot),
             pairs: matched(shot),
+            clips: &shot.list.clips,
         },
         &compare::Matched {
             side: side(base),
             pairs: matched(base),
+            clips: &base.list.clips,
         },
         &pair.warnings,
     )

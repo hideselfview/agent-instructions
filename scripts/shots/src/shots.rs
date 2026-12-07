@@ -124,6 +124,12 @@ pub(crate) struct ElementList {
     /// where the comparison checks no window corners. Only boards write it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) window: Option<WindowShape>,
+    /// The box each scroll view shows its content in, past which the picture
+    /// draws none of it. A scroll view's element can be smaller, since it
+    /// leaves out the insets the content scrolls through. Only Mac shots
+    /// write it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) clips: Vec<Bounds>,
 }
 
 /// A window as the board's page draws it: the box of the window element and

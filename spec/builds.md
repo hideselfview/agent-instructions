@@ -475,8 +475,10 @@ The spec uses these words:
 - Content that only moved is not new. An area passes when its pixels are the
   base's shot's, each at its own place or at one shift of up to 4 pt across or
   down, and the area differs from the board no more than that content did where
-  the base's shot drew it. Content that comes into view from past an edge, which
-  the base's shot did not draw, is new.
+  the base's shot drew it. In a Mac shot, the rows or columns that such a move
+  brings into view at a scroll view's edge pass with it, since the app draws the
+  same content and more of it shows. Elsewhere, content that comes into view
+  from past an edge, which the base's shot did not draw, is new.
 - When the branch changes a scene's board, the run compares the base's shot with
   the branch's board and judges the branch's findings and warnings against that
   comparison, so a difference that both shots have from the new board passes.

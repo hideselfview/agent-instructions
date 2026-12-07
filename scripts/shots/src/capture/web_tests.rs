@@ -269,6 +269,7 @@ fn a_staged_page_waits_for_its_ready_selector_runs_a_click_and_compares_with_its
         unshot: read.unshot,
         slots: read.slots,
         window: Some(read.window),
+        clips: Vec::new(),
     };
     let pair = verify::compare_pair(
         &name(),

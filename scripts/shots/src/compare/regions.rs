@@ -176,6 +176,8 @@ pub(super) struct Placed<'a> {
     pub(super) shot: &'a Side<'a>,
     pub(super) offset: (f64, f64),
     pub(super) window: Option<&'a Window>,
+    /// The boxes the shot's scroll views show their content in.
+    pub(super) clips: &'a [Bounds],
 }
 
 impl Placed<'_> {
@@ -294,7 +296,11 @@ pub(super) fn drawn_alike(now: &Side, base: &Side, at: Bounds) -> bool {
 /// was where <base> drew it. Some one shift, across or down by whole pixels,
 /// gives every pixel of the cells: each is the base's pixel at its own place,
 /// which content that did not move has, or else at that shift, and those
-/// distances are a residual ([`alike`]).
+/// distances are a residual ([`alike`]). A pixel the move brought into view
+/// takes no part: one that did not stay, in a scroll view whose edge its place
+/// at the shift is past, where the base's shot could draw none of the content.
+/// That holds only when some pixel of the cells shows the content moved by the
+/// shift.
 fn only_moved(board: &Side, now: &Placed, base: &Placed, cells: &[(usize, usize)]) -> bool {
     let reach = (SHIFT_POINTS * now.shot.scale) as i64;
     (1..=reach)
@@ -314,6 +320,13 @@ fn moved_by(
     let scale = now.shot.scale;
     // How far <now> and the base's content are from the board, over the cells.
     let (mut differs, mut had, mut count) = (0.0, 0.0, 0_u32);
+    // Whether a pixel shows the content moved, and whether the move brought
+    // one into view.
+    let (mut moved, mut revealed) = (false, false);
+    let holds = |clip: &Bounds, (x, y): (i64, i64)| {
+        let (x, y) = ((x as f64 + 0.5) / scale, (y as f64 + 0.5) / scale);
+        x >= clip.x && x < clip.x + clip.width && y >= clip.y && y < clip.y + clip.height
+    };
     let content = points(board, cells).filter_map(|point| {
         let difference = now.difference(board, point)?;
         let [_, here] = pixels_at(board, now.shot, now.offset, now.window, point)?;
@@ -321,9 +334,21 @@ fn moved_by(
             let change = apart((now.shot.picture, here), (base.shot.picture, at))?;
             Some((at, change))
         };
+        let there = (here.0 + across, here.1 + down);
+        let stayed = read(here);
+        let did_not_stay = stayed.is_none_or(|(_, change)| past(change));
+        if did_not_stay
+            && now
+                .clips
+                .iter()
+                .any(|clip| holds(clip, here) && !holds(clip, there))
+        {
+            revealed = true;
+            return None;
+        }
         // The base's pixel at the same place, unless the one at the shift is
         // nearer: a tie is content that did not move.
-        let nearest = [read(here), read((here.0 + across, here.1 + down))]
+        let nearest = [stayed, read(there)]
             .into_iter()
             .flatten()
             .min_by(|(_, a), (_, b)| {
@@ -335,6 +360,7 @@ fn moved_by(
         let Some((from, change)) = nearest else {
             return Some([u8::MAX; 3]);
         };
+        moved |= did_not_stay && from == there && !past(change);
         // The point of the board's frame where the base's shot has that pixel.
         let source = (
             (from.0 as f64 + 0.5) / scale - base.offset.0,
@@ -345,7 +371,7 @@ fn moved_by(
         count += 1;
         Some(change)
     });
-    alike(content) && (differs - had) / f64::from(count) <= RESIDUAL_LEVELS
+    alike(content) && (moved || !revealed) && (differs - had) / f64::from(count) <= RESIDUAL_LEVELS
 }
 
 /// `differs_more` for content judged where it is.
@@ -420,6 +446,9 @@ pub(super) fn regions(
                 shot,
                 offset,
                 window,
+                // The areas are of one shot against its board, which takes
+                // no part of what moved since another.
+                clips: &[],
             };
             !residual(board, &placed, &component.cells)
         })
