@@ -21,7 +21,7 @@ struct ScrollClipTests {
     }
 
     @Test
-    func recordsAPaddedScrollViewsWholeBox() {
+    func recordsAPaddedScrollViewsWholeBox() throws {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
             styleMask: [.borderless],
@@ -30,7 +30,7 @@ struct ScrollClipTests {
         )
         window.contentView = NSHostingView(rootView: Card())
         window.layoutIfNeeded()
-        let clips = ShotElementList.scrollClips(of: window)
+        let clips = try ShotElementList.scrollClips(of: window, subject: "card")
         #expect(clips.map(\.y) == [0])
         #expect(clips.map(\.height) == [300])
     }

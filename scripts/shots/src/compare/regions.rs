@@ -176,8 +176,36 @@ pub(super) struct Placed<'a> {
     pub(super) shot: &'a Side<'a>,
     pub(super) offset: (f64, f64),
     pub(super) window: Option<&'a Window>,
-    /// The boxes the shot's scroll views show their content in.
-    pub(super) clips: &'a [Bounds],
+}
+
+/// A scroll view of both shots: the box each shows its content in.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ScrollView {
+    pub(super) now: Bounds,
+    pub(super) base: Bounds,
+}
+
+/// The scroll views of a shot, whose boxes are <now>, each with the box of the
+/// before shot's, among <base>, that shares the most of it. One that shares
+/// none of any is not the before shot's.
+pub(super) fn scroll_views(now: &[Bounds], base: &[Bounds]) -> Vec<ScrollView> {
+    let shared = |a: &Bounds, b: &Bounds| {
+        let across = (a.x + a.width).min(b.x + b.width) - a.x.max(b.x);
+        let down = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
+        across.max(0.0) * down.max(0.0)
+    };
+    now.iter()
+        .filter_map(|now| {
+            let base = base
+                .iter()
+                .filter(|base| shared(now, base) > 0.0)
+                .max_by(|a, b| shared(now, a).total_cmp(&shared(now, b)))?;
+            Some(ScrollView {
+                now: *now,
+                base: *base,
+            })
+        })
+        .collect()
 }
 
 impl Placed<'_> {
@@ -274,9 +302,11 @@ pub(super) fn differs_more(
     board: &Side,
     now: &Placed,
     base: &Placed,
+    scroll_views: &[ScrollView],
     cells: &[(usize, usize)],
 ) -> bool {
-    differs_more_in_place(board, now, base, cells) && !only_moved(board, now, base, cells)
+    differs_more_in_place(board, now, base, cells)
+        && !only_moved(board, now, base, scroll_views, cells)
 }
 
 /// Whether the shots <now> and <base> draw the area <at> of the window alike
@@ -297,15 +327,22 @@ pub(super) fn drawn_alike(now: &Side, base: &Side, at: Bounds) -> bool {
 /// gives every pixel of the cells: each is the base's pixel at its own place,
 /// which content that did not move has, or else at that shift, and those
 /// distances are a residual ([`alike`]). A pixel the move brought into view
-/// takes no part: one that did not stay, in a scroll view whose edge its place
-/// at the shift is past, where the base's shot could draw none of the content.
+/// takes no part: one that did not stay, in a scroll view of <scroll_views>,
+/// whose place at the shift is past that scroll view's box in the base's shot,
+/// where the base could draw none of the content.
 /// That holds only when some pixel of the cells shows the content moved by the
 /// shift.
-fn only_moved(board: &Side, now: &Placed, base: &Placed, cells: &[(usize, usize)]) -> bool {
+fn only_moved(
+    board: &Side,
+    now: &Placed,
+    base: &Placed,
+    scroll_views: &[ScrollView],
+    cells: &[(usize, usize)],
+) -> bool {
     let reach = (SHIFT_POINTS * now.shot.scale) as i64;
     (1..=reach)
         .flat_map(|by| [(0, by), (0, -by), (by, 0), (-by, 0)])
-        .any(|shift| moved_by(board, now, base, cells, shift))
+        .any(|shift| moved_by(board, now, base, scroll_views, cells, shift))
 }
 
 /// `only_moved` for the one <shift>, in pixels from a place of <now> to the
@@ -314,6 +351,7 @@ fn moved_by(
     board: &Side,
     now: &Placed,
     base: &Placed,
+    scroll_views: &[ScrollView],
     cells: &[(usize, usize)],
     (across, down): (i64, i64),
 ) -> bool {
@@ -338,10 +376,9 @@ fn moved_by(
         let stayed = read(here);
         let did_not_stay = stayed.is_none_or(|(_, change)| past(change));
         if did_not_stay
-            && now
-                .clips
+            && scroll_views
                 .iter()
-                .any(|clip| holds(clip, here) && !holds(clip, there))
+                .any(|view| holds(&view.now, here) && !holds(&view.base, there))
         {
             revealed = true;
             return None;
@@ -446,9 +483,6 @@ pub(super) fn regions(
                 shot,
                 offset,
                 window,
-                // The areas are of one shot against its board, which takes
-                // no part of what moved since another.
-                clips: &[],
             };
             !residual(board, &placed, &component.cells)
         })

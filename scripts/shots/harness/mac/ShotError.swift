@@ -79,7 +79,7 @@ enum ShotError: Error, CustomStringConvertible {
         case .noContentView(let id):
             "scene \(id)'s window has no content view"
         case .noFrameView(let id):
-            "scene \(id)'s titled window has no frame view"
+            "scene \(id)'s window has no frame view"
         case .windowTooLarge(
             let id,
             let content,

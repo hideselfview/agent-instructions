@@ -598,14 +598,20 @@ pub(crate) fn since_base(
             shot: &matched.side,
             offset: *offset,
             window: window.as_ref(),
-            clips: matched.clips,
         }
     }
     let (now_placed, base_placed) = (placed(now, &now_at), placed(base, &base_at));
+    let scroll_views = regions::scroll_views(now.clips, base.clips);
     for (at, warning) in warnings.iter().enumerate() {
         match warning {
             Warning::Region { cells, .. }
-                if regions::differs_more(board, &now_placed, &base_placed, cells) =>
+                if regions::differs_more(
+                    board,
+                    &now_placed,
+                    &base_placed,
+                    &scroll_views,
+                    cells,
+                ) =>
             {
                 since.new_regions.insert(at);
             }

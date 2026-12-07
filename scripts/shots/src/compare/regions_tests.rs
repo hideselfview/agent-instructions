@@ -318,10 +318,10 @@ fn an_area_the_board_marks_as_not_in_the_shot_is_left_out() {
 
 /// Whether a shot of <now> differs in <cells> from a board of <board> where a
 /// base shot of <base> did not, all of them 32 pt square at two pixels to the
-/// point, each given as its white squares. The shot's scroll views show their
-/// content in <clips>.
+/// point, each given as its white squares, with the scroll views
+/// <scroll_views>.
 fn new_since_in(
-    clips: &[Bounds],
+    scroll_views: &[ScrollView],
     cells: &[(usize, usize)],
     board: &[(u32, u32, u32)],
     base: &[(u32, u32, u32)],
@@ -337,9 +337,8 @@ fn new_since_in(
         shot,
         offset: (0.0, 0.0),
         window: None,
-        clips,
     };
-    differs_more(&board, &placed(&now), &placed(&base), cells)
+    differs_more(&board, &placed(&now), &placed(&base), scroll_views, cells)
 }
 
 /// The cells of a 32 pt square picture.
@@ -402,22 +401,30 @@ fn content_past_the_end_of_the_base_s_picture_is_new() {
         shot,
         offset: (0.0, 0.0),
         window: None,
-        clips: &[],
     };
     assert!(differs_more(
         &board,
         &placed(&now),
         &placed(&base),
+        &[],
         &[(0, 0), (1, 0), (0, 1), (1, 1)],
     ));
 }
 
-/// A scroll view that shows its content down to row 40, 20 pt.
-const CLIPPED_AT_20: [Bounds; 1] = [Bounds {
-    x: 0.0,
-    y: 0.0,
-    width: 32.0,
-    height: 20.0,
+/// A scroll view box 32 pt wide from the top down to <height>.
+const fn down_to(height: f64) -> Bounds {
+    Bounds {
+        x: 0.0,
+        y: 0.0,
+        width: 32.0,
+        height,
+    }
+}
+
+/// A scroll view that shows its content down to row 40, 20 pt, in both shots.
+const CLIPPED_AT_20: [ScrollView; 1] = [ScrollView {
+    now: down_to(20.0),
+    base: down_to(20.0),
 }];
 
 /// Content that moved 2.5 pt up in that scroll view: the base shows one square
@@ -461,4 +468,31 @@ fn content_added_at_a_scroll_view_s_edge_is_new_when_nothing_moved() {
         &BEFORE_THE_MOVE,
         &[(20, 24, 6), (36, 37, 3)],
     ));
+}
+
+#[test]
+fn rows_the_base_s_scroll_view_reached_are_compared_with_what_it_drew_there() {
+    // The base's scroll view went on to row 64, and drew nothing where the
+    // shot's content comes from.
+    let scroll_views = scroll_views(&[down_to(20.0)], &[down_to(32.0)]);
+    assert!(new_since_in(
+        &scroll_views,
+        &ALL_CELLS,
+        &[],
+        &BEFORE_THE_MOVE,
+        &AFTER_THE_MOVE,
+    ));
+}
+
+#[test]
+fn a_scroll_view_pairs_with_the_base_s_that_shares_the_most_of_its_box() {
+    let beside = Bounds {
+        x: 40.0,
+        ..down_to(20.0)
+    };
+    let found = scroll_views(&[down_to(20.0)], &[beside, down_to(8.0), down_to(18.0)]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].base, down_to(18.0));
+    // One the base lacks has none.
+    assert!(scroll_views(&[down_to(20.0)], &[beside]).is_empty());
 }

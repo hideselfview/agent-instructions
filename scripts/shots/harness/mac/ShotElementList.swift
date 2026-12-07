@@ -97,7 +97,7 @@ struct ShotElementList: Encodable {
         scale: Int
     ) throws -> Self {
         var tree = try AccessibilityTree.read(of: window, subject: board)
-        var clips = scrollClips(of: window)
+        var clips = try scrollClips(of: window, subject: board)
         // An overlay is a separate window over this one, so this list adds
         // its elements where it draws them over this window.
         let windowRoot = tree.nodes.lastIndex { $0.parent == nil }
@@ -117,7 +117,8 @@ struct ShotElementList: Encodable {
                 y: y,
                 before: before
             )
-            clips += scrollClips(of: panel).map { $0.moved(x: x, y: y) }
+            clips += try scrollClips(of: panel, subject: board)
+                .map { $0.moved(x: x, y: y) }
         }
         // A row scrolled out of its pane, or clipped by the window, is not on
         // the screen, so the list leaves it out.
@@ -147,7 +148,10 @@ struct ShotElementList: Encodable {
     /// view's accessibility frame leaves out its content insets, such as a
     /// safe-area padding, which the content scrolls through.
     @MainActor
-    static func scrollClips(of window: NSWindow) -> [Bounds] {
+    static func scrollClips(
+        of window: NSWindow,
+        subject: String
+    ) throws -> [Bounds] {
         func clips(in view: NSView) -> [Bounds] {
             guard !view.isHidden else { return [] }
             var own: [Bounds] = []
@@ -168,8 +172,13 @@ struct ShotElementList: Encodable {
         }
         // The view that holds the content view holds the title bar and the
         // toolbar too.
-        guard let content = window.contentView else { return [] }
-        return clips(in: content.superview ?? content)
+        guard let content = window.contentView else {
+            throw ShotError.noContentView(subject)
+        }
+        guard let frame = content.superview else {
+            throw ShotError.noFrameView(subject)
+        }
+        return clips(in: frame)
     }
 
     /// The subroles of a stepper's two arrow buttons.
