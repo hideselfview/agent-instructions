@@ -743,7 +743,51 @@ pub struct Granted {
     pub asked_ms: i64,
     pub granted_ms: i64,
     pub tools: u32,
-    pub waits: Vec<Waited>,
+    /// None for a grant that builds recorded before it kept waits.
+    pub waits: Option<Vec<Waited>>,
+}
+
+/// The columns a store keeps of a grant: its ask, its grant, its tools, and
+/// whether builds kept what its job waited for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GrantRow {
+    pub asked_ms: i64,
+    pub granted_ms: i64,
+    pub tools: u32,
+    pub waits_kept: bool,
+}
+
+impl GrantRow {
+    /// The grant in the columns of <row> from <at> on, in the order of the
+    /// fields.
+    pub fn from_row(row: &rusqlite::Row, at: usize) -> rusqlite::Result<GrantRow> {
+        Ok(GrantRow {
+            asked_ms: row.get(at)?,
+            granted_ms: row.get(at + 1)?,
+            tools: row.get(at + 2)?,
+            waits_kept: row.get(at + 3)?,
+        })
+    }
+
+    /// The grant that <row> joined in its columns from <at> on (`from_row`);
+    /// None when it joined none, so that its ask is NULL.
+    pub fn joined(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Option<GrantRow>> {
+        match row.get::<_, Option<i64>>(at)? {
+            Some(_) => GrantRow::from_row(row, at).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The grant, with <waits>, the waits the store kept of it, when builds
+    /// kept them.
+    pub fn with_waits(self, waits: Vec<Waited>) -> Granted {
+        Granted {
+            asked_ms: self.asked_ms,
+            granted_ms: self.granted_ms,
+            tools: self.tools,
+            waits: self.waits_kept.then_some(waits),
+        }
+    }
 }
 
 /// How long a job waited for one of its hosts for one reason, in
@@ -777,23 +821,8 @@ impl Granted {
             asked_ms: reservation.asked_ms,
             granted_ms: reservation.granted_ms,
             tools: reservation.tools,
-            waits: reservation.waits.clone(),
+            waits: Some(reservation.waits.clone()),
         }
-    }
-
-    /// The grant in the columns of <row> from <at> on, its ask, its grant
-    /// and its tools, with <waits>.
-    pub fn from_row(
-        row: &rusqlite::Row,
-        at: usize,
-        waits: Vec<Waited>,
-    ) -> rusqlite::Result<Granted> {
-        Ok(Granted {
-            asked_ms: row.get(at)?,
-            granted_ms: row.get(at + 1)?,
-            tools: row.get(at + 2)?,
-            waits,
-        })
     }
 }
 

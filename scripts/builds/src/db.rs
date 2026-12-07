@@ -399,12 +399,16 @@ pub fn schema() -> String {
     SCHEMA.to_string()
 }
 
-/// The schema as it was before builds recorded what each job waited for.
+/// The schema as it was before builds recorded what each job waited for:
+/// without the waits' tables, and without the column of the grants' tables
+/// that says whether builds kept a grant's waits.
 #[cfg(test)]
 pub fn schema_before_job_wait() -> String {
-    JOB_WAIT_PARTS.iter().fold(schema(), |schema, part| {
-        schema.replacen(&format!("\n{part}"), "", 1)
-    })
+    schema_without_wait_parts()
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("waits_kept "))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The schema as it was before builds recorded which app builds make
@@ -414,13 +418,21 @@ pub fn schema_before_picture_run() -> String {
     schema_before_job_record().replacen(&format!("\n{APP_BUILD_PICTURE_RUN_PART}"), "", 1)
 }
 
+/// The schema without the tables of what each job waited for.
+#[cfg(test)]
+fn schema_without_wait_parts() -> String {
+    JOB_WAIT_PARTS.iter().fold(schema(), |schema, part| {
+        schema.replacen(&format!("\n{part}"), "", 1)
+    })
+}
+
 /// The schema as it was before builds recorded what each job was granted
 /// and its CPU time over its run.
 #[cfg(test)]
 pub fn schema_before_job_record() -> String {
     JOB_RECORD_PARTS
         .iter()
-        .fold(schema_before_job_wait(), |schema, part| {
+        .fold(schema_without_wait_parts(), |schema, part| {
             schema.replacen(&format!("\n{part}"), "", 1)
         })
 }

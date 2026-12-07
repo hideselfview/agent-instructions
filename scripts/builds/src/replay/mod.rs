@@ -232,17 +232,17 @@ struct HostFigures {
     quarter_error: Option<(f64, usize)>,
     /// The time jobs waited for the host in the replay, by reason.
     reasons: BTreeMap<WaitReason, f64>,
-    /// The time the jobs that asked from the first recorded reason on
-    /// waited for the host by reason, in the replay and in the record
-    /// (`Reasons`); None when the record keeps no reason.
+    /// The time the jobs whose record keeps their waits waited for the host
+    /// by reason, in the replay and in the record (`Reasons`); None when no
+    /// job's record keeps them.
     recorded_reasons: Option<Reasons>,
 }
 
-/// The time the jobs that asked from <from_ms> on waited for a host, by
-/// reason, in the replay and in the record.
+/// The time <jobs> jobs waited for a host, by reason, in the replay and in
+/// the record.
 #[derive(Debug, PartialEq)]
 struct Reasons {
-    from_ms: i64,
+    jobs: usize,
     replay: BTreeMap<WaitReason, f64>,
     record: BTreeMap<WaitReason, f64>,
 }
@@ -308,35 +308,16 @@ fn figures(record: &record::Record, host: &Host, replay: &Replay) -> HostFigures
             Some((replayed - recorded.0 / f64::from(recorded.1)).abs())
         })
         .collect();
-    // The record keeps reasons from the first job whose grant has them on.
-    let reasons_from = record
-        .jobs
+    let kept: Vec<(&Vec<Waited>, &sim::Ran)> = both
         .iter()
-        .filter(|job| {
-            job.granted
-                .as_ref()
-                .is_some_and(|granted| !granted.waits.is_empty())
-        })
-        .map(|job| job.asked_ms)
-        .min();
+        .filter_map(|(job, ran)| Some((job.granted.as_ref()?.waits.as_ref()?, *ran)))
+        .collect();
     HostFigures {
         reasons: by_reason(replay.jobs.iter().flat_map(|ran| &ran.waits), name),
-        recorded_reasons: reasons_from.map(|from_ms| {
-            let since: Vec<&(&Recorded, &sim::Ran)> = both
-                .iter()
-                .filter(|(job, _)| job.asked_ms >= from_ms)
-                .collect();
-            Reasons {
-                from_ms,
-                replay: by_reason(since.iter().flat_map(|(_, ran)| &ran.waits), name),
-                record: by_reason(
-                    since
-                        .iter()
-                        .filter_map(|(job, _)| job.granted.as_ref())
-                        .flat_map(|granted| &granted.waits),
-                    name,
-                ),
-            }
+        recorded_reasons: (!kept.is_empty()).then(|| Reasons {
+            jobs: kept.len(),
+            replay: by_reason(kept.iter().flat_map(|(_, ran)| &ran.waits), name),
+            record: by_reason(kept.iter().flat_map(|(waits, _)| *waits), name),
         }),
         waited_cpu: percent(run.while_waited),
         record_waited_cpu: (!in_wait.is_empty())
@@ -500,8 +481,8 @@ fn report(
         ));
         if let Some(reasons) = &figures.recorded_reasons {
             lines.push(format!(
-                "  waits for it by reason of the jobs that asked from {} on, when the record first gives reasons: {} in the replay; {} in the record",
-                time(reasons.from_ms),
+                "  waits for it by reason of the {} jobs whose record keeps their waits: {} in the replay; {} in the record",
+                reasons.jobs,
                 reason_hours(&reasons.replay),
                 reason_hours(&reasons.record)
             ));

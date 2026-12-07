@@ -32,7 +32,9 @@ use crate::checkout::Checkout;
 use crate::app_config::{Config, PickKind};
 use crate::fail::{Context, Result};
 use crate::lane::Lane;
-use crate::reservations::{Booking, Granted, Job, Priority, Rule, Things, Waited, WindowUse};
+use crate::reservations::{
+    Booking, GrantRow, Granted, Job, Priority, Rule, Things, Waited, WindowUse,
+};
 use crate::step_meter::CpuSample;
 
 use super::sim::{self, Arrival, Stretch};
@@ -216,25 +218,6 @@ fn config_of<'c>(
     Ok(&configs[repo])
 }
 
-/// The ask, the grant and the tools of a grant that <row> joined in its
-/// columns from <at> on; None when it joined none, so that its ask is NULL.
-fn grant_columns(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Option<(i64, i64, u32)>> {
-    match row.get::<_, Option<i64>>(at)? {
-        Some(asked_ms) => Ok(Some((asked_ms, row.get(at + 1)?, row.get(at + 2)?))),
-        None => Ok(None),
-    }
-}
-
-/// The grant of <asked_ms>, <granted_ms> and <tools> with <waits>.
-fn granted_with((asked_ms, granted_ms, tools): (i64, i64, u32), waits: Vec<Waited>) -> Granted {
-    Granted {
-        asked_ms,
-        granted_ms,
-        tools,
-        waits,
-    }
-}
-
 /// Reads the cargo runs of the span that booked their own cores.
 fn read_cargo(
     (db, path): (&rusqlite::Connection, &Path),
@@ -248,13 +231,13 @@ fn read_cargo(
     type Row = (
         (i64, String, i64, Option<String>, String, i64, Option<i64>),
         (String, String, i64, i64),
-        Option<(i64, i64, u32)>,
+        Option<GrantRow>,
     );
     let rows: Vec<Row> = db
         .prepare(
             "SELECT r.id, r.worktree, r.started_at, r.subcommand, r.host, r.ms, r.lock_wait_ms,
                     u.repo, u.kind, u.cpu_ms, u.wall_ms,
-                    g.asked_ms, g.granted_ms, g.tools
+                    g.asked_ms, g.granted_ms, g.tools, g.waits_kept
              FROM builds_cargo_runs r JOIN builds_cargo_run_usage u ON u.run_id = r.id
              LEFT JOIN builds_cargo_run_reservation g ON g.run_id = r.id
              WHERE r.started_at >= ?1 AND r.started_at < ?2",
@@ -272,7 +255,7 @@ fn read_cargo(
                     row.get(6)?,
                 ),
                 (row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?),
-                grant_columns(row, 11)?,
+                GrantRow::joined(row, 11)?,
             ))
         })
         .context(what)?
@@ -285,7 +268,7 @@ fn read_cargo(
     ) in rows
     {
         let granted = match granted {
-            Some(columns) => Some(granted_with(columns, crate::cargo_run_wait::read(db, id)?)),
+            Some(grant) => Some(grant.with_waits(crate::cargo_run_wait::read(db, id)?)),
             None => None,
         };
         let subcommand =
@@ -421,14 +404,14 @@ fn read_steps(
         (i64, u32, String, i64, i64),
         (String, String, String),
         (String, i64, Option<String>, Option<i64>, String),
-        Option<(i64, i64, u32)>,
+        Option<GrantRow>,
     );
     let rows: Vec<Row> = db
         .prepare(
             "SELECT s.run_id, s.position, s.name, s.started_at, s.wall_ms,
                     r.repo, r.lane, r.checkout,
                     u.host, u.cpu_ms, u.device, u.gradle_peak_bytes, w.work,
-                    g.asked_ms, g.granted_ms, g.tools
+                    g.asked_ms, g.granted_ms, g.tools, g.waits_kept
              FROM app_build_steps s JOIN app_build_runs r ON r.id = s.run_id
              JOIN app_build_step_usage u ON u.run_id = s.run_id AND u.position = s.position
              JOIN app_build_step_work w ON w.run_id = s.run_id AND w.position = s.position
@@ -442,7 +425,7 @@ fn read_steps(
                 (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
                 (row.get(5)?, row.get(6)?, row.get(7)?),
                 (row.get(8)?, row.get(9)?, row.get(10)?, row.get(11)?, row.get(12)?),
-                grant_columns(row, 13)?,
+                GrantRow::joined(row, 13)?,
             ))
         })
         .context(what)?
@@ -462,12 +445,14 @@ fn read_steps(
             entry.insert(crate::app_build_step_cpu::read(db, run)?);
             waits.insert(run, crate::app_build_step_wait::read(db, run)?);
         }
-        let granted = granted.map(|columns| {
+        let granted = granted.map(|grant| {
+            // A step whose waits builds kept and that has no rows waited for
+            // nothing.
             let waited = waits
                 .get_mut(&run)
                 .and_then(|steps| steps.remove(&position))
                 .unwrap_or_default();
-            granted_with(columns, waited)
+            grant.with_waits(waited)
         });
         let config = config_of(places, configs, &repo)?;
         let lane = match config {

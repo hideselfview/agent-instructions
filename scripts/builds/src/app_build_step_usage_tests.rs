@@ -112,11 +112,11 @@ fn a_run_read_back_holds_what_each_step_used() {
             asked_ms: 1_000_000_500,
             granted_ms: 1_000_001_500,
             tools: 2,
-            waits: vec![crate::reservations::Waited {
+            waits: Some(vec![crate::reservations::Waited {
                 host: "m1".into(),
                 reason: crate::reservations::WaitReason::Cores,
                 ms: 900,
-            }],
+            }]),
         }),
         work: format!("step {name}"),
         name: name.to_string(),

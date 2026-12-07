@@ -70,7 +70,7 @@ const BEFORE_JOB_WAIT_STAMP: i64 = 1_813_767_683;
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 1_117_336_704;
+const SCHEMA_STAMP: i64 = 781_646_396;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -213,6 +213,9 @@ pub fn move_store(path: &Path) -> Result<()> {
             tx.execute_batch(part).sql()?;
         }
     }
+    if found == BEFORE_JOB_WAIT_STAMP {
+        mark_grants_without_waits(&tx)?;
+    }
     for part in db::JOB_WAIT_PARTS {
         tx.execute_batch(part).sql()?;
     }
@@ -235,6 +238,37 @@ pub fn move_store(path: &Path) -> Result<()> {
     }
     tx.commit().sql()?;
     crate::output::note(format!("moved {} to today's schema", path.display()));
+    Ok(())
+}
+
+/// Makes the tables of the jobs' grants again with the column that says
+/// whether builds kept a grant's waits, which no grant before had: each row
+/// keeps its figures and says no.
+fn mark_grants_without_waits(tx: &rusqlite::Transaction) -> Result<()> {
+    let tables = [
+        (
+            "builds_cargo_run_reservation",
+            db::CARGO_RUN_RESERVATION_PART,
+            "run_id, asked_ms, granted_ms, tools",
+        ),
+        (
+            "app_build_step_reservation",
+            db::APP_BUILD_STEP_RESERVATION_PART,
+            "run_id, position, asked_ms, granted_ms, tools",
+        ),
+    ];
+    for (table, part, columns) in tables {
+        tx.execute_batch(&format!(
+            "ALTER TABLE {table} RENAME TO {table}_before_waits;"
+        ))
+        .sql()?;
+        tx.execute_batch(part).sql()?;
+        tx.execute_batch(&format!(
+            "INSERT INTO {table} ({columns}, waits_kept) SELECT {columns}, 0 FROM {table}_before_waits;
+             DROP TABLE {table}_before_waits;"
+        ))
+        .sql()?;
+    }
     Ok(())
 }
 

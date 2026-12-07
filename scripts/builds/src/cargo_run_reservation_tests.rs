@@ -2,7 +2,7 @@ use crate::cargo_run::{CargoRun, record_run};
 use crate::cargo_run_outcome::Outcome;
 use crate::cargo_run_usage::{RunUsage, Used};
 use crate::host::Load;
-use crate::reservations::{Granted, WaitReason, Waited};
+use crate::reservations::{GrantRow, Granted, WaitReason, Waited};
 use crate::step_meter::CpuSample;
 use crate::testing::Scratch;
 use std::time::Duration;
@@ -42,7 +42,7 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
         asked_ms: 100_000,
         granted_ms: 160_000,
         tools: 4,
-        waits: vec![
+        waits: Some(vec![
             Waited {
                 host: "m1".into(),
                 reason: WaitReason::Line,
@@ -53,7 +53,7 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
                 reason: WaitReason::Cores,
                 ms: 60_000,
             },
-        ],
+        ]),
     };
     let intervals = vec![
         CpuSample {
@@ -80,12 +80,13 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
     record_run(&path, &run(10, (None, None)), &[], &Outcome::passed(), None).unwrap();
     let conn = crate::db::open_reader(&path).unwrap().unwrap();
     let grants: Vec<(i64, Granted)> = conn
-        .prepare("SELECT run_id, asked_ms, granted_ms, tools FROM builds_cargo_run_reservation")
+        .prepare("SELECT run_id, asked_ms, granted_ms, tools, waits_kept FROM builds_cargo_run_reservation")
         .unwrap()
         .query_map([], |row| {
             Ok((
                 row.get(0)?,
-                Granted::from_row(row, 1, crate::cargo_run_wait::read(&conn, 1).unwrap())?,
+                GrantRow::from_row(row, 1)?
+                    .with_waits(crate::cargo_run_wait::read(&conn, 1).unwrap()),
             ))
         })
         .unwrap()

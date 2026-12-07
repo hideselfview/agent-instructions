@@ -2162,7 +2162,9 @@ fn a_job_that_waited_for_cores_gives_the_wait_with_its_grant() {
     drop(first);
     assert_eq!(received.recv(), Ok("second"));
     let second = waiter.join().unwrap();
-    let waits = Granted::of(&second).waits;
+    let waits = Granted::of(&second)
+        .waits
+        .expect("a live grant keeps its waits");
     assert_eq!(
         waits
             .iter()

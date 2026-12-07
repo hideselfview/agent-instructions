@@ -13,11 +13,20 @@ use crate::reservations::Granted;
 /// Records that run <run> got <granted>.
 pub fn record(tx: &Transaction, run: i64, granted: &Granted) -> Result<()> {
     tx.execute(
-        "INSERT INTO builds_cargo_run_reservation (run_id, asked_ms, granted_ms, tools) VALUES (?1, ?2, ?3, ?4)",
-        params![run, granted.asked_ms, granted.granted_ms, granted.tools],
+        "INSERT INTO builds_cargo_run_reservation (run_id, asked_ms, granted_ms, tools, waits_kept) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            run,
+            granted.asked_ms,
+            granted.granted_ms,
+            granted.tools,
+            granted.waits.is_some()
+        ],
     )
     .sql()?;
-    crate::cargo_run_wait::record(tx, run, &granted.waits)
+    match &granted.waits {
+        Some(waits) => crate::cargo_run_wait::record(tx, run, waits),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

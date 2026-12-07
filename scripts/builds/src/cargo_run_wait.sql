@@ -3,8 +3,7 @@
 -- `Waited`, `WaitReason`), which a replay compares with its own waits
 -- (replay/record.rs). cargo_run_wait.rs owns this table and is the only code
 -- that writes it; cargo_run_reservation.rs writes it with the run's grant. A run
--- that started at its first look, and one recorded before builds kept these,
--- have no rows.
+-- that started at its first look has no rows.
 
 CREATE TABLE builds_cargo_run_wait (
     run_id INTEGER NOT NULL REFERENCES builds_cargo_run_reservation (run_id) ON DELETE CASCADE,
