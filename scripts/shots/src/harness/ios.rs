@@ -14,6 +14,7 @@ pub(crate) static IOS: Harness = Harness {
         file!("ios", "host/ShotNext.swift"),
         file!("ios", "host/ShotRenderer.swift"),
         file!("ios", "host/ShotScene.swift"),
+        file!("ios", "host/ShotMaterial.swift"),
         file!("ios", "host/ShotVoiceOver.swift"),
         file!("ios", "host/Wait.swift"),
         file!("ios", "shared/HangGuard.swift"),

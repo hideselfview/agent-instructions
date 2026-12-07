@@ -248,6 +248,7 @@ fn compare_with_window(scene: &str, cut: Option<f64>, board: Picture, shot: Pict
         unshot: Vec::new(),
         window,
         clips: Vec::new(),
+        materials: Vec::new(),
     };
     let window = cut.map(|radius| crate::shots::WindowShape {
         frame: crate::shots::Bounds {
@@ -876,4 +877,49 @@ fn an_element_that_moved_in_the_window_away_from_the_board_has_a_new_move() {
 fn an_element_that_moved_under_pixels_that_did_not_change_has_no_new_move() {
     // The element's box moves and the picture stays, as for one under a sheet.
     assert!(!a_move_is_new((2, 3), (2, 2)));
+}
+
+/// The warnings of a screen with three texts, whose shot draws white where
+/// the board draws grey and has the third text a cell lower, with the system's
+/// material in <materials>.
+fn warnings_with_material(materials: Vec<crate::shots::Bounds>) -> Vec<Warning> {
+    let every_cell: Vec<(u32, u32)> = (0..16).map(|at| (at % 4, at / 4)).collect();
+    let mut list = cells_list(&[(0, 0), (0, 1), (2, 2)]);
+    list.materials = materials;
+    let shot = Shot {
+        list,
+        picture: blocks_picture(&every_cell),
+    };
+    compare_pair(
+        &name("ios.welcome.a"),
+        Drawn {
+            list: cells_list(&[(0, 0), (0, 1), (2, 1)]),
+            picture: blocks_picture(&[]),
+            png: "board.png".into(),
+            hash: "board".to_string(),
+        },
+        &shot,
+        "shot.png".into(),
+    )
+    .warnings
+}
+
+#[test]
+fn no_colour_or_area_inside_the_system_s_material_warns_and_a_moved_row_still_does() {
+    let colours_or_areas = |warnings: &[Warning]| {
+        warnings
+            .iter()
+            .filter(|w| !matches!(w, Warning::Moved { .. }))
+            .count()
+    };
+    let without = warnings_with_material(Vec::new());
+    assert!(colours_or_areas(&without) > 0);
+    let within = warnings_with_material(vec![crate::shots::Bounds {
+        x: 0.0,
+        y: 0.0,
+        width: 64.0,
+        height: 64.0,
+    }]);
+    assert_eq!(colours_or_areas(&within), 0, "{within:?}");
+    assert!(within.iter().any(|w| matches!(w, Warning::Moved { .. })));
 }

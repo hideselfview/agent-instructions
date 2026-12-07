@@ -527,6 +527,8 @@ fn window_of(
 
 /// A shot with its elements matched to the board's.
 pub(crate) struct Matched<'a> {
+    /// The boxes the system fills with its material in the shot.
+    pub(crate) materials: &'a [Bounds],
     pub(crate) side: Side<'a>,
     pub(crate) pairs: Vec<(Entry, Entry)>,
     /// The boxes the shot's scroll views show their content in.
@@ -610,6 +612,7 @@ pub(crate) fn since_base(
                     &now_placed,
                     &base_placed,
                     &scroll_views,
+                    base.materials,
                     cells,
                 ) =>
             {
@@ -632,6 +635,7 @@ pub(crate) fn warnings(
     board: &Side,
     shot: &Side,
     window: Option<&WindowShape>,
+    materials: &[Bounds],
     pairs: &[(Entry, Entry)],
 ) -> Vec<Warning> {
     let offset = geometry::frame_offset(board.elements, shot.elements, pairs);
@@ -656,11 +660,28 @@ pub(crate) fn warnings(
         allowances.board_font_advance_points.is_some(),
     ));
     found.extend(geometry::fonts(board.elements, shot.elements, pairs));
-    found.extend(colour::pairs(platform, board, shot, pairs));
+    // The system's material takes its colours from what is behind it, which a
+    // board does not draw, so nothing inside it is compared by colour or by
+    // picture. <materials> are boxes of the shot.
+    let outside: Vec<(Entry, Entry)> = pairs
+        .iter()
+        .filter(|(_, s)| {
+            !materials
+                .iter()
+                .any(|material| within(s.bounds(shot.elements), *material))
+        })
+        .cloned()
+        .collect();
+    found.extend(colour::pairs(platform, board, shot, &outside));
     let window = window_of(platform, board, shot, window, offset);
     if window.as_ref().is_some_and(window::Window::corners_differ) {
         found.push(Warning::WindowCorners);
     }
+    let unshot: Vec<Bounds> = shot.unshot.iter().chain(materials).copied().collect();
+    let shot = &Side {
+        unshot: &unshot,
+        ..*shot
+    };
     found.extend(
         regions::regions(board, shot, offset, window.as_ref())
             .into_iter()

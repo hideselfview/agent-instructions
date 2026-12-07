@@ -130,6 +130,12 @@ pub(crate) struct ElementList {
     /// write it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) clips: Vec<Bounds>,
+    /// The boxes the system fills with a translucent material, as an iOS
+    /// system menu, whose colours come from what is behind it. The comparison
+    /// reads no colour and no picture area inside them. Only iOS shots write
+    /// it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) materials: Vec<Bounds>,
 }
 
 /// A window as the board's page draws it: the box of the window element and

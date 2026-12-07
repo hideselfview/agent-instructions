@@ -242,6 +242,7 @@ async fn draw_with(
             slots: drawn.read.slots,
             window: Some(drawn.read.window),
             clips: Vec::new(),
+            materials: Vec::new(),
         };
         let file = out.join(format!("{board}.json"));
         std::fs::write(

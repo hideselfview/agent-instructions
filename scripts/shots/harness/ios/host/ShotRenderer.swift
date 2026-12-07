@@ -119,6 +119,9 @@ enum ShotRenderer {
                             ShotLaunch.label(
                                 reaching: ShotVoiceOver.frames(
                                     in: settled.window
+                                ),
+                                materials: ShotMaterial.frames(
+                                    in: settled.window
                                 )
                             )
                         },

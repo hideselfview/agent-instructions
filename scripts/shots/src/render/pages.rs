@@ -182,6 +182,7 @@ impl Drawn {
             slots: Vec::new(),
             window: None,
             clips: Vec::new(),
+            materials: Vec::new(),
         }
     }
 }

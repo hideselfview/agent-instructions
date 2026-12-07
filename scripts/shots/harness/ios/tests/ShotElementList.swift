@@ -34,6 +34,9 @@ struct ShotElementList: Encodable {
     let size: Size
     let scale: Int
     let elements: [Element]
+    /// The boxes the system fills with a translucent material, which the
+    /// host app names (`ShotMaterial`).
+    let materials: [Bounds]
 
     struct Size: Encodable, Equatable {
         let width: Double
@@ -84,7 +87,7 @@ struct ShotElementList: Encodable {
         board: String,
         host: XCUIElementSnapshot,
         frame: CGRect,
-        reached: [CGRect],
+        marked: ShotLaunch.Frames,
         scale: Int
     ) throws -> Self {
         Self(
@@ -95,8 +98,16 @@ struct ShotElementList: Encodable {
                 board: board,
                 host: host,
                 frame: frame,
-                reached: reached
-            )
+                reached: marked.reached
+            ),
+            materials: marked.materials.map {
+                Bounds(
+                    x: $0.minX - frame.minX,
+                    y: $0.minY - frame.minY,
+                    width: $0.width,
+                    height: $0.height
+                )
+            }
         )
     }
 

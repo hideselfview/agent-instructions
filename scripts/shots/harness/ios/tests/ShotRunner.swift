@@ -170,7 +170,7 @@ enum ShotRunner {
             board: id,
             host: host.snapshot(),
             frame: mark.frame,
-            reached: try ShotLaunch.reached(from: mark.label),
+            marked: try ShotLaunch.frames(from: mark.label),
             scale: Int(screenshot.scale)
         )
         // The host draws the picture of a frame taller than the screen, which
@@ -256,7 +256,7 @@ enum ShotRunner {
                 board: tap.scene,
                 host: host.snapshot(),
                 frame: frame,
-                reached: try ShotLaunch.reached(from: mark.label)
+                reached: try ShotLaunch.frames(from: mark.label).reached
             )
             .filter { $0.label == tap.label }
         guard targets.count == 1, let target = targets.first?.bounds else {

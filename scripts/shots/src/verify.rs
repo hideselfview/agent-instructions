@@ -249,6 +249,7 @@ pub(crate) fn compare_pair(name: &Name, board: Drawn, shot: &Shot, shot_png: Pat
             unshot: &shot.list.unshot,
         },
         list.window.as_ref(),
+        &shot.list.materials,
         &result.pairs,
     );
     Checked {
@@ -461,11 +462,13 @@ fn since_base(base: &Shot, board_picture: &Picture, pair: &Checked, shot: &Shot)
             side: side(shot),
             pairs: matched(shot),
             clips: &shot.list.clips,
+            materials: &shot.list.materials,
         },
         &compare::Matched {
             side: side(base),
             pairs: matched(base),
             clips: &base.list.clips,
+            materials: &base.list.materials,
         },
         &pair.warnings,
     )

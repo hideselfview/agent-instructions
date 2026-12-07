@@ -211,6 +211,17 @@ final class ShotRunnerTests: XCTestCase {
         let labels = list.elements.compactMap(\.label)
         XCTAssertTrue(labels.contains("Albums"), "\(labels)")
         XCTAssertTrue(labels.contains("Tracks"), "\(labels)")
+        // The menu's material is one box, which holds both rows.
+        XCTAssertEqual(list.materials.count, 1, "\(list.materials)")
+        let menu = try XCTUnwrap(list.materials.first)
+        for row in list.elements
+        where ["Albums", "Tracks"].contains(row.label) {
+            XCTAssertGreaterThanOrEqual(row.bounds.y, menu.y)
+            XCTAssertLessThanOrEqual(
+                row.bounds.y + row.bounds.height,
+                menu.y + menu.height
+            )
+        }
     }
 
     func testASceneThatTapsInTurnShootsWhatTheLastTapOpens() throws {
@@ -440,7 +451,7 @@ final class ShotRunnerTests: XCTestCase {
                 board: "ios.harness.form",
                 host: tree,
                 frame: CGRect(x: 0, y: 0, width: 100, height: 100),
-                reached: [],
+                marked: ShotLaunch.Frames(),
                 scale: 3
             )
         ) { error in
@@ -453,10 +464,13 @@ final class ShotRunnerTests: XCTestCase {
 
     func testAFrameLineWithAWordThatIsNoNumberFails() {
         XCTAssertEqual(
-            try ShotLaunch.reached(from: "1 2 3 4"),
-            [CGRect(x: 1, y: 2, width: 3, height: 4)]
+            try ShotLaunch.frames(from: "1 2 3 4\nmaterial 5 6 7 8"),
+            ShotLaunch.Frames(
+                reached: [CGRect(x: 1, y: 2, width: 3, height: 4)],
+                materials: [CGRect(x: 5, y: 6, width: 7, height: 8)]
+            )
         )
-        XCTAssertThrowsError(try ShotLaunch.reached(from: "1 2 junk 3 4"))
+        XCTAssertThrowsError(try ShotLaunch.frames(from: "1 2 junk 3 4"))
     }
 
     func testASelectionThatPicksNoSceneFails() throws {
@@ -475,6 +489,7 @@ private struct List: Decodable {
     let size: Size
     let scale: Int
     let elements: [Element]
+    let materials: [Bounds]
 
     struct Size: Decodable, Equatable {
         let width: Double

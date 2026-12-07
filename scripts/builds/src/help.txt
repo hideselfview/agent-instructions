@@ -783,7 +783,8 @@ pixels there changed. A warning that the pictures differ
 in an area is new only where the shot changed and differs from the board where
 the base's shot did not, whatever its outline, and not where the shot only
 moved the base's pixels by up to 4 pt, with the rows or columns such a move
-brings into view at a Mac scroll view's edge. When the branch changes a
+brings into view at a Mac scroll view's edge. In an iOS system menu the check
+compares no colour and no picture area. When the branch changes a
 board, the run compares the base's shot with the new board and judges the
 branch against that, and says so when builds keeps no picture of the base's
 shot and it compares with what the base found on the old board. The run prints each new warning with its scene, its kind

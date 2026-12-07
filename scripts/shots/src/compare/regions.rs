@@ -297,15 +297,19 @@ fn residual(board: &Side, shot: &Placed, cells: &[(usize, usize)]) -> bool {
 /// and the shot changed by more than them, or when what the pixels add passes
 /// [`RESIDUAL_LEVELS`] on average. Where the base's shot gives no pixel, all
 /// of <now>'s difference is new. Cells that differ more in these terms do not
-/// when their content only moved (`only_moved`).
+/// when their content only moved (`only_moved`). A pixel at a place of the
+/// window where the base's shot has the system's material, whose boxes are
+/// <base_materials>, was never compared there, so what <now> shows is seen for
+/// the first time and adds nothing.
 pub(super) fn differs_more(
     board: &Side,
     now: &Placed,
     base: &Placed,
     scroll_views: &[ScrollView],
+    base_materials: &[Bounds],
     cells: &[(usize, usize)],
 ) -> bool {
-    differs_more_in_place(board, now, base, cells)
+    differs_more_in_place(board, now, base, base_materials, cells)
         && !only_moved(board, now, base, scroll_views, cells)
 }
 
@@ -416,8 +420,15 @@ fn differs_more_in_place(
     board: &Side,
     now: &Placed,
     base: &Placed,
+    base_materials: &[Bounds],
     cells: &[(usize, usize)],
 ) -> bool {
+    let was_material = |point: (f64, f64)| {
+        let (x, y) = (point.0 + now.offset.0, point.1 + now.offset.1);
+        base_materials
+            .iter()
+            .any(|at| x >= at.x && x < at.x + at.width && y >= at.y && y < at.y + at.height)
+    };
     let (mut added, mut count) = (0.0, 0_u32);
     for point in points(board, cells) {
         let Some(difference) = now.difference(board, point) else {
@@ -425,7 +436,7 @@ fn differs_more_in_place(
         };
         count += 1;
         // Most pixels match the board, and add nothing.
-        if difference == [0; 3] {
+        if difference == [0; 3] || was_material(point) {
             continue;
         }
         let had = base.difference(board, point).unwrap_or([0; 3]);

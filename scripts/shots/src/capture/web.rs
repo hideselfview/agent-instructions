@@ -192,6 +192,7 @@ async fn shot(
         slots: read.slots,
         window: None,
         clips: Vec::new(),
+        materials: Vec::new(),
     };
     write(job.out, &name.file_name("png"), &png)?;
     write(

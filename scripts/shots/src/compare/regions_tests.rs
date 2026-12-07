@@ -338,7 +338,14 @@ fn new_since_in(
         offset: (0.0, 0.0),
         window: None,
     };
-    differs_more(&board, &placed(&now), &placed(&base), scroll_views, cells)
+    differs_more(
+        &board,
+        &placed(&now),
+        &placed(&base),
+        scroll_views,
+        &[],
+        cells,
+    )
 }
 
 /// The cells of a 32 pt square picture.
@@ -406,6 +413,7 @@ fn content_past_the_end_of_the_base_s_picture_is_new() {
         &board,
         &placed(&now),
         &placed(&base),
+        &[],
         &[],
         &[(0, 0), (1, 0), (0, 1), (1, 1)],
     ));
@@ -495,4 +503,34 @@ fn a_scroll_view_pairs_with_the_base_s_that_shares_the_most_of_its_box() {
     assert_eq!(found[0].base, down_to(18.0));
     // One the base lacks has none.
     assert!(scroll_views(&[down_to(20.0)], &[beside]).is_empty());
+}
+
+#[test]
+fn a_difference_where_the_base_s_shot_was_the_system_s_material_is_not_new() {
+    // The base's material covered the top 20 pt of the window, where its
+    // picture is not compared, so what the shot shows there is seen for the
+    // first time, though the base lines up with the board 12 pt lower.
+    let new_below = |now: &[(u32, u32, u32)]| {
+        let [board, base, now] = [&[][..], &[], now].map(|squares| picture(64, 64, squares));
+        let (board, base, now) = (
+            side(&[], &board, 2.0),
+            side(&[], &base, 2.0),
+            side(&[], &now, 2.0),
+        );
+        let placed = |shot, down| Placed {
+            shot,
+            offset: (0.0, down),
+            window: None,
+        };
+        differs_more(
+            &board,
+            &placed(&now, 0.0),
+            &placed(&base, 12.0),
+            &[],
+            &[down_to(20.0)],
+            &ALL_CELLS,
+        )
+    };
+    assert!(!new_below(&[(20, 20, 8)]));
+    assert!(new_below(&[(20, 50, 8)]));
 }
