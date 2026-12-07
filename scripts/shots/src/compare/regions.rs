@@ -366,8 +366,7 @@ fn moved_by(
     // one into view.
     let (mut moved, mut revealed) = (false, false);
     let holds = |clip: &Bounds, (x, y): (i64, i64)| {
-        let (x, y) = ((x as f64 + 0.5) / scale, (y as f64 + 0.5) / scale);
-        x >= clip.x && x < clip.x + clip.width && y >= clip.y && y < clip.y + clip.height
+        clip.contains((x as f64 + 0.5) / scale, (y as f64 + 0.5) / scale)
     };
     let content = points(board, cells).filter_map(|point| {
         let difference = now.difference(board, point)?;
@@ -425,9 +424,7 @@ fn differs_more_in_place(
 ) -> bool {
     let was_material = |point: (f64, f64)| {
         let (x, y) = (point.0 + now.offset.0, point.1 + now.offset.1);
-        base_materials
-            .iter()
-            .any(|at| x >= at.x && x < at.x + at.width && y >= at.y && y < at.y + at.height)
+        base_materials.iter().any(|at| at.contains(x, y))
     };
     let (mut added, mut count) = (0.0, 0_u32);
     for point in points(board, cells) {

@@ -222,6 +222,12 @@ pub(crate) struct Bounds {
 }
 
 impl Bounds {
+    /// Whether the point (<x>, <y>) is in the box, which holds its left and
+    /// top edges and not its right and bottom ones.
+    pub(crate) fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+
     /// The smallest box that holds <first> and every box of <rest>.
     pub(crate) fn union(first: Bounds, rest: impl IntoIterator<Item = Bounds>) -> Bounds {
         rest.into_iter().fold(first, |a, b| {
