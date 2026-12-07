@@ -21,7 +21,8 @@ struct ShotElementList: Encodable {
     let size: Size
     let scale: Int
     let elements: [Element]
-    /// The box each scroll view shows its content in (`scrollClips`).
+    /// The box each scroll view shows its content in, as its window shows
+    /// it (`scrollViews`).
     let clips: [Bounds]
 
     struct Size: Encodable, Equatable {
@@ -35,9 +36,20 @@ struct ShotElementList: Encodable {
         let width: Double
         let height: Double
 
-        /// This box moved `x`, `y` points.
-        func moved(x dx: Double, y dy: Double) -> Self {
-            Self(x: x + dx, y: y + dy, width: width, height: height)
+        init(_ rect: CGRect) {
+            self.init(
+                x: rect.minX,
+                y: rect.minY,
+                width: rect.width,
+                height: rect.height
+            )
+        }
+
+        init(x: Double, y: Double, width: Double, height: Double) {
+            self.x = x
+            self.y = y
+            self.width = width
+            self.height = height
         }
     }
 
@@ -97,8 +109,11 @@ struct ShotElementList: Encodable {
         scale: Int
     ) throws -> Self {
         var tree = try AccessibilityTree.read(of: window, subject: board)
-        var clips = try scrollClips(of: window, subject: board)
-        var scrollViews = try Self.scrollViews(of: window, subject: board)
+        var scrollViews = try Self.scrollViews(
+            of: window,
+            placedIn: window,
+            subject: board
+        )
         // An overlay is a separate window over this one, so this list adds
         // its elements where it draws them over this window.
         let windowRoot = tree.nodes.lastIndex { $0.parent == nil }
@@ -118,15 +133,11 @@ struct ShotElementList: Encodable {
                 y: y,
                 before: before
             )
-            clips += try scrollClips(of: panel, subject: board)
-                .map { $0.moved(x: x, y: y) }
-            scrollViews += try Self.scrollViews(of: panel, subject: board)
-                .map {
-                    AccessibilityTree.ScrollView(
-                        frame: $0.frame.offsetBy(dx: x, dy: y),
-                        clip: $0.clip.offsetBy(dx: x, dy: y)
-                    )
-                }
+            scrollViews += try Self.scrollViews(
+                of: panel,
+                placedIn: window,
+                subject: board
+            )
         }
         // A row scrolled out of its pane, or clipped by the window, is not on
         // the screen, so the list leaves it out.
@@ -151,36 +162,54 @@ struct ShotElementList: Encodable {
             size: Size(width: size.width, height: size.height),
             scale: scale,
             elements: tree.nodes.map(Element.init(node:)),
-            clips: clips
+            clips: scrollViews.compactMap(\.shown).map(Bounds.init(_:))
         )
     }
 
-    /// The box each scroll view of `window` shows its content in, in points
-    /// from the window's top-left. It is the clip view's own box: a scroll
-    /// view's accessibility frame leaves out its content insets, such as a
+    /// Each scroll view `window` and the sheets over it show, in points from
+    /// the top-left of `scene`, the window of the scene the list is of: the
+    /// frame the accessibility API gives its scroll area, its clip view's
+    /// whole box, and the part of that box its window shows. A scroll view's
+    /// accessibility frame leaves out its content insets, such as a
     /// safe-area padding, which the content scrolls through.
     @MainActor
-    static func scrollClips(
+    static func scrollViews(
         of window: NSWindow,
+        placedIn scene: NSWindow,
         subject: String
-    ) throws -> [Bounds] {
-        func clips(in view: NSView) -> [Bounds] {
+    ) throws -> [AccessibilityTree.ScrollView] {
+        // A box in `window`'s own coordinates, in points from the top-left
+        // of `scene`.
+        func placed(_ box: CGRect) -> CGRect {
+            let screen = window.convertToScreen(box)
+            return CGRect(
+                x: screen.minX - scene.frame.minX,
+                y: scene.frame.maxY - screen.maxY,
+                width: screen.width,
+                height: screen.height
+            )
+        }
+        func views(in view: NSView) -> [AccessibilityTree.ScrollView] {
             guard !view.isHidden else { return [] }
-            var own: [Bounds] = []
-            if let clip = (view as? NSScrollView)?.contentView {
+            var own: [AccessibilityTree.ScrollView] = []
+            if let scroll = view as? NSScrollView {
+                let clip = scroll.contentView
+                let frame = scroll.accessibilityFrame()
                 let shown = clip.convert(clip.visibleRect, to: nil)
-                if !shown.isEmpty {
-                    own = [
-                        Bounds(
-                            x: shown.minX,
-                            y: window.frame.height - shown.maxY,
-                            width: shown.width,
-                            height: shown.height
-                        )
-                    ]
-                }
+                own = [
+                    AccessibilityTree.ScrollView(
+                        frame: CGRect(
+                            x: frame.minX - scene.frame.minX,
+                            y: scene.frame.maxY - frame.maxY,
+                            width: frame.width,
+                            height: frame.height
+                        ),
+                        clip: placed(clip.convert(clip.bounds, to: nil)),
+                        shown: shown.isEmpty ? nil : placed(shown)
+                    )
+                ]
             }
-            return own + view.subviews.flatMap(clips(in:))
+            return own + view.subviews.flatMap(views(in:))
         }
         // The view that holds the content view holds the title bar and the
         // toolbar too.
@@ -190,53 +219,12 @@ struct ShotElementList: Encodable {
         guard let frame = content.superview else {
             throw ShotError.noFrameView(subject)
         }
-        return clips(in: frame)
-    }
-
-    /// Each scroll view of `window` that shows, with the frame the
-    /// accessibility API gives its scroll area and its clip view's whole
-    /// box, in points from the window's top-left. The clip box is not cut
-    /// to what an outer scroll view or the window shows: the list cuts a
-    /// row by each scroll view that holds it, and by the window.
-    @MainActor
-    static func scrollViews(
-        of window: NSWindow,
-        subject: String
-    ) throws -> [AccessibilityTree.ScrollView] {
-        let top = window.frame.maxY
-        func views(in view: NSView) -> [AccessibilityTree.ScrollView] {
-            guard !view.isHidden else { return [] }
-            var own: [AccessibilityTree.ScrollView] = []
-            if let scroll = view as? NSScrollView {
-                let clip = scroll.contentView
-                let box = clip.convert(clip.bounds, to: nil)
-                let frame = scroll.accessibilityFrame()
-                own = [
-                    AccessibilityTree.ScrollView(
-                        frame: CGRect(
-                            x: frame.minX - window.frame.minX,
-                            y: top - frame.maxY,
-                            width: frame.width,
-                            height: frame.height
-                        ),
-                        clip: CGRect(
-                            x: box.minX,
-                            y: window.frame.height - box.maxY,
-                            width: box.width,
-                            height: box.height
-                        )
-                    )
-                ]
-            }
-            return own + view.subviews.flatMap(views(in:))
+        // The accessibility tree of a window lists the elements of the sheet
+        // over it.
+        let sheet = try window.attachedSheet.map {
+            try scrollViews(of: $0, placedIn: scene, subject: subject)
         }
-        guard let content = window.contentView else {
-            throw ShotError.noContentView(subject)
-        }
-        guard let frame = content.superview else {
-            throw ShotError.noFrameView(subject)
-        }
-        return views(in: frame)
+        return views(in: frame) + (sheet ?? [])
     }
 
     /// The subroles of a stepper's two arrow buttons.

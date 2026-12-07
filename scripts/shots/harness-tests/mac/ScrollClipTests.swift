@@ -30,8 +30,13 @@ struct ScrollClipTests {
         )
         window.contentView = NSHostingView(rootView: Card())
         window.layoutIfNeeded()
-        let clips = try ShotElementList.scrollClips(of: window, subject: "card")
-        #expect(clips.map(\.y) == [0])
-        #expect(clips.map(\.height) == [300])
+        let views = try ShotElementList.scrollViews(
+            of: window,
+            placedIn: window,
+            subject: "card"
+        )
+        #expect(views.map(\.shown?.minY) == [0])
+        #expect(views.map(\.shown?.height) == [300])
+        #expect(views.map(\.clip) == views.map(\.shown))
     }
 }

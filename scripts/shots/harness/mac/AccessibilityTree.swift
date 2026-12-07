@@ -671,6 +671,9 @@ extension AccessibilityTree {
     struct ScrollView: Equatable {
         let frame: CGRect
         let clip: CGRect
+        /// The part of `clip` the window shows, past what an outer scroll
+        /// view or the window cuts; nil when the window shows none of it.
+        var shown: CGRect? = nil
     }
 
     /// This tree without the nodes a person cannot see: a node whose box lies

@@ -452,6 +452,38 @@ struct ShotDisplayTests {
         #expect(rows == (1...10).map { "Row \($0)" }, "\(rows)")
     }
 
+    /// The list holds the rows of a scroll view on a sheet, whose window is
+    /// the sheet's, placed where the sheet draws them over the scene's
+    /// window.
+    @Test
+    func aSheetsScrollViewListsItsRows() async throws {
+        let display = try await TestDisplay.get()
+        let scene = ShotScene(
+            id: "a sheet with rows",
+            size: CGSize(width: 600, height: 400),
+            frame: .window(title: "Shot")
+        ) {
+            ShotStage(
+                Color.clear.sheet(isPresented: .constant(true)) {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(1...3, id: \.self) { row in
+                                Text("Sheet row \(row)").frame(height: 20)
+                            }
+                        }
+                    }
+                    .frame(width: 300, height: 120)
+                },
+                isDrawn: { $0.window?.attachedSheet != nil }
+            )
+        }
+        let capture = try await render(scene, on: display)
+        let rows = capture.elements.elements.compactMap(\.label)
+            .filter { $0.hasPrefix("Sheet row ") }
+        #expect(rows == ["Sheet row 1", "Sheet row 2", "Sheet row 3"])
+        #expect(capture.elements.clips.count == 1)
+    }
+
     /// A window the scene's own teardown leaves up fails the scene that left
     /// it, and is closed, so that no later capture draws it.
     @Test
