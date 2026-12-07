@@ -234,22 +234,28 @@ fn mean(difference: [u8; 3]) -> f64 {
     difference.iter().map(|&d| f64::from(d)).sum::<f64>() / 3.0
 }
 
-/// Whether the pictures of the cells differ only by a residual
-/// ([`EDGE_LEVELS`], [`RESIDUAL_LEVELS`], `Placed::difference`). Compares
-/// every pixel of the board's picture in the cells.
-fn residual(board: &Side, shot: &Placed, cells: &[(usize, usize)]) -> bool {
+/// Whether a pixel's difference is more than two edges one pixel apart give.
+fn past(difference: [u8; 3]) -> bool {
+    difference.iter().any(|&d| d > EDGE_LEVELS)
+}
+
+/// Whether <differences>, one for each pixel compared, are only a residual:
+/// none is `past`, and they average [`RESIDUAL_LEVELS`] or fewer.
+fn alike(mut differences: impl Iterator<Item = [u8; 3]>) -> bool {
     let (mut levels, mut count) = (0.0, 0_u32);
-    for point in points(board, cells) {
-        let Some(difference) = shot.difference(board, point) else {
-            continue;
-        };
-        if difference.iter().any(|&d| d > EDGE_LEVELS) {
-            return false;
-        }
+    differences.all(|difference| {
         levels += mean(difference);
         count += 1;
-    }
-    count > 0 && levels / f64::from(count) <= RESIDUAL_LEVELS
+        !past(difference)
+    }) && count > 0
+        && levels / f64::from(count) <= RESIDUAL_LEVELS
+}
+
+/// Whether the pictures of the cells differ only by a residual
+/// ([`alike`], `Placed::difference`). Compares every pixel of the board's
+/// picture in the cells.
+fn residual(board: &Side, shot: &Placed, cells: &[(usize, usize)]) -> bool {
+    alike(points(board, cells).filter_map(|point| shot.difference(board, point)))
 }
 
 /// Whether the shot <now> differs from the board in the cells where the shot
@@ -272,34 +278,23 @@ pub(super) fn differs_more(
 }
 
 /// Whether the shots <now> and <base> draw the area <at> of the window alike
-/// ([`EDGE_LEVELS`], [`RESIDUAL_LEVELS`]), each read at the same place of its
-/// picture.
+/// ([`alike`]), each read at the same place of its picture.
 pub(super) fn drawn_alike(now: &Side, base: &Side, at: Bounds) -> bool {
     let span = |from: f64, length: f64| {
         (from * now.scale).floor() as i64..((from + length) * now.scale).ceil() as i64
     };
-    let (mut levels, mut count) = (0.0, 0_u32);
-    for y in span(at.y, at.height) {
-        for x in span(at.x, at.width) {
-            let Some(difference) = apart((now.picture, (x, y)), (base.picture, (x, y))) else {
-                continue;
-            };
-            if difference.iter().any(|&d| d > EDGE_LEVELS) {
-                return false;
-            }
-            levels += mean(difference);
-            count += 1;
-        }
-    }
-    count > 0 && levels / f64::from(count) <= RESIDUAL_LEVELS
+    alike(span(at.y, at.height).flat_map(|y| {
+        span(at.x, at.width)
+            .filter_map(move |x| apart((now.picture, (x, y)), (base.picture, (x, y))))
+    }))
 }
 
 /// Whether the cells of the shot <now> hold what the shot <base> drew up to
 /// [`SHIFT_POINTS`] away, and are no farther from the board than that content
 /// was where <base> drew it. Some one shift, across or down by whole pixels,
-/// gives every pixel of the cells: each is alike ([`EDGE_LEVELS`]) the base's
-/// pixel at that shift or at its own place, which content that did not move
-/// has, and those distances average [`RESIDUAL_LEVELS`] or fewer.
+/// gives every pixel of the cells: each is the base's pixel at its own place,
+/// which content that did not move has, or else at that shift, and those
+/// distances are a residual ([`alike`]).
 fn only_moved(board: &Side, now: &Placed, base: &Placed, cells: &[(usize, usize)]) -> bool {
     let reach = (SHIFT_POINTS * now.shot.scale) as i64;
     (1..=reach)
@@ -317,39 +312,36 @@ fn moved_by(
     (across, down): (i64, i64),
 ) -> bool {
     let scale = now.shot.scale;
-    let (mut levels, mut differs, mut had, mut count) = (0.0, 0.0, 0.0, 0_u32);
-    for point in points(board, cells) {
-        let Some(difference) = now.difference(board, point) else {
-            continue;
+    // How far <now> and the base's content are from the board, over the cells.
+    let (mut differs, mut had, mut count) = (0.0, 0.0, 0_u32);
+    let content = points(board, cells).filter_map(|point| {
+        let difference = now.difference(board, point)?;
+        let [_, here] = pixels_at(board, now.shot, now.offset, now.window, point)?;
+        let read = |at: (i64, i64)| {
+            let change = apart((now.shot.picture, here), (base.shot.picture, at))?;
+            Some((at, change))
         };
-        let Some([_, here]) = pixels_at(board, now.shot, now.offset, now.window, point) else {
-            continue;
-        };
-        let there = (here.0 + across, here.1 + down);
-        let from = |at| apart((now.shot.picture, here), (base.shot.picture, at));
-        let alike = |d: &[u8; 3]| d.iter().all(|&d| d <= EDGE_LEVELS);
-        let Some(change) = [from(there), from(here)]
+        // The base's pixel at the same place, unless the one at the shift is
+        // nearer: a tie is content that did not move.
+        let (from, change) = [read(here), read((here.0 + across, here.1 + down))]
             .into_iter()
             .flatten()
-            .filter(alike)
-            .map(mean)
-            .reduce(f64::min)
-        else {
-            return false;
-        };
-        // The point of the board's frame where the base's shot has the pixel
-        // <there>.
+            .min_by(|(_, a), (_, b)| {
+                (past(*a), mean(*a))
+                    .partial_cmp(&(past(*b), mean(*b)))
+                    .expect("means are finite")
+            })?;
+        // The point of the board's frame where the base's shot has that pixel.
         let source = (
-            (there.0 as f64 + 0.5) / scale - base.offset.0,
-            (there.1 as f64 + 0.5) / scale - base.offset.1,
+            (from.0 as f64 + 0.5) / scale - base.offset.0,
+            (from.1 as f64 + 0.5) / scale - base.offset.1,
         );
-        levels += change;
         differs += mean(difference);
         had += base.difference(board, source).map_or(0.0, mean);
         count += 1;
-    }
-    let count = f64::from(count);
-    count > 0.0 && levels / count <= RESIDUAL_LEVELS && (differs - had) / count <= RESIDUAL_LEVELS
+        Some(change)
+    });
+    alike(content) && (differs - had) / f64::from(count) <= RESIDUAL_LEVELS
 }
 
 /// `differs_more` for content judged where it is.
@@ -360,7 +352,6 @@ fn differs_more_in_place(
     cells: &[(usize, usize)],
 ) -> bool {
     let (mut added, mut count) = (0.0, 0_u32);
-    let past = |difference: [u8; 3]| difference.iter().any(|&d| d > EDGE_LEVELS);
     for point in points(board, cells) {
         let Some(difference) = now.difference(board, point) else {
             continue;

@@ -316,10 +316,15 @@ fn an_area_the_board_marks_as_not_in_the_shot_is_left_out() {
     );
 }
 
-/// Whether a shot of <now> differs from a board of <board> where a base shot
-/// of <base> did not, all of them 32 pt square at two pixels to the point,
-/// each given as its white squares.
-fn new_since(board: &[(u32, u32, u32)], base: &[(u32, u32, u32)], now: &[(u32, u32, u32)]) -> bool {
+/// Whether a shot of <now> differs in <cells> from a board of <board> where a
+/// base shot of <base> did not, all of them 32 pt square at two pixels to the
+/// point, each given as its white squares.
+fn new_since_in(
+    cells: &[(usize, usize)],
+    board: &[(u32, u32, u32)],
+    base: &[(u32, u32, u32)],
+    now: &[(u32, u32, u32)],
+) -> bool {
     let [board, base, now] = [board, base, now].map(|squares| picture(64, 64, squares));
     let (board, base, now) = (
         side(&[], &board, 2.0),
@@ -331,12 +336,12 @@ fn new_since(board: &[(u32, u32, u32)], base: &[(u32, u32, u32)], now: &[(u32, u
         offset: (0.0, 0.0),
         window: None,
     };
-    differs_more(
-        &board,
-        &placed(&now),
-        &placed(&base),
-        &[(0, 0), (1, 0), (0, 1), (1, 1)],
-    )
+    differs_more(&board, &placed(&now), &placed(&base), cells)
+}
+
+/// `new_since_in` over the whole picture.
+fn new_since(board: &[(u32, u32, u32)], base: &[(u32, u32, u32)], now: &[(u32, u32, u32)]) -> bool {
+    new_since_in(&[(0, 0), (1, 0), (0, 1), (1, 1)], board, base, now)
 }
 
 #[test]
@@ -359,4 +364,18 @@ fn content_that_moved_off_the_place_where_it_matched_the_board_is_new() {
 #[test]
 fn content_farther_away_than_a_few_points_is_new() {
     assert!(new_since(&[], &[(20, 44, 12)], &[(20, 20, 12)]));
+}
+
+#[test]
+fn a_difference_beside_pixels_that_stayed_does_not_excuse_a_move_off_the_board() {
+    // Below the cells the board draws a square that neither shot has. The
+    // pixels above it stayed, so it says nothing of the square that moved off
+    // its place.
+    let below = (16, 32, 32);
+    assert!(new_since_in(
+        &[(0, 0), (1, 0)],
+        &[(4, 15, 8), below],
+        &[(4, 15, 8)],
+        &[(4, 10, 8)],
+    ));
 }
