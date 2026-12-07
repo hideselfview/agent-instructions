@@ -256,25 +256,26 @@ The spec uses these words:
   records.
 - `builds replay` runs the jobs that every project's store recorded over a span
   of local time through builds' own admission code, on simulated hosts, under
-  today's rule or another rule that it names, and prints for each host the share
-  of its cores in use while work waited for it, the time its jobs waited, the
-  time jobs waited for it by reason, how much longer crowding made their CPU
-  work take, and when its last job ended, each beside what the record shows. The
-  simulated hosts have each host's cores, its memory as builds reads it now, and
-  the work outside builds that each host's CPU samples show. Each job asks for
-  its cores when its record says. The next step of an app build, and the next
-  cargo run in an agent's worktree, ask the recorded gap after the job before
-  them ended. A job uses the CPU time its record shows, and a job whose tools
-  take a core count, such as cargo or xcodebuild, keeps no more cores busy than
-  its tools get. Every other rule makes one or more of these changes to today's
-  rule: each job books another percentile of its measured runs, from the median
-  to 9 of every 10; no job keeps off a host that a job ahead of it waits for; a
-  job whose tools take a core count starts on 2 or more free cores of a host, up
-  to its booking; a job goes to the host with the largest share of its cores
-  free; or a running job's reservation follows the cores its processes keep
-  busy, interval by interval. The replay ends with a table of each rule's waits,
-  the longest wait of one job, each host's CPU use while work waited for it,
-  slowdown and last end. A replay changes no rule that builds runs.
+  today's rule or each other rule that it names, all on one reading of the
+  hosts, and prints for each host the share of its cores in use while work
+  waited for it, the time its jobs waited, the time jobs waited for it by
+  reason, how much longer crowding made their CPU work take, and when its last
+  job ended, each beside what the record shows. The simulated hosts have each
+  host's cores, its memory as builds reads it now, and the work outside builds
+  that each host's CPU samples show. Each job asks for its cores when its record
+  says. The next step of an app build, and the next cargo run in an agent's
+  worktree, ask the recorded gap after the job before them ended. A job uses the
+  CPU time its record shows, and a job whose tools take a core count, such as
+  cargo or xcodebuild, keeps no more cores busy than its tools get. Every other
+  rule makes one or more of these changes to today's rule: each job books
+  another percentile of its measured runs, from the median to 9 of every 10; no
+  job keeps off a host that a job ahead of it waits for; a job whose tools take
+  a core count starts on 2 or more free cores of a host, up to its booking; a
+  job goes to the host with the largest share of its cores free; or a running
+  job's reservation follows the cores its processes keep busy, interval by
+  interval. The replay ends with a table of each rule's waits, the longest wait
+  of one job, each host's CPU use while work waited for it, slowdown and last
+  end. A replay changes no rule that builds runs.
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build
