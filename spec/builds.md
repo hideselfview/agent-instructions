@@ -470,6 +470,11 @@ The spec uses these words:
   pixels that stayed the same passes. A pixel stayed the same when it matches
   the base's shot at the same place of the picture, or at the same place against
   the board, since the two shots can align with the board differently.
+- Content that only moved is not new. An area passes when its pixels are the
+  base's shot's, each at its own place or at one shift of up to 4 pt across or
+  down, and the area differs from the board no more than that content did where
+  the base's shot drew it. Content that comes into view from past an edge, which
+  the base's shot did not draw, is new.
 - When the branch changes a scene's board, the run compares the base's shot with
   the branch's board and judges the branch's findings and warnings against that
   comparison, so a difference that both shots have from the new board passes.

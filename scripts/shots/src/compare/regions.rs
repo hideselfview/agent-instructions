@@ -21,6 +21,9 @@ use crate::shots::{Bounds, Element, Picture, Role};
 pub(super) const EDGE_LEVELS: u8 = 48;
 /// The mean difference, in levels, of a region that is alike.
 pub(super) const RESIDUAL_LEVELS: f64 = 2.0;
+/// How far, in points, content may be from where the before run's shot drew it
+/// and still count as the same content, moved.
+pub(super) const SHIFT_POINTS: f64 = 4.0;
 
 /// A marked area of the board's frame, in points.
 #[derive(Debug, Clone, PartialEq)]
@@ -257,8 +260,77 @@ fn residual(board: &Side, shot: &Placed, cells: &[(usize, usize)]) -> bool {
 /// more than [`EDGE_LEVELS`] from the board where the base's was within them
 /// and the shot changed by more than them, or when what the pixels add passes
 /// [`RESIDUAL_LEVELS`] on average. Where the base's shot gives no pixel, all
-/// of <now>'s difference is new.
+/// of <now>'s difference is new. Cells that differ more in these terms do not
+/// when their content only moved (`only_moved`).
 pub(super) fn differs_more(
+    board: &Side,
+    now: &Placed,
+    base: &Placed,
+    cells: &[(usize, usize)],
+) -> bool {
+    differs_more_in_place(board, now, base, cells) && !only_moved(board, now, base, cells)
+}
+
+/// Whether the cells of the shot <now> hold what the shot <base> drew up to
+/// [`SHIFT_POINTS`] away, and are no farther from the board than that content
+/// was where <base> drew it. Some one shift, across or down by whole pixels,
+/// gives every pixel of the cells: each is alike ([`EDGE_LEVELS`]) the base's
+/// pixel at that shift or at its own place, which content that did not move
+/// has, and those distances average [`RESIDUAL_LEVELS`] or fewer.
+fn only_moved(board: &Side, now: &Placed, base: &Placed, cells: &[(usize, usize)]) -> bool {
+    let reach = (SHIFT_POINTS * now.shot.scale) as i64;
+    (1..=reach)
+        .flat_map(|by| [(0, by), (0, -by), (by, 0), (-by, 0)])
+        .any(|shift| moved_by(board, now, base, cells, shift))
+}
+
+/// `only_moved` for the one <shift>, in pixels from a place of <now> to the
+/// place where <base> drew its content.
+fn moved_by(
+    board: &Side,
+    now: &Placed,
+    base: &Placed,
+    cells: &[(usize, usize)],
+    (across, down): (i64, i64),
+) -> bool {
+    let scale = now.shot.scale;
+    let (mut levels, mut differs, mut had, mut count) = (0.0, 0.0, 0.0, 0_u32);
+    for point in points(board, cells) {
+        let Some(difference) = now.difference(board, point) else {
+            continue;
+        };
+        let Some([_, here]) = pixels_at(board, now.shot, now.offset, now.window, point) else {
+            continue;
+        };
+        let there = (here.0 + across, here.1 + down);
+        let from = |at| apart((now.shot.picture, here), (base.shot.picture, at));
+        let alike = |d: &[u8; 3]| d.iter().all(|&d| d <= EDGE_LEVELS);
+        let Some(change) = [from(there), from(here)]
+            .into_iter()
+            .flatten()
+            .filter(alike)
+            .map(mean)
+            .reduce(f64::min)
+        else {
+            return false;
+        };
+        // The point of the board's frame where the base's shot has the pixel
+        // <there>.
+        let source = (
+            (there.0 as f64 + 0.5) / scale - base.offset.0,
+            (there.1 as f64 + 0.5) / scale - base.offset.1,
+        );
+        levels += change;
+        differs += mean(difference);
+        had += base.difference(board, source).map_or(0.0, mean);
+        count += 1;
+    }
+    let count = f64::from(count);
+    count > 0.0 && levels / count <= RESIDUAL_LEVELS && (differs - had) / count <= RESIDUAL_LEVELS
+}
+
+/// `differs_more` for content judged where it is.
+fn differs_more_in_place(
     board: &Side,
     now: &Placed,
     base: &Placed,

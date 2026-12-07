@@ -7,7 +7,8 @@
 //! findings or warnings of the scene do not cover (`Against::Worse`;
 //! warnings.rs says which warning covers which). A region warning is judged
 //! by its pixels instead: it is new when the shot differs from the board
-//! where the before run's shot did not (compare/regions.rs `differs_more`).
+//! where the before run's shot did not, unless its content only moved
+//! (compare/regions.rs `differs_more`).
 //! A moved or resized warning of an element whose box is where the before
 //! run's shot has it in the window is not new, however far each shot's frame
 //! sits from the board's.
