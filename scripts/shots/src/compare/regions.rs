@@ -1,13 +1,15 @@
-//! Regions: what neither element list holds (icons, dividers) and the image
-//! elements, compared as pictures. A grid over the aligned pictures outside
-//! the text and control boxes; a cell whose mean difference passes the
-//! tolerance is marked, and neighbouring marked cells merge into rectangles.
+//! Regions: what the text checks do not compare (icons, dividers, images and
+//! what a control draws inside its box), compared as pictures. A grid over the
+//! aligned pictures outside the boxes of the texts those checks compare; a
+//! cell whose mean difference passes the tolerance is marked, and neighbouring
+//! marked cells merge into rectangles.
 
 use super::colour::{Lab, Rgb, delta_e, pixel};
 use super::components::components;
+use super::normalize::entries;
 use super::window::Window;
 use super::{DELTA_E_TOLERANCE, PictureSide, REGION_CELL, Side};
-use crate::shots::{Bounds, Element, Picture};
+use crate::shots::{Bounds, Element, Picture, Role};
 
 /// A marked region is alike when no pixel of it is more than this many
 /// levels (a channel's level is 0 to 255) outside the range of the other
@@ -36,11 +38,14 @@ fn meets(bounds: Bounds, x: f64, y: f64) -> bool {
         && bounds.y + bounds.height > y
 }
 
-/// The boxes of the elements whose pictures other checks cover, in the
-/// frame of the list's own picture.
-fn covered(list: &[Element], offset: (f64, f64)) -> Vec<Bounds> {
-    list.iter()
-        .filter(|e| e.role == crate::shots::Role::Text || e.role.is_control())
+/// The boxes of the texts of `list` that the text checks compare, moved back
+/// by `offset`: the text [`entries`], which leave out a text with no words and
+/// a text inside a named control.
+fn texts(list: &[Element], offset: (f64, f64)) -> Vec<Bounds> {
+    entries(list)
+        .into_iter()
+        .filter(|entry| entry.kind == Role::Text)
+        .map(|entry| &list[entry.index])
         .map(|e| Bounds {
             x: e.bounds.x - offset.0,
             y: e.bounds.y - offset.1,
@@ -192,16 +197,17 @@ fn residual(
     count > 0 && levels / f64::from(count) <= RESIDUAL_LEVELS
 }
 
-/// The regions where the pictures differ outside the covered boxes.
+/// The regions where the pictures differ outside the compared texts and the
+/// areas one side's picture alone draws.
 pub(super) fn regions(
     board: &Side,
     shot: &Side,
     offset: (f64, f64),
     window: Option<&Window>,
 ) -> Vec<Region> {
-    let covers: Vec<Bounds> = covered(board.elements, (0.0, 0.0))
+    let left_out: Vec<Bounds> = texts(board.elements, (0.0, 0.0))
         .into_iter()
-        .chain(covered(shot.elements, offset))
+        .chain(texts(shot.elements, offset))
         .chain(board.unshot.iter().copied())
         .chain(shot.unshot.iter().map(|b| Bounds {
             x: b.x - offset.0,
@@ -217,7 +223,7 @@ pub(super) fn regions(
     for (row, cells) in marked.iter_mut().enumerate() {
         for (column, cell) in cells.iter_mut().enumerate() {
             let (x, y) = (column as f64 * REGION_CELL, row as f64 * REGION_CELL);
-            if covers.iter().any(|b| meets(*b, x, y)) {
+            if left_out.iter().any(|b| meets(*b, x, y)) {
                 continue;
             }
             *cell =

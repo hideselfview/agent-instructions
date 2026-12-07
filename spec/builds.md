@@ -453,6 +453,10 @@ The spec uses these words:
   board. For each new warning the run names the scene, the warning and the base
   commit it compared with. A scene the branch adds lists its findings and
   warnings without failing.
+- The checker also compares each shot's picture with its board's and warns for
+  each area where they differ, including what a button, field or other control
+  shows inside its box, such as a placeholder or an icon. The picture comparison
+  leaves out each text that the checker compares as an element of its own.
 - A run that a new warning fails says how to record whether that kind of warning
   in that scene is real (it should be a finding) or noise (the checker should
   not warn), with `builds shots warning-call`. builds keeps each call, with the

@@ -181,25 +181,68 @@ fn cells_apart_are_separate_regions() {
     assert_eq!(found.len(), 2);
 }
 
+/// An element of `role` whose box is the square of `size` at (`at`, `at`).
+fn boxed(role: Role, at: f64, size: f64) -> Element {
+    let mut boxed = element(role, Some("Go"), None);
+    boxed.bounds = Bounds {
+        x: at,
+        y: at,
+        width: size,
+        height: size,
+    };
+    boxed
+}
+
 #[test]
-fn a_difference_inside_a_text_or_control_box_is_left_to_the_other_checks() {
+fn a_difference_inside_a_control_with_no_text_there_marks_its_region() {
     let board = picture(64, 64, &[(20, 20, 8)]);
     let shot = picture(64, 64, &[]);
-    let mut label = element(Role::Button, Some("Go"), None);
-    label.bounds = Bounds {
-        x: 10.0,
-        y: 10.0,
-        width: 40.0,
-        height: 40.0,
-    };
-    let list = [label];
+    for role in [Role::Button, Role::Field] {
+        let list = [boxed(role, 0.0, 64.0)];
+        let found = regions(
+            &side(&list, &board, 1.0),
+            &side(&list, &shot, 1.0),
+            (0.0, 0.0),
+            None,
+        );
+        assert_eq!(found.len(), 1, "{role:?}: {found:?}");
+    }
+}
+
+#[test]
+fn a_difference_inside_a_text_box_in_a_control_is_left_to_the_text_checks() {
+    let board = picture(64, 64, &[(20, 20, 8), (50, 50, 8)]);
+    let shot = picture(64, 64, &[]);
+    let list = [
+        boxed(Role::Button, 0.0, 64.0),
+        boxed(Role::Text, 18.0, 12.0),
+    ];
     let found = regions(
         &side(&list, &board, 1.0),
         &side(&list, &shot, 1.0),
         (0.0, 0.0),
         None,
     );
-    assert!(found.is_empty());
+    let [only] = found.as_slice() else {
+        panic!("one region, away from the text: {found:?}");
+    };
+    assert_eq!((only.bounds.x, only.bounds.y), (48.0, 48.0));
+}
+
+#[test]
+fn a_text_folded_into_a_named_control_is_compared() {
+    let board = picture(64, 64, &[(20, 20, 8)]);
+    let shot = picture(64, 64, &[]);
+    let mut text = boxed(Role::Text, 18.0, 12.0);
+    text.parent = Some(0);
+    let list = [boxed(Role::Button, 0.0, 64.0), text];
+    let found = regions(
+        &side(&list, &board, 1.0),
+        &side(&list, &shot, 1.0),
+        (0.0, 0.0),
+        None,
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
 }
 
 #[test]
