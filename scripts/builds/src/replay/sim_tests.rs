@@ -138,6 +138,30 @@ fn the_line_keeps_a_later_job_off_the_cores_a_job_ahead_waits_for() {
     assert_eq!(starts(&replay), [0, 100_000, 110_000]);
 }
 
+/// The later job waits for the line while the job ahead keeps the host's
+/// free cores, then for the cores while that job runs on all of them.
+#[test]
+fn a_job_waits_in_the_replay_for_the_reason_of_the_lines_last_look() {
+    let replay = run(
+        &[host("local", 4, 32 * GB)],
+        &one_waits_for_the_whole_host(),
+        Rule::LIVE,
+    )
+    .unwrap();
+    let waited = |reason, ms| Waited {
+        host: "local".to_string(),
+        reason,
+        ms,
+    };
+    assert_eq!(
+        replay.jobs[2].waits,
+        [
+            waited(WaitReason::Cores, 10_000),
+            waited(WaitReason::Line, 98_000)
+        ]
+    );
+}
+
 #[test]
 fn without_the_line_clause_a_later_job_takes_the_free_cores() {
     let rule = Rule {

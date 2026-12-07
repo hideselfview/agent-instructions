@@ -257,19 +257,20 @@ The spec uses these words:
 - `builds replay` runs the jobs that every project's store recorded over a span
   of local time through builds' own admission code, on simulated hosts, under
   today's rule or another rule that it names, and prints for each host the share
-  of its cores in use while work waited for it, the time its jobs waited, how
-  much longer crowding made their CPU work take, and when its last job ended,
-  each beside what the record shows. The simulated hosts have each host's cores,
-  its memory as builds reads it now, and the work outside builds that each
-  host's CPU samples show. Each job asks for its cores when its record says. The
-  next step of an app build, and the next cargo run in an agent's worktree, ask
-  the recorded gap after the job before them ended. A job uses the CPU time its
-  record shows, and a job whose tools take a core count, such as cargo or
-  xcodebuild, keeps no more cores busy than its tools get. The other rules are:
-  no job keeps off a host that a job ahead of it waits for; a job whose tools
-  take a core count starts on 2 or more free cores of a host, up to its booking;
-  and each job books the median of its measured runs instead of 9 of every 10. A
-  replay changes no rule that builds runs.
+  of its cores in use while work waited for it, the time its jobs waited, the
+  time jobs waited for it by reason, how much longer crowding made their CPU
+  work take, and when its last job ended, each beside what the record shows. The
+  simulated hosts have each host's cores, its memory as builds reads it now, and
+  the work outside builds that each host's CPU samples show. Each job asks for
+  its cores when its record says. The next step of an app build, and the next
+  cargo run in an agent's worktree, ask the recorded gap after the job before
+  them ended. A job uses the CPU time its record shows, and a job whose tools
+  take a core count, such as cargo or xcodebuild, keeps no more cores busy than
+  its tools get. The other rules are: no job keeps off a host that a job ahead
+  of it waits for; a job whose tools take a core count starts on 2 or more free
+  cores of a host, up to its booking; and each job books the median of its
+  measured runs instead of 9 of every 10. A replay changes no rule that builds
+  runs.
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build

@@ -1614,9 +1614,11 @@ REPLAY
 store recorded between two local times through builds' own admission code, on
 simulated hosts, and prints for each host what the record shows beside what the
 replay gives: the share of its cores in use while work waited for it, the time
-its jobs waited, how much longer crowding made their CPU work take, and when
-its last job ended. builds reads each host's cores and memory now. A replay
-changes nothing that builds runs.
+its jobs waited, the time jobs waited for it by reason (cores, memory, windows,
+gradle, device, line, lock or paused, as builds records each wait), how much
+longer crowding made their CPU work take, and when its last job ended. builds
+reads each host's cores and memory now. A replay changes nothing that builds
+runs.
 
   {replay}
       Replays the span under each rule that --rule names, or under live

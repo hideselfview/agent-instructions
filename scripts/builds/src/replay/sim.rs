@@ -22,13 +22,17 @@
 //! outside builds that the host's CPU samples show (`Host::background`):
 //! when they would keep more cores busy than that work leaves, each runs
 //! slower by the same share.
+//!
+//! Each tick a job waits counts, for each of its hosts, for the reason the
+//! line's last look gave (reservations.rs `WaitReason`), as the live wait
+//! counts the time from one look to the next.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::fail::Result;
 use crate::reservations::{
     self, Around, Booking, Capacity, Decision, DeviceNow, Held, HostMemory, HostNow, Ledger, Named,
-    Priority, Request, Rule, Standing, Taken, Taker, Things, Use, Waiter,
+    Priority, Request, Rule, Standing, Taken, Taker, Things, Use, WaitReason, Waited, Waiter,
 };
 
 /// How far the simulated clock moves at a time.
@@ -139,6 +143,8 @@ pub struct Ran {
     /// its host's cores to itself.
     pub busy_ms: f64,
     pub alone_ms: f64,
+    /// What it waited for, by host and then reason.
+    pub waits: Vec<Waited>,
 }
 
 impl Ran {
@@ -177,11 +183,16 @@ struct Device {
 }
 
 /// A job in line.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct InLine {
     job: usize,
     asked_ms: i64,
     number: u64,
+    /// The reason it waits for each of its hosts, as the line's last look
+    /// found; empty before its first look.
+    reasons: Vec<(String, WaitReason)>,
+    /// The time it has waited, by host and reason.
+    waited: BTreeMap<(String, WaitReason), u64>,
 }
 
 /// A job that holds its cores.
@@ -189,6 +200,8 @@ struct InLine {
 struct Holding {
     job: usize,
     asked_ms: i64,
+    /// What it waited for (`Ran::waits`).
+    waits: Vec<Waited>,
     started_ms: i64,
     host: String,
     cores: u32,
@@ -402,6 +415,8 @@ impl Sim<'_> {
                     job,
                     asked_ms: *at,
                     number: self.joined,
+                    reasons: Vec::new(),
+                    waited: BTreeMap::new(),
                 });
             }
         }
@@ -576,12 +591,19 @@ impl Sim<'_> {
                     self.start(index, (host, cores, tools), device);
                     return Ok(true);
                 }
-                Decision::Waits { shut_down, .. } => {
+                Decision::Waits {
+                    reasons, shut_down, ..
+                } => {
                     if let Some((host, device)) = shut_down.first() {
                         let (host, device) = (host.name().to_string(), device.name.clone());
                         drop(now);
                         self.shut_down(&host, &device);
                         return Ok(true);
+                    }
+                    drop(now);
+                    if let Some(in_line) = self.line.iter_mut().find(|in_line| in_line.job == index)
+                    {
+                        in_line.reasons = reasons;
                     }
                 }
             }
@@ -624,6 +646,11 @@ impl Sim<'_> {
         self.holding.push(Holding {
             job: index,
             asked_ms: in_line.asked_ms,
+            waits: in_line
+                .waited
+                .into_iter()
+                .map(|((host, reason), ms)| Waited { host, reason, ms })
+                .collect(),
             started_ms: self.now,
             host,
             cores,
@@ -660,6 +687,11 @@ impl Sim<'_> {
             .iter()
             .flat_map(|in_line| self.jobs[in_line.job].hosts.iter().cloned())
             .collect();
+        for in_line in &mut self.line {
+            for key in &in_line.reasons {
+                *in_line.waited.entry(key.clone()).or_default() += TICK_MS as u64;
+            }
+        }
         for host in self.hosts {
             let name = &host.capacity.host;
             let cores = f64::from(host.capacity.cores);
@@ -737,6 +769,7 @@ impl Sim<'_> {
                 .push(follower);
         }
         self.ran[holding.job] = Some(Ran {
+            waits: holding.waits,
             asked_ms: holding.asked_ms,
             started_ms: holding.started_ms,
             ended_ms: self.now,
