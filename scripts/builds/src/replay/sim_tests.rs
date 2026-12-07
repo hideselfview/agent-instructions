@@ -165,7 +165,6 @@ fn a_job_that_starts_short_runs_at_the_cores_its_tools_get() {
     ];
     let replay = run(&[host("local", 4, 32 * GB)], &jobs, rule).unwrap();
     assert_eq!(starts(&replay), [0, 1_000]);
-    assert_eq!(replay.jobs[1].cores, 2);
     assert_eq!(replay.jobs[1].ended_ms, 21_000);
 }
 

@@ -135,7 +135,6 @@ pub struct Ran {
     pub started_ms: i64,
     pub ended_ms: i64,
     pub host: String,
-    pub cores: u32,
     /// How long its CPU work took, and how long it would have taken with
     /// its host's cores to itself.
     pub busy_ms: f64,
@@ -742,7 +741,6 @@ impl Sim<'_> {
             started_ms: holding.started_ms,
             ended_ms: self.now,
             host: holding.host,
-            cores: holding.cores,
             busy_ms: holding.busy_ms,
             alone_ms: holding.alone_ms,
         });
