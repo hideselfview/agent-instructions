@@ -16,6 +16,7 @@ fn record(places: &Places, project: &str, started_at: i64, steps: Vec<(&str, Ste
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     drop(crate::db::open(&path, crate::db::Make::Allowed).unwrap());
     let run = RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at,
         repo: "bae".to_string(),
         lane: Lane::IOS,

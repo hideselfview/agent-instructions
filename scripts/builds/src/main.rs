@@ -23,6 +23,7 @@ mod app_build;
 mod app_build_base_misses;
 mod app_build_bases;
 mod app_build_commit;
+mod app_build_purpose;
 mod app_build_requested_commit;
 mod app_build_reused_shots;
 mod app_build_step_failure;

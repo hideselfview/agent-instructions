@@ -150,6 +150,7 @@ pub struct StepRecord {
 /// One lane's run, as `record` writes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunRecord {
+    pub purpose: crate::app_build_purpose::Purpose,
     /// When it joined the lane's queue, seconds since 1970.
     pub started_at: i64,
     pub repo: String,
@@ -407,6 +408,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
             .context(what)?;
         }
     }
+    crate::app_build_purpose::record(&tx, id, run.purpose).context(what)?;
     crate::app_build_step_failure::record(&tx, id, &run.steps)?;
     crate::app_build_step_shots::record(&tx, id, &run.steps)?;
     crate::app_build_step_usage::record(&tx, id, &run.steps)?;
@@ -489,6 +491,7 @@ pub fn read_run(
     };
     let lane = lane_of(&repo, &lane)?;
     let mut run = RunRecord {
+        purpose: crate::app_build_purpose::read(&conn, id).context(what)?,
         started_at,
         repo,
         lane,
@@ -688,7 +691,8 @@ fn passed_steps(conn: &Connection, id: i64, path: &Path) -> Result<Vec<String>> 
 /// The shots prefixes that app builds of <repo>'s <lane> ran to a verdict or
 /// reused, when asked for <named> or targeting one of <commits>. A run that
 /// checked out its commit counts only what it ran there: its steps at the
-/// merge base name the scenes it needed a run to compare with. The target
+/// merge base name the scenes it needed a run to compare with. A picture
+/// build (app_build_purpose.rs) counts nothing. The target
 /// matches even if the run ended before reaching its checkout.
 /// Counts runs that started at or after <since> (seconds since 1970),
 /// whatever their outcome, in the database open as <conn> at <path>.
@@ -722,6 +726,7 @@ pub fn shots_ran(
                  LEFT JOIN app_build_requested_commit q ON q.run_id = r.id
                  WHERE r.repo = ?2 AND r.lane = ?3 AND r.started_at >= ?6
                    AND (s.at_merge_base IS NOT 1 OR c.built_commit IS NULL)
+                   AND r.id NOT IN (SELECT run_id FROM app_build_picture_runs)
                    AND {matches_branch}
                  ORDER BY s.name"
             )

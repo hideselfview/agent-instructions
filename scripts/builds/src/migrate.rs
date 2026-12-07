@@ -53,13 +53,17 @@ const BEFORE_JUDGE_VERDICT_STAMP: i64 = 1_085_492_518;
 /// The stamp of the schema before builds recorded the calls on shot warnings.
 const BEFORE_SHOT_WARNING_CALL_STAMP: i64 = 1_764_680_597;
 
+/// The stamp of the schema before builds recorded which app builds make
+/// pictures.
+const BEFORE_PICTURE_RUN_STAMP: i64 = 1_391_490_172;
+
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
 /// move from the schema before it, since every store carries that stamp: the
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 1_391_490_172;
+const SCHEMA_STAMP: i64 = 130_531_711;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -68,7 +72,8 @@ const SCHEMA_STAMP: i64 = 1_391_490_172;
 const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves.
-const STAMPS: [i64; 11] = [
+const STAMPS: [i64; 12] = [
+    BEFORE_PICTURE_RUN_STAMP,
     BEFORE_SHOT_WARNING_CALL_STAMP,
     BEFORE_JUDGE_VERDICT_STAMP,
     BEFORE_KEPT_OPEN_FINDING_STAMP,
@@ -144,41 +149,48 @@ pub fn move_store(path: &Path) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .sql()?;
-    // Every older store lacks the calls on shot warnings, and a store of the
-    // schema before them lacks only those.
-    if found != BEFORE_SHOT_WARNING_CALL_STAMP && found != BEFORE_JUDGE_VERDICT_STAMP {
-        if found != BEFORE_CARGO_RUN_USAGE_STAMP {
-            if found != BEFORE_STEP_WORK_STAMP {
-                if found != BEFORE_HOST_USAGE_STAMP {
-                    if found != BEFORE_OVER_CAP_STAMP {
-                        if found != BEFORE_COORDINATOR_STAMP {
-                            if found == BEFORE_KEPT_OPEN_FINDING_STAMP {
-                                tx.execute_batch(db::REVIEW_KEPT_OPEN_FINDING_PART).sql()?;
-                            }
-                            // Every store from before the step usage tables has the table
-                            // of each step's peak memory and the column of each step's CPU
-                            // time, which the step usage tables replace.
-                            if found != BEFORE_STEP_USAGE_STAMP {
-                                tx.execute_batch("DROP TABLE app_build_step_peaks;").sql()?;
-                                tx.execute_batch("ALTER TABLE app_build_steps DROP COLUMN cpu_ms;")
+    // Every older store lacks the picture builds, and a store of the schema
+    // before them lacks only those.
+    if found != BEFORE_PICTURE_RUN_STAMP {
+        // Every older store lacks the calls on shot warnings, and a store of the
+        // schema before them lacks only those.
+        if found != BEFORE_SHOT_WARNING_CALL_STAMP && found != BEFORE_JUDGE_VERDICT_STAMP {
+            if found != BEFORE_CARGO_RUN_USAGE_STAMP {
+                if found != BEFORE_STEP_WORK_STAMP {
+                    if found != BEFORE_HOST_USAGE_STAMP {
+                        if found != BEFORE_OVER_CAP_STAMP {
+                            if found != BEFORE_COORDINATOR_STAMP {
+                                if found == BEFORE_KEPT_OPEN_FINDING_STAMP {
+                                    tx.execute_batch(db::REVIEW_KEPT_OPEN_FINDING_PART).sql()?;
+                                }
+                                // Every store from before the step usage tables has the table
+                                // of each step's peak memory and the column of each step's CPU
+                                // time, which the step usage tables replace.
+                                if found != BEFORE_STEP_USAGE_STAMP {
+                                    tx.execute_batch("DROP TABLE app_build_step_peaks;").sql()?;
+                                    tx.execute_batch(
+                                        "ALTER TABLE app_build_steps DROP COLUMN cpu_ms;",
+                                    )
                                     .sql()?;
+                                }
+                                tx.execute_batch(db::APP_BUILD_STEP_USAGE_PART).sql()?;
                             }
-                            tx.execute_batch(db::APP_BUILD_STEP_USAGE_PART).sql()?;
+                            tx.execute_batch(db::COORDINATOR_PART).sql()?;
                         }
-                        tx.execute_batch(db::COORDINATOR_PART).sql()?;
+                        tx.execute_batch(db::OVER_CAP_PART).sql()?;
                     }
-                    tx.execute_batch(db::OVER_CAP_PART).sql()?;
+                    tx.execute_batch(db::HOST_USAGE_PART).sql()?;
                 }
-                tx.execute_batch(db::HOST_USAGE_PART).sql()?;
+                add_step_work(&tx)?;
             }
-            add_step_work(&tx)?;
+            tx.execute_batch(db::CARGO_RUN_USAGE_PART).sql()?;
         }
-        tx.execute_batch(db::CARGO_RUN_USAGE_PART).sql()?;
+        if found != BEFORE_SHOT_WARNING_CALL_STAMP {
+            tx.execute_batch(db::JUDGE_VERDICT_PART).sql()?;
+        }
+        tx.execute_batch(db::SHOT_WARNING_CALL_PART).sql()?;
     }
-    if found != BEFORE_SHOT_WARNING_CALL_STAMP {
-        tx.execute_batch(db::JUDGE_VERDICT_PART).sql()?;
-    }
-    tx.execute_batch(db::SHOT_WARNING_CALL_PART).sql()?;
+    tx.execute_batch(db::APP_BUILD_PICTURE_RUN_PART).sql()?;
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
         .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))

@@ -83,6 +83,7 @@ esac"#,
         lane: Lane::MAC,
         request: LaneRequest {
             of: BuildOf {
+                purpose: crate::app_build_purpose::Purpose::Check,
                 commit: &head,
                 named: "change",
                 project: None,

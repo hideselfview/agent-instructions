@@ -123,6 +123,7 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::app_build_purpose::Purpose;
 use crate::app_build_step_failure::StepRead;
 use crate::app_build_step_shots::{BaseRun, Pictures, ReusedRead, ShotsUse};
 use crate::app_config::{
@@ -2806,12 +2807,14 @@ impl Timing {
         let BuildOf {
             named: built_ref,
             project,
+            purpose,
             ..
         } = of;
         let Some(held) = self.held else {
             return Ok(());
         };
         let run = RunRecord {
+            purpose,
             started_at: held.joined_at,
             repo: repo.to_string(),
             lane,
@@ -4190,6 +4193,8 @@ pub struct BuildOf<'a> {
     /// The person's run (`--person`): its steps book their cores the
     /// person's way (reservations.rs).
     pub person: Option<crate::reservations::Person>,
+    /// Why the build runs, which each lane's run records.
+    pub purpose: Purpose,
 }
 
 /// The arguments after `builds` that start <lane>'s process for the run of
@@ -4293,6 +4298,7 @@ pub fn run_lanes(
             Some(project) => command.env(APP_BUILD_PROJECT_VARIABLE, project),
             None => command.env_remove(APP_BUILD_PROJECT_VARIABLE),
         };
+        of.purpose.pass_to(&mut command);
         install_gate::set_lane_generation(&mut command);
         let mut child = command
             .spawn()
@@ -4478,6 +4484,12 @@ pub fn requested(argv: &[String]) -> Option<Result<(String, String)>> {
 /// `builds app-build`. The floor of <tool>'s rules is the free-disk floor a
 /// host keeps when a lane adds a checkout there (lane_size.rs).
 pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
+    app_build(tool, args, Purpose::Check)
+}
+
+/// `cmd_app_build` for a build that runs for <purpose>. A lane's process
+/// takes the purpose from the request that started it instead.
+pub fn app_build(tool: &Tool, args: &crate::args::Args, purpose: Purpose) -> Result<()> {
     let places = &tool.places;
     let usage = || crate::fail::Fail::Message(args.command().usage_text());
     let [repo, rest @ ..] = args.positional() else {
@@ -4563,6 +4575,7 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
                 project: project.as_deref(),
                 host: args.value("host")?,
                 person: crate::reservations::Person::of_args(args)?,
+                purpose: Purpose::of_this_lane(),
             },
             names,
             picks: &picks,
@@ -4590,7 +4603,12 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     }
     if names.is_empty() {
         // No step named: the diff chooses them (derive.rs).
-        return crate::derive::derive_and_run(places, args, project.as_deref(), tool.connections);
+        return crate::derive::derive_and_run(
+            places,
+            args,
+            (project.as_deref(), purpose),
+            tool.connections,
+        );
     }
     let host = args.value("host")?;
     let picks = picks_of(args, &config_at(places, repo, commit)?.lanes)?;
@@ -4605,6 +4623,7 @@ pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             project: project.as_deref(),
             host,
             person: crate::reservations::Person::of_args(args)?,
+            purpose,
         },
         &plan.lanes,
         &BuildPicks::pending(plan.picks),

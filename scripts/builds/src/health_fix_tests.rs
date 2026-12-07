@@ -393,6 +393,7 @@ mod stalled_claims {
         record(
             &demo.store.database(),
             &RunRecord {
+                purpose: crate::app_build_purpose::Purpose::Check,
                 started_at: demo.tool.now - 120,
                 repo: "demo".into(),
                 lane: crate::lane::Lane::MAC,

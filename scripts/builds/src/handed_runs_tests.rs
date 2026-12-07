@@ -7,6 +7,7 @@ use crate::testing::Scratch;
 
 fn run() -> RunRecord {
     RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at: 1_000_000,
         repo: "bae".to_string(),
         lane: Lane::MAC,

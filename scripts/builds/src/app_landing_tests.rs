@@ -449,6 +449,13 @@ impl ShotsLanding {
         self.record_run_as("work", Some(&self.head), at, outcome, shots);
     }
 
+    /// Records a passing run that `builds shots picture` started.
+    fn record_picture_run(&self, at: i64, shots: &[(&str, StepResult)]) {
+        let mut run = self.run_as("work", Some(&self.head), at, RunEnd::Passed, shots);
+        run.purpose = crate::app_build_purpose::Purpose::Picture;
+        crate::app_timing::record(&self.store.database(), &run).unwrap();
+    }
+
     fn record_run_as(
         &self,
         built_ref: &str,
@@ -457,12 +464,26 @@ impl ShotsLanding {
         outcome: RunEnd,
         shots: &[(&str, StepResult)],
     ) {
+        let run = self.run_as(built_ref, built_commit, at, outcome, shots);
+        crate::app_timing::record(&self.store.database(), &run).unwrap();
+    }
+
+    /// The run `record_run_as` records.
+    fn run_as(
+        &self,
+        built_ref: &str,
+        built_commit: Option<&str>,
+        at: i64,
+        outcome: RunEnd,
+        shots: &[(&str, StepResult)],
+    ) -> crate::app_timing::RunRecord {
         let steps = std::iter::once(("macos", StepKind::Step, StepResult::Passed)).chain(
             shots
                 .iter()
                 .map(|(name, result)| (*name, StepKind::Shots, result.clone())),
         );
-        let run = crate::app_timing::RunRecord {
+        crate::app_timing::RunRecord {
+            purpose: crate::app_build_purpose::Purpose::Check,
             started_at: at,
             repo: "bae".to_string(),
             lane: Lane::MAC,
@@ -488,8 +509,7 @@ impl ShotsLanding {
                 })
                 .collect(),
             base: None,
-        };
-        crate::app_timing::record(&self.store.database(), &run).unwrap();
+        }
     }
 
     /// Adds a second project that holds the repo, and returns its store.
@@ -856,6 +876,7 @@ fn a_landing_is_judged_over_its_own_commits() {
     let second = crate::testing::git_out(&dir, &["rev-parse", "HEAD"]);
     let store = crate::lists::fixtures::make_store_named(&places, "demo", &["bae"]);
     let run = crate::app_timing::RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at: since + 1,
         repo: "bae".to_string(),
         lane: Lane::MAC,
@@ -1040,6 +1061,7 @@ fn a_rebase_that_keeps_every_patch_keeps_the_branchs_app_build() {
     let built = head();
     let store = crate::lists::fixtures::make_store_named(&places, "demo", &["bae"]);
     let run = crate::app_timing::RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at: since + 1,
         repo: "bae".to_string(),
         lane: Lane::MAC,
@@ -1214,6 +1236,7 @@ fn land_refuses_a_branch_whose_builds_skipped_the_classes_its_paths_need() {
             usage: None,
         };
         let run = crate::app_timing::RunRecord {
+            purpose: crate::app_build_purpose::Purpose::Check,
             started_at: at,
             repo: "bae".to_string(),
             lane: Lane::MAC,
@@ -1299,4 +1322,19 @@ fn a_run_of_a_scene_s_name_and_a_dot_covers_the_scene_s_name() {
         (Lane::MAC, "branch"),
         &mut |_, _| Some(names.clone()),
     ));
+}
+
+#[test]
+fn a_picture_build_adds_no_shots_prefix_to_the_landing() {
+    let landing = ShotsLanding::new();
+    landing.record_picture_run(
+        landing.since + 1,
+        &[("shots mac.nowplaying", StepResult::Passed)],
+    );
+    landing.record_run(
+        landing.since + 2,
+        RunEnd::Passed,
+        &[("shots mac.seek.", StepResult::Passed)],
+    );
+    landing.check().unwrap();
 }

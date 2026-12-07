@@ -351,7 +351,7 @@ fn adopt_main_rules(top: &Path, config: &mut Config) -> Result<()> {
 pub fn derive_and_run(
     places: &Places,
     args: &crate::args::Args,
-    project: Option<&str>,
+    (project, purpose): (Option<&str>, crate::app_build_purpose::Purpose),
     connections: Option<&crate::install_gate::PerConnection>,
 ) -> Result<()> {
     let [repo, git_ref] = args.positional() else {
@@ -513,6 +513,7 @@ pub fn derive_and_run(
             project,
             host: args.value("host")?,
             person: crate::reservations::Person::of_args(args)?,
+            purpose,
         },
         &lanes,
         &picks,

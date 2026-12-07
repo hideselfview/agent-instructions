@@ -48,6 +48,7 @@ fn record(scratch: &Scratch, at: i64, lane: Lane, commit: &str, error: Option<&s
         usage: None,
     };
     let run = RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at: at,
         repo: "bae".into(),
         lane,

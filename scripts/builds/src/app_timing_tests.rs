@@ -24,6 +24,7 @@ fn step(name: &str, kind: StepKind, at: i64, wall_ms: u64, result: StepResult) -
 
 fn run(at: i64, lane: Lane, wait_ms: u64, outcome: RunEnd, steps: Vec<StepRecord>) -> RunRecord {
     RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at: at,
         repo: "bae".to_string(),
         lane,

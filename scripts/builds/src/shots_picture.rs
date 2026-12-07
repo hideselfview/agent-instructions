@@ -6,8 +6,10 @@
 //! name. The run is `builds app-build <repo> <ref> --shots
 //! <scene>`, which takes its turn in the lane's queue and draws only the
 //! boards, and shoots only the app trees, that the repo's picture folder lacks
-//! (shots_cache.rs, app_tree.rs).
+//! (shots_cache.rs, app_tree.rs). The run is a picture build, whose shots
+//! prefixes no landing requires (app_build_purpose.rs).
 
+use crate::app_build_purpose::Purpose;
 use crate::daemon::component_shots::{Side, picture_file};
 use crate::fail;
 use crate::fail::Result;
@@ -70,7 +72,7 @@ pub fn cmd(tool: &Tool, args: &crate::args::Args) -> Result<()> {
                 crate::command::Command::AppBuild(crate::command::app_build::Build),
                 &words,
             )?;
-            let ended = crate::app_build::cmd_app_build(tool, &words)
+            let ended = crate::app_build::app_build(tool, &words, Purpose::Picture)
                 .err()
                 .map(|error| error.text());
             match (find()?, ended) {

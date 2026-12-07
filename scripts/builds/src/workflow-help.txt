@@ -616,7 +616,8 @@ the worktree.
   - When land prints APP BUILDS DO NOT COVER the branch, it fetched and pushed
     nothing. The branch needs a passing app build of its own in each lane it
     changes, which covers every shots prefix that any app build of the branch
-    ran since its merge base, including prefixes of runs that failed. Run
+    ran since its merge base, including prefixes of runs that failed, but none
+    of a build that `builds shots picture` ran. Run
     `builds app-build` on the branch, or record why the branch drops a prefix
     with `builds app-build --drop-shots`, and land again. Land never builds
     the result, so a landing that reached main after the branch's build

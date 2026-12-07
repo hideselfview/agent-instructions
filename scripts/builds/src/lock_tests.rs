@@ -1403,6 +1403,7 @@ fn a_step_with_measured_runs_books_what_they_kept_busy() {
         gradle: None,
     };
     let run = crate::app_timing::RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at: 1_000_000,
         repo: "demo".to_string(),
         lane: Lane::MAC,

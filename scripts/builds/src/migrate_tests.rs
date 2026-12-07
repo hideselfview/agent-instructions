@@ -297,3 +297,22 @@ fn a_store_from_before_shot_warning_calls_gains_their_table() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store of the schema before builds recorded which app builds make
+/// pictures gains the table and equals a fresh schema.
+#[test]
+fn a_store_from_before_picture_builds_gains_their_table() {
+    let scratch = Scratch::new("move-picture-run");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_picture_run(),
+        BEFORE_PICTURE_RUN_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

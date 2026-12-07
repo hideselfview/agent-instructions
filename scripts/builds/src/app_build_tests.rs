@@ -1662,6 +1662,7 @@ fn a_finished_lane_run_writes_its_wait_steps_and_checkout_to_its_projects_store(
 fn my_branch() -> LaneRequest<'static> {
     LaneRequest {
         of: BuildOf {
+            purpose: crate::app_build_purpose::Purpose::Check,
             commit: "0123456789abcdef0123456789abcdef01234567",
             named: "my-branch",
             project: Some("demo"),
@@ -1710,6 +1711,7 @@ fn a_lane_is_told_the_ref_the_caller_named_beside_the_commit_it_builds() {
         "bae",
         Lane::MAC,
         BuildOf {
+            purpose: crate::app_build_purpose::Purpose::Check,
             commit,
             named: "my-branch",
             project: Some("demo"),
@@ -2051,6 +2053,7 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
             usage: None,
         };
         let run = RunRecord {
+            purpose: crate::app_build_purpose::Purpose::Check,
             started_at: 5,
             repo: "demo".to_string(),
             lane: Lane::MAC,
@@ -3053,6 +3056,7 @@ fn a_lane_is_told_the_run_is_the_persons() {
         "bae",
         Lane::MAC,
         BuildOf {
+            purpose: crate::app_build_purpose::Purpose::Check,
             commit: "c0ffee",
             named: "my-branch",
             project: None,
@@ -3078,6 +3082,7 @@ fn a_lane_is_told_the_host_the_caller_chose() {
         "bae",
         Lane::MAC,
         BuildOf {
+            purpose: crate::app_build_purpose::Purpose::Check,
             commit: "c0ffee",
             named: "my-branch",
             project: None,

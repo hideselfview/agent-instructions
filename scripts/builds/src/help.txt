@@ -822,7 +822,8 @@ installed program and says so.
       files, which ran every shots prefix the branch's app builds ran since
       its merge base and every class `needs-tests` lines name. The shots a
       build takes at the merge base, to compare with, are not among them,
-      unless the build never checked out its own commit. A change only
+      unless the build never checked out its own commit, and nor are those of
+      a build that `shots picture` ran. A change only
       in comments changes no lane. A rebase that drops only commits
       origin/main took meanwhile keeps the build's coverage. When a lane has
       none, it prints the newest passing run, the paths where it differs from
@@ -873,7 +874,8 @@ installed program and says so.
       the scene gives the picture. When none did, builds runs `builds
       app-build <repo> <ref> --shots <scene> --fresh` first, which prints its
       findings before the path. builds refuses a scene that the commit
-      declares no shot of, even one with a board. --project as for app-build.
+      declares no shot of, even one with a board. A landing requires none of
+      the shots prefixes of the build it runs. --project as for app-build.
   {shots check-program}
       Checks a change to the shots program before it lands, with no install
       and no app build: it builds the builds program of <folder> (default:

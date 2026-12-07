@@ -113,6 +113,7 @@ fn a_run_read_back_holds_what_each_step_used() {
         gradle: None,
     };
     let run = RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at: 1_000_000,
         repo: "bae".to_string(),
         lane: Lane::IOS,

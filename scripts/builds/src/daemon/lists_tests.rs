@@ -342,6 +342,7 @@ fn a_recorded_app_build_run_reaches_the_feeds_hooks_and_health() {
     }));
     let at = NOON - 60;
     let run = RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at: at,
         repo: "bae".into(),
         lane: crate::lane::Lane::MAC,

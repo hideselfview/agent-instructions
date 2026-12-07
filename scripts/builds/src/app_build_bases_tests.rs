@@ -21,6 +21,7 @@ fn step(name: &str, result: StepResult) -> StepRecord {
 
 fn run(base: Option<BaseBuild>, steps: Vec<StepRecord>) -> RunRecord {
     RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at: 30,
         repo: "bae".to_string(),
         lane: Lane::MAC,

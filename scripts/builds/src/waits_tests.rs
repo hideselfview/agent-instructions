@@ -163,6 +163,7 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
     crate::app_timing::record(
         &path,
         &crate::app_timing::RunRecord {
+            purpose: crate::app_build_purpose::Purpose::Check,
             started_at: 1_050,
             repo: "bae".into(),
             lane: crate::lane::Lane::MAC,

@@ -41,6 +41,7 @@ fn a_web_lanes_build_and_dropped_prefix_are_recorded() {
     let scratch = Scratch::new("shots-drop-web");
     let store = make_store_named(&scratch.places(), "demo", &["bae"]);
     let run = RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at: NOON,
         repo: "bae".into(),
         lane: Lane::WEB,
@@ -125,6 +126,7 @@ fn the_drop_command_accepts_a_prefix_from_a_build_named_by_commit() {
     let store = make_store_named(&tool.places, "demo", &["bae"]);
     let prefix = "mac.seek.";
     let run = RunRecord {
+        purpose: crate::app_build_purpose::Purpose::Check,
         started_at: tool.now,
         repo: "bae".into(),
         lane: Lane::MAC,

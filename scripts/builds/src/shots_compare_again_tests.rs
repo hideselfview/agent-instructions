@@ -204,6 +204,7 @@ fn an_app_build_reuses_only_a_recheck_whose_source_and_build_record_passed() {
         app_timing::record(
             &store.database(),
             &RunRecord {
+                purpose: crate::app_build_purpose::Purpose::Check,
                 started_at: app_timing::now(),
                 repo: "demo".into(),
                 lane: Lane::MAC,
