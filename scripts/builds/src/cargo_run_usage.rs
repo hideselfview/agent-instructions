@@ -34,7 +34,7 @@ pub struct Used {
     pub wall_ms: u64,
     /// The CPU time of each interval of the run, in order
     /// (cargo_run_cpu.sql); None for a run builds recorded before it kept
-    /// them, and for one that `hook_runs` (cargo_run.rs) reads.
+    /// them.
     pub cpu: Option<Vec<CpuSample>>,
 }
 

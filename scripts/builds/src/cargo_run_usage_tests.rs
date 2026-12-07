@@ -108,21 +108,3 @@ fn a_run_with_a_use_records_it_and_a_run_without_records_none() {
         )]
     );
 }
-
-/// The runs a hook check started come back with the use their rows record.
-#[test]
-fn a_hook_checks_run_reads_back_its_use() {
-    let scratch = Scratch::new("cargo-usage-hook");
-    let path = scratch.dir.join(crate::db::DATABASE);
-    let mut run = run_of(100);
-    run.hook_check = Some((50, 0));
-    run.usage = Some(RunUsage {
-        repo: "bae".into(),
-        kind: "cargo clippy".into(),
-        used: used(9_000, 3_000),
-    });
-    record_run(&path, &run, &[], &Outcome::passed(), None).unwrap();
-    let conn = crate::db::open_reader(&path).unwrap().unwrap();
-    let found = crate::cargo_run::hook_runs(&conn, "/d/bae", 50, &path).unwrap();
-    assert_eq!(found[&0].usage, run.usage);
-}

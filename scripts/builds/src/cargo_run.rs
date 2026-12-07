@@ -58,55 +58,44 @@ fn parse_hook_check(value: &str) -> Result<(i64, u32)> {
     }
 }
 
-/// Returns the `builds cargo` runs that the checks of the hook run that
-/// started at <started_at> in <worktree> started, keyed by each check's
-/// position. When one check started several runs, the map keeps the longest.
+/// Where a hook check's `builds cargo` run ran, as the hook's stats show it
+/// (hook_stats.rs `CheckRecord::place_text`): the host, that host's load when
+/// builds picked it, and how long cargo waited for its file locks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HookCargo {
+    pub host: String,
+    pub load: Load,
+    pub lock_wait: Option<Duration>,
+}
+
+/// Where the `builds cargo` runs that the checks of the hook run that started
+/// at <started_at> in <worktree> started ran, keyed by each check's position.
+/// When one check started several runs, the map keeps the longest.
 pub fn hook_runs(
     conn: &Connection,
     worktree: &str,
     started_at: i64,
     path: &Path,
-) -> Result<HashMap<u32, CargoRun>> {
+) -> Result<HashMap<u32, HookCargo>> {
     let what = || format!("reading {}", path.display());
     let mut statement = conn
         .prepare(
-            "SELECT r.hook_position, r.started_at, r.subcommand, r.host, r.cores, r.load, r.lock_wait_ms, r.ms,
-                    u.repo, u.kind, u.cpu_ms, u.wall_ms
-             FROM builds_cargo_runs r LEFT JOIN builds_cargo_run_usage u ON u.run_id = r.id
-             WHERE r.worktree = ?1 AND r.hook_started_at = ?2 ORDER BY r.ms",
+            "SELECT hook_position, host, cores, load, lock_wait_ms FROM builds_cargo_runs
+             WHERE worktree = ?1 AND hook_started_at = ?2 ORDER BY ms",
         )
         .context(what)?;
-    let millis = |ms: i64| Duration::from_millis(ms as u64);
     let rows = statement
         .query_map(params![worktree, started_at], |row| {
             let position = row.get::<_, i64>(0)? as u32;
-            let run = CargoRun {
-                worktree: worktree.to_string(),
-                started_at: row.get(1)?,
-                subcommand: row.get(2)?,
-                host: row.get(3)?,
+            let run = HookCargo {
+                host: row.get(1)?,
                 load: Load {
-                    cores: row.get::<_, i64>(4)? as u32,
-                    one_minute: row.get(5)?,
+                    cores: row.get::<_, i64>(2)? as u32,
+                    one_minute: row.get(3)?,
                 },
-                lock_wait: row.get::<_, Option<i64>>(6)?.map(millis),
-                took: millis(row.get(7)?),
-                hook_check: Some((started_at, position)),
-                usage: match row.get::<_, Option<String>>(8)? {
-                    Some(repo) => Some(crate::cargo_run_usage::RunUsage {
-                        repo,
-                        kind: row.get(9)?,
-                        used: crate::cargo_run_usage::Used {
-                            cpu_ms: row.get::<_, i64>(10)?.max(0) as u64,
-                            wall_ms: row.get::<_, i64>(11)?.max(0) as u64,
-                            // The hook's stats read no intervals.
-                            cpu: None,
-                        },
-                    }),
-                    None => None,
-                },
-                // The hook's stats read no grant.
-                granted: None,
+                lock_wait: row
+                    .get::<_, Option<i64>>(4)?
+                    .map(|ms| Duration::from_millis(ms as u64)),
             };
             Ok((position, run))
         })
