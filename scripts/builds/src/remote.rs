@@ -1508,17 +1508,10 @@ pub fn run_picked(
 ) -> Result<i32> {
     let reservation = &picked.reservation;
     reservation.suspended().wait_until_running()?;
-    let command = reservation.niced(
-        std::iter::once("env".to_string())
-            .chain(
-                reservation
-                    .variables()
-                    .into_iter()
-                    .map(|(name, value)| format!("{name}={value}")),
-            )
-            .chain(request.command)
-            .collect(),
-    );
+    let command = reservation.niced(crate::app_build::with_variables(
+        request.command,
+        &reservation.variables(),
+    ));
     // A stop during the send or the claim stops the command once it starts.
     stop_on_signals();
     run_job(
