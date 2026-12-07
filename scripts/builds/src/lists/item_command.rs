@@ -801,9 +801,9 @@ fn start(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Moves the backlog items <ids> to the queue in one write of <store>, as
-/// `builds item start` does, and returns each one's state after.
-pub fn start_items(
+/// Moves the backlog items <ids> to the queue in one write of <store>, and
+/// returns each one's state after.
+fn start_items(
     store: &Store,
     ids: &[Id],
     said: &str,

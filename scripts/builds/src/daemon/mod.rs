@@ -35,7 +35,6 @@ pub mod review_cards;
 pub mod runs;
 pub mod scratch_view;
 pub mod stage;
-pub mod start;
 #[cfg(target_os = "macos")]
 pub mod vnode;
 #[cfg(target_os = "linux")]

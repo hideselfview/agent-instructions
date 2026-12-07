@@ -41,8 +41,7 @@ write ("say who you are with --by").
     needs one.
   - The backlog holds work that no agent takes until the person starts it
     (`builds item backlog`). A session starts an item (`builds item start`)
-    only on the person's word, and the dashboard's Start button is the
-    person's own start.
+    only on the person's word, and the dashboard starts none.
   - A finding that needs a decision goes on the stack, and whoever found it
     mentions it to the person in one line at most. A finding that needs none
     becomes a queue item, and nobody raises it with the person. When it is

@@ -233,8 +233,7 @@ main checkout holds or that more than one holds; an absolute path is itself.
       the person that start it, stored as the note "started: WORDS".
       Refused for an item not in the backlog, and for an item that waits on a
       backlog item the command does not start too (the refusal names it). A
-      session runs start only on the person's word; the dashboard's Start
-      button records "person (dashboard)" and "started on the dashboard".
+      session runs start only on the person's word.
       `builds item list --backlog` lists the backlog in the queue's order,
       `item show` prints "in the backlog since T by WHO: WHY", and `lists
       show` prints the backlog after the queue.

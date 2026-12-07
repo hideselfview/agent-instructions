@@ -104,7 +104,8 @@ The spec uses these words:
   (data loss, bug, slows agents, product design, cleanup), then oldest first,
   then the entries placed last.
 - Only the person starts backlog work: a session starts an item only on the
-  person's word, and the dashboard's Start button is the person's own start.
+  person's word. The dashboard's Backlog tab lists the backlog's items and
+  starts none.
 - A flaky test is queue work placed last, which an agent takes only once no
   other item is open. Speed work waits in the backlog, because it needs a quiet
   machine.

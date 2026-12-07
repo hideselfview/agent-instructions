@@ -1508,8 +1508,7 @@ STATUS, HEALTH AND THE DASHBOARD
       each repo's app build lanes with their queues and Build buttons and its
       worktree cards; and the lists: Waiting on you (the stack, in the order
       it asks, and a line that says no coordinator listens while the project
-      has work for one), Queue, Backlog (with a Start button that moves an item to the
-      queue, as `builds item start` does), each with its sort, filters and a
+      has work for one), Queue and Backlog, each with its sort, filters and a
       tag bar kept in the URL. Each project with design places has a Designs
       page (/designs/<project>): every board on origin/main on its canvas
       page, the design system (colors, text styles and components in the
