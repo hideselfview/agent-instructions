@@ -377,7 +377,8 @@ fn reason_hours(sums: &BTreeMap<WaitReason, f64>) -> String {
 }
 
 /// One rule's figures in the table that ends a replay (`summary`): the
-/// rule's words, every job's wait, and for each host its CPU use while work
+/// rule's words, every job's wait, the longest wait of one job, and for each
+/// host its CPU use while work
 /// waited for it, the slowdown from crowding and its last job's end.
 fn summary_row(
     record: &record::Record,
@@ -388,6 +389,14 @@ fn summary_row(
     let mut row = vec![
         said.to_string(),
         hours(replay.jobs.iter().map(|ran| ran.waited_ms() as f64).sum()),
+        hours(
+            replay
+                .jobs
+                .iter()
+                .map(sim::Ran::waited_ms)
+                .max()
+                .unwrap_or(0) as f64,
+        ),
     ];
     for host in hosts {
         let figures = figures(record, host, replay);
@@ -411,7 +420,11 @@ fn summary_row(
 /// The table that ends a replay: a row for each rule (`summary_row`) under a
 /// head that names each column for <hosts>.
 fn summary(hosts: &[Host], rows: &[Vec<String>]) -> String {
-    let mut head = vec!["rule".to_string(), "all waits".to_string()];
+    let mut head = vec![
+        "rule".to_string(),
+        "all waits".to_string(),
+        "longest wait".to_string(),
+    ];
     for host in hosts {
         let name = &host.capacity.host;
         head.push(format!("{name} CPU while waited"));

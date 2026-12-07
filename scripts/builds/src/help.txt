@@ -1631,8 +1631,8 @@ runs.
       job's reservation to the cores it keeps busy, as its CPU changes. So
       p70+no-line books the 70th percentile and drops the line's hold on
       hosts. Every rule replays on the same reading of the hosts, and a
-      table of each rule's waits, CPU use while work waited, slowdown and
-      last end ends the output.
+      table of each rule's waits, longest wait, CPU use while work waited,
+      slowdown and last end ends the output.
 
 
 LANDING AND REVIEW

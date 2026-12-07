@@ -273,8 +273,8 @@ The spec uses these words:
   to its booking; a job goes to the host with the largest share of its cores
   free; or a running job's reservation follows the cores its processes keep
   busy, interval by interval. The replay ends with a table of each rule's waits,
-  each host's CPU use while work waited for it, slowdown and last end. A replay
-  changes no rule that builds runs.
+  the longest wait of one job, each host's CPU use while work waited for it,
+  slowdown and last end. A replay changes no rule that builds runs.
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build
