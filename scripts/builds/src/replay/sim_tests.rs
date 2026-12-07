@@ -1,5 +1,6 @@
 use super::*;
 use crate::host_room::Measured;
+use crate::reservations::WaitReason;
 
 const GB: u64 = 1_000_000_000;
 

@@ -799,9 +799,10 @@ impl Granted {
 
 /// The time a job has waited for each of its hosts, by reason, as the looks
 /// of its wait find it: the time from one look to the next counts for the
-/// reasons the first one found.
-#[derive(Default)]
-struct WaitClock {
+/// reasons the first one found. A live wait and a replay's line count with
+/// it alike (replay/sim.rs).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct WaitClock {
     waited: std::collections::BTreeMap<(String, WaitReason), u64>,
     /// When the last look was, in milliseconds since 1970, and the reasons it
     /// found; None before the first look and after a look that found none.
@@ -811,7 +812,7 @@ struct WaitClock {
 impl WaitClock {
     /// Counts the time to a look at <at_ms> for the reasons of the last look,
     /// and keeps <reasons> as this look's.
-    fn look(&mut self, at_ms: i64, reasons: Vec<(String, WaitReason)>) {
+    pub(crate) fn look(&mut self, at_ms: i64, reasons: Vec<(String, WaitReason)>) {
         if let Some((last_ms, found)) = self.last.take() {
             let ms = at_ms.saturating_sub(last_ms).max(0) as u64;
             for key in found {
@@ -822,7 +823,7 @@ impl WaitClock {
     }
 
     /// What the job waited for, by host and then reason.
-    fn waits(self) -> Vec<Waited> {
+    pub(crate) fn waits(self) -> Vec<Waited> {
         self.waited
             .into_iter()
             .map(|((host, reason), ms)| Waited { host, reason, ms })

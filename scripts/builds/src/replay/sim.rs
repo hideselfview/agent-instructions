@@ -27,16 +27,16 @@
 //! reservation follows the cores it keeps busy from tick to tick, and the
 //! line looks again whenever one shrinks.
 //!
-//! Each tick a job waits counts, for each of its hosts, for the reason the
-//! line's last look gave (reservations.rs `WaitReason`), as the live wait
-//! counts the time from one look to the next.
+//! The time a job waits counts, for each of its hosts, for the reason the
+//! line's last look gave (reservations.rs `WaitReason`), with the clock a
+//! live wait counts with (reservations.rs `WaitClock`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::fail::Result;
 use crate::reservations::{
     self, Around, Booking, Capacity, Decision, DeviceNow, Held, HostMemory, HostNow, Ledger, Named,
-    Priority, Request, Rule, Standing, Taken, Taker, Things, Use, WaitReason, Waited, Waiter,
+    Priority, Request, Rule, Standing, Taken, Taker, Things, Use, WaitClock, Waited, Waiter,
 };
 
 /// How far the simulated clock moves at a time.
@@ -192,11 +192,9 @@ struct InLine {
     job: usize,
     asked_ms: i64,
     number: u64,
-    /// The reason it waits for each of its hosts, as the line's last look
-    /// found; empty before its first look.
-    reasons: Vec<(String, WaitReason)>,
-    /// The time it has waited, by host and reason.
-    waited: BTreeMap<(String, WaitReason), u64>,
+    /// The time it has waited for each of its hosts, by reason, as the
+    /// line's looks find it.
+    clock: WaitClock,
 }
 
 /// A job that holds its cores.
@@ -419,8 +417,7 @@ impl Sim<'_> {
                     job,
                     asked_ms: *at,
                     number: self.joined,
-                    reasons: Vec::new(),
-                    waited: BTreeMap::new(),
+                    clock: WaitClock::default(),
                 });
             }
         }
@@ -605,9 +602,10 @@ impl Sim<'_> {
                         return Ok(true);
                     }
                     drop(now);
+                    let now = self.now;
                     if let Some(in_line) = self.line.iter_mut().find(|in_line| in_line.job == index)
                     {
-                        in_line.reasons = reasons;
+                        in_line.clock.look(now, reasons);
                     }
                 }
             }
@@ -628,7 +626,8 @@ impl Sim<'_> {
             .iter()
             .position(|in_line| in_line.job == index)
             .expect("a job that starts waits in line");
-        let in_line = self.line.remove(at);
+        let mut in_line = self.line.remove(at);
+        in_line.clock.look(self.now, Vec::new());
         let job = &self.jobs[index];
         if let Some(name) = &device {
             let devices = self.devices.entry(host.clone()).or_default();
@@ -650,11 +649,7 @@ impl Sim<'_> {
         self.holding.push(Holding {
             job: index,
             asked_ms: in_line.asked_ms,
-            waits: in_line
-                .waited
-                .into_iter()
-                .map(|((host, reason), ms)| Waited { host, reason, ms })
-                .collect(),
+            waits: in_line.clock.waits(),
             started_ms: self.now,
             host,
             cores,
@@ -691,11 +686,6 @@ impl Sim<'_> {
             .iter()
             .flat_map(|in_line| self.jobs[in_line.job].hosts.iter().cloned())
             .collect();
-        for in_line in &mut self.line {
-            for key in &in_line.reasons {
-                *in_line.waited.entry(key.clone()).or_default() += TICK_MS as u64;
-            }
-        }
         for host in self.hosts {
             let name = &host.capacity.host;
             let cores = f64::from(host.capacity.cores);
