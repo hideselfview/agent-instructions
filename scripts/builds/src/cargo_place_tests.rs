@@ -161,6 +161,7 @@ fn a_host_gets_the_forwarded_environment_and_runs_builds_as_local() {
             "RUSTDOCFLAGS=-D warnings",
             "RUST_BACKTRACE=1",
             "BUILDS_CORES=4",
+            "BUILDS_CARGO_MEASURE=1",
             "builds",
             "cargo",
             "doc",
@@ -695,7 +696,7 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
     crate::testing::executable(
         &script,
-        "#!/bin/sh\necho \"$* $(basename \"$PWD\") $BUILDS_CORES\" > ../before.txt\n",
+        "#!/bin/sh\necho \"$* $(basename \"$PWD\") $BUILDS_CORES ${BUILDS_CARGO_MEASURE-no}\" > ../before.txt\n",
     );
     let code = run_on(
         &places,
@@ -714,7 +715,7 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
     );
     assert_eq!(
         read(&wts.join("seen-before.txt")).trim(),
-        "one two remote-side-1 4"
+        "one two remote-side-1 4 no"
     );
 
     // A program that fails stops the command before cargo, with its status.

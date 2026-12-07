@@ -339,20 +339,24 @@ impl Before {
 /// variables of the run's reservation in <run>: its cores and the mark of its
 /// processes (job_signal.rs), so a `builds cargo` the program runs, as a
 /// tool's build does, runs inside the reservation. <run> is empty for a
-/// command that reserved nothing, such as `builds setup`. `BEFORE_VARIABLE`
-/// and the Lean runner's variable ask something of the one run they were set
-/// for, so the program gets neither: a tool's build that ran the `Before`
-/// program, which may ask for that tool, would wait for itself.
+/// command that reserved nothing, such as `builds setup`. `BEFORE_VARIABLE`,
+/// the Lean runner's variable and `MEASURE_VARIABLE` ask something of the one
+/// run they were set for, so the program gets none of them: a tool's build
+/// that ran the `Before` program, which may ask for that tool, would wait for
+/// itself, and a `builds cargo` asked to measure prints figures that the run
+/// on the other machine reads as its own.
 pub fn of_run(command: &mut std::process::Command, run: &[(&str, String)]) {
     command
         .env_remove(BEFORE_VARIABLE)
         .env_remove(crate::lake_run::RUNNER_VARIABLE)
+        .env_remove(crate::cargo_run_usage::MEASURE_VARIABLE)
         .envs(run.iter().map(|(name, value)| (name, value)));
 }
 
 /// The words a host runs for <args>: `builds cargo` with the forwarded
 /// environment, the variables of the run's <reservation> (its cores and the
-/// mark of its processes, job_signal.rs) and `BUILDS_CARGO_HOST=local`, so
+/// mark of its processes, job_signal.rs), `MEASURE_VARIABLE`, which asks it
+/// for what cargo used, and `BUILDS_CARGO_HOST=local`, so
 /// the host's own `builds` runs it there, in the folder of the host's
 /// worktree that matches <dir>, the caller's working directory in
 /// <checkout>: cargo picks the package of the folder it runs in, so a command
@@ -403,6 +407,7 @@ pub fn host_command(
             .iter()
             .map(|(name, value)| format!("{name}={value}")),
     );
+    forwarded.push(format!("{}=1", crate::cargo_run_usage::MEASURE_VARIABLE));
     job_words("cargo", &lines, forwarded, args, checkout, dir, env)
 }
 

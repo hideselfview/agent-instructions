@@ -464,11 +464,7 @@ pub fn cmd_cargo(
                 checkout,
                 &dir,
                 &env,
-                &reservation
-                    .variables()
-                    .into_iter()
-                    .chain([(crate::cargo_run_usage::MEASURE_VARIABLE, "1".to_string())])
-                    .collect::<Vec<_>>(),
+                &reservation.variables(),
             )),
             &env,
         )?,
