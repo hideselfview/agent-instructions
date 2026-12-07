@@ -390,7 +390,7 @@ fn summary_row(
                 .map_or("-".to_string(), |cpu| format!("{cpu:.0}%")),
         );
         row.push(figures.slowdown.map_or("-".to_string(), |slowdown| {
-            format!("{:.0}%", (slowdown - 1.0) * 100.0)
+            format!("{:.1}%", (slowdown - 1.0) * 100.0)
         }));
         row.push(
             figures
