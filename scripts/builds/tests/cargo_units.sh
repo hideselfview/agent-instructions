@@ -208,6 +208,23 @@ old="$(comm -23 <(echo "$all") <(echo "$used"))"
 [ -n "$old" ] || fail "the dependency bump left no old build copies"
 [ -z "$(rebuilt build --all-targets)" ] || fail "recording use made cargo rebuild"
 
+# A caller that names a JSON message format gets cargo's messages on its
+# stdout, as from cargo itself, and builds still records the units they
+# report; a format that is no JSON leaves builds nothing to record, so builds
+# refuses it.
+for format in json json-diagnostic-rendered-ansi; do
+    age 5
+    said="$("$builds" cargo --cores 1 check --message-format="$format" 2> /dev/null)"
+    grep -q '^{"reason":"compiler-artifact"' <<< "$said" \
+        || fail "--message-format=$format passed no compiler-artifact message through: $said"
+    grep -q '^{"reason":"build-finished"' <<< "$said" \
+        || fail "--message-format=$format passed no build-finished message through: $said"
+    [ -n "$(recent)" ] || fail "builds cargo recorded no use in a run with --message-format=$format"
+done
+if "$builds" cargo --cores 1 check -q --message-format=short 2> /dev/null; then
+    fail "builds cargo ran cargo with a message format it cannot record from"
+fi
+
 cd "$scratch/ws"
 ws="$scratch/ws"
 profile="$ws/target/debug"

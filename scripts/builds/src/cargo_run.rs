@@ -263,7 +263,8 @@ pub fn locked_flag(args: &[String]) -> Option<&'static str> {
     }
 }
 
-/// Runs cargo with these arguments plus the flag that has it report every
+/// Runs cargo with these arguments plus, unless they name a JSON message
+/// format of their own (`MessageFormat`), the flag that has it report every
 /// unit it uses on stdout, which the recorder reads, `--locked`
 /// (`locked_flag`) and the settings of the checkout's role (`role_config`). Exits with cargo's status, or the
 /// recorder's when cargo succeeded and a reported unit could not be recorded.
@@ -276,7 +277,7 @@ pub fn cmd_cargo(
     flagged: Option<crate::reservations::Booking>,
     changed: &Changed,
 ) -> Result<()> {
-    let (subcommand, format, tool): (&[String], &str, cargo_place::CargoTool) = match args
+    let (subcommand, flag, tool): (&[String], Option<&str>, cargo_place::CargoTool) = match args
         .first()
         .map(String::as_str)
     {
@@ -293,13 +294,13 @@ pub fn cmd_cargo(
             | "install",
         ) => (
             &args[..1],
-            "--message-format=json-render-diagnostics",
+            Some("--message-format"),
             cargo_place::CargoTool::Cargo,
         ),
         Some("nextest") => match args.get(1).map(String::as_str) {
             Some("run" | "list" | "archive") => (
                 &args[..2],
-                "--cargo-message-format=json-render-diagnostics",
+                Some("--cargo-message-format"),
                 cargo_place::CargoTool::Nextest,
             ),
             other => fail!(
@@ -307,12 +308,14 @@ pub fn cmd_cargo(
                 other.unwrap_or("")
             ),
         },
-        Some("mutants") => (&args[..1], "", cargo_place::CargoTool::Mutants),
+        // cargo-mutants has no message format (cargo_mutants.rs).
+        Some("mutants") => (&args[..1], None, cargo_place::CargoTool::Mutants),
         None => fail!("{}", crate::command::Command::Cargo.usage_text()),
         Some(other) => fail!(
             "cargo: builds cargo runs builds, updates, mutants runs and the subcommands that only read the workspace, and cargo {other} is none of them; run it without builds"
         ),
     };
+    let format = flag.map(|flag| MessageFormat::of(args, flag)).transpose()?;
     let began = Moment::now();
     let started_at = crate::app_timing::now();
     let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
@@ -540,7 +543,9 @@ pub fn cmd_cargo(
                         &places,
                         checkout.as_ref(),
                         subcommand,
-                        format,
+                        format
+                            .as_ref()
+                            .expect("every tool but cargo-mutants, which ran above, has one"),
                         args,
                         &setup,
                         (&watch, measure),
@@ -934,8 +939,78 @@ fn build_runner_here(
     Ok(Some((runner.variable.clone(), path)))
 }
 
+/// The message format a run has cargo report in. builds reads cargo's JSON
+/// messages to record the build copies cargo used (units/record.rs), and
+/// passes them on to a caller that named a JSON form, as cargo prints them.
+#[derive(Debug, PartialEq)]
+enum MessageFormat {
+    /// The caller named none: builds adds this argument, which has cargo
+    /// print its diagnostics on stderr as it does with no format named, and
+    /// keeps the messages.
+    Builds(String),
+    /// The caller named a JSON form, which cargo gets as the caller gave it.
+    Callers,
+}
+
+impl MessageFormat {
+    /// The format of a run with the arguments <args>, for a tool that takes
+    /// its format in <flag> (`--message-format` for cargo,
+    /// `--cargo-message-format` for nextest): the caller's when the
+    /// arguments before any `--` name one. A form that is no JSON (`human`,
+    /// `short`) fails, since cargo would then report no unit for builds to
+    /// record, and cargo refuses two kinds of format.
+    fn of(args: &[String], flag: &str) -> Result<MessageFormat> {
+        let mut named = false;
+        let mut kinds = Vec::new();
+        let mut given = args.iter().take_while(|arg| *arg != "--");
+        while let Some(arg) = given.next() {
+            let value = if arg == flag {
+                given.next().map(String::as_str)
+            } else if let Some(value) = arg
+                .strip_prefix(flag)
+                .and_then(|rest| rest.strip_prefix('='))
+            {
+                Some(value)
+            } else {
+                continue;
+            };
+            named = true;
+            kinds.extend(value.into_iter().flat_map(|value| value.split(',')));
+        }
+        if let Some(kind) = kinds
+            .iter()
+            .find(|kind| !kind.trim().to_ascii_lowercase().starts_with("json"))
+        {
+            fail!(
+                "cargo: builds reads cargo's JSON messages to record the build copies cargo uses, so {flag} takes only a JSON form (json, json-diagnostic-short, json-diagnostic-rendered-ansi, json-render-diagnostics), and {kind} is none"
+            );
+        }
+        Ok(if named {
+            MessageFormat::Callers
+        } else {
+            MessageFormat::Builds(format!("{flag}=json-render-diagnostics"))
+        })
+    }
+
+    /// The argument builds adds to cargo's.
+    fn added(&self) -> Option<&str> {
+        match self {
+            MessageFormat::Builds(argument) => Some(argument),
+            MessageFormat::Callers => None,
+        }
+    }
+
+    /// Who reads cargo's messages besides the recorder.
+    fn messages(&self) -> crate::units::record::Messages {
+        match self {
+            MessageFormat::Builds(_) => crate::units::record::Messages::Kept,
+            MessageFormat::Callers => crate::units::record::Messages::PassedOn,
+        }
+    }
+}
+
 /// Runs cargo here, with the recorder reading its output and <watch> each
-/// line of it that is no message for the recorder. When this process's
+/// line of it that reaches the caller (`MessageFormat`). When this process's
 /// stderr is no terminal, cargo's messages pass through builds, which times
 /// cargo's waits for its file locks and gives each line to <watch>; to a
 /// terminal, cargo prints them itself, with its colors and progress bar.
@@ -949,7 +1024,7 @@ fn run_here(
     places: &Places,
     checkout: Option<&Checkout>,
     subcommand: &[String],
-    format: &str,
+    format: &MessageFormat,
     args: &[String],
     setup: &CargoSetup,
     (watch, measure): (
@@ -966,7 +1041,7 @@ fn run_here(
     let relayed = unsafe { libc::isatty(libc::STDERR_FILENO) } == 0;
     let mut child = cargo_place::for_cargo(&mut Command::new("cargo"))
         .args(subcommand)
-        .arg(format)
+        .args(format.added())
         .args(&setup.config)
         .args(locked_flag(args))
         .args(&setup.linker)
@@ -994,6 +1069,7 @@ fn run_here(
             crate::output::child_stdout().lock(),
             watch.clone(),
         ),
+        format.messages(),
     );
     let status = child.wait().context(|| "waiting for cargo".to_string())?;
     let lock_wait = relay.map(|relay| relay.join().expect("the relay does not panic"));
@@ -1304,6 +1380,61 @@ mod tests {
     use super::*;
     use crate::lane::Lane;
     use crate::testing::{Scratch, git, repo};
+
+    /// builds adds its own format when the caller names none, takes the
+    /// caller's JSON form in either spelling and ignores the arguments after
+    /// `--`, and refuses a form that is no JSON.
+    #[test]
+    fn a_runs_message_format_is_the_callers_json_form_or_builds_own() {
+        let of = |args: &[&str], flag: &str| {
+            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            MessageFormat::of(&args, flag)
+        };
+        assert_eq!(
+            of(&["check", "-p", "x"], "--message-format").unwrap(),
+            MessageFormat::Builds("--message-format=json-render-diagnostics".to_string())
+        );
+        assert_eq!(
+            of(
+                &["nextest", "run", "--message-format", "libtest-json"],
+                "--cargo-message-format"
+            )
+            .unwrap(),
+            MessageFormat::Builds("--cargo-message-format=json-render-diagnostics".to_string())
+        );
+        for args in [
+            &["check", "--message-format=json"][..],
+            &["check", "--message-format", "json-diagnostic-rendered-ansi"],
+            &["check", "--message-format=json,json-diagnostic-short"],
+            &[
+                "test",
+                "--message-format=json",
+                "--",
+                "--message-format=short",
+            ],
+        ] {
+            assert_eq!(
+                of(args, "--message-format").unwrap(),
+                MessageFormat::Callers,
+                "{args:?}"
+            );
+        }
+        assert_eq!(
+            of(
+                &["nextest", "run", "--cargo-message-format=json"],
+                "--cargo-message-format"
+            )
+            .unwrap(),
+            MessageFormat::Callers
+        );
+        for args in [
+            &["check", "--message-format=short"][..],
+            &["check", "--message-format", "human"],
+            &["check", "--message-format=json,short"],
+        ] {
+            assert!(of(args, "--message-format").is_err(), "{args:?}");
+        }
+    }
 
     /// A step-like parent holds a reservation, and the run below it has no
     /// `BUILDS_CORES` or another number than the cores of the step's tools,

@@ -539,6 +539,11 @@ the command.
   {cargo #1}
       Runs cargo (build, check, clippy, doc, rustc, rustdoc, test, bench,
       run, install, nextest run|list|archive) and passes its output through.
+      A command that names a JSON message format (--message-format=json…,
+      or --cargo-message-format=json… for nextest) gets cargo's JSON
+      messages on stdout, as from cargo itself. builds refuses a format that
+      is no JSON (human, short): builds reads cargo's JSON messages to record
+      the build copies cargo uses.
       Before cargo it installs the checkout's toolchain, runs its `prepare`
       programs and puts its tools in place, unless a hook check runs it.
       BUILDS_CARGO_BEFORE=<path> [<args>] runs a program of the checkout in

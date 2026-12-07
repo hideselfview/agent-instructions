@@ -587,18 +587,29 @@ fn mark(
     Ok(())
 }
 
+/// Whether the recorder passes cargo's JSON messages on to its output.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Messages {
+    /// Only the recorder reads them: builds asked cargo for them.
+    Kept,
+    /// The caller asked cargo for them too, and reads them as cargo prints
+    /// them.
+    PassedOn,
+}
+
 /// Reads cargo's output from <input>. Each of cargo's own messages marks the
 /// units it reports as used, at the moment cargo's first message came, the
 /// same for every unit of the build: cargo reports nothing before it holds
 /// the profile folder's lock, so one build's units are marked after the
 /// previous build's. A prune tells two copies one build used (two versions
 /// of a crate) from a copy a later build replaced by it. Every other line (a `cargo run` program's
-/// output, a test run's) passes through to <output> unchanged. Returns 1 when
+/// output, a test run's) passes through to <output> unchanged, and so do the
+/// messages when <messages> passes them on. Returns 1 when
 /// a reported unit could not be recorded, else 0. An error while recording
 /// stops the recording, but this reads the rest of cargo's output, passing
 /// it through, before it returns the error, so cargo never waits on a full
 /// pipe.
-pub fn record(mut input: impl BufRead, output: &mut impl Write) -> Result<i32> {
+pub fn record(mut input: impl BufRead, output: &mut impl Write, messages: Messages) -> Result<i32> {
     let mut error: Option<crate::fail::Fail> = None;
     let mut fingerprints = Fingerprints::default();
     let mut touched: Vec<PathBuf> = Vec::new();
@@ -620,10 +631,11 @@ pub fn record(mut input: impl BufRead, output: &mut impl Write) -> Result<i32> {
         } else {
             None
         };
+        let passes = message.is_none() || messages == Messages::PassedOn;
+        if passes && output_open && (output.write_all(&line).is_err() || output.flush().is_err()) {
+            output_open = false;
+        }
         let Some(message) = message else {
-            if output_open && (output.write_all(&line).is_err() || output.flush().is_err()) {
-                output_open = false;
-            }
             continue;
         };
         if error.is_some() {
@@ -734,7 +746,12 @@ mod tests {
                 std::fs::write(fingerprints.join(dep).join("lib-dep"), "0807060504030201").unwrap();
             },
         };
-        let code = record(std::io::BufReader::new(input), &mut Vec::new()).unwrap();
+        let code = record(
+            std::io::BufReader::new(input),
+            &mut Vec::new(),
+            Messages::Kept,
+        )
+        .unwrap();
         assert_eq!(code, 0);
         let mtime = |name: &str| {
             std::fs::metadata(fingerprints.join(name))
@@ -821,7 +838,12 @@ mod tests {
             "{{\"reason\":\"compiler-artifact\",\"target\":{{\"kind\":[\"staticlib\"],\"name\":\"x\"}},\"profile\":{{}},\"filenames\":[\"{}\"]}}\n",
             copy.display()
         );
-        let code = record(std::io::Cursor::new(message), &mut Vec::new()).unwrap();
+        let code = record(
+            std::io::Cursor::new(message),
+            &mut Vec::new(),
+            Messages::Kept,
+        )
+        .unwrap();
         assert_eq!(code, 1);
     }
 
@@ -839,13 +861,51 @@ mod tests {
         );
         std::fs::set_permissions(&unit, std::fs::Permissions::from_mode(0o000)).unwrap();
         let mut output = Vec::new();
-        let result = record(std::io::Cursor::new(message), &mut output);
+        let result = record(std::io::Cursor::new(message), &mut output, Messages::Kept);
         std::fs::set_permissions(&unit, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(
             result.is_err(),
             "a fingerprint folder that cannot be read was recorded"
         );
         assert_eq!(output, b"after\n");
+    }
+
+    /// Messages pass through to the output when the caller asked for them,
+    /// and only lines that are no message pass otherwise; the recorder reads
+    /// the messages either way.
+    #[test]
+    fn messages_pass_through_only_when_the_caller_asked_for_them() {
+        let scratch = crate::testing::Scratch::new("record-passed-on");
+        let unit = scratch.dir.join("debug/build/x/0123456789abcdef");
+        crate::testing::fill(&unit.join("fingerprint/lib-x"), 1);
+        let long_ago = libc::timeval {
+            tv_sec: 1_000_000,
+            tv_usec: 0,
+        };
+        let message = format!(
+            "{{\"reason\":\"build-script-executed\",\"package_id\":\"x\",\"out_dir\":\"{}\"}}\n",
+            unit.join("out").display()
+        );
+        let finished = "{\"reason\":\"build-finished\",\"success\":true}\n";
+        let input = format!("{message}program output\n{finished}");
+        for (messages, passed) in [
+            (Messages::Kept, "program output\n".to_string()),
+            (Messages::PassedOn, input.clone()),
+        ] {
+            touch(&unit.join("fingerprint"), &long_ago).unwrap();
+            let mut output = Vec::new();
+            let code = record(std::io::Cursor::new(input.clone()), &mut output, messages).unwrap();
+            assert_eq!(code, 0, "{messages:?}");
+            assert_eq!(String::from_utf8(output).unwrap(), passed, "{messages:?}");
+            assert!(
+                std::fs::metadata(unit.join("fingerprint"))
+                    .unwrap()
+                    .modified()
+                    .unwrap()
+                    > std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000),
+                "{messages:?}: the unit the message reports was not marked used"
+            );
+        }
     }
 
     /// A fingerprint record that holds no JSON names no unit: the recorder
@@ -869,7 +929,12 @@ mod tests {
             "{{\"reason\":\"compiler-artifact\",\"package_id\":\"path+file:///ws/app#app@0.1.0\",\"target\":{{\"kind\":[\"lib\"],\"name\":\"app\"}},\"profile\":{{}},\"features\":[],\"filenames\":[\"{}\"]}}\n",
             page.display()
         );
-        let code = record(std::io::Cursor::new(message), &mut Vec::new()).unwrap();
+        let code = record(
+            std::io::Cursor::new(message),
+            &mut Vec::new(),
+            Messages::Kept,
+        )
+        .unwrap();
         assert_eq!(
             code, 1,
             "a page of a unit with no readable record was recorded"

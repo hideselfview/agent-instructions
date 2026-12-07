@@ -196,6 +196,12 @@ The spec uses these words:
   `cargo build`, `cargo run` and `BUILDS_CARGO_HOST=local` keep the run here. A
   measurement that compares its numbers with this Mac's sets
   `BUILDS_CARGO_HOST=local`.
+- `builds cargo` prints cargo's JSON messages on stdout when the caller names a
+  JSON message format (`--message-format=json…`, or
+  `--cargo-message-format=json…` for nextest), as cargo itself does, and builds
+  reads the same messages to record the build copies cargo used. builds refuses
+  a message format that is no JSON (`human`, `short`), because cargo then
+  reports none of the build copies it used.
 - Build scripts, compilers and test programs get the variables that give them
   the run's cores and mark their processes. builds passes cargo none of the
   variables that only tell builds how to run the command.
