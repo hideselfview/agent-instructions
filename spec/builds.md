@@ -234,9 +234,9 @@ The spec uses these words:
   for memory that such devices book (below).
 - For each cargo run and each step of an app build that books its own cores,
   builds records when the job asked for its cores and when it got them, the
-  cores it got and the cores its tools ran with, and the CPU time its processes
-  used in each interval of about 5 seconds of its run, which shows its peaks.
-  `builds replay` reads these records.
+  cores its tools ran with, and the CPU time its processes used in each interval
+  of about 5 seconds of its run, which shows its peaks. `builds replay` reads
+  these records.
 - `builds replay` runs the jobs that every project's store recorded over a span
   of local time through builds' own admission code, on simulated hosts, under
   today's rule or another rule that it names, and prints for each host the share
