@@ -513,6 +513,9 @@ The spec uses these words:
   for the scenes it has not shown. When the UI test's own process ends and
   xcodebuild starts the test again, the run fails at once and names the scene
   the test was on.
+- A Mac or iOS shot draws a focused field with no text caret, as its board does.
+  The field keeps the focus, and an iOS shot keeps the keyboard up. The caret
+  blinks, so two shots of one screen would otherwise differ where it shows.
 - No agent draws a board or takes a shot itself: it asks builds for the picture
   with `builds shots picture`. builds gives the picture from any cached run of
   the commit that took the scene, and runs an app build only when none did.
