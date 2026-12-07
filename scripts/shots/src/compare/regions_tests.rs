@@ -193,20 +193,30 @@ fn boxed(role: Role, at: f64, size: f64) -> Element {
     boxed
 }
 
-#[test]
-fn a_difference_inside_a_control_with_no_text_there_marks_its_region() {
+/// The regions of a square that only the board draws, inside a control of
+/// `role` that fills both pictures.
+fn regions_inside(role: Role) -> Vec<Region> {
     let board = picture(64, 64, &[(20, 20, 8)]);
     let shot = picture(64, 64, &[]);
-    for role in [Role::Button, Role::Field] {
-        let list = [boxed(role, 0.0, 64.0)];
-        let found = regions(
-            &side(&list, &board, 1.0),
-            &side(&list, &shot, 1.0),
-            (0.0, 0.0),
-            None,
-        );
-        assert_eq!(found.len(), 1, "{role:?}: {found:?}");
-    }
+    let list = [boxed(role, 0.0, 64.0)];
+    regions(
+        &side(&list, &board, 1.0),
+        &side(&list, &shot, 1.0),
+        (0.0, 0.0),
+        None,
+    )
+}
+
+#[test]
+fn a_difference_inside_a_button_with_no_text_there_marks_its_region() {
+    let found = regions_inside(Role::Button);
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
+fn a_difference_inside_a_field_with_no_text_there_marks_its_region() {
+    let found = regions_inside(Role::Field);
+    assert_eq!(found.len(), 1, "{found:?}");
 }
 
 #[test]
