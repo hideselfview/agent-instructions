@@ -22,7 +22,7 @@ fn host(name: &str, cores: u32, bookable: u64) -> Host {
             },
         },
         idle_device: GB,
-        background: Vec::new(),
+        background: vec![(0, 0.0)],
         shows_windows: vec![false, true],
     }
 }
@@ -254,4 +254,18 @@ fn a_host_counts_the_cores_in_use_in_each_quarter_hour() {
     let (sum, ticks) = replay.hosts["local"].quarters[&0];
     assert_eq!(ticks, 10);
     assert_eq!(sum, 30.0);
+}
+
+#[test]
+fn a_host_with_no_cpu_samples_fails_the_replay() {
+    let mut unsampled = host("local", 4, 32 * GB);
+    unsampled.background = Vec::new();
+    let error = run(
+        &[unsampled],
+        &[job(1, Arrival::At(0), (1.0, 1_000.0))],
+        Rule::LIVE,
+    )
+    .unwrap_err()
+    .text();
+    assert!(error.contains("no CPU samples"), "{error}");
 }

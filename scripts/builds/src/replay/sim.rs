@@ -111,7 +111,8 @@ pub struct Host {
     /// What a booted device of builds that no job runs in books there.
     pub idle_device: u64,
     /// The cores that work outside builds' jobs kept busy there, from each
-    /// time on (milliseconds since 1970), in time order.
+    /// time on (milliseconds since 1970), in time order; `run` fails on a
+    /// host with none.
     pub background: Vec<(i64, f64)>,
     /// The window jobs it can show, by whether they draw window scenes
     /// (cargo_place.rs `shows_windows`).
@@ -123,10 +124,7 @@ impl Host {
     /// figure at or before it, or the first one before any.
     fn background_at(&self, at: i64) -> f64 {
         let after = self.background.partition_point(|(from, _)| *from <= at);
-        match after {
-            0 => self.background.first().map_or(0.0, |(_, cores)| *cores),
-            _ => self.background[after - 1].1,
-        }
+        self.background[after.saturating_sub(1)].1
     }
 }
 
@@ -295,8 +293,9 @@ struct Sim<'a> {
 }
 
 /// Runs <jobs> on <hosts> under <rule> until every job has ended. Fails when
-/// a job names a host that <hosts> lacks, or when jobs wait while no job runs
-/// or will ask, which no rule allows.
+/// a host has no figures of its work outside builds' jobs, when a job names a
+/// host that <hosts> lacks, or when jobs wait while no job runs or will ask,
+/// which no rule allows.
 pub fn run(hosts: &[Host], jobs: &[Job], rule: Rule) -> Result<Replay> {
     let mut sim = Sim {
         hosts,
@@ -317,6 +316,12 @@ pub fn run(hosts: &[Host], jobs: &[Job], rule: Rule) -> Result<Replay> {
             .map(|host| (host.capacity.host.clone(), HostRun::default()))
             .collect(),
     };
+    if let Some(host) = hosts.iter().find(|host| host.background.is_empty()) {
+        crate::fail!(
+            "host {} has no CPU samples in the span, so the replay cannot tell what its work outside builds used",
+            host.capacity.host
+        );
+    }
     for (index, job) in jobs.iter().enumerate() {
         if let Some(name) = job
             .hosts
