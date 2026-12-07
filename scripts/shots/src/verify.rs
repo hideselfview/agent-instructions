@@ -325,10 +325,7 @@ pub(crate) fn verify(job: &Verification) -> Result<Outcome, String> {
         let hash_text = std::fs::read_to_string(&hash_path)
             .map_err(|e| format!("cannot read {}: {e}", hash_path.display()))?;
         let picture_file = boards.join(format!("{name}.png"));
-        let picture = std::fs::read(&picture_file)
-            .map_err(|e| format!("cannot read {}: {e}", picture_file.display()))?;
-        let picture =
-            Picture::decode(&picture).map_err(|e| format!("{}: {e}", picture_file.display()))?;
+        let picture = report::load_picture(&picture_file)?;
         let mut pair = compare_pair(
             name,
             Drawn {
@@ -388,17 +385,8 @@ fn regions_past(report: &Path, pair: &Checked, shot: &Shot) -> Result<BTreeSet<u
         return Ok(BTreeSet::new());
     }
     let scene = pair.name.to_string();
-    let picture = |path: &Path| {
-        let bytes =
-            std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        Picture::decode(&bytes).map_err(|e| format!("{}: {e}", path.display()))
-    };
-    let base = Shot {
-        list: ElementList::load(&report.join(report::shot_list(&scene)))
-            .map_err(|e| e.to_string())?,
-        picture: picture(&report.join(report::shot_picture(&scene)))?,
-    };
-    let board_picture = picture(&pair.board_png)?;
+    let base = report::load_shot(report, &scene)?;
+    let board_picture = report::load_picture(&pair.board_png)?;
     let board_unshot = left_out_of(&pair.board);
     let board = Side {
         elements: &pair.board.elements,

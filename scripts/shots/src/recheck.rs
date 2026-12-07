@@ -9,8 +9,8 @@
 use crate::capture::Failed;
 use crate::findings_file::{self, FILE, FailedScene};
 use crate::names::{App, Name, NameError, Platform};
-use crate::report::{board_list, board_picture, shot_list, shot_picture};
-use crate::shots::{ElementList, Picture, Shot};
+use crate::report::{board_list, board_picture, load_picture, load_shot, shot_picture};
+use crate::shots::ElementList;
 use crate::verify::{self, Drawn, Outcome};
 use serde::Deserialize;
 use std::path::Path;
@@ -49,7 +49,7 @@ pub(crate) fn text(report: &Path, version: &str) -> Result<String, String> {
         let shot_png = report.join(shot_picture(scene));
         let board = Drawn {
             list: ElementList::load(&report.join(board_list(scene))).map_err(|e| e.to_string())?,
-            picture: decode(&board_png)?,
+            picture: load_picture(&board_png)?,
             png: board_png,
             hash: named
                 .boards
@@ -57,10 +57,7 @@ pub(crate) fn text(report: &Path, version: &str) -> Result<String, String> {
                 .ok_or_else(|| format!("{}: names no board hash for {scene}", file.display()))?
                 .clone(),
         };
-        let shot = Shot {
-            list: ElementList::load(&report.join(shot_list(scene))).map_err(|e| e.to_string())?,
-            picture: decode(&shot_png)?,
-        };
+        let shot = load_shot(report, scene)?;
         // The report reads no repo, so the shot's own list gives the platform
         // of the app the scene's first segment names.
         let name = scene_name(scene, shot.list.platform)
@@ -121,11 +118,6 @@ fn scene_name(scene: &str, platform: Platform) -> Result<Name, NameError> {
             platform,
         },
     )
-}
-
-fn decode(path: &Path) -> Result<Picture, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    Picture::decode(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]

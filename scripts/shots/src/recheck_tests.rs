@@ -3,6 +3,7 @@ use crate::lists::Lists;
 use crate::names::Apps;
 use crate::report::{Header, write};
 use crate::shots::tests::{LIST, png};
+use crate::shots::{Picture, Shot};
 use crate::verify::Outcome;
 
 /// A report that `write` made of one pair whose shot lacks the board's
