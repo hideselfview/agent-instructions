@@ -131,20 +131,57 @@ fn a_shape_drawn_a_point_larger_marks_no_region() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-#[test]
-fn a_move_past_one_point_marks_its_region_whatever_else_differs() {
-    // Three pixels at 2 to the point are a point and a half.
+/// The regions of a board with a square and a shot with the square moved
+/// three pixels across, a point and a half at 2 pixels to the point, over the
+/// background `grey`.
+fn moved_past_one_point(grey: [u8; 3]) -> Vec<Region> {
     let board = picture(128, 128, &[(41, 40, 16)]);
-    for grey in [GREY, SLIGHTLY_OFF] {
-        let shot = picture_on(grey, 128, 128, &[(44, 40, 16)]);
-        let found = regions(
-            &side(&[], &board, 2.0),
-            &side(&[], &shot, 2.0),
-            (0.0, 0.0),
-            None,
-        );
-        assert_eq!(found.len(), 1, "{grey:?}: {found:?}");
-    }
+    let shot = picture_on(grey, 128, 128, &[(44, 40, 16)]);
+    regions(
+        &side(&[], &board, 2.0),
+        &side(&[], &shot, 2.0),
+        (0.0, 0.0),
+        None,
+    )
+}
+
+#[test]
+fn a_move_past_one_point_marks_its_region() {
+    let found = moved_past_one_point(GREY);
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
+fn a_move_past_one_point_over_a_background_a_few_levels_off_marks_its_region() {
+    let found = moved_past_one_point(SLIGHTLY_OFF);
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
+fn another_word_in_the_same_box_marks_its_region() {
+    // Strokes three pixels wide, as a 13 pt glyph's are at 2 pixels to the
+    // point: the board's word has three, the shot's five, in the same box.
+    let strokes = |at: &[u32]| {
+        let mut picture = picture(128, 128, &[]);
+        for &x in at {
+            for y in 40..60_usize {
+                for dx in 0..3 {
+                    let i = (y * 128 + x as usize + dx) * 4;
+                    picture.pixels[i..i + 3].copy_from_slice(&WHITE);
+                }
+            }
+        }
+        picture
+    };
+    let board = strokes(&[40, 52, 64]);
+    let shot = strokes(&[40, 46, 52, 58, 64]);
+    let found = regions(
+        &side(&[], &board, 2.0),
+        &side(&[], &shot, 2.0),
+        (0.0, 0.0),
+        None,
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
 }
 
 #[test]
