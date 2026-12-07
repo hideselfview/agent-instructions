@@ -752,7 +752,7 @@ fn alone(hosts: &[Capacity]) -> Ask<'_> {
         things: Things {
             window: Some(WindowUse {
                 access: Access::Exclusive,
-                draws: false,
+                draws: Some(false),
             }),
             ..Things::default()
         },
@@ -828,7 +828,7 @@ fn a_later_job_passes_a_window_waiter_only_while_the_waiter_keeps_its_room() {
         things: Things {
             window: Some(WindowUse {
                 access: Access::Exclusive,
-                draws: false,
+                draws: Some(false),
             }),
             ..Things::default()
         },
@@ -880,7 +880,7 @@ fn a_job_waits_for_a_lock_held_outside_the_record_until_it_frees() {
         things: Things {
             window: Some(WindowUse {
                 access: Access::Shared,
-                draws: false,
+                draws: Some(false),
             }),
             ..Things::default()
         },
@@ -1563,7 +1563,7 @@ fn windows_run(hosts: &[Capacity]) -> Ask<'_> {
         things: Things {
             window: Some(WindowUse {
                 access: Access::Exclusive,
-                draws: false,
+                draws: Some(false),
             }),
             ..Things::default()
         },
@@ -1760,7 +1760,7 @@ fn a_job_short_of_memory_lets_a_simulator_step_use_an_idle_device_before_one_shu
             simulator: true,
             window: Some(WindowUse {
                 access: Access::Exclusive,
-                draws: false,
+                draws: Some(false),
             }),
             ..Things::default()
         },

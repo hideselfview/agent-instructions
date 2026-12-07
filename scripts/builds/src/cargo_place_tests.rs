@@ -508,14 +508,16 @@ fn warm_on_m1(r: &Remote) -> String {
     reserved.host.clone()
 }
 
-fn window_job_waits_for_m1(r: &Remote) {
-    crate::reservations::Reservation::window_wait_for_test(&r.scratch.places(), "m1");
+/// A job waits for m1's windows that <draws> window scenes, draws none, or
+/// may (None).
+fn window_job_waits_for_m1(r: &Remote, draws: Option<bool>) {
+    crate::reservations::Reservation::window_wait_for_test(&r.scratch.places(), "m1", draws);
 }
 
 #[test]
 fn a_warm_run_leaves_the_only_window_host_to_the_window_job_that_waits_for_it() {
     let r = screens("place-window-left", true);
-    window_job_waits_for_m1(&r);
+    window_job_waits_for_m1(&r, Some(false));
     assert_eq!(warm_on_m1(&r), "local");
 }
 
@@ -528,7 +530,7 @@ fn a_warm_run_stays_on_the_only_window_host_while_no_window_job_waits() {
 #[test]
 fn a_warm_run_stays_on_the_only_window_host_when_no_other_host_has_room() {
     let r = screens("place-window-full", true);
-    window_job_waits_for_m1(&r);
+    window_job_waits_for_m1(&r, Some(false));
     let _full = fill(&r.scratch.places(), "local", Host::local().cores);
     assert_eq!(warm_on_m1(&r), "m1");
 }
@@ -536,14 +538,29 @@ fn a_warm_run_stays_on_the_only_window_host_when_no_other_host_has_room() {
 #[test]
 fn a_closed_lid_leaves_a_host_able_to_run_a_window_job_that_draws_nothing() {
     let r = screens_with_lid("place-window-lid", true, "Yes");
-    window_job_waits_for_m1(&r);
+    window_job_waits_for_m1(&r, Some(false));
+    assert_eq!(warm_on_m1(&r), "local");
+}
+
+#[test]
+fn a_job_that_draws_nothing_gets_its_host_while_a_drawing_job_waits_there_too() {
+    let r = screens_with_lid("place-window-both", true, "Yes");
+    window_job_waits_for_m1(&r, Some(true));
+    window_job_waits_for_m1(&r, Some(false));
+    assert_eq!(warm_on_m1(&r), "local");
+}
+
+#[test]
+fn a_job_that_may_draw_gets_the_host_that_could_run_it_drawing_nothing() {
+    let r = screens_with_lid("place-window-may", true, "Yes");
+    window_job_waits_for_m1(&r, None);
     assert_eq!(warm_on_m1(&r), "local");
 }
 
 #[test]
 fn a_warm_run_stays_while_another_host_can_show_windows_too() {
     let r = screens("place-window-two", false);
-    window_job_waits_for_m1(&r);
+    window_job_waits_for_m1(&r, Some(false));
     assert_eq!(warm_on_m1(&r), "m1");
 }
 

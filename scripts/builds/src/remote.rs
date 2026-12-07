@@ -1453,7 +1453,7 @@ pub fn pick_host(
         .then_some(crate::reservations::WindowUse {
             access: crate::host_lock::Access::Exclusive,
             // builds cannot tell whether the command draws.
-            draws: false,
+            draws: None,
         });
     let reservation = crate::cargo_place::reserve_among(
         places,

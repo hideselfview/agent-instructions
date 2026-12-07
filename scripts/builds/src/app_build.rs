@@ -1053,7 +1053,7 @@ fn things_of(step: &Step, kind: StepKind) -> crate::reservations::Things {
         gradle: uses_gradle(step, kind),
         window: step.window.map(|access| crate::reservations::WindowUse {
             access,
-            draws: takes_pictures(step),
+            draws: Some(takes_pictures(step)),
         }),
     }
 }

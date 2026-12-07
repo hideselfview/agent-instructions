@@ -93,7 +93,7 @@
 //! only on a host where another job holds cores, whose end changes the
 //! ledger.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -481,8 +481,9 @@ pub struct WindowUse {
     /// The access it takes the window lock with (window_lock.rs).
     pub access: Access,
     /// Whether it draws window scenes, which a host other than this Mac needs
-    /// a display for (host_display.rs `Windows`).
-    pub draws: bool,
+    /// a display for (host_display.rs `Windows`); None when builds cannot
+    /// tell.
+    pub draws: Option<bool>,
 }
 
 /// Answers whether the host of a name is the only one that can show the
@@ -712,15 +713,21 @@ impl Reservation {
     }
 
     /// A job in the ledger of <places> that waits for <host>'s windows, of
-    /// the normal priority, until the test ends.
+    /// the normal priority, until the test ends, and <draws> as
+    /// `WindowUse::draws` says.
     #[cfg(test)]
-    pub fn window_wait_for_test(places: &Places, host: &str) {
+    pub fn window_wait_for_test(places: &Places, host: &str, draws: Option<bool>) {
         let dir = dir_of(places);
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(format!("waiting.{:040}.{}.0", 1, std::process::id()));
+        let number = MADE.fetch_add(1, Ordering::SeqCst);
+        let path = dir.join(format!("waiting.{:040}.{}.{number}", 1, std::process::id()));
+        let window = window_word(Some(WindowUse {
+            access: Access::Exclusive,
+            draws,
+        }));
         std::fs::write(
             path,
-            format!("normal\txcodebuild\t1\t0\t0\t0\texclusive\ta window step\t\t{host}\n"),
+            format!("normal\txcodebuild\t1\t0\t0\t0\t{window}\ta window step\t\t{host}\n"),
         )
         .unwrap();
     }
@@ -996,29 +1003,37 @@ fn parse_access(word: &str) -> Option<Option<Access>> {
     }
 }
 
-/// The word after a waiting job's access word when it draws window scenes.
+/// The words after a waiting job's access word that say it draws window
+/// scenes, and that builds cannot tell whether it does.
 const DRAWS: &str = " draws";
+const MAY_DRAW: &str = " may-draw";
 
 /// How a waiting job's record writes how it uses the windows.
 fn window_word(window: Option<WindowUse>) -> String {
-    let draws = if window.is_some_and(|window| window.draws) {
-        DRAWS
-    } else {
-        ""
+    let Some(WindowUse { access, draws }) = window else {
+        return access_word(None).to_string();
     };
-    format!("{}{draws}", access_word(window.map(|window| window.access)))
+    let draws = match draws {
+        Some(true) => DRAWS,
+        Some(false) => "",
+        None => MAY_DRAW,
+    };
+    format!("{}{draws}", access_word(Some(access)))
 }
 
 /// The window use that <word>, `window_word`'s, names; None for a word that
 /// names none.
 fn parse_window(word: &str) -> Option<Option<WindowUse>> {
-    let (word, draws) = match word.strip_suffix(DRAWS) {
-        Some(access) => (access, true),
-        None => (word, false),
+    let (word, draws) = if let Some(access) = word.strip_suffix(DRAWS) {
+        (access, Some(true))
+    } else if let Some(access) = word.strip_suffix(MAY_DRAW) {
+        (access, None)
+    } else {
+        (word, Some(false))
     };
     match parse_access(word)? {
         Some(access) => Some(Some(WindowUse { access, draws })),
-        None => (!draws).then_some(None),
+        None => (draws == Some(false)).then_some(None),
     }
 }
 
@@ -1132,15 +1147,19 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    /// Whether a job that opens windows waits for <host>, and whether one
-    /// that does draws window scenes; None when none waits.
-    fn window_jobs_waiting_for(&self, host: &str) -> Option<bool> {
+    /// What the jobs that open windows and wait for <host> may draw: `true`
+    /// when one of them may draw window scenes, `false` when one may draw
+    /// none. Empty when none waits.
+    fn window_draws_waiting_for(&self, host: &str) -> BTreeSet<bool> {
         self.waiting
             .iter()
             .filter(|waiter| waiter.hosts.iter().any(|name| name == host))
             .filter_map(|waiter| waiter.things.window)
-            .map(|window| window.draws)
-            .max()
+            .flat_map(|window| match window.draws {
+                Some(draws) => vec![draws],
+                None => vec![false, true],
+            })
+            .collect()
     }
 
     /// The cores reserved on each host that has a reservation. A
@@ -2497,10 +2516,10 @@ fn host_left_free<'a>(places: &Places, ask: &Ask<'a>) -> Result<Option<&'a str>>
     };
     let ledger = read(places)?;
     for capacity in ask.hosts {
-        if let Some(draws) = ledger.window_jobs_waiting_for(&capacity.host)
-            && shows_windows_alone(&capacity.host, draws)?
-        {
-            return Ok(Some(&capacity.host));
+        for draws in ledger.window_draws_waiting_for(&capacity.host) {
+            if shows_windows_alone(&capacity.host, draws)? {
+                return Ok(Some(&capacity.host));
+            }
         }
     }
     Ok(None)
@@ -2573,7 +2592,7 @@ fn reserve_stopping_within(
             let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
             let ledger = read_locked(&dir, &lock)?;
             // The window job may have started since `host_left_free` read.
-            let left_free = alone.filter(|host| ledger.window_jobs_waiting_for(host).is_some());
+            let left_free = alone.filter(|host| !ledger.window_draws_waiting_for(host).is_empty());
             let mine = (ask.standing.priority, joined, pid as i32, number);
             let ahead: Vec<&Waiter> = ledger
                 .waiting

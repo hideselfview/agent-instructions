@@ -65,7 +65,7 @@ fn window(
             things: Things {
                 window: Some(crate::reservations::WindowUse {
                     access,
-                    draws: false,
+                    draws: Some(false),
                 }),
                 ..Things::default()
             },
@@ -108,7 +108,7 @@ fn window_step(held: &crate::lock::Held, step: &str) -> Reservation {
         things: Things {
             window: Some(crate::reservations::WindowUse {
                 access: Access::Exclusive,
-                draws: false,
+                draws: Some(false),
             }),
             ..Things::default()
         },
