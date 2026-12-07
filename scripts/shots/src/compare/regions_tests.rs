@@ -379,3 +379,27 @@ fn a_difference_beside_pixels_that_stayed_does_not_excuse_a_move_off_the_board()
         &[(4, 10, 8)],
     ));
 }
+
+#[test]
+fn content_past_the_end_of_the_base_s_picture_is_new() {
+    // The base's picture is shorter, and the shot draws a square below it.
+    let board = picture(64, 64, &[]);
+    let base = picture(64, 40, &[(20, 20, 12)]);
+    let now = picture(64, 64, &[(20, 15, 12), (20, 50, 12)]);
+    let (board, base, now) = (
+        side(&[], &board, 2.0),
+        side(&[], &base, 2.0),
+        side(&[], &now, 2.0),
+    );
+    let placed = |shot| Placed {
+        shot,
+        offset: (0.0, 0.0),
+        window: None,
+    };
+    assert!(differs_more(
+        &board,
+        &placed(&now),
+        &placed(&base),
+        &[(0, 0), (1, 0), (0, 1), (1, 1)],
+    ));
+}

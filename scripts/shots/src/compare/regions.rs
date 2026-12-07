@@ -323,14 +323,18 @@ fn moved_by(
         };
         // The base's pixel at the same place, unless the one at the shift is
         // nearer: a tie is content that did not move.
-        let (from, change) = [read(here), read((here.0 + across, here.1 + down))]
+        let nearest = [read(here), read((here.0 + across, here.1 + down))]
             .into_iter()
             .flatten()
             .min_by(|(_, a), (_, b)| {
                 (past(*a), mean(*a))
                     .partial_cmp(&(past(*b), mean(*b)))
                     .expect("means are finite")
-            })?;
+            });
+        // A pixel the base's picture has at neither place is not its content.
+        let Some((from, change)) = nearest else {
+            return Some([u8::MAX; 3]);
+        };
         // The point of the board's frame where the base's shot has that pixel.
         let source = (
             (from.0 as f64 + 0.5) / scale - base.offset.0,
