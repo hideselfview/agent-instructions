@@ -154,6 +154,9 @@ The spec uses these words:
 - The agent runs the model of its item's tier: the strongest model for work that
   coordinates, plans or writes a spec, and the implementation model for the
   rest. `builds health` lists an agent that runs another model.
+- `builds agent resume` refuses an item whose tier's model differs from the
+  agent's model, and names the tier, both models and `builds agent run`, which
+  starts an agent on the item with the tier's model.
 - When an agent's process ends with its items still running, builds stops the
   items and keeps their worktrees and branches for the next agent. It sends the
   project's coordinator the agent's session, those items, its worktree and its

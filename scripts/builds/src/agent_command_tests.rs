@@ -24,10 +24,23 @@ fn add_item(demo: &Demo, title: &str) {
 }
 
 fn take(demo: &Demo, ids: &[&str], side: &std::path::Path, branch: &str, brief: &str) {
+    take_with(demo, ids, side, branch, brief, &[]);
+}
+
+/// `take` with the further flags <extra>, such as `--tier`.
+fn take_with(
+    demo: &Demo,
+    ids: &[&str],
+    side: &std::path::Path,
+    branch: &str,
+    brief: &str,
+    extra: &[&str],
+) {
     let side = side.display().to_string();
     let mut args = vec!["take"];
     args.extend_from_slice(ids);
     args.extend(["--worktree", &side, "--branch", branch, "--brief", brief]);
+    args.extend_from_slice(extra);
     item_words(&demo.tool, &crate::testing::no_ssh(), &words(&args)).unwrap();
 }
 
@@ -1079,6 +1092,37 @@ fn resume_refuses_an_item_another_running_agent_runs() {
     let (result, _) = resume_command(&demo, &["resume", &session, "--item", "3"]);
     result.unwrap();
     assert_eq!(recorded_agent(&demo, &session).items, [1, 3]);
+}
+
+/// An agent of the implementation tier's model is refused an item taken at
+/// the strongest tier, and resumes on its own item of the implementation tier.
+#[test]
+fn resume_refuses_an_item_of_another_tiers_model_and_takes_one_of_its_own() {
+    let (demo, session) = ended_agent("ar-tier");
+    add_item(&demo, "Do the third thing now");
+    let side = demo.add_side(2, "agent B", "strong");
+    take_with(
+        &demo,
+        &["3"],
+        &side,
+        "strong",
+        &demo.brief("strong.md"),
+        &["--tier", "strongest"],
+    );
+    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-sonnet-5-5");
+    fake_claude(&demo, &[&init, RESULT], 0);
+    let (refused, _) = resume_command(&demo, &["resume", &session, "--item", "3"]);
+    let error = refused.unwrap_err().text();
+    assert!(
+        error.contains(&format!(
+            "#3 runs at the strongest tier, whose model is claude-opus-5-5, and agent {session} runs claude-sonnet-5-5"
+        )),
+        "{error}"
+    );
+    assert!(error.contains("`builds agent run`"), "{error}");
+    assert_eq!(recorded_agent(&demo, &session).items, [1]);
+    let (result, _) = resume_command(&demo, &["resume", &session, "--item", "1"]);
+    result.unwrap();
 }
 
 /// An agent whose folder another agent now works in is not resumed there.

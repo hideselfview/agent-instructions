@@ -168,6 +168,9 @@ process ends.
       and the command exits; otherwise builds resumes the session and runs
       until its process ends, as `agent run` does.
       - builds refuses an --item that another running agent has.
+      - builds refuses an item that runs at a tier whose model is not the
+        agent's model, and names the tier and both models: start an agent
+        on the item with `builds agent run`.
       - builds refuses an agent whose last turn reached 550k tokens of
         context, the handoff size: a fresh agent continues its work (`builds
         help workflow`, HANDOFF, AUDITS AND FLAKY TESTS).

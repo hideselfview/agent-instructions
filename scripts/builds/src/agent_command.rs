@@ -991,10 +991,10 @@ fn running_holder<'a>(
 
 /// What <agent> works on once <ids> join it, while the sessions <running>
 /// run. A planner takes open items no agent runs. An implementing agent takes
-/// items that run, in any worktrees and on any branch, unless another of
-/// <agents> that runs now has one there. Its places become the ones those
-/// items run in, and the earlier items it still has there must run in the
-/// same ones.
+/// items that run, in any worktrees and on any branch, at the tier of its
+/// model, unless another of <agents> that runs now has one there. Its places
+/// become the ones those items run in, and the earlier items it still has
+/// there must run in the same ones.
 fn join(
     lists: &Lists,
     agent: &Agent,
@@ -1035,9 +1035,21 @@ fn join(
         items
     };
     for item in &items {
-        if item.running.is_empty() {
+        let Some(run) = item.running.first() else {
             fail!(
                 "{} is not running: take it with `builds item take` before an agent resumes on it",
+                item.id
+            );
+        };
+        let wanted = run.tier.model(Provider::Claude);
+        if agent.model != wanted {
+            fail!(
+                "{} runs at the {} tier, whose model is {wanted}, and agent {} runs {}, so builds does not resume it on {}: start an agent on {} with `builds agent run`",
+                item.id,
+                run.tier.word(),
+                agent.session,
+                agent.model,
+                item.id,
                 item.id
             );
         }
