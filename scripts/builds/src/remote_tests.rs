@@ -1184,6 +1184,49 @@ fn a_finished_job_leaves_no_job_status_lines_on_stderr() {
     assert_eq!(std::fs::read_to_string(&errors).unwrap(), "oops\n");
 }
 
+/// The command of a picked job carries its reservation's variables on the
+/// host, by which the host counts the command's processes, and the Gradle
+/// daemons they start, as builds' own.
+#[test]
+fn a_picked_jobs_command_carries_its_reservation_on_the_host() {
+    let s = setup("remote-marked");
+    let places = s.scratch.places();
+    let remote_hosts = host::hosts_file(&places);
+    std::fs::create_dir_all(remote_hosts.parent().unwrap()).unwrap();
+    std::fs::write(&remote_hosts, "m1 user@m1 10\n").unwrap();
+    let picked = pick_host(
+        &places,
+        &s.ssh,
+        0,
+        Some("m1"),
+        Standing::waits(Priority::Normal),
+        ("a job", None),
+        &crate::testing::booking(),
+    )
+    .unwrap();
+    let job = request(
+        What::Ref("main".to_string()),
+        &[
+            "sh",
+            "-c",
+            "echo \"$BUILDS_RESERVATION $BUILDS_CORES\" > ../variables.txt",
+        ],
+    );
+    assert_eq!(
+        run_picked(&places, &s.ssh, &picked, &s.source, job).unwrap(),
+        0
+    );
+    let carried = std::fs::read_to_string(s.home.join("dev/demo-worktrees/variables.txt")).unwrap();
+    assert_eq!(
+        carried,
+        format!(
+            "{} {}\n",
+            picked.reservation.id(),
+            picked.reservation.grant.tools
+        )
+    );
+}
+
 /// Only one process at a time opens windows on a Mac, and builds cannot tell
 /// whether a command opens any: a job picked for a Mac holds the host's
 /// windows alone in its reservation, naming itself as the lock's holder, and

@@ -1383,7 +1383,7 @@ pub fn run_job(
 pub struct Picked {
     pub host: Host,
     pub why: String,
-    pub _reservation: crate::reservations::Reservation,
+    pub reservation: crate::reservations::Reservation,
 }
 
 /// Picks the host and reserves the job's cores and memory there, as a
@@ -1487,22 +1487,47 @@ pub fn pick_host(
     Ok(Picked {
         host,
         why,
-        _reservation: reservation,
+        reservation,
     })
 }
 
-/// Runs <request> on <host>, as `run_job` does, once `pick_host` reserved
-/// what it needs there.
-pub fn run_job_on(
+/// Runs <request> on the host <picked> reserved, as `run_job` does, inside
+/// the reservation as a `builds cargo` run's command runs in its own
+/// (cargo_place.rs `host_command`): the command starts once no person's job
+/// has the cores, runs under `nice` unless it is the person's
+/// (reservations.rs `Reservation::niced`), and carries the reservation's
+/// variables (`Reservation::variables`), by which the host counts its
+/// processes, and the Gradle daemons they start, as builds' own
+/// (host_room.rs), and a person's job stops them (job_signal.rs).
+pub fn run_picked(
     places: &Places,
     ssh: &Ssh,
-    host: &Host,
+    picked: &Picked,
     source: &Path,
-    request: &Request,
+    request: Request,
 ) -> Result<i32> {
+    let reservation = &picked.reservation;
+    reservation.suspended().wait_until_running()?;
+    let command = reservation.niced(
+        std::iter::once("env".to_string())
+            .chain(
+                reservation
+                    .variables()
+                    .into_iter()
+                    .map(|(name, value)| format!("{name}={value}")),
+            )
+            .chain(request.command)
+            .collect(),
+    );
     // A stop during the send or the claim stops the command once it starts.
     stop_on_signals();
-    run_job(places, ssh, host, source, request)
+    run_job(
+        places,
+        ssh,
+        &picked.host,
+        source,
+        &Request { command, ..request },
+    )
 }
 
 /// `builds remote step <host> <worktree> -- <command>...`: runs the command in
@@ -1562,8 +1587,8 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
         (&what, source.to_str()),
         &booking,
     )?;
-    note(picked.why);
-    match run_job_on(&tool.places, ssh, &picked.host, &source, &request)? {
+    note(picked.why.clone());
+    match run_picked(&tool.places, ssh, &picked, &source, request)? {
         0 => Ok(()),
         code => Err(Fail::Exit(code)),
     }
