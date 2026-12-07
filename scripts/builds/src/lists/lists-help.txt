@@ -171,7 +171,7 @@ the person starts it, and no agent takes it); the design session's (shown
 apart, never dispatched); waiting (on a wait not met, or placed last while any
 other open item of the same audience that is not placed last exists); or ready.
 The backlog holds the work that is not for now, such as a release-time task or
-work that needs a quiet machine (a flaky test, speed work): an item in it keeps
+work that needs a quiet machine (speed work): an item in it keeps
 its id, details, trail, tags, priority and waits, and `next`, `item list
 --ready` and `item take` never offer it. The
 command looks up a relative brief path in the main checkouts of the project's

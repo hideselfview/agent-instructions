@@ -391,21 +391,24 @@ HANDOFF, AUDITS AND FLAKY TESTS
     items is closed or a fresh agent has taken it over.
   - Read-only agents (planners, audits) read origin/main through `git show`
     and `git grep`, never a checkout.
-  - Flaky tests and speed work never go in the work queue, because they need
-    a quiet machine: on a loaded one, load hides the cause and skews every
-    number, and repeated runs slow every other agent.
+  - A flaky test goes in the work queue placed last (`--priority last`), so
+    that an agent takes it only once no other item is open. The agent finds
+    its cause from its failure output, the test's code and the code it
+    checks, and logs that record the state at the failure, and fixes it. The
+    usual cause is a test that waits for a fixed time instead of an event,
+    or that races. Run the one test alone, by name, never the whole suite in
+    a loop.
+  - Speed work never goes in the work queue, because it needs a quiet
+    machine: on a loaded one, load skews every number, and repeated runs slow
+    every other agent.
     - Speed work means measuring: profiling, benchmarking or timing a build.
     - A test that does more work than its behavior needs, such as one that
       builds setup it could share or runs its cases in a loop, is queue work,
       never backlog work. An agent fixes it from the test's code, under
       rules/timing-and-tests/every-test-runs-as-fast-as-what-it-checks-allows.md.
-    - Make a backlog item for each flaky test and each piece of speed work
-      (`builds item add --backlog WHY`), with what you know so far, and the
-      person starts it when the machine is quiet.
-    - Whoever works the item does it on a quiet machine, and finds a flaky
-      test's cause from its failure output, code and logs that record the
-      state at the failure. Run one test alone, by name, never the whole suite
-      in a loop.
+    - Make a backlog item for each piece of speed work (`builds item add
+      --backlog WHY`), with what you know so far, and the person starts it
+      when the machine is quiet.
 
 
 DISPATCH

@@ -105,6 +105,9 @@ The spec uses these words:
   then the entries placed last.
 - Only the person starts backlog work: a session starts an item only on the
   person's word, and the dashboard's Start button is the person's own start.
+- A flaky test is queue work placed last, which an agent takes only once no
+  other item is open. Speed work waits in the backlog, because it needs a quiet
+  machine.
 - A work item waits on a question, an item (of its own or another project) or a
   condition. A condition names the agent, the coordinator or CI as the one who
   ends it, never the person: work that waits on the person waits on a your-step
