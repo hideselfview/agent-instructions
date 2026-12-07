@@ -694,6 +694,9 @@ pub fn jobs(
             before_ms: job.before_ms,
             work: stretches(job),
             tools_then,
+            // cargo_place.rs `choose` asks which host shows windows alone for
+            // a run that may go to more than one host.
+            leaves_window_host: job.kind == Job::Cargo && job.hosts.len() > 1,
         });
     }
     Ok((jobs, unlisted))

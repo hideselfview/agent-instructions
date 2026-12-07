@@ -51,6 +51,7 @@ fn job(cores: u32, arrival: Arrival, (rate, wall_ms): (f64, f64)) -> Job {
             wall_ms,
         }],
         tools_then: cores,
+        leaves_window_host: false,
     }
 }
 
@@ -223,6 +224,7 @@ fn a_cargo_job_leaves_the_window_host_to_a_window_job_that_waits_for_it() {
     }
     let mut cargo = job(2, Arrival::At(2_000), (2.0, 10_000.0));
     cargo.hosts = vec!["local".to_string(), "m1".to_string()];
+    cargo.leaves_window_host = true;
     let jobs = [steps[0].clone(), steps[1].clone(), cargo];
     let replay = run(&[host("local", 4, 32 * GB), other], &jobs, Rule::LIVE).unwrap();
     assert_eq!(replay.jobs[2].host, "m1");

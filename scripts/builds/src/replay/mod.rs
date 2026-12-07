@@ -108,6 +108,7 @@ pub fn cmd_replay(
     let mut hosts = Vec::new();
     for host in &known {
         let memory = crate::reservations::HostMemory::of(places, &ssh, host)?;
+        let display = crate::cargo_place::display_of(places, &ssh, host)?;
         let devices = &memory.measured.devices;
         let idle_device = match devices.len() {
             0 => memory.warm.device_running,
@@ -123,15 +124,7 @@ pub fn cmd_replay(
             idle_device,
             shows_windows: [false, true]
                 .into_iter()
-                .map(|draws| {
-                    Ok((
-                        draws,
-                        crate::cargo_place::shows_windows(places, &ssh, host, draws)?,
-                    ))
-                })
-                .collect::<Result<Vec<_>>>()?
-                .into_iter()
-                .filter_map(|(draws, shows)| shows.then_some(draws))
+                .filter(|draws| crate::cargo_place::shows_on(host, display.as_ref(), *draws))
                 .collect(),
         });
     }

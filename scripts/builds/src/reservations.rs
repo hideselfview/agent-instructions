@@ -1268,7 +1268,7 @@ impl Ledger {
     /// What the jobs that open windows and wait for <host> may draw: `true`
     /// when one of them may draw window scenes, `false` when one may draw
     /// none. Empty when none waits.
-    pub(crate) fn window_draws_waiting_for(&self, host: &str) -> BTreeSet<bool> {
+    fn window_draws_waiting_for(&self, host: &str) -> BTreeSet<bool> {
         self.waiting
             .iter()
             .filter(|waiter| waiter.hosts.iter().any(|name| name == host))
@@ -2800,17 +2800,26 @@ pub fn reserve(
     reserve_stopping_within(places, ask, say, stopped, STOP_WITHIN)
 }
 
-/// The host of <ask> that its job leaves to window steps now: one that a job
-/// that opens windows waits for and that alone can show windows
-/// (`Ask::shows_windows_alone`). Asks no host about its windows while no such
-/// job waits, and asks with the ledger unlocked, since the answer comes over
-/// ssh.
-fn host_left_free<'a>(places: &Places, ask: &Ask<'a>) -> Result<Option<&'a str>> {
+/// The host of <ask> that its job leaves to window steps now
+/// (`host_left_free`), read from the ledger with the ledger unlocked, since
+/// the answer comes over ssh. None for a job that leaves no host to them.
+fn host_left_free_now<'a>(places: &Places, ask: &Ask<'a>) -> Result<Option<&'a str>> {
     let Some(shows_windows_alone) = ask.shows_windows_alone else {
         return Ok(None);
     };
-    let ledger = read(places)?;
-    for capacity in ask.request.hosts {
+    host_left_free(ask.request.hosts, &read(places)?, shows_windows_alone)
+}
+
+/// The host of <hosts> that a job leaves to window steps under <ledger>: one
+/// that a job that opens windows waits for and that alone can show windows
+/// (<shows_windows_alone>, `Ask::shows_windows_alone`). Asks no host about
+/// its windows while no such job waits.
+pub(crate) fn host_left_free<'h>(
+    hosts: &'h [Capacity],
+    ledger: &Ledger,
+    shows_windows_alone: ShowsWindowsAlone,
+) -> Result<Option<&'h str>> {
+    for capacity in hosts {
         for draws in ledger.window_draws_waiting_for(&capacity.host) {
             if shows_windows_alone(&capacity.host, draws)? {
                 return Ok(Some(&capacity.host));
@@ -2876,7 +2885,7 @@ fn reserve_stopping_within(
     let mut noted_leases = std::collections::BTreeSet::new();
     loop {
         let memories = read_memories(ask)?;
-        let alone = host_left_free(places, ask)?;
+        let alone = host_left_free_now(places, ask)?;
         // Read for a job that may book more than it asks for alone.
         let queued = match request.busy_at_most {
             Some(_) => crate::lane_demand::queued(places)?,

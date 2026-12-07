@@ -94,6 +94,9 @@ pub struct Job {
     /// The cores its tools ran with in the record, at which its stretches'
     /// rates were measured.
     pub tools_then: u32,
+    /// Whether it leaves to window steps a host that alone can show their
+    /// windows while one waits for it (reservations.rs `host_left_free`).
+    pub leaves_window_host: bool,
 }
 
 /// A simulated host.
@@ -481,28 +484,17 @@ impl Sim<'_> {
         devices
     }
 
-    /// The host that <job> leaves to window steps now, as a cargo run that
-    /// may run on more than one host does (reservations.rs
-    /// `host_left_free`): one of its hosts that a job that opens windows
-    /// waits for and that alone can show that job's windows.
-    fn left_free<'s>(&'s self, job: &'s Job, ledger: &Ledger) -> Option<&'s str> {
-        if job.kind != reservations::Job::Cargo || job.hosts.len() < 2 {
-            return None;
-        }
-        let alone = |name: &str, draws: bool| {
-            self.hosts
-                .iter()
-                .all(|host| host.shows_windows.contains(&draws) == (host.capacity.host == name))
-        };
-        job.hosts
+    /// Whether <name> alone of the hosts shows the windows of a job that
+    /// <draws> window scenes or not (cargo_place.rs `alone_shows`).
+    fn shows_windows_alone(&self, name: &str, draws: bool) -> Result<bool> {
+        let names: Vec<&str> = self
+            .hosts
             .iter()
-            .find(|name| {
-                ledger
-                    .window_draws_waiting_for(name)
-                    .into_iter()
-                    .any(|draws| alone(name, draws))
-            })
-            .map(String::as_str)
+            .map(|host| host.capacity.host.as_str())
+            .collect();
+        crate::cargo_place::alone_shows(name, &names, |named| {
+            Ok(self.host(named).shows_windows.contains(&draws))
+        })
     }
 
     fn host(&self, name: &str) -> &Host {
@@ -561,8 +553,14 @@ impl Sim<'_> {
                 preferred: preferred.map(String::as_str),
             };
             let mine = (waiter.priority, waiter.joined, waiter.pid, waiter.number);
+            let shows_windows_alone =
+                |name: &str, draws: bool| self.shows_windows_alone(name, draws);
+            let left_free = match job.leaves_window_host {
+                true => reservations::host_left_free(&capacities, &ledger, &shows_windows_alone)?,
+                false => None,
+            };
             let around = Around {
-                left_free: self.left_free(job, &ledger),
+                left_free,
                 queued: &BTreeMap::new(),
                 paused: false,
             };

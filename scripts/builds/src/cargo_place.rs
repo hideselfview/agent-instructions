@@ -692,45 +692,71 @@ fn shows_windows_alone(
     name: &str,
     draws: bool,
 ) -> Result<bool> {
-    let Some(named) = macs.iter().find(|mac| mac.name == name) else {
-        return Ok(false);
-    };
-    if !shows_windows(places, ssh, named, draws)? {
+    let names: Vec<&str> = macs.iter().map(|mac| mac.name.as_str()).collect();
+    alone_shows(name, &names, |named| {
+        let mac = macs
+            .iter()
+            .find(|mac| mac.name == named)
+            .expect("`alone_shows` asks only about <names>");
+        Ok(shows_on(mac, display_of(places, ssh, mac)?.as_ref(), draws))
+    })
+}
+
+/// Whether <name>, one of <names>, shows the windows of a job while none of
+/// the others does, as <shows> says of each: asks about the others only when
+/// <name> shows them.
+pub fn alone_shows(
+    name: &str,
+    names: &[&str],
+    shows: impl Fn(&str) -> Result<bool>,
+) -> Result<bool> {
+    if !names.contains(&name) || !shows(name)? {
         return Ok(false);
     }
-    for other in macs.iter().filter(|mac| mac.name != name) {
-        if shows_windows(places, ssh, other, draws)? {
+    for other in names.iter().filter(|other| **other != name) {
+        if shows(other)? {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-/// Whether <mac> can show the windows of a job, one that <draws> window
-/// scenes or not. A Mac that does not answer shows none, and the command
-/// says so.
-pub fn shows_windows(places: &Places, ssh: &Ssh, mac: &Host, draws: bool) -> Result<bool> {
+/// The display of <mac> as a job that opens windows reads it: None when
+/// builds counts the Mac as showing no windows, since its Xcode cannot start
+/// or its UI tests time out, or since it does not answer, which the command
+/// says.
+pub fn display_of(
+    places: &Places,
+    ssh: &Ssh,
+    mac: &Host,
+) -> Result<Option<crate::host_display::Display>> {
     // A Mac whose Xcode cannot start, or whose UI tests time out, runs no
     // window step of the mac lane (host_display.rs `MoveReason`).
     let refusing = host::refusing_builds_of(places, crate::lane::Lane::MAC)?;
     if refusing.iter().any(|refusal| refusal.host == mac.name) {
-        return Ok(false);
+        return Ok(None);
     }
-    let windows = crate::host_display::Windows {
-        draws,
-        drives_ui: true,
-    }
-    .on(mac.target.is_some());
     Ok(match crate::host_display::read(ssh, mac) {
-        Ok(reading) => reading.display.reasons(windows).is_empty(),
+        Ok(reading) => Some(reading.display),
         Err(why) => {
             note(format!(
                 "builds counts {} as showing no windows: {why}",
                 mac.name
             ));
-            false
+            None
         }
     })
+}
+
+/// Whether <mac>, whose display is <display> (`display_of`), can show the
+/// windows of a job, one that <draws> window scenes or not.
+pub fn shows_on(mac: &Host, display: Option<&crate::host_display::Display>, draws: bool) -> bool {
+    let windows = crate::host_display::Windows {
+        draws,
+        drives_ui: true,
+    }
+    .on(mac.target.is_some());
+    display.is_some_and(|display| display.reasons(windows).is_empty())
 }
 
 /// Where the command may run (`Candidates`).
