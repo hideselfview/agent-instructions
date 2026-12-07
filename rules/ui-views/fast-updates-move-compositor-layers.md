@@ -129,6 +129,9 @@ These are examples of the ladder on each platform, not a complete list.
     fill moved with `translationX` inside a parent that clips it.
   - For motion at a known rate, ask for the frame of the next device pixel with
     `Choreographer.postFrameCallbackDelayed`.
+  - For a scripted animation that repeats, such as a looping strip or a floating
+    logo, use an `AnimatedVectorDrawable`, which Android's render thread plays
+    with no frame callback in the app.
   - Never call `invalidate()` or `requestLayout()` per frame.
 - Desktop toolkits: set a composition visual's offset, scale or opacity, or the
   control's render transform or opacity, through the toolkit's compositor. A
