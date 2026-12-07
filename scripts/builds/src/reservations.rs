@@ -714,7 +714,7 @@ pub struct Reservation {
     /// The cores its tools run with (`Booking::tools_with`).
     pub tools: u32,
     /// When its job asked for it and when it got it, in milliseconds since
-    /// 1970 (`Granted`).
+    /// 1970 (`Grant`).
     pub asked_ms: i64,
     pub granted_ms: i64,
     /// What its job waited for between the two (`WaitClock`).
@@ -734,38 +734,82 @@ pub struct Reservation {
     watcher: Option<std::thread::JoinHandle<()>>,
 }
 
-/// What a reservation gave its job, as the store records it for a replay
-/// (cargo_run_reservation.rs, app_build_step_reservation.rs): when the job
-/// asked for it and got it, in milliseconds since 1970, the cores its tools
-/// ran with, and what it waited for in between (cargo_run_wait.rs,
-/// app_build_step_wait.rs).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Granted {
+/// When a job asked for its reservation and got it, in milliseconds since
+/// 1970, and the cores its tools ran with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Grant {
     pub asked_ms: i64,
     pub granted_ms: i64,
     pub tools: u32,
-    /// None for a grant that builds recorded before it kept waits.
+}
+
+impl Grant {
+    /// The grant in the columns of <row> from <at> on, in the order of the
+    /// fields.
+    fn from_row(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Grant> {
+        Ok(Grant {
+            asked_ms: row.get(at)?,
+            granted_ms: row.get(at + 1)?,
+            tools: row.get(at + 2)?,
+        })
+    }
+}
+
+/// What a live reservation gave its job: its grant and what it waited for
+/// before it (`WaitClock`), which the store records for a replay
+/// (cargo_run_reservation.rs, app_build_step_reservation.rs).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Given {
+    pub grant: Grant,
+    pub waits: Vec<Waited>,
+}
+
+impl Given {
+    /// What <reservation> gave its job.
+    pub fn of(reservation: &Reservation) -> Given {
+        Given {
+            grant: Grant {
+                asked_ms: reservation.asked_ms,
+                granted_ms: reservation.granted_ms,
+                tools: reservation.tools,
+            },
+            waits: reservation.waits.clone(),
+        }
+    }
+}
+
+/// A grant as the store records it: its figures, and what its job waited
+/// for (cargo_run_wait.rs, app_build_step_wait.rs), None for a grant that
+/// builds recorded before it kept waits.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Granted {
+    pub grant: Grant,
     pub waits: Option<Vec<Waited>>,
 }
 
-/// The columns a store keeps of a grant: its ask, its grant, its tools, and
-/// whether builds kept what its job waited for.
+impl From<Given> for Granted {
+    fn from(given: Given) -> Granted {
+        Granted {
+            grant: given.grant,
+            waits: Some(given.waits),
+        }
+    }
+}
+
+/// The columns a store keeps of a grant: its figures, then whether builds
+/// kept what its job waited for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GrantRow {
-    pub asked_ms: i64,
-    pub granted_ms: i64,
-    pub tools: u32,
+    pub grant: Grant,
     pub waits_kept: bool,
 }
 
 impl GrantRow {
-    /// The grant in the columns of <row> from <at> on, in the order of the
-    /// fields.
+    /// The grant in the columns of <row> from <at> on: its ask, its grant,
+    /// its tools and whether builds kept its waits.
     pub fn from_row(row: &rusqlite::Row, at: usize) -> rusqlite::Result<GrantRow> {
         Ok(GrantRow {
-            asked_ms: row.get(at)?,
-            granted_ms: row.get(at + 1)?,
-            tools: row.get(at + 2)?,
+            grant: Grant::from_row(row, at)?,
             waits_kept: row.get(at + 3)?,
         })
     }
@@ -783,9 +827,7 @@ impl GrantRow {
     /// kept them.
     pub fn with_waits(self, waits: Vec<Waited>) -> Granted {
         Granted {
-            asked_ms: self.asked_ms,
-            granted_ms: self.granted_ms,
-            tools: self.tools,
+            grant: self.grant,
             waits: self.waits_kept.then_some(waits),
         }
     }
@@ -812,18 +854,6 @@ impl Waited {
             reason,
             ms: ms as u64,
         })
-    }
-}
-
-impl Granted {
-    /// What <reservation> gave its job.
-    pub fn of(reservation: &Reservation) -> Granted {
-        Granted {
-            asked_ms: reservation.asked_ms,
-            granted_ms: reservation.granted_ms,
-            tools: reservation.tools,
-            waits: Some(reservation.waits.clone()),
-        }
     }
 }
 

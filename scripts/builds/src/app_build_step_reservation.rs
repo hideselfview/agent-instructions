@@ -27,9 +27,9 @@ pub fn record(tx: &Transaction, run_id: i64, steps: &[StepRecord]) -> Result<()>
                 .execute(params![
                     run_id,
                     position as i64,
-                    granted.asked_ms,
-                    granted.granted_ms,
-                    granted.tools,
+                    granted.grant.asked_ms,
+                    granted.grant.granted_ms,
+                    granted.grant.tools,
                     granted.waits.is_some()
                 ])
                 .sql()?;

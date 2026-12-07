@@ -2,14 +2,14 @@ use crate::cargo_run::{CargoRun, record_run};
 use crate::cargo_run_outcome::Outcome;
 use crate::cargo_run_usage::{RunUsage, Used};
 use crate::host::Load;
-use crate::reservations::{GrantRow, Granted, WaitReason, Waited};
+use crate::reservations::{Given, Grant, GrantRow, Granted, WaitReason, Waited};
 use crate::step_meter::CpuSample;
 use crate::testing::Scratch;
 use std::time::Duration;
 
 /// A cargo test on m1 that took <secs> seconds: one that booked its own
 /// cores has <granted> and <used>.
-fn run(secs: u64, (granted, used): (Option<Granted>, Option<Used>)) -> CargoRun {
+fn run(secs: u64, (granted, used): (Option<Given>, Option<Used>)) -> CargoRun {
     CargoRun {
         worktree: "/d/bae".into(),
         started_at: 100,
@@ -38,11 +38,13 @@ fn run(secs: u64, (granted, used): (Option<Granted>, Option<Used>)) -> CargoRun 
 fn a_cargo_run_keeps_its_grant_and_its_intervals() {
     let scratch = Scratch::new("cargo-run-reservation");
     let path = scratch.dir.join(crate::db::DATABASE);
-    let granted = Granted {
-        asked_ms: 100_000,
-        granted_ms: 160_000,
-        tools: 4,
-        waits: Some(vec![
+    let given = Given {
+        grant: Grant {
+            asked_ms: 100_000,
+            granted_ms: 160_000,
+            tools: 4,
+        },
+        waits: vec![
             Waited {
                 host: "m1".into(),
                 reason: WaitReason::Line,
@@ -53,7 +55,7 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
                 reason: WaitReason::Cores,
                 ms: 60_000,
             },
-        ]),
+        ],
     };
     let intervals = vec![
         CpuSample {
@@ -68,7 +70,7 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
     let booked = run(
         30,
         (
-            Some(granted.clone()),
+            Some(given.clone()),
             Some(Used {
                 cpu_ms: 90_000,
                 wall_ms: 30_000,
@@ -92,7 +94,7 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(grants, [(1, granted)]);
+    assert_eq!(grants, [(1, Granted::from(given))]);
     assert_eq!(crate::cargo_run_cpu::read(&conn, 1).unwrap(), intervals);
     assert_eq!(crate::cargo_run_cpu::read(&conn, 2).unwrap(), []);
 }

@@ -109,9 +109,11 @@ fn a_run_read_back_holds_what_each_step_used() {
     drop(crate::db::open(&path, crate::db::Make::Allowed).unwrap());
     let step = |name: &str, usage: Option<StepUsage>| StepRecord {
         granted: usage.as_ref().map(|_| crate::reservations::Granted {
-            asked_ms: 1_000_000_500,
-            granted_ms: 1_000_001_500,
-            tools: 2,
+            grant: crate::reservations::Grant {
+                asked_ms: 1_000_000_500,
+                granted_ms: 1_000_001_500,
+                tools: 2,
+            },
             waits: Some(vec![crate::reservations::Waited {
                 host: "m1".into(),
                 reason: crate::reservations::WaitReason::Cores,

@@ -300,9 +300,9 @@ fn read_cargo(
         // terminal did not read: its wait is unknown.
         let (asked_ms, waited_ms, before_ms) = match (&granted, lock_wait) {
             (Some(granted), _) => (
-                granted.asked_ms,
-                Some(granted.granted_ms - granted.asked_ms),
-                (ended_ms - granted.granted_ms - wall_ms).max(0),
+                granted.grant.asked_ms,
+                Some(granted.grant.granted_ms - granted.grant.asked_ms),
+                (ended_ms - granted.grant.granted_ms - wall_ms).max(0),
             ),
             (None, Some(lock_wait)) => (
                 started_at * 1000,
@@ -482,9 +482,9 @@ fn read_steps(
         let before = ended_before.filter(|(before_run, _)| *before_run == run);
         let (asked_ms, waited_ms, before_ms) = match &granted {
             Some(granted) => (
-                granted.asked_ms,
-                Some(granted.granted_ms - granted.asked_ms),
-                (started_at * 1000 - granted.granted_ms).max(0),
+                granted.grant.asked_ms,
+                Some(granted.grant.granted_ms - granted.grant.asked_ms),
+                (started_at * 1000 - granted.grant.granted_ms).max(0),
             ),
             None => (
                 before.map_or(started_at * 1000, |(_, ended)| ended.min(started_at * 1000)),
@@ -681,7 +681,7 @@ pub fn jobs(
         // The cores its tools had in the record: its grant's, else what
         // today's rule gives them on the host it ran on.
         let tools_then = match &job.granted {
-            Some(granted) => granted.tools,
+            Some(granted) => granted.grant.tools,
             None => {
                 let (live, _) = booking_at(Rule::LIVE.booking_percentile);
                 let Some(host_cores) = cores.get(&job.host) else {

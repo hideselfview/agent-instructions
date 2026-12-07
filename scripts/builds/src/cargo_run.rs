@@ -159,10 +159,10 @@ pub struct CargoRun {
     /// What cargo used on its host, for a run that booked its own cores and
     /// that cargo's exit, not a signal, ended.
     pub usage: Option<crate::cargo_run_usage::RunUsage>,
-    /// When the run asked for the cores it booked and got them, and the cores
-    /// its tools ran with (cargo_run_reservation.rs); None for a run inside a
-    /// step's or a job's booking.
-    pub granted: Option<crate::reservations::Granted>,
+    /// What the reservation of the cores it booked gave it
+    /// (cargo_run_reservation.rs); None for a run inside a step's or a job's
+    /// booking.
+    pub granted: Option<crate::reservations::Given>,
 }
 
 /// Writes <run>, which named <crates>, ended as <outcome> says and ran on
@@ -579,7 +579,7 @@ pub fn cmd_cargo(
                     _ => None,
                 },
                 granted: match &reservation {
-                    Reserved::Held(held) => Some(crate::reservations::Granted::of(held)),
+                    Reserved::Held(held) => Some(crate::reservations::Given::of(held)),
                     Reserved::Inherited(_) => None,
                 },
             };
