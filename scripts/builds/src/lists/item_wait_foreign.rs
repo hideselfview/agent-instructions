@@ -91,15 +91,9 @@ use serde::Serialize;
 impl ForeignItem {
     /// <project>'s item <id> as the store in folder <lists> holds it now.
     pub fn read(lists: &Path, project: &str, id: Id) -> ForeignItem {
-        let state = match read_standing(lists, project, id) {
-            Ok((title, standing)) => ForeignState::Read { title, standing },
-            Err(error) => ForeignState::Unreadable(error.text()),
-        };
-        ForeignItem {
-            project: project.to_string(),
-            id,
-            state,
-        }
+        read_items(lists, project, &[id])
+            .pop()
+            .expect("one reading for each id")
     }
 
     /// An item whose reading failed at once, for <why>.
@@ -154,15 +148,41 @@ impl ForeignItem {
     }
 }
 
-fn read_standing(lists: &Path, project: &str, id: Id) -> Result<(String, ForeignStanding)> {
+/// <project>'s items <ids>, in order, as the store in folder <lists> holds
+/// them now, read through one connection.
+fn read_items(lists: &Path, project: &str, ids: &[Id]) -> Vec<ForeignItem> {
+    let conn = open_project(lists, project);
+    ids.iter()
+        .map(|&id| {
+            let state = match conn
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|conn| standing_in(conn, project, id).map_err(|error| error.text()))
+            {
+                Ok((title, standing)) => ForeignState::Read { title, standing },
+                Err(why) => ForeignState::Unreadable(why),
+            };
+            ForeignItem {
+                project: project.to_string(),
+                id,
+                state,
+            }
+        })
+        .collect()
+}
+
+/// The store of <project> in folder <lists>, opened for reading, or why it
+/// cannot be.
+fn open_project(lists: &Path, project: &str) -> std::result::Result<db::Held, String> {
     if let Some(fault) = project_name_fault(project) {
-        fail!("{fault}");
+        return Err(fault);
     }
     let database = lists.join(project).join(DATABASE);
-    let Some(conn) = db::open_reader(&database)? else {
-        fail!("project {project} has no lists");
-    };
-    standing_in(&conn, project, id)
+    match db::open_reader(&database) {
+        Ok(Some(conn)) => Ok(conn),
+        Ok(None) => Err(format!("project {project} has no lists")),
+        Err(error) => Err(error.text()),
+    }
 }
 
 fn standing_in(conn: &Connection, project: &str, id: Id) -> Result<(String, ForeignStanding)> {
@@ -238,11 +258,19 @@ pub fn resolve(database: Option<&Path>, lists: &Lists) -> Vec<ForeignItem> {
     named.sort();
     named.dedup();
     let folder = folder_of(database).map_err(Fail::text);
+    // One connection for each project: <named> is in project order.
     named
-        .into_iter()
-        .map(|(project, id)| match &folder {
-            Ok(folder) => ForeignItem::read(folder, project, id),
-            Err(why) => ForeignItem::unreadable(project, id, why.clone()),
+        .chunk_by(|a, b| a.0 == b.0)
+        .flat_map(|group| {
+            let project = group[0].0;
+            let ids: Vec<Id> = group.iter().map(|(_, id)| *id).collect();
+            match &folder {
+                Ok(folder) => read_items(folder, project, &ids),
+                Err(why) => ids
+                    .into_iter()
+                    .map(|id| ForeignItem::unreadable(project, id, why.clone()))
+                    .collect(),
+            }
         })
         .collect()
 }
