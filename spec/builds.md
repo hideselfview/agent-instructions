@@ -243,9 +243,17 @@ The spec uses these words:
   for memory that such devices book (below).
 - For each cargo run and each step of an app build that books its own cores,
   builds records when the job asked for its cores and when it got them, the
-  cores its tools ran with, and the CPU time its processes used in each interval
-  of about 5 seconds of its run, which shows its peaks. `builds replay` reads
-  these records.
+  cores its tools ran with, the CPU time its processes used in each interval of
+  about 5 seconds of its run, which shows its peaks, and how long it waited for
+  each of its hosts for each reason. Each time a waiting job looks at the hosts,
+  builds takes for each host the first reason of these that keeps the job off
+  it: builds is paused; the host lacks the cores the job starts with; it lacks
+  the memory; a job there holds the windows the job needs; a stop of unused
+  Gradle daemons holds their lock; a stop of unused devices holds a booted
+  device; the host has room for the job, but a job ahead of it in line waits for
+  the host; or a process outside builds' records holds a lock the job needs. The
+  time until the next look counts for that reason. `builds replay` reads these
+  records.
 - `builds replay` runs the jobs that every project's store recorded over a span
   of local time through builds' own admission code, on simulated hosts, under
   today's rule or another rule that it names, and prints for each host the share

@@ -100,7 +100,7 @@ fn a_read_keeps_the_figures_the_hold_printed() {
 }
 
 /// A run read back holds what each step used, the CPU time of each interval
-/// of its run among it, and what each step was granted.
+/// of its run among it, and what each step was granted and waited for.
 #[test]
 fn a_run_read_back_holds_what_each_step_used() {
     let scratch = Scratch::new("step-usage-read");
@@ -112,6 +112,11 @@ fn a_run_read_back_holds_what_each_step_used() {
             asked_ms: 1_000_000_500,
             granted_ms: 1_000_001_500,
             tools: 2,
+            waits: vec![crate::reservations::Waited {
+                host: "m1".into(),
+                reason: crate::reservations::WaitReason::Cores,
+                ms: 900,
+            }],
         }),
         work: format!("step {name}"),
         name: name.to_string(),

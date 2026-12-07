@@ -695,6 +695,8 @@ pub struct Reservation {
     /// 1970 (`Granted`).
     pub asked_ms: i64,
     pub granted_ms: i64,
+    /// What its job waited for between the two (`WaitClock`).
+    waits: Vec<Waited>,
     /// The locks of its things.
     holds: Holds,
     /// When the job's commands stood still while a person's job had its
@@ -712,13 +714,39 @@ pub struct Reservation {
 
 /// What a reservation gave its job, as the store records it for a replay
 /// (cargo_run_reservation.rs, app_build_step_reservation.rs): when the job
-/// asked for it and got it, in milliseconds since 1970, and the cores its
-/// tools ran with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// asked for it and got it, in milliseconds since 1970, the cores its tools
+/// ran with, and what it waited for in between (cargo_run_wait.rs,
+/// app_build_step_wait.rs).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Granted {
     pub asked_ms: i64,
     pub granted_ms: i64,
     pub tools: u32,
+    pub waits: Vec<Waited>,
+}
+
+/// How long a job waited for one of its hosts for one reason, in
+/// milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Waited {
+    pub host: String,
+    pub reason: WaitReason,
+    pub ms: u64,
+}
+
+impl Waited {
+    /// The wait that a store row of <what> records as its host, its reason's
+    /// word (`WaitReason::word`) and its milliseconds.
+    pub fn from_stored((host, reason, ms): (String, String, i64), what: &str) -> Result<Waited> {
+        let Some(reason) = WaitReason::parse(&reason) else {
+            fail!("{what} waited for {host} for {reason:?}, which builds does not know");
+        };
+        Ok(Waited {
+            host,
+            reason,
+            ms: ms as u64,
+        })
+    }
 }
 
 impl Granted {
@@ -728,26 +756,56 @@ impl Granted {
             asked_ms: reservation.asked_ms,
             granted_ms: reservation.granted_ms,
             tools: reservation.tools,
+            waits: reservation.waits.clone(),
         }
     }
 
-    /// The grant in the columns of <row> from <at> on: its ask, its grant
-    /// and its tools.
-    pub fn from_row(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Granted> {
+    /// The grant in the columns of <row> from <at> on, its ask, its grant
+    /// and its tools, with <waits>.
+    pub fn from_row(
+        row: &rusqlite::Row,
+        at: usize,
+        waits: Vec<Waited>,
+    ) -> rusqlite::Result<Granted> {
         Ok(Granted {
             asked_ms: row.get(at)?,
             granted_ms: row.get(at + 1)?,
             tools: row.get(at + 2)?,
+            waits,
         })
     }
+}
 
-    /// The grant that <row> joined in its columns from <at> on (`from_row`);
-    /// None when it joined none, so that its ask is NULL.
-    pub fn joined(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Option<Granted>> {
-        match row.get::<_, Option<i64>>(at)? {
-            Some(_) => Granted::from_row(row, at).map(Some),
-            None => Ok(None),
+/// The time a job has waited for each of its hosts, by reason, as the looks
+/// of its wait find it: the time from one look to the next counts for the
+/// reasons the first one found.
+#[derive(Default)]
+struct WaitClock {
+    waited: std::collections::BTreeMap<(String, WaitReason), u64>,
+    /// When the last look was, in milliseconds since 1970, and the reasons it
+    /// found; None before the first look and after a look that found none.
+    last: Option<(i64, Vec<(String, WaitReason)>)>,
+}
+
+impl WaitClock {
+    /// Counts the time to a look at <at_ms> for the reasons of the last look,
+    /// and keeps <reasons> as this look's.
+    fn look(&mut self, at_ms: i64, reasons: Vec<(String, WaitReason)>) {
+        if let Some((last_ms, found)) = self.last.take() {
+            let ms = at_ms.saturating_sub(last_ms).max(0) as u64;
+            for key in found {
+                *self.waited.entry(key).or_default() += ms;
+            }
         }
+        self.last = (!reasons.is_empty()).then_some((at_ms, reasons));
+    }
+
+    /// What the job waited for, by host and then reason.
+    fn waits(self) -> Vec<Waited> {
+        self.waited
+            .into_iter()
+            .map(|((host, reason), ms)| Waited { host, reason, ms })
+            .collect()
     }
 }
 
@@ -858,6 +916,7 @@ impl Reservation {
             tools: cores,
             asked_ms: now,
             granted_ms: now,
+            waits: Vec::new(),
             holds: Holds::default(),
             lowered: false,
             suspended: Arc::new(Suspended::default()),
@@ -1854,6 +1913,31 @@ impl<'a> HostNow<'a> {
         )
     }
 
+    /// Why a job that asks for <need> and did not start waits for the host:
+    /// builds is <paused> for it; the first of the cores, the memory and its
+    /// things that it lacks there; a job ahead that <kept> it off a host
+    /// with room; else a lock that a process outside the ledger holds.
+    fn why_waits(&self, need: Need, paused: bool, kept: bool) -> WaitReason {
+        let things = self.waits_for(need.things);
+        if paused {
+            WaitReason::Paused
+        } else if self.free < self.least(need) {
+            WaitReason::Cores
+        } else if !self.has_room(need) {
+            WaitReason::Memory
+        } else if things.window.is_some() {
+            WaitReason::Windows
+        } else if things.gradle {
+            WaitReason::Gradle
+        } else if things.simulator {
+            WaitReason::Device
+        } else if kept {
+            WaitReason::Line
+        } else {
+            WaitReason::Lock
+        }
+    }
+
     /// The devices any reservation there holds.
     fn held_devices(&self) -> Vec<&str> {
         self.held
@@ -2151,16 +2235,79 @@ pub(crate) struct Around<'a> {
     pub(crate) paused: bool,
 }
 
+/// Why a job waits for a host at one look: the first of these that keeps it
+/// off the host, in this order.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum WaitReason {
+    /// builds is paused, and the job is not the person's.
+    Paused,
+    /// The host has fewer unreserved cores than the job starts with.
+    Cores,
+    /// The memory booked there with the job's passes what the host can book.
+    Memory,
+    /// A reservation holds the windows in a way that keeps the job out.
+    Windows,
+    /// A stop of unused Gradle daemons holds the Gradle lock.
+    Gradle,
+    /// A stop of unused devices holds a booted device.
+    Device,
+    /// The host has room for it, and a job ahead of it in line waits for the
+    /// host (`HostNow::kept_by`).
+    Line,
+    /// A process outside the ledger holds a lock of a thing the job uses.
+    Lock,
+}
+
+impl WaitReason {
+    /// The word for it in the store and the replay's lines.
+    pub fn word(self) -> &'static str {
+        match self {
+            WaitReason::Paused => "paused",
+            WaitReason::Cores => "cores",
+            WaitReason::Memory => "memory",
+            WaitReason::Windows => "windows",
+            WaitReason::Gradle => "gradle",
+            WaitReason::Device => "device",
+            WaitReason::Line => "line",
+            WaitReason::Lock => "lock",
+        }
+    }
+
+    /// The reason a word names (`word`).
+    pub fn parse(word: &str) -> Option<WaitReason> {
+        WaitReason::ALL
+            .into_iter()
+            .find(|reason| reason.word() == word)
+    }
+
+    /// Every reason, in the order `HostNow::why_waits` tries them.
+    pub const ALL: [WaitReason; 8] = [
+        WaitReason::Paused,
+        WaitReason::Cores,
+        WaitReason::Memory,
+        WaitReason::Windows,
+        WaitReason::Gradle,
+        WaitReason::Device,
+        WaitReason::Line,
+        WaitReason::Lock,
+    ];
+}
+
 /// What the line decides for a job now.
 pub(crate) enum Decision<'n, 'a, H> {
     /// The job starts.
     Starts(Placed<H>),
     /// The job waits: for the lock files of <unrecorded>, which processes
-    /// outside the ledger hold, and for room. <shut_down> lists the idle
-    /// devices it may have shut down to make room for itself, in the order
-    /// it tries them (`HostNow::devices_to_shut_down`).
+    /// outside the ledger hold, and for room, with the reason it waits for
+    /// each of its hosts (<reasons>, in the order of `Request::hosts`).
+    /// <shut_down> lists the idle devices it may have shut down to make room
+    /// for itself, in the order it tries them
+    /// (`HostNow::devices_to_shut_down`).
     Waits {
         unrecorded: Unrecorded,
+        reasons: Vec<(String, WaitReason)>,
         shut_down: Vec<(&'n HostNow<'a>, &'n DeviceNow)>,
     },
 }
@@ -2226,6 +2373,15 @@ pub(crate) fn decide<'n, 'a, T: Taker>(
         Ok(placed) => Decision::Starts(placed),
         Err(unrecorded) => Decision::Waits {
             unrecorded,
+            reasons: now
+                .iter()
+                .map(|host| {
+                    let kept = !request.standing.person
+                        && !open.iter().any(|open| std::ptr::eq(*open, host));
+                    let paused = around.paused && !request.standing.person;
+                    (host.name().to_owned(), host.why_waits(need, paused, kept))
+                })
+                .collect(),
             shut_down: if around.paused || request.standing.person {
                 Vec::new()
             } else {
@@ -2733,7 +2889,7 @@ impl Reservation {
     fn start(
         dir: &Path,
         path: PathBuf,
-        (held, holds, asked): (&Held, Holds, u128),
+        (held, holds, asked, waits): (&Held, Holds, u128, Vec<Waited>),
         stopper: Arc<dyn Stopper>,
         what: &str,
     ) -> Reservation {
@@ -2773,6 +2929,7 @@ impl Reservation {
             tools: held.tools,
             asked_ms: millis(asked),
             granted_ms: millis(held.started),
+            waits,
             holds,
             lowered,
             suspended,
@@ -2888,6 +3045,7 @@ fn reserve_stopping_within(
     // The devices passed over for a holder outside the ledger that the wait
     // has noted (`hold_to_shut_down`).
     let mut noted_leases = std::collections::BTreeSet::new();
+    let mut clock = WaitClock::default();
     loop {
         let memories = read_memories(ask)?;
         let alone = host_left_free_now(places, ask)?;
@@ -2939,6 +3097,7 @@ fn reserve_stopping_within(
                     what: ask.what,
                 },
             )?;
+            let looked_ms = millis(crate::job_claim::now_nanos());
             match decision {
                 Decision::Starts(Placed {
                     host,
@@ -2978,10 +3137,11 @@ fn reserve_stopping_within(
                         suspension: None,
                     };
                     crate::whole_file::write(&path, held.record())?;
+                    clock.look(looked_ms, Vec::new());
                     let reservation = Reservation::start(
                         &dir,
                         path,
-                        (&held, holds, joined),
+                        (&held, holds, joined, std::mem::take(&mut clock).waits()),
                         (ask.stopper)(&host),
                         ask.what,
                     );
@@ -2991,8 +3151,10 @@ fn reserve_stopping_within(
                 }
                 Decision::Waits {
                     unrecorded: files,
+                    reasons,
                     shut_down,
                 } => {
+                    clock.look(looked_ms, reasons);
                     shutting = hold_to_shut_down(places, &dir, ask, &shut_down, &mut noted_leases)?;
                     let now_seconds = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
                     if shutting.is_none()
@@ -3303,6 +3465,7 @@ fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reser
         // An upkeep hold takes what is free at once.
         asked_ms: millis(held.started),
         granted_ms: millis(held.started),
+        waits: Vec::new(),
         holds,
         suspended: Arc::new(Suspended::default()),
         lowered: false,

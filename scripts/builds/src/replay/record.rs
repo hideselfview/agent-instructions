@@ -32,7 +32,7 @@ use crate::checkout::Checkout;
 use crate::app_config::{Config, PickKind};
 use crate::fail::{Context, Result};
 use crate::lane::Lane;
-use crate::reservations::{Booking, Granted, Job, Priority, Rule, Things, WindowUse};
+use crate::reservations::{Booking, Granted, Job, Priority, Rule, Things, Waited, WindowUse};
 use crate::step_meter::CpuSample;
 
 use super::sim::{self, Arrival, Stretch};
@@ -216,6 +216,25 @@ fn config_of<'c>(
     Ok(&configs[repo])
 }
 
+/// The ask, the grant and the tools of a grant that <row> joined in its
+/// columns from <at> on; None when it joined none, so that its ask is NULL.
+fn grant_columns(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Option<(i64, i64, u32)>> {
+    match row.get::<_, Option<i64>>(at)? {
+        Some(asked_ms) => Ok(Some((asked_ms, row.get(at + 1)?, row.get(at + 2)?))),
+        None => Ok(None),
+    }
+}
+
+/// The grant of <asked_ms>, <granted_ms> and <tools> with <waits>.
+fn granted_with((asked_ms, granted_ms, tools): (i64, i64, u32), waits: Vec<Waited>) -> Granted {
+    Granted {
+        asked_ms,
+        granted_ms,
+        tools,
+        waits,
+    }
+}
+
 /// Reads the cargo runs of the span that booked their own cores.
 fn read_cargo(
     (db, path): (&rusqlite::Connection, &Path),
@@ -229,7 +248,7 @@ fn read_cargo(
     type Row = (
         (i64, String, i64, Option<String>, String, i64, Option<i64>),
         (String, String, i64, i64),
-        Option<Granted>,
+        Option<(i64, i64, u32)>,
     );
     let rows: Vec<Row> = db
         .prepare(
@@ -253,7 +272,7 @@ fn read_cargo(
                     row.get(6)?,
                 ),
                 (row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?),
-                Granted::joined(row, 11)?,
+                grant_columns(row, 11)?,
             ))
         })
         .context(what)?
@@ -265,6 +284,10 @@ fn read_cargo(
         granted,
     ) in rows
     {
+        let granted = match granted {
+            Some(columns) => Some(granted_with(columns, crate::cargo_run_wait::read(db, id)?)),
+            None => None,
+        };
         let subcommand =
             subcommand.unwrap_or_else(|| kind.trim_start_matches("cargo ").to_string());
         let main_path = crate::main_checkout::main_checkout_path(&places.home, &repo);
@@ -398,7 +421,7 @@ fn read_steps(
         (i64, u32, String, i64, i64),
         (String, String, String),
         (String, i64, Option<String>, Option<i64>, String),
-        Option<Granted>,
+        Option<(i64, i64, u32)>,
     );
     let rows: Vec<Row> = db
         .prepare(
@@ -419,13 +442,14 @@ fn read_steps(
                 (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
                 (row.get(5)?, row.get(6)?, row.get(7)?),
                 (row.get(8)?, row.get(9)?, row.get(10)?, row.get(11)?, row.get(12)?),
-                Granted::joined(row, 13)?,
+                grant_columns(row, 13)?,
             ))
         })
         .context(what)?
         .collect::<rusqlite::Result<_>>()
         .context(what)?;
     let mut intervals: HashMap<i64, HashMap<u32, Vec<CpuSample>>> = HashMap::new();
+    let mut waits: HashMap<i64, HashMap<u32, Vec<Waited>>> = HashMap::new();
     let mut ended_before: Option<(i64, i64)> = None;
     for (
         (run, position, name, started_at, wall_ms),
@@ -436,7 +460,15 @@ fn read_steps(
     {
         if let std::collections::hash_map::Entry::Vacant(entry) = intervals.entry(run) {
             entry.insert(crate::app_build_step_cpu::read(db, run)?);
+            waits.insert(run, crate::app_build_step_wait::read(db, run)?);
         }
+        let granted = granted.map(|columns| {
+            let waited = waits
+                .get_mut(&run)
+                .and_then(|steps| steps.remove(&position))
+                .unwrap_or_default();
+            granted_with(columns, waited)
+        });
         let config = config_of(places, configs, &repo)?;
         let lane = match config {
             Some(config) => Lane::parse_in_or_fail(&config.lanes, &lane)?,

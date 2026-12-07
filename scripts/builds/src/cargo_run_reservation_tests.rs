@@ -2,7 +2,7 @@ use crate::cargo_run::{CargoRun, record_run};
 use crate::cargo_run_outcome::Outcome;
 use crate::cargo_run_usage::{RunUsage, Used};
 use crate::host::Load;
-use crate::reservations::Granted;
+use crate::reservations::{Granted, WaitReason, Waited};
 use crate::step_meter::CpuSample;
 use crate::testing::Scratch;
 use std::time::Duration;
@@ -31,9 +31,9 @@ fn run(secs: u64, (granted, used): (Option<Granted>, Option<Used>)) -> CargoRun 
     }
 }
 
-/// A cargo run that booked its own cores keeps what it was granted and the
-/// CPU time of each interval of its run; a run inside another job's booking
-/// keeps neither.
+/// A cargo run that booked its own cores keeps what it was granted, what it
+/// waited for and the CPU time of each interval of its run; a run inside
+/// another job's booking keeps none of them.
 #[test]
 fn a_cargo_run_keeps_its_grant_and_its_intervals() {
     let scratch = Scratch::new("cargo-run-reservation");
@@ -42,6 +42,18 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
         asked_ms: 100_000,
         granted_ms: 160_000,
         tools: 4,
+        waits: vec![
+            Waited {
+                host: "m1".into(),
+                reason: WaitReason::Line,
+                ms: 20_000,
+            },
+            Waited {
+                host: "this-mac".into(),
+                reason: WaitReason::Cores,
+                ms: 60_000,
+            },
+        ],
     };
     let intervals = vec![
         CpuSample {
@@ -56,7 +68,7 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
     let booked = run(
         30,
         (
-            Some(granted),
+            Some(granted.clone()),
             Some(Used {
                 cpu_ms: 90_000,
                 wall_ms: 30_000,
@@ -70,7 +82,12 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
     let grants: Vec<(i64, Granted)> = conn
         .prepare("SELECT run_id, asked_ms, granted_ms, tools FROM builds_cargo_run_reservation")
         .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, Granted::from_row(row, 1)?)))
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                Granted::from_row(row, 1, crate::cargo_run_wait::read(&conn, 1).unwrap())?,
+            ))
+        })
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();

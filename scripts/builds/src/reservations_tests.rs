@@ -2030,3 +2030,163 @@ fn a_short_grant_keeps_its_tools_cores_up_to_what_it_got() {
     assert_eq!(booking(28, 4).tools_with(2), 2);
     assert_eq!(booking(4, 4).tools_with(6), 6);
 }
+
+/// A need of <cores> cores and <memory> GB with <things>.
+fn needing(cores: u32, memory: u64, things: Things) -> Need {
+    Need {
+        cores,
+        takes_core_count: true,
+        memory: memory * GB,
+        things,
+    }
+}
+
+/// A job waits for a host with fewer unreserved cores than it starts with
+/// for its cores.
+#[test]
+fn a_host_short_of_cores_keeps_a_job_for_its_cores() {
+    let host = capacity("mac", 14);
+    let ledger = Ledger {
+        reserved: vec![held(12, 1, &[], false)],
+        waiting: Vec::new(),
+    };
+    let now = now_of(&host, &ledger, 64, &[]);
+    let reason = now.why_waits(needing(4, 1, Things::default()), false, false);
+    assert_eq!(reason, WaitReason::Cores);
+}
+
+/// A job waits for a host with its cores but not its memory for the memory.
+#[test]
+fn a_host_short_of_memory_keeps_a_job_for_its_memory() {
+    let host = capacity("mac", 14);
+    let ledger = Ledger {
+        reserved: vec![held(4, 6, &[], false)],
+        waiting: Vec::new(),
+    };
+    let now = now_of(&host, &ledger, 10, &[]);
+    let reason = now.why_waits(needing(4, 5, Things::default()), false, false);
+    assert_eq!(reason, WaitReason::Memory);
+}
+
+/// A job that uses the windows waits for a host whose windows a reservation
+/// holds alone for the windows.
+#[test]
+fn a_host_whose_windows_are_held_keeps_a_window_job_for_them() {
+    let host = capacity("mac", 14);
+    let mut windows = held(4, 1, &[], false);
+    windows.named.window = Some(Access::Exclusive);
+    let ledger = Ledger {
+        reserved: vec![windows],
+        waiting: Vec::new(),
+    };
+    let now = now_of(&host, &ledger, 64, &[]);
+    let window = Things {
+        window: Some(WindowUse {
+            access: Access::Shared,
+            draws: Some(false),
+        }),
+        ..Things::default()
+    };
+    assert_eq!(
+        now.why_waits(needing(4, 1, window), false, false),
+        WaitReason::Windows
+    );
+}
+
+/// A job waits for a host with room for it that a job ahead keeps it off
+/// for the line.
+#[test]
+fn a_host_with_room_that_a_job_ahead_keeps_keeps_a_job_for_the_line() {
+    let host = capacity("mac", 14);
+    let ledger = Ledger::default();
+    let now = now_of(&host, &ledger, 64, &[]);
+    let reason = now.why_waits(needing(4, 1, Things::default()), false, true);
+    assert_eq!(reason, WaitReason::Line);
+}
+
+/// A job waits for a host with room for it that nothing in the ledger keeps
+/// it off for a lock that a process outside the ledger holds.
+#[test]
+fn a_host_with_room_and_no_job_ahead_keeps_a_job_for_a_lock() {
+    let host = capacity("mac", 14);
+    let ledger = Ledger::default();
+    let now = now_of(&host, &ledger, 64, &[]);
+    let reason = now.why_waits(needing(4, 1, Things::default()), false, false);
+    assert_eq!(reason, WaitReason::Lock);
+}
+
+/// While builds is paused, a job waits for every host for the pause, room
+/// or not.
+#[test]
+fn a_paused_builds_keeps_a_job_for_the_pause() {
+    let host = capacity("mac", 14);
+    let ledger = Ledger::default();
+    let now = now_of(&host, &ledger, 64, &[]);
+    let reason = now.why_waits(needing(4, 1, Things::default()), true, false);
+    assert_eq!(reason, WaitReason::Paused);
+}
+
+/// Each reason's word names it.
+#[test]
+fn each_wait_reason_is_named_by_its_word() {
+    for reason in WaitReason::ALL {
+        assert_eq!(WaitReason::parse(reason.word()), Some(reason));
+    }
+}
+
+/// The time from one look to the next counts for each host's reason at the
+/// first, and a look that finds no reason ends the count.
+#[test]
+fn a_wait_counts_each_stretch_between_looks_for_the_reasons_of_its_first_look() {
+    let mut clock = WaitClock::default();
+    clock.look(
+        1_000,
+        vec![
+            ("mac".to_string(), WaitReason::Cores),
+            ("m1".to_string(), WaitReason::Line),
+        ],
+    );
+    clock.look(3_000, vec![("mac".to_string(), WaitReason::Memory)]);
+    clock.look(3_500, Vec::new());
+    let waited = |host: &str, reason, ms| Waited {
+        host: host.to_string(),
+        reason,
+        ms,
+    };
+    assert_eq!(
+        clock.waits(),
+        [
+            waited("m1", WaitReason::Line, 2_000),
+            waited("mac", WaitReason::Cores, 2_000),
+            waited("mac", WaitReason::Memory, 500),
+        ]
+    );
+}
+
+/// A job that waited for a host's cores gives that wait with its grant.
+#[test]
+fn a_job_that_waited_for_cores_gives_the_wait_with_its_grant() {
+    let scratch = Scratch::new("cores-wait-reason");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 4)];
+    let first = take(&places, &ask(Job::Cargo, &hosts, None));
+    let (got, received) = channel();
+    let waiter = start_waiter(
+        &places,
+        &hosts,
+        (Job::Cargo, Priority::Normal),
+        "second",
+        &got,
+    );
+    drop(first);
+    assert_eq!(received.recv(), Ok("second"));
+    let second = waiter.join().unwrap();
+    let waits = Granted::of(&second).waits;
+    assert_eq!(
+        waits
+            .iter()
+            .map(|waited| (waited.host.as_str(), waited.reason))
+            .collect::<Vec<_>>(),
+        [("mac", WaitReason::Cores)]
+    );
+}
