@@ -820,7 +820,9 @@ installed program and says so.
       `builds land` runs this before it fetches anything: it checks that each
       lane the landing changes has a passing app build of the branch's own
       files, which ran every shots prefix the branch's app builds ran since
-      its merge base and every class `needs-tests` lines name. A change only
+      its merge base and every class `needs-tests` lines name. The shots a
+      build takes at the merge base, to compare with, are not among them,
+      unless the build never checked out its own commit. A change only
       in comments changes no lane. A rebase that drops only commits
       origin/main took meanwhile keeps the build's coverage. When a lane has
       none, it prints the newest passing run, the paths where it differs from

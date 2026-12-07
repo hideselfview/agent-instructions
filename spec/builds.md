@@ -495,7 +495,8 @@ The spec uses these words:
 - `builds land` refuses a branch that changes an app until a passing app build
   of the branch's own files covers each lane it changes, with every shots prefix
   the branch's app builds ran, unless someone recorded why the branch drops a
-  prefix.
+  prefix. The shots a build takes at the merge base, to compare with, add no
+  prefix, unless the build never checked out its own commit.
 
 ## Commit checks
 

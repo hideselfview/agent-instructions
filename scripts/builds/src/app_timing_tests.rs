@@ -895,3 +895,30 @@ fn a_step_keeps_whether_it_ran_at_the_merge_base_or_at_the_commit() {
     record(&path, &recorded).unwrap();
     assert_eq!(crate::app_timing::read_named_run(&path).unwrap(), recorded);
 }
+
+#[test]
+fn merge_base_shots_of_a_run_that_checked_out_its_commit_are_none_the_branch_ran() {
+    let scratch = Scratch::new("timing-shots-ran-base");
+    let path = store(&scratch);
+    let shots = |name: &str, base| StepRecord {
+        at_merge_base: Some(base),
+        ..step(name, StepKind::Shots, NOW, 1, StepResult::Passed)
+    };
+    let mut recorded = run(
+        NOW,
+        Lane::MAC,
+        0,
+        RunEnd::Passed,
+        vec![
+            shots("shots mac.storage.", false),
+            shots("shots mac.storage.window mac.storage.window.compact", true),
+        ],
+    );
+    record_checkout(&mut recorded, "a".repeat(40));
+    record(&path, &recorded).unwrap();
+    let conn = crate::db::open_reader(&path).unwrap().unwrap();
+    assert_eq!(
+        shots_ran(&conn, "bae", Lane::MAC, "branch", &[], NOW, &path).unwrap(),
+        ["mac.storage."]
+    );
+}

@@ -679,7 +679,9 @@ fn passed_steps(conn: &Connection, id: i64, path: &Path) -> Result<Vec<String>> 
 }
 
 /// The shots prefixes that app builds of <repo>'s <lane> ran to a verdict or
-/// reused, when asked for <named> or targeting one of <commits>. The target
+/// reused, when asked for <named> or targeting one of <commits>. A run that
+/// checked out its commit counts only what it ran there: its steps at the
+/// merge base name the scenes it needed a run to compare with. The target
 /// matches even if the run ended before reaching its checkout.
 /// Counts runs that started at or after <since> (seconds since 1970),
 /// whatever their outcome, in the database open as <conn> at <path>.
@@ -712,6 +714,7 @@ pub fn shots_ran(
                  LEFT JOIN app_build_run_commit c ON c.run_id = r.id
                  LEFT JOIN app_build_requested_commit q ON q.run_id = r.id
                  WHERE r.repo = ?2 AND r.lane = ?3 AND r.started_at >= ?6
+                   AND (s.at_merge_base IS NOT 1 OR c.built_commit IS NULL)
                    AND {matches_branch}
                  ORDER BY s.name"
             )
@@ -743,10 +746,10 @@ pub fn shots_ran(
 /// The shots comparisons that reached a verdict during a build or were
 /// reused from a passing build.
 const SHOTS_VERDICTS: &str = "WITH shots_verdicts AS (
-    SELECT run_id, name FROM app_build_steps
+    SELECT run_id, name, at_merge_base FROM app_build_steps
     WHERE kind = 'shots' AND result IN ('passed', 'failed', 'timed out')
     UNION ALL
-    SELECT run_id, ?1 || prefix FROM app_build_reused_shots
+    SELECT run_id, ?1 || prefix, 0 FROM app_build_reused_shots
 )";
 
 /// The shots prefixes a shots step <name> names, in the database at <path>.
