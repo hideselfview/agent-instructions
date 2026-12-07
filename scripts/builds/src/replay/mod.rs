@@ -424,13 +424,14 @@ fn report(
     let mut left = Vec::new();
     if record.unmeasured_steps > 0 {
         left.push(format!(
-            "{} steps that have no CPU figures, which the replay leaves out",
-            record.unmeasured_steps
+            "{} that have no CPU figures, which the replay leaves out",
+            crate::text::plural(record.unmeasured_steps, "step")
         ));
     }
     if unbooked > 0 {
         left.push(format!(
-            "{unbooked} jobs that today's .app-build lists no cores for, which book what their measured runs kept busy, or 1 core when none was measured"
+            "{} that today's .app-build lists no cores for, which book what their measured runs kept busy, or 1 core when none was measured",
+            crate::text::plural(unbooked, "job")
         ));
     }
     if !left.is_empty() {
