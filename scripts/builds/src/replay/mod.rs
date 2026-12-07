@@ -1,0 +1,451 @@
+//! `builds replay`: replays the jobs that every project's store recorded over
+//! a span through builds' own admission (reservations.rs `decide`) on
+//! simulated hosts (replay/sim.rs), under the live rule or another, and
+//! prints for each host its CPU use while work waited, the time jobs waited,
+//! how much slower crowding made them, and when its last job ended, beside
+//! the same figures of the record where the record has them. A change to how
+//! builds admits jobs is judged against the Macs' real history this way
+//! before it lands.
+//!
+//! The simulated hosts are today's (host.rs): their cores, their memory and
+//! what macOS and the person's apps use of it as read now, and what an idle
+//! simulator device books there now. Each host's work outside builds' jobs
+//! at each CPU sample is the share of its cores in use then less what the
+//! recorded jobs that ran there then kept busy (`background`).
+//!
+//! The replay compares itself with the record (`Calibration`): each host's
+//! CPU use in each quarter hour, and the waits of the jobs whose record
+//! says how long they waited. Until those agree, its figures for any other
+//! rule say little.
+
+mod record;
+mod sim;
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::fail;
+use crate::fail::Result;
+use crate::reservations::Rule;
+
+use record::Recorded;
+use sim::{Host, Replay};
+
+/// The rules a replay tries, by the word that names each.
+const RULES: [(&str, &str, Rule); 4] = [
+    ("live", "builds' rule today", Rule::LIVE),
+    (
+        "line-keeps-no-host",
+        "today's rule, but no job keeps off a host that a job ahead of it waits for",
+        Rule {
+            line_keeps_hosts: false,
+            ..Rule::LIVE
+        },
+    ),
+    (
+        "starts-short",
+        "today's rule, but a job whose tools take a core count starts on 2 or more of the free cores of a host, up to its booking",
+        Rule {
+            starts_short_from: Some(2),
+            ..Rule::LIVE
+        },
+    ),
+    (
+        "median-bookings",
+        "today's rule, but each job books the median of its kind's measured runs instead of their 90th percentile",
+        Rule {
+            booking_percentile: 50,
+            ..Rule::LIVE
+        },
+    ),
+];
+
+/// The rule <word> names.
+fn rule_named(word: &str) -> Result<(&'static str, Rule)> {
+    match RULES.iter().find(|(name, _, _)| *name == word) {
+        Some((_, said, rule)) => Ok((said, *rule)),
+        None => fail!(
+            "--rule takes {}, not {word:?}",
+            RULES
+                .iter()
+                .map(|(name, _, _)| *name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// The time a flag gives as local `YYYY-MM-DD HH:MM`, seconds since 1970.
+fn time_of(flag: &str, text: &str) -> Result<i64> {
+    match crate::text::local_minute_epoch(text) {
+        Some(epoch) => Ok(epoch),
+        None => fail!("--{flag} takes a local time as \"YYYY-MM-DD HH:MM\", not {text:?}"),
+    }
+}
+
+/// `builds replay --since TIME --until TIME [--rule RULE]`.
+pub fn cmd_replay(
+    places: &crate::places::Places,
+    system: &crate::system::System,
+    args: &crate::args::Args,
+) -> Result<()> {
+    let since = time_of("since", args.require("since")?)?;
+    let until = time_of("until", args.require("until")?)?;
+    if until <= since {
+        fail!("--until comes before --since");
+    }
+    let words = match args.values("rule") {
+        words if words.is_empty() => vec!["live"],
+        words => words,
+    };
+    let rules = words
+        .into_iter()
+        .map(rule_named)
+        .collect::<Result<Vec<_>>>()?;
+    let ssh = system.ssh(&places.root);
+    let known = crate::host::all(places)?;
+    let names: Vec<String> = known.iter().map(|host| host.name.clone()).collect();
+    let record = record::read(places, (since, until), &names)?;
+    let mut hosts = Vec::new();
+    for host in &known {
+        let memory = crate::reservations::HostMemory::of(places, &ssh, host)?;
+        let devices = &memory.measured.devices;
+        let idle_device = match devices.len() {
+            0 => memory.warm.device_running,
+            count => devices.values().sum::<u64>() / count as u64,
+        };
+        hosts.push(Host {
+            capacity: crate::reservations::Capacity {
+                host: host.name.clone(),
+                cores: host.cores,
+            },
+            background: background(&record, &host.name, host.cores),
+            memory,
+            idle_device,
+            shows_windows: [false, true]
+                .into_iter()
+                .map(|draws| {
+                    Ok((
+                        draws,
+                        crate::cargo_place::shows_windows(places, &ssh, host, draws)?,
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .filter_map(|(draws, shows)| shows.then_some(draws))
+                .collect(),
+        });
+    }
+    let cores: HashMap<String, u32> = known
+        .iter()
+        .map(|host| (host.name.clone(), host.cores))
+        .collect();
+    let mut sections = vec![hosts_read(&hosts)];
+    for (said, rule) in rules {
+        let (jobs, unbooked) = record::jobs(&record, rule, &cores)?;
+        let replay = sim::run(&hosts, &jobs, rule)?;
+        sections.push(report(&record, &hosts, &replay, (said, unbooked)));
+    }
+    crate::output::answer(sections.join("\n\n"));
+    Ok(())
+}
+
+/// The cores that each of <host>'s CPU samples in <record> show in use
+/// beyond what the recorded jobs that ran there then kept busy, from each
+/// sample's time on (milliseconds since 1970), for a host of <cores>.
+fn background(record: &record::Record, host: &str, cores: u32) -> Vec<(i64, f64)> {
+    let ran: Vec<&Recorded> = record.jobs.iter().filter(|job| job.host == host).collect();
+    record
+        .cpu
+        .get(host)
+        .into_iter()
+        .flatten()
+        .map(|(at, percent)| {
+            let at_ms = at * 1000;
+            let jobs: f64 = ran
+                .iter()
+                .filter(|job| job.ran_from_ms() <= at_ms && at_ms < job.ended_ms)
+                .map(|job| busy_at(job, at_ms))
+                .sum();
+            let used = f64::from(*percent) * f64::from(cores) / 100.0;
+            (at_ms, (used - jobs).max(0.0))
+        })
+        .collect()
+}
+
+/// The cores <job> kept busy at <at_ms>, within its run: the rate of its
+/// interval then, or its average.
+fn busy_at(job: &Recorded, at_ms: i64) -> f64 {
+    let from = job.ran_from_ms();
+    if let Some(intervals) = &job.cpu {
+        let into = (at_ms - from).max(0) as u64;
+        let mut start = 0;
+        for interval in intervals {
+            if into < interval.at_ms {
+                let length = interval.at_ms.saturating_sub(start).max(1);
+                return interval.cpu_ms as f64 / length as f64;
+            }
+            start = interval.at_ms;
+        }
+    }
+    job.cpu_ms as f64 / job.wall_ms.max(1) as f64
+}
+
+/// A quarter hour, in milliseconds.
+const QUARTER_MS: i64 = 15 * 60 * 1000;
+
+/// Hours of <ms>, as `3.1 h`.
+fn hours(ms: f64) -> String {
+    format!("{:.1} h", ms / 3_600_000.0)
+}
+
+/// Hours that the replay and the record give for one set of jobs, and how
+/// many jobs the set has.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Beside {
+    jobs: usize,
+    replay_ms: f64,
+    record_ms: f64,
+}
+
+impl Beside {
+    fn of(pairs: impl Iterator<Item = (i64, i64)>) -> Beside {
+        pairs.fold(Beside::default(), |sum, (replay, record)| Beside {
+            jobs: sum.jobs + 1,
+            replay_ms: sum.replay_ms + replay as f64,
+            record_ms: sum.record_ms + record as f64,
+        })
+    }
+}
+
+/// What the replay and the record say of one host.
+#[derive(Debug, PartialEq)]
+struct HostFigures {
+    /// The replay's CPU use while work waited for the host, in percent of
+    /// its cores, and the record's while the jobs whose record says how long
+    /// they waited waited for it.
+    waited_cpu: Option<f64>,
+    record_waited_cpu: Option<f64>,
+    /// The waits of the jobs that the replay ran there.
+    waits_ms: f64,
+    /// The waits of the jobs that ran there in the record and whose record
+    /// says how long they waited.
+    known: Beside,
+    /// The time from each step's ask to its start, for the steps that ran
+    /// there in the record and whose record says no wait: what the record
+    /// shows counts builds' work between steps too.
+    steps: Beside,
+    /// The time the CPU work of the jobs that the replay ran there took, over
+    /// the time it would have taken with the host to themselves.
+    slowdown: Option<f64>,
+    last_end_ms: Option<i64>,
+    record_last_end_ms: Option<i64>,
+    /// How far the replay's CPU use in each quarter hour is from the
+    /// record's, on average, in points of percent, and over how many
+    /// quarters.
+    quarter_error: Option<(f64, usize)>,
+}
+
+/// The figures of <host> in <replay> of <record>.
+fn figures(record: &record::Record, host: &Host, replay: &Replay) -> HostFigures {
+    let name = &host.capacity.host;
+    let cores = f64::from(host.capacity.cores);
+    let run = &replay.hosts[name];
+    let both: Vec<(&Recorded, &sim::Ran)> = record.jobs.iter().zip(&replay.jobs).collect();
+    let here: Vec<&sim::Ran> = replay.jobs.iter().filter(|ran| ran.host == *name).collect();
+    let was_here: Vec<&(&Recorded, &sim::Ran)> =
+        both.iter().filter(|(job, _)| job.host == *name).collect();
+    let (busy, alone) = here.iter().fold((0.0, 0.0), |(busy, alone), ran| {
+        (busy + ran.busy_ms, alone + ran.alone_ms)
+    });
+    let percent =
+        |(sum, ticks): (f64, u32)| (ticks > 0).then(|| sum / f64::from(ticks) / cores * 100.0);
+    let samples: &[(i64, u32)] = match record.cpu.get(name) {
+        Some(samples) => samples,
+        None => &[],
+    };
+    // The record's waits: when each job whose record says how long it
+    // waited, and that may run on the host, waited.
+    let waited: Vec<(i64, i64)> = record
+        .jobs
+        .iter()
+        .filter(|job| job.hosts.contains(name))
+        .filter_map(|job| Some((job.asked_ms, job.asked_ms + job.waited_ms?)))
+        .filter(|(from, to)| to > from)
+        .collect();
+    let in_wait: Vec<f64> = samples
+        .iter()
+        .filter(|(at, _)| {
+            waited
+                .iter()
+                .any(|(from, to)| *from <= at * 1000 && at * 1000 < *to)
+        })
+        .map(|(_, percent)| f64::from(*percent))
+        .collect();
+    let mut by_quarter: BTreeMap<i64, (f64, u32)> = BTreeMap::new();
+    for (at, percent) in samples {
+        let at_ms = at * 1000;
+        let sum = by_quarter
+            .entry(at_ms - at_ms.rem_euclid(QUARTER_MS))
+            .or_default();
+        sum.0 += f64::from(*percent);
+        sum.1 += 1;
+    }
+    let errors: Vec<f64> = by_quarter
+        .iter()
+        .filter_map(|(quarter, recorded)| {
+            let replayed = percent(*run.quarters.get(quarter)?)?;
+            Some((replayed - recorded.0 / f64::from(recorded.1)).abs())
+        })
+        .collect();
+    HostFigures {
+        waited_cpu: percent(run.while_waited),
+        record_waited_cpu: (!in_wait.is_empty())
+            .then(|| in_wait.iter().sum::<f64>() / in_wait.len() as f64),
+        waits_ms: here.iter().map(|ran| ran.waited_ms() as f64).sum(),
+        known: Beside::of(
+            was_here
+                .iter()
+                .filter_map(|(job, ran)| Some((ran.waited_ms(), job.waited_ms?))),
+        ),
+        steps: Beside::of(
+            was_here
+                .iter()
+                .filter(|(job, _)| {
+                    matches!(job.agent, record::Agent::Build { .. }) && job.waited_ms.is_none()
+                })
+                .map(|(job, ran)| (ran.waited_ms(), job.ran_from_ms() - job.asked_ms)),
+        ),
+        slowdown: (alone > 0.0).then(|| busy / alone),
+        last_end_ms: here.iter().map(|ran| ran.ended_ms).max(),
+        record_last_end_ms: was_here.iter().map(|(job, _)| job.ended_ms).max(),
+        quarter_error: (!errors.is_empty()).then(|| {
+            (
+                errors.iter().sum::<f64>() / errors.len() as f64,
+                errors.len(),
+            )
+        }),
+    }
+}
+
+/// The line `builds replay` prints first: the <hosts> as it read them.
+fn hosts_read(hosts: &[Host]) -> String {
+    format!(
+        "hosts as read now: {}",
+        hosts
+            .iter()
+            .map(|host| format!(
+                "{} has {} cores and {} that builds can book, and an idle simulator device books {}",
+                host.capacity.host,
+                host.capacity.cores,
+                crate::text::human_bytes(host.memory.measured.bookable()),
+                crate::text::human_bytes(host.idle_device)
+            ))
+            .collect::<Vec<_>>()
+            .join("; ")
+    )
+}
+
+/// The lines `builds replay` prints for <replay> of <record> on <hosts>,
+/// under the rule <said> describes, with <unbooked> jobs that booked 1 core
+/// for lack of a `cores` line and a measured run.
+fn report(
+    record: &record::Record,
+    hosts: &[Host],
+    replay: &Replay,
+    (said, unbooked): (&str, usize),
+) -> String {
+    let time = |ms: i64| crate::text::local_minute(ms / 1000);
+    let mut lines = vec![format!("{} jobs under {said}:", record.jobs.len())];
+    for host in hosts {
+        let name = &host.capacity.host;
+        let figures = figures(record, host, replay);
+        let percent = |value: Option<f64>| {
+            value.map_or("no figure".to_string(), |value| format!("{value:.0}%"))
+        };
+        let beside = |beside: Beside| {
+            format!(
+                "{} jobs: {} in the replay, {} in the record",
+                beside.jobs,
+                hours(beside.replay_ms),
+                hours(beside.record_ms)
+            )
+        };
+        lines.push(format!("{name}:"));
+        lines.push(format!(
+            "  CPU in use while work waited for it: {} (the record: {})",
+            percent(figures.waited_cpu),
+            percent(figures.record_waited_cpu)
+        ));
+        lines.push(format!(
+            "  waits of the jobs it ran: {}",
+            hours(figures.waits_ms)
+        ));
+        lines.push(format!(
+            "  waits of the jobs it ran in the record whose record says how long they waited, {}",
+            beside(figures.known)
+        ));
+        lines.push(format!(
+            "  time from ask to start of the steps it ran in the record whose wait the record lacks, {}, where builds' work between steps counts too",
+            beside(figures.steps)
+        ));
+        lines.push(format!(
+            "  crowding made the CPU work of its jobs take {}",
+            figures
+                .slowdown
+                .map_or("no time".to_string(), |slowdown| format!(
+                    "{:.0}% longer than alone",
+                    (slowdown - 1.0) * 100.0
+                ))
+        ));
+        lines.push(format!(
+            "  its last job ended {} (the record: {})",
+            figures.last_end_ms.map_or("never".to_string(), time),
+            figures.record_last_end_ms.map_or("never".to_string(), time),
+        ));
+        if let Some((error, quarters)) = figures.quarter_error {
+            lines.push(format!(
+                "  its CPU use per quarter hour is {error:.0} points from the record's on average, over {quarters} quarters"
+            ));
+        }
+    }
+    let known: Vec<(i64, i64)> = record
+        .jobs
+        .iter()
+        .zip(&replay.jobs)
+        .filter_map(|(job, ran)| Some((job.waited_ms?, ran.waited_ms())))
+        .collect();
+    let over = |waits: &mut dyn Iterator<Item = i64>| waits.filter(|ms| *ms > 60_000).count();
+    lines.push(format!(
+        "jobs whose record says how long they waited ({}): {} waited over a minute in the replay, {} in the record; they waited {} in the replay, {} in the record",
+        known.len(),
+        over(&mut known.iter().map(|(_, ran)| *ran)),
+        over(&mut known.iter().map(|(recorded, _)| *recorded)),
+        hours(known.iter().map(|(_, ran)| *ran as f64).sum()),
+        hours(known.iter().map(|(recorded, _)| *recorded as f64).sum()),
+    ));
+    lines.push(format!(
+        "all jobs: {} waited over a minute in the replay, {} in all",
+        over(&mut replay.jobs.iter().map(sim::Ran::waited_ms)),
+        hours(replay.jobs.iter().map(|ran| ran.waited_ms() as f64).sum())
+    ));
+    let mut left = Vec::new();
+    if record.unmeasured_steps > 0 {
+        left.push(format!(
+            "{} steps that have no CPU figures, which the replay leaves out",
+            record.unmeasured_steps
+        ));
+    }
+    if unbooked > 0 {
+        left.push(format!(
+            "{unbooked} jobs that today's .app-build lists no cores for, which book what their measured runs kept busy, or 1 core when none was measured"
+        ));
+    }
+    if !left.is_empty() {
+        lines.push(format!("note: {}", left.join("; ")));
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+#[path = "replay_tests.rs"]
+mod tests;

@@ -1603,6 +1603,25 @@ on longest and how load changes it.
       counts waits from that day on.
 
 
+REPLAY
+
+`builds replay` runs the cargo runs and app build steps that every project's
+store recorded between two local times through builds' own admission code, on
+simulated hosts, and prints for each host what the record shows beside what the
+replay gives: the share of its cores in use while work waited for it, the time
+its jobs waited, how much longer crowding made their CPU work take, and when
+its last job ended. builds reads each host's cores and memory now. A replay
+changes nothing that builds runs.
+
+  {replay}
+      Replays the span under each rule that --rule names, or under live
+      alone: live is builds' rule today, line-keeps-no-host lets a job take
+      a host that a job ahead of it waits for, starts-short starts a job
+      whose tools take a core count on 2 or more free cores up to its
+      booking, and median-bookings books the median of each kind's measured
+      runs. Every rule replays on the same reading of the hosts.
+
+
 LANDING AND REVIEW
 
 A branch's agent puts its commits on origin/main by running `builds land` in

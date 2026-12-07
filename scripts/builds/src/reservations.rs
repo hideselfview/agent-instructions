@@ -32,7 +32,7 @@
 //! (`HostNow`), under a `Rule`, and takes the job's things through a `Taker`.
 //! `reserve` runs it on the live records under `Rule::LIVE` with the lock
 //! files of the build volume, and a replay runs it on simulated hosts
-//! (replay.rs).
+//! (replay/sim.rs).
 //!
 //! A thing is a lock file on the build volume (host_lock.rs): a device's
 //! lease (simulator_lock.rs), the Gradle lock that steps hold shared and the
@@ -484,7 +484,7 @@ pub struct Need {
 
 /// How the line admits jobs and what they book: builds' own rule
 /// (`Rule::LIVE`), or another that a replay tries against the recorded jobs
-/// (replay.rs).
+/// (replay/mod.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     /// Whether a job keeps off a host that a job ahead of it in line waits
@@ -546,7 +546,7 @@ pub type ShowsWindowsAlone<'a> = &'a (dyn Fn(&str, bool) -> Result<bool> + Sync)
 
 /// What a job asks the records of its hosts for, which the line's rule
 /// (`decide`) weighs: the same for a live job (`Ask`) and for a job a replay
-/// runs on simulated hosts (replay.rs).
+/// runs on simulated hosts (replay/sim.rs).
 #[derive(Clone, Copy)]
 pub struct Request<'a> {
     pub job: Job,
@@ -1181,7 +1181,7 @@ pub struct Waiter {
     pub pid: i32,
     /// When it began to wait, in nanoseconds since 1970.
     pub joined: u128,
-    number: u64,
+    pub(crate) number: u64,
     pub priority: Priority,
     pub job: Job,
     pub what: String,
@@ -1227,7 +1227,7 @@ impl Ledger {
     /// What the jobs that open windows and wait for <host> may draw: `true`
     /// when one of them may draw window scenes, `false` when one may draw
     /// none. Empty when none waits.
-    fn window_draws_waiting_for(&self, host: &str) -> BTreeSet<bool> {
+    pub(crate) fn window_draws_waiting_for(&self, host: &str) -> BTreeSet<bool> {
         self.waiting
             .iter()
             .filter(|waiter| waiter.hosts.iter().any(|name| name == host))
@@ -1684,6 +1684,11 @@ impl<'a> HostNow<'a> {
         }
     }
 
+    /// The name of the host.
+    pub(crate) fn name(&self) -> &str {
+        &self.host.host
+    }
+
     /// The fewest cores a job that asks for <need> starts with there
     /// (`Rule::least_cores`).
     fn least(&self, need: Need) -> u32 {
@@ -1772,6 +1777,16 @@ impl<'a> HostNow<'a> {
         !self.busy || self.booked(&[load]) <= self.memory.measured.bookable()
     }
 
+    /// Whether the memory of <request>'s job, which runs in <devices>, fits
+    /// there (`memory_fits`).
+    pub(crate) fn memory_fits_with(&self, request: &Request, devices: &[String]) -> bool {
+        self.memory_fits(Load {
+            memory: request.memory,
+            devices,
+            gradle: request.things.gradle,
+        })
+    }
+
     /// Whether a job that asks for <need> and whose processes and things
     /// book <load> has room: the host has the cores it starts with
     /// unreserved (`least`) and the memory (`memory_fits`).
@@ -1804,7 +1819,7 @@ impl<'a> HostNow<'a> {
     /// The devices a job tries there, in order: the booted ones that no
     /// reservation holds, the other ones builds knows that none holds, then
     /// a new device of each number that names none of them, from the lowest.
-    fn devices_to_try(&self) -> impl Iterator<Item = String> + '_ {
+    pub(crate) fn devices_to_try(&self) -> impl Iterator<Item = String> + '_ {
         let held = self.held_devices();
         let free = |booted: bool| {
             self.devices
@@ -2017,7 +2032,7 @@ impl<'a> HostNow<'a> {
     /// keeps a job that asks for them out: the windows, held alone or wanted
     /// alone; the Gradle lock, held by a stop of unused daemons; a booted
     /// device, held by a stop of unused devices (`stop_holds_booted`).
-    fn waits_for(&self, things: Things) -> Things {
+    pub(crate) fn waits_for(&self, things: Things) -> Things {
         let window = things.window.filter(|window| {
             self.held.iter().any(|held| {
                 held.named.window.is_some_and(|holds| {
@@ -2050,7 +2065,7 @@ pub(crate) enum Taken<H> {
 
 /// What takes a host's things for a job the line places there: the lock
 /// files on the build volume for a live job (`Locks`), the simulated hosts
-/// of a replay (replay.rs).
+/// of a replay (replay/sim.rs).
 pub(crate) trait Taker {
     /// What holds the things a job got until it lets them go.
     type Holds;
@@ -2262,12 +2277,7 @@ impl Taker for Locks<'_> {
             .iter()
             .map(crate::simulator_lock::Lease::device)
             .collect();
-        let load = Load {
-            memory: request.memory,
-            devices: &devices,
-            gradle: request.things.gradle,
-        };
-        if memory && !now.memory_fits(load) {
+        if memory && !now.memory_fits_with(request, &devices) {
             return Ok(Taken::Waits(unrecorded));
         }
         Ok(Taken::All(holds))

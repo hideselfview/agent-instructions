@@ -259,7 +259,8 @@ impl crate::command::Command {
             Cargo
             | Remote(remote::Run | remote::Step)
             | Checks(checks::Run)
-            | Web(web::Picture) => Orphaned::OnlyPrints,
+            | Web(web::Picture)
+            | Replay => Orphaned::OnlyPrints,
             Help
             | Ack
             | RulesOnEdit

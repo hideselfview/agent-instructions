@@ -702,6 +702,7 @@ impl Args {
             | Health
             | InstallHook
             | Waits
+            | Replay
             | Land
             | Brief
             | Install

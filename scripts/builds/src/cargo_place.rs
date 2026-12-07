@@ -692,31 +692,45 @@ fn shows_windows_alone(
     name: &str,
     draws: bool,
 ) -> Result<bool> {
+    let Some(named) = macs.iter().find(|mac| mac.name == name) else {
+        return Ok(false);
+    };
+    if !shows_windows(places, ssh, named, draws)? {
+        return Ok(false);
+    }
+    for other in macs.iter().filter(|mac| mac.name != name) {
+        if shows_windows(places, ssh, other, draws)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether <mac> can show the windows of a job, one that <draws> window
+/// scenes or not. A Mac that does not answer shows none, and the command
+/// says so.
+pub fn shows_windows(places: &Places, ssh: &Ssh, mac: &Host, draws: bool) -> Result<bool> {
     // A Mac whose Xcode cannot start, or whose UI tests time out, runs no
     // window step of the mac lane (host_display.rs `MoveReason`).
     let refusing = host::refusing_builds_of(places, crate::lane::Lane::MAC)?;
-    let shows = |mac: &Host| {
-        if refusing.iter().any(|refusal| refusal.host == mac.name) {
-            return false;
+    if refusing.iter().any(|refusal| refusal.host == mac.name) {
+        return Ok(false);
+    }
+    let windows = crate::host_display::Windows {
+        draws,
+        drives_ui: true,
+    }
+    .on(mac.target.is_some());
+    Ok(match crate::host_display::read(ssh, mac) {
+        Ok(reading) => reading.display.reasons(windows).is_empty(),
+        Err(why) => {
+            note(format!(
+                "builds counts {} as showing no windows: {why}",
+                mac.name
+            ));
+            false
         }
-        let windows = crate::host_display::Windows {
-            draws,
-            drives_ui: true,
-        }
-        .on(mac.target.is_some());
-        match crate::host_display::read(ssh, mac) {
-            Ok(reading) => reading.display.reasons(windows).is_empty(),
-            Err(why) => {
-                note(format!(
-                    "builds counts {} as showing no windows: {why}",
-                    mac.name
-                ));
-                false
-            }
-        }
-    };
-    let (named, others): (Vec<&Host>, Vec<&Host>) = macs.iter().partition(|mac| mac.name == name);
-    Ok(named.into_iter().any(shows) && !others.into_iter().any(shows))
+    })
 }
 
 /// Where the command may run (`Candidates`).

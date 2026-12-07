@@ -2,7 +2,7 @@
 //! run's tables (job_record.sql): when it asked for its reservation and got
 //! it, the cores it got and its tools ran with (`Granted`), and the CPU time
 //! of each interval of its run (step_meter.rs `CpuSample`). A replay of the
-//! recorded jobs through builds' admission reads them (replay.rs): each
+//! recorded jobs through builds' admission reads them (replay/record.rs): each
 //! job's wait, how long it held its cores, and its peaks.
 //!
 //! cargo_run.rs writes a cargo run's rows, and app_timing.rs each step's, in

@@ -1,0 +1,255 @@
+use super::*;
+use crate::host_room::Measured;
+
+const GB: u64 = 1_000_000_000;
+
+fn host(name: &str, cores: u32, bookable: u64) -> Host {
+    Host {
+        capacity: Capacity {
+            host: name.to_string(),
+            cores,
+        },
+        memory: HostMemory {
+            measured: Measured {
+                total: bookable + 4 * GB,
+                reserve: 4 * GB,
+                gradle_running: false,
+                devices: BTreeMap::new(),
+            },
+            warm: crate::bookings::Warm {
+                device_running: 2 * GB,
+                gradle: 3 * GB,
+            },
+        },
+        idle_device: GB,
+        background: Vec::new(),
+        shows_windows: vec![false, true],
+    }
+}
+
+/// A cargo job on `local` that books <cores> for tools of as many, asks at
+/// <arrival>, and keeps <rate> cores busy for <wall_ms>.
+fn job(cores: u32, arrival: Arrival, (rate, wall_ms): (f64, f64)) -> Job {
+    Job {
+        what: format!("a job of {cores} cores"),
+        kind: reservations::Job::Cargo,
+        priority: Priority::Normal,
+        booking: Booking {
+            cores,
+            tools: cores,
+            from: "a test".to_string(),
+        },
+        busy_at_most: None,
+        memory: GB,
+        things: Things::default(),
+        hosts: vec!["local".to_string()],
+        warm: None,
+        arrival,
+        before_ms: 0,
+        work: vec![Stretch {
+            cpu_ms: rate * wall_ms,
+            wall_ms,
+        }],
+        tools_then: cores,
+    }
+}
+
+fn starts(replay: &Replay) -> Vec<i64> {
+    replay.jobs.iter().map(|ran| ran.started_ms).collect()
+}
+
+#[test]
+fn a_job_waits_until_the_job_that_holds_the_cores_it_needs_ends() {
+    let jobs = [
+        job(4, Arrival::At(0), (4.0, 10_000.0)),
+        job(2, Arrival::At(1_000), (2.0, 5_000.0)),
+    ];
+    let replay = run(&[host("local", 4, 32 * GB)], &jobs, Rule::LIVE).unwrap();
+    assert_eq!(starts(&replay), [0, 10_000]);
+    assert_eq!(replay.jobs[1].waited_ms(), 9_000);
+    assert_eq!(replay.jobs[1].ended_ms, 15_000);
+}
+
+#[test]
+fn a_job_asks_the_recorded_gap_after_the_job_before_it_ends() {
+    let jobs = [
+        job(4, Arrival::At(0), (4.0, 10_000.0)),
+        job(
+            4,
+            Arrival::After {
+                job: 0,
+                gap_ms: 3_000,
+            },
+            (4.0, 2_000.0),
+        ),
+    ];
+    let replay = run(&[host("local", 4, 32 * GB)], &jobs, Rule::LIVE).unwrap();
+    assert_eq!(replay.jobs[1].asked_ms, 13_000);
+    assert_eq!(replay.jobs[1].waited_ms(), 0);
+}
+
+#[test]
+fn work_outside_builds_slows_the_jobs_that_share_its_host() {
+    let mut busy = host("local", 4, 32 * GB);
+    busy.background = vec![(0, 2.0)];
+    let replay = run(
+        &[busy],
+        &[job(4, Arrival::At(0), (4.0, 10_000.0))],
+        Rule::LIVE,
+    )
+    .unwrap();
+    assert_eq!(replay.jobs[0].ended_ms, 20_000);
+    assert_eq!(replay.jobs[0].busy_ms.round(), 20_000.0);
+    assert_eq!(replay.jobs[0].alone_ms.round(), 10_000.0);
+}
+
+#[test]
+fn a_stretch_of_no_cpu_takes_its_time_however_busy_the_host() {
+    let mut busy = host("local", 4, 32 * GB);
+    busy.background = vec![(0, 4.0)];
+    let replay = run(
+        &[busy],
+        &[job(4, Arrival::At(0), (0.0, 3_000.0))],
+        Rule::LIVE,
+    )
+    .unwrap();
+    assert_eq!(replay.jobs[0].ended_ms, 3_000);
+}
+
+/// A job of 2 cores holds half a host from 0 to 100 s, a job of 4 asks at
+/// 1 s and a job of 2 at 2 s.
+fn one_waits_for_the_whole_host() -> [Job; 3] {
+    [
+        job(2, Arrival::At(0), (2.0, 100_000.0)),
+        job(4, Arrival::At(1_000), (4.0, 10_000.0)),
+        job(2, Arrival::At(2_000), (2.0, 10_000.0)),
+    ]
+}
+
+#[test]
+fn the_line_keeps_a_later_job_off_the_cores_a_job_ahead_waits_for() {
+    let replay = run(
+        &[host("local", 4, 32 * GB)],
+        &one_waits_for_the_whole_host(),
+        Rule::LIVE,
+    )
+    .unwrap();
+    assert_eq!(starts(&replay), [0, 100_000, 110_000]);
+}
+
+#[test]
+fn without_the_line_clause_a_later_job_takes_the_free_cores() {
+    let rule = Rule {
+        line_keeps_hosts: false,
+        ..Rule::LIVE
+    };
+    let replay = run(
+        &[host("local", 4, 32 * GB)],
+        &one_waits_for_the_whole_host(),
+        rule,
+    )
+    .unwrap();
+    assert_eq!(starts(&replay), [0, 100_000, 2_000]);
+}
+
+#[test]
+fn a_job_that_starts_short_runs_at_the_cores_its_tools_get() {
+    let rule = Rule {
+        starts_short_from: Some(2),
+        ..Rule::LIVE
+    };
+    let jobs = [
+        job(2, Arrival::At(0), (2.0, 100_000.0)),
+        job(4, Arrival::At(1_000), (4.0, 10_000.0)),
+    ];
+    let replay = run(&[host("local", 4, 32 * GB)], &jobs, rule).unwrap();
+    assert_eq!(starts(&replay), [0, 1_000]);
+    assert_eq!(replay.jobs[1].cores, 2);
+    assert_eq!(replay.jobs[1].ended_ms, 21_000);
+}
+
+#[test]
+fn a_job_waits_for_memory_while_another_job_holds_cores() {
+    let mut jobs = [
+        job(1, Arrival::At(0), (1.0, 10_000.0)),
+        job(1, Arrival::At(1_000), (1.0, 10_000.0)),
+    ];
+    for job in &mut jobs {
+        job.memory = 6 * GB;
+    }
+    let replay = run(&[host("local", 4, 10 * GB)], &jobs, Rule::LIVE).unwrap();
+    assert_eq!(starts(&replay), [0, 10_000]);
+}
+
+#[test]
+fn a_job_that_opens_windows_alone_waits_for_the_one_that_holds_them() {
+    let window = Things {
+        window: Some(reservations::WindowUse {
+            access: crate::host_lock::Access::Exclusive,
+            draws: Some(false),
+        }),
+        ..Things::default()
+    };
+    let mut jobs = [
+        job(1, Arrival::At(0), (1.0, 10_000.0)),
+        job(1, Arrival::At(1_000), (1.0, 10_000.0)),
+    ];
+    for job in &mut jobs {
+        job.kind = reservations::Job::Xcodebuild;
+        job.things = window;
+    }
+    let replay = run(&[host("local", 4, 32 * GB)], &jobs, Rule::LIVE).unwrap();
+    assert_eq!(starts(&replay), [0, 10_000]);
+}
+
+#[test]
+fn a_cargo_job_leaves_the_window_host_to_a_window_job_that_waits_for_it() {
+    let window = Things {
+        window: Some(reservations::WindowUse {
+            access: crate::host_lock::Access::Exclusive,
+            draws: Some(false),
+        }),
+        ..Things::default()
+    };
+    let mut other = host("m1", 4, 32 * GB);
+    other.shows_windows = Vec::new();
+    let mut steps = [
+        job(4, Arrival::At(0), (4.0, 10_000.0)),
+        job(2, Arrival::At(1_000), (2.0, 10_000.0)),
+    ];
+    for step in &mut steps {
+        step.kind = reservations::Job::Xcodebuild;
+        step.things = window;
+    }
+    let mut cargo = job(2, Arrival::At(2_000), (2.0, 10_000.0));
+    cargo.hosts = vec!["local".to_string(), "m1".to_string()];
+    let jobs = [steps[0].clone(), steps[1].clone(), cargo];
+    let replay = run(&[host("local", 4, 32 * GB), other], &jobs, Rule::LIVE).unwrap();
+    assert_eq!(replay.jobs[2].host, "m1");
+    assert_eq!(replay.jobs[2].started_ms, 2_000);
+}
+
+#[test]
+fn a_job_on_a_host_the_replay_lacks_fails_the_replay() {
+    let mut lost = job(1, Arrival::At(0), (1.0, 1_000.0));
+    lost.hosts = vec!["gone".to_string()];
+    let error = run(&[host("local", 4, 32 * GB)], &[lost], Rule::LIVE)
+        .unwrap_err()
+        .text();
+    assert!(error.contains("host gone"), "{error}");
+}
+
+#[test]
+fn a_host_counts_the_cores_in_use_in_each_quarter_hour() {
+    let mut busy = host("local", 4, 32 * GB);
+    busy.background = vec![(0, 1.0)];
+    let replay = run(
+        &[busy],
+        &[job(2, Arrival::At(0), (2.0, 10_000.0))],
+        Rule::LIVE,
+    )
+    .unwrap();
+    let (sum, ticks) = replay.hosts["local"].quarters[&0];
+    assert_eq!(ticks, 10);
+    assert_eq!(sum, 30.0);
+}

@@ -1290,6 +1290,7 @@ impl crate::command::Command {
                 | AppCheckout(_)
                 | Host(_)
                 | Remote(remote::Run | remote::Step)
+                | Replay
         )
     }
 
@@ -1351,6 +1352,7 @@ impl crate::command::Command {
             | Health
             | InstallHook
             | Waits
+            | Replay
             | Land
             | Next
             | Agent(agent::Run | agent::Resume | agent::List | agent::Show | agent::Record)

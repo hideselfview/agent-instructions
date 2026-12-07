@@ -235,6 +235,7 @@ impl crate::command::Command {
             | Health
             | InstallHook
             | Waits
+            | Replay
             | Brief
             | Install
             | Version
