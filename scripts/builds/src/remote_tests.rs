@@ -64,6 +64,22 @@ fn request(what: What, command: &[&str]) -> Request {
     }
 }
 
+/// Sends the commit to <host>, runs the command there with no reservation
+/// and cleans up; the command's exit status. A host that refuses the job
+/// fails it, saying what the host said.
+fn run_job(
+    places: &Places,
+    ssh: &Ssh,
+    host: &Host,
+    source: &Path,
+    request: &Request,
+) -> Result<i32> {
+    match start_job(places, ssh, host, source, request)? {
+        Start::Started(job) => job.run(),
+        Start::Refused(said) => crate::fail!("{said}"),
+    }
+}
+
 fn refs(repo: &Path) -> String {
     let output = Command::new("git")
         .arg("-C")

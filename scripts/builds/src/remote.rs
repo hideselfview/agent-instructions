@@ -1361,22 +1361,6 @@ impl Job<'_> {
     }
 }
 
-/// Sends the commit to <host>, runs the command there and cleans up; the
-/// command's exit status. A host that refuses the job fails it, saying what
-/// the host said.
-pub fn run_job(
-    places: &Places,
-    ssh: &Ssh,
-    host: &Host,
-    source: &Path,
-    request: &Request,
-) -> Result<i32> {
-    match start_job(places, ssh, host, source, request)? {
-        Start::Started(job) => job.run(),
-        Start::Refused(said) => fail!("{said}"),
-    }
-}
-
 /// The host a job runs on, the line that says why `pick_host` picked it, and
 /// the cores, memory and windows the job reserved there, which it keeps
 /// until the value drops.
@@ -1491,10 +1475,12 @@ pub fn pick_host(
     })
 }
 
-/// Runs <request> on the host <picked> reserved, as `run_job` does, inside
-/// the reservation as a `builds cargo` run's command runs in its own
-/// (cargo_place.rs `host_command`): the command starts once no person's job
-/// has the cores, runs under `nice` unless it is the person's
+/// Sends the commit to the host <picked> reserved, runs <request>'s command
+/// there and cleans up, and returns the command's exit status, inside the
+/// reservation as a `builds cargo` run's command runs in its own
+/// (cargo_place.rs `host_command`): the send waits while a person's job has
+/// the cores, and so does the command, which starts once the send and the
+/// claim are done; it runs under `nice` unless it is the person's
 /// (reservations.rs `Reservation::niced`), and carries the reservation's
 /// variables (`Reservation::variables`), by which the host counts its
 /// processes, and the Gradle daemons they start, as builds' own
@@ -1507,20 +1493,25 @@ pub fn run_picked(
     request: Request,
 ) -> Result<i32> {
     let reservation = &picked.reservation;
-    reservation.suspended().wait_until_running()?;
+    let suspended = reservation.suspended();
+    suspended.wait_until_running()?;
     let command = reservation.niced(crate::app_build::with_variables(
         request.command,
         &reservation.variables(),
     ));
     // A stop during the send or the claim stops the command once it starts.
     stop_on_signals();
-    run_job(
-        places,
-        ssh,
-        &picked.host,
-        source,
-        &Request { command, ..request },
-    )
+    let request = Request { command, ..request };
+    match start_job(places, ssh, &picked.host, source, &request)? {
+        Start::Started(job) => {
+            // A person's job that took the cores during the send stops no
+            // process of this one, which had none yet.
+            suspended.wait_until_running()?;
+            job.run()
+        }
+        // A host that refuses the job fails it, saying what the host said.
+        Start::Refused(said) => fail!("{said}"),
+    }
 }
 
 /// `builds remote step <host> <worktree> -- <command>...`: runs the command in
