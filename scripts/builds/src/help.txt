@@ -860,7 +860,7 @@ installed program and says so.
       coordinator. builds refuses a scene and kind with no new warning.
   {shots warning-calls}
       Lists every project's calls on shot warnings, oldest first, each with
-      its warnings, then the real and noise calls of each kind. Whoever
+      its warnings and the checker's comparison version that made them, then the real and noise calls of each kind. Whoever
       changes how the checker warns reads them first.
   {shots picture}
       Prints the path of the picture of a scene's board or shot at <ref>'s

@@ -229,7 +229,8 @@ pub fn calls(db: &Connection) -> Result<Vec<Call>> {
 }
 
 /// <calls> as `warning-calls` prints them: oldest first, each with the
-/// sentences of its warnings, then a count of each kind's verdicts.
+/// comparison version that warned and the sentences of its warnings, then a
+/// count of each kind's verdicts.
 pub fn text(mut calls: Vec<Call>) -> Result<String> {
     calls.sort_by_key(|call| call.at);
     let mut out = String::new();
@@ -237,13 +238,14 @@ pub fn text(mut calls: Vec<Call>) -> Result<String> {
     for call in &calls {
         let warned = &call.warned;
         out.push_str(&format!(
-            "{} {} {} {} {} {}, by {}: {}\n",
+            "{} {} {} {} {} {} (comparison version {}), by {}: {}\n",
             crate::text::local_minute(call.at),
             call.verdict.word(),
             warned.kind,
             warned.repo,
             crate::shots_compare_again::short(&warned.commit),
             warned.scene,
+            crate::shots_compare_again::short(&warned.comparison),
             call.by,
             call.why
         ));
@@ -295,8 +297,8 @@ pub fn cmd_calls(places: &Places, args: &Args) -> Result<()> {
     args.exactly(0)?;
     let mut all = Vec::new();
     for path in crate::lists::store::database_paths(places)? {
-        if path.is_file() {
-            all.extend(calls(&crate::app_timing::RecordStore::open(path)?.conn)?);
+        if let Some(db) = crate::db::open_reader(&path)? {
+            all.extend(calls(&db)?);
         }
     }
     crate::output::answer(text(all)?);
