@@ -173,6 +173,10 @@ process ends.
         help workflow`, HANDOFF, AUDITS AND FLAKY TESTS).
       - The items of an implementing agent must all run in the same
         worktrees.
+      - builds refuses to resume an agent whose folder no longer exists,
+        such as a worktree that builds removed once the agent's items
+        landed, and names the folder: resume it with an --item that runs
+        in a worktree, or start a new agent.
   {agent list}
       One line for each agent of the project, oldest first: session, role,
       model, items, folder, whether it runs or when it ended, and its last

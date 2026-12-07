@@ -82,10 +82,14 @@ The spec uses these words:
   that drops items, ends the agents only after the drop's record commits, so a
   refused drop ends no agent. `builds agent resume` with no `--item` starts the
   agent in the worktree of its item that runs, and an agent with no such item
-  keeps its folder. It refuses to start an agent in a folder where another
-  running agent works, and it refuses a message for a running session whose item
-  runs in another folder, naming the agent and both folders, because a running
-  session cannot move: the caller stops the agent and resumes it.
+  keeps its folder. Claude Code resumes a session from any folder. When the
+  folder no longer exists, because builds removed the worktree once its items
+  landed, `builds agent resume` refuses and names the folder: the caller resumes
+  the agent with an item that runs in a worktree, or starts a new agent. Resume
+  also refuses to start an agent in a folder where another running agent works,
+  and refuses a message for a running session whose item runs in another folder,
+  naming the agent and both folders, because a running session cannot move: the
+  caller stops the agent and resumes it.
 
 ## The lists
 

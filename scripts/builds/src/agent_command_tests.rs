@@ -1001,6 +1001,47 @@ fn resume_with_no_item_starts_the_agent_where_its_running_item_runs() {
     assert_eq!(recorded_agent(&demo, &session).folder, folder);
 }
 
+/// builds removes a worktree once its items land, so a message with no item
+/// for a finished agent names a folder that is gone: builds refuses it by
+/// name, and the agent resumes with an item that runs in a worktree.
+#[test]
+fn resume_refuses_a_folder_that_is_gone_and_resumes_with_an_item_elsewhere() {
+    let (demo, session) = ended_agent("ar-folder-gone");
+    let first = recorded_agent(&demo, &session).folder;
+    let side = take_third_in_another_worktree(&demo);
+    std::fs::remove_dir_all(&first).unwrap();
+    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-sonnet-5-5");
+    let dir = fake_claude(&demo, &[&init, RESULT], 0);
+    let message = message_file(&demo, "Go on.\n");
+
+    let (refused, _) = resume_command(&demo, &["resume", &session, "--message-file", &message]);
+    let error = refused.unwrap_err().text();
+    assert!(
+        error.contains(&format!(
+            "agent {session} would resume in {first}, which no longer exists"
+        )),
+        "{error}"
+    );
+    assert!(error.contains("--item N"), "{error}");
+    assert!(!error.contains("No such file"), "{error}");
+    assert_eq!(
+        rows(&demo, "SELECT number FROM agent_process"),
+        ["Integer(1)"]
+    );
+
+    let (result, out) = resume_command(&demo, &["resume", &session, "--item", "3"]);
+    result.unwrap();
+    assert!(
+        out.contains(&format!("resumed in {}", side.display())),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::canonicalize(std::fs::read_to_string(dir.join("cwd.txt")).unwrap().trim())
+            .unwrap(),
+        std::fs::canonicalize(&side).unwrap()
+    );
+}
+
 #[test]
 fn resume_refuses_an_item_another_running_agent_runs() {
     let (demo, session) = ended_agent("ar-theirs");

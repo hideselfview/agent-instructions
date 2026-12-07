@@ -1209,6 +1209,17 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
             other.session
         );
     }
+    // builds removes a worktree once its items land, so the folder of an agent
+    // with no running item may be gone; Claude Code itself resumes a session
+    // from any folder.
+    if !Path::new(folder)
+        .try_exists()
+        .context(|| format!("reading the folder {folder}"))?
+    {
+        fail!(
+            "agent {session} would resume in {folder}, which no longer exists, because builds removes a worktree once its items land: take the agent's next item into a worktree (`builds item take N --repo R --branch B`) and resume it with --item N, or start a new agent with `builds agent run`"
+        );
+    }
     let command = agent_launch::command(&tool.system, &arguments, Path::new(folder))?;
     let started = agent_launch::start(command, &message, Log::append(&log)?)?;
     let (started, number) = record_process(&store, started, &message, tool.now, |db, process| {
