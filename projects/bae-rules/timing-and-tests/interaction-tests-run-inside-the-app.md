@@ -14,6 +14,16 @@ real core and a fixture library, and sends input to the views directly. Only a
 few launch smoke tests on each platform go through the OS's UI test runner
 (XCUITest, UI Automator).
 
+### One test per interaction
+
+Each thing the person can do on a screen, as the spec states it, is an
+interaction, and each interaction has one test of one shape on every platform:
+it performs the interaction as the person does (a click, a tap, a key, a menu
+command), waits until the app signals it has settled, and checks two things: the
+screen shows what the spec says the interaction does, and every view stayed
+within its work budget, counted, never timed. A bug in an interaction gets its
+failing test as that interaction's test, never as a test of another shape.
+
 ### Why
 
 bae aims for a large suite of interaction tests, and a suite that large needs a
@@ -43,5 +53,7 @@ OS's UI automation instead.
 ### Signs of a violation
 
 - A new XCUITest or instrumented test that is not a launch smoke test.
+- A test of an interaction in another shape, such as one that checks only state
+  the screen doesn't show, or one that times the work.
 - A test that waits a fixed time for the app to settle instead of reading the
   view after the event it sent.
