@@ -22,16 +22,16 @@ This rule also covers motion that the app can predict from one value, such as a
 playing position that moves at a known rate, though no new value arrives for
 each frame.
 
-A view's own animation is not a fast update, and only the section "Drawing again
-on each frame" covers it: keyframes or a spring that the view runs, such as a
-detail opening, a pane sliding in or a window resizing, lay out as their motion
-needs.
-
-A view's own animation that follows a fixed script, such as a logo that floats
-or an illustration that loops, is motion the app can predict too. It runs as
-compositor animations on layers it draws once (step 3), which repeat while it
-shows, and no display link or frame callback drives it. A platform with no
-compositor animation drives it as the ladder says for that case.
+A view's own animation, such as a pane sliding in, a detail opening, a logo that
+floats or an illustration that loops, is motion the app can predict too. The
+view lays out once, for where the motion ends, and runs the motion as compositor
+animations on layers it draws once (step 3): keyframes, a spring
+(`CASpringAnimation`) with the motion's own mass, stiffness and damping, or a
+loop that repeats while the view shows. A platform with no compositor animation
+drives it as the ladder says for that case, moving layers and laying out
+nothing. A frame callback that lays out on each frame drives the motion only
+when each frame needs a new layout: content that reflows at each size, such as a
+live window resize, or motion that follows a gesture.
 
 ### Why
 
@@ -82,8 +82,8 @@ question before it is built.
 ### Drawing again on each frame
 
 This section covers every view that changes on each frame: a fast update, a
-view's own animation, and a view that follows a value the window makes, such as
-a scroll offset.
+view's own animation that a frame callback drives, and a view that follows a
+value the window makes, such as a scroll offset.
 
 A view may draw itself again on each frame when its drawing is small: a line of
 text at a new size, a short label, or a few plain shapes. A heading whose title
@@ -151,6 +151,9 @@ These are examples of the ladder on each platform, not a complete list.
   link or a frame callback.
 - A display link or a frame callback that drives a view's own scripted
   animation, such as a looping illustration or a floating logo.
+- A display link or a frame callback that drives a view's own motion whose
+  content could lay out once for where the motion ends, such as a pane that
+  slides.
 - A fast update drawn by a toolkit control that draws through its own code, such
   as `NSSlider`, `NSProgressIndicator` or `UISlider`.
 - Text formatted on every frame from a value whose shown words change less
