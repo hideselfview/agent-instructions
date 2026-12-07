@@ -544,9 +544,11 @@ The spec uses these words:
 
 ## Board edits
 
-- A board edit is part of an item's branch like any other change. The person
-  approves it by OKing its scratch board with the design session, and that OK is
-  a decision, which the item cites.
+- A board edit is part of an item's branch like any other change. A board edit
+  that draws a design the person chose cites the decision that records their OK
+  of its scratch board, which they gave the design session. A board edit that
+  the project's rules have an agent make without the person, such as one that
+  makes a bae board agree with its app, cites that rule instead.
 - `builds land` takes a branch that edits a board only when a passing app build
   of the branch ran the shots of each board it edits, in each lane that has
   them.

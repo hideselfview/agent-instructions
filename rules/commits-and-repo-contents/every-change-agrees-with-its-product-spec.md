@@ -22,10 +22,11 @@ work, whether the spec stated nothing on the behavior or stated it otherwise.
 When such work and the spec differ, the spec changes. Only a change nobody
 decided goes to the person, such as a contradiction the agent finds that its
 work doesn't ask it to settle, or a product choice that neither the person's
-request nor a decision made. For such a change, the agent asks the person,
-quotes the spec text with its file and line, says why the text looks wrong, and
-offers the edit. The agent edits the spec only after the person agrees, in the
-commit that builds the change.
+request nor a decision made, unless the project file has agents settle it
+(below). For such a change, the agent asks the person, quotes the spec text with
+its file and line, says why the text looks wrong, and offers the edit. The agent
+edits the spec only after the person agrees, in the commit that builds the
+change.
 
 **A detail the code already settles.** When working code already does something
 sensible and the spec differs only on a detail, such as how the person reaches
@@ -36,7 +37,14 @@ Which screen a button opens, when both screens let the person do the same thing,
 is such a detail: a button that opens the restore screen, where the person
 pastes or scans the code, settles a spec line that says it opens the camera. A
 difference that nobody decided in what the person can do, what they keep or
-lose, or what a screen tells them is theirs to decide.
+lose, or what a screen tells them is theirs to decide, unless the project file
+has agents settle it.
+
+**A choice the project file settles.** A project file can have agents settle a
+kind of choice without the person, such as bae's differences between an app and
+its board. The agent settles such a choice as the project file says, edits the
+spec in the commit that does the work, names the choice in its report, and asks
+no one.
 
 **Storage the work needs.** A table, a column, an index or a synced field that
 the work needs is how the product does what the person decided, not a decision
@@ -55,16 +63,16 @@ behavior the spec states, or a rule forbids what the spec states, the plan
 follows the work or the rule and names the spec edit. Any other change to a
 behavior the spec states is the person's decision, as is what the product does
 instead of a forbidden behavior when neither the rule nor a decision says,
-except a detail the code already settles (above): raise it, and build nothing
-until they choose.
+except a detail the code already settles or a choice the project file settles
+(above): raise it, and build nothing until they choose.
 
 **Building.** Read the spec's text on each behavior you change before you change
 it, and edit the spec in the same commit wherever your work changes what the
 spec says. Before you commit, ask the person about each contradiction whose
-resolution nobody decided, except a detail the code already settles, and make
-that edit once they agree. A commit that changes or removes spec text names that
-edit in its message, and your report names it to the person with the old and the
-new text.
+resolution nobody decided, except a detail the code already settles or a choice
+the project file settles, and make that edit once they agree. A commit that
+changes or removes spec text names that edit in its message, and your report
+names it to the person with the old and the new text.
 
 **Review.** Flag each change that:
 
@@ -75,7 +83,8 @@ new text.
   doesn't state, unless the same commit adds it to the spec;
 - edits the spec so that it contradicts another part of the spec;
 - changes or removes spec text in a commit whose message doesn't name that edit;
-- changes or removes spec text that neither the brief's work calls for nor the
-  code already settles, unless the brief says the person agreed to the edit.
+- changes or removes spec text that neither the brief's work calls for, the code
+  already settles nor the project file has agents settle, unless the brief says
+  the person agreed to the edit.
 
 Quote the spec text with its file and line.

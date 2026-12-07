@@ -519,12 +519,14 @@ replaces it.
 
 DESIGN FILES
 
-A board edit is part of an item's branch like any other change. The person
-approves it by OKing its scratch board with the design session, and the
-decision that records the OK is cited by the item (`builds help workflow`,
-BOARD EDITS). `builds land` takes a branch that edits a board only when an app
-build of the branch passed the shots of each board it edits, in each lane that
-has them.
+A board edit is part of an item's branch like any other change. A board edit
+that draws a design the person chose cites the decision that records their OK
+of its scratch board, which they gave the design session. A board edit that the
+project's rules have an agent make without the person, such as one that makes a
+bae board agree with its app, cites that rule instead (`builds help workflow`,
+ROLES and BOARD EDITS). `builds land` takes a branch that edits a board only
+when an app build of the branch passed the shots of each board it edits, in each
+lane that has them.
 
 A repo's design files are the globs given to `lists init` or `lists
 design-globs`:

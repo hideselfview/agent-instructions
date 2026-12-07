@@ -31,6 +31,27 @@ bae's Rust code is a workspace of crates:
   - To check a bridge type's fields, or whether an app type duplicates one, read
     `bae-bridge/src/types.rs` and its modules.
 
+Each of bae's apps builds its screens to match their boards
+(`projects/bae-rules/screen-content/build-each-screen-to-match-its-board.md`),
+and no agent or coordinator asks the person about a difference between an app
+and its board:
+
+- A board settles what its screen shows: its words, layout and look. When the
+  app differs, an implementing agent changes the app to match the board. Only
+  the design session judges that the app is right and redraws the board
+  (`projects/bae-rules/screen-content/the-design-session-settles-board-and-app-differences.md`).
+- When neither the board nor the spec settles a behavior, such as whether a
+  button is enabled in an edge case, the agent or coordinator that finds the
+  difference picks the behavior that makes sense, and puts no such choice on the
+  stack. The change that the agent makes, or that the coordinator queues, brings
+  the app and the board into agreement and edits the spec in the same commit,
+  and the agent's report or the queued item names the choice.
+- A board edit that such a choice needs stays within the design system's
+  existing components, and the implementing agent makes it in its branch, as for
+  a change the person decided (`builds help workflow`, ROLES). A board edit that
+  needs a new component or a change to the design system goes to the design
+  session, which settles it in the same way.
+
 bae has four apps:
 
 - bae-macos is the macOS app, with the shared Swift package BaeKit. It is in
@@ -41,9 +62,10 @@ bae has four apps:
 - bae-ios is the iOS app. It is in development: it is a launch shell with no
   screens yet.
 
-  - An iOS board sets how its screen looks (spec/bae.md §1.1). A choice that the
-    iOS boards don't settle, such as a behavior, the words a screen shows, an
-    edge case or an error, follows the Android app.
+  - Each iOS screen matches its iOS board, not the Android app's screen
+    (spec/bae.md §1.1). A choice that the iOS boards don't settle, such as a
+    behavior, the words a screen shows, an edge case or an error, follows the
+    Android app.
   - When the Android app doesn't settle a choice either, the coding rules and
     the instructions (~/.claude/CLAUDE.md and this file) settle it.
   - The spec and the iOS app agree, and an agent uses common sense, not the
@@ -53,17 +75,14 @@ bae has four apps:
   - No iOS work waits on the person's answer to a question. An agent that finds
     no answer in the boards, the Android app, the rules or the instructions
     settles the choice as the coordinator would, instead of sending it back, and
-    names the choice in its report. The agent may also put the question on the
+    names the choice in its report. For a choice other than a difference between
+    the app and its board (above), the agent may also put the question on the
     stack (`builds question ask`), but it still makes its best choice, builds
     it, and says on the entry what it chose. An answer that differs later
     becomes new work. Such questions are rare, because the boards and the
     Android app answer nearly all of them.
   - Work that needs a step only the person can take, such as typing their sudo
     password at a Mac, still waits on that step, as a your-step question.
-  - For iOS work, the points above on the spec and on questions replace the
-    general text that sends a spec difference or a choice to the person
-    (rules/commits-and-repo-contents/every-change-agrees-with-its-product-spec.md,
-    and `builds help workflow`, WHAT AN IMPLEMENTING AGENT DOES, step 1).
 
 - bae-avalonia is the Windows and Linux app. It is paused until macOS and
   Android are done: it is a launch shell with no screens.

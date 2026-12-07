@@ -28,7 +28,10 @@ their approval (decision #1140 in project bae). The person reviews what lands.
   session draws it on the board and lands it as a board edit of an item's
   branch, with no review by the person (decision #1422 in project bae). For
   example, an alert whose button label does not fit side by side stacks its
-  buttons, as macOS does. Only a change that nothing settles goes to the person.
+  buttons, as macOS does. When nothing settles what it should be, the design
+  session picks what makes sense and lands it in the same way: no difference
+  between a board and the app goes to the person (projects/bae.md, Crates and
+  apps).
 - A redrawn board follows the design system's guidelines like any other board
   (`design/system/README.md` lists them).
 
@@ -38,7 +41,10 @@ A board changes only in these cases, and the commit says which:
 - The design session judged that the app draws the screen as it should be, and
   the person decided nothing about the difference.
 - The design session judged that neither draws the screen as it should be, and
-  the person's decisions, the spec or the platform's conventions settle what it
-  should be.
+  it drew what the person's decisions, the spec or the platform's conventions
+  settle, or, when nothing settles it, what makes sense.
+- Neither the board nor the spec settled a behavior, and the agent that found
+  the difference picked the one that makes sense (projects/bae.md, Crates and
+  apps).
 - The board breaks a written rule (the words check, the design system's
   guidelines).

@@ -33,11 +33,12 @@ write ("say who you are with --by").
 
   - The stack holds only what waits on the person, a plan's open questions
     among them. Whoever asks an entry names its effect and what it blocks
-    (below). A question that a rule or the code settles is not the person's:
-    `builds question settle` closes it, records no decision and stores the
-    rule, spec text, earlier decision or code that settles it. A question
-    leaves the stack only with the person's answer (a decision) or with such
-    a stored reason: a settle, a done or a drop each needs one.
+    (below). A question that a rule, the project file or the code settles
+    is not the person's: `builds question settle` closes it, records no
+    decision and stores the rule, spec text, earlier decision or code that
+    settles it. A question leaves the stack only with the person's answer (a
+    decision) or with such a stored reason: a settle, a done or a drop each
+    needs one.
   - The backlog holds work that no agent takes until the person starts it
     (`builds item backlog`). A session starts an item (`builds item start`)
     only on the person's word, and the dashboard's Start button is the
@@ -53,9 +54,12 @@ write ("say who you are with --by").
   - The log holds each answer and each standing choice about how work runs,
     with who decided and why. An answer about a software plan also goes,
     numbered, in the plan's Decisions section.
-  - A board edit is part of an item's branch like any other change. The
-    person approves it by OKing its scratch board with the design session,
-    and that OK is a decision the item cites.
+  - A board edit is part of an item's branch like any other change. A board
+    edit that draws a design the person chose cites the decision that records
+    their OK of its scratch board, which they gave the design session. A board
+    edit that the project's rules have an agent make without the person, such
+    as one that makes a bae board agree with its app, cites that rule instead,
+    and nobody asks the person about it.
 
 A record's origin is the record it came from, and its trail is its chain of
 origins from the first record to it. When you make an entry from another

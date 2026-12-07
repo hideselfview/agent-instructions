@@ -198,12 +198,19 @@ own:
 
 When the board and the app disagree on what the screen should show, such as a
 scrim behind a sheet, or an accessibility label the app has and the board lacks,
-the agent that finds it reports both sides to the coordinator instead of
-choosing. The coordinator sends each one on:
+the project's board rules say who settles the difference.
 
-- A board that should draw what the app already draws goes to the design session
-  as a fix (`builds help workflow`, BOARD EDITS).
-- A real choice between the two goes to the design session when the project's
-  board rule lets the design session make it, as bae's does
-  (`projects/bae-rules/screen-content/the-design-session-settles-board-and-app-differences.md`),
-  and otherwise on the decision stack for the person (`builds question ask`).
+- In bae, no agent or coordinator asks the person (`projects/bae.md`, Crates and
+  apps). The agent that finds the difference changes the app to match the
+  board's words, layout and look. Where neither the board nor the spec settles a
+  behavior, the agent picks the one that makes sense and edits the board within
+  the design system's existing components to agree. The agent reports both sides
+  to the coordinator when it judges that the app draws the screen as it should
+  be, or when the board edit needs a new component, and the coordinator sends
+  them to the design session, which settles them
+  (`projects/bae-rules/screen-content/the-design-session-settles-board-and-app-differences.md`).
+- In a project with no such rules, the agent reports both sides to the
+  coordinator instead of choosing. The coordinator sends a board that should
+  draw what the app already draws to the design session as a fix
+  (`builds help workflow`, BOARD EDITS), and puts a real choice between the two
+  on the decision stack for the person (`builds question ask`).
