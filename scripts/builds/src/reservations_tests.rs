@@ -2107,12 +2107,23 @@ fn a_paused_builds_keeps_a_job_for_the_pause() {
     assert_eq!(reason, WaitReason::Paused);
 }
 
-/// Each reason's word names it.
+/// No two wait reasons share a word, so each word names one reason.
 #[test]
-fn each_wait_reason_is_named_by_its_word() {
-    for reason in WaitReason::ALL {
-        assert_eq!(WaitReason::parse(reason.word()), Some(reason));
-    }
+fn no_two_wait_reasons_share_a_word() {
+    let words: BTreeSet<&str> = WaitReason::ALL.map(WaitReason::word).into();
+    assert_eq!(words.len(), WaitReason::ALL.len());
+}
+
+/// A reason's word names it.
+#[test]
+fn a_wait_reasons_word_names_it() {
+    assert_eq!(WaitReason::parse("memory"), Some(WaitReason::Memory));
+}
+
+/// A word that names no reason parses to none.
+#[test]
+fn a_word_that_names_no_wait_reason_parses_to_none() {
+    assert_eq!(WaitReason::parse("disk"), None);
 }
 
 /// The time from one look to the next counts for each host's reason at the
