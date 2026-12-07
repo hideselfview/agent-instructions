@@ -186,6 +186,16 @@ The spec uses these words:
   builds sends a new run to that host only when no other host has room for the
   run, even when that host is warm. A run that has started stays where it is. A
   command that needs this Mac stays here.
+- A cargo run's arguments keep it on this Mac only when they name something a
+  host lacks. A path inside the checkout, relative or absolute, goes, and the
+  host reads the same file in its copy of the worktree. `--release` goes.
+  `--target T` goes when the toolchain file of the run's folder lists T, since
+  builds installs those targets on the host, and stays when the caller's
+  environment names a C compiler or other C tool for T, which builds does not
+  pass to a host. A path outside the checkout, `--message-format`,
+  `cargo build`, `cargo run` and `BUILDS_CARGO_HOST=local` keep the run here. A
+  measurement that compares its numbers with this Mac's sets
+  `BUILDS_CARGO_HOST=local`.
 - Build scripts, compilers and test programs get the variables that give them
   the run's cores and mark their processes. builds passes cargo none of the
   variables that only tell builds how to run the command.

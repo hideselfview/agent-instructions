@@ -49,8 +49,9 @@ fn only_commands_that_compile_and_report_leave_this_mac() {
             "mutants" => CargoTool::Mutants,
             _ => CargoTool::Cargo,
         };
-        stays_here(&args(words), tool, Some(checkout), &no_env)
+        stays_here(&args(words), tool, Some(checkout), &checkout.top, &no_env).unwrap()
     };
+    let inside_manifest = side.top.join("x/Cargo.toml").display().to_string();
     for words in [
         &["test", "-p", "demo", "--features", "test-utils"][..],
         &["clippy", "--workspace", "--", "-D", "warnings"],
@@ -67,6 +68,12 @@ fn only_commands_that_compile_and_report_leave_this_mac() {
             "--nocapture",
             "/looks/like/a/path",
         ],
+        &["test", "--release"],
+        &["test", "--manifest-path", "x/Cargo.toml"],
+        &["test", "--manifest-path", &inside_manifest],
+        &["test", "--target-dir=target/t"],
+        &["test", "--config", "build.target-dir=\"target/t\""],
+        &["test", "--config=build.jobs=2"],
     ] {
         assert_eq!(stays(words, &side), None, "{words:?}");
     }
@@ -78,15 +85,29 @@ fn only_commands_that_compile_and_report_leave_this_mac() {
         (&["install", "x"], "leaves products"),
         (&["nextest", "archive"], "leaves products"),
         (&["test", "--message-format=json"], "reads cargo's output"),
-        (&["check", "--target", "aarch64-apple-ios"], "cross build"),
-        (&["check", "--target=aarch64-apple-ios"], "cross build"),
-        (&["test", "--release"], "cost tests"),
         (
-            &["test", "--manifest-path", "x/Cargo.toml"],
-            "place on this Mac",
+            &["check", "--target", "aarch64-apple-ios"],
+            "no target of the toolchain file",
         ),
-        (&["test", "--target-dir=/tmp/t"], "place on this Mac"),
-        (&["test", "/Users/x/Cargo.toml"], "path on this Mac"),
+        (
+            &["check", "--target=aarch64-apple-ios"],
+            "no target of the toolchain file",
+        ),
+        (
+            &["test", "--manifest-path", "../other/Cargo.toml"],
+            "outside the checkout",
+        ),
+        (&["test", "--target-dir=/tmp/t"], "outside the checkout"),
+        (&["test", "/Users/x/Cargo.toml"], "outside the checkout"),
+        (
+            &["test", "--manifest-path", "~/x/Cargo.toml"],
+            "outside the checkout",
+        ),
+        (
+            &["test", "--config", "build.target-dir=\"/tmp/t\""],
+            "outside the checkout",
+        ),
+        (&["test", "--config", "build.jobs=[unclosed"], "cannot read"),
     ] {
         let said = stays(words, &side).unwrap_or_else(|| panic!("{words:?} went"));
         assert!(said.contains(why), "{words:?}: {said}");
@@ -96,7 +117,8 @@ fn only_commands_that_compile_and_report_leave_this_mac() {
         "main stays"
     );
     assert!(
-        stays_here(&args(&["test"]), CargoTool::Cargo, None, &no_env)
+        stays_here(&args(&["test"]), CargoTool::Cargo, None, &side.top, &no_env)
+            .unwrap()
             .unwrap()
             .contains("no git checkout")
     );
@@ -104,11 +126,26 @@ fn only_commands_that_compile_and_report_leave_this_mac() {
         |name: &'static str| move |asked: &str| (asked == name).then(|| OsString::from("/x"));
     let bare = |asked: &str| (asked == "RUSTC_WRAPPER").then(|| OsString::from("sccache"));
     assert_eq!(
-        stays_here(&args(&["clippy"]), CargoTool::Cargo, Some(&side), &bare),
+        stays_here(
+            &args(&["clippy"]),
+            CargoTool::Cargo,
+            Some(&side),
+            &side.top,
+            &bare
+        )
+        .unwrap(),
         None
     );
     let outside = |asked: &str| (asked == "RUSTC_WRAPPER").then(|| OsString::from("/opt/wrap.sh"));
-    let said = stays_here(&args(&["clippy"]), CargoTool::Cargo, Some(&side), &outside).unwrap();
+    let said = stays_here(
+        &args(&["clippy"]),
+        CargoTool::Cargo,
+        Some(&side),
+        &side.top,
+        &outside,
+    )
+    .unwrap()
+    .unwrap();
     assert!(
         said.starts_with("RUSTC_WRAPPER names a program outside"),
         "{said}"
@@ -118,7 +155,14 @@ fn only_commands_that_compile_and_report_leave_this_mac() {
         (asked == "RUSTC_WORKSPACE_WRAPPER").then(|| inside_path.clone().into_os_string())
     };
     assert_eq!(
-        stays_here(&args(&["clippy"]), CargoTool::Cargo, Some(&side), &inside),
+        stays_here(
+            &args(&["clippy"]),
+            CargoTool::Cargo,
+            Some(&side),
+            &side.top,
+            &inside
+        )
+        .unwrap(),
         None
     );
     for name in ["CARGO_TARGET_DIR", "FFMPEG_DIR"] {
@@ -126,11 +170,134 @@ fn only_commands_that_compile_and_report_leave_this_mac() {
             &args(&["clippy"]),
             CargoTool::Cargo,
             Some(&side),
+            &side.top,
             &with(name),
         )
+        .unwrap()
         .unwrap();
         assert!(said.starts_with(name), "{said}");
     }
+}
+
+#[test]
+fn a_cross_build_leaves_only_for_a_target_of_the_toolchain_file_it_runs_under() {
+    let scratch = Scratch::new("place-target");
+    let (_main, side) = checkouts(&scratch);
+    let crate_dir = side.top.join("scripts/builds");
+    std::fs::create_dir_all(&crate_dir).unwrap();
+    std::fs::write(
+        crate_dir.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.95.0\"\ntargets = [\"x86_64-unknown-linux-gnu\"]\n",
+    )
+    .unwrap();
+    let linux = args(&[
+        "clippy",
+        "--target",
+        "x86_64-unknown-linux-gnu",
+        "--config",
+        "env.CC_x86_64_unknown_linux_gnu=\"true\"",
+    ]);
+    let stays = |dir: &Path, env: &dyn Fn(&str) -> Option<OsString>| {
+        stays_here(&linux, CargoTool::Cargo, Some(&side), dir, env).unwrap()
+    };
+    assert_eq!(stays(&crate_dir, &no_env), None);
+    // From the top, rustup reads no toolchain file, so a host gets no target.
+    let said = stays(&side.top, &no_env).unwrap();
+    assert!(said.contains("no target of the toolchain file"), "{said}");
+    // A C compiler for the target named in the environment is this Mac's.
+    for variable in ["CC_x86_64_unknown_linux_gnu", "AR_x86_64-unknown-linux-gnu"] {
+        let ndk = |name: &str| (name == variable).then(|| OsString::from("/ndk/clang"));
+        let said = stays(&crate_dir, &ndk).unwrap();
+        assert!(said.starts_with(variable), "{said}");
+    }
+}
+
+#[test]
+fn a_host_gets_each_path_inside_the_checkout_from_the_folder_it_runs_in() {
+    let scratch = Scratch::new("place-paths");
+    let (_main, side) = checkouts(&scratch);
+    let folder = side.top.join("crates/one");
+    let top = side.top.display().to_string();
+    let host_args_of = |words: &[&str]| host_args(&args(words), &side, &folder, &no_env).unwrap();
+    assert_eq!(
+        host_args_of(&[
+            "test",
+            "--release",
+            "--manifest-path",
+            &format!("{top}/tools/lints/Cargo.toml"),
+            &format!("--target-dir={top}/target/lints"),
+            "--config",
+            &format!("build.target-dir=\"{top}/target/lints\""),
+            "--",
+            &format!("{top}/kept"),
+        ]),
+        Ok(args(&[
+            "test",
+            "--release",
+            "--manifest-path",
+            "../../tools/lints/Cargo.toml",
+            "--target-dir=../../target/lints",
+            "--config",
+            "build.target-dir=\"../../target/lints\"",
+            "--",
+            &format!("{top}/kept"),
+        ]))
+    );
+    assert_eq!(host_args_of(&[&top]), Ok(args(&["../.."])));
+    assert_eq!(host_args_of(&["../two"]), Ok(args(&["../two"])));
+    let said = host_args_of(&["../../../elsewhere"]).unwrap_err();
+    assert!(said.contains("outside the checkout"), "{said}");
+    let words = host_command(
+        &args(&[
+            "check",
+            "--manifest-path",
+            &format!("{top}/crates/one/Cargo.toml"),
+        ]),
+        &side,
+        &folder,
+        &no_env,
+        &cores(4),
+    )
+    .unwrap();
+    assert!(
+        words.ends_with(&args(&["check", "--manifest-path", "Cargo.toml"])),
+        "{words:?}"
+    );
+    assert!(
+        host_command(
+            &args(&["check", "/elsewhere"]),
+            &side,
+            &folder,
+            &no_env,
+            &cores(4)
+        )
+        .is_err(),
+        "a run that stays here never goes to a host"
+    );
+}
+
+#[test]
+fn the_typed_lints_tests_in_release_leave_this_mac() {
+    let scratch = Scratch::new("place-typed-lints");
+    let (_main, side) = checkouts(&scratch);
+    let words = args(&[
+        "test",
+        "--manifest-path",
+        "tools/typed-lints/Cargo.toml",
+        "--config",
+        "build.target-dir=\"target/typed-lints\"",
+        "--release",
+        "-p",
+        "typed-lints-driver",
+    ]);
+    assert_eq!(
+        stays_here(&words, CargoTool::Cargo, Some(&side), &side.top, &no_env).unwrap(),
+        None
+    );
+    assert_eq!(
+        host_args(&words, &side, &side.top, &no_env).unwrap(),
+        Ok(words)
+    );
 }
 
 #[test]
@@ -153,7 +320,8 @@ fn a_host_gets_the_forwarded_environment_and_runs_builds_as_local() {
             &side.top,
             &env,
             &cores(4)
-        ),
+        )
+        .unwrap(),
         args(&[
             "env",
             "BUILDS_CARGO_HOST=local",
@@ -179,7 +347,7 @@ fn a_hook_checks_run_tells_the_host_it_runs_for_a_hook() {
     };
     let scratch = Scratch::new("place-hook");
     let (_main, side) = checkouts(&scratch);
-    let words = host_command(&args(&["check"]), &side, &side.top, &env, &cores(4));
+    let words = host_command(&args(&["check"]), &side, &side.top, &env, &cores(4)).unwrap();
     assert_eq!(&words[..2], &args(&["sh", "-c"]));
     assert!(
         words[2].starts_with(
@@ -249,7 +417,7 @@ fn run_in(
         ),
         checkout,
         "cargo",
-        host_command(args, checkout, dir, env, &cores(4)),
+        || host_command(args, checkout, dir, env, &cores(4)),
         env,
     )? {
         Some(job) => {
@@ -685,7 +853,7 @@ fn a_command_run_in_a_folder_of_the_checkout_runs_in_the_same_folder_on_the_host
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("marker.txt"), "the crate's folder\n").unwrap();
     let env = |name: &str| (name == "BUILDS_CARGO_BEFORE").then(|| OsString::from("before.sh"));
-    let words = host_command(&args(&["test"]), &side, &folder, &env, &cores(4));
+    let words = host_command(&args(&["test"]), &side, &folder, &env, &cores(4)).unwrap();
     assert!(
         words[2].starts_with(
             "BUILDS_CORES='4' \"$PWD\"/'before.sh'  || exit $?\ncd 'crates/one' || exit $?\n"
@@ -731,7 +899,7 @@ fn a_lake_job_runs_builds_lake_in_the_callers_folder_on_the_host() {
         Choice::On(m1, Box::new(probe(1.0).unwrap()), "named".to_string()),
         &side,
         "lake",
-        words,
+        || Ok(words),
         &no_env,
     )
     .unwrap()
@@ -783,7 +951,8 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
         &side.top,
         &env,
         &cores(4),
-    );
+    )
+    .unwrap();
     assert_eq!(&words[..2], ["sh", "-c"]);
     assert!(
         words[2]
@@ -844,17 +1013,42 @@ fn a_before_program_outside_the_checkout_keeps_the_command_here_and_runs_here() 
     let scratch = Scratch::new("place-before");
     let (_main, side) = checkouts(&scratch);
     let outside = |name: &str| (name == "BUILDS_CARGO_BEFORE").then(|| OsString::from("/opt/x.sh"));
-    let said = stays_here(&args(&["clippy"]), CargoTool::Cargo, Some(&side), &outside).unwrap();
+    let said = stays_here(
+        &args(&["clippy"]),
+        CargoTool::Cargo,
+        Some(&side),
+        &side.top,
+        &outside,
+    )
+    .unwrap()
+    .unwrap();
     assert!(
         said.starts_with("BUILDS_CARGO_BEFORE names a program outside"),
         "{said}"
     );
     let escapes = |name: &str| (name == "BUILDS_CARGO_BEFORE").then(|| OsString::from("../x.sh"));
-    assert!(stays_here(&args(&["clippy"]), CargoTool::Cargo, Some(&side), &escapes).is_some());
+    assert!(
+        stays_here(
+            &args(&["clippy"]),
+            CargoTool::Cargo,
+            Some(&side),
+            &side.top,
+            &escapes
+        )
+        .unwrap()
+        .is_some()
+    );
     let inside =
         |name: &str| (name == "BUILDS_CARGO_BEFORE").then(|| OsString::from("scripts/x.sh a"));
     assert_eq!(
-        stays_here(&args(&["clippy"]), CargoTool::Cargo, Some(&side), &inside),
+        stays_here(
+            &args(&["clippy"]),
+            CargoTool::Cargo,
+            Some(&side),
+            &side.top,
+            &inside
+        )
+        .unwrap(),
         None
     );
 
@@ -945,7 +1139,7 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
         ),
         &side,
         "cargo",
-        host_command(&args(&["test"]), &side, &side.top, &no_env, &cores(4)),
+        || host_command(&args(&["test"]), &side, &side.top, &no_env, &cores(4)),
         &no_env,
     )
     .unwrap();
@@ -1008,7 +1202,7 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
         Choice::On(gone, Box::new(probe(1.0).unwrap()), "most room".to_string()),
         &side,
         "cargo",
-        host_command(&args(&["test"]), &side, &side.top, &no_env, &cores(4)),
+        || host_command(&args(&["test"]), &side, &side.top, &no_env, &cores(4)),
         &no_env,
     )
     .unwrap();
@@ -1074,7 +1268,7 @@ fn a_job_that_builds_a_macos_package_stays_off_linux_hosts() {
 fn a_host_job_gets_the_cores_reserved_for_it() {
     let scratch = Scratch::new("place-cores-forwarded");
     let (_main, side) = checkouts(&scratch);
-    let words = host_command(&args(&["test"]), &side, &side.top, &no_env, &cores(3));
+    let words = host_command(&args(&["test"]), &side, &side.top, &no_env, &cores(3)).unwrap();
     let reserved = format!("{}=3", crate::reservations::VARIABLE);
     assert!(words.contains(&reserved), "{words:?}");
 }

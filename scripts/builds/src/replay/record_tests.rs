@@ -170,7 +170,7 @@ fn hosts_of(subcommand: &str, top: &str) -> Vec<String> {
         git_dir: PathBuf::from("/d/bae/.git"),
     };
     let hosts = [crate::host::LOCAL.to_string(), "m1".to_string()];
-    cargo_hosts(subcommand, &checkout, &hosts)
+    cargo_hosts(subcommand, &checkout, &hosts).unwrap()
 }
 
 const SIDE: &str = "/d/bae-worktrees/side-1";

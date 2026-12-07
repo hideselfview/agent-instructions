@@ -237,7 +237,7 @@ fn a_host_gets_the_runner_variable_and_builds_the_runner_itself() {
         (name == RUNNER_VARIABLE).then(|| OsString::from("RUNNER=proofs:narrowingRunner"))
     };
     assert_eq!(
-        cargo_place::host_command(&args(&["test"]), &side, &side.top, &env, &cores(4)),
+        cargo_place::host_command(&args(&["test"]), &side, &side.top, &env, &cores(4)).unwrap(),
         args(&[
             "env",
             "BUILDS_CARGO_HOST=local",

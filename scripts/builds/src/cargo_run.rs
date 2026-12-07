@@ -367,7 +367,7 @@ pub fn cmd_cargo(
         Ok(
             match (
                 &own,
-                cargo_place::stays_here(args, tool, checkout.as_ref(), &env),
+                cargo_place::stays_here(args, tool, checkout.as_ref(), &dir, &env)?,
             ) {
                 (Cores::Inherited(cores), _) => (
                     Choice::Here("the cores are reserved already".to_string()),
@@ -459,13 +459,15 @@ pub fn cmd_cargo(
             choice,
             checkout,
             "cargo",
-            reservation.niced(cargo_place::host_command(
-                args,
-                checkout,
-                &dir,
-                &env,
-                &reservation.variables(),
-            )),
+            || {
+                Ok(reservation.niced(cargo_place::host_command(
+                    args,
+                    checkout,
+                    &dir,
+                    &env,
+                    &reservation.variables(),
+                )?))
+            },
             &env,
         )?,
         None => None,

@@ -118,22 +118,25 @@ pub struct Record {
 /// The hosts a run of cargo's <subcommand> (`test`, `nextest run`) in
 /// <checkout> may run on, as cargo_place.rs `stays_here` places it with no
 /// argument or variable that keeps it here, which the record lacks: each of
-/// <hosts>, another host first, or this Mac alone.
-fn cargo_hosts(subcommand: &str, checkout: &Checkout, hosts: &[String]) -> Vec<String> {
+/// <hosts>, another host first, or this Mac alone. Fails as `stays_here`
+/// does.
+fn cargo_hosts(subcommand: &str, checkout: &Checkout, hosts: &[String]) -> Result<Vec<String>> {
     let args: Vec<String> = subcommand.split_whitespace().map(str::to_string).collect();
     let tool = match args.first().map(String::as_str) {
         Some("nextest") => CargoTool::Nextest,
         Some("mutants") => CargoTool::Mutants,
         _ => CargoTool::Cargo,
     };
-    match crate::cargo_place::stays_here(&args, tool, Some(checkout), &|_| None) {
+    let stays =
+        crate::cargo_place::stays_here(&args, tool, Some(checkout), &checkout.top, &|_| None)?;
+    Ok(match stays {
         Some(_) => vec![crate::host::LOCAL.to_string()],
         None => {
             let mut ordered: Vec<String> = hosts.to_vec();
             ordered.sort_by_key(|host| host == crate::host::LOCAL);
             ordered
         }
-    }
+    })
 }
 
 /// Reads the record of the span from <since> to <until> (seconds since
@@ -325,7 +328,7 @@ fn read_cargo(
                 Priority::Normal
             },
             things: Things::default(),
-            hosts: cargo_hosts(&subcommand, &checkout, hosts),
+            hosts: cargo_hosts(&subcommand, &checkout, hosts)?,
             warm: Some(format!("{worktree} {subcommand}")),
             asked_ms,
             waited_ms,

@@ -108,7 +108,7 @@ pub fn cmd_lake(
             choice,
             checkout,
             "lake",
-            reservation.niced(host_command(args, checkout, &dir, &env)),
+            || Ok(reservation.niced(host_command(args, checkout, &dir, &env))),
             &env,
         )?,
         None => None,
