@@ -617,6 +617,49 @@ fn last_used_at(folder: &Path) -> Result<Option<i64>> {
     capped_store::written_at(&folder.join(RUN_FILE))
 }
 
+/// What <take> finds in the newest run of <repo>'s <commit> on <lane> where it
+/// finds anything, among the runs whose prefix selects the scene <scene>
+/// (`shots::selects`: a run of `mac.welcome.` takes `mac.welcome` too), made
+/// in any environment, with <versions>' capture version and any comparison
+/// version, since the comparison changes no picture. The cache lease protects
+/// both the read and its last-use renewal.
+pub fn read_selecting<T>(
+    places: &Places,
+    repo: &str,
+    commit: &str,
+    lane: Lane,
+    scene: &str,
+    versions: &Versions,
+    mut take: impl FnMut(&Cached) -> Result<Option<T>>,
+) -> Result<Option<T>> {
+    let _reading = writing(places)?;
+    let mut runs = Vec::new();
+    for environment in environments(places, repo, commit, lane)? {
+        let folder = prefixes_folder(places, repo, commit, lane, &environment);
+        for (prefix, captures) in folders_in(&folder)? {
+            if prefix.starts_with('.') || !shots::selects(&prefix, scene) {
+                continue;
+            }
+            for (comparison, run) in folders_in(&captures.join(&versions.capture))? {
+                let versions = Versions {
+                    comparison,
+                    ..versions.clone()
+                };
+                let key = Key::new(repo, commit, lane, &environment, &prefix, &versions);
+                runs.extend(read(&run, &key)?);
+            }
+        }
+    }
+    runs.sort_by_key(|cached| std::cmp::Reverse(cached.recorded_at()));
+    for cached in runs {
+        if let Some(found) = take(&cached)? {
+            mark_used(&cached)?;
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
 /// Reads a covering run in any environment with the current shots program
 /// versions. The cache lease protects both the read and its last-use renewal.
 pub fn read_covering<T>(

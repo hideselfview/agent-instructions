@@ -55,6 +55,49 @@ fn a_run_that_covers_the_scene_hands_back_its_board_and_its_shot() {
 }
 
 #[test]
+fn a_run_of_a_scene_s_name_and_a_dot_hands_back_its_picture() {
+    let scratch = Scratch::new("picture-dot");
+    let places = scratch.places();
+    let commit = "a".repeat(40);
+    cache_run(
+        &places,
+        &key("mac.storage.window.", &commit),
+        &["img/mac.storage.window.shot.png"],
+    );
+    assert!(ask(&places, &commit, "mac.storage.window", Side::Shot).is_some());
+}
+
+#[test]
+fn an_older_run_hands_back_the_picture_a_newer_run_lacks() {
+    let scratch = Scratch::new("picture-older");
+    let places = scratch.places();
+    let commit = "a".repeat(40);
+    cache_run(
+        &places,
+        &key("mac.storage.", &commit),
+        &["img/mac.storage.window.shot.png"],
+    );
+    cache_run(
+        &places,
+        &key("mac.", &commit),
+        &["img/mac.storage.window.board.png"],
+    );
+    let picture = ask(&places, &commit, "mac.storage.window", Side::Shot).unwrap();
+    assert!(picture.to_string_lossy().contains("/mac.storage./"));
+}
+
+#[test]
+fn a_run_another_comparison_version_made_hands_back_its_picture() {
+    let scratch = Scratch::new("picture-comparison");
+    let places = scratch.places();
+    let commit = "a".repeat(40);
+    let mut other = key("mac.storage.", &commit);
+    other.versions.comparison = "0".repeat(16);
+    cache_run(&places, &other, &["img/mac.storage.window.shot.png"]);
+    assert!(ask(&places, &commit, "mac.storage.window", Side::Shot).is_some());
+}
+
+#[test]
 fn a_run_without_the_picture_hands_back_none() {
     let scratch = Scratch::new("picture-miss");
     let places = scratch.places();

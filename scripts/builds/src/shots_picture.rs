@@ -1,8 +1,8 @@
 //! `builds shots picture <repo> <ref> <scene> board|shot [--project P]`: the
 //! picture of a scene's board or shot at a commit. An agent never runs the board drawer or
 //! the shots program itself, so it asks builds, which hands back the picture
-//! from the pictures a cached run of that commit holds, and makes a run only
-//! when none holds it. The run is `builds app-build <repo> <ref> --shots
+//! from the pictures of any cached run of that commit that took the scene,
+//! and makes a run only when none did. The run is `builds app-build <repo> <ref> --shots
 //! <scene>`, which takes its turn in the lane's queue and draws only the
 //! boards, and shoots only the app trees, that the repo's picture folder lacks
 //! (shots_cache.rs, app_tree.rs).

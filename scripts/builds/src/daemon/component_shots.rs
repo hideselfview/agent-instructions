@@ -326,9 +326,9 @@ pub fn picture(
     }
 }
 
-/// The file of the picture `picture` reads: the report of the cached run of
-/// <repo>'s <commit> on <lane> that covers <scene> keeps one of its <side>;
-/// none when no such run holds it. Reading marks the run used.
+/// The file of the picture `picture` reads: the <side> picture of <scene> in
+/// the report of the newest cached run of <repo>'s <commit> on <lane> that
+/// took it; none when no cached run did. Reading marks the run used.
 pub fn picture_file(
     places: &Places,
     repo: &str,
@@ -348,7 +348,7 @@ pub fn picture_file(
     if !scene.starts_with(&format!("{}.", lane.word())) {
         return Ok(None);
     }
-    shots_cache::read_covering(
+    shots_cache::read_selecting(
         places,
         repo,
         commit,

@@ -486,7 +486,8 @@ The spec uses these words:
   xcodebuild starts the test again, the run fails at once and names the scene
   the test was on.
 - No agent draws a board or takes a shot itself: it asks builds for the picture
-  with `builds shots picture`.
+  with `builds shots picture`. builds gives the picture from any cached run of
+  the commit that took the scene, and runs an app build only when none did.
 - Before an implementing agent lands a branch that changes a screen, it opens
   the pictures of a sample of the scenes the branch changes, and its report
   names them.

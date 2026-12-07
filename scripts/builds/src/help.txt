@@ -867,10 +867,10 @@ installed program and says so.
   {shots picture}
       Prints the path of the picture of a scene's board or shot at <ref>'s
       commit. This is how an agent sees a board or a shot: no agent draws a
-      board or takes a shot itself. When no cached run has the picture,
-      builds runs `builds app-build <repo> <ref> --shots <scene> --fresh`
-      first, which prints its findings before the path. --project as for
-      app-build.
+      board or takes a shot itself. Any cached run of the commit that took
+      the scene gives the picture. When none did, builds runs `builds
+      app-build <repo> <ref> --shots <scene> --fresh` first, which prints its
+      findings before the path. --project as for app-build.
   {shots check-program}
       Checks a change to the shots program before it lands, with no install
       and no app build: it builds the builds program of <folder> (default:
