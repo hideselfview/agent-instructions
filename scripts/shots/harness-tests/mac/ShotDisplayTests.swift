@@ -60,30 +60,15 @@ private enum TestApp {
     }
 }
 
-/// A plain field with no words and no placeholder that takes the focus as
-/// it shows, so it draws only its text caret.
-private struct FocusedField: View {
-    @FocusState
-    private var focused: Bool
-
-    var body: some View {
-        TextField("", text: .constant(""))
-            .textFieldStyle(.plain)
-            .focused($focused)
-            .frame(width: 200)
-            .onAppear { focused = true }
-    }
-}
-
 /// The words a test's field holds, which the test reads after its scene.
 @MainActor
 private final class FieldText {
     var text = ""
 }
 
-/// A plain field that takes the focus as it shows and keeps its words in
-/// `words`.
-private struct TypingField: View {
+/// A plain field with no placeholder that takes the focus as it shows and
+/// keeps its words in `words`. With no words, it draws only its text caret.
+private struct FocusedField: View {
     let words: FieldText
 
     @FocusState
@@ -432,7 +417,8 @@ struct ShotDisplayTests {
             frame: window ? .window(title: "Shot", titleBar: .hidden) : .content
         ) {
             ShotStage(
-                FocusedField().frame(maxWidth: .infinity, maxHeight: .infinity)
+                FocusedField(words: FieldText())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.white),
                 isDrawn: { isEditing(in: $0) }
             )
@@ -661,12 +647,14 @@ struct ShotDisplayTests {
             )
         )
         #expect(
-            PersonInput.isFromPerson(try #require(NSEvent(cgEvent: person)))
+            PersonInputDrop.isFromPerson(try #require(NSEvent(cgEvent: person)))
         )
         #expect(
-            !PersonInput.isFromPerson(try #require(NSEvent(cgEvent: quartz)))
+            !PersonInputDrop.isFromPerson(
+                try #require(NSEvent(cgEvent: quartz))
+            )
         )
-        #expect(!PersonInput.isFromPerson(made))
+        #expect(!PersonInputDrop.isFromPerson(made))
     }
 
     /// A key the person presses while a scene's field has the focus leaves
@@ -674,6 +662,8 @@ struct ShotDisplayTests {
     @Test
     func thePersonsTypingLeavesAFocusedFieldAsItIs() async throws {
         let display = try await TestDisplay.get()
+        let personInput = try PersonInputDrop()
+        defer { personInput.stop() }
         func scene(
             _ words: FieldText,
             drawn: @escaping @Sendable @MainActor (NSView) -> Bool
@@ -684,7 +674,7 @@ struct ShotDisplayTests {
                 frame: .window(title: "Shot", titleBar: .hidden)
             ) {
                 ShotStage(
-                    TypingField(words: words)
+                    FocusedField(words: words)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.white),
                     isDrawn: drawn

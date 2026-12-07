@@ -20,6 +20,7 @@ enum ShotRunner {
     /// `look`. Every selected scene is attempted, and any failure fails the
     /// capture with the full list, so a broken scene is never a silent skip.
     /// Scenes shown in their windows lease a slot on the host's shot display.
+    /// Nothing the person does at the Mac reaches a scene while it runs.
     static func capture(
         _ scenes: [ShotScene],
         in look: some ShotLook,
@@ -31,6 +32,9 @@ enum ShotRunner {
             withIntermediateDirectories: true
         )
         let selected = try request.selected(of: scenes)
+        // A scene's window is key and would take the person's typing.
+        let personInput = try PersonInputDrop()
+        defer { personInput.stop() }
         let boardSizes = try ShotBoardSizes(contentsOf: request.boardSizes)
         var lease: ShotDisplayLease?
         if selected.contains(where: { $0.frame.isWindow }) {
