@@ -32,6 +32,8 @@ enum ShotRenderer {
         boardSizes: ShotBoardSizes,
         on display: ShotDisplay?
     ) async throws -> Capture {
+        // The scene's key window would take the person's typing.
+        PersonInput.ignore()
         let windowScene = try WindowScene(scene: scene, display: display)
         let outcome: Result<Capture, any Error>
         do {

@@ -75,6 +75,64 @@ private struct FocusedField: View {
     }
 }
 
+/// The words a test's field holds, which the test reads after its scene.
+@MainActor
+private final class FieldText {
+    var text = ""
+}
+
+/// A plain field that takes the focus as it shows and keeps its words in
+/// `words`.
+private struct TypingField: View {
+    let words: FieldText
+
+    @FocusState
+    private var focused: Bool
+
+    var body: some View {
+        TextField(
+            "",
+            text: Binding(get: { words.text }, set: { words.text = $0 })
+        )
+        .textFieldStyle(.plain)
+        .focused($focused)
+        .frame(width: 200)
+        .onAppear { focused = true }
+    }
+}
+
+/// The person's key press at a test's field, then F19, which a field
+/// ignores, from a source of the test's own: once F19 arrives, the window
+/// server has handed the app the person's key before it.
+@MainActor
+private final class Typing {
+    static let marker: CGKeyCode = 80
+    private var sent = false
+    var markerArrived = false
+    var failure: (any Error)?
+
+    func sendOnce() {
+        guard !sent else { return }
+        sent = true
+        do {
+            try press(7, from: CGEventSource(stateID: .hidSystemState))
+            try press(Self.marker, from: CGEventSource(stateID: .privateState))
+        }
+        catch { failure = error }
+    }
+}
+
+/// Sends a press and release of `key` to this process through the window
+/// server, as a keyboard's reach the app, stamped by `source`.
+private func press(_ key: CGKeyCode, from source: CGEventSource?) throws {
+    for down in [true, false] {
+        try #require(
+            CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)
+        )
+        .postToPid(getpid())
+    }
+}
+
 /// Whether a text view below `view` edits, as a focused field's editor does.
 @MainActor
 private func isEditing(in view: NSView) -> Bool {
@@ -574,6 +632,97 @@ struct ShotDisplayTests {
         #expect(
             failures.last?.contains("exited with status 3") == true,
             "\(failures)"
+        )
+    }
+
+    /// An event the HID system stamps comes from the person, and one a test
+    /// makes, as an `NSEvent` or as a Quartz event with no source, does not.
+    @Test
+    func onlyTheHIDSystemsEventsComeFromThePerson() throws {
+        let hid = CGEventSource(stateID: .hidSystemState)
+        let person = try #require(
+            CGEvent(keyboardEventSource: hid, virtualKey: 7, keyDown: true)
+        )
+        let quartz = try #require(
+            CGEvent(keyboardEventSource: nil, virtualKey: 7, keyDown: true)
+        )
+        let made = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                characters: "x",
+                charactersIgnoringModifiers: "x",
+                isARepeat: false,
+                keyCode: 7
+            )
+        )
+        #expect(
+            PersonInput.isFromPerson(try #require(NSEvent(cgEvent: person)))
+        )
+        #expect(
+            !PersonInput.isFromPerson(try #require(NSEvent(cgEvent: quartz)))
+        )
+        #expect(!PersonInput.isFromPerson(made))
+    }
+
+    /// A key the person presses while a scene's field has the focus leaves
+    /// the field's words, and the shot's list of what it shows, as they are.
+    @Test
+    func thePersonsTypingLeavesAFocusedFieldAsItIs() async throws {
+        let display = try await TestDisplay.get()
+        func scene(
+            _ words: FieldText,
+            drawn: @escaping @Sendable @MainActor (NSView) -> Bool
+        ) -> ShotScene {
+            ShotScene(
+                id: "a focused field the person types at",
+                size: CGSize(width: 400, height: 200),
+                frame: .window(title: "Shot", titleBar: .hidden)
+            ) {
+                ShotStage(
+                    TypingField(words: words)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.white),
+                    isDrawn: drawn
+                )
+            }
+        }
+        let quiet = try await render(
+            scene(FieldText()) { isEditing(in: $0) },
+            on: display
+        )
+
+        let typing = Typing()
+        let watch = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+            if $0.keyCode == Typing.marker { typing.markerArrived = true }
+            return $0
+        }
+        defer { watch.map(NSEvent.removeMonitor) }
+        let words = FieldText()
+        let typed = try await render(
+            scene(words) { host in
+                guard isEditing(in: host) else { return false }
+                typing.sendOnce()
+                return typing.markerArrived || typing.failure != nil
+            },
+            on: display
+        )
+
+        if let failure = typing.failure { throw failure }
+        #expect(words.text.isEmpty, "\(words.text)")
+        // A word typed into this plain field shows in no picture the window
+        // server takes of it, so the shot's list, which gives the field's
+        // value, is what tells the two apart.
+        let listed = try #require(
+            String(bytes: try typed.elements.json(), encoding: .utf8)
+        )
+        #expect(
+            try typed.elements.json() == (try quiet.elements.json()),
+            "\(listed)"
         )
     }
 

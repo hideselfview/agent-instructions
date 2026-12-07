@@ -542,6 +542,10 @@ The spec uses these words:
 - A Mac or iOS shot draws a focused field with no text caret, as its board does.
   The field keeps the focus, and an iOS shot keeps the keyboard up. The caret
   blinks, so two shots of one screen would otherwise differ where it shows.
+- The Mac shots host drops every key press, click and scroll that comes from the
+  person's keyboard, mouse or trackpad, so that nothing the person does at the
+  Mac changes a scene. A scene's window is key and takes the keyboard while the
+  app is not active.
 - No agent draws a board or takes a shot itself: it asks builds for the picture
   with `builds shots picture`. builds gives the picture from any cached run of
   the commit that took the scene, and runs an app build only when none did.
