@@ -462,7 +462,9 @@ The spec uses these words:
 - A warning that an element moved or changed size is new only if the app draws
   the element somewhere else in the window, or at another size, than the base's
   shot does, by more than one pixel. A shot that lines up with the board another
-  way than the base's did gives no new warning for an element that stayed.
+  way than the base's did gives no new warning for an element that stayed. An
+  element that moved where both shots draw the same pixels, such as one behind a
+  sheet, gives none either.
 - A warning that the pictures differ in an area is new by its pixels, not its
   outline: the run fails only when the branch's shot changed there and differs
   from the board where the base's shot did not, beyond the checker's tolerances

@@ -271,6 +271,29 @@ pub(super) fn differs_more(
     differs_more_in_place(board, now, base, cells) && !only_moved(board, now, base, cells)
 }
 
+/// Whether the shots <now> and <base> draw the area <at> of the window alike
+/// ([`EDGE_LEVELS`], [`RESIDUAL_LEVELS`]), each read at the same place of its
+/// picture.
+pub(super) fn drawn_alike(now: &Side, base: &Side, at: Bounds) -> bool {
+    let span = |from: f64, length: f64| {
+        (from * now.scale).floor() as i64..((from + length) * now.scale).ceil() as i64
+    };
+    let (mut levels, mut count) = (0.0, 0_u32);
+    for y in span(at.y, at.height) {
+        for x in span(at.x, at.width) {
+            let Some(difference) = apart((now.picture, (x, y)), (base.picture, (x, y))) else {
+                continue;
+            };
+            if difference.iter().any(|&d| d > EDGE_LEVELS) {
+                return false;
+            }
+            levels += mean(difference);
+            count += 1;
+        }
+    }
+    count > 0 && levels / f64::from(count) <= RESIDUAL_LEVELS
+}
+
 /// Whether the cells of the shot <now> hold what the shot <base> drew up to
 /// [`SHIFT_POINTS`] away, and are no farther from the board than that content
 /// was where <base> drew it. Some one shift, across or down by whole pixels,

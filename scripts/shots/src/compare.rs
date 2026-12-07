@@ -538,9 +538,9 @@ pub(crate) struct SinceBase {
     /// The regions where the shot differs from the board and the before shot
     /// did not (`regions::differs_more`), which are the new regions.
     pub(crate) new_regions: BTreeSet<usize>,
-    /// The moved and resized warnings of elements whose box is where the
-    /// before shot has it in the window, none of which is new.
-    pub(crate) unmoved: BTreeSet<usize>,
+    /// The moved and resized warnings of elements that look as they did
+    /// (`unchanged`), none of which is new.
+    pub(crate) unchanged: BTreeSet<usize>,
 }
 
 impl Warning {
@@ -553,19 +553,23 @@ impl Warning {
     }
 }
 
-/// Whether the shots <now> and <base> have the element that matches the
-/// board's element <board> in one box of the window, each edge within one
-/// pixel. The frame offset of neither takes part.
-fn stayed(board: &Entry, now: &Matched, base: &Matched) -> bool {
-    let edges = |matched: &Matched| {
+/// Whether the element that matches the board's element <board> looks the same
+/// in the shots <now> and <base>: its box is in one place of the window, each
+/// edge within one pixel, or both shots draw the same pixels wherever either
+/// has it, as under a sheet that hides it. The frame offset of neither takes
+/// part.
+fn unchanged(board: &Entry, now: &Matched, base: &Matched) -> bool {
+    let boxed = |matched: &Matched| {
         let (_, shot) = matched.pairs.iter().find(|(b, _)| b.index == board.index)?;
-        let at = shot.bounds(matched.side.elements);
-        Some([at.x, at.y, at.x + at.width, at.y + at.height])
+        Some(shot.bounds(matched.side.elements))
     };
+    let (Some(here), Some(there)) = (boxed(now), boxed(base)) else {
+        return false;
+    };
+    let edges = |at: Bounds| [at.x, at.y, at.x + at.width, at.y + at.height];
     let pixel = 1.0 / now.side.scale;
-    edges(now)
-        .zip(edges(base))
-        .is_some_and(|(now, base)| (0..4).all(|edge| (now[edge] - base[edge]).abs() <= pixel))
+    (0..4).all(|edge| (edges(here)[edge] - edges(there)[edge]).abs() <= pixel)
+        || regions::drawn_alike(&now.side, &base.side, Bounds::union(here, [there]))
 }
 
 /// What the shot <base> says of <warnings>, the warnings of the shot <now>.
@@ -603,9 +607,9 @@ pub(crate) fn since_base(
                 since.new_regions.insert(at);
             }
             Warning::Moved { entry, .. } | Warning::Resized { entry, .. }
-                if stayed(entry, now, base) =>
+                if unchanged(entry, now, base) =>
             {
-                since.unmoved.insert(at);
+                since.unchanged.insert(at);
             }
             _ => {}
         }

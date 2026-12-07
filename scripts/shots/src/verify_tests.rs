@@ -838,14 +838,15 @@ fn pixels_that_stayed_in_place_are_held_when_the_frame_s_offset_changed() {
 
 /// Whether a moved element of the branch's pair is new: a board with three
 /// texts, a base whose frame sits one cell low, and a branch whose first two
-/// texts are where the board has them and whose third is at <third>.
-fn a_move_is_new(third: (u32, u32)) -> bool {
+/// texts are where the board has them and whose third is at <third>. The base
+/// draws a block at (2, 2), and the branch draws one at <block>.
+fn a_move_is_new(third: (u32, u32), block: (u32, u32)) -> bool {
     let board = || (blocks_picture(&[]), &[(0, 0), (0, 1), (2, 1)][..]);
     let dir = tempfile::tempdir().unwrap();
     let report = base_report(
         dir.path(),
         board(),
-        (blocks_picture(&[]), &[(0, 1), (0, 2), (2, 2)]),
+        (blocks_picture(&[(2, 2)]), &[(0, 1), (0, 2), (2, 2)]),
     );
     let shot = [(0, 0), (0, 1), third];
     let pair = judged(
@@ -853,7 +854,7 @@ fn a_move_is_new(third: (u32, u32)) -> bool {
         &report,
         board(),
         "board",
-        (blocks_picture(&[]), &shot),
+        (blocks_picture(&[block]), &shot),
     );
     let moved = |w: &Warning| matches!(w, Warning::Moved { .. });
     assert!(pair.warnings.iter().any(moved));
@@ -862,10 +863,16 @@ fn a_move_is_new(third: (u32, u32)) -> bool {
 
 #[test]
 fn an_element_that_stayed_in_the_window_has_no_new_move_when_the_frame_s_offset_changed() {
-    assert!(!a_move_is_new((2, 2)));
+    assert!(!a_move_is_new((2, 2), (2, 2)));
 }
 
 #[test]
 fn an_element_that_moved_in_the_window_away_from_the_board_has_a_new_move() {
-    assert!(a_move_is_new((2, 3)));
+    assert!(a_move_is_new((2, 3), (2, 3)));
+}
+
+#[test]
+fn an_element_that_moved_under_pixels_that_did_not_change_has_no_new_move() {
+    // The element's box moves and the picture stays, as for one under a sheet.
+    assert!(!a_move_is_new((2, 3), (2, 2)));
 }

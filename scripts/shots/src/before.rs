@@ -9,9 +9,9 @@
 //! by its pixels instead: it is new when the shot differs from the board
 //! where the before run's shot did not, unless its content only moved
 //! (compare/regions.rs `differs_more`).
-//! A moved or resized warning of an element whose box is where the before
-//! run's shot has it in the window is not new, however far each shot's frame
-//! sits from the board's.
+//! A moved or resized warning of an element that looks as it did in the before
+//! run's shot is not new (compare.rs `unchanged`), however far each shot's
+//! frame sits from the board's.
 //! A finding or warning on an element the before run could not compare is no
 //! new one, as below.
 //!
@@ -451,13 +451,13 @@ impl Compared<'_> {
 
     /// The positions in <warnings> of those that are new: no before warning
     /// covers them, and the before run could compare the element they name.
-    /// <since> decides each region, and clears each move that it says did not
-    /// happen in the window.
+    /// <since> decides each region, and clears each move of an element that it
+    /// says looks as it did.
     fn new_warnings(&self, warnings: &[What], since: Option<&SinceBase>) -> Vec<usize> {
         let mut new = warnings::uncovered(self.warnings, warnings);
         if let Some(since) = since {
             new.retain(|&at| {
-                !matches!(warnings[at], What::Region { .. }) && !since.unmoved.contains(&at)
+                !matches!(warnings[at], What::Region { .. }) && !since.unchanged.contains(&at)
             });
             new.extend(&since.new_regions);
             new.sort_unstable();
