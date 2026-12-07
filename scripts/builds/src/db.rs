@@ -421,96 +421,96 @@ pub fn schema_before_job_wait() -> String {
 /// pictures.
 #[cfg(test)]
 pub fn schema_before_picture_run() -> String {
-    schema_before_job_record().replacen(&format!("\n{APP_BUILD_PICTURE_RUN_PART}"), "", 1)
+    without_parts(schema_before_job_record(), &[APP_BUILD_PICTURE_RUN_PART])
+}
+
+/// <schema> without each of <parts> and the newline before it.
+#[cfg(test)]
+fn without_parts(schema: String, parts: &[&str]) -> String {
+    parts.iter().fold(schema, |schema, part| {
+        schema.replacen(&format!("\n{part}"), "", 1)
+    })
 }
 
 /// The schema as it was before builds recorded the most memory each cargo
 /// run used.
 #[cfg(test)]
 pub fn schema_before_cargo_run_memory() -> String {
-    schema().replacen(&format!("\n{CARGO_RUN_MEMORY_PART}"), "", 1)
+    without_parts(schema(), &[CARGO_RUN_MEMORY_PART])
 }
 
 /// The schema without the tables of what each job waited for, nor the
 /// tables after them.
 #[cfg(test)]
 fn schema_without_wait_parts() -> String {
-    JOB_WAIT_PARTS
-        .iter()
-        .fold(schema_before_cargo_run_memory(), |schema, part| {
-            schema.replacen(&format!("\n{part}"), "", 1)
-        })
+    without_parts(schema_before_cargo_run_memory(), &JOB_WAIT_PARTS)
 }
 
 /// The schema as it was before builds recorded what each job was granted
 /// and its CPU time over its run.
 #[cfg(test)]
 pub fn schema_before_job_record() -> String {
-    JOB_RECORD_PARTS
-        .iter()
-        .fold(schema_without_wait_parts(), |schema, part| {
-            schema.replacen(&format!("\n{part}"), "", 1)
-        })
+    without_parts(schema_without_wait_parts(), &JOB_RECORD_PARTS)
 }
 
 /// The schema as it was before builds recorded the calls on shot warnings.
 #[cfg(test)]
 pub fn schema_before_shot_warning_call() -> String {
-    schema_before_picture_run().replacen(&format!("\n{SHOT_WARNING_CALL_PART}"), "", 1)
+    without_parts(schema_before_picture_run(), &[SHOT_WARNING_CALL_PART])
 }
 
 /// The schema as it was before builds recorded when each judge last gave a
 /// verdict.
 #[cfg(test)]
 pub fn schema_before_judge_verdict() -> String {
-    schema_before_shot_warning_call().replacen(&format!("\n{JUDGE_VERDICT_PART}"), "", 1)
+    without_parts(schema_before_shot_warning_call(), &[JUDGE_VERDICT_PART])
 }
 
 /// The schema as it was before builds recorded what each cargo run used.
 #[cfg(test)]
 pub fn schema_before_cargo_run_usage() -> String {
-    schema_before_judge_verdict().replacen(&format!("\n{CARGO_RUN_USAGE_PART}"), "", 1)
+    without_parts(schema_before_judge_verdict(), &[CARGO_RUN_USAGE_PART])
 }
 
 /// The schema as it was before builds recorded what work each app build step
 /// did.
 #[cfg(test)]
 pub fn schema_before_step_work() -> String {
-    schema_before_cargo_run_usage().replacen(&format!("\n{APP_BUILD_STEP_WORK_PART}"), "", 1)
+    without_parts(schema_before_cargo_run_usage(), &[APP_BUILD_STEP_WORK_PART])
 }
 
 /// The schema as it was before builds recorded the hosts' CPU use and the
 /// simulator boots a step waited for.
 #[cfg(test)]
 pub fn schema_before_host_usage() -> String {
-    schema_before_step_work().replacen(&format!("\n{HOST_USAGE_PART}"), "", 1)
+    without_parts(schema_before_step_work(), &[HOST_USAGE_PART])
 }
 
 /// The schema as it was before builds recorded the branches over the
 /// review's limit.
 #[cfg(test)]
 pub fn schema_before_over_cap() -> String {
-    schema_before_host_usage().replacen(&format!("\n{OVER_CAP_PART}"), "", 1)
+    without_parts(schema_before_host_usage(), &[OVER_CAP_PART])
 }
 
 /// The schema as it was before builds recorded the project's coordinator.
 #[cfg(test)]
 pub fn schema_before_coordinator() -> String {
-    schema_before_over_cap().replacen(&format!("\n{COORDINATOR_PART}"), "", 1)
+    without_parts(schema_before_over_cap(), &[COORDINATOR_PART])
 }
 
 /// The schema as it was before builds recorded what each app build step
 /// used.
 #[cfg(test)]
 pub fn schema_before_step_usage() -> String {
-    schema_before_coordinator().replacen(&format!("\n{APP_BUILD_STEP_USAGE_PART}"), "", 1)
+    without_parts(schema_before_coordinator(), &[APP_BUILD_STEP_USAGE_PART])
 }
 
 /// The schema as it was before builds indexed the calls that kept a finding
 /// open.
 #[cfg(test)]
 pub fn schema_before_kept_open_finding() -> String {
-    schema_before_step_usage().replacen(&format!("\n{REVIEW_KEPT_OPEN_FINDING_PART}"), "", 1)
+    without_parts(schema_before_step_usage(), &[REVIEW_KEPT_OPEN_FINDING_PART])
 }
 
 /// <value> as SQLite stores it; fails for one that is too large.
