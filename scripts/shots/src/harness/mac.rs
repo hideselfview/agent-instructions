@@ -8,6 +8,7 @@ pub(crate) static MAC: Harness = Harness {
         file!("mac", "FocusHolder.swift"),
         file!("mac", "HangGuard.swift"),
         file!("mac", "NSScreen+ShotDisplayNumber.swift"),
+        file!("mac", "PersonInputDrop.swift"),
         file!("mac", "ShotBoardSizes.swift"),
         file!("mac", "ShotCaret.swift"),
         file!("mac", "ShotDisplay.swift"),
