@@ -1036,6 +1036,14 @@ fn rows_of_each<T>(
     Ok(rows)
 }
 
+/// The name, kind and wall time of each passing step of repo ?1's lane ?2
+/// that started at or after ?3. CROSS JOIN keeps the runs the outer loop, each
+/// run's steps found by its key: the planner otherwise scans every step ever
+/// recorded through idx_app_build_steps_name.
+const STEP_TIMES_SQL: &str = "SELECT s.name, s.kind, s.wall_ms
+     FROM app_build_runs r CROSS JOIN app_build_steps s ON s.run_id = r.id
+     WHERE r.repo = ?1 AND r.lane = ?2 AND s.started_at >= ?3 AND s.result = 'passed'";
+
 fn repo_stats(open: &[(crate::db::Held, &Path)], repo: &str, since: i64) -> Result<RepoStats> {
     let mut words: Vec<String> = rows_of_each(
         open,
@@ -1062,14 +1070,10 @@ fn repo_stats(open: &[(crate::db::Held, &Path)], repo: &str, since: i64) -> Resu
         runs.sort_by_key(|(started_at, _)| *started_at);
         let waits: Vec<u64> = runs.into_iter().map(|(_, wait)| wait).collect();
         // Each step's passing wall times.
-        let mut rows: Vec<(String, String, u64)> = rows_of_each(
-            open,
-            "SELECT s.name, s.kind, s.wall_ms
-             FROM app_build_steps s JOIN app_build_runs r ON r.id = s.run_id
-             WHERE r.repo = ?1 AND r.lane = ?2 AND s.started_at >= ?3 AND s.result = 'passed'",
-            params![repo, lane, since],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64)),
-        )?;
+        let mut rows: Vec<(String, String, u64)> =
+            rows_of_each(open, STEP_TIMES_SQL, params![repo, lane, since], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64))
+            })?;
         rows.sort();
         let mut groups: Vec<(String, String, Vec<u64>)> = Vec::new();
         for (name, kind, wall) in rows {

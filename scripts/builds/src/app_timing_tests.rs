@@ -49,6 +49,22 @@ fn record_checkout(run: &mut RunRecord, commit: String) {
 
 const NOW: i64 = 1_000_000;
 
+/// The steps' figures find each run's steps by its key. A scan of every
+/// step ever recorded took the dashboard CPU at each change of a store that
+/// keeps months of app builds.
+#[test]
+fn the_steps_figures_read_each_runs_steps_by_its_key() {
+    let scratch = Scratch::new("timing-plan");
+    let path = store(&scratch);
+    let conn = crate::db::open_reader(&path).unwrap().unwrap();
+    let plan = crate::db::query_plan(&conn, STEP_TIMES_SQL);
+    assert!(
+        plan.iter()
+            .any(|step| step.starts_with("SEARCH s USING PRIMARY KEY")),
+        "{plan:?}"
+    );
+}
+
 #[test]
 fn cached_comparisons_do_not_change_when_a_build_without_steps_ended() {
     let scratch = Scratch::new("timing-reused-comparison");
