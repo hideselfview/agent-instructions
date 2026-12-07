@@ -107,6 +107,7 @@ struct File {
 #[derive(Deserialize)]
 struct Record {
     scene: String,
+    #[serde(flatten)]
     level: Level,
     #[serde(flatten)]
     what: What,
@@ -245,7 +246,7 @@ impl Before {
         for record in file.findings {
             let of_level = match record.level {
                 Level::Finding => &mut findings,
-                Level::Warning => &mut warnings,
+                Level::Warning { .. } => &mut warnings,
             };
             of_level.entry(record.scene).or_default().push(record.what);
         }

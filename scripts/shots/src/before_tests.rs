@@ -548,3 +548,18 @@ fn a_warning_on_an_element_the_before_run_could_not_compare_is_a_first_observati
         "the before run reported `Set up` missing from the shot"
     );
 }
+
+#[test]
+fn a_file_with_a_colour_that_is_no_colour_is_refused() {
+    let text = serde_json::json!({
+        "version": "v1", "capture_version": "c1", "commit": "abc", "scenes": ["s"], "boards": {},
+        "failed": [], "problems": 0, "failing": [], "sizes": {}, "components": [], "seen": {},
+        "findings": [{"scene": "s", "level": "warning", "kind": "foreground-colour",
+            "element": {"role": "text", "words": "Albums"}, "side": "shot",
+            "colour": "grey", "sentence": "x"}],
+    })
+    .to_string();
+    let error = Before::parse(&text, "before.json", "v1").unwrap_err();
+    assert!(error.contains("before.json"), "{error}");
+    assert!(error.contains("\"grey\" is no #RRGGBB colour"), "{error}");
+}

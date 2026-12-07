@@ -22,16 +22,6 @@ fn no_farther(now: f64, had: f64, tolerance: f64) -> bool {
     now >= had.min(0.0) - tolerance && now <= had.max(0.0) + tolerance
 }
 
-/// The colour a record names as `#RRGGBB` (compare/colour.rs `hex`).
-fn lab(text: &str) -> Lab {
-    let channel = |at: usize| {
-        text.get(at..at + 2)
-            .and_then(|digits| u8::from_str_radix(digits, 16).ok())
-            .unwrap_or_else(|| panic!("a record's colour is #RRGGBB, not {text:?}"))
-    };
-    Lab::of([channel(1), channel(3), channel(5)])
-}
-
 impl What {
     /// The board's element a warning names; none for a finding or a warning
     /// about the frame or an area of the picture.
@@ -147,7 +137,7 @@ impl What {
             ) => {
                 element == now
                     && side == now_side
-                    && delta_e(lab(colour), lab(now_colour)) <= DELTA_E_TOLERANCE
+                    && delta_e(Lab::of(colour.0), Lab::of(now_colour.0)) <= DELTA_E_TOLERANCE
             }
             (
                 Self::TextColourUnavailable { element },

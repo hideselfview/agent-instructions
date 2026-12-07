@@ -31,7 +31,7 @@
 //! lacks it, also holds `new`.
 
 use crate::capture::Failed;
-use crate::compare::colour::hex;
+use crate::compare::colour::{Rgb, hex};
 use crate::compare::normalize::Entry;
 use crate::compare::{Aspect, Finding, Part, PictureSide, Warning};
 use crate::component_files::Listing;
@@ -95,18 +95,23 @@ struct Component {
     rows: Vec<String>,
 }
 
-/// Whether a record is a finding or a warning. A run with no before run
-/// fails on findings only.
+/// Whether a record is a finding or a warning, written as its `level` field.
+/// A run with no before run fails on findings only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(tag = "level", rename_all = "lowercase")]
 pub(crate) enum Level {
     Finding,
-    Warning,
+    Warning {
+        /// Whether the warning fails the run, since the before run lacks it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        new: bool,
+    },
 }
 
 #[derive(Serialize)]
 struct Record {
     scene: String,
+    #[serde(flatten)]
     level: Level,
     /// The design-system component that draws the board's element the record
     /// names (shots.rs); none when the record names no board element or no
@@ -116,10 +121,37 @@ struct Record {
     #[serde(flatten)]
     what: What,
     sentence: String,
-    /// Whether the record is a warning that fails the run, since the before
-    /// run lacks it.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    new: bool,
+}
+
+/// A colour as a record writes it, `#RRGGBB`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Hex(pub(crate) Rgb);
+
+impl Serialize for Hex {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&hex(self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for Hex {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let channel = |at: usize| {
+            text.get(at..at + 2)
+                .and_then(|digits| u8::from_str_radix(digits, 16).ok())
+        };
+        match (
+            text.len() == 7 && text.starts_with('#'),
+            channel(1),
+            channel(3),
+            channel(5),
+        ) {
+            (true, Some(r), Some(g), Some(b)) => Ok(Self([r, g, b])),
+            _ => Err(serde::de::Error::custom(format!(
+                "{text:?} is no #RRGGBB colour"
+            ))),
+        }
+    }
 }
 
 /// An element as a record names it.
@@ -190,15 +222,15 @@ pub(crate) enum What {
     Colour {
         element: Element,
         part: Part,
-        board: String,
-        shot: String,
+        board: Hex,
+        shot: Hex,
         delta: f64,
     },
     /// `side` is the side that draws `colour`.
     ForegroundColour {
         element: Element,
         side: PictureSide,
-        colour: String,
+        colour: Hex,
     },
     TextColourUnavailable {
         element: Element,
@@ -296,8 +328,8 @@ impl From<&Warning> for What {
             } => Self::Colour {
                 element: entry.into(),
                 part: *part,
-                board: hex(*board),
-                shot: hex(*shot),
+                board: Hex(*board),
+                shot: Hex(*shot),
                 delta: *delta,
             },
             Warning::ForegroundColour {
@@ -307,7 +339,7 @@ impl From<&Warning> for What {
             } => Self::ForegroundColour {
                 element: entry.into(),
                 side: *side,
-                colour: hex(*colour),
+                colour: Hex(*colour),
             },
             Warning::TextColourUnavailable { entry, .. } => Self::TextColourUnavailable {
                 element: entry.into(),
@@ -352,17 +384,17 @@ fn records(checked: &[Checked]) -> Vec<Record> {
                 component: component(board_entry(finding)),
                 what: finding.into(),
                 sentence: finding.sentence(),
-                new: false,
             });
         }
         for (at, warning) in pair.warnings.iter().enumerate() {
             findings.push(Record {
                 scene: scene.clone(),
-                level: Level::Warning,
+                level: Level::Warning {
+                    new: pair.warning_is_new(at),
+                },
                 component: component(warning.entry()),
                 what: warning.into(),
                 sentence: warning.sentence(),
-                new: pair.warning_is_new(at),
             });
         }
     }

@@ -2527,7 +2527,7 @@ impl ShotsCache {
             .map(|run| {
                 run.findings
                     .into_iter()
-                    .filter(|record| record.level == "finding")
+                    .filter(|record| record.level == crate::shot_causes::Level::Finding)
                     .map(|record| record.scene)
                     .collect::<BTreeSet<String>>()
             })

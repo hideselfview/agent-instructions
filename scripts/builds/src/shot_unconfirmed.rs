@@ -138,7 +138,7 @@ fn apply(run: &mut Run, others: &[Run]) {
 fn shown_of(record: &shot_causes::Record) -> Shown {
     (
         record.scene.clone(),
-        record.level.clone(),
+        record.level.word().to_string(),
         record.sentence.clone(),
     )
 }

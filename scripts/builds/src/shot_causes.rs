@@ -49,12 +49,8 @@ pub struct Record {
     /// draws it.
     #[serde(default)]
     pub component: Option<String>,
-    /// `finding` or `warning`.
-    pub level: String,
-    /// Whether the record is a warning that failed its run, since the run it
-    /// compared with lacks it. The shots program writes it only when true.
-    #[serde(default)]
-    pub new: bool,
+    #[serde(flatten)]
+    pub level: Level,
     /// The sentence the shots program printed for the record.
     pub sentence: String,
     #[serde(flatten)]
@@ -64,6 +60,29 @@ pub struct Record {
     /// file holds none.
     #[serde(skip)]
     pub others: Option<Others>,
+}
+
+/// Whether a record is a finding or a warning, from its `level` field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(tag = "level", rename_all = "lowercase")]
+pub enum Level {
+    Finding,
+    Warning {
+        /// Whether the warning failed its run, since the run it compared
+        /// with lacks it. The shots program writes it only when true.
+        #[serde(default)]
+        new: bool,
+    },
+}
+
+impl Level {
+    /// `finding` or `warning`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Level::Finding => "finding",
+            Level::Warning { .. } => "warning",
+        }
+    }
 }
 
 /// How many other runs of a record's scene, with the same board and app
@@ -359,8 +378,11 @@ pub fn lines(run: &Run) -> String {
         out.push_str(&format!(
             "{}: {}{}: {}{}\n",
             record.scene,
-            if record.new { "new " } else { "" },
-            record.level,
+            match record.level {
+                Level::Warning { new: true } => "new ",
+                _ => "",
+            },
+            record.level.word(),
             record.sentence,
             record.mark()
         ));
