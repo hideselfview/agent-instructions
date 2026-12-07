@@ -279,6 +279,38 @@ fn a_job_for_another_host_does_not_wait_behind_a_job_that_waits_for_a_full_one()
     drop(waits.join().unwrap());
 }
 
+/// A job that waits while each of its hosts is full looks at every one of
+/// them each time the ledger changes: it starts on whichever frees first,
+/// not on the host that had the most room when it asked.
+#[test]
+fn a_waiting_job_starts_on_whichever_of_its_hosts_frees_first() {
+    let scratch = Scratch::new("cores-any-host");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 8), capacity("m1", 4)];
+    let mac = [
+        take(&places, &ask(Job::Cargo, &hosts, Some("mac"))),
+        take(&places, &ask(Job::Cargo, &hosts, Some("mac"))),
+    ];
+    let m1 = take(&places, &ask(Job::Cargo, &hosts, Some("m1")));
+    assert_eq!(
+        [mac[0].host.as_str(), mac[1].host.as_str(), m1.host.as_str()],
+        ["mac", "mac", "m1"]
+    );
+    let (got, received) = channel();
+    let waits = start_waiter(
+        &places,
+        &hosts,
+        (Job::Cargo, Priority::Normal),
+        "waits",
+        &got,
+    );
+    drop(m1);
+    assert_eq!(received.recv(), Ok("waits"));
+    let started = waits.join().unwrap();
+    assert_eq!(started.host, "m1");
+    drop(mac);
+}
+
 #[test]
 fn the_reserved_cores_of_a_host_never_pass_its_cores_under_concurrent_placements() {
     let scratch = Scratch::new("cores-concurrent");
