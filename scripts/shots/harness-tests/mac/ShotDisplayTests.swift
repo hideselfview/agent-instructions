@@ -60,6 +60,28 @@ private enum TestApp {
     }
 }
 
+/// A plain field with no words and no placeholder that takes the focus as
+/// it shows, so it draws only its text caret.
+private struct FocusedField: View {
+    @FocusState
+    private var focused: Bool
+
+    var body: some View {
+        TextField("", text: .constant(""))
+            .textFieldStyle(.plain)
+            .focused($focused)
+            .frame(width: 200)
+            .onAppear { focused = true }
+    }
+}
+
+/// Whether a text view below `view` edits, as a focused field's editor does.
+@MainActor
+private func isEditing(in view: NSView) -> Bool {
+    view is NSTextView && view.window?.firstResponder === view
+        || view.subviews.contains { isEditing(in: $0) }
+}
+
 /// The view a test's sheet holds, which the test keeps past the scene.
 @MainActor
 private final class HeldView {
@@ -338,6 +360,43 @@ struct ShotDisplayTests {
             inside.allSatisfy { abs($0 - gray(middle, row)) <= 2 },
             "\(inside)"
         )
+    }
+
+    /// A focused field's text caret blinks, so two captures of one screen
+    /// would differ where it shows: a shot draws the field with no caret,
+    /// as a board does, whether the scene shows its window or its view.
+    @Test(arguments: [true, false])
+    func aFocusedFieldIsShotWithNoCaret(window: Bool) async throws {
+        let display = try await TestDisplay.get()
+        let scene = ShotScene(
+            id: "a focused empty field",
+            size: CGSize(width: 400, height: 200),
+            frame: window ? .window(title: "Shot", titleBar: .hidden) : .content
+        ) {
+            ShotStage(
+                FocusedField().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.white),
+                isDrawn: { isEditing(in: $0) }
+            )
+        }
+        let capture = try await render(scene, on: display)
+        let image = try #require(NSBitmapImageRep(data: capture.png))
+        // The field is 200 pt wide and 16 pt high in the middle of the
+        // scene, and draws nothing but its caret.
+        let scale = ShotRenderer.scale
+        let middleX = image.pixelsWide / 2
+        let middleY = image.pixelsHigh / 2
+        var marked: [String] = []
+        for x in (middleX - 110 * scale)...(middleX + 110 * scale) {
+            for y in (middleY - 10 * scale)...(middleY + 10 * scale) {
+                var pixel = [Int](repeating: 0, count: 4)
+                image.getPixel(&pixel, atX: x, y: y)
+                if pixel.prefix(3).contains(where: { $0 < 250 }) {
+                    marked.append("\(x),\(y): \(pixel)")
+                }
+            }
+        }
+        #expect(marked.isEmpty, "\(marked.prefix(5))")
     }
 
     /// A window the scene's own teardown leaves up fails the scene that left

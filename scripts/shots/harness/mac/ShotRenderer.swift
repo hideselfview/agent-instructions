@@ -158,6 +158,7 @@ enum ShotRenderer {
             )
         }
         else {
+            ShotCaret.hide(in: [window])
             pixels = try png(of: host, size: host.bounds.size, scene: scene)
         }
         // Nothing awaits between the pixels and the tree, so both read the

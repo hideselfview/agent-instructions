@@ -190,6 +190,24 @@ extension ShotRenderer {
         }
     }
 
+    /// Hides the text carets of `windows` (`ShotCaret`), and returns once
+    /// the display has drawn them hidden and at rest: the window server
+    /// draws a commit at the display's next frame, and the second frame
+    /// follows that drawing. AppKit slides a caret to its place as its field
+    /// takes the focus, and shows it again as it moves, so the wait ends
+    /// only when two frames left every caret hidden where it was.
+    static func hideCarets(in windows: [NSWindow]) async throws {
+        guard let view = windows.first?.contentView else { return }
+        let end = HangGuard.end(by: nil)
+        var last = ShotCaret.hide(in: windows)
+        while !last.frames.isEmpty {
+            try await Wait.frames(2, of: view, by: end)
+            let now = ShotCaret.hide(in: windows)
+            if !now.showed, now.frames == last.frames { return }
+            last = now
+        }
+    }
+
     /// The pixels of `window` and its overlays once the window server shows
     /// them. A window it does not show fails with what the window server and
     /// the displays hold then.
@@ -204,6 +222,7 @@ extension ShotRenderer {
         let shown = [window] + sheets + dressing.overlays.map(\.panel)
         do {
             try await shownOnScreen(shown, scene: scene)
+            try await hideCarets(in: shown)
             return try await windowPNG(
                 CGWindowID(window.windowNumber),
                 sheets: sheets.map { CGWindowID($0.windowNumber) },

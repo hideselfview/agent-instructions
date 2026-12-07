@@ -248,3 +248,51 @@ extension Wait {
         }
     }
 }
+
+// Waits for the display a window is on.
+extension Wait {
+    /// Return once the display `view` is on has shown `count` frames: what
+    /// the app committed before the call is then on the screen, where the
+    /// window server's capture reads it. The window server draws a commit
+    /// at the display's next frame, not at the commit.
+    @MainActor
+    static func frames(
+        _ count: Int,
+        of view: NSView,
+        by deadline: ContinuousClock.Instant? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let wake = Wake()
+        let counter = FrameCounter(count) { wake.fire() }
+        let link = view.displayLink(
+            target: counter,
+            selector: #selector(FrameCounter.frame)
+        )
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate() }
+        try await wake.fired(
+            before: HangGuard.end(by: deadline),
+            file: file,
+            line: line
+        )
+    }
+
+    /// Counts a display link's frames, and calls `done` at the last.
+    @MainActor
+    private final class FrameCounter: NSObject {
+        private var left: Int
+        private let done: () -> Void
+
+        init(_ count: Int, done: @escaping () -> Void) {
+            left = count
+            self.done = done
+        }
+
+        @objc
+        func frame(_ link: CADisplayLink) {
+            left -= 1
+            if left == 0 { done() }
+        }
+    }
+}
