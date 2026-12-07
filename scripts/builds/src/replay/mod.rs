@@ -30,48 +30,36 @@ use crate::reservations::{Rule, WaitReason, Waited};
 use record::Recorded;
 use sim::{Host, Replay};
 
-/// The rules a replay tries, by the word that names each.
-const RULES: [(&str, &str, Rule); 4] = [
-    ("live", "builds' rule today", Rule::LIVE),
-    (
-        "line-keeps-no-host",
-        "today's rule, but no job keeps off a host that a job ahead of it waits for",
-        Rule {
-            line_keeps_hosts: false,
-            ..Rule::LIVE
-        },
-    ),
-    (
-        "starts-short",
-        "today's rule, but a job whose tools take a core count starts on 2 or more of the free cores of a host, up to its booking",
-        Rule {
-            starts_short_from: Some(2),
-            ..Rule::LIVE
-        },
-    ),
-    (
-        "median-bookings",
-        "today's rule, but each job books the median of its kind's measured runs instead of their 90th percentile",
-        Rule {
-            booking_percentile: 50,
-            ..Rule::LIVE
-        },
-    ),
-];
-
-/// The rule <word> names.
-fn rule_named(word: &str) -> Result<(&'static str, Rule)> {
-    match RULES.iter().find(|(name, _, _)| *name == word) {
-        Some((_, said, rule)) => Ok((said, *rule)),
-        None => fail!(
-            "--rule takes {}, not {word:?}",
-            RULES
-                .iter()
-                .map(|(name, _, _)| *name)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+/// The rule that <text> names: `live`, builds' rule today, or one or more of
+/// these changes to it joined with `+` (`p70+no-line`): `p<N>`, each job books
+/// the Nth percentile of its kind's measured runs, N from 50 to 90; `no-line`,
+/// no job keeps off a host that a job ahead of it waits for; `short`, a job
+/// whose tools take a core count starts on 2 or more of the free cores of a
+/// host, up to its booking; `share`, a job goes to the host with the largest
+/// share of its cores free; `tracks-cpu`, a running job's reservation follows
+/// the cores it keeps busy.
+fn rule_named(text: &str) -> Result<Rule> {
+    if text == "live" {
+        return Ok(Rule::LIVE);
     }
+    let mut rule = Rule::LIVE;
+    for word in text.split('+') {
+        match word {
+            "no-line" => rule.line_keeps_hosts = false,
+            "short" => rule.starts_short_from = Some(2),
+            "share" => rule.placement = crate::reservations::Placement::MostFreeShare,
+            "tracks-cpu" => rule.tracks_cpu = true,
+            _ => match word.strip_prefix('p').map(str::parse::<usize>) {
+                Some(Ok(percentile)) if (50..=90).contains(&percentile) => {
+                    rule.booking_percentile = percentile;
+                }
+                _ => fail!(
+                    "--rule takes live, or changes to it joined with +: p50 to p90, no-line, short, share, tracks-cpu; not {word:?}"
+                ),
+            },
+        }
+    }
+    Ok(rule)
 }
 
 /// The time a flag gives as local `YYYY-MM-DD HH:MM`, seconds since 1970.
@@ -99,7 +87,7 @@ pub fn cmd_replay(
     };
     let rules = words
         .into_iter()
-        .map(rule_named)
+        .map(|word| Ok((word, rule_named(word)?)))
         .collect::<Result<Vec<_>>>()?;
     let ssh = system.ssh(&places.root);
     let known = crate::host::all(places)?;
@@ -133,11 +121,14 @@ pub fn cmd_replay(
         .map(|host| (host.name.clone(), host.cores))
         .collect();
     let mut sections = vec![hosts_read(&hosts)];
+    let mut rows = Vec::new();
     for (said, rule) in rules {
         let (jobs, unbooked) = record::jobs(&record, rule, &cores)?;
         let replay = sim::run(&hosts, &jobs, rule)?;
         sections.push(report(&record, &hosts, &replay, (said, unbooked)));
+        rows.push(summary_row(&record, &hosts, &replay, said));
     }
+    sections.push(summary(&hosts, &rows));
     crate::output::answer(sections.join("\n\n"));
     Ok(())
 }
@@ -385,6 +376,55 @@ fn reason_hours(sums: &BTreeMap<WaitReason, f64>) -> String {
         .join(", ")
 }
 
+/// One rule's figures in the table that ends a replay (`summary`): the
+/// rule's words, every job's wait, and for each host its CPU use while work
+/// waited for it, the slowdown from crowding and its last job's end.
+fn summary_row(
+    record: &record::Record,
+    hosts: &[Host],
+    replay: &Replay,
+    said: &str,
+) -> Vec<String> {
+    let mut row = vec![
+        said.to_string(),
+        hours(replay.jobs.iter().map(|ran| ran.waited_ms() as f64).sum()),
+    ];
+    for host in hosts {
+        let figures = figures(record, host, replay);
+        row.push(
+            figures
+                .waited_cpu
+                .map_or("-".to_string(), |cpu| format!("{cpu:.0}%")),
+        );
+        row.push(figures.slowdown.map_or("-".to_string(), |slowdown| {
+            format!("{:.0}%", (slowdown - 1.0) * 100.0)
+        }));
+        row.push(
+            figures
+                .last_end_ms
+                .map_or("-".to_string(), |ms| crate::text::local_minute(ms / 1000)),
+        );
+    }
+    row
+}
+
+/// The table that ends a replay: a row for each rule (`summary_row`) under a
+/// head that names each column for <hosts>.
+fn summary(hosts: &[Host], rows: &[Vec<String>]) -> String {
+    let mut head = vec!["rule".to_string(), "all waits".to_string()];
+    for host in hosts {
+        let name = &host.capacity.host;
+        head.push(format!("{name} CPU while waited"));
+        head.push(format!("{name} slowdown"));
+        head.push(format!("{name} last end"));
+    }
+    std::iter::once(&head)
+        .chain(rows)
+        .map(|row| row.join(" | "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The line `builds replay` prints first: the <hosts> as it read them.
 fn hosts_read(hosts: &[Host]) -> String {
     format!(
@@ -404,7 +444,7 @@ fn hosts_read(hosts: &[Host]) -> String {
 }
 
 /// The lines `builds replay` prints for <replay> of <record> on <hosts>,
-/// under the rule <said> describes, with <unbooked> jobs that booked 1 core
+/// under the rule <said> names (`rule_named`), with <unbooked> jobs that booked 1 core
 /// for lack of a `cores` line and a measured run.
 fn report(
     record: &record::Record,
@@ -413,7 +453,7 @@ fn report(
     (said, unbooked): (&str, usize),
 ) -> String {
     let time = |ms: i64| crate::text::local_minute(ms / 1000);
-    let mut lines = vec![format!("{} jobs under {said}:", record.jobs.len())];
+    let mut lines = vec![format!("{} jobs under the rule {said}:", record.jobs.len())];
     for host in hosts {
         let name = &host.capacity.host;
         let figures = figures(record, host, replay);

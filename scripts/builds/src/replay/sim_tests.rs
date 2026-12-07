@@ -192,6 +192,41 @@ fn a_job_that_starts_short_runs_at_the_cores_its_tools_get() {
     assert_eq!(replay.jobs[1].ended_ms, 21_000);
 }
 
+/// A job of 4 cores that keeps 1 busy frees the other 3 to the line once
+/// its run starts, when its reservation follows its CPU.
+#[test]
+fn a_reservation_that_tracks_cpu_frees_the_cores_its_job_leaves_idle() {
+    let rule = Rule {
+        tracks_cpu: true,
+        ..Rule::LIVE
+    };
+    let jobs = [
+        job(4, Arrival::At(0), (1.0, 100_000.0)),
+        job(3, Arrival::At(1_000), (3.0, 10_000.0)),
+    ];
+    let replay = run(&[host("local", 4, 32 * GB)], &jobs, rule).unwrap();
+    assert_eq!(starts(&replay), [0, 1_000]);
+}
+
+/// A job goes to the host with the larger share of its cores free under
+/// the share placement, though the other has more free cores.
+#[test]
+fn a_job_goes_to_the_host_with_the_larger_free_share_under_share_placement() {
+    let rule = Rule {
+        placement: reservations::Placement::MostFreeShare,
+        ..Rule::LIVE
+    };
+    let mut holder = job(2, Arrival::At(0), (2.0, 100_000.0));
+    holder.hosts = vec!["local".to_string()];
+    let mut placed = job(2, Arrival::At(1_000), (2.0, 10_000.0));
+    placed.hosts = vec!["local".to_string(), "m1".to_string()];
+    let hosts = [host("local", 14, 32 * GB), host("m1", 10, 32 * GB)];
+    let replay = run(&hosts, &[holder, placed], rule).unwrap();
+    // local has 12 of 14 free, more cores and a smaller share than m1's 10
+    // of 10.
+    assert_eq!(replay.jobs[1].host, "m1");
+}
+
 #[test]
 fn a_job_waits_for_memory_while_another_job_holds_cores() {
     let mut jobs = [

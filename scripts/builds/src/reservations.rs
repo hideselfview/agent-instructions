@@ -502,6 +502,22 @@ pub struct Rule {
     /// Of the latest measured runs of a job's work, the share in percent
     /// that kept at most its booking's cores busy (bookings.rs `Busy`).
     pub booking_percentile: usize,
+    /// Which of the hosts with room for a job it goes to (`place`).
+    pub placement: Placement,
+    /// Whether a running job's reservation follows the cores its processes
+    /// keep busy, interval by interval, instead of keeping its booking: a
+    /// replay alone runs it (replay/sim.rs).
+    pub tracks_cpu: bool,
+}
+
+/// Which of the hosts with room for a job, past its preferred one, it goes
+/// to first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// The host with the most unreserved cores.
+    MostFreeCores,
+    /// The host with the largest share of its cores unreserved.
+    MostFreeShare,
 }
 
 impl Rule {
@@ -510,6 +526,8 @@ impl Rule {
         line_keeps_hosts: true,
         starts_short_from: None,
         booking_percentile: 90,
+        placement: Placement::MostFreeCores,
+        tracks_cpu: false,
     };
 
     /// The fewest cores a job that asks for <need> and <asked> cores of a
@@ -1800,6 +1818,16 @@ impl<'a> HostNow<'a> {
         self.rule.least_cores(need, self.host.request(need.cores))
     }
 
+    /// How much room the host has for `place` to rank it by under its rule's
+    /// placement: its unreserved cores, or their share of its cores in
+    /// thousandths.
+    fn room(&self) -> u32 {
+        match self.rule.placement {
+            Placement::MostFreeCores => self.free,
+            Placement::MostFreeShare => self.free * 1000 / self.host.cores.max(1),
+        }
+    }
+
     /// The cores a job that asks for <need> and has room there takes: what
     /// it asks for, or the free ones when they are fewer.
     fn takes(&self, need: Need) -> u32 {
@@ -2492,8 +2520,9 @@ impl Taker for Locks<'_> {
 /// unreserved and the memory for the job (`HostNow::fits`), and the job
 /// reserves those cores. The job
 /// tries the preferred host first when it has room for the whole request,
-/// then the hosts with room by their unreserved cores, the most first (the
-/// first in the order of the hosts on a tie), and goes to the first whose
+/// then the hosts with room by the room the rule's placement counts
+/// (`HostNow::room`), the most first (the first in the order of the hosts on
+/// a tie), and goes to the first whose
 /// things <taker> gets (`Taker::take`), with the cores `start_cores` gives it
 /// beside the <wanted> cores of each host. It tries <left_free>, the host it
 /// leaves to window steps (`host_left_free`), after every other. Else the lock
@@ -2520,7 +2549,7 @@ fn place<T: Taker>(
         (
             left_free == Some(now.host.host.as_str()),
             !whole(now),
-            std::cmp::Reverse(now.free),
+            std::cmp::Reverse(now.room()),
         )
     });
     let mut unrecorded = Vec::new();

@@ -23,6 +23,10 @@
 //! when they would keep more cores busy than that work leaves, each runs
 //! slower by the same share.
 //!
+//! Under a rule that tracks CPU (`Rule::tracks_cpu`), each running job's
+//! reservation follows the cores it keeps busy from tick to tick, and the
+//! line looks again whenever one shrinks.
+//!
 //! Each tick a job waits counts, for each of its hosts, for the reason the
 //! line's last look gave (reservations.rs `WaitReason`), as the live wait
 //! counts the time from one look to the next.
@@ -743,10 +747,30 @@ impl Sim<'_> {
         for holding in done {
             self.end(holding);
         }
-        if ended {
+        let freed = self.rule.tracks_cpu && self.track_cpu();
+        if ended || freed {
             self.admit()?;
         }
         Ok(())
+    }
+
+    /// Sets each running job's reservation to the cores it keeps busy now
+    /// with its host to itself, rounded up, at least 1 and at most its host's
+    /// cores, from the start of its run on; whether any reservation shrank,
+    /// which frees cores for the line.
+    fn track_cpu(&mut self) -> bool {
+        let mut shrank = false;
+        for at in 0..self.holding.len() {
+            let holding = &self.holding[at];
+            let Some(width) = holding.width(&self.jobs[holding.job]) else {
+                continue;
+            };
+            let host_cores = self.host(&holding.host).capacity.cores;
+            let cores = (width.ceil() as u32).clamp(1, host_cores);
+            shrank |= cores < holding.cores;
+            self.holding[at].cores = cores;
+        }
+        shrank
     }
 
     /// Ends <holding>'s job now: its device stays booted and idle, and the

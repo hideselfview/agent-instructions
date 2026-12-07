@@ -266,11 +266,15 @@ The spec uses these words:
   cargo run in an agent's worktree, ask the recorded gap after the job before
   them ended. A job uses the CPU time its record shows, and a job whose tools
   take a core count, such as cargo or xcodebuild, keeps no more cores busy than
-  its tools get. The other rules are: no job keeps off a host that a job ahead
-  of it waits for; a job whose tools take a core count starts on 2 or more free
-  cores of a host, up to its booking; and each job books the median of its
-  measured runs instead of 9 of every 10. A replay changes no rule that builds
-  runs.
+  its tools get. Every other rule makes one or more of these changes to today's
+  rule: each job books another percentile of its measured runs, from the median
+  to 9 of every 10; no job keeps off a host that a job ahead of it waits for; a
+  job whose tools take a core count starts on 2 or more free cores of a host, up
+  to its booking; a job goes to the host with the largest share of its cores
+  free; or a running job's reservation follows the cores its processes keep
+  busy, interval by interval. The replay ends with a table of each rule's waits,
+  each host's CPU use while work waited for it, slowdown and last end. A replay
+  changes no rule that builds runs.
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build
