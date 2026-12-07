@@ -81,7 +81,7 @@ enum ShotRenderer {
         // window, shown or not, and an alert left up is listed and captured
         // with every scene after it.
         defer {
-            tearDown(window)
+            tearDown(window, overlays: dressing.overlays.map(\.panel))
             // The window server takes the windows off the screen as the
             // transaction commits, which the check for windows left up reads.
             CATransaction.flush()
@@ -114,13 +114,16 @@ enum ShotRenderer {
         )
     }
 
-    /// Takes down `window`, the sheets over it and the sheets of its child
-    /// windows, such as a layer panel's, the top one first. Each lets go of
-    /// its content, so work the content queued, such as a pop-up it raises
-    /// over its own window, finds its view in no window.
-    private static func tearDown(_ window: NSWindow) {
-        for child in window.childWindows ?? [] {
-            takeDownSheet(of: child)
+    /// Takes down `window`, the sheets over it and the sheets of the
+    /// `overlays` over it, such as a layer panel's, the top one first. Each
+    /// lets go of its content, so work the content queued, such as a pop-up
+    /// it raises over its own window, finds its view in no window.
+    private static func tearDown(
+        _ window: NSWindow,
+        overlays: [NSPanel]
+    ) {
+        for panel in overlays.reversed() {
+            takeDownSheet(of: panel)
         }
         takeDownSheet(of: window)
         window.contentViewController = nil
@@ -136,7 +139,7 @@ enum ShotRenderer {
         sheet.animationBehavior = .none
         window.endSheet(sheet)
         sheet.orderOut(nil)
-        tearDown(sheet)
+        tearDown(sheet, overlays: [])
     }
 
     /// The pixels of `host` and the elements below it, once settled.
