@@ -20,10 +20,64 @@ Dropbox, OneDrive or iCloud.
 
 ## Crates and apps
 
-bae's Rust code is a workspace of crates:
+bae's Rust code is a workspace of crates, and each crate is one of five kinds:
+domain, interface, composition root, shared crate or build tool. The crate table
+of spec/bae.md §11.1 names each crate's kind. Two crates contain code of two
+kinds: bae-cast contains the device protocols (shared) and the cast session's
+server (an interface), and bae-bridge contains the apps' exports (an interface)
+and the composition root's entry.
+`projects/bae-rules/modules-and-calls/interfaces-compose-domains.md` states what
+each kind may use, and reviews check code against it.
 
-- bae-app is the top crate. It uses bae-library and one crate per domain, such
-  as bae-records and bae-import.
+- **Domain.** A domain is the only code that writes a set of the library's data,
+  and its rules keep that data right
+  (`rules/modules-and-calls/organize-code-by-domain.md`).
+  - Its tables, triggers, writes and tests are in its homes ("Each domain owns
+    its tables" below). A crate may contain several domains, as bae-import and
+    bae-records do.
+  - Other code reads its tables only through its fragments and changes them only
+    through its writes and operations. Its fragments state every public fact of
+    each thing it reads, derived facts included, and name no caller.
+  - A domain may run the work that keeps its data, such as import's scans or the
+    transfer queues' workers.
+  - A domain uses the domains below it, through their fragments, writes and
+    operations, and shared crates. It never uses an interface.
+- **Interface.** An interface serves one kind of caller: the apps through the
+  generated bridge, agents through MCP, Subsonic clients through Subsonic's REST
+  API, and fetching receivers through the cast session's server.
+  - An interface writes no table. It answers its caller with reads of its own
+    and with the domains' writes and operations.
+  - Its reads spread fragments of its own, written over domains' fragments and
+    never over tables, and each of its fragments selects only the columns its
+    callers use. A domain read that only one interface calls is that interface's
+    read.
+  - Its code never calls another interface's code. Two interfaces that need the
+    same work call the domain that does it.
+- **Composition root.** The composition root makes, opens and closes a library:
+  it opens the library's store, builds each domain's owner, starts each
+  long-lived service once, hands the interfaces the open library, starts them,
+  and closes everything in order.
+  - Its entry is in bae-bridge, because the apps reach Rust only through the
+    bridge: `BridgeHost` opens and closes a library, and `AppHandle::start`
+    starts the desktop servers and the cast controller over it. Its other code
+    is the bootstrap, which opens the store and builds each domain's owner, and
+    bae-desktop, which builds and runs the MCP and Subsonic servers. The
+    `[composition_roots]` rows of `owner-construction-check.toml` name its
+    files.
+  - Only the composition root starts an interface. Starting an interface is the
+    one use of an interface's crate that another crate makes.
+  - The composition root starts each server, applies changes to its settings and
+    reports its status. The apps' Settings screen shows the MCP and Subsonic
+    servers' status through bae-desktop, and the apps' interface reads nothing
+    of the library through another interface's answers.
+- **Shared crate.** A shared crate writes none of the library's data and serves
+  no caller: the store over coven, values, codecs, protocols and utilities that
+  domains and interfaces use. It never uses an interface.
+- **Build tool.** A build tool runs while bae builds, and no running app calls
+  it.
+
+The apps reach the core through bae-bridge:
+
 - bae-bridge gives the apps the core through uniffi.
   - Its `Bridge*` records and enums are defined in Rust in
     `bae-bridge/src/types/`.
@@ -112,12 +166,13 @@ local, coven lacks something: fix coven, and never work around it in bae.
 
 ### Each domain owns its tables
 
-Each table is in the crate of the domain that owns it: records are in
-bae-records and the import's tables in bae-import, for example. bae-store has
-none. Only a domain's own code reads or writes its tables, and tests follow the
-same rule. Other code reads a domain's rows through the domain's fragments. The
-`[[database.domains]]` rows of `owner-construction-check.toml` give each domain
-its files, called its homes, and its tables. Two checks use those rows:
+"Crates and apps" above defines a domain. Each table is in the crate of the
+domain that owns it: records are in bae-records and the import's tables in
+bae-import, for example. bae-store has none. Only a domain's own code reads or
+writes its tables, and tests follow the same rule. Other code reads a domain's
+rows through the domain's fragments. The `[[database.domains]]` rows of
+`owner-construction-check.toml` give each domain its files, called its homes,
+and its tables. Two checks use those rows:
 
 - For writes, the pre-commit hook runs coven's structural checker
   (`scripts/owner-construction-check.sh`), whose `database-boundary` rule
