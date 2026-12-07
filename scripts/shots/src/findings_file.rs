@@ -344,7 +344,7 @@ impl From<&Warning> for What {
             Warning::TextColourUnavailable { entry, .. } => Self::TextColourUnavailable {
                 element: entry.into(),
             },
-            Warning::Region { bounds, delta } => Self::Region {
+            Warning::Region { bounds, delta, .. } => Self::Region {
                 x: bounds.x,
                 y: bounds.y,
                 width: tenth(bounds.width),

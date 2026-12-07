@@ -453,6 +453,13 @@ The spec uses these words:
   board. For each new warning the run names the scene, the warning and the base
   commit it compared with. A scene the branch adds lists its findings and
   warnings without failing.
+- A warning that the pictures differ in an area is new by its pixels, not its
+  outline, when the base's run drew the same board: the run fails only when the
+  branch's shot changed there and differs from the board where the base's shot
+  did not, beyond the checker's tolerances for edges one pixel apart. An outline
+  that grows, shrinks or splits over pixels that stayed the same passes. When
+  the branch changes the board, the area passes only inside an area of the
+  base's run that differs at least as much.
 - The checker also compares each shot's picture with its board's and warns for
   each area where they differ, including what a button, field or other control
   shows inside its box, such as a placeholder or an icon. The picture comparison

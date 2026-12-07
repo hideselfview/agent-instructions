@@ -1832,10 +1832,14 @@ fn run_remote_step(
     // which the prune then leaves.
     let reading = store.map(|store| store.writing()).transpose()?;
     let befores = store.map_or_else(Vec::new, |store| store.befores_of(step));
+    // The folder each before run is copied to, and its findings.json there.
+    let mut folders: Vec<String> = Vec::new();
     let mut placed: Vec<String> = Vec::new();
     for before in &befores {
         if let Compared::With(findings) = before {
-            placed.push(remote.put_temporary(findings)?);
+            let folder = remote.put_before(findings)?;
+            placed.push(format!("{folder}/{}", crate::shot_causes::FILE));
+            folders.push(folder);
         }
     }
     let pictures = match store {
@@ -1880,7 +1884,7 @@ fn run_remote_step(
         .map(|project| Ok(crate::lists::store::Store::named(with.places, project)?.database()))
         .transpose()
         .and_then(|database| remote.take_results(&files, database.as_deref()));
-    for there in &placed {
+    for there in &folders {
         if let Err(error) = remote.remove_temporary(there) {
             note(error.text());
         }

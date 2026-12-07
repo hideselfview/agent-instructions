@@ -23,11 +23,14 @@ pub(super) const EDGE_LEVELS: u8 = 48;
 pub(super) const RESIDUAL_LEVELS: f64 = 2.0;
 
 /// A marked area of the board's frame, in points.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Region {
     pub(crate) bounds: Bounds,
     /// The greatest mean difference of a cell in it.
     pub(crate) delta: f64,
+    /// The grid cells (columns and rows) that make it up, which are not
+    /// every cell of its bounds.
+    pub(crate) cells: Vec<(usize, usize)>,
 }
 
 /// Whether `bounds` meets the cell at (`x`, `y`).
@@ -149,52 +152,132 @@ fn cell_delta(
     (count > 0).then(|| total / f64::from(count))
 }
 
-/// Whether the pictures of the cells (columns and rows of the grid) differ
-/// only by a residual ([`EDGE_LEVELS`], [`RESIDUAL_LEVELS`]): in each channel,
-/// a pixel's difference is the larger of how far the board's value lies
-/// outside the shot's range within one pixel of the pixel it maps to, and how
-/// far the shot's value lies outside the board's range within one pixel of
-/// the board's pixel. Compares every pixel of the board's picture in the
-/// cells.
-fn residual(
-    board: &Side,
-    shot: &Side,
-    offset: (f64, f64),
-    cells: &[(usize, usize)],
-    window: Option<&Window>,
-) -> bool {
+/// How two pictures differ at a pixel of each, in each channel: the larger of
+/// how far one's value lies outside the other's range within one pixel of its
+/// pixel, either way round. None where a picture has no such pixel.
+fn apart(
+    (first, at): (&Picture, (i64, i64)),
+    (second, there): (&Picture, (i64, i64)),
+) -> Option<[u8; 3]> {
+    let (a, b) = (pixel(first, at.0, at.1)?, pixel(second, there.0, there.1)?);
+    let first_outside = outside_neighbourhood(second, there, a);
+    let second_outside = outside_neighbourhood(first, at, b);
+    Some(std::array::from_fn(|channel| {
+        first_outside[channel].max(second_outside[channel])
+    }))
+}
+
+/// A shot placed against the board: its frame is `offset` from the board's,
+/// and `window` is the window both pictures draw.
+pub(super) struct Placed<'a> {
+    pub(super) shot: &'a Side<'a>,
+    pub(super) offset: (f64, f64),
+    pub(super) window: Option<&'a Window>,
+}
+
+impl Placed<'_> {
+    /// How the pictures differ at the point of the board's frame, in each
+    /// channel: the larger of how far the board's value lies outside the
+    /// shot's range within one pixel of the pixel it maps to, and how far the
+    /// shot's value lies outside the board's range within one pixel of the
+    /// board's pixel. None where the comparison reads no pixel.
+    fn difference(&self, board: &Side, point: (f64, f64)) -> Option<[u8; 3]> {
+        let [board_pixel, shot_pixel] =
+            pixels_at(board, self.shot, self.offset, self.window, point)?;
+        apart(
+            (board.picture, board_pixel),
+            (self.shot.picture, shot_pixel),
+        )
+    }
+
+    /// How this shot differs from <other> at the point of the board's frame,
+    /// as `difference` measures two pictures.
+    fn change(&self, other: &Placed, board: &Side, point: (f64, f64)) -> Option<[u8; 3]> {
+        let [_, here] = pixels_at(board, self.shot, self.offset, self.window, point)?;
+        let [_, there] = pixels_at(board, other.shot, other.offset, other.window, point)?;
+        apart((self.shot.picture, here), (other.shot.picture, there))
+    }
+}
+
+/// The middle of every pixel of the board's picture in the cells (columns and
+/// rows of the grid), as points of the board's frame.
+fn points<'a>(board: &Side, cells: &'a [(usize, usize)]) -> impl Iterator<Item = (f64, f64)> + 'a {
+    let scale = board.scale;
+    let steps = (REGION_CELL * scale) as i64;
+    cells.iter().flat_map(move |&(column, row)| {
+        let left = (column as f64 * REGION_CELL * scale).floor() as i64;
+        let top = (row as f64 * REGION_CELL * scale).floor() as i64;
+        (0..steps).flat_map(move |dy| {
+            (0..steps).map(move |dx| {
+                (
+                    ((left + dx) as f64 + 0.5) / scale,
+                    ((top + dy) as f64 + 0.5) / scale,
+                )
+            })
+        })
+    })
+}
+
+fn mean(difference: [u8; 3]) -> f64 {
+    difference.iter().map(|&d| f64::from(d)).sum::<f64>() / 3.0
+}
+
+/// Whether the pictures of the cells differ only by a residual
+/// ([`EDGE_LEVELS`], [`RESIDUAL_LEVELS`], `Placed::difference`). Compares
+/// every pixel of the board's picture in the cells.
+fn residual(board: &Side, shot: &Placed, cells: &[(usize, usize)]) -> bool {
     let (mut levels, mut count) = (0.0, 0_u32);
-    let steps = (REGION_CELL * board.scale) as i64;
-    for &(column, row) in cells {
-        for dy in 0..steps {
-            for dx in 0..steps {
-                let x = (column as f64 * REGION_CELL * board.scale).floor() as i64 + dx;
-                let y = (row as f64 * REGION_CELL * board.scale).floor() as i64 + dy;
-                let point = (
-                    (x as f64 + 0.5) / board.scale,
-                    (y as f64 + 0.5) / board.scale,
-                );
-                let Some([board_pixel, shot_pixel]) = pixels_at(board, shot, offset, window, point)
-                else {
-                    continue;
-                };
-                let Some((a, b)) = colours_of(board, shot, [board_pixel, shot_pixel]) else {
-                    continue;
-                };
-                let board_outside = outside_neighbourhood(shot.picture, shot_pixel, a);
-                let shot_outside = outside_neighbourhood(board.picture, board_pixel, b);
-                let differences: [u8; 3] = std::array::from_fn(|channel| {
-                    board_outside[channel].max(shot_outside[channel])
-                });
-                if differences.iter().any(|&d| d > EDGE_LEVELS) {
-                    return false;
-                }
-                levels += differences.iter().map(|&d| f64::from(d)).sum::<f64>() / 3.0;
-                count += 1;
-            }
+    for point in points(board, cells) {
+        let Some(difference) = shot.difference(board, point) else {
+            continue;
+        };
+        if difference.iter().any(|&d| d > EDGE_LEVELS) {
+            return false;
         }
+        levels += mean(difference);
+        count += 1;
     }
     count > 0 && levels / f64::from(count) <= RESIDUAL_LEVELS
+}
+
+/// Whether the shot <now> differs from the board in the cells where the shot
+/// <base> did not, by more than a residual. What a pixel adds is how much
+/// farther from the board <now> is than <base>, and no more than the two
+/// shots differ there: where the shot stayed the same, within the one pixel
+/// that `apart` allows, nothing is new. The cells differ more when a pixel is
+/// more than [`EDGE_LEVELS`] from the board where the base's was within them
+/// and the shot changed by more than them, or when what the pixels add passes
+/// [`RESIDUAL_LEVELS`] on average. Where the base's shot gives no pixel, all
+/// of <now>'s difference is new.
+pub(super) fn differs_more(
+    board: &Side,
+    now: &Placed,
+    base: &Placed,
+    cells: &[(usize, usize)],
+) -> bool {
+    let (mut added, mut count) = (0.0, 0_u32);
+    let past = |difference: [u8; 3]| difference.iter().any(|&d| d > EDGE_LEVELS);
+    for point in points(board, cells) {
+        let Some(difference) = now.difference(board, point) else {
+            continue;
+        };
+        count += 1;
+        // Most pixels match the board, and add nothing.
+        if difference == [0; 3] {
+            continue;
+        }
+        let had = base.difference(board, point).unwrap_or([0; 3]);
+        let change = now.change(base, board, point).unwrap_or(difference);
+        if past(difference) && !past(had) && past(change) {
+            return true;
+        }
+        added += mean(std::array::from_fn(|channel| {
+            difference[channel]
+                .saturating_sub(had[channel])
+                .min(change[channel])
+        }));
+    }
+    count > 0 && added / f64::from(count) > RESIDUAL_LEVELS
 }
 
 /// The regions where the pictures differ outside the compared texts and the
@@ -233,7 +316,14 @@ pub(super) fn regions(
     // Neighbouring marked cells (sharing an edge) are one region.
     components(columns, rows, |column, row| marked[row][column].is_some())
         .into_iter()
-        .filter(|component| !residual(board, shot, offset, &component.cells, window))
+        .filter(|component| {
+            let placed = Placed {
+                shot,
+                offset,
+                window,
+            };
+            !residual(board, &placed, &component.cells)
+        })
         .map(|component| {
             let (left, top, right, bottom) = component.extent();
             let delta = component
@@ -249,6 +339,7 @@ pub(super) fn regions(
                     height: (bottom - top + 1) as f64 * REGION_CELL,
                 },
                 delta,
+                cells: component.cells,
             }
         })
         .collect()

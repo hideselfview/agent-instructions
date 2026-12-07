@@ -777,7 +777,9 @@ of its merge base with origin/main, which builds makes when it has none: it
 fails only on the pairs the branch makes worse, which have a finding or a
 warning that the base's run of the scene lacks. A warning the base's run has
 passes, and so does one that now differs less from the board, within the
-checker's tolerances. The run prints each new warning with its scene, its kind
+checker's tolerances. With the same board, a warning that the pictures differ
+in an area is new only where the shot changed and differs from the board where
+the base's shot did not, whatever its outline. The run prints each new warning with its scene, its kind
 and the base commit, and `builds shots findings` marks it `new warning`. A
 scene the branch adds has its findings listed as first observations and fails
 nothing, and so does a pair the merge base could not render; `builds land`

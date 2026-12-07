@@ -96,6 +96,7 @@ fn each_finding_and_warning_is_a_record_with_its_kind_component_element_and_numb
                         height: 16.0,
                     },
                     delta: 9.0,
+                    cells: (1..6).map(|column| (column, 2)).collect(),
                 },
                 Warning::WindowCorners,
             ],
@@ -223,7 +224,7 @@ fn a_later_run_compares_with_the_file_as_its_before_run() {
             .iter()
             .map(crate::findings_file::What::from)
             .collect();
-        before.against("mac.welcome.a", &whats, &[])
+        before.against("mac.welcome.a", &whats, &[], None)
     };
     assert_eq!(against(&[beta]), crate::before::Against::Held);
     assert_eq!(
@@ -337,13 +338,13 @@ fn a_pair_the_base_failed_to_capture_is_unrendered_against_it_and_one_it_never_s
         Role::Button,
     )))];
     assert_eq!(
-        before.against("mac.welcome.crashed", &missing, &[]),
+        before.against("mac.welcome.crashed", &missing, &[], None),
         crate::before::Against::Unrendered {
             why: "the capture crashed".to_string()
         }
     );
     assert_eq!(
-        before.against("mac.welcome.added", &missing, &[]),
+        before.against("mac.welcome.added", &missing, &[], None),
         crate::before::Against::New
     );
 }

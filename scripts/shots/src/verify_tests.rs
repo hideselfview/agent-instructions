@@ -571,3 +571,174 @@ fn a_new_warning_s_lines_name_its_scene_kind_sentence_and_base_and_how_to_call_i
     pair.against = Some(Against::Held);
     assert!(new_warning_lines(&[pair], "0a1b2c3d4", "abc123def").is_empty());
 }
+
+/// A flat grey picture of 64 pt square, one pixel to the point, with white
+/// blocks of 16 pt square at the grid cells <blocks>.
+fn blocks_picture(blocks: &[(u32, u32)]) -> Picture {
+    let pixels = (0..64 * 64)
+        .flat_map(|at| {
+            let cell = (at % 64 / 16, at / 64 / 16);
+            if blocks.contains(&cell) {
+                [255, 255, 255, 255]
+            } else {
+                [40, 40, 40, 255]
+            }
+        })
+        .collect();
+    Picture {
+        width: 64,
+        height: 64,
+        pixels,
+    }
+}
+
+/// The element list of a 64 pt square screen with a text at each grid cell of
+/// <texts>.
+fn cells_list(texts: &[(u32, u32)]) -> ElementList {
+    let elements: Vec<serde_json::Value> = texts
+        .iter()
+        .map(|(column, row)| {
+            serde_json::json!({"role": "text", "native": "AXStaticText", "label": "Caption",
+                "value": null, "enabled": true, "selected": null, "parent": null,
+                "bounds": {"x": column * 16 + 2, "y": row * 16 + 2, "width": 12, "height": 12}})
+        })
+        .collect();
+    let mut list = ElementList::parse(crate::shots::tests::LIST).unwrap();
+    list.size = crate::shots::Size {
+        width: 64.0,
+        height: 64.0,
+    };
+    list.scale = 1.0;
+    list.elements = serde_json::from_value(elements.into()).unwrap();
+    list.slots.clear();
+    list.unshot.clear();
+    list.window = None;
+    list
+}
+
+/// A pair of a board with nothing on it and a shot of <picture> with <texts>,
+/// compared in <dir>, with its shot.
+fn blocks_pair(dir: &std::path::Path, picture: Picture, texts: &[(u32, u32)]) -> (Checked, Shot) {
+    std::fs::create_dir_all(dir).unwrap();
+    let board_png = dir.join("board.png");
+    write_png(&board_png, &blocks_picture(&[]));
+    let shot = Shot {
+        list: cells_list(texts),
+        picture,
+    };
+    let pair = compare_pair(
+        &name("mac.welcome.a"),
+        Drawn {
+            list: cells_list(&[]),
+            picture: blocks_picture(&[]),
+            png: board_png,
+            hash: "board".to_string(),
+        },
+        &shot,
+        dir.join("shot.png"),
+    );
+    (pair, shot)
+}
+
+fn write_png(path: &std::path::Path, picture: &Picture) {
+    image::save_buffer(
+        path,
+        &picture.pixels,
+        picture.width,
+        picture.height,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+}
+
+/// Where the branch's pair of <now> stands against the report of a base run
+/// of <base>: each its shot's picture and the cells of its texts.
+fn blocks_against(
+    base: (Picture, &[(u32, u32)]),
+    now: (Picture, &[(u32, u32)]),
+) -> (Checked, Against) {
+    let dir = tempfile::tempdir().unwrap();
+    let (base_pair, base_shot) = blocks_pair(&dir.path().join("base"), base.0, base.1);
+    let report = dir.path().join("report");
+    std::fs::create_dir_all(report.join("img")).unwrap();
+    write_png(
+        &report.join(crate::report::shot_picture("mac.welcome.a")),
+        &base_shot.picture,
+    );
+    std::fs::write(
+        report.join(crate::report::shot_list("mac.welcome.a")),
+        serde_json::to_string(&base_shot.list).unwrap(),
+    )
+    .unwrap();
+    let findings = report.join(crate::findings_file::FILE);
+    std::fs::write(
+        &findings,
+        crate::findings_file::text(
+            "v1",
+            "c1",
+            "abc",
+            &[base_pair],
+            &[],
+            &Listing::default(),
+            Default::default(),
+        ),
+    )
+    .unwrap();
+    let before = Before::load(&findings, "v1").unwrap();
+    let (pair, shot) = blocks_pair(&dir.path().join("branch"), now.0, now.1);
+    let against = against(&before, &pair, &shot).unwrap();
+    (pair, against)
+}
+
+fn regions_of(pair: &Checked) -> usize {
+    pair.warnings
+        .iter()
+        .filter(|w| matches!(w, Warning::Region { .. }))
+        .count()
+}
+
+/// Whether a region warning of the pair is new.
+fn a_region_is_new(pair: &mut Checked, against: Against) -> bool {
+    pair.against = Some(against);
+    pair.new_warnings()
+        .any(|w| matches!(w, Warning::Region { .. }))
+}
+
+#[test]
+fn a_region_whose_outline_grows_over_pixels_that_did_not_change_is_held() {
+    // The base's text leaves the second block out of its region, so the
+    // region of a branch without the text reaches farther.
+    let both = || blocks_picture(&[(1, 1), (2, 1)]);
+    let (mut pair, against) = blocks_against((both(), &[(2, 1)]), (both(), &[]));
+    assert_eq!(regions_of(&pair), 1);
+    assert!(!a_region_is_new(&mut pair, against));
+}
+
+#[test]
+fn a_region_whose_shot_moved_by_one_pixel_is_held() {
+    // The difference from the board is the base's, one pixel to the right.
+    let mut moved = blocks_picture(&[(1, 1)]);
+    for row in moved.pixels.chunks_mut(64 * 4) {
+        row.rotate_right(4);
+    }
+    let (mut pair, against) = blocks_against((blocks_picture(&[(1, 1)]), &[]), (moved, &[]));
+    assert_eq!(regions_of(&pair), 1);
+    assert!(!a_region_is_new(&mut pair, against));
+}
+
+#[test]
+fn a_region_with_pixels_that_differ_where_the_base_s_shot_matched_the_board_is_new() {
+    let (mut pair, against) = blocks_against(
+        (blocks_picture(&[(1, 1)]), &[]),
+        (blocks_picture(&[(1, 1), (2, 1)]), &[]),
+    );
+    assert!(a_region_is_new(&mut pair, against));
+    // Inside the outline of a base region too: the base's blocks ring the
+    // one the branch adds.
+    let ring = [(0, 0), (1, 0), (2, 0), (0, 1), (0, 2), (1, 2), (2, 2)];
+    let mut filled = ring.to_vec();
+    filled.push((1, 1));
+    let (mut pair, against) =
+        blocks_against((blocks_picture(&ring), &[]), (blocks_picture(&filled), &[]));
+    assert!(a_region_is_new(&mut pair, against));
+}

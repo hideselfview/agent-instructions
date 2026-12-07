@@ -82,26 +82,31 @@ fn slider(shot: &str) -> What {
 
 #[test]
 fn a_scene_the_before_run_did_not_check_is_new() {
-    assert_eq!(before().against("mac.a.d", &[], &[]), Against::New);
+    assert_eq!(before().against("mac.a.d", &[], &[], None), Against::New);
 }
 
 #[test]
 fn a_pair_with_only_the_before_runs_findings_holds() {
     let before = before();
     assert_eq!(
-        before.against("mac.a.b", &[missing(), slider("0.3366")], &[]),
+        before.against("mac.a.b", &[missing(), slider("0.3366")], &[], None),
         Against::Held
     );
-    assert_eq!(before.against("mac.a.b", &[], &[]), Against::Held);
-    assert_eq!(before.against("mac.a.c", &[], &[]), Against::Held);
+    assert_eq!(before.against("mac.a.b", &[], &[], None), Against::Held);
+    assert_eq!(before.against("mac.a.c", &[], &[], None), Against::Held);
 }
 
 #[test]
 fn a_pair_with_a_finding_the_before_run_lacks_is_worse() {
     let before = before();
-    assert_eq!(before.against("mac.a.c", &[missing()], &[]), worse());
+    assert_eq!(before.against("mac.a.c", &[missing()], &[], None), worse());
     assert_eq!(
-        before.against("mac.a.b", &[missing(), missing(), slider("0.3366")], &[]),
+        before.against(
+            "mac.a.b",
+            &[missing(), missing(), slider("0.3366")],
+            &[],
+            None
+        ),
         worse(),
         "each before finding covers one finding"
     );
@@ -109,7 +114,7 @@ fn a_pair_with_a_finding_the_before_run_lacks_is_worse() {
         element: element("text", "Beta"),
     };
     assert_eq!(
-        before.against("mac.a.b", &[extra], &[]),
+        before.against("mac.a.b", &[extra], &[], None),
         worse(),
         "a warning of the before run is no finding"
     );
@@ -118,7 +123,7 @@ fn a_pair_with_a_finding_the_before_run_lacks_is_worse() {
 #[test]
 fn a_value_closer_to_the_board_is_no_new_finding() {
     assert_eq!(
-        before().against("mac.a.b", &[missing(), slider("34")], &[]),
+        before().against("mac.a.b", &[missing(), slider("34")], &[], None),
         Against::Held,
         "board 35, base 0.3366, branch 34"
     );
@@ -127,7 +132,7 @@ fn a_value_closer_to_the_board_is_no_new_finding() {
 #[test]
 fn a_value_farther_from_the_board_is_worse() {
     assert_eq!(
-        before().against("mac.a.b", &[missing(), slider("100")], &[]),
+        before().against("mac.a.b", &[missing(), slider("100")], &[], None),
         worse()
     );
 }
@@ -141,7 +146,7 @@ fn a_finding_of_another_element_or_aspect_is_worse() {
         shot: "34".to_string(),
     };
     assert_eq!(
-        before().against("mac.a.b", &[missing(), other], &[]),
+        before().against("mac.a.b", &[missing(), other], &[], None),
         worse()
     );
     let enabled = What::StateDiffers {
@@ -151,7 +156,7 @@ fn a_finding_of_another_element_or_aspect_is_worse() {
         shot: "off".to_string(),
     };
     assert_eq!(
-        before().against("mac.a.b", &[missing(), enabled], &[]),
+        before().against("mac.a.b", &[missing(), enabled], &[], None),
         worse()
     );
 }
@@ -178,7 +183,8 @@ fn a_finding_on_an_element_the_before_run_reported_missing_is_a_first_observatio
                 state_of_set_up(Aspect::Enabled, "enabled", "disabled"),
                 slider("0.3366")
             ],
-            &[]
+            &[],
+            None
         ),
         Against::Held
     );
@@ -190,7 +196,12 @@ fn a_finding_on_an_element_the_before_run_reported_missing_is_a_first_observatio
         element: element("button", "Set up"),
     };
     assert_eq!(
-        before.against("mac.a.b", &[role, out_of_order, slider("0.3366")], &[]),
+        before.against(
+            "mac.a.b",
+            &[role, out_of_order, slider("0.3366")],
+            &[],
+            None
+        ),
         Against::Held
     );
 }
@@ -211,7 +222,7 @@ fn a_finding_on_an_element_the_before_run_reported_extra_is_a_first_observation(
         board: "a".to_string(),
         shot: "b".to_string(),
     };
-    assert_eq!(before.against("s", &[state], &[]), Against::Held);
+    assert_eq!(before.against("s", &[state], &[], None), Against::Held);
 }
 
 /// A text element as a record names it.
@@ -234,7 +245,10 @@ fn a_finding_on_a_row_the_before_run_never_had_in_view_is_a_first_observation() 
     ];
     let mut findings = vec![missing(), slider("0.3366")];
     findings.extend(new_row);
-    assert_eq!(before.against("mac.a.b", &findings, &[]), Against::Held);
+    assert_eq!(
+        before.against("mac.a.b", &findings, &[], None),
+        Against::Held
+    );
 }
 
 #[test]
@@ -249,13 +263,13 @@ fn a_finding_on_an_element_the_before_run_compared_is_still_worse_beside_new_row
             element: text("Beta"),
         },
     ];
-    assert_eq!(before.against("mac.a.b", &findings, &[]), worse());
+    assert_eq!(before.against("mac.a.b", &findings, &[], None), worse());
     // An extra element the before run's shot held is new too.
     let extra = What::Extra {
         element: element("slider", "Volume"),
     };
     assert_eq!(
-        before.against("mac.a.b", &[missing(), slider("0.3366"), extra], &[]),
+        before.against("mac.a.b", &[missing(), slider("0.3366"), extra], &[], None),
         worse()
     );
 }
@@ -271,12 +285,20 @@ fn a_finding_on_an_element_the_before_run_matched_is_still_worse() {
         shot: "disabled".to_string(),
     };
     assert_eq!(
-        before().against("mac.a.b", &[missing(), slider("0.3366"), enabled], &[]),
+        before().against(
+            "mac.a.b",
+            &[missing(), slider("0.3366"), enabled],
+            &[],
+            None
+        ),
         worse()
     );
     // `Set up` was missing, and a new missing or extra finding is no
     // newly matched element.
-    assert_eq!(before().against("mac.a.c", &[missing()], &[]), worse());
+    assert_eq!(
+        before().against("mac.a.c", &[missing()], &[], None),
+        worse()
+    );
 }
 
 #[test]
@@ -290,7 +312,8 @@ fn a_first_observation_is_not_spent_by_one_finding() {
                 state_of_set_up(Aspect::Selected, "selected", "not selected"),
                 slider("0.3366"),
             ],
-            &[]
+            &[],
+            None
         ),
         Against::Held
     );
@@ -313,9 +336,12 @@ fn a_value_that_is_no_number_counts_as_farther_than_a_number() {
     })
     .to_string();
     let before = Before::parse(&text, "before.json", "v1").unwrap();
-    assert_eq!(before.against("s", &[state("a", "c")], &[]), Against::Held);
     assert_eq!(
-        before.against("s", &[state("35", "10")], &[]),
+        before.against("s", &[state("a", "c")], &[], None),
+        Against::Held
+    );
+    assert_eq!(
+        before.against("s", &[state("35", "10")], &[], None),
         Against::Held,
         "a field's text is no measured number, even when it parses as one"
     );
@@ -325,8 +351,11 @@ fn a_value_that_is_no_number_counts_as_farther_than_a_number() {
 fn an_empty_run_makes_every_scene_new() {
     let before = Before::empty("abc");
     assert_eq!(before.commit(), "abc");
-    assert_eq!(before.against("mac.a.b", &[missing()], &[]), Against::New);
-    assert_eq!(before.against("mac.a.b", &[], &[]), Against::New);
+    assert_eq!(
+        before.against("mac.a.b", &[missing()], &[], None),
+        Against::New
+    );
+    assert_eq!(before.against("mac.a.b", &[], &[], None), Against::New);
 }
 
 #[test]
@@ -367,9 +396,12 @@ fn several_before_runs_merge_into_one_that_holds_what_each_checked() {
     )
     .unwrap();
     let merged = Before::merge(before(), vec![other]);
-    assert_eq!(merged.against("mac.z.a", &[], &[]), Against::Held);
-    assert_eq!(merged.against("mac.a.b", &[missing()], &[]), Against::Held);
-    assert_eq!(merged.against("mac.q.a", &[], &[]), Against::New);
+    assert_eq!(merged.against("mac.z.a", &[], &[], None), Against::Held);
+    assert_eq!(
+        merged.against("mac.a.b", &[missing()], &[], None),
+        Against::Held
+    );
+    assert_eq!(merged.against("mac.q.a", &[], &[], None), Against::New);
 }
 
 /// A pair that is worse by the warnings at <warnings> only.
@@ -435,7 +467,7 @@ fn region(x: f64, width: f64, delta: f64) -> serde_json::Value {
 fn a_warning_the_before_run_lacks_makes_the_pair_worse_and_one_it_has_does_not() {
     let before = warned(serde_json::json!([moved("Songs", 0.0, 4.0)]));
     assert_eq!(
-        before.against("s", &[], &[what(moved("Songs", 0.0, 4.0))]),
+        before.against("s", &[], &[what(moved("Songs", 0.0, 4.0))], None),
         Against::Held
     );
     let lost = foreground("board", "#FFFFFF");
@@ -443,17 +475,18 @@ fn a_warning_the_before_run_lacks_makes_the_pair_worse_and_one_it_has_does_not()
         before.against(
             "s",
             &[],
-            &[what(moved("Songs", 0.0, 4.0)), what(lost.clone())]
+            &[what(moved("Songs", 0.0, 4.0)), what(lost.clone())],
+            None
         ),
         worse_by(&[1])
     );
-    assert_eq!(before.against("s", &[], &[]), Against::Held);
+    assert_eq!(before.against("s", &[], &[], None), Against::Held);
 }
 
 #[test]
 fn a_measured_warning_holds_while_it_is_no_farther_from_the_board_than_the_before_runs() {
     let before = warned(serde_json::json!([moved("Songs", 0.0, 10.0), colour(20.0)]));
-    let held = |warning| before.against("s", &[], &[what(warning)]) == Against::Held;
+    let held = |warning| before.against("s", &[], &[what(warning)], None) == Against::Held;
     assert!(held(moved("Songs", 0.0, 4.0)), "closer to the board");
     assert!(held(moved("Songs", 0.0, 12.0)), "within the box tolerance");
     assert!(!held(moved("Songs", 0.0, 13.0)), "farther");
@@ -468,7 +501,7 @@ fn a_measured_warning_holds_while_it_is_no_farther_from_the_board_than_the_befor
 #[test]
 fn a_foreground_colour_holds_for_the_same_side_and_a_colour_within_the_tolerance() {
     let before = warned(serde_json::json!([foreground("shot", "#808080")]));
-    let held = |warning| before.against("s", &[], &[what(warning)]) == Against::Held;
+    let held = |warning| before.against("s", &[], &[what(warning)], None) == Against::Held;
     assert!(held(foreground("shot", "#818181")));
     assert!(!held(foreground("shot", "#FF0000")));
     assert!(!held(foreground("board", "#808080")));
@@ -481,7 +514,8 @@ fn one_before_region_holds_every_region_inside_it_that_differs_no_more() {
         before.against(
             "s",
             &[],
-            &[what(region(0.0, 16.0, 20.0)), what(region(48.0, 16.0, 9.0))]
+            &[what(region(0.0, 16.0, 20.0)), what(region(48.0, 16.0, 9.0))],
+            None
         ),
         Against::Held,
         "a fix that splits a region adds no difference"
@@ -493,7 +527,8 @@ fn one_before_region_holds_every_region_inside_it_that_differs_no_more() {
             &[
                 what(region(48.0, 32.0, 20.0)),
                 what(region(0.0, 16.0, 40.0))
-            ]
+            ],
+            None
         ),
         worse_by(&[0, 1]),
         "one reaches past the before region and one differs more"
@@ -515,7 +550,8 @@ fn each_before_warning_holds_one_warning_whichever_order_the_pair_lists_them() {
             &[
                 what(moved("Songs", 0.0, 4.0)),
                 what(moved("Songs", 0.0, 10.0))
-            ]
+            ],
+            None
         ),
         Against::Held
     );
@@ -527,7 +563,8 @@ fn each_before_warning_holds_one_warning_whichever_order_the_pair_lists_them() {
                 what(moved("Songs", 0.0, 4.0)),
                 what(moved("Songs", 0.0, 10.0)),
                 what(moved("Songs", 0.0, 4.0))
-            ]
+            ],
+            None
         ),
         worse_by(&[2])
     );
@@ -536,14 +573,14 @@ fn each_before_warning_holds_one_warning_whichever_order_the_pair_lists_them() {
 #[test]
 fn a_warning_on_an_element_the_before_run_could_not_compare_is_a_first_observation() {
     assert_eq!(
-        warned(serde_json::json!([])).against("s", &[], &[what(moved("Artists", 0.0, 4.0))]),
+        warned(serde_json::json!([])).against("s", &[], &[what(moved("Artists", 0.0, 4.0))], None),
         Against::Held,
         "the before run's board holds no Artists"
     );
     let resized = serde_json::json!({"kind": "resized",
         "element": {"role": "button", "words": "Set up"}, "dw": 8.0, "dh": 0.0});
     assert_eq!(
-        before().against("mac.a.b", &[], &[what(resized)]),
+        before().against("mac.a.b", &[], &[what(resized)], None),
         Against::Held,
         "the before run reported `Set up` missing from the shot"
     );

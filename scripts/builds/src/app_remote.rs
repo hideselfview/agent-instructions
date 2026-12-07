@@ -705,21 +705,47 @@ if [ -x "$dir/builds" ]; then echo "present=$dir"; else echo "absent=$dir"; fi"#
         Ok(there)
     }
 
-    /// Copies the file <local> here to a new temporary file on the host and
-    /// returns its path there; `remove_temporary` deletes it.
-    pub fn put_temporary(&mut self, local: &Path) -> Result<String> {
+    /// Copies what a shots run reads of the run it compares with to a new
+    /// temporary folder on the host, and returns the folder's path there;
+    /// `remove_temporary` deletes it. <findings> is that run's findings.json
+    /// in its report folder: the file goes, and the report's shot pictures
+    /// with their element lists, which the run judges its picture
+    /// differences against.
+    pub fn put_before(&mut self, findings: &Path) -> Result<String> {
+        let (Some(report), Some(file)) = (findings.parent(), findings.file_name()) else {
+            fail!("{} names no file of a report", findings.display());
+        };
+        let mut names = vec![file.to_string_lossy().into_owned()];
+        let pictures = report.join("img");
+        let listed = || format!("listing {}", pictures.display());
+        // A run whose every capture failed has no pictures.
+        if pictures.is_dir() {
+            for entry in std::fs::read_dir(&pictures).context(listed)? {
+                let name = entry.context(listed)?.file_name();
+                let name = name.to_string_lossy();
+                if name.ends_with(".shot.png") || name.ends_with(".shot.json") {
+                    names.push(format!("img/{name}"));
+                }
+            }
+        }
         let made = self.capture(
-            "mktemp \"${TMPDIR:-/tmp}/builds-before.XXXXXX\"",
-            "making a temporary file",
+            "mktemp -d \"${TMPDIR:-/tmp}/builds-before.XXXXXX\"",
+            "making a temporary folder",
         )?;
         let there = made.trim().to_string();
-        let mut cat = Command::new("cat");
-        cat.arg(local);
+        let list = ListFile::of(&self.places, names.into_iter())?;
+        let mut tar = Command::new("tar");
+        tar.arg("-cf")
+            .arg("-")
+            .arg("-C")
+            .arg(report)
+            .arg("-T")
+            .arg(list.path());
         crate::remote::pipe(
-            cat,
+            tar,
             self.transport()
-                .command(&format!("cat > {}", sh_quote(&there)))?,
-            &format!("{} to host {}", local.display(), self.host.name),
+                .command(&format!("tar -xf - -C {}", sh_quote(&there)))?,
+            &format!("{} to host {}", report.display(), self.host.name),
         )?;
         Ok(there)
     }
@@ -961,7 +987,7 @@ cat .new"#,
         Ok(())
     }
 
-    /// Deletes the temporary file or folder <there> that `put_temporary` or
+    /// Deletes the temporary folder <there> that `put_before` or
     /// `put_pictures` made on the host.
     pub fn remove_temporary(&mut self, there: &str) -> Result<()> {
         self.capture(

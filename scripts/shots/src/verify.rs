@@ -17,9 +17,10 @@ use crate::names::{App, Name, Previews};
 use crate::pictures::Pictures;
 use crate::render::serve::Tree;
 use crate::render::{self, runtime};
+use crate::report;
 use crate::settings::Settings;
 use crate::shots::{ElementList, Picture, Shot};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// What a run's pairs are compared with.
@@ -207,6 +208,16 @@ pub(crate) struct Drawn {
     pub(crate) hash: String,
 }
 
+/// The areas of the board <list> that the picture check leaves out: its unshot
+/// parts, and its slots, which are areas its picture draws a stand-in for.
+fn left_out_of(list: &ElementList) -> Vec<crate::shots::Bounds> {
+    list.unshot
+        .iter()
+        .copied()
+        .chain(Slots::new(&list.slots, list.size).covered())
+        .collect()
+}
+
 /// Compares the board <board> with the shot <shot> (whose picture is the file
 /// <shot_png>) as the scene <name>. The pair stands against no before run.
 pub(crate) fn compare_pair(name: &Name, board: Drawn, shot: &Shot, shot_png: PathBuf) -> Checked {
@@ -222,14 +233,7 @@ pub(crate) fn compare_pair(name: &Name, board: Drawn, shot: &Shot, shot_png: Pat
         &shot.list.elements,
         Slots::new(&list.slots, list.size),
     );
-    // The board's slots are areas its picture draws a stand-in for; the
-    // picture check leaves them out like the board's unshot parts.
-    let board_unshot: Vec<_> = list
-        .unshot
-        .iter()
-        .copied()
-        .chain(Slots::new(&list.slots, list.size).covered())
-        .collect();
+    let board_unshot = left_out_of(&list);
     let warnings = compare::warnings(
         name.platform(),
         &Side {
@@ -339,9 +343,7 @@ pub(crate) fn verify(job: &Verification) -> Result<Outcome, String> {
         pair.against = match job.comparison {
             Comparison::Nothing => None,
             Comparison::Base => Some(Against::Base),
-            Comparison::Before(before) => {
-                Some(before.against(&name.to_string(), &pair.whats(), &pair.warned_whats()))
-            }
+            Comparison::Before(before) => Some(against(before, &pair, &shots[name])?),
         };
         checked.push(pair);
     }
@@ -357,6 +359,85 @@ pub(crate) fn verify(job: &Verification) -> Result<Outcome, String> {
         failed: job.failed.to_vec(),
         components,
     })
+}
+
+/// Where <pair>, whose shot is <shot>, stands against the run <before>.
+fn against(before: &Before, pair: &Checked, shot: &Shot) -> Result<Against, String> {
+    let scene = pair.name.to_string();
+    let regions = before
+        .report_of(&scene, &pair.board_hash)
+        .map(|report| regions_past(report, pair, shot))
+        .transpose()?;
+    Ok(before.against(
+        &scene,
+        &pair.whats(),
+        &pair.warned_whats(),
+        regions.as_ref(),
+    ))
+}
+
+/// The positions of the region warnings of <pair>, whose shot is <shot>,
+/// where it differs from the board and the shot of the run in <report> did
+/// not. Reads that shot only when the pair has a region warning.
+fn regions_past(report: &Path, pair: &Checked, shot: &Shot) -> Result<BTreeSet<usize>, String> {
+    if !pair
+        .warnings
+        .iter()
+        .any(|w| matches!(w, Warning::Region { .. }))
+    {
+        return Ok(BTreeSet::new());
+    }
+    let scene = pair.name.to_string();
+    let picture = |path: &Path| {
+        let bytes =
+            std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        Picture::decode(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let base = Shot {
+        list: ElementList::load(&report.join(report::shot_list(&scene)))
+            .map_err(|e| e.to_string())?,
+        picture: picture(&report.join(report::shot_picture(&scene)))?,
+    };
+    let board_picture = picture(&pair.board_png)?;
+    let board_unshot = left_out_of(&pair.board);
+    let board = Side {
+        elements: &pair.board.elements,
+        picture: &board_picture,
+        scale: pair.board.scale,
+        unshot: &board_unshot,
+    };
+    let platform = pair.name.platform();
+    let matched = |shot: &'_ Shot| {
+        compare::compare(
+            platform,
+            &pair.board.elements,
+            &shot.list.elements,
+            Slots::new(&pair.board.slots, pair.board.size),
+        )
+        .pairs
+    };
+    fn side(shot: &Shot) -> Side<'_> {
+        Side {
+            elements: &shot.list.elements,
+            picture: &shot.picture,
+            scale: shot.list.scale,
+            unshot: &shot.list.unshot,
+        }
+    }
+    Ok(compare::regions_past(
+        platform,
+        &board,
+        pair.board.window.as_ref(),
+        &compare::Matched {
+            side: side(shot),
+            pairs: matched(shot),
+        },
+        &compare::Matched {
+            side: side(&base),
+            pairs: matched(&base),
+        },
+        &pair.warnings,
+    ))
 }
 
 fn hashed_all(declared: &[Declared]) -> Vec<Name> {

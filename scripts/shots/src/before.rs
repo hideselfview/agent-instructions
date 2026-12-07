@@ -5,7 +5,10 @@
 //!
 //! A pair is worse when it has a finding or a warning that the before run's
 //! findings or warnings of the scene do not cover (`Against::Worse`;
-//! warnings.rs says which warning covers which). A finding or warning on an
+//! warnings.rs says which warning covers which). Where the before run drew
+//! the scene's board the same, a region warning is judged by its pixels
+//! instead: it is new when the shot differs from the board where the before
+//! run's shot did not (compare/regions.rs `differs_more`). A finding or warning on an
 //! element the before run could not compare is no new one, as below.
 //!
 //! A pair is new against the before run when that run did not check its
@@ -42,7 +45,7 @@ use crate::findings_file::{Element, Level, Seen, What};
 use crate::shots::Role;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Where a pair stands against the before run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,9 +84,8 @@ struct File {
     _capture_version: serde::de::IgnoredAny,
     commit: String,
     scenes: Vec<String>,
-    /// The hash of each scene's board, which the comparison leaves unread.
-    #[serde(rename = "boards")]
-    _boards: serde::de::IgnoredAny,
+    /// The hash of each scene's board.
+    boards: BTreeMap<String, String>,
     /// The elements each scene's board and shot held, which a finding on an
     /// element in neither is a first observation of.
     seen: BTreeMap<String, Seen>,
@@ -125,6 +127,9 @@ pub(crate) struct Before {
     seen: BTreeMap<String, Seen>,
     findings: BTreeMap<String, Vec<What>>,
     warnings: BTreeMap<String, Vec<What>>,
+    /// Each checked scene's board hash and the report folder of the run that
+    /// checked it, which holds the scene's shot.
+    drawn: BTreeMap<String, (String, PathBuf)>,
 }
 
 /// How far the shot is from the board in a finding. A difference between two
@@ -232,7 +237,16 @@ impl What {
 impl Before {
     /// The before run in <text>, the findings.json at <source>, which a
     /// checker of <version> must have written.
-    pub(crate) fn parse(text: &str, source: &str, version: &str) -> Result<Self, String> {
+    pub(crate) fn parse(
+        text: &str,
+        source: impl AsRef<Path>,
+        version: &str,
+    ) -> Result<Self, String> {
+        let report = source
+            .as_ref()
+            .parent()
+            .ok_or_else(|| format!("{} is in no report folder", source.as_ref().display()))?;
+        let source = source.as_ref().display();
         let file: File = serde_json::from_str(text)
             .map_err(|e| format!("{source} is not a shots run's findings.json: {e}"))?;
         if file.version != version {
@@ -250,7 +264,13 @@ impl Before {
             };
             of_level.entry(record.scene).or_default().push(record.what);
         }
+        let drawn = file
+            .boards
+            .into_iter()
+            .map(|(scene, hash)| (scene, (hash, report.to_path_buf())))
+            .collect();
         Ok(Self {
+            drawn,
             commit: file.commit,
             scenes: file.scenes.into_iter().collect(),
             failed: file
@@ -269,7 +289,7 @@ impl Before {
     pub(crate) fn load(path: &Path, version: &str) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        Self::parse(&text, &path.display().to_string(), version)
+        Self::parse(&text, path, version)
     }
 
     /// The before run that holds what each of <runs> holds, for a run that
@@ -284,6 +304,7 @@ impl Before {
             merged.seen.extend(run.seen);
             merged.findings.extend(run.findings);
             merged.warnings.extend(run.warnings);
+            merged.drawn.extend(run.drawn);
         }
         merged
     }
@@ -298,7 +319,17 @@ impl Before {
             seen: BTreeMap::new(),
             findings: BTreeMap::new(),
             warnings: BTreeMap::new(),
+            drawn: BTreeMap::new(),
         }
+    }
+
+    /// The report folder that holds the before run's shot of <scene>, when
+    /// the run drew the scene's board as the hash <board> names it.
+    pub(crate) fn report_of(&self, scene: &str, board: &str) -> Option<&Path> {
+        self.drawn
+            .get(scene)
+            .filter(|(hash, _)| hash == board)
+            .map(|(_, report)| report.as_path())
     }
 
     /// The commit the before run checked.
@@ -307,11 +338,20 @@ impl Before {
     }
 
     /// Where the pair of <scene>, whose findings are <findings> and whose
-    /// warnings are <warnings>, stands.
+    /// warnings are <warnings>, stands. <regions> holds the positions of the
+    /// region warnings whose pixels the before run's shot did not differ in,
+    /// when it drew the same board; with none, a region is judged by its
+    /// outline.
     /// The pair's findings take before findings farthest first: a before
     /// finding that covers one finding covers every nearer one of the same
     /// element, so which of them it takes does not change the outcome.
-    pub(crate) fn against(&self, scene: &str, findings: &[What], warnings: &[What]) -> Against {
+    pub(crate) fn against(
+        &self,
+        scene: &str,
+        findings: &[What],
+        warnings: &[What],
+        regions: Option<&BTreeSet<usize>>,
+    ) -> Against {
         if !self.scenes.contains(scene) {
             return match self.failed.get(scene) {
                 Some(why) => Against::Unrendered { why: why.clone() },
@@ -319,7 +359,7 @@ impl Before {
             };
         }
         let findings = self.finds_new(scene, findings);
-        let warnings = self.new_warnings(scene, warnings);
+        let warnings = self.new_warnings(scene, warnings, regions);
         if findings || !warnings.is_empty() {
             Against::Worse { findings, warnings }
         } else {
@@ -355,9 +395,19 @@ impl Before {
     /// The positions in <warnings> of those that are new for <scene>, which
     /// the before run checked: no warning of it covers them, and it could
     /// compare the element they name.
-    fn new_warnings(&self, scene: &str, warnings: &[What]) -> Vec<usize> {
+    fn new_warnings(
+        &self,
+        scene: &str,
+        warnings: &[What],
+        regions: Option<&BTreeSet<usize>>,
+    ) -> Vec<usize> {
         let had = self.warnings.get(scene).map_or(&[][..], Vec::as_slice);
         let mut new = warnings::uncovered(had, warnings);
+        if let Some(regions) = regions {
+            new.retain(|&at| !matches!(warnings[at], What::Region { .. }));
+            new.extend(regions);
+            new.sort_unstable();
+        }
         new.retain(|&at| {
             !warnings[at].warned_element().is_some_and(|element| {
                 self.left_unmatched(scene, element)

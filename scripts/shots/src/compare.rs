@@ -19,6 +19,7 @@ use align::Step;
 use colour::{Rgb, hex};
 use normalize::{Entry, entries, fold_merged};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// A box edge may differ by this many points before it warns.
 pub(crate) const EDGE_TOLERANCE: f64 = 2.0;
@@ -502,8 +503,71 @@ pub(crate) enum Warning {
     Region {
         bounds: Bounds,
         delta: f64,
+        /// The grid cells that make it up (regions.rs).
+        cells: Vec<(usize, usize)>,
     },
     WindowCorners,
+}
+
+/// The window the picture comparison reads inside, when the platform's shots
+/// draw one.
+fn window_of(
+    platform: Platform,
+    board: &Side,
+    shot: &Side,
+    window: Option<&WindowShape>,
+    offset: (f64, f64),
+) -> Option<window::Window> {
+    backend::of(platform)
+        .allowances()
+        .window_corners
+        .then(|| window::Window::of(board, shot, window, offset))
+        .flatten()
+}
+
+/// A shot with its elements matched to the board's.
+pub(crate) struct Matched<'a> {
+    pub(crate) side: Side<'a>,
+    pub(crate) pairs: Vec<(Entry, Entry)>,
+}
+
+/// The positions in <warnings>, the warnings of the shot <now>, of the
+/// regions where it differs from the board and the shot <base> of the same
+/// board did not (`regions::differs_more`).
+pub(crate) fn regions_past(
+    platform: Platform,
+    board: &Side,
+    window: Option<&WindowShape>,
+    now: &Matched,
+    base: &Matched,
+    warnings: &[Warning],
+) -> BTreeSet<usize> {
+    let place = |matched: &Matched| {
+        let offset = geometry::frame_offset(board.elements, matched.side.elements, &matched.pairs);
+        let window = window_of(platform, board, &matched.side, window, offset);
+        (offset, window)
+    };
+    let (now_at, base_at) = (place(now), place(base));
+    fn placed<'a>(
+        matched: &'a Matched<'a>,
+        (offset, window): &'a ((f64, f64), Option<window::Window>),
+    ) -> regions::Placed<'a> {
+        regions::Placed {
+            shot: &matched.side,
+            offset: *offset,
+            window: window.as_ref(),
+        }
+    }
+    let (now, base) = (placed(now, &now_at), placed(base, &base_at));
+    warnings
+        .iter()
+        .enumerate()
+        .filter(|(_, warning)| match warning {
+            Warning::Region { cells, .. } => regions::differs_more(board, &now, &base, cells),
+            _ => false,
+        })
+        .map(|(at, _)| at)
+        .collect()
 }
 
 /// The warnings for the matched `pairs` of two sides.
@@ -537,10 +601,7 @@ pub(crate) fn warnings(
     ));
     found.extend(geometry::fonts(board.elements, shot.elements, pairs));
     found.extend(colour::pairs(platform, board, shot, pairs));
-    let window = allowances
-        .window_corners
-        .then(|| window::Window::of(board, shot, window, offset))
-        .flatten();
+    let window = window_of(platform, board, shot, window, offset);
     if window.as_ref().is_some_and(window::Window::corners_differ) {
         found.push(Warning::WindowCorners);
     }
@@ -550,6 +611,7 @@ pub(crate) fn warnings(
             .map(|r| Warning::Region {
                 bounds: r.bounds,
                 delta: r.delta,
+                cells: r.cells,
             }),
     );
     found

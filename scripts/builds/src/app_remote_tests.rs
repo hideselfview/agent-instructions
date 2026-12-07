@@ -778,3 +778,28 @@ fn marking_the_pictures_a_step_uses_fails_when_one_is_missing_on_the_host() {
         "touch made a picture"
     );
 }
+
+#[test]
+fn the_run_a_step_compares_with_goes_to_the_host_with_its_shots() {
+    let s = setup("remote-app-before", Lane::MAC);
+    let mut app = remote_app(&s);
+    let report = s.places.root.join("before/report");
+    std::fs::create_dir_all(report.join("img")).unwrap();
+    let files = [
+        "findings.json",
+        "img/mac.a.b.shot.png",
+        "img/mac.a.b.shot.json",
+        "img/mac.a.b.board.png",
+        "index.html",
+    ];
+    for file in files {
+        std::fs::write(report.join(file), file).unwrap();
+    }
+    let there = app.put_before(&report.join("findings.json")).unwrap();
+    let there_path = Path::new(&there);
+    for (file, sent) in files.into_iter().zip([true, true, true, false, false]) {
+        assert_eq!(there_path.join(file).is_file(), sent, "{file}");
+    }
+    app.remove_temporary(&there).unwrap();
+    assert!(!there_path.exists());
+}
