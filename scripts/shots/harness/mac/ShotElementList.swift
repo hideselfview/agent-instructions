@@ -35,6 +35,8 @@ struct ShotElementList: Encodable {
         let width: Double
         let height: Double
 
+        var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
         /// This box moved `x`, `y` points.
         func moved(x dx: Double, y dy: Double) -> Self {
             Self(x: x + dx, y: y + dy, width: width, height: height)
@@ -122,7 +124,10 @@ struct ShotElementList: Encodable {
         }
         // A row scrolled out of its pane, or clipped by the window, is not on
         // the screen, so the list leaves it out.
-        tree = tree.leavingOutWhatIsNotVisible(windowSize: size)
+        tree = tree.leavingOutWhatIsNotVisible(
+            windowSize: size,
+            clips: clips.map(\.rect)
+        )
         // The window's own buttons are the platform's frame, not the view:
         // a board draws them and hides them from its reading order. A scroll
         // view's scroll bar, with the buttons it holds, is the platform's

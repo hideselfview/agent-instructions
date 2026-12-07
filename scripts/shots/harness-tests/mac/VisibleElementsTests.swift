@@ -18,7 +18,8 @@ struct VisibleElementsTests {
             .fixture(role: "AXButton", description: "straddling", y: 410),
         ])
         let shown = tree.leavingOutWhatIsNotVisible(
-            windowSize: CGSize(width: 400, height: 420)
+            windowSize: CGSize(width: 400, height: 420),
+            clips: []
         )
         #expect(labels(shown) == ["inside", "straddling"])
     }
@@ -50,9 +51,46 @@ struct VisibleElementsTests {
             button("outside the pane", y: 300, parent: nil),
         ])
         let shown = tree.leavingOutWhatIsNotVisible(
-            windowSize: CGSize(width: 400, height: 600)
+            windowSize: CGSize(width: 400, height: 600),
+            clips: []
         )
         #expect(labels(shown) == ["pane", "in view", "outside the pane"])
         #expect(shown.nodes[1].parent == 0)
+    }
+
+    /// A scroll area's rows show through its scroll view's clip box, which
+    /// holds its frame and the padding around it; the smallest clip that
+    /// holds the frame is the area's own, not an outer scroll view's.
+    @Test
+    func keepsARowItsScrollViewsClipShowsPastItsFrame() {
+        let tree = AccessibilityTree(nodes: [
+            .fixture(
+                role: "AXScrollArea",
+                description: "pane",
+                y: 24,
+                width: 400,
+                height: 200
+            ),
+            .fixture(
+                role: "AXButton",
+                description: "in the padding",
+                y: 230,
+                parent: 0
+            ),
+            .fixture(
+                role: "AXButton",
+                description: "past the clip",
+                y: 250,
+                parent: 0
+            ),
+        ])
+        let shown = tree.leavingOutWhatIsNotVisible(
+            windowSize: CGSize(width: 400, height: 600),
+            clips: [
+                CGRect(x: 0, y: 0, width: 400, height: 600),
+                CGRect(x: 0, y: 0, width: 400, height: 248),
+            ]
+        )
+        #expect(labels(shown) == ["pane", "in the padding"])
     }
 }

@@ -422,6 +422,36 @@ struct ShotDisplayTests {
         #expect(heading.text != nil)
     }
 
+    /// A scroll view under a safe-area padding scrolls its rows through the
+    /// padding, past its accessibility frame: the list holds each row its
+    /// clip shows, and none past the clip.
+    @Test
+    func aScrollViewListsTheRowsItsClipShows() async throws {
+        let display = try await TestDisplay.get()
+        let scene = ShotScene(
+            id: "rows under a padding",
+            size: CGSize(width: 300, height: 200)
+        ) {
+            ShotStage(
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(1...20, id: \.self) { row in
+                            Text("Row \(row)").frame(height: 20)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .safeAreaPadding(.bottom, 40)
+                .frame(width: 300, height: 200)
+            )
+        }
+        let elements = try await render(scene, on: display).elements.elements
+        let rows = elements.compactMap(\.label).filter { $0.hasPrefix("Row ") }
+        // The frame ends 40 pt above the clip's bottom, so rows 9 and 10 show
+        // only through the padding.
+        #expect(rows == (1...10).map { "Row \($0)" }, "\(rows)")
+    }
+
     /// A window the scene's own teardown leaves up fails the scene that left
     /// it, and is closed, so that no later capture draws it.
     @Test

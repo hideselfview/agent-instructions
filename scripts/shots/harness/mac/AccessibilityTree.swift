@@ -650,10 +650,20 @@ extension AccessibilityTree {
 
 extension AccessibilityTree {
     /// This tree without the nodes a person cannot see: a node whose box lies
-    /// wholly outside the window's content rect, or wholly outside the box of
-    /// the scroll area that holds it, is a row scrolled out of view or
-    /// clipped. The nodes such a node holds go with it.
-    func leavingOutWhatIsNotVisible(windowSize: CGSize) -> Self {
+    /// wholly outside the window's content rect, or wholly outside the box
+    /// the scroll area that holds it shows its content in, is a row scrolled
+    /// out of view or clipped. The nodes such a node holds go with it.
+    ///
+    /// A scroll area shows its content in its scroll view's clip box, the
+    /// smallest of `clips` that holds the area's frame: the frame leaves out
+    /// the scroll view's content insets, such as a safe-area padding, which
+    /// the content scrolls through and the picture shows. A scroll area that
+    /// no clip holds, which no AppKit scroll view draws, shows its content in
+    /// its frame.
+    func leavingOutWhatIsNotVisible(
+        windowSize: CGSize,
+        clips: [CGRect]
+    ) -> Self {
         // What a node shows through: the window's rect, cut down by the
         // scroll area that holds it.
         pruned(from: CGRect(origin: .zero, size: windowSize)) { node, area in
@@ -661,9 +671,13 @@ extension AccessibilityTree {
             let overlaps =
                 box.maxX > area.minX && box.minX < area.maxX
                 && box.maxY > area.minY && box.minY < area.maxY
-            let passed =
-                node.role == kAXScrollAreaRole ? area.intersection(box) : area
-            return (overlaps, passed)
+            guard node.role == kAXScrollAreaRole else {
+                return (overlaps, area)
+            }
+            let shown =
+                clips.filter { $0.insetBy(dx: -0.5, dy: -0.5).contains(box) }
+                .min { $0.width * $0.height < $1.width * $1.height } ?? box
+            return (overlaps, area.intersection(shown))
         }
     }
 }
