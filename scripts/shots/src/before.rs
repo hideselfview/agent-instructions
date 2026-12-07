@@ -8,6 +8,9 @@
 //! warnings.rs says which warning covers which). A region warning is judged
 //! by its pixels instead: it is new when the shot differs from the board
 //! where the before run's shot did not (compare/regions.rs `differs_more`).
+//! A moved or resized warning of an element whose box is where the before
+//! run's shot has it in the window is not new, however far each shot's frame
+//! sits from the board's.
 //! A finding or warning on an element the before run could not compare is no
 //! new one, as below.
 //!
@@ -48,7 +51,7 @@
 
 mod warnings;
 
-use crate::compare::Aspect;
+use crate::compare::{Aspect, SinceBase};
 use crate::findings_file::{Element, Level, Seen, What};
 use crate::shots::Role;
 use serde::Deserialize;
@@ -369,13 +372,13 @@ impl Before {
 
     /// Where the pair of <scene>, whose findings are <findings> and whose
     /// warnings are <warnings>, stands against what the before run found on
-    /// its own board. <regions> is as `Compared::judge` takes it.
+    /// its own board. <since> is as `Compared::judge` takes it.
     pub(crate) fn against(
         &self,
         scene: &str,
         findings: &[What],
         warnings: &[What],
-        regions: Option<&BTreeSet<usize>>,
+        since: Option<&SinceBase>,
     ) -> Against {
         if !self.scenes.contains(scene) {
             return match self.failed.get(scene) {
@@ -388,7 +391,7 @@ impl Before {
             warnings: records_of(&self.warnings, scene),
             seen: self.seen.get(scene),
         }
-        .judge(findings, warnings, regions)
+        .judge(findings, warnings, since)
     }
 }
 
@@ -399,18 +402,18 @@ fn records_of<'a>(records: &'a BTreeMap<String, Vec<What>>, scene: &str) -> &'a 
 
 impl Compared<'_> {
     /// Where a pair whose findings are <findings> and whose warnings are
-    /// <warnings> stands against this. <regions> holds the positions of the
-    /// region warnings whose pixels the before run's shot did not differ in,
-    /// when the two shots were compared with one board; with none, a region is
-    /// judged by its outline.
+    /// <warnings> stands against this. <since> says what the before run's
+    /// shot says of the warnings, when the two shots were compared with one
+    /// board; with none, a region is judged by its outline and a move by its
+    /// distance from the board.
     pub(crate) fn judge(
         &self,
         findings: &[What],
         warnings: &[What],
-        regions: Option<&BTreeSet<usize>>,
+        since: Option<&SinceBase>,
     ) -> Against {
         let findings = self.finds_new(findings);
-        let warnings = self.new_warnings(warnings, regions);
+        let warnings = self.new_warnings(warnings, since);
         if findings || !warnings.is_empty() {
             Against::Worse {
                 findings,
@@ -447,11 +450,15 @@ impl Compared<'_> {
 
     /// The positions in <warnings> of those that are new: no before warning
     /// covers them, and the before run could compare the element they name.
-    fn new_warnings(&self, warnings: &[What], regions: Option<&BTreeSet<usize>>) -> Vec<usize> {
+    /// <since> decides each region, and clears each move that it says did not
+    /// happen in the window.
+    fn new_warnings(&self, warnings: &[What], since: Option<&SinceBase>) -> Vec<usize> {
         let mut new = warnings::uncovered(self.warnings, warnings);
-        if let Some(regions) = regions {
-            new.retain(|&at| !matches!(warnings[at], What::Region { .. }));
-            new.extend(regions);
+        if let Some(since) = since {
+            new.retain(|&at| {
+                !matches!(warnings[at], What::Region { .. }) && !since.unmoved.contains(&at)
+            });
+            new.extend(&since.new_regions);
             new.sort_unstable();
         }
         new.retain(|&at| {

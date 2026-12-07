@@ -6,7 +6,7 @@
 use crate::Checker;
 use crate::before::{Against, Before, Compared};
 use crate::capture::Failed;
-use crate::compare::{self, Finding, Side, Slots, Warning};
+use crate::compare::{self, Finding, Side, SinceBase, Slots, Warning};
 use crate::component_files::{self, Listing};
 use crate::declared::Declared;
 use crate::design::{self, DesignSystem};
@@ -20,7 +20,7 @@ use crate::render::{self, runtime};
 use crate::report;
 use crate::settings::Settings;
 use crate::shots::{ElementList, Picture, Shot};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// What a run's pairs are compared with.
@@ -365,19 +365,15 @@ fn against(before: &Before, pair: &Checked, shot: &Shot) -> Result<Against, Stri
     Ok(match before.drawn(&scene) {
         None => before.against(&scene, &findings, &warnings, None),
         Some((board, report)) if board == pair.board_hash => {
-            // The pictures are read only for a region to judge by them.
-            let has_region = pair
-                .warnings
-                .iter()
-                .any(|w| matches!(w, Warning::Region { .. }));
-            let regions = if has_region {
+            // The pictures are read only for a warning to judge by them.
+            let since = if pair.warnings.iter().any(Warning::reads_the_base_shot) {
                 let base = report::load_shot(report, &scene)?;
                 let picture = report::load_picture(&pair.board_png)?;
-                regions_past(&base, &picture, pair, shot)
+                since_base(&base, &picture, pair, shot)
             } else {
-                BTreeSet::new()
+                SinceBase::default()
             };
-            before.against(&scene, &findings, &warnings, Some(&regions))
+            before.against(&scene, &findings, &warnings, Some(&since))
         }
         Some((_, report)) if keeps_shot(report, &scene)? => {
             against_on_this_board(report, pair, shot)?
@@ -394,7 +390,7 @@ fn against_on_this_board(report: &Path, pair: &Checked, shot: &Shot) -> Result<A
     let scene = pair.name.to_string();
     let base = report::load_shot(report, &scene)?;
     let picture = report::load_picture(&pair.board_png)?;
-    let regions = regions_past(&base, &picture, pair, shot);
+    let since = since_base(&base, &picture, pair, shot);
     let base_pair = compare_pair(
         &pair.name,
         Drawn {
@@ -411,7 +407,7 @@ fn against_on_this_board(report: &Path, pair: &Checked, shot: &Shot) -> Result<A
         warnings: &base_pair.warned_whats(),
         seen: Some(&Seen::of(&base_pair)),
     }
-    .judge(&pair.whats(), &pair.warned_whats(), Some(&regions)))
+    .judge(&pair.whats(), &pair.warned_whats(), Some(&since)))
 }
 
 /// Whether the report in <report> keeps the shot of <scene>: its picture and
@@ -429,15 +425,9 @@ fn keeps_shot(report: &Path, scene: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// The positions of the region warnings of <pair>, whose shot is <shot> and
-/// whose board's picture is <board_picture>, where the shot differs from the
-/// board and the before run's shot <base> did not.
-fn regions_past(
-    base: &Shot,
-    board_picture: &Picture,
-    pair: &Checked,
-    shot: &Shot,
-) -> BTreeSet<usize> {
+/// What the before run's shot <base> says of the warnings of <pair>, whose
+/// shot is <shot> and whose board's picture is <board_picture>.
+fn since_base(base: &Shot, board_picture: &Picture, pair: &Checked, shot: &Shot) -> SinceBase {
     let board_unshot = left_out_of(&pair.board);
     let board = Side {
         elements: &pair.board.elements,
@@ -463,7 +453,7 @@ fn regions_past(
             unshot: &shot.list.unshot,
         }
     }
-    compare::regions_past(
+    compare::since_base(
         platform,
         &board,
         pair.board.window.as_ref(),

@@ -777,7 +777,8 @@ of its merge base with origin/main, which builds makes when it has none: it
 fails only on the pairs the branch makes worse, which have a finding or a
 warning that the base's run of the scene lacks. A warning the base's run has
 passes, and so does one that now differs less from the board, within the
-checker's tolerances. A warning that the pictures differ
+checker's tolerances. A warning that an element moved or changed size is new
+only if the element's box in the window differs from the base's shot. A warning that the pictures differ
 in an area is new only where the shot changed and differs from the board where
 the base's shot did not, whatever its outline. When the branch changes a
 board, the run compares the base's shot with the new board and judges the

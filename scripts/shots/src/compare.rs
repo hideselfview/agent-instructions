@@ -531,17 +531,53 @@ pub(crate) struct Matched<'a> {
     pub(crate) pairs: Vec<(Entry, Entry)>,
 }
 
-/// The positions in <warnings>, the warnings of the shot <now>, of the
-/// regions where it differs from the board and the shot <base> of the same
-/// board did not (`regions::differs_more`).
-pub(crate) fn regions_past(
+/// What the before run's shot says of the warnings of a shot of the same
+/// board, as positions in those warnings.
+#[derive(Debug, Default)]
+pub(crate) struct SinceBase {
+    /// The regions where the shot differs from the board and the before shot
+    /// did not (`regions::differs_more`), which are the new regions.
+    pub(crate) new_regions: BTreeSet<usize>,
+    /// The moved and resized warnings of elements whose box is where the
+    /// before shot has it in the window, none of which is new.
+    pub(crate) unmoved: BTreeSet<usize>,
+}
+
+impl Warning {
+    /// Whether `since_base` says something of the warning.
+    pub(crate) fn reads_the_base_shot(&self) -> bool {
+        matches!(
+            self,
+            Self::Region { .. } | Self::Moved { .. } | Self::Resized { .. }
+        )
+    }
+}
+
+/// Whether the shots <now> and <base> have the element that matches the
+/// board's element <board> in one box of the window, each edge within one
+/// pixel. The frame offset of neither takes part.
+fn stayed(board: &Entry, now: &Matched, base: &Matched) -> bool {
+    let edges = |matched: &Matched| {
+        let (_, shot) = matched.pairs.iter().find(|(b, _)| b.index == board.index)?;
+        let at = shot.bounds(matched.side.elements);
+        Some([at.x, at.y, at.x + at.width, at.y + at.height])
+    };
+    let pixel = 1.0 / now.side.scale;
+    edges(now)
+        .zip(edges(base))
+        .is_some_and(|(now, base)| (0..4).all(|edge| (now[edge] - base[edge]).abs() <= pixel))
+}
+
+/// What the shot <base> says of <warnings>, the warnings of the shot <now>.
+pub(crate) fn since_base(
     platform: Platform,
     board: &Side,
     window: Option<&WindowShape>,
     now: &Matched,
     base: &Matched,
     warnings: &[Warning],
-) -> BTreeSet<usize> {
+) -> SinceBase {
+    let mut since = SinceBase::default();
     let place = |matched: &Matched| {
         let offset = geometry::frame_offset(board.elements, matched.side.elements, &matched.pairs);
         let window = window_of(platform, board, &matched.side, window, offset);
@@ -558,16 +594,23 @@ pub(crate) fn regions_past(
             window: window.as_ref(),
         }
     }
-    let (now, base) = (placed(now, &now_at), placed(base, &base_at));
-    warnings
-        .iter()
-        .enumerate()
-        .filter(|(_, warning)| match warning {
-            Warning::Region { cells, .. } => regions::differs_more(board, &now, &base, cells),
-            _ => false,
-        })
-        .map(|(at, _)| at)
-        .collect()
+    let (now_placed, base_placed) = (placed(now, &now_at), placed(base, &base_at));
+    for (at, warning) in warnings.iter().enumerate() {
+        match warning {
+            Warning::Region { cells, .. }
+                if regions::differs_more(board, &now_placed, &base_placed, cells) =>
+            {
+                since.new_regions.insert(at);
+            }
+            Warning::Moved { entry, .. } | Warning::Resized { entry, .. }
+                if stayed(entry, now, base) =>
+            {
+                since.unmoved.insert(at);
+            }
+            _ => {}
+        }
+    }
+    since
 }
 
 /// The warnings for the matched `pairs` of two sides.
