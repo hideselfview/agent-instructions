@@ -849,6 +849,19 @@ installed program and says so.
       and the scenes where it makes the most; the findings no component
       draws, by kind; colour findings by their pair of colours; and frame
       offsets by offset. Unconfirmed findings are listed apart.
+  {shots warning-call}
+      Records what the new warnings of <kind> in <scene> are, which failed the
+      cached run of <ref>'s commit: `real`, a difference the checker should
+      call a finding, or `noise`, one it should not warn of, with the reason
+      in --why. The failing run prints the command with its commit. The call
+      keeps those warnings in the project's database and changes no verdict:
+      fix a real difference in the branch; for noise the run keeps failing
+      until the checker's warning rules change, so report it to the
+      coordinator. builds refuses a scene and kind with no new warning.
+  {shots warning-calls}
+      Lists every project's calls on shot warnings, oldest first, each with
+      its warnings, then the real and noise calls of each kind. Whoever
+      changes how the checker warns reads them first.
   {shots picture}
       Prints the path of the picture of a scene's board or shot at <ref>'s
       commit. This is how an agent sees a board or a shot: no agent draws a

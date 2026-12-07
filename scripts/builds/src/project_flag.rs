@@ -145,7 +145,7 @@ impl Args {
             )
             | Checks(checks::Stats)
             | AppBuild(app_build::DropShots)
-            | Shots(shots::Picture) => true,
+            | Shots(shots::Picture | shots::WarningCall) => true,
             // `--list` reads only the repo's steps.
             AppBuild(app_build::Build) => !self.switch("list"),
             Help
@@ -172,7 +172,7 @@ impl Args {
             | InstallHook
             | Install
             | Version
-            | Shots(shots::Findings | shots::CheckProgram | shots::Checker)
+            | Shots(shots::Findings | shots::WarningCalls | shots::CheckProgram | shots::Checker)
             | Web(web::Picture)
             | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
             | Host(

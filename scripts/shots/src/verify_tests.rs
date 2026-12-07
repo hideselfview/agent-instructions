@@ -542,7 +542,7 @@ fn a_pair_that_is_worse_by_a_warning_alone_fails_the_run() {
 }
 
 #[test]
-fn a_new_warning_s_line_names_its_scene_kind_sentence_and_base() {
+fn a_new_warning_s_lines_name_its_scene_kind_sentence_and_base_and_how_to_call_it() {
     let mut pair = pair_with_finding(Some(Against::Worse {
         findings: false,
         warnings: vec![1],
@@ -552,13 +552,22 @@ fn a_new_warning_s_line_names_its_scene_kind_sentence_and_base() {
         Warning::WindowCorners,
     ];
     assert!(!pair.findings_fail(), "the base has the pair's finding");
+    let lines = new_warning_lines(std::slice::from_ref(&pair), "0a1b2c3d4", "abc123def");
     assert_eq!(
-        new_warning_lines(std::slice::from_ref(&pair), "0a1b2c3d4"),
-        [format!(
+        lines[0],
+        format!(
             "FAIL mac.welcome.a: new warning (window-corners), which the run of the base 0a1b2c3d4 lacks: {}",
             Warning::WindowCorners.sentence()
-        )]
+        )
+    );
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines[1].contains(
+            "`builds shots warning-call <repo> abc123def <scene> <kind> real|noise --why TEXT`"
+        ),
+        "{}",
+        lines[1]
     );
     pair.against = Some(Against::Held);
-    assert!(new_warning_lines(&[pair], "0a1b2c3d4").is_empty());
+    assert!(new_warning_lines(&[pair], "0a1b2c3d4", "abc123def").is_empty());
 }

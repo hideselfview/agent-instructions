@@ -215,6 +215,10 @@ pub const CARGO_RUN_USAGE_PART: &str = include_str!("cargo_run_usage.sql");
 /// the schema holds it after what each cargo run used.
 pub const JUDGE_VERDICT_PART: &str = include_str!("review/judge_stall.sql");
 
+/// What agents said of the shot warnings that failed their runs
+/// (shot_warning_calls.sql); the schema holds it after the judges' verdicts.
+pub const SHOT_WARNING_CALL_PART: &str = include_str!("shot_warning_calls.sql");
+
 /// Each part of the schema, in the order the schema holds them: the lists'
 /// tables, then the hook stats', then the app-build timings', then the review's, then the hook checks'
 /// starting loads, then the cargo runs', then
@@ -226,10 +230,10 @@ pub const JUDGE_VERDICT_PART: &str = include_str!("review/judge_stall.sql");
 /// the cargo runs' outcomes, then the commits of the cargo runs and the app
 /// builds, then what the failed hook checks said, then what the failed app
 /// build steps said, then what builds told the judge, then the branches over the
-/// review's cap, then the hosts' CPU use and the simulator boots a step waited for, then what work each app build step did and what each cargo run used, then when each judge last gave a verdict. A table points at ones earlier or
+/// review's cap, then the hosts' CPU use and the simulator boots a step waited for, then what work each app build step did and what each cargo run used, then when each judge last gave a verdict, then the calls on shot warnings. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 56] = [
+const SCHEMA_PARTS: [&str; 57] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -286,6 +290,7 @@ const SCHEMA_PARTS: [&str; 56] = [
     APP_BUILD_STEP_WORK_PART,
     CARGO_RUN_USAGE_PART,
     JUDGE_VERDICT_PART,
+    SHOT_WARNING_CALL_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -340,11 +345,17 @@ pub fn schema() -> String {
     SCHEMA.to_string()
 }
 
+/// The schema as it was before builds recorded the calls on shot warnings.
+#[cfg(test)]
+pub fn schema_before_shot_warning_call() -> String {
+    schema().replacen(&format!("\n{SHOT_WARNING_CALL_PART}"), "", 1)
+}
+
 /// The schema as it was before builds recorded when each judge last gave a
 /// verdict.
 #[cfg(test)]
 pub fn schema_before_judge_verdict() -> String {
-    schema().replacen(&format!("\n{JUDGE_VERDICT_PART}"), "", 1)
+    schema_before_shot_warning_call().replacen(&format!("\n{JUDGE_VERDICT_PART}"), "", 1)
 }
 
 /// The schema as it was before builds recorded what each cargo run used.

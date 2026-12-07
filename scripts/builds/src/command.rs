@@ -221,6 +221,11 @@ declare! {
             Findings => [["shots", "findings"]], [
                 "builds shots findings <repo> <ref> <app> <prefix> [--by-cause]",
             ];
+            WarningCall => [["shots", "warning-call"]], [
+                "builds shots warning-call <repo> <ref> <scene> <kind> real|noise --why TEXT \
+                 [--by WHO] [--project P]",
+            ];
+            WarningCalls => [["shots", "warning-calls"]], ["builds shots warning-calls"];
             Picture => [["shots", "picture"]], [
                 "builds shots picture <repo> <ref> <scene> board|shot [--project P]",
             ];

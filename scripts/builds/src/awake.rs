@@ -374,7 +374,14 @@ impl crate::command::Command {
             | Pause
             | Resume
             | Agent(agent::Start | agent::List | agent::Show | agent::Record)
-            | Shots(shots::Findings | shots::Picture | shots::CheckProgram | shots::Checker)
+            | Shots(
+                shots::Findings
+                | shots::WarningCall
+                | shots::WarningCalls
+                | shots::Picture
+                | shots::CheckProgram
+                | shots::Checker,
+            )
             | Remote(remote::Run | remote::Step)
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)

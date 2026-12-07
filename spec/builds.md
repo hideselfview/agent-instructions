@@ -453,6 +453,12 @@ The spec uses these words:
   board. For each new warning the run names the scene, the warning and the base
   commit it compared with. A scene the branch adds lists its findings and
   warnings without failing.
+- A run that a new warning fails says how to record whether that kind of warning
+  in that scene is real (it should be a finding) or noise (the checker should
+  not warn), with `builds shots warning-call`. builds keeps each call, with the
+  warnings it is about, in the database of the caller's project. Whoever changes
+  how the checker warns reads the calls of every project with
+  `builds shots warning-calls`. A call changes no run's verdict.
 - An iOS shots run uses one simulator device and launches the shots host app on
   it once. The app shows the run's scenes one after another. Before it shows the
   next scene, it closes the scene's windows, drops the scene's view state and

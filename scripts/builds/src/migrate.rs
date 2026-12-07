@@ -50,13 +50,16 @@ const BEFORE_CARGO_RUN_USAGE_STAMP: i64 = 724_448_396;
 /// verdict.
 const BEFORE_JUDGE_VERDICT_STAMP: i64 = 1_085_492_518;
 
+/// The stamp of the schema before builds recorded the calls on shot warnings.
+const BEFORE_SHOT_WARNING_CALL_STAMP: i64 = 1_764_680_597;
+
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
 /// move from the schema before it, since every store carries that stamp: the
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 1_764_680_597;
+const SCHEMA_STAMP: i64 = 1_391_490_172;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -65,7 +68,8 @@ const SCHEMA_STAMP: i64 = 1_764_680_597;
 const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves.
-const STAMPS: [i64; 10] = [
+const STAMPS: [i64; 11] = [
+    BEFORE_SHOT_WARNING_CALL_STAMP,
     BEFORE_JUDGE_VERDICT_STAMP,
     BEFORE_KEPT_OPEN_FINDING_STAMP,
     BEFORE_NO_STEP_PEAKS_STAMP,
@@ -140,7 +144,9 @@ pub fn move_store(path: &Path) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .sql()?;
-    if found != BEFORE_JUDGE_VERDICT_STAMP {
+    // Every older store lacks the calls on shot warnings, and a store of the
+    // schema before them lacks only those.
+    if found != BEFORE_SHOT_WARNING_CALL_STAMP && found != BEFORE_JUDGE_VERDICT_STAMP {
         if found != BEFORE_CARGO_RUN_USAGE_STAMP {
             if found != BEFORE_STEP_WORK_STAMP {
                 if found != BEFORE_HOST_USAGE_STAMP {
@@ -169,7 +175,10 @@ pub fn move_store(path: &Path) -> Result<()> {
         }
         tx.execute_batch(db::CARGO_RUN_USAGE_PART).sql()?;
     }
-    tx.execute_batch(db::JUDGE_VERDICT_PART).sql()?;
+    if found != BEFORE_SHOT_WARNING_CALL_STAMP {
+        tx.execute_batch(db::JUDGE_VERDICT_PART).sql()?;
+    }
+    tx.execute_batch(db::SHOT_WARNING_CALL_PART).sql()?;
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
         .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))

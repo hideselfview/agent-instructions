@@ -278,3 +278,22 @@ fn a_store_from_before_judge_verdicts_gains_their_table() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store of the schema before builds recorded the calls on shot warnings
+/// gains the table and equals a fresh schema.
+#[test]
+fn a_store_from_before_shot_warning_calls_gains_their_table() {
+    let scratch = Scratch::new("move-shot-warning-call");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_shot_warning_call(),
+        BEFORE_SHOT_WARNING_CALL_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

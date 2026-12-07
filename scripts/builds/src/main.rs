@@ -218,6 +218,7 @@ mod shells;
 mod shot_causes;
 mod shot_findings;
 mod shot_unconfirmed;
+mod shot_warning_calls;
 mod shots_cache;
 mod shots_check_program;
 mod shots_compare_again;
@@ -736,6 +737,8 @@ fn run(
             crate::handed_runs::cmd_record_handed(&Places::from_env()?, args)
         }
         Shots(shots::Picture) => shots_picture::cmd(&as_called(session)?, args),
+        Shots(shots::WarningCall) => shot_warning_calls::cmd_call(&as_called(session)?, args),
+        Shots(shots::WarningCalls) => shot_warning_calls::cmd_calls(&Places::from_env()?, args),
         Shots(shots::Findings) => shot_findings::cmd_findings(&Places::from_env()?, args),
         Shots(shots::CheckProgram) => shots_check_program::cmd(&Places::from_env()?, args),
         Shots(shots::Checker) => shots_program::cmd_checker(&Places::from_env()?, args),

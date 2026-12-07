@@ -332,7 +332,13 @@ impl crate::command::Command {
                 | agent::Show
                 | agent::Record,
             )
-            | Shots(shots::Findings | shots::Picture | shots::CheckProgram)
+            | Shots(
+                shots::Findings
+                | shots::WarningCall
+                | shots::WarningCalls
+                | shots::Picture
+                | shots::CheckProgram,
+            )
             | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
             | Host(
                 host::Add
