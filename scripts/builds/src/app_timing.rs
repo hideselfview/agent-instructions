@@ -608,6 +608,13 @@ impl PassedRun {
     pub fn ran_shots(&self, prefix: &str) -> bool {
         self.shots_prefixes().any(|ran| prefix.starts_with(ran))
     }
+
+    /// Whether a shots step of the run took the scene <name>: one of its
+    /// prefixes selects it (`shots::selects`: `mac.welcome.` takes the scene
+    /// `mac.welcome`, though it does not cover the prefix `mac.welcome`).
+    pub fn took_scene(&self, name: &str) -> bool {
+        self.shots_prefixes().any(|ran| shots::selects(ran, name))
+    }
 }
 
 /// A run belongs to a branch by its requested ref or its commit. The query

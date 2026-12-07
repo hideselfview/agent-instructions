@@ -1284,3 +1284,19 @@ fn a_board_edit_needs_a_build_that_passed_the_shots_of_its_board() {
         []
     );
 }
+
+#[test]
+fn a_run_of_a_scene_s_name_and_a_dot_covers_the_scene_s_name() {
+    let run = passed("branch", &["shots mac.storage.window."]);
+    let names: ShotNames = std::rc::Rc::new(
+        ["mac.storage.window", "mac.storage.window.compact"]
+            .map(str::to_string)
+            .into(),
+    );
+    assert!(covers_prefix(
+        &run,
+        "mac.storage.window",
+        (Lane::MAC, "branch"),
+        &mut |_, _| Some(names.clone()),
+    ));
+}

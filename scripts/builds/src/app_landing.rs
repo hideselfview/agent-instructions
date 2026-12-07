@@ -182,7 +182,7 @@ pub fn covers_prefix(
     if run.ran_shots(prefix) {
         return true;
     }
-    if !run.shots_prefixes().any(|ran| ran.starts_with(prefix)) {
+    if !run.shots_prefixes().any(|ran| shots::selects(prefix, ran)) {
         return false;
     }
     let Some(names) = declared(lane, target) else {
@@ -194,7 +194,7 @@ pub fn covers_prefix(
         .peekable();
     selected.peek().is_some()
         && declared(lane, &run.commit.sha)
-            .is_some_and(|built| selected.all(|name| built.contains(name) && run.ran_shots(name)))
+            .is_some_and(|built| selected.all(|name| built.contains(name) && run.took_scene(name)))
 }
 
 /// The required prefixes that <run> does not cover at <target>. A narrower
