@@ -139,6 +139,7 @@ fn the_drop_command_accepts_a_prefix_from_a_build_named_by_commit() {
         outcome: RunEnd::Failed,
         load: None,
         steps: vec![StepRecord {
+            granted: None,
             work: "shots mac".into(),
             name: format!("shots {prefix}"),
             kind: StepKind::Shots,

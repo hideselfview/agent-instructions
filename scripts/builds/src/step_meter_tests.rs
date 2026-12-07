@@ -106,7 +106,8 @@ fn hold() -> Host {
 
 /// The step's tree counts whole, a process that ends passes its time to the
 /// parent that waits for it, and the hold's own CPU time and memory count in
-/// neither figure.
+/// neither figure. Each mark ends an interval with the CPU time used since
+/// the mark before it.
 #[test]
 fn the_step_tree_counts_once_as_its_processes_end() {
     let mut host = hold();
@@ -115,6 +116,7 @@ fn the_step_tree_counts_once_as_its_processes_end() {
     let mut meter = Meter::new(watch(None, false));
     meter.look(&host).unwrap();
     assert_eq!(meter.measured().cpu_ms, 1500);
+    meter.mark(5_000);
     host.end(102);
     host.run(101, ROOT, "xcodebuild", SINCE, 2.0, 2 * GB);
     host.reaped(101, 0.8);
@@ -123,10 +125,21 @@ fn the_step_tree_counts_once_as_its_processes_end() {
     host.end(101);
     host.reaped(ROOT, 3.0);
     meter.look(&host).unwrap();
+    meter.mark(7_200);
     assert_eq!(
         meter.measured(),
         Measured {
             cpu_ms: 3000,
+            cpu: vec![
+                CpuSample {
+                    at_ms: 5_000,
+                    cpu_ms: 1500
+                },
+                CpuSample {
+                    at_ms: 7_200,
+                    cpu_ms: 1500
+                },
+            ],
             peak_bytes: 3 * GB,
             simulator: None,
             gradle: None,
@@ -164,6 +177,7 @@ fn a_leased_device_counts_from_the_first_look_and_another_not_at_all() {
         meter.measured(),
         Measured {
             cpu_ms: 5000,
+            cpu: Vec::new(),
             peak_bytes: GB / 2 + 6 * GB,
             simulator: Some(WarmMemory {
                 idle_bytes: Some(GB / 2 + 4 * GB),
@@ -200,6 +214,7 @@ fn processes_launchd_started_for_the_step_count_and_keep_their_time() {
         meter.measured(),
         Measured {
             cpu_ms: 5000,
+            cpu: Vec::new(),
             peak_bytes: 4 * GB,
             simulator: None,
             gradle: None,
@@ -260,6 +275,7 @@ fn a_gradle_step_counts_the_daemons_of_builds_only() {
         gradle_measured(true),
         Measured {
             cpu_ms: 20_000,
+            cpu: Vec::new(),
             peak_bytes: 3 * GB,
             simulator: None,
             gradle: Some(WarmMemory {
@@ -277,6 +293,7 @@ fn a_step_without_gradle_counts_no_daemon() {
         gradle_measured(false),
         Measured {
             cpu_ms: 0,
+            cpu: Vec::new(),
             peak_bytes: 0,
             simulator: None,
             gradle: None,
@@ -291,6 +308,10 @@ fn a_step_without_gradle_counts_no_daemon() {
 fn the_figures_read_back_from_their_line() {
     let measured = Measured {
         cpu_ms: 12_345,
+        cpu: vec![CpuSample {
+            at_ms: 4_800,
+            cpu_ms: 12_345,
+        }],
         peak_bytes: 5 * GB,
         simulator: Some(WarmMemory {
             idle_bytes: Some(GB),

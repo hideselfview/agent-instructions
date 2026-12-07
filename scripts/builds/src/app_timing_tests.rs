@@ -10,6 +10,7 @@ fn store(scratch: &Scratch) -> std::path::PathBuf {
 
 fn step(name: &str, kind: StepKind, at: i64, wall_ms: u64, result: StepResult) -> StepRecord {
     StepRecord {
+        granted: None,
         work: format!("work of {name}"),
         at_merge_base: None,
         name: name.to_string(),

@@ -738,6 +738,7 @@ fn a_check_comes_back_with_where_it_ran_and_how_loaded_that_host_was() {
     let written = run(7, 123_000, true, vec![fmt, clippy]);
     record(&path, &written).unwrap();
     let cargo = |position: u32, lock_wait: Option<u64>| crate::cargo_run::CargoRun {
+        granted: None,
         worktree: "/d/bae".into(),
         started_at: 8,
         subcommand: Some("clippy".into()),

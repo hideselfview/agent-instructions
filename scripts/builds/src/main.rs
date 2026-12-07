@@ -155,6 +155,7 @@ mod install;
 mod install_gate;
 mod install_hook;
 mod job_claim;
+mod job_record;
 mod job_signal;
 mod kept;
 #[cfg(target_os = "macos")]

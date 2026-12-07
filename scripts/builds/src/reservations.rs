@@ -686,6 +686,10 @@ pub struct Reservation {
     pub cores: u32,
     /// The cores its tools run with (`Booking::tools_with`).
     pub tools: u32,
+    /// When its job asked for it and when it got it, in milliseconds since
+    /// 1970 (job_record.rs `Granted`).
+    pub asked_ms: i64,
+    pub granted_ms: i64,
     /// The locks of its things.
     holds: Holds,
     /// When the job's commands stood still while a person's job had its
@@ -800,11 +804,14 @@ impl Reservation {
     /// test wrote.
     #[cfg(test)]
     pub fn for_test(path: PathBuf, host: &str, cores: u32) -> Reservation {
+        let now = millis(crate::job_claim::now_nanos());
         Reservation {
             path,
             host: host.to_string(),
             cores,
             tools: cores,
+            asked_ms: now,
+            granted_ms: now,
             holds: Holds::default(),
             lowered: false,
             suspended: Arc::new(Suspended::default()),
@@ -849,6 +856,11 @@ impl Drop for Reservation {
             ));
         }
     }
+}
+
+/// The milliseconds since 1970 of <nanos>, nanoseconds since 1970.
+fn millis(nanos: u128) -> i64 {
+    (nanos / 1_000_000) as i64
 }
 
 /// The folder of the record <path>.
@@ -2659,12 +2671,13 @@ impl Watch {
 
 impl Reservation {
     /// The reservation of <held>, whose record is <path> in the ledger's
-    /// folder <dir>, with the locks of its things (<holds>), and its watcher
-    /// on the thread that stops and continues its commands with <stopper>.
+    /// folder <dir>, with the locks of its things (<holds>), which its job
+    /// asked for at <asked> (nanoseconds since 1970), and its watcher on the
+    /// thread that stops and continues its commands with <stopper>.
     fn start(
         dir: &Path,
         path: PathBuf,
-        (held, holds): (&Held, Holds),
+        (held, holds, asked): (&Held, Holds, u128),
         stopper: Arc<dyn Stopper>,
         what: &str,
     ) -> Reservation {
@@ -2702,6 +2715,8 @@ impl Reservation {
             host: held.host.clone(),
             cores: held.cores,
             tools: held.tools,
+            asked_ms: millis(asked),
+            granted_ms: millis(held.started),
             holds,
             lowered,
             suspended,
@@ -2901,7 +2916,7 @@ fn reserve_stopping_within(
                     let reservation = Reservation::start(
                         &dir,
                         path,
-                        (&held, holds),
+                        (&held, holds, joined),
                         (ask.stopper)(&host),
                         ask.what,
                     );
@@ -3220,6 +3235,9 @@ fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reser
         host: host.to_string(),
         cores: 0,
         tools: 0,
+        // An upkeep hold takes what is free at once.
+        asked_ms: millis(held.started),
+        granted_ms: millis(held.started),
         holds,
         suspended: Arc::new(Suspended::default()),
         lowered: false,

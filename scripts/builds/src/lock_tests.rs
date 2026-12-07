@@ -1397,6 +1397,7 @@ fn a_step_with_measured_runs_books_what_they_kept_busy() {
     drop(crate::db::open(&path, crate::db::Make::Allowed).unwrap());
     // A run of 1 second whose processes used 7 seconds of CPU.
     let usage = crate::app_build_step_usage::StepUsage {
+        cpu: None,
         host: "m1".to_string(),
         cpu_ms: 7_000,
         peak_bytes: 1,
@@ -1417,6 +1418,7 @@ fn a_step_with_measured_runs_books_what_they_kept_busy() {
         outcome: crate::run_end::RunEnd::Passed,
         load: None,
         steps: vec![crate::app_timing::StepRecord {
+            granted: None,
             name: "test".to_string(),
             kind: crate::app_timing::StepKind::Step,
             work: "step test".to_string(),

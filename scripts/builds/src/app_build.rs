@@ -1546,6 +1546,7 @@ fn run_steps_with(
             Err(_) => StepResult::Failed(read.failure()),
         };
         let mut record = timer.finish(&step.name, kind, &step.work, result);
+        record.granted = Some(crate::job_record::Granted::of(&reservation));
         record.usage = step_usage(
             &step.name,
             &usage,

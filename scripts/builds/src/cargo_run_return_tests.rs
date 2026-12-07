@@ -6,6 +6,7 @@ use std::time::Duration;
 fn row(subcommand: &str, crates: &[&str]) -> Returned {
     Returned {
         run: CargoRun {
+            granted: None,
             worktree: "/Users/me/dev/demo-worktrees/app-1".to_string(),
             started_at: 1_790_000_000,
             subcommand: Some(subcommand.to_string()),

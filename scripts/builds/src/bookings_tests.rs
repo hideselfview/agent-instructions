@@ -32,6 +32,7 @@ fn record(places: &Places, project: &str, started_at: i64, steps: Vec<(&str, Ste
             .into_iter()
             .enumerate()
             .map(|(at, (work, usage))| StepRecord {
+                granted: None,
                 work: work.to_string(),
                 name: format!("{work} {started_at} {at}"),
                 kind: StepKind::Shots,
@@ -53,6 +54,7 @@ fn record(places: &Places, project: &str, started_at: i64, steps: Vec<(&str, Ste
 /// Gradle daemons at <gradle> GB.
 fn used(host: &str, peak: u64, (idle, device): (u64, u64), gradle: u64) -> StepUsage {
     StepUsage {
+        cpu: None,
         host: host.to_string(),
         cpu_ms: 1,
         peak_bytes: peak * GB,
@@ -183,6 +185,7 @@ fn a_cargo_runs_busy_cores_come_from_the_measured_runs_of_its_kind_and_repo() {
         let path = places.lists.join(project).join(crate::db::DATABASE);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let run = CargoRun {
+            granted: None,
             worktree: "/d/bae".into(),
             started_at: at,
             subcommand: Some("test".into()),
@@ -197,7 +200,11 @@ fn a_cargo_runs_busy_cores_come_from_the_measured_runs_of_its_kind_and_repo() {
             usage: Some(RunUsage {
                 repo: repo.into(),
                 kind: kind.into(),
-                used: Used { cpu_ms, wall_ms },
+                used: Used {
+                    cpu_ms,
+                    wall_ms,
+                    cpu: None,
+                },
             }),
         };
         record_run(

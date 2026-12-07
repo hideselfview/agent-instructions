@@ -2042,6 +2042,7 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
     let pick: Pick = Pick::Shots(Lane::MAC, shots::Prefix::parse("mac.a.").unwrap());
     let record = |outcome: RunEnd, shots: StepResult| {
         let step = |name: &str, kind, result| StepRecord {
+            granted: None,
             work: format!("work of {name}"),
             at_merge_base: None,
             name: name.to_string(),

@@ -7,7 +7,11 @@ use std::io::Write;
 use std::time::Duration;
 
 fn used(cpu_ms: u64, wall_ms: u64) -> Used {
-    Used { cpu_ms, wall_ms }
+    Used {
+        cpu_ms,
+        wall_ms,
+        cpu: None,
+    }
 }
 
 #[test]
@@ -43,6 +47,7 @@ fn a_hosts_figures_reach_the_watch_and_not_the_caller() {
 
 fn run_of(started_at: i64) -> CargoRun {
     CargoRun {
+        granted: None,
         worktree: "/d/bae".into(),
         started_at,
         subcommand: Some("nextest run".into()),

@@ -224,6 +224,11 @@ pub const SHOT_WARNING_CALL_PART: &str = include_str!("shot_warning_calls.sql");
 /// warnings.
 pub const APP_BUILD_PICTURE_RUN_PART: &str = include_str!("app_build_purpose.sql");
 
+/// What each job that booked its own cores was granted and the CPU time of
+/// each interval of its run (job_record.sql); the schema holds it after the
+/// app builds that make pictures.
+pub const JOB_RECORD_PART: &str = include_str!("job_record.sql");
+
 /// Each part of the schema, in the order the schema holds them: the lists'
 /// tables, then the hook stats', then the app-build timings', then the review's, then the hook checks'
 /// starting loads, then the cargo runs', then
@@ -235,10 +240,10 @@ pub const APP_BUILD_PICTURE_RUN_PART: &str = include_str!("app_build_purpose.sql
 /// the cargo runs' outcomes, then the commits of the cargo runs and the app
 /// builds, then what the failed hook checks said, then what the failed app
 /// build steps said, then what builds told the judge, then the branches over the
-/// review's cap, then the hosts' CPU use and the simulator boots a step waited for, then what work each app build step did and what each cargo run used, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures. A table points at ones earlier or
+/// review's cap, then the hosts' CPU use and the simulator boots a step waited for, then what work each app build step did and what each cargo run used, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then what each job was granted and its CPU time over its run. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 58] = [
+const SCHEMA_PARTS: [&str; 59] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -297,6 +302,7 @@ const SCHEMA_PARTS: [&str; 58] = [
     JUDGE_VERDICT_PART,
     SHOT_WARNING_CALL_PART,
     APP_BUILD_PICTURE_RUN_PART,
+    JOB_RECORD_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -355,7 +361,14 @@ pub fn schema() -> String {
 /// pictures.
 #[cfg(test)]
 pub fn schema_before_picture_run() -> String {
-    schema().replacen(&format!("\n{APP_BUILD_PICTURE_RUN_PART}"), "", 1)
+    schema_before_job_record().replacen(&format!("\n{APP_BUILD_PICTURE_RUN_PART}"), "", 1)
+}
+
+/// The schema as it was before builds recorded what each job was granted
+/// and its CPU time over its run.
+#[cfg(test)]
+pub fn schema_before_job_record() -> String {
+    schema().replacen(&format!("\n{JOB_RECORD_PART}"), "", 1)
 }
 
 /// The schema as it was before builds recorded the calls on shot warnings.

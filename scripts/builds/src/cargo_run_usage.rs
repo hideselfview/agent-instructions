@@ -26,10 +26,13 @@ pub const MEASURE_VARIABLE: &str = "BUILDS_CARGO_MEASURE";
 pub const MARKER: &str = "builds cargo usage: ";
 
 /// What cargo used on its host.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Used {
     pub cpu_ms: u64,
     pub wall_ms: u64,
+    /// The CPU time of each interval of the run, in order (job_record.rs);
+    /// None for a run builds recorded before it kept them.
+    pub cpu: Option<Vec<crate::step_meter::CpuSample>>,
 }
 
 impl Used {
@@ -82,6 +85,7 @@ impl Metered {
         Ok(Used {
             cpu_ms: measured.cpu_ms,
             wall_ms,
+            cpu: Some(measured.cpu),
         })
     }
 }

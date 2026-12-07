@@ -26,6 +26,10 @@
 //! its own CPU time and memory in neither figure, only what its children
 //! used.
 //!
+//! The figures also split the CPU time into the intervals of about
+//! `SAMPLE_EVERY` that the meter's looks fell in (`CpuSample`), which show
+//! the step's peaks that its whole CPU time hides.
+//!
 //! When the step ends, the hold prints one line (`MARKER`, then the figures
 //! as JSON), which the app build reads from the step's output
 //! (app_build_step_usage.rs).
@@ -43,6 +47,9 @@ use crate::procs::{Process, Processes};
 
 /// How often the hold reads the processes.
 pub const EVERY: Duration = Duration::from_secs(1);
+
+/// How long each interval of the CPU time lasts at least (`CpuSample`).
+pub const SAMPLE_EVERY: Duration = Duration::from_secs(5);
 
 /// The words that start the line of a step's figures.
 pub const MARKER: &str = "builds step usage: ";
@@ -63,10 +70,23 @@ pub struct WarmMemory {
     pub peak_bytes: u64,
 }
 
+/// The CPU time the measured processes used in one interval of a meter's
+/// run, which ends at the first look `SAMPLE_EVERY` or more after the
+/// interval before it, or at the meter's last look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CpuSample {
+    /// When the interval ended, in milliseconds since the meter began.
+    pub at_ms: u64,
+    pub cpu_ms: u64,
+}
+
 /// What a step used, as its hold measured it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Measured {
     pub cpu_ms: u64,
+    /// The CPU time of each interval of the run, in order, which add up to
+    /// `cpu_ms`.
+    pub cpu: Vec<CpuSample>,
     /// The most memory the step's processes, its warm things' included, had
     /// at once.
     pub peak_bytes: u64,
@@ -301,6 +321,8 @@ pub struct Meter {
     /// Why the meter could not tell where each process whose arguments did
     /// not read counts, by the process, until a later look reads them.
     unread: HashMap<Key, String>,
+    /// The CPU time of each interval that `mark` ended.
+    cpu: Vec<CpuSample>,
 }
 
 impl Meter {
@@ -319,7 +341,18 @@ impl Meter {
             peak: 0,
             looked: false,
             unread: HashMap::new(),
+            cpu: Vec::new(),
         }
+    }
+
+    /// Ends an interval of the CPU time at <at_ms> milliseconds since the
+    /// meter began: what the processes used since the interval before it.
+    pub fn mark(&mut self, at_ms: u64) {
+        let before: u64 = self.cpu.iter().map(|sample| sample.cpu_ms).sum();
+        self.cpu.push(CpuSample {
+            at_ms,
+            cpu_ms: self.cpu_ms().saturating_sub(before),
+        });
     }
 
     /// Which figures <process>, one of this user's processes that may run
@@ -470,15 +503,21 @@ impl Meter {
         said
     }
 
-    /// The figures so far.
-    pub fn measured(&self) -> Measured {
+    /// The CPU time of the step's processes so far.
+    fn cpu_ms(&self) -> u64 {
         let live: f64 = self
             .tracked
             .values()
             .map(|seen| seen.last - seen.base)
             .sum();
+        ((self.kept + live).max(0.0) * 1000.0).round() as u64
+    }
+
+    /// The figures so far, with the intervals that `mark` ended.
+    pub fn measured(&self) -> Measured {
         Measured {
-            cpu_ms: ((self.kept + live).max(0.0) * 1000.0).round() as u64,
+            cpu_ms: self.cpu_ms(),
+            cpu: self.cpu.clone(),
             peak_bytes: self.peak,
             simulator: self.simulator,
             gradle: self.gradle,
@@ -500,8 +539,16 @@ pub fn start(watch: Watch) -> Result<Running> {
         .name("step meter".to_string())
         .spawn(move || {
             let mut meter = Meter::new(watch);
+            let began = std::time::Instant::now();
+            let since = |at: std::time::Instant| at.duration_since(began).as_millis() as u64;
+            let mut marked = began;
             loop {
                 meter.look(&Here)?;
+                let now = std::time::Instant::now();
+                if now.duration_since(marked) >= SAMPLE_EVERY {
+                    meter.mark(since(now));
+                    marked = now;
+                }
                 match stopped.recv_timeout(EVERY) {
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -510,6 +557,7 @@ pub fn start(watch: Watch) -> Result<Running> {
             // The last look comes after the step's root ended and the hold
             // waited for it, so the root's time is in the hold's.
             meter.look(&Here)?;
+            meter.mark(since(std::time::Instant::now()));
             for why in meter.unread() {
                 crate::output::note(format!("the step's figures may leave out a process: {why}"));
             }

@@ -232,6 +232,10 @@ The spec uses these words:
   job running, or unless the later job is a simulator step that starts on one of
   this Mac's booted devices that no job runs in while the job ahead waits only
   for memory that such devices book (below).
+- For each cargo run and each step of an app build that books its own cores,
+  builds records when the job asked for its cores and when it got them, the
+  cores it got and the cores its tools ran with, and the CPU time its processes
+  used in each interval of about 5 seconds of its run, which shows its peaks.
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build

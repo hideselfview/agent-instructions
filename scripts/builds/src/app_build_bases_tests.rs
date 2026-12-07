@@ -7,6 +7,7 @@ use crate::testing::Scratch;
 
 fn step(name: &str, result: StepResult) -> StepRecord {
     StepRecord {
+        granted: None,
         work: format!("step {name}"),
         at_merge_base: Some(true),
         name: name.to_string(),

@@ -145,6 +145,10 @@ pub struct StepRecord {
     /// (app_build_step_usage.rs); None for a step whose hold printed no
     /// figures.
     pub usage: Option<crate::app_build_step_usage::StepUsage>,
+    /// When the step asked for its reservation and got it, and the cores it
+    /// got (job_record.rs); None for a step builds recorded before it kept
+    /// them.
+    pub granted: Option<crate::job_record::Granted>,
 }
 
 /// One lane's run, as `record` writes it.
@@ -225,6 +229,7 @@ impl Timer {
     /// The record of the step <name> of <kind>, which did <work>.
     pub fn finish(self, name: &str, kind: StepKind, work: &str, result: StepResult) -> StepRecord {
         StepRecord {
+            granted: None,
             name: name.to_string(),
             kind,
             started_at: self.started_at,
@@ -412,6 +417,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     crate::app_build_step_failure::record(&tx, id, &run.steps)?;
     crate::app_build_step_shots::record(&tx, id, &run.steps)?;
     crate::app_build_step_usage::record(&tx, id, &run.steps)?;
+    crate::job_record::record_steps(&tx, id, &run.steps)?;
     crate::app_build_step_work::record(&tx, id, &run.steps)?;
     if let Some(base) = &run.base {
         crate::app_build_bases::record(&tx, id, base)?;
@@ -520,6 +526,7 @@ pub fn read_run(
     let mut used = crate::app_build_step_shots::read(&conn, id)?;
     let mut measured = crate::app_build_step_usage::read(&conn, id)?;
     let mut did = crate::app_build_step_work::read(&conn, id)?;
+    let mut granted = crate::job_record::steps_granted(&conn, id)?;
     let steps: Vec<StepRow> = conn
         .prepare(
             "SELECT name, kind, started_at, wall_ms, at_merge_base, result FROM app_build_steps
@@ -563,6 +570,7 @@ pub fn read_run(
             );
         };
         run.steps.push(StepRecord {
+            granted: granted.remove(&(position as u32)),
             name,
             kind,
             started_at,

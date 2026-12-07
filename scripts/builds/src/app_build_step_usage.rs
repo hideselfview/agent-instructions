@@ -38,6 +38,9 @@ pub struct StepUsage {
     /// The host the step ran on (`local` for this Mac).
     pub host: String,
     pub cpu_ms: u64,
+    /// The CPU time of each interval of the step's run, in order
+    /// (job_record.rs); None for a step builds recorded before it kept them.
+    pub cpu: Option<Vec<crate::step_meter::CpuSample>>,
     /// The most memory the step's processes, its device and daemons
     /// included, had at once.
     pub peak_bytes: u64,
@@ -74,6 +77,7 @@ impl StepUsage {
         Ok(StepUsage {
             host: host.to_string(),
             cpu_ms: measured.cpu_ms,
+            cpu: Some(measured.cpu),
             peak_bytes: measured.peak_bytes,
             device,
             gradle: measured.gradle,
@@ -212,8 +216,10 @@ type StoredStep = (
     Option<i64>,
 );
 
-/// What each measured step of run <run_id> used, by its position.
+/// What each measured step of run <run_id> used, by its position, with the
+/// CPU time of each interval of its run (job_record.rs).
 pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, StepUsage>> {
+    let mut cpu = crate::job_record::steps_cpu(db, run_id)?;
     let rows: Vec<StoredStep> = db
         .prepare(
             "SELECT position, host, cpu_ms, peak_bytes, device, device_idle_bytes, device_peak_bytes, gradle_idle_bytes, gradle_peak_bytes
@@ -262,6 +268,7 @@ pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, StepUsage>> {
             StepUsage {
                 host,
                 cpu_ms: read_back(cpu_ms)?,
+                cpu: cpu.remove(&position),
                 peak_bytes: read_back(peak_bytes)?,
                 device,
                 gradle: warm_read_back(gradle_idle, gradle_peak)?,

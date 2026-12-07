@@ -316,3 +316,22 @@ fn a_store_from_before_picture_builds_gains_their_table() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store of the schema before builds recorded what each job was granted
+/// and its CPU time over its run gains the tables and equals a fresh schema.
+#[test]
+fn a_store_from_before_the_jobs_records_gains_their_tables() {
+    let scratch = Scratch::new("move-job-record");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_job_record(),
+        BEFORE_JOB_RECORD_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

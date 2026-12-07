@@ -18,6 +18,16 @@ fn memory(idle_bytes: Option<u64>, peak_bytes: u64) -> WarmMemory {
 fn measured() -> Measured {
     Measured {
         cpu_ms: 412_300,
+        cpu: vec![
+            crate::step_meter::CpuSample {
+                at_ms: 5_100,
+                cpu_ms: 12_300,
+            },
+            crate::step_meter::CpuSample {
+                at_ms: 9_000,
+                cpu_ms: 400_000,
+            },
+        ],
         peak_bytes: 13 * GB,
         simulator: Some(memory(Some(4 * GB), 5 * GB)),
         gradle: Some(memory(None, GB)),
@@ -34,6 +44,7 @@ fn a_step_names_the_device_it_measured_by_its_lease() {
     assert_eq!(
         on_m1(),
         StepUsage {
+            cpu: Some(measured().cpu),
             host: "m1".to_string(),
             cpu_ms: 412_300,
             peak_bytes: 13 * GB,
@@ -88,6 +99,8 @@ fn a_read_keeps_the_figures_the_hold_printed() {
     assert_eq!(read.measured(), Some(Ok(measured())));
 }
 
+/// A run read back holds what each step used, the CPU time of each interval
+/// of its run among it, and what each step was granted.
 #[test]
 fn a_run_read_back_holds_what_each_step_used() {
     let scratch = Scratch::new("step-usage-read");
@@ -95,6 +108,12 @@ fn a_run_read_back_holds_what_each_step_used() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     drop(crate::db::open(&path, crate::db::Make::Allowed).unwrap());
     let step = |name: &str, usage: Option<StepUsage>| StepRecord {
+        granted: usage.as_ref().map(|_| crate::job_record::Granted {
+            asked_ms: 1_000_000_500,
+            granted_ms: 1_000_001_500,
+            cores: 3,
+            tools: 2,
+        }),
         work: format!("step {name}"),
         name: name.to_string(),
         kind: StepKind::Step,
@@ -106,6 +125,7 @@ fn a_run_read_back_holds_what_each_step_used() {
         usage,
     };
     let local = StepUsage {
+        cpu: None,
         host: "local".to_string(),
         cpu_ms: 3,
         peak_bytes: 2 * GB,

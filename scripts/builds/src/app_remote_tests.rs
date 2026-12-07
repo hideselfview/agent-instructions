@@ -653,6 +653,7 @@ fn a_step_on_a_host_brings_back_its_cargo_rows() {
     assert_eq!(name, crate::cargo_run_return::FILE_VARIABLE);
     let row = crate::cargo_run_return::Returned {
         run: crate::cargo_run::CargoRun {
+            granted: None,
             worktree: "/h/dev/demo-worktrees/app-1".to_string(),
             started_at: 1_790_000_000,
             subcommand: Some("check".to_string()),
