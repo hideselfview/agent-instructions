@@ -2549,15 +2549,32 @@ fn run_group(
     }
 }
 
-/// The script that stops the Gradle and Kotlin daemons that a job of builds
-/// started, which carry the job's reservation id in their environment: the
-/// person's own daemons carry none. The brackets keep the script's own command
-/// line out of its match.
-fn stop_daemons_script() -> String {
+/// The script that prints the pid of each Gradle and Kotlin daemon that a
+/// job of builds started, which carry the job's reservation id in their
+/// environment: the person's own daemons carry none. The brackets keep the
+/// script's own command line out of its match.
+fn daemons_script() -> String {
     format!(
-        "list=$(ps axeww -o pid=,command=) || exit 1\npids=$(printf '%s\\n' \"$list\" | awk '/[G]radleDaemon|[K]otlinCompileDaemon/ && /{}=/ {{print $1}}')\n[ -z \"$pids\" ] || kill $pids",
+        "list=$(ps axeww -o pid=,command=) || exit 1\nprintf '%s\\n' \"$list\" | awk '/[G]radleDaemon|[K]otlinCompileDaemon/ && /{}=/ {{print $1}}'",
         crate::job_signal::VARIABLE
     )
+}
+
+/// The script that stops the daemons `daemons_script` prints.
+fn stop_daemons_script() -> String {
+    format!(
+        "pids=$({}) || exit 1\n[ -z \"$pids\" ] || kill $pids",
+        daemons_script()
+    )
+}
+
+/// Whether a Gradle or Kotlin daemon of builds runs, asked with <run>.
+pub fn gradle_daemons_run(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<bool> {
+    run(
+        &daemons_script(),
+        "looking for the Gradle daemons of builds",
+    )
+    .map(|pids| !pids.trim().is_empty())
 }
 
 /// Stops the Gradle and Kotlin daemons of builds with <run>, on a host where

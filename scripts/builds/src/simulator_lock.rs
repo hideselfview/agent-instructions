@@ -210,12 +210,16 @@ pub fn shut_down_idle(
 }
 
 /// The Gradle and Kotlin daemons' part of `stop_unused`, when no build will
-/// use them.
+/// use them. With no daemon of builds running it holds nothing: each hold
+/// changes the ledger, which wakes every job that waits.
 fn stop_unused_daemons(
     places: &Places,
     host: &str,
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
 ) -> Result<()> {
+    if !crate::lock::gradle_daemons_run(run)? {
+        return Ok(());
+    }
     let what = "the builds daemon's stop of unused Gradle daemons";
     let upkeep = crate::reservations::hold_free(places, host, what, &[], true)?;
     match upkeep.hold.gradle() {
@@ -227,6 +231,9 @@ fn stop_unused_daemons(
 /// The simulator devices' part of `stop_unused`, where <wanted> builds will
 /// use a device on <host>. It reads the host's devices and logs each change
 /// whether or not <stopping> is set, and shuts devices down only when it is.
+/// With no more of builds' devices booted than <wanted>, it shuts none down
+/// (`to_stop`), so it holds nothing: each hold changes the ledger, which
+/// wakes every job that waits.
 fn stop_unused_devices(
     places: &Places,
     host: &str,
@@ -236,17 +243,21 @@ fn stop_unused_devices(
 ) -> Result<()> {
     let what = "the builds daemon's stop of unused simulator devices";
     let log = crate::simulator_log::Log::new(places, host, "the builds daemon");
-    let names: Vec<String> = match crate::simulator::read_devices_if_any(&mut run, &log)? {
-        Some(devices) => devices
-            .into_iter()
-            .map(|device| device.name)
-            .filter(|name| crate::simulator::device_number(name).is_some())
-            .collect(),
-        None => Vec::new(),
-    };
-    if !stopping {
+    let builds_devices: Vec<crate::simulator::Device> =
+        match crate::simulator::read_devices_if_any(&mut run, &log)? {
+            Some(devices) => devices
+                .into_iter()
+                .filter(|device| crate::simulator::device_number(&device.name).is_some())
+                .collect(),
+            None => Vec::new(),
+        };
+    if !stopping || builds_devices.iter().filter(|device| device.booted).count() <= wanted {
         return Ok(());
     }
+    let names: Vec<String> = builds_devices
+        .into_iter()
+        .map(|device| device.name)
+        .collect();
     let upkeep = crate::reservations::hold_free(places, host, what, &names, false)?;
     let free: Vec<String> = upkeep
         .hold
