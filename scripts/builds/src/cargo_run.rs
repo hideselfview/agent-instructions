@@ -1118,16 +1118,18 @@ pub fn reserve_here(
     match crate::reservations::reserve(
         places,
         &crate::reservations::Ask {
-            job: crate::reservations::Job::Cargo,
-            booking,
-            busy_at_most: None,
-            memory: crate::bookings::by_hand(crate::reservations::Job::Cargo),
-            things: crate::reservations::Things::default(),
-            standing,
+            request: crate::reservations::Request {
+                job: crate::reservations::Job::Cargo,
+                booking,
+                busy_at_most: None,
+                memory: crate::bookings::by_hand(crate::reservations::Job::Cargo),
+                things: crate::reservations::Things::default(),
+                standing,
+                hosts: &hosts,
+                preferred: None,
+            },
             what,
             worktree,
-            hosts: &hosts,
-            preferred: None,
             shows_windows_alone: None,
             memory_of: &|_| crate::reservations::HostMemory::of(places, ssh, &local),
             stopper: &|_| crate::job_signal::Over::on(places, ssh, &local),
@@ -1319,18 +1321,20 @@ mod tests {
         let held = crate::reservations::reserve(
             &places,
             &crate::reservations::Ask {
-                job: crate::reservations::Job::Xcodebuild,
-                booking: &booking,
-                busy_at_most: None,
-                memory: 0,
-                things: crate::reservations::Things::default(),
-                standing: crate::reservations::Standing::waits(
-                    crate::reservations::Priority::Normal,
-                ),
+                request: crate::reservations::Request {
+                    job: crate::reservations::Job::Xcodebuild,
+                    booking: &booking,
+                    busy_at_most: None,
+                    memory: 0,
+                    things: crate::reservations::Things::default(),
+                    standing: crate::reservations::Standing::waits(
+                        crate::reservations::Priority::Normal,
+                    ),
+                    hosts: &hosts,
+                    preferred: None,
+                },
                 what: "a step",
                 worktree: None,
-                hosts: &hosts,
-                preferred: None,
                 shows_windows_alone: None,
                 memory_of: &|_| {
                     crate::reservations::HostMemory::of(

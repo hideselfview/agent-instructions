@@ -46,16 +46,18 @@ fn capacity(host: &str, cores: u32) -> Capacity {
 /// A job of <job> that books 1 GB and uses no thing.
 fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'a> {
     Ask {
-        job,
-        booking: &BOOKING,
-        busy_at_most: None,
-        memory: GB,
-        things: Things::default(),
-        standing: Standing::waits(Priority::Normal),
+        request: Request {
+            job,
+            booking: &BOOKING,
+            busy_at_most: None,
+            memory: GB,
+            things: Things::default(),
+            standing: Standing::waits(Priority::Normal),
+            hosts,
+            preferred,
+        },
         what: "a test",
         worktree: None,
-        hosts,
-        preferred,
         shows_windows_alone: None,
         memory_of: &roomy,
         stopper: &|_| Recording::standing_by(),
@@ -143,8 +145,8 @@ fn start_waiter_with(
     let (said, waits): (Sender<()>, Receiver<()>) = channel();
     let handle = std::thread::spawn(move || {
         let mut asked = ask(job, &hosts, None);
-        asked.standing = Standing::waits(priority);
-        asked.memory = memory;
+        asked.request.standing = Standing::waits(priority);
+        asked.request.memory = memory;
         asked.memory_of = &tight;
         let reserved = reserve(
             &places,
@@ -479,8 +481,8 @@ fn a_person_job_runs_on_a_host_without_the_memory() {
     let hosts = [capacity("mac", 14)];
     let _holder = take(&places, &ask(Job::Xcodebuild, &hosts, None));
     let mut asked = ask(Job::Cargo, &hosts, None);
-    asked.standing = Standing::of(Priority::Normal, true);
-    asked.memory = 20 * GB;
+    asked.request.standing = Standing::of(Priority::Normal, true);
+    asked.request.memory = 20 * GB;
     asked.memory_of = &tight;
     assert_eq!(take_at_once(&places, &asked).host, "mac");
 }
@@ -538,6 +540,7 @@ fn now_of<'a>(
             })
             .collect(),
         unseen_memory: 0,
+        rule: Rule::LIVE,
     }
 }
 
@@ -595,11 +598,16 @@ fn a_host_admits_a_job_while_its_memory_fits_or_no_job_holds_cores() {
         devices: &[],
         gradle: false,
     };
+    let four = Need {
+        cores: 4,
+        takes_core_count: true,
+        ..Need::default()
+    };
     let now = now_of(&host, &ledger, 10, &[]);
-    assert!(now.fits(4, load(4)));
-    assert!(!now.fits(4, load(5)));
+    assert!(now.fits(four, load(4)));
+    assert!(!now.fits(four, load(5)));
     let idle = Ledger::default();
-    assert!(now_of(&host, &idle, 10, &[]).fits(4, load(50)));
+    assert!(now_of(&host, &idle, 10, &[]).fits(four, load(50)));
 }
 
 /// A host whose memory covers every job its cores cover starts each with no
@@ -665,13 +673,19 @@ fn a_host_whose_memory_cannot_be_read_fails_the_wait() {
 /// A job that runs in the simulator, on hosts whose memory <memory_of>
 /// reads.
 fn in_simulator<'a>(hosts: &'a [Capacity], memory_of: &'a MemoryOf) -> Ask<'a> {
-    Ask {
-        things: Things {
-            simulator: true,
-            ..Things::default()
-        },
-        memory_of,
-        ..ask(Job::Simulator, hosts, None)
+    {
+        let base = ask(Job::Simulator, hosts, None);
+        Ask {
+            request: Request {
+                things: Things {
+                    simulator: true,
+                    ..Things::default()
+                },
+                ..base.request
+            },
+            memory_of,
+            ..base
+        }
     }
 }
 
@@ -748,15 +762,21 @@ fn the_memory_of_running_devices_keeps_a_second_device_waiting() {
 
 /// A job that uses the windows alone.
 fn alone(hosts: &[Capacity]) -> Ask<'_> {
-    Ask {
-        things: Things {
-            window: Some(WindowUse {
-                access: Access::Exclusive,
-                draws: Some(false),
-            }),
-            ..Things::default()
-        },
-        ..ask(Job::Xcodebuild, hosts, None)
+    {
+        let base = ask(Job::Xcodebuild, hosts, None);
+        Ask {
+            request: Request {
+                things: Things {
+                    window: Some(WindowUse {
+                        access: Access::Exclusive,
+                        draws: Some(false),
+                    }),
+                    ..Things::default()
+                },
+                ..base.request
+            },
+            ..base
+        }
     }
 }
 
@@ -789,6 +809,7 @@ fn a_host_has_room_for_a_job_with_its_things() {
     let now = now_of(&host, &ledger, 10, &[]);
     let need = |things: Things| Need {
         cores: JOB_CORES,
+        takes_core_count: true,
         memory: 2 * GB,
         things,
     };
@@ -836,6 +857,7 @@ fn a_later_job_passes_a_window_waiter_only_while_the_waiter_keeps_its_room() {
     };
     let later = |memory: u64| Need {
         cores: JOB_CORES,
+        takes_core_count: true,
         memory: memory * GB,
         things: Things::default(),
     };
@@ -876,15 +898,21 @@ fn a_job_waits_for_a_lock_held_outside_the_record_until_it_frees() {
     .unwrap();
     // The job says it waits once it found the lock held, before it watches
     // the lock.
-    let (waiter, started) = start_waiting(&places, &hosts, |hosts| Ask {
-        things: Things {
-            window: Some(WindowUse {
-                access: Access::Shared,
-                draws: Some(false),
-            }),
-            ..Things::default()
-        },
-        ..ask(Job::Xcodebuild, hosts, None)
+    let (waiter, started) = start_waiting(&places, &hosts, |hosts| {
+        let base = ask(Job::Xcodebuild, hosts, None);
+        Ask {
+            request: Request {
+                things: Things {
+                    window: Some(WindowUse {
+                        access: Access::Shared,
+                        draws: Some(false),
+                    }),
+                    ..Things::default()
+                },
+                ..base.request
+            },
+            ..base
+        }
     });
     drop(outside);
     started.recv().unwrap();
@@ -981,10 +1009,10 @@ fn a_job_books_the_number_in_its_booking() {
     let hosts = [capacity("mac", 14)];
     let one = Booking::flagged(1).unwrap();
     let mut asked = ask(Job::Cargo, &hosts, None);
-    asked.booking = &one;
+    asked.request.booking = &one;
     assert_eq!(take(&places, &asked).cores, 1);
     let mut shots = ask(Job::Simulator, &hosts, None);
-    shots.booking = &one;
+    shots.request.booking = &one;
     assert_eq!(take(&places, &shots).cores, 1);
     let ledger = read(&places).unwrap();
     assert!(
@@ -1092,11 +1120,17 @@ fn with_recorder<'a>(
     standing: Standing,
     stopper: &'a (dyn Fn(&str) -> Arc<dyn crate::job_signal::Stopper> + Sync),
 ) -> Ask<'a> {
-    Ask {
-        booking,
-        standing,
-        stopper,
-        ..asked
+    {
+        let base = asked;
+        Ask {
+            request: Request {
+                booking,
+                standing,
+                ..base.request
+            },
+            stopper,
+            ..base
+        }
     }
 }
 
@@ -1384,7 +1418,7 @@ fn take_with(
     standing: Standing,
 ) -> Reservation {
     let mut asked = ask(Job::Simulator, hosts, None);
-    asked.standing = standing;
+    asked.request.standing = standing;
     asked.stopper = stopper;
     take_at_once(places, &asked)
 }
@@ -1397,13 +1431,16 @@ fn a_person_job_runs_while_builds_is_paused() {
     let places = scratch.places();
     let hosts = [capacity("mac", 8)];
     crate::pause::set(&places, "grid-coordinator", "fix builds", 1_000).unwrap();
-    let person = take(
-        &places,
-        &Ask {
-            standing: Standing::of(Priority::Normal, true),
-            ..ask(Job::Cargo, &hosts, None)
-        },
-    );
+    let person = take(&places, &{
+        let base = ask(Job::Cargo, &hosts, None);
+        Ask {
+            request: Request {
+                standing: Standing::of(Priority::Normal, true),
+                ..base.request
+            },
+            ..base
+        }
+    });
     assert_eq!(person.cores, JOB_CORES);
 }
 
@@ -1542,9 +1579,15 @@ fn a_job_runs_5_below_its_starter_and_the_persons_job_is_left_as_it_is() {
     let scratch = Scratch::new("nice-person");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
-    let person = Ask {
-        standing: Standing::of(Priority::Normal, true),
-        ..ask(Job::Cargo, &hosts, None)
+    let person = {
+        let base = ask(Job::Cargo, &hosts, None);
+        Ask {
+            request: Request {
+                standing: Standing::of(Priority::Normal, true),
+                ..base.request
+            },
+            ..base
+        }
     };
     let before = nice();
     let first = take(&places, &person);
@@ -1559,15 +1602,21 @@ fn a_job_runs_5_below_its_starter_and_the_persons_job_is_left_as_it_is() {
 
 /// A job that uses the windows alone, as a run that opens them does.
 fn windows_run(hosts: &[Capacity]) -> Ask<'_> {
-    Ask {
-        things: Things {
-            window: Some(WindowUse {
-                access: Access::Exclusive,
-                draws: Some(false),
-            }),
-            ..Things::default()
-        },
-        ..ask(Job::Xcodebuild, hosts, None)
+    {
+        let base = ask(Job::Xcodebuild, hosts, None);
+        Ask {
+            request: Request {
+                things: Things {
+                    window: Some(WindowUse {
+                        access: Access::Exclusive,
+                        draws: Some(false),
+                    }),
+                    ..Things::default()
+                },
+                ..base.request
+            },
+            ..base
+        }
     }
 }
 
@@ -1592,13 +1641,16 @@ fn a_measured_steps_tools_run_with_its_lines_cores() {
     let scratch = Scratch::new("cores-measured");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
-    let step = take_at_once(
-        &places,
-        &Ask {
-            booking: &measured,
-            ..ask(Job::Xcodebuild, &hosts, None)
-        },
-    );
+    let step = take_at_once(&places, &{
+        let base = ask(Job::Xcodebuild, &hosts, None);
+        Ask {
+            request: Request {
+                booking: &measured,
+                ..base.request
+            },
+            ..base
+        }
+    });
     assert_eq!((step.cores, step.tools), (7, 4));
     assert_eq!(step.variables()[0], (VARIABLE, "4".to_string()));
     std::fs::create_dir_all(places.install_dir()).unwrap();
@@ -1621,9 +1673,15 @@ fn a_step_on_an_idle_host_books_the_cores_its_runs_kept_busy() {
     let usual = take_at_once(&places, &ask(Job::Xcodebuild, &hosts, None));
     assert_eq!(usual.cores, JOB_CORES);
     drop(usual);
-    let busy = Ask {
-        busy_at_most: Some(9),
-        ..ask(Job::Xcodebuild, &hosts, None)
+    let busy = {
+        let base = ask(Job::Xcodebuild, &hosts, None);
+        Ask {
+            request: Request {
+                busy_at_most: Some(9),
+                ..base.request
+            },
+            ..base
+        }
     };
     assert_eq!(take_at_once(&places, &busy).cores, 9);
 }
@@ -1639,9 +1697,15 @@ fn a_step_that_starts_while_a_job_waits_books_its_usual_cores() {
     let holder = take_at_once(&places, &windows_run(&hosts));
     // The second run waits for the windows the first holds.
     let (waiter, started) = start_waiting(&places, &hosts, windows_run);
-    let busy = Ask {
-        busy_at_most: Some(9),
-        ..ask(Job::Xcodebuild, &hosts, None)
+    let busy = {
+        let base = ask(Job::Xcodebuild, &hosts, None);
+        Ask {
+            request: Request {
+                busy_at_most: Some(9),
+                ..base.request
+            },
+            ..base
+        }
     };
     let step = take_at_once(&places, &busy);
     assert_eq!(step.cores, JOB_CORES);
@@ -1669,6 +1733,7 @@ fn this_mac_with_two_idle_devices<'a>(host: &'a Capacity, ledger: &'a Ledger) ->
         held: ledger.reserved.iter().collect(),
         devices: vec![device("builds-1", at(200)), device("builds-2", at(100))],
         unseen_memory: 0,
+        rule: Rule::LIVE,
     }
 }
 
@@ -1876,24 +1941,30 @@ fn shut_down_for_a_compile(scratch: &str, outside: Option<&str>) -> Vec<ShutDown
         shut.lock().unwrap().push(asked.clone());
         Ok(())
     };
-    let holder = take(
-        &places,
-        &Ask {
-            memory: 6 * GB,
+    let holder = take(&places, &{
+        let base = ask(Job::Cargo, &hosts, None);
+        Ask {
+            request: Request {
+                memory: 6 * GB,
+                ..base.request
+            },
             memory_of: &memory_of,
-            ..ask(Job::Cargo, &hosts, None)
-        },
-    );
-    let compile = take_at_once(
-        &places,
-        &Ask {
-            memory: 4 * GB,
+            ..base
+        }
+    });
+    let compile = take_at_once(&places, &{
+        let base = ask(Job::Cargo, &hosts, None);
+        Ask {
+            request: Request {
+                memory: 4 * GB,
+                ..base.request
+            },
             memory_of: &memory_of,
             shut_down: &shut_down,
             what: "a compile",
-            ..ask(Job::Cargo, &hosts, None)
-        },
-    );
+            ..base
+        }
+    });
     assert_eq!(compile.host, crate::host::LOCAL);
     assert!(
         read(&places)

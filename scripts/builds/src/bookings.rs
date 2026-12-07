@@ -2,9 +2,10 @@
 //! (reservations.rs), from what builds measured them to use: each app build
 //! step's record (app_build_step_usage.sql), in every project's store.
 //!
-//! A step of an app build books the cores that `PERCENTILE` percent of the
-//! last `RECENT` measured runs of its repo's steps that did its work kept
-//! busy at most (`busy`), and a step whose work has no measured run books
+//! A step of an app build books the cores that the live rule's percentile
+//! (reservations.rs `Rule::booking_percentile`) of the last `RECENT`
+//! measured runs of its repo's steps that did its work kept busy at most
+//! (`busy`), and a step whose work has no measured run books
 //! its `.app-build` line's number. A `builds cargo` run books the same of the
 //! last `RECENT` measured runs of its repo's cargo runs of its kind
 //! (`cargo_busy`), and a run whose kind has none books its line's number; a
@@ -30,9 +31,8 @@
 use std::path::PathBuf;
 
 use crate::fail::Result;
-use crate::percentile::percentile;
 use crate::places::Places;
-use crate::reservations::Job;
+use crate::reservations::{Job, Rule};
 
 const MIB: u64 = 1 << 20;
 
@@ -128,12 +128,6 @@ pub fn step(places: &Places, repo: &str, work: &str, job: Job) -> Result<u64> {
     Ok(own.into_iter().max().unwrap_or_else(|| by_hand(job)))
 }
 
-/// Of the latest measured runs of a work, the share in percent that kept at
-/// most its booking's cores busy (`Busy::high`): a step books what most of
-/// its work's runs kept busy, and takes the cores a host would leave idle
-/// for its busiest runs (reservations.rs `start_cores`).
-const PERCENTILE: usize = 90;
-
 /// The cores the steps of a repo that did one work kept busy in their latest
 /// measured runs, each run's CPU time over its time, rounded up. The CPU
 /// time counts every process of the step, its app under test and its
@@ -142,8 +136,11 @@ const PERCENTILE: usize = 90;
 pub struct Busy {
     /// The work, as its steps record it: `step macos-tests`.
     pub work: String,
-    /// The cores that `PERCENTILE` percent of the runs kept busy at most,
-    /// which a step of the work books.
+    /// The cores that the rule's percentile of the runs kept busy at most
+    /// (reservations.rs `Rule::booking_percentile`), which a step of the
+    /// work books: a step books what most of its work's runs kept busy, and
+    /// takes the cores a host would leave idle for its busiest runs
+    /// (reservations.rs `start_cores`).
     pub high: u32,
     /// The most cores a run kept busy.
     pub most: u32,
@@ -168,7 +165,7 @@ pub fn busy(places: &Places, repo: &str, work: &str) -> Result<Option<Busy>> {
         &[&repo, &work],
         busy_row,
     )?;
-    Ok(Busy::of(work, kept))
+    Ok(Busy::of(work, kept, Rule::LIVE.booking_percentile))
 }
 
 /// The cores the `builds cargo` runs of <repo> of kind <kind> (`cargo test`,
@@ -188,7 +185,7 @@ pub fn cargo_busy(places: &Places, repo: &str, kind: &str) -> Result<Option<Busy
         &[&repo, &kind],
         busy_row,
     )?;
-    Ok(Busy::of(kind, kept))
+    Ok(Busy::of(kind, kept, Rule::LIVE.booking_percentile))
 }
 
 /// The time and the cores kept busy of a row that selects its time, its CPU
@@ -201,16 +198,16 @@ fn busy_row(row: &rusqlite::Row) -> rusqlite::Result<(i64, u32)> {
 }
 
 impl Busy {
-    /// What <kept>, the cores each measured run of <work> kept busy, say;
-    /// None for no run.
-    fn of(work: &str, mut kept: Vec<u32>) -> Option<Busy> {
+    /// What <kept>, the cores each measured run of <work> kept busy, say,
+    /// with the share <percentile> of them as its booking; None for no run.
+    pub fn of(work: &str, mut kept: Vec<u32>, percentile: usize) -> Option<Busy> {
         kept.sort_unstable();
         let (Some(&most), runs) = (kept.last(), kept.len()) else {
             return None;
         };
         Some(Busy {
             work: work.to_string(),
-            high: percentile(&kept, PERCENTILE),
+            high: crate::percentile::percentile(&kept, percentile),
             most,
             runs,
         })

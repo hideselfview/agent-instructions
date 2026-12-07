@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 /// and 2 GB of memory, with no thing of its host.
 const STEP: crate::reservations::Need = crate::reservations::Need {
     cores: 2,
+    takes_core_count: true,
     memory: 2 << 30,
     things: crate::reservations::Things {
         simulator: false,

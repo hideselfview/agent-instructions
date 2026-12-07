@@ -365,6 +365,7 @@ impl StepAsk<'_> {
         };
         let need = crate::reservations::Need {
             cores: self.job.asked_cores(person.is_some(), booking.cores),
+            takes_core_count: self.job.takes_core_count(),
             memory: crate::bookings::step(places, repo, self.work, self.job)?,
             things: self.things,
         };
@@ -612,19 +613,21 @@ impl Held {
         crate::reservations::reserve(
             &self.places,
             &crate::reservations::Ask {
-                job,
-                booking: &booking,
-                busy_at_most,
-                memory: need.memory,
-                things: need.things,
-                standing: crate::reservations::Standing::of(priority, self.person.is_some()),
+                request: crate::reservations::Request {
+                    job,
+                    booking: &booking,
+                    busy_at_most,
+                    memory: need.memory,
+                    things: need.things,
+                    standing: crate::reservations::Standing::of(priority, self.person.is_some()),
+                    hosts: &[crate::reservations::Capacity {
+                        host: host.name.clone(),
+                        cores: host.cores,
+                    }],
+                    preferred: None,
+                },
                 what: &what,
                 worktree: self.worktree.as_deref(),
-                hosts: &[crate::reservations::Capacity {
-                    host: host.name.clone(),
-                    cores: host.cores,
-                }],
-                preferred: None,
                 shows_windows_alone: None,
                 memory_of: &|_| crate::reservations::HostMemory::of(&self.places, &self.ssh, host),
                 stopper: &|_| stopper.clone(),

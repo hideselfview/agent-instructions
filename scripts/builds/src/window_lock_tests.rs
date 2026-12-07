@@ -58,25 +58,29 @@ fn window(
     crate::reservations::reserve(
         places,
         &crate::reservations::Ask {
-            job: Job::Xcodebuild,
-            booking: &crate::reservations::Booking::none("a test"),
-            busy_at_most: None,
-            memory: 0,
-            things: Things {
-                window: Some(crate::reservations::WindowUse {
-                    access,
-                    draws: Some(false),
-                }),
-                ..Things::default()
+            request: crate::reservations::Request {
+                job: Job::Xcodebuild,
+                booking: &crate::reservations::Booking::none("a test"),
+                busy_at_most: None,
+                memory: 0,
+                things: Things {
+                    window: Some(crate::reservations::WindowUse {
+                        access,
+                        draws: Some(false),
+                    }),
+                    ..Things::default()
+                },
+                standing: crate::reservations::Standing::waits(
+                    crate::reservations::Priority::Normal,
+                ),
+                hosts: &[crate::reservations::Capacity {
+                    host: host.to_string(),
+                    cores: 4,
+                }],
+                preferred: None,
             },
-            standing: crate::reservations::Standing::waits(crate::reservations::Priority::Normal),
             what,
             worktree: None,
-            hosts: &[crate::reservations::Capacity {
-                host: host.to_string(),
-                cores: 4,
-            }],
-            preferred: None,
             shows_windows_alone: None,
             memory_of: &|_| {
                 Ok(crate::reservations::HostMemory {

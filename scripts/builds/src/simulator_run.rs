@@ -39,22 +39,26 @@ pub fn cmd_simulator(
     let Some(reservation) = crate::reservations::reserve(
         places,
         &crate::reservations::Ask {
-            job,
-            booking: &crate::reservations::Booking::none("`builds simulator run`"),
-            busy_at_most: None,
-            memory: crate::bookings::by_hand(job),
-            things: crate::reservations::Things {
-                simulator: true,
-                ..Default::default()
+            request: crate::reservations::Request {
+                job,
+                booking: &crate::reservations::Booking::none("`builds simulator run`"),
+                busy_at_most: None,
+                memory: crate::bookings::by_hand(job),
+                things: crate::reservations::Things {
+                    simulator: true,
+                    ..Default::default()
+                },
+                standing: crate::reservations::Standing::waits(
+                    crate::reservations::Priority::Normal,
+                ),
+                hosts: &[crate::reservations::Capacity {
+                    host: local.name.clone(),
+                    cores: local.cores,
+                }],
+                preferred: None,
             },
-            standing: crate::reservations::Standing::waits(crate::reservations::Priority::Normal),
             what: &what,
             worktree: None,
-            hosts: &[crate::reservations::Capacity {
-                host: local.name.clone(),
-                cores: local.cores,
-            }],
-            preferred: None,
             shows_windows_alone: None,
             memory_of: &|_| crate::reservations::HostMemory::of(places, &ssh, &local),
             stopper: &|_| crate::job_signal::Over::on(places, &ssh, &local),

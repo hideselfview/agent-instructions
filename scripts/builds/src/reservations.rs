@@ -27,6 +27,13 @@
 //! would wait while the host runs nothing. Each job's commands carry its
 //! reservation's id, by which the host finds its processes (job_signal.rs).
 //!
+//! The line's rule is one function, `decide`: it weighs what a job asks for
+//! (`Request`) against the ledger and what each of its hosts has now
+//! (`HostNow`), under a `Rule`, and takes the job's things through a `Taker`.
+//! `reserve` runs it on the live records under `Rule::LIVE` with the lock
+//! files of the build volume, and a replay runs it on simulated hosts
+//! (replay.rs).
+//!
 //! A thing is a lock file on the build volume (host_lock.rs): a device's
 //! lease (simulator_lock.rs), the Gradle lock that steps hold shared and the
 //! stop of unused daemons exclusive, and the window lock (window_lock.rs). The
@@ -274,6 +281,14 @@ impl Job {
         }
     }
 
+    /// Whether the tools of a job of this kind take a core count: cargo's
+    /// `-j`, xcodebuild's `-jobs` and Gradle's `--max-workers`, so that the
+    /// job runs on fewer cores more slowly. A step in the simulator runs as
+    /// its app under test and its device run, whatever its cores.
+    pub fn takes_core_count(self) -> bool {
+        self != Job::Simulator
+    }
+
     /// The job of the largest step of an app build in <lane>: Gradle for the
     /// android lane, xcodebuild for any other.
     pub fn of_lane(lane: crate::lane::Lane) -> Job {
@@ -459,8 +474,47 @@ impl Capacity {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Need {
     pub cores: u32,
+    /// Whether its tools take a core count (`Job::takes_core_count`), so
+    /// that a rule may start it on fewer cores than it asks for
+    /// (`Rule::starts_short_from`).
+    pub takes_core_count: bool,
     pub memory: u64,
     pub things: Things,
+}
+
+/// How the line admits jobs and what they book: builds' own rule
+/// (`Rule::LIVE`), or another that a replay tries against the recorded jobs
+/// (replay.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rule {
+    /// Whether a job keeps off a host that a job ahead of it in line waits
+    /// for (`HostNow::kept_by`).
+    pub line_keeps_hosts: bool,
+    /// The fewest cores a job whose tools take a core count starts with on a
+    /// host that has fewer free than it asks for; None when every job waits
+    /// for all the cores it asks for.
+    pub starts_short_from: Option<u32>,
+    /// Of the latest measured runs of a job's work, the share in percent
+    /// that kept at most its booking's cores busy (bookings.rs `Busy`).
+    pub booking_percentile: usize,
+}
+
+impl Rule {
+    /// The rule every live job runs under.
+    pub const LIVE: Rule = Rule {
+        line_keeps_hosts: true,
+        starts_short_from: None,
+        booking_percentile: 90,
+    };
+
+    /// The fewest cores a job that asks for <need> and <asked> cores of a
+    /// host starts with there.
+    fn least_cores(&self, need: Need, asked: u32) -> u32 {
+        match self.starts_short_from {
+            Some(least) if need.takes_core_count => asked.min(least),
+            _ => asked,
+        }
+    }
 }
 
 /// The things of a host a job uses besides its cores and memory, which its
@@ -490,8 +544,11 @@ pub struct WindowUse {
 /// windows of a job now, one that draws window scenes when the flag says so.
 pub type ShowsWindowsAlone<'a> = &'a (dyn Fn(&str, bool) -> Result<bool> + Sync);
 
-/// What a job asks for.
-pub struct Ask<'a> {
+/// What a job asks the records of its hosts for, which the line's rule
+/// (`decide`) weighs: the same for a live job (`Ask`) and for a job a replay
+/// runs on simulated hosts (replay.rs).
+#[derive(Clone, Copy)]
+pub struct Request<'a> {
     pub job: Job,
     /// Where the job stands in line, and whether it takes other jobs' cores
     /// (`--person`): such a job runs while builds is paused and suspends the
@@ -510,11 +567,6 @@ pub struct Ask<'a> {
     pub memory: u64,
     /// The things of its host the job uses.
     pub things: Things,
-    /// What the job is, for a line that names who holds or waits for cores:
-    /// "bae's mac-1, step test".
-    pub what: &'a str,
-    /// The worktree the job is for, which the dashboard names beside the job.
-    pub worktree: Option<&'a str>,
     /// The hosts that can take the job, in the order that breaks a tie: a
     /// cargo run and a remote job list the hosts other than this Mac first, as
     /// a step's build does.
@@ -522,6 +574,17 @@ pub struct Ask<'a> {
     /// The host the job prefers while it has room for the job: the warm host
     /// of a cargo run, the host of an agent's own checkout.
     pub preferred: Option<&'a str>,
+}
+
+/// What a live job asks for: its request, what names it, and how builds
+/// reaches its hosts.
+pub struct Ask<'a> {
+    pub request: Request<'a>,
+    /// What the job is, for a line that names who holds or waits for cores:
+    /// "bae's mac-1, step test".
+    pub what: &'a str,
+    /// The worktree the job is for, which the dashboard names beside the job.
+    pub worktree: Option<&'a str>,
     /// Asked of a host in <hosts>, for a job that leaves the only host that
     /// can show windows to the window steps that wait for it while another
     /// host has room (cargo_place.rs); None for a job that does not.
@@ -553,7 +616,7 @@ pub struct ShutDown {
     pub why: String,
 }
 
-impl Ask<'_> {
+impl Request<'_> {
     /// The cores the job asks for (`Job::asked_cores`).
     fn cores(&self) -> u32 {
         self.job
@@ -564,6 +627,7 @@ impl Ask<'_> {
     fn need(&self) -> Need {
         Need {
             cores: self.cores(),
+            takes_core_count: self.job.takes_core_count(),
             memory: self.memory,
             things: self.things,
         }
@@ -1132,6 +1196,7 @@ impl Waiter {
     fn need(&self) -> Need {
         Need {
             cores: self.cores,
+            takes_core_count: self.job.takes_core_count(),
             memory: self.memory,
             things: self.things,
         }
@@ -1499,21 +1564,22 @@ impl Held {
 /// One of builds' simulator devices on a host, as a job reads it when it
 /// looks for room.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct DeviceNow {
+pub(crate) struct DeviceNow {
     /// Its name: `builds-2`.
-    name: String,
+    pub(crate) name: String,
     /// Whether builds last saw it booted (simulator_log.rs `last_seen`).
-    booted: bool,
+    pub(crate) booted: bool,
     /// The memory its processes use now (host_room.rs); None when none run.
-    memory: Option<u64>,
+    pub(crate) memory: Option<u64>,
     /// When a run last used it (simulator_lock.rs `idle_since`); None when
     /// no run has leased it.
-    idle_since: Option<std::time::SystemTime>,
+    pub(crate) idle_since: Option<std::time::SystemTime>,
 }
 
 /// What one host of an ask has now, given the reservations of the ledger
-/// and the devices builds last saw there.
-struct HostNow<'a> {
+/// and the devices builds last saw there, and the rule the line admits jobs
+/// by.
+pub(crate) struct HostNow<'a> {
     host: &'a Capacity,
     memory: HostMemory,
     /// Its unreserved cores.
@@ -1528,21 +1594,19 @@ struct HostNow<'a> {
     /// that builds has not seen yet, such as one created since its last
     /// reading.
     unseen_memory: u64,
+    rule: Rule,
 }
 
 impl<'a> HostNow<'a> {
-    /// What <host> has now, with <memory>, given <ledger>.
+    /// What <host> has now, with <memory>, given <ledger>, under the live
+    /// rule: the devices builds last saw there, each with what its
+    /// processes use now and when a run last used it.
     fn of(
         places: &Places,
         host: &'a Capacity,
         ledger: &'a Ledger,
         memory: HostMemory,
     ) -> Result<HostNow<'a>> {
-        let held: Vec<&Held> = ledger
-            .reserved
-            .iter()
-            .filter(|held| held.host == host.host)
-            .collect();
         let seen = crate::simulator_log::last_seen(places, &host.host)?;
         let measured = &memory.measured.devices;
         let devices = seen
@@ -1570,7 +1634,31 @@ impl<'a> HostNow<'a> {
             .filter(|(id, _)| !seen.iter().any(|device| device.ids.contains(id)))
             .map(|(_, bytes)| bytes)
             .sum();
-        Ok(HostNow {
+        Ok(HostNow::new(
+            host,
+            ledger,
+            memory,
+            (devices, unseen_memory),
+            Rule::LIVE,
+        ))
+    }
+
+    /// What <host> has with <memory>, given <ledger>, with the devices of
+    /// builds there and the memory of those builds has not seen
+    /// (<devices>), under <rule>.
+    pub(crate) fn new(
+        host: &'a Capacity,
+        ledger: &'a Ledger,
+        memory: HostMemory,
+        (devices, unseen_memory): (Vec<DeviceNow>, u64),
+        rule: Rule,
+    ) -> HostNow<'a> {
+        let held: Vec<&Held> = ledger
+            .reserved
+            .iter()
+            .filter(|held| held.host == host.host)
+            .collect();
+        HostNow {
             host,
             free: host
                 .cores
@@ -1580,7 +1668,20 @@ impl<'a> HostNow<'a> {
             devices,
             unseen_memory,
             memory,
-        })
+            rule,
+        }
+    }
+
+    /// The fewest cores a job that asks for <need> starts with there
+    /// (`Rule::least_cores`).
+    fn least(&self, need: Need) -> u32 {
+        self.rule.least_cores(need, self.host.request(need.cores))
+    }
+
+    /// The cores a job that asks for <need> and has room there takes: what
+    /// it asks for, or the free ones when they are fewer.
+    fn takes(&self, need: Need) -> u32 {
+        self.host.request(need.cores).min(self.free)
     }
 
     /// The memory booked on the host, with <extra> besides its
@@ -1659,11 +1760,11 @@ impl<'a> HostNow<'a> {
         !self.busy || self.booked(&[load]) <= self.memory.measured.bookable()
     }
 
-    /// Whether a job of <cores> whose processes and things book <load> has
-    /// room: the host has the cores it asks for unreserved
-    /// (`Capacity::request`) and the memory (`memory_fits`).
-    fn fits(&self, cores: u32, load: Load) -> bool {
-        self.free >= self.host.request(cores) && self.memory_fits(load)
+    /// Whether a job that asks for <need> and whose processes and things
+    /// book <load> has room: the host has the cores it starts with
+    /// unreserved (`least`) and the memory (`memory_fits`).
+    fn fits(&self, need: Need, load: Load) -> bool {
+        self.free >= self.least(need) && self.memory_fits(load)
     }
 
     /// Whether a job that asks for <need> has room there now: `fits`, with
@@ -1671,7 +1772,7 @@ impl<'a> HostNow<'a> {
     fn has_room(&self, need: Need) -> bool {
         let device = self.device_for(need);
         self.fits(
-            need.cores,
+            need,
             Load {
                 memory: need.memory,
                 devices: device.as_slice(),
@@ -1730,9 +1831,10 @@ impl<'a> HostNow<'a> {
     /// with the job beside it, so that what the job takes leaves the waiter's
     /// wait as it is; or unless the job runs in the simulator on a booted
     /// device no job runs in, and the waiter waits only for memory that such
-    /// devices book (`waits_for_idle_memory`).
+    /// devices book (`waits_for_idle_memory`). Under a rule where the line
+    /// keeps no host (`Rule::line_keeps_hosts`), no waiter keeps a job off.
     fn kept_by(&self, waiter: &Waiter, need: Need) -> bool {
-        if !waiter.hosts.contains(&self.host.host) {
+        if !self.rule.line_keeps_hosts || !waiter.hosts.contains(&self.host.host) {
             return false;
         }
         // The person's rule (decision 1219): "before shutting a simulator
@@ -1755,8 +1857,7 @@ impl<'a> HostNow<'a> {
         let mut devices = self.devices_to_try();
         let waiter_device = waiter.things.simulator.then(|| devices.next()).flatten();
         let ask_device = need.things.simulator.then(|| devices.next()).flatten();
-        let cores_kept = self.free.saturating_sub(self.host.request(need.cores))
-            >= self.host.request(waiter.cores);
+        let cores_kept = self.free.saturating_sub(self.takes(need)) >= self.least(waiter.need());
         let memory_kept = self.booked(&[
             Load {
                 memory: waiter.memory,
@@ -1829,7 +1930,7 @@ impl<'a> HostNow<'a> {
     /// it would not fit even with all of their footprint freed.
     fn waits_for_idle_memory(&self, need: Need) -> bool {
         if !self.yields_idle_devices()
-            || self.free < self.host.request(need.cores)
+            || self.free < self.least(need)
             || self.waits_for(need.things) != Things::default()
         {
             return false;
@@ -1882,12 +1983,7 @@ impl<'a> HostNow<'a> {
     /// "only when no waiting step can use it does builds shut it down, and
     /// only when a waiting job cannot fit otherwise, the device idle longest
     /// first".
-    fn devices_to_shut_down(
-        &self,
-        need: Need,
-        mine: (Priority, u128, i32, u64),
-        waiting: &[Waiter],
-    ) -> Vec<&DeviceNow> {
+    fn devices_to_shut_down(&self, need: Need, mine: Order, waiting: &[Waiter]) -> Vec<&DeviceNow> {
         if !self.waits_for_idle_memory(need)
             || waiting.iter().any(|waiter| {
                 waiter.order() != mine && self.runs_on_an_idle_device(waiter, waiting)
@@ -1935,132 +2031,265 @@ impl<'a> HostNow<'a> {
 type Unrecorded = Vec<(PathBuf, libc::c_int)>;
 
 /// What a job got of a host's things, or what it waits for.
-enum Taken {
-    All(Holds),
+pub(crate) enum Taken<H> {
+    All(H),
     Waits(Unrecorded),
+}
+
+/// What takes a host's things for a job the line places there: the lock
+/// files on the build volume for a live job (`Locks`), the simulated hosts
+/// of a replay (replay.rs).
+pub(crate) trait Taker {
+    /// What holds the things a job got until it lets them go.
+    type Holds;
+
+    /// Takes on <now>'s host the things of <request>: the windows with its
+    /// access, the Gradle daemons shared, and the first device of
+    /// `HostNow::devices_to_try` that it can lease, then checks the memory
+    /// with that device (`HostNow::memory_fits`) when <memory> says so.
+    fn take(
+        &mut self,
+        request: &Request,
+        now: &HostNow,
+        memory: bool,
+    ) -> Result<Taken<Self::Holds>>;
 }
 
 /// Where a job goes: its host, the cores it reserves there, the things it
 /// got and the running jobs it suspends (a person's job only).
-struct Placed {
-    host: String,
-    cores: u32,
-    holds: Holds,
-    victims: Vec<Held>,
+pub(crate) struct Placed<H> {
+    pub(crate) host: String,
+    pub(crate) cores: u32,
+    pub(crate) holds: H,
+    pub(crate) victims: Vec<Held>,
 }
 
-/// Takes on <now>'s host the things of <ask>: the window lock with its
-/// access, the Gradle lock shared, and the first device of
-/// `devices_to_try` that it can lease, then checks the memory with that
-/// device when <memory> says so. Each lock passes to the job's processes,
-/// but the Gradle lock, which frees when the job's own process ends.
-fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Result<Taken> {
-    let host = now.host.host.as_str();
-    let mut holds = Holds::default();
-    let mut unrecorded = Vec::new();
-    if let Some(WindowUse { access, .. }) = ask.things.window {
-        let file = places.app_window_lock_file(host);
-        match crate::host_lock::try_hold(
-            &file,
-            ask.what,
-            (access, crate::host_lock::Descriptor::Inherited),
-        )? {
-            Ok(held) => holds.window = Some(held),
-            Err(_) => {
-                if !now.held.iter().any(|held| held.named.window.is_some()) {
-                    unrecorded.push((file, access.mode()));
-                }
-                return Ok(Taken::Waits(unrecorded));
-            }
+/// Where a job stands in line: its priority, when it began to wait, and the
+/// process and number of its record (`Waiter::order`).
+pub(crate) type Order = (Priority, u128, i32, u64);
+
+/// What a job's hosts have around them now, beside their records: the host
+/// it leaves to window steps (`host_left_free`), the cores that the builds
+/// that wait for an app checkout on each host will need (lane_demand.rs
+/// `queued`), and whether builds is paused.
+pub(crate) struct Around<'a> {
+    pub(crate) left_free: Option<&'a str>,
+    pub(crate) queued: &'a std::collections::BTreeMap<String, Vec<u32>>,
+    pub(crate) paused: bool,
+}
+
+/// What the line decides for a job now.
+pub(crate) enum Decision<'n, 'a, H> {
+    /// The job starts.
+    Starts(Placed<H>),
+    /// The job waits: for the lock files of <unrecorded>, which processes
+    /// outside the ledger hold, and for room. <shut_down> lists the idle
+    /// devices it may have shut down to make room for itself, in the order
+    /// it tries them (`HostNow::devices_to_shut_down`).
+    Waits {
+        unrecorded: Unrecorded,
+        shut_down: Vec<(&'n HostNow<'a>, &'n DeviceNow)>,
+    },
+}
+
+/// What the line decides for the job of <request>, which stands at <mine> in
+/// <ledger>'s line, given what each of its hosts has now (<now>, in the order
+/// of `Request::hosts`) and <around> them, taking things with <taker>: a job
+/// takes no host that a job ahead of it keeps it off (`HostNow::kept_by`),
+/// and starts where `place` puts it; a person's job starts where `bump`
+/// puts it, whatever the line; while builds is paused, only a person's job
+/// starts. A job that waits may have an idle device shut down for its
+/// memory, unless builds is paused or it is a person's job.
+pub(crate) fn decide<'n, 'a, T: Taker>(
+    request: &Request,
+    mine: Order,
+    ledger: &Ledger,
+    now: &'n [HostNow<'a>],
+    around: &Around,
+    taker: &mut T,
+) -> Result<Decision<'n, 'a, T::Holds>> {
+    let need = request.need();
+    let ahead: Vec<&Waiter> = ledger
+        .waiting
+        .iter()
+        .filter(|waiter| waiter.order() < mine)
+        .collect();
+    let open: Vec<&HostNow> = now
+        .iter()
+        .filter(|now| !ahead.iter().any(|waiter| now.kept_by(waiter, need)))
+        .collect();
+    let chosen = if around.paused && !request.standing.person {
+        Err(Vec::new())
+    } else if request.standing.person {
+        let hosts: Vec<&HostNow> = now.iter().collect();
+        match bump(request, ledger, &hosts, around.left_free, taker)? {
+            Some(placed) => placed,
+            None => Err(Vec::new()),
         }
-    }
-    if ask.things.gradle {
-        let file = places.app_gradle_lock_file(host);
-        match crate::host_lock::try_hold(
-            &file,
-            ask.what,
-            (Access::Shared, crate::host_lock::Descriptor::Closed),
-        )? {
-            Ok(held) => holds.gradle = Some(held),
-            Err(_) => {
-                if !now
-                    .held
+    } else {
+        let wanted: HashMap<String, u32> = now
+            .iter()
+            .map(|now| {
+                let name = &now.host.host;
+                let waiting: u32 = ledger
+                    .waiting
                     .iter()
-                    .any(|held| matches!(held.uses, Use::Upkeep) && held.named.gradle)
-                {
-                    unrecorded.push((file, libc::LOCK_SH));
+                    .filter(|waiter| waiter.order() != mine && waiter.hosts.contains(name))
+                    .map(|waiter| now.host.request(waiter.cores))
+                    .sum();
+                let builds: u32 = around
+                    .queued
+                    .get(name)
+                    .into_iter()
+                    .flatten()
+                    .map(|cores| now.host.request(*cores))
+                    .sum();
+                (name.clone(), waiting + builds)
+            })
+            .collect();
+        place(request, &open, &wanted, around.left_free, taker)?
+    };
+    Ok(match chosen {
+        Ok(placed) => Decision::Starts(placed),
+        Err(unrecorded) => Decision::Waits {
+            unrecorded,
+            shut_down: if around.paused || request.standing.person {
+                Vec::new()
+            } else {
+                open.iter()
+                    .flat_map(|now| {
+                        now.devices_to_shut_down(need, mine, &ledger.waiting)
+                            .into_iter()
+                            .map(move |device| (*now, device))
+                    })
+                    .collect()
+            },
+        },
+    })
+}
+
+/// The lock files of the build volume, which a live job takes its things
+/// with, named for the job <what>.
+struct Locks<'p> {
+    places: &'p Places,
+    what: &'p str,
+}
+
+impl Taker for Locks<'_> {
+    type Holds = Holds;
+
+    /// Each lock passes to the job's processes, but the Gradle lock, which
+    /// frees when the job's own process ends. A lock that a process outside
+    /// the ledger holds is one the job waits for.
+    fn take(&mut self, request: &Request, now: &HostNow, memory: bool) -> Result<Taken<Holds>> {
+        let (places, what) = (self.places, self.what);
+        let host = now.host.host.as_str();
+        let mut holds = Holds::default();
+        let mut unrecorded = Vec::new();
+        if let Some(WindowUse { access, .. }) = request.things.window {
+            let file = places.app_window_lock_file(host);
+            match crate::host_lock::try_hold(
+                &file,
+                what,
+                (access, crate::host_lock::Descriptor::Inherited),
+            )? {
+                Ok(held) => holds.window = Some(held),
+                Err(_) => {
+                    if !now.held.iter().any(|held| held.named.window.is_some()) {
+                        unrecorded.push((file, access.mode()));
+                    }
+                    return Ok(Taken::Waits(unrecorded));
                 }
-                return Ok(Taken::Waits(unrecorded));
             }
         }
-    }
-    if ask.things.simulator {
-        if now.stop_holds_booted() {
+        if request.things.gradle {
+            let file = places.app_gradle_lock_file(host);
+            match crate::host_lock::try_hold(
+                &file,
+                what,
+                (Access::Shared, crate::host_lock::Descriptor::Closed),
+            )? {
+                Ok(held) => holds.gradle = Some(held),
+                Err(_) => {
+                    if !now
+                        .held
+                        .iter()
+                        .any(|held| matches!(held.uses, Use::Upkeep) && held.named.gradle)
+                    {
+                        unrecorded.push((file, libc::LOCK_SH));
+                    }
+                    return Ok(Taken::Waits(unrecorded));
+                }
+            }
+        }
+        if request.things.simulator {
+            if now.stop_holds_booted() {
+                return Ok(Taken::Waits(unrecorded));
+            }
+            for device in now.devices_to_try() {
+                match crate::simulator_lock::try_take(
+                    places,
+                    host,
+                    &device,
+                    what,
+                    crate::simulator_lock::LeaseFor::Run,
+                )? {
+                    Ok(lease) => {
+                        holds.devices.push(lease);
+                        break;
+                    }
+                    // A process outside the ledger leases it, such as a test run
+                    // whose builds process ended.
+                    Err(_) => unrecorded
+                        .push((places.app_simulator_lock_file(host, &device), libc::LOCK_EX)),
+                }
+            }
+        }
+        let devices: Vec<String> = holds
+            .devices
+            .iter()
+            .map(crate::simulator_lock::Lease::device)
+            .collect();
+        let load = Load {
+            memory: request.memory,
+            devices: &devices,
+            gradle: request.things.gradle,
+        };
+        if memory && !now.memory_fits(load) {
             return Ok(Taken::Waits(unrecorded));
         }
-        for device in now.devices_to_try() {
-            match crate::simulator_lock::try_take(
-                places,
-                host,
-                &device,
-                ask.what,
-                crate::simulator_lock::LeaseFor::Run,
-            )? {
-                Ok(lease) => {
-                    holds.devices.push(lease);
-                    break;
-                }
-                // A process outside the ledger leases it, such as a test run
-                // whose builds process ended.
-                Err(_) => {
-                    unrecorded.push((places.app_simulator_lock_file(host, &device), libc::LOCK_EX))
-                }
-            }
-        }
+        Ok(Taken::All(holds))
     }
-    let devices: Vec<String> = holds
-        .devices
-        .iter()
-        .map(crate::simulator_lock::Lease::device)
-        .collect();
-    let load = Load {
-        memory: ask.memory,
-        devices: &devices,
-        gradle: ask.things.gradle,
-    };
-    if memory && !now.memory_fits(load) {
-        return Ok(Taken::Waits(unrecorded));
-    }
-    Ok(Taken::All(holds))
 }
 
-/// Where <ask> goes, out of <hosts> that no job ahead in line keeps it off,
-/// and what it got there: the host, the cores reserved on it and its things.
-/// A host has room when it has the cores the job asks for unreserved and
-/// the memory for the job (`HostNow::fits`), and the job reserves those
-/// cores. The job
+/// Where <request> goes, out of <hosts> that no job ahead in line keeps it
+/// off, and what it got there: the host, the cores reserved on it and its
+/// things. A host has room when it has the cores the job starts with
+/// unreserved and the memory for the job (`HostNow::fits`), and the job
+/// reserves those cores. The job
 /// tries the preferred host first when it has room for the whole request,
 /// then the hosts with room by their unreserved cores, the most first (the
 /// first in the order of the hosts on a tie), and goes to the first whose
-/// things it gets (`take_things`), with the cores `start_cores` gives it
+/// things <taker> gets (`Taker::take`), with the cores `start_cores` gives it
 /// beside the <wanted> cores of each host. It tries <left_free>, the host it
 /// leaves to window steps (`host_left_free`), after every other. Else the lock
 /// files of the things it waits for that processes outside the ledger hold.
-fn place(
-    places: &Places,
-    ask: &Ask,
+fn place<T: Taker>(
+    request: &Request,
     hosts: &[&HostNow],
     wanted: &HashMap<String, u32>,
     left_free: Option<&str>,
-) -> Result<std::result::Result<Placed, Unrecorded>> {
-    let need = ask.need();
+    taker: &mut T,
+) -> Result<std::result::Result<Placed<T::Holds>, Unrecorded>> {
+    let need = request.need();
     let mut fitting: Vec<&HostNow> = hosts
         .iter()
         .copied()
         .filter(|now| now.has_room(need))
         .collect();
     let whole = |now: &HostNow| {
-        Some(now.host.host.as_str()) == ask.preferred && now.free >= now.host.request(ask.cores())
+        Some(now.host.host.as_str()) == request.preferred
+            && now.free >= now.host.request(request.cores())
     };
     // A stable sort keeps the order of the hosts on a tie.
     fitting.sort_by_key(|now| {
@@ -2072,11 +2301,11 @@ fn place(
     });
     let mut unrecorded = Vec::new();
     for now in fitting {
-        match take_things(places, ask, now, true)? {
+        match taker.take(request, now, true)? {
             Taken::All(holds) => {
                 return Ok(Ok(Placed {
                     host: now.host.host.clone(),
-                    cores: start_cores(now, ask, wanted[&now.host.host]),
+                    cores: start_cores(now, request, wanted[&now.host.host]),
                     holds,
                     victims: Vec::new(),
                 }));
@@ -2087,43 +2316,43 @@ fn place(
     Ok(Err(unrecorded))
 }
 
-/// The cores <ask> reserves on <now>'s host, which has room for it: what it
-/// asks for, and, for a job whose recorded runs kept more busy
-/// (`Ask::busy_at_most`), the unreserved cores past those and the <wanted>
-/// cores that the other waiting jobs and the builds that wait for an app
-/// checkout will need there, up to that many. A job that comes later waits
-/// for its cores as any job does: no running job shrinks.
-fn start_cores(now: &HostNow, ask: &Ask, wanted: u32) -> u32 {
-    let asked = now.host.request(ask.cores());
-    let Some(most) = ask.busy_at_most else {
+/// The cores <request> reserves on <now>'s host, which has room for it: what
+/// it takes there (`HostNow::takes`), and, for a job whose recorded runs kept
+/// more busy (`Request::busy_at_most`), the unreserved cores past those and
+/// the <wanted> cores that the other waiting jobs and the builds that wait for
+/// an app checkout will need there, up to that many. A job that comes later
+/// waits for its cores as any job does: no running job shrinks.
+fn start_cores(now: &HostNow, request: &Request, wanted: u32) -> u32 {
+    let asked = now.takes(request.need());
+    let Some(most) = request.busy_at_most else {
         return asked;
     };
     let spare = now.free.saturating_sub(asked).saturating_sub(wanted);
     asked + spare.min(most.saturating_sub(asked))
 }
 
-/// Where a person's <ask> goes, and which running jobs it suspends to start
-/// there at once, whatever the memory: for each of <hosts>, the jobs that
-/// free the cores the job's booking lacks (`fewest`), and the host that needs
-/// the fewest of them, one other than <left_free> (`host_left_free`), the
-/// preferred one, then the one with the most free cores. The job reserves the
-/// cores it asks for, or the host's cores with
+/// Where a person's <request> goes, and which running jobs it suspends to
+/// start there at once, whatever the memory: for each of <hosts>, the jobs
+/// that free the cores the job's booking lacks (`fewest`), and the host that
+/// needs the fewest of them, one other than <left_free> (`host_left_free`),
+/// the preferred one, then the one with the most free cores. The job reserves
+/// the cores it asks for, or the host's cores with
 /// the suspended jobs' counted as free when they are fewer. It gets the
-/// host's things as any job does (`take_things`), and when it cannot, it
+/// host's things as any job does (`Taker::take`), and when it cannot, it
 /// suspends no job and waits for them: the lock files of the things that
 /// processes outside the ledger hold. None when no host has the cores the
 /// other jobs could free.
-fn bump(
-    places: &Places,
-    ask: &Ask,
+fn bump<T: Taker>(
+    request: &Request,
     ledger: &Ledger,
     hosts: &[&HostNow],
     left_free: Option<&str>,
-) -> Result<Option<std::result::Result<Placed, Unrecorded>>> {
+    taker: &mut T,
+) -> Result<Option<std::result::Result<Placed<T::Holds>, Unrecorded>>> {
     type Key = (usize, bool, bool, std::cmp::Reverse<u32>);
     let mut best: Option<(&HostNow, Vec<&Held>, Key)> = None;
     for now in hosts {
-        let want = now.host.request(ask.cores());
+        let want = now.host.request(request.cores());
         let deficit = want.saturating_sub(now.free);
         let victims = if deficit == 0 {
             Vec::new()
@@ -2136,7 +2365,7 @@ fn bump(
         let key = (
             victims.len(),
             left_free == Some(now.host.host.as_str()),
-            Some(now.host.host.as_str()) != ask.preferred,
+            Some(now.host.host.as_str()) != request.preferred,
             std::cmp::Reverse(now.free),
         );
         if best.as_ref().is_none_or(|(_, _, at)| key < *at) {
@@ -2147,8 +2376,8 @@ fn bump(
         return Ok(None);
     };
     let gained: u32 = victims.iter().map(|held| held.cores).sum();
-    let cores = now.host.request(ask.cores()).min(now.free + gained);
-    Ok(Some(match take_things(places, ask, now, false)? {
+    let cores = now.host.request(request.cores()).min(now.free + gained);
+    Ok(Some(match taker.take(request, now, false)? {
         Taken::All(holds) => Ok(Placed {
             host: now.host.host.clone(),
             cores,
@@ -2484,7 +2713,7 @@ impl Reservation {
 
 /// The memory of each host of <ask> now, read on all of them at once.
 fn read_memories(ask: &Ask) -> Result<HashMap<String, HostMemory>> {
-    crate::checkout::parallel_map(ask.hosts, |host| {
+    crate::checkout::parallel_map(ask.request.hosts, |host| {
         (ask.memory_of)(&host.host).map(|memory| (host.host.clone(), memory))
     })
     .into_iter()
@@ -2515,7 +2744,7 @@ fn host_left_free<'a>(places: &Places, ask: &Ask<'a>) -> Result<Option<&'a str>>
         return Ok(None);
     };
     let ledger = read(places)?;
-    for capacity in ask.hosts {
+    for capacity in ask.request.hosts {
         for draws in ledger.window_draws_waiting_for(&capacity.host) {
             if shows_windows_alone(&capacity.host, draws)? {
                 return Ok(Some(&capacity.host));
@@ -2534,7 +2763,8 @@ fn reserve_stopping_within(
     stopped: &dyn Fn() -> bool,
     stop_within: Duration,
 ) -> Result<Option<Reservation>> {
-    if ask.hosts.is_empty() {
+    let request = &ask.request;
+    if request.hosts.is_empty() {
         fail!("no host can take {}", ask.what);
     }
     let (dir, lock) = open(places)?;
@@ -2543,19 +2773,23 @@ fn reserve_stopping_within(
     let number = MADE.fetch_add(1, Ordering::SeqCst);
     let joined = crate::job_claim::now_nanos();
     let waiting = dir.join(format!("waiting.{joined:040}.{pid}.{number}"));
-    let hosts: Vec<&str> = ask.hosts.iter().map(|host| host.host.as_str()).collect();
+    let hosts: Vec<&str> = request
+        .hosts
+        .iter()
+        .map(|host| host.host.as_str())
+        .collect();
     let flag = |on: bool| if on { "1" } else { "0" };
     crate::whole_file::write(
         &waiting,
         format!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-            ask.standing.priority.word(),
-            ask.job.word(),
-            ask.cores(),
-            ask.memory,
-            flag(ask.things.simulator),
-            flag(ask.things.gradle),
-            window_word(ask.things.window),
+            request.standing.priority.word(),
+            request.job.word(),
+            request.cores(),
+            request.memory,
+            flag(request.things.simulator),
+            flag(request.things.gradle),
+            window_word(request.things.window),
             field(ask.what),
             field(ask.worktree.unwrap_or("")),
             hosts.join(",")
@@ -2571,7 +2805,6 @@ fn reserve_stopping_within(
     // after any reading wakes the next wait, and a lock that a pass watches
     // keeps its one watching thread through the later passes.
     let change = crate::lock_wake::Change::start(&dir)?;
-    let need = ask.need();
     // The devices passed over for a holder outside the ledger that the wait
     // has noted (`hold_to_shut_down`).
     let mut noted_leases = std::collections::BTreeSet::new();
@@ -2579,7 +2812,7 @@ fn reserve_stopping_within(
         let memories = read_memories(ask)?;
         let alone = host_left_free(places, ask)?;
         // Read for a job that may book more than it asks for alone.
-        let queued = match ask.busy_at_most {
+        let queued = match request.busy_at_most {
             Some(_) => crate::lane_demand::queued(places)?,
             None => std::collections::BTreeMap::new(),
         };
@@ -2593,60 +2826,41 @@ fn reserve_stopping_within(
             let ledger = read_locked(&dir, &lock)?;
             // The window job may have started since `host_left_free` read.
             let left_free = alone.filter(|host| !ledger.window_draws_waiting_for(host).is_empty());
-            let mine = (ask.standing.priority, joined, pid as i32, number);
-            let ahead: Vec<&Waiter> = ledger
+            let mine = (request.standing.priority, joined, pid as i32, number);
+            let ahead = ledger
                 .waiting
                 .iter()
                 .filter(|waiter| waiter.order() < mine)
-                .collect();
+                .count();
             let mut now = Vec::new();
-            for host in ask.hosts {
+            for host in request.hosts {
                 let memory = memories
                     .get(&host.host)
                     .expect("`read_memories` reads every host of the ask")
                     .clone();
                 now.push(HostNow::of(places, host, &ledger, memory)?);
             }
-            let open: Vec<&HostNow> = now
-                .iter()
-                .filter(|now| !ahead.iter().any(|waiter| now.kept_by(waiter, need)))
-                .collect();
             // Read under the ledger's lock, which `pause::set` takes too, so
             // a job that waits in line when builds is paused books nothing.
             // A person's job runs through the pause.
             let paused = crate::pause::read(places)?;
-            let chosen = if paused.is_some() && !ask.standing.person {
-                Err(Vec::new())
-            } else if ask.standing.person {
-                let hosts: Vec<&HostNow> = now.iter().collect();
-                match bump(places, ask, &ledger, &hosts, left_free)? {
-                    Some(placed) => placed,
-                    None => Err(Vec::new()),
-                }
-            } else {
-                let wanted: HashMap<String, u32> = now
-                    .iter()
-                    .map(|now| {
-                        let name = &now.host.host;
-                        let waiting: u32 = ledger
-                            .waiting
-                            .iter()
-                            .filter(|waiter| waiter.order() != mine && waiter.hosts.contains(name))
-                            .map(|waiter| now.host.request(waiter.cores))
-                            .sum();
-                        let builds: u32 = queued
-                            .get(name)
-                            .into_iter()
-                            .flatten()
-                            .map(|cores| now.host.request(*cores))
-                            .sum();
-                        (name.clone(), waiting + builds)
-                    })
-                    .collect();
-                place(places, ask, &open, &wanted, left_free)?
-            };
-            match chosen {
-                Ok(Placed {
+            let decision = decide(
+                request,
+                mine,
+                &ledger,
+                &now,
+                &Around {
+                    left_free,
+                    queued: &queued,
+                    paused: paused.is_some(),
+                },
+                &mut Locks {
+                    places,
+                    what: ask.what,
+                },
+            )?;
+            match decision {
+                Decision::Starts(Placed {
                     host,
                     cores,
                     holds,
@@ -2671,13 +2885,15 @@ fn reserve_stopping_within(
                         id,
                         host: host.clone(),
                         cores,
-                        tools: ask.booking.tools_with(cores),
-                        uses: Use::Run { memory: ask.memory },
-                        named: holds.named(ask.things.window.map(|window| window.access)),
+                        tools: request.booking.tools_with(cores),
+                        uses: Use::Run {
+                            memory: request.memory,
+                        },
+                        named: holds.named(request.things.window.map(|window| window.access)),
                         what: ask.what.to_string(),
                         worktree: ask.worktree.map(str::to_string),
-                        from: ask.booking.from.clone(),
-                        priority: ask.standing.priority,
+                        from: request.booking.from.clone(),
+                        priority: request.standing.priority,
                         started: crate::job_claim::now_nanos(),
                         suspension: None,
                     };
@@ -2693,17 +2909,11 @@ fn reserve_stopping_within(
                     exits = Vec::new();
                     unrecorded = Vec::new();
                 }
-                Err(files) => {
-                    if paused.is_none() && !ask.standing.person {
-                        shutting = hold_to_shut_down(
-                            places,
-                            (&dir, &ledger),
-                            ask,
-                            (need, mine),
-                            &open,
-                            &mut noted_leases,
-                        )?;
-                    }
+                Decision::Waits {
+                    unrecorded: files,
+                    shut_down,
+                } => {
+                    shutting = hold_to_shut_down(places, &dir, ask, &shut_down, &mut noted_leases)?;
                     let now_seconds = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
                     if shutting.is_none()
                         && (said.is_none_or(|at| now_seconds - at >= SAY_EVERY_SECONDS)
@@ -2717,10 +2927,10 @@ fn reserve_stopping_within(
                             say(format!(
                                 "{}: {} ahead in line, and no host has room for it and the things it uses ({}; it books {} of memory{})",
                                 ask.what,
-                                ahead.len(),
+                                ahead,
                                 describe(&ledger, &now.iter().map(Shown::of).collect::<Vec<_>>()),
-                                crate::text::human_bytes(ask.memory),
-                                things_words(ask.things)
+                                crate::text::human_bytes(request.memory),
+                                things_words(request.things)
                             ));
                         }
                     }
@@ -2779,50 +2989,43 @@ fn reserve_stopping_within(
     }
 }
 
-/// The device that <ask>'s job, which stands at <mine> in line and asks for
-/// <need>, shuts down on one of the hosts of <open>, which no job ahead of it
-/// keeps it off, to make room for itself (`HostNow::devices_to_shut_down`):
-/// the first it can lease, held by a reservation of `Use::Upkeep` in the
-/// ledger of <dir>, <ledger>, whose lock the caller holds, so that no job
-/// takes it meanwhile. None when it shuts none down. The job passes over a
-/// device that a process outside the ledger leases, such as a test run whose
-/// builds process ended, since that process uses it, and notes it once for
-/// each holder: <noted> keeps the holders the job's wait has noted, by host
-/// and device.
+/// The device that <ask>'s job shuts down to make room for itself: the
+/// first of <candidates> (`Decision::Waits`) it can lease, held by a
+/// reservation of `Use::Upkeep` in the ledger of <dir>, whose lock the caller
+/// holds, so that no job takes it meanwhile. None when it shuts none down.
+/// The job passes over a device that a process outside the ledger leases,
+/// such as a test run whose builds process ended, since that process uses
+/// it, and notes it once for each holder: <noted> keeps the holders the job's
+/// wait has noted, by host and device.
 fn hold_to_shut_down(
     places: &Places,
-    (dir, ledger): (&Path, &Ledger),
+    dir: &Path,
     ask: &Ask,
-    (need, mine): (Need, (Priority, u128, i32, u64)),
-    open: &[&HostNow],
+    candidates: &[(&HostNow, &DeviceNow)],
     noted: &mut std::collections::BTreeSet<(String, String, String)>,
 ) -> Result<Option<(Reservation, ShutDown)>> {
     let what = format!("{}'s shutdown of an idle simulator device", ask.what);
-    let found = open.iter().find_map(|now| {
-        now.devices_to_shut_down(need, mine, &ledger.waiting)
-            .into_iter()
-            .find_map(|device| {
-                match crate::simulator_lock::try_take(
-                    places,
-                    &now.host.host,
-                    &device.name,
-                    &what,
-                    crate::simulator_lock::LeaseFor::Look,
-                ) {
-                    Ok(Ok(lease)) => Some(Ok((*now, device, lease))),
-                    Ok(Err(holder)) => {
-                        let message = format!(
-                            "{}: {}'s idle simulator device {} is not shut down to make room, since {holder} leases it outside builds' record",
-                            ask.what, now.host.host, device.name
-                        );
-                        if noted.insert((now.host.host.clone(), device.name.clone(), holder)) {
-                            note(message);
-                        }
-                        None
-                    }
-                    Err(error) => Some(Err(error)),
+    let found = candidates.iter().find_map(|(now, device)| {
+        match crate::simulator_lock::try_take(
+            places,
+            &now.host.host,
+            &device.name,
+            &what,
+            crate::simulator_lock::LeaseFor::Look,
+        ) {
+            Ok(Ok(lease)) => Some(Ok((*now, *device, lease))),
+            Ok(Err(holder)) => {
+                let message = format!(
+                    "{}: {}'s idle simulator device {} is not shut down to make room, since {holder} leases it outside builds' record",
+                    ask.what, now.host.host, device.name
+                );
+                if noted.insert((now.host.host.clone(), device.name.clone(), holder)) {
+                    note(message);
                 }
-            })
+                None
+            }
+            Err(error) => Some(Err(error)),
+        }
     });
     let Some(found) = found else {
         return Ok(None);
@@ -2856,7 +3059,7 @@ fn hold_to_shut_down(
     let bookable = now.memory.measured.bookable();
     let why = format!(
         "the job waits for memory: it books {}, {} has {} of its {} of bookable memory unbooked, no waiting simulator step can run on {}, and {idle}",
-        crate::text::human_bytes(ask.memory),
+        crate::text::human_bytes(ask.request.memory),
         now.host.host,
         crate::text::human_bytes(bookable.saturating_sub(now.booked(&[]))),
         crate::text::human_bytes(bookable),
