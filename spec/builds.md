@@ -470,6 +470,9 @@ The spec uses these words:
   the test was on.
 - No agent draws a board or takes a shot itself: it asks builds for the picture
   with `builds shots picture`.
+- Before an implementing agent lands a branch that changes a screen, it opens
+  the pictures of a sample of the scenes the branch changes, and its report
+  names them.
 - `builds land` refuses a branch that changes an app until a passing app build
   of the branch's own files covers each lane it changes, with every shots prefix
   the branch's app builds ran, unless someone recorded why the branch drops a

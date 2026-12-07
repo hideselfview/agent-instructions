@@ -344,12 +344,17 @@ WHAT AN IMPLEMENTING AGENT DOES
        the file that declares its shot.
      - Each fix is a new commit, which the review reads (step 8) before the
        app build runs again.
+     - Before you land, open the shot of a sample of the scenes the branch
+       changes (`builds shots picture <repo> <branch> <scene> shot`, then read
+       the picture), whether or not the run passed them: a comparison misses
+       things that a look finds.
  10. Land the branch with `builds land` in this worktree, with the brief's
      items (LANDING), once nothing is unreviewed, no confirmed finding is
      open and, for app changes, the app build has passed.
  11. Report the landed commits, the checks with their test times and the
      stalls the runs reported, each nearest match it chose, each choice it
      settled as the project file says (step 1), or what stopped the landing.
+     The report also names the scenes whose pictures it opened (step 9).
 
 An agent that `builds agent run` starts keeps its scratch files (commit
 messages, probes) in the scratch folder its prompt names (`builds help`,
