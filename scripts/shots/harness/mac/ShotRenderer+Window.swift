@@ -196,8 +196,13 @@ extension ShotRenderer {
     /// follows that drawing. AppKit slides a caret to its place as its field
     /// takes the focus, and shows it again as it moves, so the wait ends
     /// only when two frames left every caret hidden where it was.
-    static func hideCarets(in windows: [NSWindow]) async throws {
-        guard let view = windows.first?.contentView else { return }
+    static func hideCarets(
+        in windows: [NSWindow],
+        scene: ShotScene
+    ) async throws {
+        guard let view = windows.first?.contentView else {
+            throw ShotError.noContentView(scene.id)
+        }
         let end = HangGuard.end(by: nil)
         var last = ShotCaret.hide(in: windows)
         while !last.frames.isEmpty {
@@ -222,7 +227,7 @@ extension ShotRenderer {
         let shown = [window] + sheets + dressing.overlays.map(\.panel)
         do {
             try await shownOnScreen(shown, scene: scene)
-            try await hideCarets(in: shown)
+            try await hideCarets(in: shown, scene: scene)
             return try await windowPNG(
                 CGWindowID(window.windowNumber),
                 sheets: sheets.map { CGWindowID($0.windowNumber) },
