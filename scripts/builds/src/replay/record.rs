@@ -83,11 +83,14 @@ impl Recorded {
 }
 
 /// One measured run of a pool, as bookings.rs reads it: when its run began
-/// (seconds since 1970), the cores it kept busy, and, for a step, the most
-/// memory its own processes used.
+/// (seconds since 1970), which orders the runs, when builds wrote it to the
+/// store (milliseconds since 1970), from which on a booking reads it, the
+/// cores it kept busy (None for a run of no wall time, which a booking's
+/// cores skip), and, for a step, the most memory its own processes used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Measured {
     pub at: i64,
+    pub written_ms: i64,
     pub busy: Option<u32>,
     pub own_memory: Option<u64>,
 }
@@ -508,9 +511,10 @@ fn read_steps(
 /// bookings of the span's jobs.
 fn read_measured(db: &rusqlite::Connection, until: i64, record: &mut Record) -> Result<()> {
     let store_path = Path::new("a store");
-    let cargo: Vec<(i64, String, String, i64, i64)> = db
+    // builds writes a cargo run when it ends.
+    let cargo: Vec<(i64, i64, String, String, i64, i64)> = db
         .prepare(
-            "SELECT r.started_at, u.repo, u.kind, u.cpu_ms, u.wall_ms
+            "SELECT r.started_at, r.started_at * 1000 + r.ms, u.repo, u.kind, u.cpu_ms, u.wall_ms
              FROM builds_cargo_run_usage u JOIN builds_cargo_runs r ON r.id = u.run_id
              WHERE r.started_at < ?1",
         )
@@ -522,22 +526,38 @@ fn read_measured(db: &rusqlite::Connection, until: i64, record: &mut Record) -> 
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
             ))
         })
         .sql_context(store_path)?
         .collect::<rusqlite::Result<_>>()
         .sql_context(store_path)?;
-    for (at, repo, kind, cpu_ms, wall_ms) in cargo {
+    for (at, written_ms, repo, kind, cpu_ms, wall_ms) in cargo {
         record.runs.entry((repo, kind)).or_default().push(Measured {
             at,
+            written_ms,
             busy: busy(cpu_ms, wall_ms),
             own_memory: None,
         });
     }
-    type StepRow = (i64, String, String, i64, i64, i64, Option<i64>, Option<i64>);
+    // builds writes an app build's steps when the build ends, after its last
+    // step.
+    type StepRow = (
+        i64,
+        i64,
+        String,
+        String,
+        i64,
+        i64,
+        i64,
+        Option<i64>,
+        Option<i64>,
+    );
     let steps: Vec<StepRow> = db
         .prepare(
-            "SELECT r.started_at, r.repo, w.work, u.cpu_ms, s.wall_ms, u.peak_bytes,
+            "SELECT r.started_at,
+                    (SELECT MAX(e.started_at * 1000 + e.wall_ms) FROM app_build_steps e WHERE e.run_id = r.id),
+                    r.repo, w.work, u.cpu_ms, s.wall_ms, u.peak_bytes,
                     u.device_peak_bytes, u.gradle_peak_bytes
              FROM app_build_step_usage u
              JOIN app_build_steps s ON s.run_id = u.run_id AND s.position = u.position
@@ -556,30 +576,28 @@ fn read_measured(db: &rusqlite::Connection, until: i64, record: &mut Record) -> 
                 row.get(5)?,
                 row.get(6)?,
                 row.get(7)?,
+                row.get(8)?,
             ))
         })
         .sql_context(store_path)?
         .collect::<rusqlite::Result<_>>()
         .sql_context(store_path)?;
-    for (at, repo, work, cpu_ms, wall_ms, peak, device, gradle) in steps {
-        let own = peak - device.unwrap_or(0) - gradle.unwrap_or(0);
+    for (at, written_ms, repo, work, cpu_ms, wall_ms, peak, device, gradle) in steps {
         record.runs.entry((repo, work)).or_default().push(Measured {
             at,
+            written_ms,
             busy: busy(cpu_ms, wall_ms),
-            own_memory: Some(own.max(0) as u64),
+            own_memory: Some(crate::bookings::own_memory(peak, device, gradle)),
         });
     }
     Ok(())
 }
 
-/// The cores a run kept busy: its CPU time over its wall time, rounded up,
-/// as bookings.rs reads it; None for a run of no wall time.
+/// The cores a run kept busy (bookings.rs `kept_busy`); None for a run of no
+/// wall time.
 fn busy(cpu_ms: i64, wall_ms: i64) -> Option<u32> {
-    (wall_ms > 0).then(|| (cpu_ms.max(0) as u64).div_ceil(wall_ms as u64) as u32)
+    (wall_ms > 0).then(|| crate::bookings::kept_busy(cpu_ms, wall_ms))
 }
-
-/// How many of the latest measured runs a booking reads (bookings.rs).
-const RECENT: usize = 20;
 
 /// The jobs of <record> as the simulated hosts run them under <rule>, on
 /// hosts of <cores>, each with the cores it books under the rule's
@@ -600,13 +618,13 @@ pub fn jobs(
             .get(&(job.repo.clone(), job.pool.clone()))
             .into_iter()
             .flatten()
-            .filter(|run| run.at * 1000 < job.asked_ms)
+            .filter(|run| run.written_ms < job.asked_ms)
             .collect();
         // bookings.rs reads the latest runs of some wall time for the cores
         // and the latest runs of any for the memory.
         let timed: Vec<u32> = before.iter().filter_map(|run| run.busy).collect();
-        let kept = &timed[timed.len().saturating_sub(RECENT)..];
-        let latest = &before[before.len().saturating_sub(RECENT)..];
+        let kept = &timed[timed.len().saturating_sub(crate::bookings::RECENT)..];
+        let latest = &before[before.len().saturating_sub(crate::bookings::RECENT)..];
         let booking_at = |percentile: usize| {
             let busy = crate::bookings::Busy::of(&job.pool, kept.to_vec(), percentile);
             let booking = match (&busy, &job.line) {
@@ -631,11 +649,9 @@ pub fn jobs(
         let (booking, busy) = booking_at(rule.booking_percentile);
         let memory = match job.kind {
             Job::Cargo => crate::bookings::by_hand(Job::Cargo),
-            kind => latest
-                .iter()
-                .filter_map(|run| run.own_memory)
-                .max()
-                .unwrap_or_else(|| crate::bookings::by_hand(kind)),
+            kind => {
+                crate::bookings::step_memory(latest.iter().filter_map(|run| run.own_memory), kind)
+            }
         };
         // The cores its tools had in the record: its grant's, else what
         // today's rule gives them on the host it ran on.

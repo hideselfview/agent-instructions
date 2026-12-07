@@ -88,17 +88,20 @@ fn a_job_runs_each_interval_of_its_record_as_a_stretch() {
 }
 
 /// A record of one cargo test that asks at 100 s, after runs that kept
-/// 1 to 10 cores busy, and a run after it that kept 12.
+/// 1 to 10 cores busy, and a run that kept 12 and began before it asked but
+/// ended after.
 fn measured_before() -> Record {
     let mut runs: Vec<Measured> = (1..=10)
         .map(|busy| Measured {
             at: i64::from(busy),
+            written_ms: i64::from(busy) * 1000 + 500,
             busy: Some(busy),
             own_memory: None,
         })
         .collect();
     runs.push(Measured {
-        at: 200,
+        at: 90,
+        written_ms: 101_000,
         busy: Some(12),
         own_memory: None,
     });
@@ -127,6 +130,14 @@ fn a_job_books_the_rules_percentile_of_the_runs_measured_before_it_asked() {
             .unwrap()
             .high
     };
+    // The run that ended after the ask would change the booking.
+    let with_late: Vec<u32> = busy.iter().copied().chain([12]).collect();
+    assert_ne!(
+        crate::bookings::Busy::of("cargo test", with_late, 90)
+            .unwrap()
+            .high,
+        expected(90)
+    );
     assert_eq!(cores_at(90), expected(90));
     assert_eq!(cores_at(50), expected(50));
     assert!(cores_at(50) < cores_at(90));

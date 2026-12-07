@@ -36,8 +36,8 @@ use crate::reservations::{Job, Rule};
 
 const MIB: u64 = 1 << 20;
 
-/// How many of the latest measured steps a booking reads.
-const RECENT: i64 = 20;
+/// How many of the latest measured runs a booking reads.
+pub const RECENT: usize = 20;
 
 /// The memory a job of <job> books when builds has no record of it.
 pub fn by_hand(job: Job) -> u64 {
@@ -98,7 +98,7 @@ fn latest<T>(
         found.extend(rows);
     }
     found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    found.truncate(RECENT as usize);
+    found.truncate(RECENT);
     Ok(found.into_iter().map(|(_, value)| value).collect())
 }
 
@@ -118,14 +118,27 @@ pub fn step(places: &Places, repo: &str, work: &str, job: Job) -> Result<u64> {
         ),
         &[&repo, &work],
         |row| {
-            let peak: i64 = row.get(1)?;
-            let device: Option<i64> = row.get(2)?;
-            let gradle: Option<i64> = row.get(3)?;
-            let own = peak - device.unwrap_or(0) - gradle.unwrap_or(0);
-            Ok((row.get(0)?, own.max(0) as u64))
+            Ok((
+                row.get(0)?,
+                own_memory(row.get(1)?, row.get(2)?, row.get(3)?),
+            ))
         },
     )?;
-    Ok(own.into_iter().max().unwrap_or_else(|| by_hand(job)))
+    Ok(step_memory(own, job))
+}
+
+/// The memory a step's own processes used at most in a run whose processes,
+/// its simulator device's and the Gradle daemons' among them, used <peak> at
+/// most, of which its device used <device> and the daemons <gradle>.
+pub fn own_memory(peak: i64, device: Option<i64>, gradle: Option<i64>) -> u64 {
+    (peak - device.unwrap_or(0) - gradle.unwrap_or(0)).max(0) as u64
+}
+
+/// The memory a step of <job> books from what its own processes used in its
+/// latest measured runs (<own>): the most of them, or `by_hand` when it has
+/// none.
+pub fn step_memory(own: impl IntoIterator<Item = u64>, job: Job) -> u64 {
+    own.into_iter().max().unwrap_or_else(|| by_hand(job))
 }
 
 /// The cores the steps of a repo that did one work kept busy in their latest
@@ -192,9 +205,13 @@ pub fn cargo_busy(places: &Places, repo: &str, kind: &str) -> Result<Option<Busy
 /// time and its wall time, the wall time above 0: the CPU time over the wall
 /// time, rounded up.
 fn busy_row(row: &rusqlite::Row) -> rusqlite::Result<(i64, u32)> {
-    let cpu: i64 = row.get(1)?;
-    let wall: i64 = row.get(2)?;
-    Ok((row.get(0)?, (cpu as u64).div_ceil(wall as u64) as u32))
+    Ok((row.get(0)?, kept_busy(row.get(1)?, row.get(2)?)))
+}
+
+/// The cores a run that used <cpu_ms> of CPU time over <wall_ms>, above 0,
+/// kept busy: the one over the other, rounded up.
+pub fn kept_busy(cpu_ms: i64, wall_ms: i64) -> u32 {
+    (cpu_ms.max(0) as u64).div_ceil(wall_ms as u64) as u32
 }
 
 impl Busy {
