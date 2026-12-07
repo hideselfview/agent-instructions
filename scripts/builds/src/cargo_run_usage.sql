@@ -1,5 +1,6 @@
 -- What each `builds cargo` run that booked its own cores used, as the
--- run's meter measured it on the host that ran cargo (step_meter.rs).
+-- run's meter measured it on the host that ran cargo (step_meter.rs); its
+-- peak memory is in cargo_run_memory.sql.
 -- cargo_run_usage.rs owns this table and is the only code that writes it;
 -- cargo_run.rs writes it in the transaction that writes the run. A run that
 -- ran inside a step's or a job's booking, one that a stop signal ended, and

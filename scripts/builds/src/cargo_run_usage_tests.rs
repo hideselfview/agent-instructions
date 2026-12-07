@@ -11,6 +11,7 @@ fn used(cpu_ms: u64, wall_ms: u64) -> Used {
         cpu_ms,
         wall_ms,
         cpu: None,
+        peak_bytes: 0,
     }
 }
 
@@ -64,7 +65,7 @@ fn run_of(started_at: i64) -> CargoRun {
 }
 
 /// A run with a use writes its row beside the run's, with the repo and the
-/// kind of its line; a run with none writes none.
+/// kind of its line, and its peak memory; a run with none writes neither.
 #[test]
 fn a_run_with_a_use_records_it_and_a_run_without_records_none() {
     let scratch = Scratch::new("cargo-usage-record");
@@ -73,7 +74,10 @@ fn a_run_with_a_use_records_it_and_a_run_without_records_none() {
     measured.usage = Some(RunUsage {
         repo: "bae".into(),
         kind: "cargo nextest".into(),
-        used: used(120_000, 30_000),
+        used: Used {
+            peak_bytes: 3_500_000_000,
+            ..used(120_000, 30_000)
+        },
     });
     for run in [&measured, &run_of(200)] {
         record_run(&path, run, &[], &Outcome::passed(), None).unwrap();
@@ -107,4 +111,15 @@ fn a_run_with_a_use_records_it_and_a_run_without_records_none() {
             30_000
         )]
     );
+    let peaks: Vec<(i64, i64)> = conn
+        .prepare(
+            "SELECT r.started_at, m.peak_bytes
+             FROM builds_cargo_run_memory m JOIN builds_cargo_runs r ON r.id = m.run_id",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(|row| row.unwrap())
+        .collect();
+    assert_eq!(peaks, [(100, 3_500_000_000)]);
 }

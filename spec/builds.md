@@ -251,7 +251,9 @@ The spec uses these words:
   device; the host has room for the job, but a job ahead of it in line waits for
   the host; or a process outside builds' records holds a lock the job needs. The
   time until the next look counts for that reason. `builds replay` reads these
-  records.
+  records. For each such cargo run, builds also records the most physical memory
+  (footprint) that its processes on the host that ran it had at once, cargo,
+  rustc and the test programs included; no replay and no booking reads it.
 - `builds replay` runs the jobs that every project's store recorded over a span
   of local time through builds' own admission code, on simulated hosts, under
   today's rule or each other rule that it names, all on one reading of the

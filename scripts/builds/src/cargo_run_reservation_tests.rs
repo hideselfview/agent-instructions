@@ -75,6 +75,7 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
                 cpu_ms: 90_000,
                 wall_ms: 30_000,
                 cpu: Some(intervals.clone()),
+                peak_bytes: 0,
             }),
         ),
     );

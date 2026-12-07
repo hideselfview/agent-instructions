@@ -1545,6 +1545,7 @@ mod tests {
                     cpu: None,
                     cpu_ms: 15_000,
                     wall_ms: 5_000,
+                    peak_bytes: 0,
                 },
             }),
         };

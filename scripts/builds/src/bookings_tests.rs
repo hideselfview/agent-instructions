@@ -204,6 +204,7 @@ fn a_cargo_runs_busy_cores_come_from_the_measured_runs_of_its_kind_and_repo() {
                     cpu_ms,
                     wall_ms,
                     cpu: None,
+                    peak_bytes: 0,
                 },
             }),
         };

@@ -386,3 +386,22 @@ fn a_store_from_before_the_jobs_records_gains_their_tables() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store of the schema before builds recorded the most memory each cargo
+/// run used gains the table and equals a fresh schema.
+#[test]
+fn a_store_from_before_cargo_run_memory_gains_its_table() {
+    let scratch = Scratch::new("move-cargo-run-memory");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_cargo_run_memory(),
+        BEFORE_CARGO_RUN_MEMORY_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

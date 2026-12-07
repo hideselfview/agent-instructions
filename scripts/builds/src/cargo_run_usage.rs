@@ -1,7 +1,8 @@
 //! What a `builds cargo` run that booked its own cores used
 //! (cargo_run_usage.sql): the CPU time of every process cargo started, over
-//! the whole run and in each interval of it (cargo_run_cpu.sql), and how
-//! long cargo ran, measured on the host that ran it with the meter that
+//! the whole run and in each interval of it (cargo_run_cpu.sql), the most
+//! memory those processes had at once (cargo_run_memory.sql), and how long
+//! cargo ran, measured on the host that ran it with the meter that
 //! measures an app build's steps (step_meter.rs).
 //!
 //! A run on this Mac measures itself while cargo runs (`Metered`). A run on
@@ -36,6 +37,9 @@ pub struct Used {
     /// (cargo_run_cpu.sql); None for a run builds recorded before it kept
     /// them.
     pub cpu: Option<Vec<CpuSample>>,
+    /// The most physical memory (footprint) the run's processes had at
+    /// once.
+    pub peak_bytes: u64,
 }
 
 impl Used {
@@ -89,12 +93,13 @@ impl Metered {
             cpu_ms: measured.cpu_ms,
             wall_ms,
             cpu: Some(measured.cpu),
+            peak_bytes: measured.peak_bytes,
         })
     }
 }
 
 /// Records that run <run> used <usage>, with the CPU time of each interval
-/// of its run (cargo_run_cpu.rs).
+/// of its run (cargo_run_cpu.rs) and its peak memory.
 pub fn record(tx: &Transaction, run: i64, usage: &RunUsage) -> Result<()> {
     tx.execute(
         "INSERT INTO builds_cargo_run_usage (run_id, repo, kind, cpu_ms, wall_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -110,6 +115,11 @@ pub fn record(tx: &Transaction, run: i64, usage: &RunUsage) -> Result<()> {
     if let Some(cpu) = &usage.used.cpu {
         crate::cargo_run_cpu::record(tx, run, cpu)?;
     }
+    tx.execute(
+        "INSERT INTO builds_cargo_run_memory (run_id, peak_bytes) VALUES (?1, ?2)",
+        params![run, crate::db::stored(usage.used.peak_bytes)?],
+    )
+    .sql()?;
     Ok(())
 }
 
