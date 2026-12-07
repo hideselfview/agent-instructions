@@ -1051,7 +1051,10 @@ fn things_of(step: &Step, kind: StepKind) -> crate::reservations::Things {
     crate::reservations::Things {
         simulator: step.simulator.is_some(),
         gradle: uses_gradle(step, kind),
-        window: step.window,
+        window: step.window.map(|access| crate::reservations::WindowUse {
+            access,
+            draws: takes_pictures(step),
+        }),
     }
 }
 

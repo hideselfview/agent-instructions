@@ -471,13 +471,23 @@ pub struct Things {
     pub simulator: bool,
     /// Whether it uses the host's Gradle daemons.
     pub gradle: bool,
-    /// How it uses the host's windows, when it opens any (window_lock.rs).
-    pub window: Option<Access>,
+    /// How it uses the host's windows, when it opens any.
+    pub window: Option<WindowUse>,
 }
 
-/// Answers whether the host of a name is the only one that can show windows
-/// now.
-pub type ShowsWindowsAlone<'a> = &'a (dyn Fn(&str) -> Result<bool> + Sync);
+/// How a job uses its host's windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowUse {
+    /// The access it takes the window lock with (window_lock.rs).
+    pub access: Access,
+    /// Whether it draws window scenes, which a host other than this Mac needs
+    /// a display for (host_display.rs `Windows`).
+    pub draws: bool,
+}
+
+/// Answers whether the host of a name is the only one that can show the
+/// windows of a job now, one that draws window scenes when the flag says so.
+pub type ShowsWindowsAlone<'a> = &'a (dyn Fn(&str, bool) -> Result<bool> + Sync);
 
 /// What a job asks for.
 pub struct Ask<'a> {
@@ -986,6 +996,32 @@ fn parse_access(word: &str) -> Option<Option<Access>> {
     }
 }
 
+/// The word after a waiting job's access word when it draws window scenes.
+const DRAWS: &str = " draws";
+
+/// How a waiting job's record writes how it uses the windows.
+fn window_word(window: Option<WindowUse>) -> String {
+    let draws = if window.is_some_and(|window| window.draws) {
+        DRAWS
+    } else {
+        ""
+    };
+    format!("{}{draws}", access_word(window.map(|window| window.access)))
+}
+
+/// The window use that <word>, `window_word`'s, names; None for a word that
+/// names none.
+fn parse_window(word: &str) -> Option<Option<WindowUse>> {
+    let (word, draws) = match word.strip_suffix(DRAWS) {
+        Some(access) => (access, true),
+        None => (word, false),
+    };
+    match parse_access(word)? {
+        Some(access) => Some(Some(WindowUse { access, draws })),
+        None => (!draws).then_some(None),
+    }
+}
+
 /// The names in <field>, a record's comma-separated list.
 fn names_in(field: &str) -> Vec<String> {
     field
@@ -1096,11 +1132,15 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    /// Whether a job that opens windows waits for <host>.
-    fn window_job_waits_for(&self, host: &str) -> bool {
-        self.waiting.iter().any(|waiter| {
-            waiter.things.window.is_some() && waiter.hosts.iter().any(|name| name == host)
-        })
+    /// Whether a job that opens windows waits for <host>, and whether one
+    /// that does draws window scenes; None when none waits.
+    fn window_jobs_waiting_for(&self, host: &str) -> Option<bool> {
+        self.waiting
+            .iter()
+            .filter(|waiter| waiter.hosts.iter().any(|name| name == host))
+            .filter_map(|waiter| waiter.things.window)
+            .map(|window| window.draws)
+            .max()
     }
 
     /// The cores reserved on each host that has a reservation. A
@@ -1317,7 +1357,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     Priority::parse(priority),
                     cores.parse(),
                     memory.parse(),
-                    parse_access(window),
+                    parse_window(window),
                 ) else {
                     fail!("{} is not a waiting job: {text:?}", path.display());
                 };
@@ -1851,11 +1891,11 @@ impl<'a> HostNow<'a> {
     /// alone; the Gradle lock, held by a stop of unused daemons; a booted
     /// device, held by a stop of unused devices (`stop_holds_booted`).
     fn waits_for(&self, things: Things) -> Things {
-        let window = things.window.filter(|access| {
+        let window = things.window.filter(|window| {
             self.held.iter().any(|held| {
-                held.named
-                    .window
-                    .is_some_and(|holds| holds == Access::Exclusive || *access == Access::Exclusive)
+                held.named.window.is_some_and(|holds| {
+                    holds == Access::Exclusive || window.access == Access::Exclusive
+                })
             })
         });
         Things {
@@ -1899,7 +1939,7 @@ fn take_things(places: &Places, ask: &Ask, now: &HostNow, memory: bool) -> Resul
     let host = now.host.host.as_str();
     let mut holds = Holds::default();
     let mut unrecorded = Vec::new();
-    if let Some(access) = ask.things.window {
+    if let Some(WindowUse { access, .. }) = ask.things.window {
         let file = places.app_window_lock_file(host);
         match crate::host_lock::try_hold(
             &file,
@@ -2457,7 +2497,9 @@ fn host_left_free<'a>(places: &Places, ask: &Ask<'a>) -> Result<Option<&'a str>>
     };
     let ledger = read(places)?;
     for capacity in ask.hosts {
-        if ledger.window_job_waits_for(&capacity.host) && shows_windows_alone(&capacity.host)? {
+        if let Some(draws) = ledger.window_jobs_waiting_for(&capacity.host)
+            && shows_windows_alone(&capacity.host, draws)?
+        {
             return Ok(Some(&capacity.host));
         }
     }
@@ -2494,7 +2536,7 @@ fn reserve_stopping_within(
             ask.memory,
             flag(ask.things.simulator),
             flag(ask.things.gradle),
-            access_word(ask.things.window),
+            window_word(ask.things.window),
             field(ask.what),
             field(ask.worktree.unwrap_or("")),
             hosts.join(",")
@@ -2531,7 +2573,7 @@ fn reserve_stopping_within(
             let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
             let ledger = read_locked(&dir, &lock)?;
             // The window job may have started since `host_left_free` read.
-            let left_free = alone.filter(|host| ledger.window_job_waits_for(host));
+            let left_free = alone.filter(|host| ledger.window_jobs_waiting_for(host).is_some());
             let mine = (ask.standing.priority, joined, pid as i32, number);
             let ahead: Vec<&Waiter> = ledger
                 .waiting
@@ -2612,7 +2654,7 @@ fn reserve_stopping_within(
                         cores,
                         tools: ask.booking.tools_with(cores),
                         uses: Use::Run { memory: ask.memory },
-                        named: holds.named(ask.things.window),
+                        named: holds.named(ask.things.window.map(|window| window.access)),
                         what: ask.what.to_string(),
                         worktree: ask.worktree.map(str::to_string),
                         from: ask.booking.from.clone(),
@@ -2818,7 +2860,7 @@ fn things_words(things: Things) -> String {
     let named: Vec<String> = [
         things.simulator.then_some("a simulator device"),
         things.gradle.then_some("the Gradle daemons"),
-        things.window.map(|access| match access {
+        things.window.map(|window| match window.access {
             Access::Shared => "the windows, shared",
             Access::Exclusive => "the windows alone",
         }),

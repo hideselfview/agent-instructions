@@ -456,6 +456,12 @@ fn the_host_of_the_checkouts_last_run_takes_the_run_while_it_fits() {
 /// Two hosts with a checkout's warm run on m1: m1's screen is unlocked, and
 /// this Mac's is unlocked too unless <locked_here>.
 fn screens(name: &str, locked_here: bool) -> Remote {
+    screens_with_lid(name, locked_here, "No")
+}
+
+/// `screens`, with m1's lid closed and no other display when <closed> is
+/// `Yes`.
+fn screens_with_lid(name: &str, locked_here: bool, closed: &str) -> Remote {
     let (r, _main, _side) = remote(name, true, RECORDING_BUILDS);
     two_hosts(&r.scratch.places());
     let here = if locked_here { "Yes" } else { "No" };
@@ -463,13 +469,14 @@ fn screens(name: &str, locked_here: bool) -> Remote {
     r.scratch.stand_in(
         "ioreg",
         &format!(
-            "case \"$*\" in *AppleClamshellState*) echo '\"AppleClamshellState\" = No'; exit;; esac\nif [ \"$HOME\" = '{home}' ]; then echo '\"IOConsoleLocked\" = No'; else echo '\"IOConsoleLocked\" = {here}'; fi",
+            "case \"$*\" in *AppleClamshellState*) if [ \"$HOME\" = '{home}' ]; then echo '\"AppleClamshellState\" = {closed}'; else echo '\"AppleClamshellState\" = No'; fi; exit;; esac\nif [ \"$HOME\" = '{home}' ]; then echo '\"IOConsoleLocked\" = No'; else echo '\"IOConsoleLocked\" = {here}'; fi",
             home = r.home.display()
         ),
     );
     r.scratch
         .stand_in("lsappinfo", r#"echo '"LSDisplayName"="Terminal" "pid"=1'"#);
     r.scratch.stand_in("osascript", "exit 0");
+    r.scratch.stand_in("system_profiler", "exit 0");
     r.scratch.stand_in("pgrep", "exit 1");
     r.scratch.stand_in(
         "automationmodetool",
@@ -524,6 +531,13 @@ fn a_warm_run_stays_on_the_only_window_host_when_no_other_host_has_room() {
     window_job_waits_for_m1(&r);
     let _full = fill(&r.scratch.places(), "local", Host::local().cores);
     assert_eq!(warm_on_m1(&r), "m1");
+}
+
+#[test]
+fn a_closed_lid_leaves_a_host_able_to_run_a_window_job_that_draws_nothing() {
+    let r = screens_with_lid("place-window-lid", true, "Yes");
+    window_job_waits_for_m1(&r);
+    assert_eq!(warm_on_m1(&r), "local");
 }
 
 #[test]

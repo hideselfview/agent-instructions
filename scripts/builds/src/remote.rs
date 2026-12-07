@@ -1450,7 +1450,11 @@ pub fn pick_host(
     let window = candidates
         .iter()
         .all(|(_, probe)| probe.platform.os == Os::Mac)
-        .then_some(crate::host_lock::Access::Exclusive);
+        .then_some(crate::reservations::WindowUse {
+            access: crate::host_lock::Access::Exclusive,
+            // builds cannot tell whether the command draws.
+            draws: false,
+        });
     let reservation = crate::cargo_place::reserve_among(
         places,
         ssh,

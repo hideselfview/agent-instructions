@@ -550,6 +550,9 @@ pub fn choose(
             )
         })
         .collect();
+    let alone = macs.as_ref().map(|macs| {
+        move |name: &str, draws: bool| shows_windows_alone(places, ssh, macs, name, draws)
+    });
     let reserved = reserve_among(
         places,
         ssh,
@@ -558,7 +561,9 @@ pub fn choose(
         (placing.booking, reservations::Things::default()),
         (
             preferred,
-            Some(&|name| shows_windows_alone(places, ssh, &macs, name)),
+            alone
+                .as_ref()
+                .map(|alone| alone as reservations::ShowsWindowsAlone),
         ),
         say,
     )?;
@@ -645,9 +650,9 @@ struct Candidates {
     /// What the command's note says of the choice: what each host has, and why
     /// the others cannot take it.
     why: String,
-    /// The Macs that answered, whether or not they can take the command, when
-    /// it may go to more than one host.
-    macs: Vec<Host>,
+    /// The Macs that answered, whether or not they can take the command; None
+    /// for a command that may run on one host only, which asks none.
+    macs: Option<Vec<Host>>,
 }
 
 impl Candidates {
@@ -656,14 +661,20 @@ impl Candidates {
         Candidates {
             hosts: vec![(host, probe)],
             why,
-            macs: Vec::new(),
+            macs: None,
         }
     }
 }
 
-/// Whether <name>, one of <macs>, can show windows while none of the others
-/// can.
-fn shows_windows_alone(places: &Places, ssh: &Ssh, macs: &[Host], name: &str) -> Result<bool> {
+/// Whether <name>, one of <macs>, can show the windows of a job, one that
+/// <draws> window scenes or not, while none of the others can.
+fn shows_windows_alone(
+    places: &Places,
+    ssh: &Ssh,
+    macs: &[Host],
+    name: &str,
+    draws: bool,
+) -> Result<bool> {
     // A Mac whose Xcode cannot start, or whose UI tests time out, runs no
     // window step of the mac lane (host_display.rs `MoveReason`).
     let refusing = host::refusing_builds_of(places, crate::lane::Lane::MAC)?;
@@ -672,7 +683,7 @@ fn shows_windows_alone(places: &Places, ssh: &Ssh, macs: &[Host], name: &str) ->
             return false;
         }
         let windows = crate::host_display::Windows {
-            draws: true,
+            draws,
             drives_ui: true,
         }
         .on(mac.target.is_some());
@@ -740,7 +751,7 @@ fn candidates(places: &Places, ssh: &Ssh, floor_kib: u64, placing: &Placing) -> 
     }
     let mut kept_off = Vec::new();
     let answers = host::probe_all(places, ssh, hosts);
-    let macs = answers
+    let macs: Vec<Host> = answers
         .iter()
         .filter(|(_, probe)| {
             probe
@@ -792,7 +803,7 @@ fn candidates(places: &Places, ssh: &Ssh, floor_kib: u64, placing: &Placing) -> 
     Ok(Candidates {
         hosts: taken,
         why,
-        macs,
+        macs: Some(macs),
     })
 }
 

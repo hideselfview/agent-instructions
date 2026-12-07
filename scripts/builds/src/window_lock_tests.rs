@@ -63,7 +63,10 @@ fn window(
             busy_at_most: None,
             memory: 0,
             things: Things {
-                window: Some(access),
+                window: Some(crate::reservations::WindowUse {
+                    access,
+                    draws: false,
+                }),
                 ..Things::default()
             },
             standing: crate::reservations::Standing::waits(crate::reservations::Priority::Normal),
@@ -103,7 +106,10 @@ fn window_step(held: &crate::lock::Held, step: &str) -> Reservation {
         job: Job::Xcodebuild,
         booking: &crate::testing::booking(),
         things: Things {
-            window: Some(Access::Exclusive),
+            window: Some(crate::reservations::WindowUse {
+                access: Access::Exclusive,
+                draws: false,
+            }),
             ..Things::default()
         },
     })

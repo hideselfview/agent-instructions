@@ -750,7 +750,10 @@ fn the_memory_of_running_devices_keeps_a_second_device_waiting() {
 fn alone(hosts: &[Capacity]) -> Ask<'_> {
     Ask {
         things: Things {
-            window: Some(Access::Exclusive),
+            window: Some(WindowUse {
+                access: Access::Exclusive,
+                draws: false,
+            }),
             ..Things::default()
         },
         ..ask(Job::Xcodebuild, hosts, None)
@@ -823,7 +826,10 @@ fn a_later_job_passes_a_window_waiter_only_while_the_waiter_keeps_its_room() {
         cores: JOB_CORES,
         memory: 4 * GB,
         things: Things {
-            window: Some(Access::Exclusive),
+            window: Some(WindowUse {
+                access: Access::Exclusive,
+                draws: false,
+            }),
             ..Things::default()
         },
         hosts: vec!["mac".to_string()],
@@ -872,7 +878,10 @@ fn a_job_waits_for_a_lock_held_outside_the_record_until_it_frees() {
     // the lock.
     let (waiter, started) = start_waiting(&places, &hosts, |hosts| Ask {
         things: Things {
-            window: Some(Access::Shared),
+            window: Some(WindowUse {
+                access: Access::Shared,
+                draws: false,
+            }),
             ..Things::default()
         },
         ..ask(Job::Xcodebuild, hosts, None)
@@ -1552,7 +1561,10 @@ fn a_job_runs_5_below_its_starter_and_the_persons_job_is_left_as_it_is() {
 fn windows_run(hosts: &[Capacity]) -> Ask<'_> {
     Ask {
         things: Things {
-            window: Some(Access::Exclusive),
+            window: Some(WindowUse {
+                access: Access::Exclusive,
+                draws: false,
+            }),
             ..Things::default()
         },
         ..ask(Job::Xcodebuild, hosts, None)
@@ -1746,7 +1758,10 @@ fn a_job_short_of_memory_lets_a_simulator_step_use_an_idle_device_before_one_shu
     let window_step = Waiter {
         things: Things {
             simulator: true,
-            window: Some(Access::Exclusive),
+            window: Some(WindowUse {
+                access: Access::Exclusive,
+                draws: false,
+            }),
             ..Things::default()
         },
         ..step.clone()
