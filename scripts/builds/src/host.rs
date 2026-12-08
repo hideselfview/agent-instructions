@@ -750,8 +750,6 @@ impl AppRefusal {
     }
 }
 
-/// The records of hosts that refuse <lane>'s app builds
-/// (`AppFault::refuses`), so the lane runs on another host.
 /// The folders of the records `refusing_builds_of` reads, each made when
 /// missing, so a wait can watch them.
 pub fn app_refusal_dirs(places: &Places) -> Result<Vec<PathBuf>> {
@@ -766,6 +764,8 @@ pub fn app_refusal_dirs(places: &Places) -> Result<Vec<PathBuf>> {
         .collect()
 }
 
+/// The records of hosts that refuse <lane>'s app builds
+/// (`AppFault::refuses`), so the lane runs on another host.
 pub fn refusing_builds_of(places: &Places, lane: crate::lane::Lane) -> Result<Vec<AppRefusal>> {
     Ok(refusals(places)?
         .into_iter()
