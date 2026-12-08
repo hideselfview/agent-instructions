@@ -66,12 +66,17 @@
 //!
 //! Waiting jobs go by priority (`Priority`: the person's builds, then those of
 //! items placed first, then the rest), and within a priority in the order they
-//! began to wait, for each host: a job takes no host that a job ahead of it
-//! waits for, unless that job waits there only for a thing another
-//! reservation holds that the later job does not use, and keeps its cores
-//! and memory there with the later job running (`HostNow::kept_by`). A
-//! running job keeps what it got, unless a person's job (`Ask::person`)
-//! needs its cores.
+//! began to wait, for each host (`HostNow::kept_by`). Under `Rule::LIVE`, a
+//! job ahead keeps a later job off a host only while it has room there itself
+//! and waits there for no thing another reservation holds that the later job
+//! does not use: jobs that fit start in line order, a job ahead that lacks
+//! room on a host keeps no later job that fits there waiting, and the jobs
+//! that want a held thing, such as the windows, take it in line order. A rule that
+//! only a replay tries (`Rule::line_keeps_hosts`) keeps a later job off every
+//! host that a job ahead of it waits for, unless that job waits there only
+//! for a thing the later job does not use and keeps its cores and memory
+//! there with the later job running. A running job keeps what it got, unless
+//! a person's job (`Ask::person`) needs its cores.
 //!
 //! A person's job starts at once, with the cores its booking says, even when
 //! no host has them free, whatever the memory, and while builds is paused. It
