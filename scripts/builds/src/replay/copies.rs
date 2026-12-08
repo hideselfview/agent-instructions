@@ -33,8 +33,7 @@ impl Copies {
             dir,
             stores: Vec::new(),
         };
-        let live = crate::lists::store::database_paths(places)?;
-        for (at, store) in live.iter().filter(|store| store.is_file()).enumerate() {
+        for (at, store) in crate::bookings::stores(places)?.iter().enumerate() {
             let copy = copies.dir.join(format!("{at}.sqlite"));
             crate::db::copy_store(store, &copy)?;
             crate::migrate::move_store(&copy)?;
