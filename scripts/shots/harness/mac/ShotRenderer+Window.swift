@@ -102,11 +102,18 @@ extension ShotRenderer {
             }
     }
 
-    /// Which view holds the keyboard in `window` when the scene is taken, so
-    /// a field that draws focused is explained by the log.
+    /// Which view holds the keyboard in `window` when the scene is taken, and
+    /// which windows are key and main then, so a field that draws focused
+    /// and a frame that draws active or inactive are explained by the log.
     static func logFocus(of window: NSWindow, scene: ShotScene) {
+        func named(_ window: NSWindow?) -> String {
+            window.map { "\($0.className) \($0.windowNumber)" } ?? "none"
+        }
+        let app = NSApplication.shared
         logger.info(
-            "scene \(scene.id) first responder \(String(describing: window.firstResponder)) key \(window.isKeyWindow)"
+            "scene \(scene.id) first responder \(String(describing: window.firstResponder)) key \(window.isKeyWindow) "
+                + "main \(window.isMainWindow); window \(named(window)), key window \(named(app.keyWindow)), "
+                + "main window \(named(app.mainWindow))"
         )
     }
 
@@ -253,6 +260,7 @@ extension ShotRenderer {
         do {
             try await shownOnScreen([window] + drawn + overlays, scene: scene)
             try await hideCarets(in: shown, scene: scene)
+            logFocus(of: window, scene: scene)
             return try await windowPNG(
                 id(window),
                 sheets: drawn.map(id),

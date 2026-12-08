@@ -155,7 +155,6 @@ enum ShotRenderer {
             if !windowScene.inactive {
                 try await becomeKey(window, dressing: dressing, scene: scene)
             }
-            logFocus(of: window, scene: scene)
             pixels = try await windowPNG(
                 of: window,
                 panels: panels,
