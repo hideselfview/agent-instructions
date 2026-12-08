@@ -1078,6 +1078,7 @@ fn run_here(
 ) -> Result<Exited> {
     // Held until cargo has exited and the recorder has read its last line.
     let guard = crate::units::hold_guard(places, checkout)?;
+    let started = crate::stuck::now_seconds();
     let metered = measure
         .map(crate::cargo_run_usage::Metered::start)
         .transpose()?;
@@ -1136,6 +1137,7 @@ fn run_here(
     let status = child.wait().context(|| "waiting for cargo".to_string())?;
     let lock_wait = relay.map(|relay| relay.join().expect("the relay does not panic"));
     drop(guard);
+    forget_unused_copies(places, checkout, subcommand, started);
     let used = finished(metered);
     // cargo and the recorder print their own failures.
     let recorded = match recorded {
@@ -1156,6 +1158,37 @@ fn run_here(
         used,
         units: crate::cargo_run_unit::read_from(watch, None),
     })
+}
+
+/// Counts the run of cargo's <subcommand> that began at <started> in
+/// <checkout> and deletes the build copies no kind of run used lately
+/// (units/runs.rs), in a worktree that is no app checkout: an app checkout's
+/// builds delete them (units/room.rs). A failure is said on stderr and never
+/// changes how the run ended.
+fn forget_unused_copies(
+    places: &Places,
+    checkout: Option<&Checkout>,
+    subcommand: &[String],
+    started: i64,
+) {
+    let Some(checkout) = checkout else { return };
+    if !crate::units::runs::compiles(subcommand) {
+        return;
+    }
+    let done = checkout.app_lane(places).and_then(|lane| {
+        if lane.is_some() {
+            return Ok(None);
+        }
+        crate::units::runs::after_run(places, checkout, &subcommand.join(" "), started)
+    });
+    match done {
+        Ok(Some(said)) => crate::output::note(said),
+        Ok(None) => {}
+        Err(error) => crate::output::note(format!(
+            "builds could not delete the build copies no recent run used: {}",
+            error.text()
+        )),
+    }
 }
 
 /// The cores a run inherits from the step or the host's job that started it,

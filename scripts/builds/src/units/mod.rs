@@ -29,6 +29,7 @@ pub mod git_checkouts;
 pub mod other_checkouts;
 pub mod record;
 pub mod room;
+pub mod runs;
 pub mod unit;
 
 use std::fs::File;

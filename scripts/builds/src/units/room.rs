@@ -113,9 +113,9 @@ pub struct Folder {
 
 /// One build copy that room-making may delete: its paths and when a build
 /// last used it.
-struct Copy {
+pub(super) struct Copy {
     paths: Vec<PathBuf>,
-    used: i64,
+    pub(super) used: i64,
 }
 
 /// The build copies in <folder>'s profile folders, the one no build used for
@@ -155,7 +155,10 @@ enum Made {
 /// Deletes <folder>'s build copies, the one no build used for longest first,
 /// while <more> says to go on, given the next copy and the KiB deleted so
 /// far. Returns how many it deleted and the KiB they took.
-fn delete_copies(folder: &Path, mut more: impl FnMut(&Copy, u64) -> bool) -> Result<(usize, u64)> {
+pub(super) fn delete_copies(
+    folder: &Path,
+    mut more: impl FnMut(&Copy, u64) -> bool,
+) -> Result<(usize, u64)> {
     let (mut count, mut freed) = (0, 0);
     for copy in copies_in(folder)? {
         if !more(&copy, freed) {
