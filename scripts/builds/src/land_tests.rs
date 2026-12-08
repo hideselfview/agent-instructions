@@ -1787,7 +1787,10 @@ fn an_install_that_moves_the_store_waits_until_the_landing_records_its_run() {
             let say = &mut |line: String| {
                 let _ = events.send(line);
             };
-            let closed = begin(&places, say).unwrap().close(false, say).unwrap();
+            let closed = begin(&places, say)
+                .unwrap()
+                .close(false, &|_| (), say)
+                .unwrap();
             let (landed, _) = landings_and_stamp(&database);
             let conn = rusqlite::Connection::open(&database).unwrap();
             conn.pragma_update(None, "user_version", NEWER_STAMP)

@@ -40,7 +40,10 @@ fn closing(places: &Places) -> (std::thread::JoinHandle<Closed>, Receiver<Event>
     let places = places.clone();
     let closer = std::thread::spawn(move || {
         let say = &mut |line| events.send(Event::Said(line)).unwrap();
-        let closed = begin(&places, say).unwrap().close(false, say).unwrap();
+        let closed = begin(&places, say)
+            .unwrap()
+            .close(false, &|_| (), say)
+            .unwrap();
         events.send(Event::Done(true)).unwrap();
         closed
     });
@@ -150,7 +153,12 @@ fn while_install_waits_for_a_command_use_connections_still_open_and_install_wait
     // files.
     let mut lines = Vec::new();
     let say = &mut |line| lines.push(line);
-    drop(begin(&places, say).unwrap().close(false, say).unwrap());
+    drop(
+        begin(&places, say)
+            .unwrap()
+            .close(false, &|_| (), say)
+            .unwrap(),
+    );
     assert!(lines.is_empty(), "{lines:?}");
     assert_eq!(count(&Kind::Command.uses(&places)), 0);
     assert_eq!(count(&Kind::Connection.uses(&places)), 0);
@@ -189,7 +197,11 @@ fn a_second_install_waits_for_the_first() {
     );
     drop(first);
     assert_eq!(next(&events), Event::Done(true));
-    let closed = install.join().unwrap().close(false, quiet).unwrap();
+    let closed = install
+        .join()
+        .unwrap()
+        .close(false, &|_| (), quiet)
+        .unwrap();
     let (install, events) = second(&places);
     assert_eq!(
         next(&events),
@@ -214,7 +226,10 @@ fn the_file_of_a_use_whose_process_died_holds_no_install() {
     }
     let mut said = Vec::new();
     let say = &mut |line| said.push(line);
-    let closed = begin(&places, say).unwrap().close(false, say).unwrap();
+    let closed = begin(&places, say)
+        .unwrap()
+        .close(false, &|_| (), say)
+        .unwrap();
     assert!(said.is_empty(), "{said:?}");
     assert_eq!(count(&Kind::Command.uses(&places)), 0);
     assert_eq!(count(&Kind::Connection.uses(&places)), 0);
@@ -243,7 +258,7 @@ fn a_held_use_sees_an_install_that_ran_before_it_took_it() {
     drop(
         begin(&places, &mut |_| {})
             .unwrap()
-            .close(false, &mut |_| {})
+            .close(false, &|_| (), &mut |_| {})
             .unwrap(),
     );
     let held = waiting.hold().unwrap();
@@ -272,7 +287,12 @@ fn an_install_waits_for_no_app_build_lane() {
     .unwrap();
     let mut said = Vec::new();
     let say = &mut |line| said.push(line);
-    drop(begin(&places, say).unwrap().close(false, say).unwrap());
+    drop(
+        begin(&places, say)
+            .unwrap()
+            .close(false, &|_| (), say)
+            .unwrap(),
+    );
     assert!(said.is_empty(), "install waited for the lane: {said:?}");
     assert!(building.install_ran().unwrap());
 }
@@ -606,7 +626,17 @@ fn a_format_install_waits_for_a_running_lane_and_not_a_queued_one() {
         let installing = places.clone();
         let install = std::thread::spawn(move || {
             let say = &mut |line| events.send(Event::Said(line)).unwrap();
-            let closed = begin(&installing, say).unwrap().close(true, say).unwrap();
+            let woken = std::cell::RefCell::new(Vec::new());
+            let wake = |pid| woken.borrow_mut().push(pid);
+            let closed = begin(&installing, say)
+                .unwrap()
+                .close(true, &wake, say)
+                .unwrap();
+            assert_eq!(
+                woken.into_inner(),
+                [31],
+                "the install wakes the running lane, and the queued one holds no use"
+            );
             events.send(Event::Done(true)).unwrap();
             closed
         });
@@ -659,7 +689,10 @@ fn a_lane_keeps_the_use_of_the_round_that_took_its_checkout() {
         let installing = places.clone();
         let install = std::thread::spawn(move || {
             let say = &mut |line| events.send(Event::Said(line)).unwrap();
-            let closed = begin(&installing, say).unwrap().close(true, say).unwrap();
+            let closed = begin(&installing, say)
+                .unwrap()
+                .close(true, &|_| (), say)
+                .unwrap();
             events.send(Event::Done(true)).unwrap();
             drop(closed);
         });
@@ -725,7 +758,10 @@ fn a_format_install_holds_no_command_but_a_lane_while_a_lane_runs() {
         let places = places.clone();
         std::thread::spawn(move || {
             let say = &mut |line| events.send(Event::Said(line)).unwrap();
-            let closed = begin(&places, say).unwrap().close(true, say).unwrap();
+            let closed = begin(&places, say)
+                .unwrap()
+                .close(true, &|_| (), say)
+                .unwrap();
             // The install moves the state to another format.
             std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
             events.send(Event::Done(true)).unwrap();

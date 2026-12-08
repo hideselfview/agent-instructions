@@ -96,6 +96,12 @@ static QUEUED: AtomicBool = AtomicBool::new(false);
 static STOPPED: AtomicBool = AtomicBool::new(false);
 /// The stop signal this process got (`STOP_SIGNALS`); 0 before it got one.
 static STOP_SIGNAL: AtomicI32 = AtomicI32::new(0);
+/// Whether this process waits for a host's display to change now
+/// (`wait_for_display`), a wait that an install's wake ends.
+static DISPLAY_WAIT: AtomicBool = AtomicBool::new(false);
+/// Whether an install that changes the format woke this lane
+/// (`wake_for_install`) since its hold last read the lanes gate.
+static INSTALL_WOKE: AtomicBool = AtomicBool::new(false);
 
 /// The signals that end a build: whoever started it, a terminal or a
 /// supervisor wants it to stop.
@@ -189,6 +195,39 @@ extern "C" fn stop(_: libc::c_int) {
     }
     STOPPED.store(true, Ordering::SeqCst);
     pass_on(libc::SIGTERM);
+}
+
+/// `install_gate::LANES_WAKE`: an install that changes the format closed the
+/// lanes gate and waits for this lane. A lane that waits for a host's display
+/// ends that wait, so its hold reads the gate at once (`Held::hold_display`);
+/// a lane that runs a step goes on, and only records the wake.
+extern "C" fn wake_for_install(_: libc::c_int) {
+    INSTALL_WOKE.store(true, Ordering::SeqCst);
+    if DISPLAY_WAIT.load(Ordering::SeqCst) {
+        let group = GROUP.load(Ordering::SeqCst);
+        if group > 0 {
+            // kill is async-signal-safe.
+            unsafe { libc::kill(-group, libc::SIGTERM) };
+        }
+    }
+}
+
+/// Runs <start>, a wait for a host's display to change, in a group of its
+/// own as `run_in_group` does, ending it when an install that changes the
+/// format wakes this lane (`wake_for_install`): the wait then says
+/// `Ran::Finished`, and the hold reads the display and the lanes gate again.
+pub fn wait_for_display(start: Command, command: &str) -> Result<Ran> {
+    DISPLAY_WAIT.store(true, Ordering::SeqCst);
+    let ran = run_in_group(start, command);
+    DISPLAY_WAIT.store(false, Ordering::SeqCst);
+    match ran {
+        Err(Fail::Exit(code))
+            if code == 128 + libc::SIGTERM && INSTALL_WOKE.load(Ordering::SeqCst) =>
+        {
+            Ok(Ran::Finished)
+        }
+        ran => ran,
+    }
 }
 
 /// Records <signal>, which a wait's kqueue reported (lock_wake.rs), as its
@@ -484,6 +523,9 @@ impl Held {
             &host,
             windows,
             &|| {
+                // A wake that comes after this finds the gate closed at the
+                // next reading, since the install closes the gate first.
+                INSTALL_WOKE.store(false, Ordering::SeqCst);
                 if self.lane_use
                     && crate::install_gate::waits_for_lanes(&self.places)
                         .map_err(|error| error.text())?
@@ -2114,6 +2156,18 @@ fn take_in(
             std::io::Error::last_os_error()
         );
     }
+    if unsafe {
+        libc::signal(
+            crate::install_gate::LANES_WAKE,
+            wake_for_install as *const () as libc::sighandler_t,
+        )
+    } == libc::SIG_ERR
+    {
+        fail!(
+            "installing the install wake's handler: {}",
+            std::io::Error::last_os_error()
+        );
+    }
     STOPPED.store(false, Ordering::SeqCst);
     QUEUED.store(true, Ordering::SeqCst);
     let queue = Queue::of(places, repo, lane);
@@ -2532,8 +2586,11 @@ fn run_group(
         copies += 1;
     }
     drop(output_done);
-    // A stop that came before the group was known stops it now.
-    if STOPPED.load(Ordering::SeqCst) {
+    // A stop that came before the group was known stops it now, and so
+    // does an install's wake of a wait for a host's display.
+    if STOPPED.load(Ordering::SeqCst)
+        || (DISPLAY_WAIT.load(Ordering::SeqCst) && INSTALL_WOKE.load(Ordering::SeqCst))
+    {
         unsafe { libc::kill(-group, libc::SIGTERM) };
     }
     if let Some(signal) = stop_signal() {

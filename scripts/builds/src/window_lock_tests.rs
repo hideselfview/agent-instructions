@@ -710,17 +710,15 @@ fn a_window_step_stays_when_the_other_host_has_no_free_checkout() {
 
 /// A program in place of ssh that answers a host probe with no load and, to
 /// a reading of the display, says the lid is closed with no display, with the
-/// screen unlocked and Terminal in front. Its first wait for the display to
-/// change writes a line to the FIFO <waiting>, which the lane starts only once
-/// it has recorded its hold, and each wait returns soon after, as the real
-/// wait does once its time is up.
+/// screen unlocked and Terminal in front. Its wait for the display to change
+/// writes a line to the FIFO <waiting>, which the lane starts only once it has
+/// recorded its hold, then waits for ten minutes, longer than the real wait,
+/// so that only a wake ends it before the test's time runs out.
 fn lid_stays_closed_ssh(dir: &std::path::Path, waiting: &std::path::Path) -> Ssh {
-    let said = dir.join("said");
     crate::testing::ssh_program(
         dir,
         &format!(
-            "case \"$*\" in\n*PPID*) if [ ! -e '{said}' ]; then touch '{said}'; echo held > '{waiting}'; fi; sleep 0.05 ;;\n*AppleClamshellState*)\n  echo lid=closed; echo screens=0\n  echo 'screen_locked=\"IOConsoleLocked\" = No'\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  echo login_dialogs=\n  echo \"ui_automation=This device DOES NOT REQUIRE user authentication to enable Automation Mode.\"\n  echo alerts= ;;\n*) {probe} ;;\nesac\n",
-            said = said.display(),
+            "case \"$*\" in\n*PPID*) echo held > '{waiting}'; sleep 600 ;;\n*AppleClamshellState*)\n  echo lid=closed; echo screens=0\n  echo 'screen_locked=\"IOConsoleLocked\" = No'\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  echo login_dialogs=\n  echo \"ui_automation=This device DOES NOT REQUIRE user authentication to enable Automation Mode.\"\n  echo alerts= ;;\n*) {probe} ;;\nesac\n",
             waiting = waiting.display(),
             probe = crate::testing::probe_answer("0.00")
         ),
@@ -728,9 +726,9 @@ fn lid_stays_closed_ssh(dir: &std::path::Path, waiting: &std::path::Path) -> Ssh
 }
 
 /// An install that changes the format waits for no lane that holds a window
-/// step for a person: the lane lets its checkout go, the install moves the
-/// state while the lane waits at the gate with no checkout, and the lane then
-/// takes a checkout again.
+/// step for a person: it wakes the lane, which ends its wait for the display
+/// and lets its checkout go, the install moves the state while the lane waits
+/// at the gate with no checkout, and the lane then takes a checkout again.
 #[test]
 fn an_install_that_changes_the_format_goes_on_while_a_build_waits_for_windows() {
     let scratch = Scratch::new("window-install");
@@ -745,9 +743,11 @@ fn an_install_that_changes_the_format_goes_on_while_a_build_waits_for_windows() 
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     let ssh = lid_stays_closed_ssh(&scratch.dir.join("ssh"), &waiting);
     crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
+    // The install wakes the lane by its pid: this process's.
+    let pid = std::process::id();
     let lane = match crate::install_gate::enter_lane(
         places.clone(),
-        21,
+        pid,
         "app-build demo --lane mac",
         "10:00:00",
     )
@@ -794,7 +794,9 @@ fn an_install_that_changes_the_format_goes_on_while_a_build_waits_for_windows() 
         scope.spawn(move || {
             let installing = crate::install_gate::begin(&install_places, &mut |_| ()).unwrap();
             let closed = installing
-                .close(true, &mut |line| told.send(line).unwrap())
+                .close(true, &crate::install_gate::wake_lane, &mut |line| {
+                    told.send(line).unwrap()
+                })
                 .unwrap();
             told.send("closed".to_string()).unwrap();
             opens.recv().unwrap();
@@ -802,7 +804,7 @@ fn an_install_that_changes_the_format_goes_on_while_a_build_waits_for_windows() 
         });
         assert_eq!(
             heard.recv_timeout(Duration::from_secs(10)).unwrap(),
-            "waiting for process 21, builds app-build demo --lane mac, since 10:00:00"
+            format!("waiting for process {pid}, builds app-build demo --lane mac, since 10:00:00")
         );
         assert_eq!(
             heard.recv_timeout(Duration::from_secs(10)).unwrap(),

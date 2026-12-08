@@ -408,7 +408,7 @@ pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(Strin
     if crate::install_gate::has_this_format(places)? {
         return Ok(());
     }
-    let closed = installing.close(true, say)?;
+    let closed = installing.close(true, &crate::install_gate::wake_lane, say)?;
     crate::install_gate::stamp_this_format(places)?;
     drop(closed);
     Ok(())
@@ -464,7 +464,7 @@ fn replace_program(
     // waits for each app build lane and job only when it changes the format
     // of the stored state, and for the lanes first, while every other command
     // runs on the earlier builds (install_gate.rs `Installing::close`).
-    let closed = installing.close(!keeps_format, say)?;
+    let closed = installing.close(!keeps_format, &crate::install_gate::wake_lane, say)?;
     crate::migrate::migrate_stores(places)?;
     if !keeps_format {
         crate::queue::drop_waiters_for_format_change(places)?;
@@ -854,16 +854,18 @@ mod tests {
     #[test]
     fn an_install_that_changes_the_format_waits_for_a_running_lane() {
         let (_scratch, places) = places_with_current_stores("install-format-changes");
-        let held = lane(&places, 21);
+        // The install wakes the lane by its pid (`install_gate::wake_lane`):
+        // this process's, whose signal does nothing.
+        let pid = std::process::id();
+        let held = lane(&places, pid);
         std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
         assert!(!crate::install_gate::has_this_format(&places).unwrap());
         let (install, events) = installing(&places);
         assert_eq!(
             next(&events),
-            Event::Said(
-                "waiting for process 21, builds app-build demo --lane mac, since 10:00:00"
-                    .to_string()
-            )
+            Event::Said(format!(
+                "waiting for process {pid}, builds app-build demo --lane mac, since 10:00:00"
+            ))
         );
         drop(held);
         assert_eq!(next(&events), Event::Put);

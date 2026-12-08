@@ -639,9 +639,10 @@ done"#
 
 /// Blocks until <host>'s display reading differs from <seen>
 /// (`wait_script`); stops early, with `Ran::Stopped`, when a takeover stops
-/// the build.
+/// the build, and with `Ran::Finished` when an install wakes the lane
+/// (lock.rs `wait_for_display`).
 pub fn wait(ssh: &Ssh, host: &Host, seen: &Reading) -> Result<Ran> {
-    crate::lock::run_in_group(
+    crate::lock::wait_for_display(
         command_at(ssh, host, &wait_script(POLL_SECONDS, seen), Terminal::None)?,
         "waiting for the display to change",
     )

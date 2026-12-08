@@ -63,9 +63,10 @@
 //! lane's use, since a lane's step can run for an hour: meanwhile every
 //! command but a lane starts and runs on the earlier builds and format, and
 //! a lane waits. A lane that holds a step because its host cannot show
-//! windows waits for a person, not for its own work, so it lets its checkout
-//! go once it sees the lanes gate closed (lock.rs `Held::hold_display`) and
-//! waits at the gate as a queued lane does. Once no lane holds a checkout, it
+//! windows waits for a person, not for its own work: install wakes each lane
+//! once it has closed the lanes gate (`LANES_WAKE`), and a held lane then
+//! lets its checkout go (lock.rs `Held::hold_display`) and waits at the gate
+//! as a queued lane does. Once no lane holds a checkout, it
 //! closes the commands gate
 //! as any install does, then the state gate, before the connections gate,
 //! waits for every state use, and takes each lane that waits in its queue
@@ -1000,6 +1001,26 @@ pub fn waits_for_lanes(places: &Places) -> Result<bool> {
     gate_closed(&Kind::Lane.gate(places))
 }
 
+/// The signal an install that changes the format sends each lane that holds
+/// a use once it has closed the lanes gate (`wake_lane`), so that a lane that
+/// waits for a host's display reads the gate at once (lock.rs
+/// `wake_for_install`). Its default action is to do nothing, so a lane of an
+/// earlier builds, which has no handler for it, goes on as it was.
+pub const LANES_WAKE: libc::c_int = libc::SIGURG;
+
+/// Sends <pid>, a lane that holds a use, `LANES_WAKE`. A lane that ended
+/// meanwhile needs no wake.
+pub fn wake_lane(pid: i32) {
+    if unsafe { libc::kill(pid, LANES_WAKE) } != 0 {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::ESRCH) {
+            crate::output::note(format!(
+                "could not wake lane process {pid} to read the lanes gate: {error}; it reads the gate at its next reading of its host's display"
+            ));
+        }
+    }
+}
+
 /// Whether some process holds the lock of the gate or lock file at <path>
 /// exclusively. Asks for a shared lock without waiting and lets it go at
 /// once, so it takes no use and holds up no install.
@@ -1076,8 +1097,9 @@ impl Installing {
         Ok(())
     }
 
-    /// When <changes_format>, closes the lanes gate and waits for every
-    /// lane's use first, with every other gate open: hook runs, reviews,
+    /// When <changes_format>, closes the lanes gate, gives <wake_lane> the
+    /// pid of each lane that holds a use, and waits for every lane's use
+    /// first, with every other gate open: hook runs, reviews,
     /// landings and every other command start and run on the earlier builds
     /// while a lane's step runs, and only a new lane waits. Then closes the
     /// commands gate and waits for every command use, then, when
@@ -1086,10 +1108,18 @@ impl Installing {
     /// telling <say> each use it waits on; then counts one more install. The
     /// state uses come before the connection uses because a command that
     /// holds a state use opens connections while it runs.
-    pub fn close(self, changes_format: bool, say: &mut dyn FnMut(String)) -> Result<Closed> {
+    pub fn close(
+        self,
+        changes_format: bool,
+        wake_lane: &dyn Fn(i32),
+        say: &mut dyn FnMut(String),
+    ) -> Result<Closed> {
         let mut gates = Vec::new();
         if changes_format {
             gates.push(close_gate(&self.places, Kind::Lane)?);
+            for pid in held_pids(&Kind::Lane.uses(&self.places))? {
+                wake_lane(pid);
+            }
             wait_for_uses(&self.places, Kind::Lane, say)?;
         }
         gates.push(close_gate(&self.places, Kind::Command)?);

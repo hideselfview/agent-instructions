@@ -1990,9 +1990,8 @@ INSTALLING
       that starts meanwhile waits for it: hook runs, reviews, landings and
       every other command go on with the earlier builds. A lane that holds a
       step because its host cannot show windows waits for you, not for its
-      work: at its next reading of the host's display, which it makes at
-      least once a minute, it lets its checkout go and waits for the install
-      as a queued lane does. Once no lane runs a
+      work: the install wakes it, and it lets its checkout go at once and
+      waits for the install as a queued lane does. Once no lane runs a
       step, it waits as above, and for each cargo run and remote run too,
       and a process that starts meanwhile waits for it; an install that
       keeps the format waits for none of them. A lane or a `builds lock` that waits in

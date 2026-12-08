@@ -51,7 +51,7 @@ fn a_passing_run_reaches_the_installed_builds_after_its_project_schema_moves() {
     let quiet = &mut |line| panic!("install waited for the app build: {line}");
     let closed = install_gate::begin(&places, quiet)
         .unwrap()
-        .close(false, quiet)
+        .close(false, &|_| (), quiet)
         .unwrap();
     let mut conn = rusqlite::Connection::open(&database).unwrap();
     let migration = conn.transaction().unwrap();
