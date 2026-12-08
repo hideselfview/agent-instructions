@@ -12,15 +12,12 @@
 //! (`record::MARKER`), so a copy's files say which kinds used it and when. A
 //! copy is deleted when each kind that used it last used it before that
 //! kind's oldest recorded start: a kind with fewer than 10 runs recorded has
-//! its first run as its oldest start, so it keeps every copy it used. A copy
-//! with no file of any kind, made before builds left them, is deleted only
-//! when it was last used before the oldest start of every kind that has
-//! filled its window, and kept while none has.
+//! its first run as its oldest start, so it keeps every copy it used.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::room::{Copy, GROWTHS_KEPT, delete_matching, deleted_copies, keep_start, window_start};
+use super::room::{Copy, GROWTHS_KEPT, delete_matching, deleted_copies, keep_start};
 use crate::fail::Result;
 
 /// The file in a worktree's build root that holds the starts of each kind of
@@ -50,17 +47,9 @@ pub fn count_run(root: &Path, kind: &str, start: i64) -> Result<Record> {
     Ok(record)
 }
 
-/// Is the copy <copy> one no run in <record> used? A kind the record lacks
-/// keeps the copies it used.
+/// Is the copy <copy> one no run in <record> used? A copy no kind marked was
+/// used by none, and a kind the record lacks keeps the copies it used.
 fn unused(copy: &Copy, record: &Record) -> bool {
-    if copy.kinds.is_empty() {
-        let line = record
-            .values()
-            .filter(|starts| window_start(starts).is_some())
-            .filter_map(|starts| starts.first())
-            .min();
-        return line.is_some_and(|line| copy.used < *line);
-    }
     copy.kinds.iter().all(|(kind, used)| {
         record
             .get(kind)

@@ -9,13 +9,7 @@ fn unit(profile: &Path, package: &str, hash: char, used: i64) -> PathBuf {
     let fingerprint = folder.join("fingerprint");
     crate::testing::fill(&fingerprint.join("lib-x"), 1);
     for path in [fingerprint.join("lib-x"), fingerprint] {
-        use std::os::unix::ffi::OsStrExt;
-        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-        let at = libc::timeval {
-            tv_sec: used,
-            tv_usec: 0,
-        };
-        assert_eq!(unsafe { libc::utimes(name.as_ptr(), [at, at].as_ptr()) }, 0);
+        crate::testing::set_mtime(&path, used);
     }
     folder
 }
@@ -27,17 +21,7 @@ fn used_by(copy: &Path, kind: &str, used: i64) {
         .join("fingerprint")
         .join(format!("{}{kind}", crate::units::record::MARKER));
     crate::testing::fill(&file, 1);
-    set_mtime(&file, used);
-}
-
-fn set_mtime(path: &Path, used: i64) {
-    use std::os::unix::ffi::OsStrExt;
-    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-    let at = libc::timeval {
-        tv_sec: used,
-        tv_usec: 0,
-    };
-    assert_eq!(unsafe { libc::utimes(name.as_ptr(), [at, at].as_ptr()) }, 0);
+    crate::testing::set_mtime(&file, used);
 }
 
 fn record_of(kinds: &[(&str, std::ops::Range<i64>)]) -> Record {
@@ -88,28 +72,22 @@ fn a_copy_stays_while_any_kind_used_it_in_its_window() {
     assert!(current.exists() && rare.exists() && both.exists());
 }
 
-/// A copy with no file of any kind goes only once a kind has filled its
-/// window, and only when it is older than the oldest start of the kinds that
-/// have.
+/// A copy that no kind marked, made before builds marked them, goes like a
+/// copy no kind's window used.
 #[test]
-fn a_copy_no_kind_marked_waits_for_a_full_window() {
-    let scratch = crate::testing::Scratch::new("runs-legacy");
+fn a_copy_no_kind_marked_goes() {
+    let scratch = crate::testing::Scratch::new("runs-unmarked");
     let folder = scratch.dir.join("target");
     let profile = folder.join("debug");
-    let old = unit(&profile, "dep", 'a', 500);
-    let newer = unit(&profile, "dep", 'b', 1_500);
-    let partial = record_of(&[("check", 10..19)]);
-    assert_eq!(
-        delete_unused(std::slice::from_ref(&folder), &partial).unwrap(),
-        None
-    );
-    let full = record_of(&[("check", 10..20), ("clippy", 5..6)]);
-    let said = delete_unused(&[folder, scratch.dir.join("gone")], &full)
+    let unmarked = unit(&profile, "dep", 'a', 5_000);
+    let kept = unit(&profile, "dep", 'b', 5_000);
+    used_by(&kept, "check", 1_500);
+    let record = record_of(&[("check", 10..20)]);
+    let said = delete_unused(&[folder, scratch.dir.join("gone")], &record)
         .unwrap()
         .unwrap();
     assert!(said.starts_with("deleted 1 build copy"), "{said}");
-    assert!(!old.exists());
-    assert!(newer.exists());
+    assert!(!unmarked.exists() && kept.exists());
 }
 
 #[test]

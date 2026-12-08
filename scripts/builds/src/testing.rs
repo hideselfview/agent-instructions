@@ -346,6 +346,16 @@ pub fn fill(path: &Path, kib: usize) {
     std::fs::write(path, bytes).expect("writable");
 }
 
+/// Sets the modification time of <path>, a file or a folder, to <at> seconds
+/// since 1970.
+pub fn set_mtime(path: &Path, at: i64) {
+    let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at as u64);
+    std::fs::File::open(path)
+        .expect("openable")
+        .set_modified(when)
+        .expect("settable");
+}
+
 /// Sets <path>'s modification time <hours> back.
 pub fn age(path: &Path, hours: u64) {
     let when = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);

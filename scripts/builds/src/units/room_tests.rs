@@ -12,25 +12,10 @@ fn unit(profile: &Path, package: &str, hash: char, mib: u64, used: i64) -> PathB
     crate::testing::fill(&folder.join("out/lib.a"), (mib * MIB) as usize);
     let fingerprint = folder.join("fingerprint");
     crate::testing::fill(&fingerprint.join("lib-x"), 1);
-    let at = filetime(used);
     for path in [fingerprint.join("lib-x"), fingerprint] {
-        set_mtime(&path, at);
+        crate::testing::set_mtime(&path, used);
     }
     folder
-}
-
-fn filetime(at: i64) -> libc::timeval {
-    libc::timeval {
-        tv_sec: at,
-        tv_usec: 0,
-    }
-}
-
-fn set_mtime(path: &Path, at: libc::timeval) {
-    use std::os::unix::ffi::OsStrExt;
-    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-    let times = [at, at];
-    assert_eq!(unsafe { libc::utimes(name.as_ptr(), times.as_ptr()) }, 0);
 }
 
 /// A folder of the unit folders layout over its cap loses the copies no build

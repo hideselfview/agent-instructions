@@ -271,8 +271,7 @@ starts of its last 10 runs in the build root's .builds-runs.json, and marks the
 units it used with its kind. After each such run, builds deletes every build
 copy in the worktree's build folders that each kind which used it last used
 before that kind's oldest recorded run: a kind with fewer than 10 runs keeps
-every copy it used. A copy with no kind marked goes only when every kind that
-has recorded 10 runs last ran after it. builds deletes nothing, and says so,
+every copy it used, and a copy that no kind marked goes. builds deletes nothing, and says so,
 while another `builds cargo` run holds the worktree's build guard.
 
 Every build follows these rules:

@@ -1079,12 +1079,10 @@ The spec uses these words:
   in each folder of the worktree's `.build-dirs`, every build copy that each
   kind which used it last used before that kind's oldest recorded run. A kind
   with fewer than 10 runs recorded keeps every copy it used, and a rare kind
-  never holds back the deletion of copies other kinds used. A copy with no kind
-  marked, made before builds marked them, goes only when it was last used before
-  the oldest run of every kind that has recorded 10 runs, and stays while no
-  kind has. While another `builds cargo` run holds the worktree's build guard,
-  builds deletes nothing, says so, and leaves the copies to a later run. A run
-  that fails or is stopped counts as a run.
+  never holds back the deletion of copies other kinds used. A copy that no kind
+  marked goes. While another `builds cargo` run holds the worktree's build
+  guard, builds deletes nothing, says so, and leaves the copies to a later run.
+  A run that fails or is stopped counts as a run.
 - builds removes no app checkout that a build used in the last 24 hours to reach
   the free-space target, since a removed checkout starts cold. Under the target
   with only such checkouts left to remove, builds warns and goes on.
