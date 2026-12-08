@@ -58,25 +58,16 @@ struct Table {
 
 /// The tables of <conn>, by name.
 fn tables(conn: &Connection) -> Result<BTreeMap<String, Table>> {
-    let rows: Vec<(String, String)> = {
-        let mut statement = conn
-            .prepare(
-                "SELECT name, sql FROM sqlite_schema
-                 WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-            )
-            .sql()?;
-        let mapped = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .sql()?;
-        mapped.collect::<std::result::Result<_, _>>().sql()?
-    };
     let mut tables = BTreeMap::new();
-    for (name, sql) in rows {
+    for (kind, name, sql) in crate::db::schema_rows(conn)? {
+        if kind != "table" {
+            continue;
+        }
         let table = Table {
             columns: columns(conn, &name)?,
             indexes: indexes(conn, &name)?,
             references: references(conn, &name)?,
-            checks: checks(&crate::sql_shape::shape(&sql)),
+            checks: checks(&sql),
         };
         tables.insert(name, table);
     }
