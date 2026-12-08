@@ -1,0 +1,235 @@
+//! Room in an app checkout's build folders for its next build. Before each
+//! build takes the checkout (lock.rs), builds measures each folder of the
+//! checkout's manifest and books the most an earlier build grew it: when the
+//! folder and that growth pass the folder's cap, builds deletes cargo's build
+//! copies in it, the one no build used for longest first, until they fit, and
+//! deletes the folder whole when the copies it may delete are not enough. The
+//! build then refills what it needs, mostly from sccache, and the folder ends
+//! the build within its cap whenever the build grows it no more than an
+//! earlier one did.
+//!
+//! The booking is the root's record (`RECORD`): for each folder, its size
+//! when the last room-making ended and the most a build grew it since the
+//! record began. The next room-making reads the folder's growth as its size
+//! now less that size, since only builds write an app checkout's folders.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use super::profile_dirs;
+use super::unit::units_in;
+use crate::fail::Result;
+use crate::text::human;
+
+/// The file in a checkout's build root that holds the bookings of its build
+/// folders.
+pub const RECORD: &str = ".builds-room.json";
+
+/// One build folder's booking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Booking {
+    /// The folder's size when the last room-making ended.
+    pub left_kib: u64,
+    /// The most a build grew the folder.
+    pub grows_kib: u64,
+}
+
+/// The bookings of a root's folders, by the folder's path in the manifest.
+pub type Bookings = BTreeMap<String, Booking>;
+
+/// A folder of a checkout's manifest: its path there, where it is, and its
+/// cap.
+pub struct Folder {
+    pub key: String,
+    pub path: PathBuf,
+    pub cap_kib: u64,
+}
+
+/// One build copy that room-making may delete: its paths and when a build
+/// last used it.
+struct Copy {
+    paths: Vec<PathBuf>,
+    used: i64,
+}
+
+/// The build copies in <folder>'s profile folders, the one no build used for
+/// longest first.
+fn copies_in(folder: &Path) -> Result<Vec<Copy>> {
+    let mut copies = Vec::new();
+    for profile in profile_dirs(folder)? {
+        for unit in units_in(&profile)?.list {
+            let Some(used) = unit.last_use()? else {
+                continue;
+            };
+            copies.push(Copy {
+                paths: unit.paths(),
+                used,
+            });
+        }
+    }
+    copies.sort_by_key(|copy| copy.used);
+    Ok(copies)
+}
+
+/// What a folder's room-making did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Made {
+    /// The folder and its booking fit its cap.
+    Fits,
+    /// It deleted this many build copies, taking this many KiB.
+    Copies(usize, u64),
+    /// It deleted the folder whole.
+    Whole,
+}
+
+/// Makes room in <folder> for one build, by <booking>, the folder's record,
+/// which it brings up to date, and says what it did. The caller holds the
+/// checkout's guard exclusively, so no build uses the folder meanwhile.
+pub fn make_room(folder: &Folder, booking: &mut Booking) -> Result<(Made, String)> {
+    let measure = |path: &Path| -> Result<u64> {
+        Ok(crate::usage::measure_many(&[path.to_path_buf()])?[0].kib)
+    };
+    let size = measure(&folder.path)?;
+    booking.grows_kib = booking.grows_kib.max(size.saturating_sub(booking.left_kib));
+    let fits = |size: u64| size + booking.grows_kib <= folder.cap_kib;
+    let mut left = size;
+    let mut made = Made::Fits;
+    if !fits(left) {
+        let (mut count, mut freed) = (0, 0);
+        for copy in copies_in(&folder.path)? {
+            if fits(left) {
+                break;
+            }
+            let kib: u64 = crate::usage::measure_many(&copy.paths)?
+                .iter()
+                .map(|measured| measured.kib)
+                .sum();
+            for path in &copy.paths {
+                super::remove(path)?;
+            }
+            left = left.saturating_sub(kib);
+            count += 1;
+            freed += kib;
+        }
+        made = Made::Copies(count, freed);
+        if !fits(left) {
+            super::remove(&folder.path)?;
+            std::fs::create_dir_all(&folder.path).map_err(|error| {
+                crate::fail::Fail::Message(format!("creating {}: {error}", folder.path.display()))
+            })?;
+            made = Made::Whole;
+        }
+        left = measure(&folder.path)?;
+    }
+    booking.left_kib = left;
+    let said = match made {
+        Made::Fits => String::new(),
+        Made::Copies(count, freed) => format!(
+            "deleted {count} build {} ({}) from {}, the ones no build used for longest, so its next build fits in its {} cap: {} before, {} now, and a build grows it by up to {}",
+            if count == 1 { "copy" } else { "copies" },
+            human(freed),
+            folder.path.display(),
+            human(folder.cap_kib),
+            human(size),
+            human(left),
+            human(booking.grows_kib)
+        ),
+        Made::Whole => format!(
+            "deleted {} whole ({} before), since a build grows it by up to {} and its cap is {}; the next build refills it",
+            folder.path.display(),
+            human(size),
+            human(booking.grows_kib),
+            human(folder.cap_kib)
+        ),
+    };
+    Ok((made, said))
+}
+
+/// Makes room in each of <folders>, the capped folders of the build root
+/// <root>, with the bookings in the root's record, and writes the record.
+/// Returns what it said of each folder it deleted in.
+pub fn make_room_in(root: &Path, folders: &[Folder]) -> Result<Vec<String>> {
+    let file = root.join(RECORD);
+    let mut bookings: Bookings = crate::readings_file::read_value(&file)?;
+    let mut said = Vec::new();
+    for folder in folders {
+        if !folder.path.is_dir() {
+            continue;
+        }
+        let booking = bookings.entry(folder.key.clone()).or_default();
+        let (made, line) = make_room(folder, booking)?;
+        if made != Made::Fits {
+            said.push(line);
+        }
+    }
+    crate::readings_file::write_value(&file, &bookings)?;
+    Ok(said)
+}
+
+/// The capped folders of the app checkout whose build root is <root>, with
+/// the cap each takes there (`prune.rs` `prune_root` applies the same caps);
+/// none for a root with no checkout or no manifest.
+pub fn folders_of(places: &crate::places::Places, root: &Path) -> Result<Vec<Folder>> {
+    let Some(root_read) = crate::checkout::Root::read(places, root)? else {
+        return Ok(Vec::new());
+    };
+    let Some(checkout) = &root_read.live else {
+        return Ok(Vec::new());
+    };
+    if !crate::manifest::has_manifest(&checkout.top) {
+        return Ok(Vec::new());
+    }
+    let lane = checkout.app_lane(places)?;
+    Ok(crate::manifest::build_dirs(&checkout.top)?
+        .into_iter()
+        .map(|entry| Folder {
+            path: root.join(&entry.path),
+            cap_kib: entry
+                .cap_kib(entry.is_app_in(lane))
+                .min(crate::places::BUILD_FOLDER_CAP_KIB),
+            key: entry.path,
+        })
+        .collect())
+}
+
+/// Takes the guard of <repo>'s app checkout <name> on this Mac or host,
+/// waiting for it exclusively, makes room in the checkout's build folders for
+/// the build that holds the checkout's lock, and returns the guard held
+/// shared for that build, with what room-making said; None for a checkout
+/// with no build root yet, which its build makes.
+pub fn for_build(
+    places: &crate::places::Places,
+    repo: &str,
+    name: &str,
+) -> Result<Option<(std::fs::File, Vec<String>)>> {
+    let root = places.checkout_root(repo, name);
+    if !root.is_dir() {
+        return Ok(None);
+    }
+    let guard_path = root.join(super::GUARD);
+    let guard = crate::flock::lock_creating(&guard_path, libc::LOCK_EX)?;
+    let said = make_room_in(&root, &folders_of(places, &root)?)?;
+    crate::flock::lock(&guard, libc::LOCK_SH, &guard_path)?;
+    Ok(Some((guard, said)))
+}
+
+/// `builds units room <repo> <checkout>`: `for_build` on this host for a
+/// build on this Mac that holds the checkout's lock, printing what it said.
+pub fn cmd_room(places: &crate::places::Places, args: &crate::args::Args) -> Result<()> {
+    let [repo, name] = args.positional() else {
+        crate::fail!(
+            "{}",
+            crate::command::Command::Units(crate::command::units::Room).usage_text()
+        );
+    };
+    if let Some((_guard, said)) = for_build(places, repo, name)? {
+        for line in said {
+            crate::output::note(line);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "room_tests.rs"]
+mod tests;

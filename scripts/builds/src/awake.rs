@@ -379,7 +379,7 @@ impl crate::command::Command {
                 | shots::Checker,
             )
             | Remote(remote::Run | remote::Step)
-            | Units(units::GitCheckouts)
+            | Units(units::GitCheckouts | units::Room)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | Checks(
                 checks::Whole | checks::Stats | checks::List | checks::Tests | checks::Changelog,

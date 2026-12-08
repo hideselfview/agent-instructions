@@ -294,7 +294,7 @@ impl crate::command::Command {
             | Brief
             | BuildApp
             | Dashboard(dashboard::Serve | dashboard::Stage)
-            | Units(units::GitCheckouts)
+            | Units(units::GitCheckouts | units::Room)
             | Install
             | Version
             | Next

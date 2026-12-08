@@ -245,6 +245,16 @@ other lines:
                             for macOS, which `builds cargo` builds on no
                             Linux host
 
+An app checkout's build folders stay within their caps across every build,
+though builds run in them one after another and the cleanup deletes no folder
+a build holds. When a build takes an app checkout, builds measures each of
+the checkout's folders on the checkout's host and books the most an earlier
+build grew it. When the folder and that growth pass the folder's cap, builds
+deletes cargo's build copies in it, in either of cargo's layouts, the one no
+build used for longest first, until they fit, and deletes the folder whole
+when those copies are not enough. The build then refills what it needs,
+mostly from sccache, and says what builds deleted.
+
 Every build follows these rules:
 
   - Never set CARGO_TARGET_DIR, in the shell profile or on a command: the
@@ -1380,7 +1390,8 @@ when the disk lacks the checkout's room (APP BUILDS), and waits for it.
 
 Each build folder has a cap (the smaller of its `.build-dirs` cap and 20 GiB):
 the cleanup deletes a folder over its cap whole while no build runs in it, and
-the next build fills it again, mostly from sccache. The cleanup also deletes
+the next build fills it again, mostly from sccache. A build in an app checkout
+makes room in the checkout's folders first (BUILD FOLDERS). The cleanup also deletes
 each build inside a folder, such as an Xcode tree or a SwiftPM build, that no
 build used for BUILDS_UNUSED_DAYS days. The shared download caches,
 DerivedData, the shots runs and pictures, the review texts and the web
@@ -1437,6 +1448,10 @@ after a toolchain upgrade is fine.
       make room for a new app checkout on this Mac.
   {units git-checkouts}
       A step of the cleanup; no one runs it by hand.
+  {units room}
+      Makes room in the build folders of <repo>'s app checkout <checkout> on
+      this host for the build that holds its lock (BUILD FOLDERS); a build on
+      this Mac runs it on the checkout's host, and no one runs it by hand.
   {du}                        the KiB each path takes, counting blocks that
                               APFS clones and hard links share once
 

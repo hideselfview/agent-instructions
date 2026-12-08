@@ -233,7 +233,7 @@ impl crate::command::Command {
                 | host::AlertsEnd,
             )
             | Remote(remote::Run | remote::Step)
-            | Units(units::GitCheckouts)
+            | Units(units::GitCheckouts | units::Room)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | Judge(judge::Listen)
             | Coordinator(coordinator::Listen)

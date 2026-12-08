@@ -4,8 +4,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{has_shared_folders, names_if_present, names_in, unit_dir, unit_folders};
+use super::{
+    OUTPUT_DIRS, has_shared_folders, hashed_file, names_if_present, names_in, unit_dir,
+    unit_folders,
+};
 use crate::fail::Result;
+use crate::whole_file::lstat;
 
 /// One build copy: a crate target for one profile, target and feature set.
 pub struct Unit {
@@ -15,9 +19,12 @@ pub struct Unit {
 
 /// Where a unit's files are, besides its fingerprint folder.
 enum Place {
-    /// Shared folders: its outputs, and build/<package>-<hash>/ for a build
-    /// script's build or run.
-    Shared { build: Option<PathBuf> },
+    /// Shared folders: its output files in deps/ and examples/, and
+    /// build/<package>-<hash>/ for a build script's build or run.
+    Shared {
+        outputs: Vec<PathBuf>,
+        build: Option<PathBuf>,
+    },
     /// Unit folders: its own folder, build/<package>/<hash>/, with every
     /// entry in it but the fingerprint folder.
     Own { folder: PathBuf },
@@ -27,15 +34,58 @@ impl Unit {
     fn new() -> Unit {
         Unit {
             fingerprint: None,
-            place: Place::Shared { build: None },
+            place: Place::Shared {
+                outputs: Vec::new(),
+                build: None,
+            },
         }
+    }
+
+    /// Every path the unit's files are at: its fingerprint folder, and its
+    /// outputs and build folder, or its own folder.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        match &self.place {
+            Place::Shared { outputs, build } => self
+                .fingerprint
+                .iter()
+                .chain(outputs)
+                .chain(build)
+                .cloned()
+                .collect(),
+            Place::Own { folder } => vec![folder.clone()],
+        }
+    }
+
+    /// When a build last used the unit, in seconds since 1970: the newest
+    /// modification time of its fingerprint folder and the files in it
+    /// (units/mod.rs), or of its paths for a unit with no fingerprint
+    /// folder; None when none of them is there.
+    pub fn last_use(&self) -> Result<Option<i64>> {
+        use std::os::unix::fs::MetadataExt;
+        let paths = match &self.fingerprint {
+            Some(fingerprint) => std::iter::once(fingerprint.clone())
+                .chain(
+                    names_if_present(fingerprint)?
+                        .into_iter()
+                        .map(|name| fingerprint.join(name)),
+                )
+                .collect(),
+            None => self.paths(),
+        };
+        let mut newest = None;
+        for path in paths {
+            if let Some(meta) = lstat(&path)? {
+                newest = newest.max(Some(meta.mtime()));
+            }
+        }
+        Ok(newest)
     }
 
     /// The file a build script's run wrote its `cargo:` lines to, in either
     /// layout; None for a unit that is no run.
     pub fn printed(&self) -> Option<PathBuf> {
         match &self.place {
-            Place::Shared { build } => build.as_ref().map(|build| build.join("output")),
+            Place::Shared { build, .. } => build.as_ref().map(|build| build.join("output")),
             Place::Own { folder } => Some(folder.join("run/stdout")),
         }
     }
@@ -72,17 +122,26 @@ pub fn units_in(profile: &Path) -> Result<Units> {
                 found.fingerprint = Some(profile.join(".fingerprint").join(&name));
             }
         }
+        for dir in OUTPUT_DIRS {
+            let dir = profile.join(dir);
+            for name in names_if_present(&dir)? {
+                if let Some((_, hash)) = hashed_file(&name)
+                    && let Place::Shared { outputs, .. } = &mut units.unit(hash).place
+                {
+                    outputs.push(dir.join(&name));
+                }
+            }
+        }
     }
     let build = profile.join("build");
     for name in names_if_present(&build)? {
         let path = build.join(&name);
         let folders = unit_folders(&path)?;
         if folders.is_empty() {
-            if let Some((_, hash)) = unit_dir(&name) {
-                let found = units.unit(hash);
-                found.place = Place::Shared {
-                    build: Some(path.clone()),
-                };
+            if let Some((_, hash)) = unit_dir(&name)
+                && let Place::Shared { build, .. } = &mut units.unit(hash).place
+            {
+                *build = Some(path.clone());
             }
             continue;
         }

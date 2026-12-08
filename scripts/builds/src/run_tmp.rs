@@ -348,7 +348,7 @@ impl crate::command::Command {
                 | host::Simulators
                 | host::AlertsEnd,
             )
-            | Units(units::GitCheckouts)
+            | Units(units::GitCheckouts | units::Room)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | Checks(
                 checks::Run
