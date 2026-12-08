@@ -659,7 +659,7 @@ fn booking_of(
     };
     Ok(
         match crate::bookings::cargo_busy(places, &checkout.repo(), &run_kind(subcommand))? {
-            Some(busy) => crate::reservations::Booking::measured(&line, &busy),
+            Some(busy) => crate::reservations::Booking::measured(&busy),
             None => line,
         },
     )
@@ -1116,18 +1116,18 @@ fn inherited_cores(
     match (named, held) {
         (Some(cores), None) => Ok(Some(cores)),
         (None, None) => Ok(None),
-        (Some(cores), Some(held)) if held.tools == cores => Ok(Some(cores)),
+        (Some(cores), Some(held)) if held.cores == cores => Ok(Some(cores)),
         (Some(cores), Some(held)) => fail!(
             "{variable} is {cores}, but this run descends from reservation {} ({}), whose tools run with {}: a script between them changed the variable",
             held.id,
             held.what,
-            crate::text::counted(held.tools as usize, "core", "cores")
+            crate::text::counted(held.cores as usize, "core", "cores")
         ),
         (None, Some(held)) => fail!(
             "this run descends from reservation {} ({}), whose tools run with {}, and {variable} is not set: a script between them removed the variable, so pass it on to this command",
             held.id,
             held.what,
-            crate::text::counted(held.tools as usize, "core", "cores")
+            crate::text::counted(held.cores as usize, "core", "cores")
         ),
     }
 }
@@ -1432,9 +1432,9 @@ mod tests {
     }
 
     /// A step-like parent holds a reservation, and the run below it has no
-    /// `BUILDS_CORES` or another number than the cores of the step's tools,
-    /// such as the step's booked cores: the run fails naming the reservation
-    /// and the variable, and reserves nothing of its own.
+    /// `BUILDS_CORES` or another number than the cores the step holds: the
+    /// run fails naming the reservation and the variable, and reserves
+    /// nothing of its own.
     #[test]
     fn a_run_below_a_reservation_that_lost_the_variable_fails_naming_both() {
         use crate::procs::{Process, Processes};
@@ -1445,17 +1445,13 @@ mod tests {
             host: "mac".to_string(),
             cores: 8,
         }];
-        // A step whose measured runs kept 6 cores busy, and whose tools run
-        // with its line's 4.
-        let booking = crate::reservations::Booking::measured(
-            &crate::reservations::Booking::flagged(4).unwrap(),
-            &crate::bookings::Busy {
-                work: "step a-step".to_string(),
-                high: 6,
-                most: 6,
-                runs: 1,
-            },
-        );
+        // A step whose measured runs kept 6 cores busy.
+        let booking = crate::reservations::Booking::measured(&crate::bookings::Busy {
+            work: "step a-step".to_string(),
+            high: 6,
+            most: 6,
+            runs: 1,
+        });
         let held = crate::reservations::reserve(
             &places,
             &crate::reservations::Ask {
@@ -1508,14 +1504,13 @@ mod tests {
             said.contains(&id) && said.contains("BUILDS_CORES"),
             "{said}"
         );
-        let cores = held.grant.tools.to_string();
+        let cores = held.cores().to_string();
         let with = |name: &str| (name == "BUILDS_CORES").then(|| cores.clone().into());
         assert_eq!(
             inherited_cores(&places, &listing, 4_000_000, &with).unwrap(),
-            Some(4)
+            Some(6)
         );
-        let booked = held.cores.to_string();
-        let other = |name: &str| (name == "BUILDS_CORES").then(|| booked.clone().into());
+        let other = |name: &str| (name == "BUILDS_CORES").then(|| "4".into());
         let said = inherited_cores(&places, &listing, 4_000_000, &other)
             .unwrap_err()
             .text();
@@ -1636,9 +1631,9 @@ mod tests {
         assert!(hook_runs(&conn, "/d/bae", 100, &path).unwrap().is_empty());
     }
 
-    /// A run books the cores its kind's measured runs kept busy, with the
-    /// tools of the kind's `cores` line, unless the caller passed `--cores`;
-    /// a kind with no measured run books its line's number.
+    /// A run books the cores its kind's measured runs kept busy, unless the
+    /// caller passed `--cores`; a kind with no measured run books its line's
+    /// number.
     #[test]
     fn a_run_books_its_kinds_measured_cores_and_a_flag_overrides_them() {
         use crate::cargo_run_usage::{RunUsage, Used};
@@ -1692,11 +1687,11 @@ mod tests {
         )
         .unwrap();
         let measured = booked("test", None);
-        assert_eq!((measured.cores, measured.tools), (3, 2));
+        assert_eq!(measured.cores, 3);
         assert!(measured.from.contains("cargo test"), "{}", measured.from);
         assert_eq!(booked("check", None).cores, 1, "another kind has no run");
         let flagged = booked("test", Some(Booking::flagged(1).unwrap()));
-        assert_eq!((flagged.cores, flagged.tools), (1, 1));
+        assert_eq!(flagged.cores, 1);
     }
 
     /// A run inside a booking measures nothing, and a run that a run on this

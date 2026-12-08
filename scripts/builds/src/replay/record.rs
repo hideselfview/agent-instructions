@@ -656,16 +656,10 @@ pub fn jobs(
         let booking_at = |percentile: usize| {
             let busy = crate::bookings::Busy::of(&job.pool, kept.to_vec(), percentile);
             let booking = match (&busy, &job.line) {
-                (Some(busy), Some(line)) => Booking::measured(line, busy),
-                (Some(busy), None) => Booking {
-                    cores: busy.high.max(1),
-                    tools: busy.high.max(1),
-                    from: format!("{} measured runs of {}", busy.runs, busy.work),
-                },
+                (Some(busy), _) => Booking::measured(busy),
                 (None, Some(line)) => line.clone(),
                 (None, None) => Booking {
                     cores: 1,
-                    tools: 1,
                     from: "no cores line and no measured run".to_string(),
                 },
             };
@@ -694,7 +688,7 @@ pub fn jobs(
                         job.host
                     );
                 };
-                live.tools_with(live.cores.min(*host_cores))
+                live.cores.min(*host_cores)
             }
         };
         jobs.push(sim::Job {

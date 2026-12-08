@@ -1407,7 +1407,6 @@ pub fn booking_in(
 fn unlisted() -> Booking {
     Booking {
         cores: 0,
-        tools: 0,
         from: String::new(),
     }
 }

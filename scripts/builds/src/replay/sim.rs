@@ -206,8 +206,8 @@ struct Holding {
     waits: Vec<Waited>,
     started_ms: i64,
     host: String,
+    /// The cores it got, which its tools run with.
     cores: u32,
-    tools: u32,
     device: Option<String>,
     /// The time left before its CPU work.
     before_ms: f64,
@@ -220,12 +220,12 @@ struct Holding {
 
 impl Holding {
     /// The cores it keeps busy in <stretch> with its host to itself: the
-    /// stretch's rate, but at most its tools' cores when its tools take a
-    /// core count and run with fewer cores than they had in the record.
+    /// stretch's rate, but at most its cores when its tools take a core
+    /// count and run with fewer cores than they had in the record.
     fn rate(&self, job: &Job, stretch: Stretch) -> f64 {
         let rate = stretch.rate();
-        if job.kind.takes_core_count() && self.tools < job.tools_then {
-            rate.min(f64::from(self.tools))
+        if job.kind.takes_core_count() && self.cores < job.tools_then {
+            rate.min(f64::from(self.cores))
         } else {
             rate
         }
@@ -438,7 +438,6 @@ impl Sim<'_> {
                         id: holding.job.to_string(),
                         host: holding.host.clone(),
                         cores: holding.cores,
-                        tools: holding.tools,
                         uses: Use::Run { memory: job.memory },
                         named: Named {
                             devices: holding.device.iter().cloned().collect(),
@@ -586,10 +585,9 @@ impl Sim<'_> {
             };
             match reservations::decide(&request, mine, &ledger, &now, &around, &mut SimThings)? {
                 Decision::Starts(placed) => {
-                    let tools = job.booking.tools_with(placed.cores);
                     let (host, cores, device) = (placed.host, placed.cores, placed.holds);
                     drop(now);
-                    self.start(index, (host, cores, tools), device);
+                    self.start(index, (host, cores), device);
                     return Ok(true);
                 }
                 Decision::Waits {
@@ -613,14 +611,9 @@ impl Sim<'_> {
         Ok(false)
     }
 
-    /// Starts the job of <index> on <host> with <cores>, its tools with
-    /// <tools>, in <device> when it runs in one.
-    fn start(
-        &mut self,
-        index: usize,
-        (host, cores, tools): (String, u32, u32),
-        device: Option<String>,
-    ) {
+    /// Starts the job of <index> on <host> with <cores>, in <device> when it
+    /// runs in one.
+    fn start(&mut self, index: usize, (host, cores): (String, u32), device: Option<String>) {
         let at = self
             .line
             .iter()
@@ -653,7 +646,6 @@ impl Sim<'_> {
             started_ms: self.now,
             host,
             cores,
-            tools,
             device,
             before_ms: job.before_ms as f64,
             stretch: 0,

@@ -1481,7 +1481,9 @@ pub fn pick_host(
         Some(name) => format!("host {name}, named with --host"),
         None => format!(
             "host {}, with {} of its {} cores reserved",
-            host.name, reservation.cores, probe.cores
+            host.name,
+            reservation.cores(),
+            probe.cores
         ),
     };
     for skipped in skipped {

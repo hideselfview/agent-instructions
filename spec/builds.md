@@ -227,31 +227,28 @@ The spec uses these words:
   1, 2 or 4 cores (the person's own job, below, books other numbers). The repo's
   `.app-build` lists the number for each kind of job (`cores` lines), or the
   agent passes `--cores N` for a job the repo does not list; builds refuses a
-  job with neither and books no default. A job's tools run with that number of
-  cores, also for a step or cargo run whose booking comes from its measured
-  runs, since those runs used that many. A job that gets fewer cores than it
-  books, such as one on a host with fewer cores than its booking, runs its tools
-  with that number, or with all the cores it got when it got fewer: a measured
-  booking counts cores that its runs kept busy beyond its tools, such as the
-  threads of the test programs. A cargo run that a step started runs inside the
-  step's booking, and fails when it finds that booking without `BUILDS_CORES`.
-  Each program that a cargo run starts before cargo, such as the build of a
-  repo's tool that the host lacks, runs inside the run's booking and gets
-  `BUILDS_CORES`, so a cargo run that the program starts books nothing more. A
-  run inherits only from the reservation of a job that started it, never from
-  the hold a process takes for its own upkeep: a build the person starts from
-  the dashboard reserves its own cores while the dashboard holds its stop of
-  unused simulator devices. The person's own build (`builds build-app`, which
-  the dashboard's Build item runs) of each app runs as the step of `.app-build`
-  whose command is the build's: it reserves that step's cores and memory as the
-  person's own job (it starts at once, as a `--person` run does) and passes the
-  cores to its command in `BUILDS_CORES`, so its compiles run within them;
-  builds refuses a build that no step names. A cargo run books its cores only
-  once it can compile: it first takes a lock on its checkout's build folder,
-  which it keeps until cargo reports it has compiled, so a run that waits for
-  another run's compile in the same folder books no cores while it waits.
-  `builds host list` shows each booking's number, the line, flag or measured
-  runs that gave it, and the cores its tools run with when they differ. A job
+  job with neither and books no default. A job's tools run with the cores it
+  got, whatever gave its booking, so that each job keeps about as many threads
+  busy as its cores, each host's load stays near its cores, and crowding makes
+  no job's CPU work take more than 15% longer than it would on a host of its
+  own. A cargo run that a step started runs inside the step's booking, and fails
+  when it finds that booking without `BUILDS_CORES`. Each program that a cargo
+  run starts before cargo, such as the build of a repo's tool that the host
+  lacks, runs inside the run's booking and gets `BUILDS_CORES`, so a cargo run
+  that the program starts books nothing more. A run inherits only from the
+  reservation of a job that started it, never from the hold a process takes for
+  its own upkeep: a build the person starts from the dashboard reserves its own
+  cores while the dashboard holds its stop of unused simulator devices. The
+  person's own build (`builds build-app`, which the dashboard's Build item runs)
+  of each app runs as the step of `.app-build` whose command is the build's: it
+  reserves that step's cores and memory as the person's own job (it starts at
+  once, as a `--person` run does) and passes the cores to its command in
+  `BUILDS_CORES`, so its compiles run within them; builds refuses a build that
+  no step names. A cargo run books its cores only once it can compile: it first
+  takes a lock on its checkout's build folder, which it keeps until cargo
+  reports it has compiled, so a run that waits for another run's compile in the
+  same folder books no cores while it waits. `builds host list` shows each
+  booking's number and the line, flag or measured runs that gave it. A job
   starts once its host has the memory it books unbooked and enough of its cores
   free. A job whose tools take a core count, a cargo run or a step that runs
   xcodebuild or Gradle, needs 2 free cores, or all the cores it books when it

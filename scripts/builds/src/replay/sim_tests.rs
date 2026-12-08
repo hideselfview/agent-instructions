@@ -28,8 +28,8 @@ fn host(name: &str, cores: u32, bookable: u64) -> Host {
     }
 }
 
-/// A cargo job on `local` that books <cores> for tools of as many, asks at
-/// <arrival>, and keeps <rate> cores busy for <wall_ms>.
+/// A cargo job on `local` that books <cores>, asks at <arrival>, and keeps
+/// <rate> cores busy for <wall_ms>.
 fn job(cores: u32, arrival: Arrival, (rate, wall_ms): (f64, f64)) -> Job {
     Job {
         what: format!("a job of {cores} cores"),
@@ -37,7 +37,6 @@ fn job(cores: u32, arrival: Arrival, (rate, wall_ms): (f64, f64)) -> Job {
         priority: Priority::Normal,
         booking: Booking {
             cores,
-            tools: cores,
             from: "a test".to_string(),
         },
         busy_at_most: None,

@@ -360,7 +360,7 @@ impl StepAsk<'_> {
             (Some(cores), _) if self.job != crate::reservations::Job::Simulator => {
                 crate::reservations::Booking::flagged_for_person(cores)
             }
-            (_, Some(busy)) => crate::reservations::Booking::measured(self.booking, busy),
+            (_, Some(busy)) => crate::reservations::Booking::measured(busy),
             (_, None) => self.booking.clone(),
         };
         let need = crate::reservations::Need {

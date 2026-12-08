@@ -703,9 +703,9 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     the test lines whose runs open windows (bae's mac:ui)
   ci-only <step>... steps that only CI runs, such as a whole test suite
   cores <kind> <name> <N>
-                    the cores a job books, 1, 2 or 4, and its tools run
-                    with; a step whose work has measured runs books what
-                    they kept busy instead (CORES): `cores step <step>`,
+                    the cores a job books, 1, 2 or 4; a step whose work
+                    has measured runs books what they kept busy instead
+                    (CORES): `cores step <step>`,
                     `cores test <app>[:<program>]` and `cores shots <app>`
                     for each step, test line and shots line, which need one,
                     and `cores cargo
@@ -1128,14 +1128,10 @@ of its work kept busy, less the cores that the other waiting jobs and the
 builds that wait for an app checkout there will need (what the first step of
 each such build books); a step with no record, and every cargo run, books only
 its booking. A job that comes later waits for its cores as any job does. The
-job's tools run with its line's or flag's number of cores, and with the extra
-cores it took: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
-commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
-the test threads. A step or cargo run whose booking comes from its measured
-runs keeps its line's number for its tools, since those runs used that many,
-and keeps it when it gets fewer cores than it books, unless it got fewer than
-that number, when its tools run with all the cores it got. A `builds cargo`
-run inside a step reserves nothing more: it finds the step's reservation by the
+job's tools run with the cores it got: cargo's jobs and test threads, and
+`BUILDS_CORES` for a step's commands, which pass it to xcodebuild's `-jobs`,
+Gradle's `--max-workers` and the test threads. A `builds cargo` run inside a
+step reserves nothing more: it finds the step's reservation by the
 process it descends from (never a process's hold for its own upkeep, such as
 the dashboard's stop of unused simulator devices, which books no cores and
 belongs to no job), and fails, naming the reservation and `BUILDS_CORES`,
@@ -1211,8 +1207,8 @@ does builds shut down the device no run has used for longest, writing why to
 stops a running job only for the person's job (below). `builds host
 list` shows each host's reserved and total cores, its booked and bookable
 memory, what holds them (each with the line, flag or measured runs that gave
-its cores, the cores its tools run with when they differ, its memory and its
-things), each device no job runs in with what it books, and what waits.
+its cores, its memory and its things), each device no job runs in with what
+it books, and what waits.
 
 `builds app-build ... --person` and `builds cargo --person ...` mark one command
 as the person's, for each step it runs, until it ends; the dashboard's shots

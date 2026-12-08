@@ -88,8 +88,8 @@ fn two_jobs_that_fit_run_at_once_on_one_host() {
     let hosts = [capacity("mac", 8)];
     let first = take(&places, &ask(Job::Cargo, &hosts, None));
     let second = take(&places, &ask(Job::Xcodebuild, &hosts, None));
-    assert_eq!((first.host.as_str(), first.cores), ("mac", 4));
-    assert_eq!((second.host.as_str(), second.cores), ("mac", 4));
+    assert_eq!((first.host.as_str(), first.cores()), ("mac", 4));
+    assert_eq!((second.host.as_str(), second.cores()), ("mac", 4));
     assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
 }
 
@@ -225,7 +225,7 @@ fn a_job_asks_for_at_most_the_cores_of_the_host() {
     let places = scratch.places();
     let hosts = [capacity("tiny", 2)];
     let reserved = take(&places, &ask(Job::Cargo, &hosts, None));
-    assert_eq!(reserved.cores, 2);
+    assert_eq!(reserved.cores(), 2);
     assert_eq!(capacity("tiny", 1).request(JOB_CORES), 1);
 }
 
@@ -250,7 +250,7 @@ fn a_later_job_takes_the_room_a_job_ahead_of_it_waits_for() {
     let mut later = ask(Job::Cargo, &hosts, None);
     later.request.booking = &*TWO;
     let passed = take_at_once(&places, &later);
-    assert_eq!(passed.cores, 2);
+    assert_eq!(passed.cores(), 2);
     drop((holder, passed));
     assert_eq!(received.recv(), Ok("first"));
     drop(first.join().unwrap());
@@ -349,7 +349,7 @@ fn a_reservation_of_a_process_that_ended_counts_for_nothing() {
     assert!(read(&places).unwrap().reserved.is_empty());
     assert!(!file.exists(), "the read deletes the record");
     let hosts = [capacity("mac", 8)];
-    assert_eq!(take(&places, &ask(Job::Cargo, &hosts, None)).cores, 4);
+    assert_eq!(take(&places, &ask(Job::Cargo, &hosts, None)).cores(), 4);
 }
 
 #[test]
@@ -464,7 +464,7 @@ fn a_job_waits_while_fewer_cores_than_it_books_are_free() {
     drop(first);
     assert_eq!(received.recv(), Ok("third"));
     let third = waiter.join().unwrap();
-    assert_eq!(third.cores, 4);
+    assert_eq!(third.cores(), 4);
     assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
     drop((second, third));
 }
@@ -478,7 +478,7 @@ fn a_job_passes_over_a_preferred_host_without_the_cores_it_books() {
     let _more = take(&places, &ask(Job::Cargo, &[capacity("m1", 10)], None));
     // m1 has 2 free, fewer than the job's 4, and mac 14.
     let chosen = take(&places, &ask(Job::Cargo, &hosts, Some("m1")));
-    assert_eq!((chosen.host.as_str(), chosen.cores), ("mac", 4));
+    assert_eq!((chosen.host.as_str(), chosen.cores()), ("mac", 4));
 }
 
 /// A job that books more memory than the host has unbooked waits, holding
@@ -526,7 +526,6 @@ fn held(cores: u32, memory: u64, devices: &[&str], gradle: bool) -> Held {
         id: "1.0".to_string(),
         host: "mac".to_string(),
         cores,
-        tools: cores,
         uses: Use::Run {
             memory: memory * GB,
         },
@@ -1010,7 +1009,7 @@ fn a_simulator_step_books_its_cores_once_for_its_one_device() {
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
     let held = take_at_once(&places, &ask(Job::Simulator, &hosts, None));
-    assert_eq!(held.cores, JOB_CORES);
+    assert_eq!(held.cores(), JOB_CORES);
 }
 
 /// A job books its number of cores.
@@ -1022,10 +1021,10 @@ fn a_job_books_the_number_in_its_booking() {
     let one = Booking::flagged(1).unwrap();
     let mut asked = ask(Job::Cargo, &hosts, None);
     asked.request.booking = &one;
-    assert_eq!(take(&places, &asked).cores, 1);
+    assert_eq!(take(&places, &asked).cores(), 1);
     let mut shots = ask(Job::Simulator, &hosts, None);
     shots.request.booking = &one;
-    assert_eq!(take(&places, &shots).cores, 1);
+    assert_eq!(take(&places, &shots).cores(), 1);
     let ledger = read(&places).unwrap();
     assert!(
         ledger
@@ -1035,7 +1034,7 @@ fn a_job_books_the_number_in_its_booking() {
     );
     // The 12 cores left start a cargo run that arrives later at once.
     let later = take_at_once(&places, &ask(Job::Cargo, &hosts, None));
-    assert_eq!(later.cores, JOB_CORES);
+    assert_eq!(later.cores(), JOB_CORES);
 }
 
 /// A job asked while builds is paused says so and books nothing; it books
@@ -1065,7 +1064,7 @@ fn a_job_asked_while_builds_is_paused_waits_and_starts_after_resume() {
                 },
                 &|| false,
             );
-            reserved.unwrap().expect("nothing stopped the wait").cores
+            reserved.unwrap().expect("nothing stopped the wait").cores()
         })
     };
     let words = heard.recv().unwrap();
@@ -1106,7 +1105,7 @@ fn a_job_waiting_in_line_when_builds_is_paused_books_nothing_until_resume() {
             )
             .unwrap()
             .expect("nothing stopped the wait")
-            .cores
+            .cores()
         })
     };
     // The job waits in line for the cores of the running one.
@@ -1180,7 +1179,7 @@ fn a_person_job_takes_free_cores_and_suspends_nothing() {
             &stopper,
         ),
     );
-    assert_eq!(person.cores, 4);
+    assert_eq!(person.cores(), 4);
     assert!(rec.sent().is_empty());
     assert!(
         read(&places)
@@ -1311,7 +1310,7 @@ fn a_person_job_suspends_the_fewest_jobs_that_free_its_cores() {
             &stopper,
         ),
     );
-    assert_eq!(person.cores, 4);
+    assert_eq!(person.cores(), 4);
     let stopped: Vec<String> = rec.sent().into_iter().map(|(id, _)| id).collect();
     assert_eq!(stopped, [id_in(&large)]);
 }
@@ -1362,7 +1361,7 @@ fn a_person_job_suspends_the_lowest_priority_first_and_never_the_persons() {
             &stopper,
         ),
     );
-    assert_eq!(person.cores, 2);
+    assert_eq!(person.cores(), 2);
     let stopped: Vec<String> = rec.sent().into_iter().map(|(id, _)| id).collect();
     assert_eq!(stopped, [id_in(&normal)]);
 }
@@ -1388,7 +1387,7 @@ fn only_a_person_job_books_other_numbers_of_cores() {
             &stopper,
         ),
     );
-    assert_eq!(person.cores, 8);
+    assert_eq!(person.cores(), 8);
     // A host with fewer cores gives its own.
     let small = [capacity("mac", 6)];
     let scratch = Scratch::new("bump-many-small");
@@ -1402,7 +1401,7 @@ fn only_a_person_job_books_other_numbers_of_cores() {
             &stopper,
         ),
     );
-    assert_eq!(person.cores, 6);
+    assert_eq!(person.cores(), 6);
 }
 
 /// A person's simulator step books one core, for its device.
@@ -1419,7 +1418,7 @@ fn a_person_simulator_step_books_one_core() {
         &stopper,
         Standing::of(Priority::Normal, true),
     );
-    assert_eq!(held.cores, 1);
+    assert_eq!(held.cores(), 1);
 }
 
 /// A simulator job at <standing>.
@@ -1453,7 +1452,7 @@ fn a_person_job_runs_while_builds_is_paused() {
             ..base
         }
     });
-    assert_eq!(person.cores, JOB_CORES);
+    assert_eq!(person.cores(), JOB_CORES);
 }
 
 /// A suspended job whose processes do not stop leaves the person's job
@@ -1632,25 +1631,18 @@ fn windows_run(hosts: &[Capacity]) -> Ask<'_> {
     }
 }
 
-/// A step whose booking comes from its measured runs books those cores, and
-/// its tools run with its line's number, with the cores it took past its
-/// booking, or with all it got when it got fewer than its line's number; the
-/// host's line names both.
+/// A step whose booking comes from its measured runs books those cores, its
+/// tools run with them, and the host's line names where they came from.
 #[test]
-fn a_measured_steps_tools_run_with_its_lines_cores() {
-    let line = Booking::flagged(4).unwrap();
+fn a_measured_steps_tools_run_with_the_cores_it_holds() {
     let busy = crate::bookings::Busy {
         work: "step macos-tests".to_string(),
         high: 7,
         most: 9,
         runs: 20,
     };
-    let measured = Booking::measured(&line, &busy);
-    assert_eq!((measured.cores, measured.tools), (7, 4));
-    assert_eq!(
-        [7, 9, 6, 1, 0].map(|got| measured.tools_with(got)),
-        [4, 6, 4, 1, 0]
-    );
+    let measured = Booking::measured(&busy);
+    assert_eq!(measured.cores, 7);
     let scratch = Scratch::new("cores-measured");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
@@ -1664,13 +1656,13 @@ fn a_measured_steps_tools_run_with_its_lines_cores() {
             ..base
         }
     });
-    assert_eq!((step.cores, step.grant.tools), (7, 4));
-    assert_eq!(step.variables()[0], (VARIABLE, "4".to_string()));
+    assert_eq!(step.cores(), 7);
+    assert_eq!(step.variables()[0], (VARIABLE, "7".to_string()));
     std::fs::create_dir_all(places.install_dir()).unwrap();
     crate::install_gate::stamp_this_format(&places).unwrap();
     let listed = lines(&places, &hosts, &roomy).unwrap().join("\n");
     assert!(
-        listed.contains("7 cores from 20 measured runs of step macos-tests (its tools run with 4)"),
+        listed.contains("7 cores from 20 measured runs of step macos-tests, "),
         "{listed}"
     );
 }
@@ -1684,7 +1676,7 @@ fn a_step_on_an_idle_host_books_the_cores_its_runs_kept_busy() {
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
     let usual = take_at_once(&places, &ask(Job::Xcodebuild, &hosts, None));
-    assert_eq!(usual.cores, JOB_CORES);
+    assert_eq!(usual.cores(), JOB_CORES);
     drop(usual);
     let busy = {
         let base = ask(Job::Xcodebuild, &hosts, None);
@@ -1696,7 +1688,7 @@ fn a_step_on_an_idle_host_books_the_cores_its_runs_kept_busy() {
             ..base
         }
     };
-    assert_eq!(take_at_once(&places, &busy).cores, 9);
+    assert_eq!(take_at_once(&places, &busy).cores(), 9);
 }
 
 /// A step that starts while another job waits for the host books what it
@@ -1721,7 +1713,7 @@ fn a_step_that_starts_while_a_job_waits_books_its_usual_cores() {
         }
     };
     let step = take_at_once(&places, &busy);
-    assert_eq!(step.cores, JOB_CORES);
+    assert_eq!(step.cores(), JOB_CORES);
     drop((step, holder));
     started.recv_timeout(Duration::from_secs(30)).unwrap();
     drop(waiter.join().unwrap());
@@ -2028,22 +2020,6 @@ fn a_job_passes_over_a_device_that_a_process_outside_the_ledger_leases() {
     );
 }
 
-/// A job that books far more cores than its tools take, such as a cargo test
-/// whose test threads kept 28 busy with tools of 4, keeps its tools' 4 on a
-/// host that gives it 14, and runs them on all it got when it got fewer; a
-/// job that got more than it books runs its tools with the rest too.
-#[test]
-fn a_short_grant_keeps_its_tools_cores_up_to_what_it_got() {
-    let booking = |cores: u32, tools: u32| Booking {
-        cores,
-        tools,
-        from: "a test".to_string(),
-    };
-    assert_eq!(booking(28, 4).tools_with(14), 4);
-    assert_eq!(booking(28, 4).tools_with(2), 2);
-    assert_eq!(booking(4, 4).tools_with(6), 6);
-}
-
 /// A need of <cores> cores and <memory> GB with <things>.
 fn needing(cores: u32, memory: u64, things: Things) -> Need {
     Need {
@@ -2248,5 +2224,6 @@ fn a_job_whose_tools_take_a_core_count_starts_on_two_free_cores() {
     let hosts = [capacity("mac", 6)];
     let _holder = take(&places, &ask(Job::Cargo, &hosts, None));
     let short = take_at_once(&places, &ask(Job::Cargo, &hosts, None));
-    assert_eq!((short.cores, short.grant.tools), (2, 2));
+    assert_eq!(short.cores(), 2);
+    assert_eq!(short.variables()[0], (VARIABLE, "2".to_string()));
 }

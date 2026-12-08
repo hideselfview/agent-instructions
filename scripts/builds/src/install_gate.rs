@@ -116,8 +116,10 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// files a running builds reads that another builds process writes. A change
 /// of any raises it, and `builds install` then waits for every state use
 /// before it moves them. Format 10 records a checkout's disk booking in its
-/// line of the lane's set (lane_size.rs `move_format_9_bookings`).
-pub const FORMAT: u32 = 10;
+/// line of the lane's set (lane_size.rs `move_format_9_bookings`), and format
+/// 11 gives each record of the core ledger no count of its tools' cores
+/// apart from its cores.
+pub const FORMAT: u32 = 11;
 
 /// The install generation an app build passes to each lane it starts.
 const LANE_GENERATION: &str = "BUILDS_APP_BUILD_GENERATION";

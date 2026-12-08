@@ -12,7 +12,6 @@ pub(in crate::replay) fn recorded(agent: &str, asked_ms: i64, ended_ms: i64) -> 
         pool: "cargo test".to_string(),
         line: Some(Booking {
             cores: 4,
-            tools: 4,
             from: "`cores cargo test 4`".to_string(),
         }),
         priority: Priority::Normal,
@@ -148,7 +147,6 @@ fn a_job_without_a_grant_had_the_tools_todays_rule_gives_on_its_host() {
     let mut record = measured_before();
     record.jobs[0].line = Some(Booking {
         cores: 2,
-        tools: 2,
         from: "`cores cargo test 2`".to_string(),
     });
     let (jobs, _) = jobs(
@@ -158,7 +156,7 @@ fn a_job_without_a_grant_had_the_tools_todays_rule_gives_on_its_host() {
     )
     .unwrap();
     let live = &jobs[0].booking;
-    assert_eq!(jobs[0].tools_then, live.tools_with(6));
+    assert_eq!(jobs[0].tools_then, live.cores.min(6));
 }
 
 /// The hosts a run of <subcommand> in the checkout at <top> of bae may run

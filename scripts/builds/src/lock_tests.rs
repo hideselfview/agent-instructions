@@ -1443,13 +1443,8 @@ fn a_step_with_measured_runs_books_what_they_kept_busy() {
     use crate::reservations::Job;
     let asked = ask(Job::Xcodebuild).need(&places, "demo", None).unwrap();
     assert_eq!(
-        (
-            asked.booking.cores,
-            asked.booking.tools,
-            asked.need.cores,
-            asked.busy_at_most
-        ),
-        (7, 4, 7, Some(7))
+        (asked.booking.cores, asked.need.cores, asked.busy_at_most),
+        (7, 7, Some(7))
     );
     assert_eq!(asked.booking.from, "1 measured run of step test");
     let person = Some(crate::reservations::Person {
