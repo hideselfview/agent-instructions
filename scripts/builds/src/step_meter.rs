@@ -407,13 +407,14 @@ impl Meter {
         // The roots of the step's own processes, of the device's and of the
         // Gradle daemons'.
         let mut roots: [Vec<i32>; 3] = [vec![self.watch.root], Vec::new(), Vec::new()];
-        // sccache's server, the sccache that launchd runs, starts the
+        // sccache's server, which launchd or systemd runs, starts the
         // compiles that each job's sccache client asks of it, with the
-        // client's environment.
+        // client's environment. A compile that a client starts itself is in
+        // its job's tree already, and counts once however many roots reach it.
         let compiled_for_a_client = |ppid: i32| {
             processes
                 .get(ppid)
-                .is_some_and(|parent| parent.name == "sccache" && parent.ppid == 1)
+                .is_some_and(|parent| parent.name == "sccache")
         };
         for process in &processes.list {
             let candidate = process.ppid == 1

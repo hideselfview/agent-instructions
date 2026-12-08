@@ -259,12 +259,19 @@ fn processes_launchd_started_for_the_step_count_and_keep_their_time() {
 }
 
 /// A compile that sccache's server runs for the step's sccache client
-/// carries the step's reservation and counts; the server's own time and a
-/// compile it runs for another job's client count in nothing.
+/// carries the step's reservation and counts, whatever starts the server
+/// (systemd here); the server's own time and a compile it runs for another
+/// job's client count in nothing, and a compile the step's client runs
+/// itself counts once.
 #[test]
 fn a_compile_sccache_s_server_runs_for_the_step_counts() {
     let mut host = hold();
-    host.run(600, 1, "sccache", SINCE - 100, 50.0, GB);
+    host.run(101, ROOT, "cargo", SINCE, 0.0, GB);
+    host.run(102, 101, "sccache", SINCE + 1, 0.0, GB);
+    host.run(103, 102, "rustc", SINCE + 1, 3.0, GB);
+    host.with_args(103, &["rustc", "--crate-name", "builds_tests"]);
+    host.with_environment(103, &["BUILDS_RESERVATION=r7"]);
+    host.run(600, 300, "sccache", SINCE - 100, 50.0, GB);
     host.with_args(600, &["sccache"]);
     host.run(601, 600, "rustc", SINCE + 2, 9.0, GB);
     host.with_args(601, &["rustc", "--crate-name", "builds"]);
@@ -274,7 +281,7 @@ fn a_compile_sccache_s_server_runs_for_the_step_counts() {
     host.with_environment(602, &["BUILDS_RESERVATION=r8"]);
     let mut meter = Meter::new(watch(None, false));
     meter.look(&host).unwrap();
-    assert_eq!(meter.measured().cpu_ms, 9_000);
+    assert_eq!(meter.measured().cpu_ms, 12_000);
 }
 
 /// A process launchd started whose arguments do not read while it runs
