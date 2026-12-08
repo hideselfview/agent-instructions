@@ -1487,19 +1487,27 @@ impl Ledger {
     /// counts only the cores of its own that the suspended jobs' cores leave
     /// uncovered, so the cores of a host never count past its own.
     pub fn reserved_on(&self) -> HashMap<String, u32> {
-        let mut covered: HashMap<&str, u32> = HashMap::new();
-        for held in &self.reserved {
-            if let Some(suspension) = &held.suspension {
-                *covered.entry(suspension.by()).or_default() += held.reserves();
-            }
-        }
         let mut reserved: HashMap<String, u32> = HashMap::new();
         for held in &self.reserved {
-            let taken = covered.get(held.id.as_str()).copied().unwrap_or(0);
+            let taken = self.covered_for(&held.id);
             *reserved.entry(held.host.clone()).or_default() +=
                 held.reserves() - held.reserves().min(taken);
         }
         reserved
+    }
+
+    /// The cores that the jobs the person's job of the reservation <id>
+    /// suspended hold for it: they count them as their own.
+    pub fn covered_for(&self, id: &str) -> u32 {
+        self.reserved
+            .iter()
+            .filter(|held| {
+                held.suspension
+                    .as_ref()
+                    .is_some_and(|suspension| suspension.by() == id)
+            })
+            .map(Held::reserves)
+            .sum()
     }
 }
 
@@ -3452,18 +3460,8 @@ impl Claim for Back {
     /// it, since they count theirs while it lends its own
     /// (`Ledger::reserved_on`): all of them for a job that suspended none.
     fn asks(&self, ledger: &Ledger, asked: &Booking) -> Booking {
-        let covered: u32 = ledger
-            .reserved
-            .iter()
-            .filter(|held| {
-                held.suspension
-                    .as_ref()
-                    .is_some_and(|suspension| suspension.by() == self.id)
-            })
-            .map(Held::reserves)
-            .sum();
         Booking {
-            cores: asked.cores.saturating_sub(covered),
+            cores: asked.cores.saturating_sub(ledger.covered_for(&self.id)),
             from: asked.from.clone(),
         }
     }
