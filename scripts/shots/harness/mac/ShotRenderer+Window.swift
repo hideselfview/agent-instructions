@@ -144,8 +144,16 @@ extension ShotRenderer {
             try await Wait.until(notices: changes, by: deadline) {
                 if isInUse(window, dressing: dressing) { return true }
                 let keyed = keyHolder(of: window, dressing: dressing)
-                if !keyed.isKeyWindow { keyed.makeKeyAndOrderFront(nil) }
-                if !window.isMainWindow { window.makeMain() }
+                // A sheet that holds the key leaves its window main. When
+                // AppKit has lost that, keying the window itself gives main
+                // back to it, and the next pass gives the key to the sheet.
+                if !window.isMainWindow, keyed !== window {
+                    window.makeKeyAndOrderFront(nil)
+                }
+                else if !keyed.isKeyWindow {
+                    keyed.makeKeyAndOrderFront(nil)
+                }
+                if !window.isMainWindow, keyed === window { window.makeMain() }
                 return false
             }
         }
