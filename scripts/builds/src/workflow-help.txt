@@ -65,10 +65,14 @@ item, and app work that needs a board the design session draws waits until the
 board lands. When it starts, the design session runs `builds design listen
 --project P` for each project it draws for, so that the dashboard can pass the
 person's publish requests to it (PUBLISHING DESIGNS). A board edit is a change
-of its item's branch, like any other change. A board edit that draws a design
-the person chose cites their OK: they work with the design session on a scratch
-board, and once they like it, their OK is a decision (`builds decision add`)
-that the item cites (BOARD EDITS). A board edit that the project's rules have
+of its item's branch, like any other change. When an item's brief or plan names
+its design, as a board or as the person's OK of a scratch board, the design
+session draws that design. When it names none, the design session picks the
+design itself, names each choice in its report, and asks the person nothing:
+the person reviews the landed boards and asks for changes as new work. The
+person approves a design only while they work on it with the design session,
+on a scratch board, before its item is queued, and their OK is then a decision
+(`builds decision add`) that the item cites (BOARD EDITS). A board edit that the project's rules have
 an agent make without the person, such as one that makes a bae board agree
 with its app, cites that rule instead. When either is a change to an existing
 screen that the design system's existing components can draw, such as new
@@ -693,7 +697,11 @@ change, and the person's approval is a decision, not a step of the edit.
      the worktree's files again after each save (`builds help`, STATUS,
      HEALTH AND THE DASHBOARD). Never make a page of your own or open a
      browser tab; the person reloads the scratch view.
-  2. When the person likes a version, their OK is a decision: add it with
+  2. An item whose brief or plan names a board, or the person's OK of a
+     scratch board, gets that design. An item that names no design gets the
+     version you pick: draw it on the real board and name each choice in the
+     report, with no question on the stack. Only when the person works on a
+     design with you and likes a version is their OK a decision: add it with
      `builds decision add` and cite it in the item that does the work. Draw
      the version on the real board, delete the scratch board and commit.
      Never commit a scratch board.

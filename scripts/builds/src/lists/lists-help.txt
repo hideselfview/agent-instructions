@@ -522,8 +522,9 @@ replaces it.
 DESIGN FILES
 
 A board edit is part of an item's branch like any other change. A board edit
-that draws a design the person chose cites the decision that records their OK
-of its scratch board, which they gave the design session. A board edit that the
+draws the design its item's brief or plan names, a board or the decision that
+records the person's OK of a scratch board, and when the item names none, the
+design session picks the design and asks the person nothing. A board edit that the
 project's rules have an agent make without the person, such as one that makes a
 bae board agree with its app, cites that rule instead (`builds help workflow`,
 ROLES and BOARD EDITS). `builds land` takes a branch that edits a board only

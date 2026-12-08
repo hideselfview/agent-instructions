@@ -54,8 +54,10 @@ write ("say who you are with --by").
     with who decided and why. An answer about a software plan also goes,
     numbered, in the plan's Decisions section.
   - A board edit is part of an item's branch like any other change. A board
-    edit that draws a design the person chose cites the decision that records
-    their OK of its scratch board, which they gave the design session. A board
+    edit draws the design its item's brief or plan names, a board or the
+    decision that records the person's OK of a scratch board, and when the
+    item names none, the design session picks the design and puts no question
+    on the stack. A board
     edit that the project's rules have an agent make without the person, such
     as one that makes a bae board agree with its app, cites that rule instead,
     and nobody asks the person about it.
