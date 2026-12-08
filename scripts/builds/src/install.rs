@@ -7,6 +7,7 @@
 //! never from the installed binary (that fails: it would copy itself onto
 //! itself); it changes only what differs.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -177,13 +178,15 @@ fn put_in(bin: &Path, program: &Path, name: &str) -> Result<()> {
 }
 
 /// Copies <builds>, this program, to ~/.local/bin, restarts the dashboards
-/// with it and makes its links.
-fn put_on_path(places: &Places, builds: &Path) -> Result<()> {
+/// with it and makes its links. Sets <on_path> once the copy is there, so a
+/// caller whose later step fails knows which builds PATH runs.
+fn put_on_path(places: &Places, builds: &Path, on_path: &Cell<bool>) -> Result<()> {
     let home = &places.home;
     let bin = crate::links::bin(home);
     std::fs::create_dir_all(&bin).context(|| format!("creating {}", bin.display()))?;
     require_new_build(builds, &bin.join("builds"))?;
     put_in(&bin, builds, "builds")?;
+    on_path.set(true);
     #[cfg(target_os = "macos")]
     crate::daemon::restart::run(places)?;
     for link in crate::links::LINKS {
@@ -502,38 +505,44 @@ fn replace_program(
 pub fn cmd_install(tool: &Tool, after_app_builds: bool) -> Result<()> {
     let places = &tool.places;
     if !after_app_builds {
-        let replaced = replace(tool, None)?;
+        let replaced = replace(tool, None, &Cell::new(false))?;
         return finish(tool, replaced);
     }
     let _folder = crate::install_pending::adopt_folder_hold()?;
     let _waiter = crate::install_pending::take_waiter(places)?;
-    let replaced = crate::install_gate::wait_for_app_builds(
+    let on_path = Cell::new(false);
+    let installed = crate::install_gate::wait_for_app_builds(
         places,
         &crate::install_gate::wake_app_build,
         &mut |line| note(line),
     )
-    .and_then(|ended| replace(tool, Some(ended)));
-    let failed = |error: crate::fail::Fail, failure: fn(String) -> Failure| {
-        let recorded = crate::install_pending::record_failure(places, &failure(error.to_string()));
-        crate::fail::with_cleanup(Err(error), recorded)
+    .and_then(|ended| replace(tool, Some(ended), &on_path))
+    .and_then(|replaced| finish(tool, replaced));
+    let Err(error) = installed else {
+        return Ok(());
     };
-    use crate::install_pending::Failure;
-    match replaced {
-        Ok(replaced) => finish(tool, replaced).or_else(|error| failed(error, Failure::AfterPath)),
-        Err(error) => failed(error, Failure::EarlierOnPath),
-    }
+    let why = error.to_string();
+    let failure = if on_path.get() {
+        crate::install_pending::Failure::AfterPath(why)
+    } else {
+        crate::install_pending::Failure::EarlierOnPath(why)
+    };
+    let recorded = crate::install_pending::record_failure(places, &failure);
+    crate::fail::with_cleanup(Err(error), recorded)
 }
 
-/// Puts this program on PATH, or finds it pending when it moves a store or
-/// the state with no <app_builds> (`replace_program`).
+/// Puts this program on PATH, setting <on_path> once it is there
+/// (`put_on_path`), or finds it pending when it moves a store or the state
+/// with no <app_builds> (`replace_program`).
 fn replace(
     tool: &Tool,
     app_builds: Option<crate::install_gate::AppBuildsEnded>,
+    on_path: &Cell<bool>,
 ) -> Result<Replaced> {
     let places = &tool.places;
     replace_program(
         places,
-        (|| put_on_path(places, &tool.program), app_builds),
+        (|| put_on_path(places, &tool.program, on_path), app_builds),
         &mut |line| note(line),
     )
 }
