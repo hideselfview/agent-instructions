@@ -1316,10 +1316,9 @@ pub struct Held {
     pub worktree: Option<String>,
     /// What gave its cores (`Booking::from`).
     pub from: String,
-    pub priority: Priority,
-    /// Whether its job runs the person's way (`Standing::person`), which
-    /// takes back its cores as it took them (`lend`).
-    pub person: bool,
+    /// Where its job stands in line, and whether it runs the person's way,
+    /// as it took its cores and takes them back (`lend`).
+    pub standing: Standing,
     /// When it started, in nanoseconds since 1970.
     pub started: u128,
     /// The processes of its job that gave its cores back while they wait
@@ -1354,8 +1353,8 @@ impl Held {
             field(&self.what),
             field(self.worktree.as_deref().unwrap_or("")),
             field(&self.from),
-            self.priority.word(),
-            if self.person { "1" } else { "" },
+            self.standing.priority.word(),
+            if self.standing.person { "1" } else { "" },
             self.started,
             self.lent
                 .iter()
@@ -1650,10 +1649,7 @@ impl Lent {
         let ask = Ask {
             request: Request {
                 job: Job::Resumes,
-                standing: Standing {
-                    priority: held.priority,
-                    person: held.person,
-                },
+                standing: held.standing,
                 booking: &booking,
                 busy_at_most: None,
                 // The reservation keeps the memory it booked.
@@ -1746,6 +1742,11 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     .into_iter()
                     .filter(|pid| crate::procs::runs(*pid))
                     .collect();
+                let person = match *person {
+                    "1" => true,
+                    "" => false,
+                    _ => fail!("{} is not a reservation: {text:?}", path.display()),
+                };
                 let (Some(priority), Some(suspension), Some(uses), Some(window)) = (
                     Priority::parse(priority),
                     Suspension::parse(suspension),
@@ -1754,6 +1755,11 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                 ) else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
+                // A person's job stands at the person's priority
+                // (`Standing::of`).
+                if person && priority != Priority::Person {
+                    fail!("{} is not a reservation: {text:?}", path.display());
+                }
                 ledger.reserved.push(Held {
                     pid,
                     id: id_of(&path),
@@ -1768,8 +1774,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     what: what.to_string(),
                     worktree: (!worktree.is_empty()).then(|| worktree.to_string()),
                     from: from.to_string(),
-                    priority,
-                    person: *person == "1",
+                    standing: Standing { priority, person },
                     started,
                     lent,
                     suspension,
@@ -2898,13 +2903,13 @@ fn fewest<'a>(ledger: &'a Ledger, host: &str, deficit: u32) -> Option<Vec<&'a He
         .filter(|held| {
             held.host == host
                 && held.reserves() > 0
-                && held.priority != Priority::Person
+                && held.standing.priority != Priority::Person
                 && held.suspension.is_none()
         })
         .collect();
     candidates.sort_by_key(|held| {
         (
-            std::cmp::Reverse(held.priority),
+            std::cmp::Reverse(held.standing.priority),
             std::cmp::Reverse(held.started),
         )
     });
@@ -3170,7 +3175,7 @@ impl Reservation {
         what: &str,
     ) -> Reservation {
         // The person's own jobs keep the priority they have.
-        let lowered = held.priority != Priority::Person;
+        let lowered = held.standing.priority != Priority::Person;
         if lowered {
             lower_priority();
         }
@@ -3327,8 +3332,7 @@ impl Claim for New {
             what: ask.what.to_string(),
             worktree: ask.worktree.map(str::to_string),
             from: request.booking.from.clone(),
-            priority: request.standing.priority,
-            person: request.standing.person,
+            standing: request.standing,
             started: crate::job_claim::now_nanos(),
             lent: Vec::new(),
             suspension: None,
@@ -3867,8 +3871,7 @@ fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reser
         what: what.to_string(),
         worktree: None,
         from: "an upkeep hold, which books no cores".to_string(),
-        priority: Priority::Normal,
-        person: false,
+        standing: Standing::waits(Priority::Normal),
         started: crate::job_claim::now_nanos(),
         lent: Vec::new(),
         suspension: None,

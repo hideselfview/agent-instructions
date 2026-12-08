@@ -537,8 +537,7 @@ fn held(cores: u32, memory: u64, devices: &[&str], gradle: bool) -> Held {
         what: "a test".to_string(),
         worktree: None,
         from: String::new(),
-        priority: Priority::Normal,
-        person: false,
+        standing: Standing::waits(Priority::Normal),
         started: 100,
         lent: Vec::new(),
         suspension: None,
@@ -2343,4 +2342,35 @@ fn a_take_back_needs_no_room_once_the_job_has_its_cores_and_passes_a_pause() {
     assert_eq!(read(&places).unwrap().reserved_on()["mac"], 4);
     take_back_on_mac(second, &places, 4, &|said| panic!("{said}")).unwrap();
     assert_eq!(read(&places).unwrap().reserved_on()["mac"], 4);
+}
+
+/// A record whose person flag is neither set nor empty, or that marks a job
+/// of another priority than the person's as the person's, is no reservation.
+#[test]
+fn a_record_with_a_damaged_person_flag_fails_the_read() {
+    let scratch = Scratch::new("cores-person-flag");
+    let places = scratch.places();
+    let _job = Reservation::in_ledger_for_test(&places, "mac", 4);
+    let path = std::fs::read_dir(dir_of(&places))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| crate::checkout::file_name(path).starts_with("reserved."))
+        .unwrap();
+    let held = read(&places).unwrap().reserved.remove(0);
+    let person = Held {
+        standing: Standing::of(Priority::Normal, true),
+        ..held.clone()
+    };
+    std::fs::write(&path, person.record()).unwrap();
+    assert!(read(&places).unwrap().reserved[0].standing.person);
+    let text = person.record();
+    for damaged in [
+        text.replace("\tperson\t1\t", "\tperson\tyes\t"),
+        text.replace("\tperson\t1\t", "\tnormal\t1\t"),
+    ] {
+        assert_ne!(damaged, text);
+        std::fs::write(&path, &damaged).unwrap();
+        let error = read(&places).unwrap_err().text();
+        assert!(error.contains("is not a reservation"), "{error}");
+    }
 }
