@@ -202,7 +202,11 @@ pub fn stamp_this_format(places: &Places) -> Result<()> {
 
 /// Fails unless the stored state has this program's format.
 pub fn require_this_format(places: &Places) -> Result<()> {
-    let found = format_of(places)?;
+    require_format(format_of(places)?)
+}
+
+/// Fails unless <found>, the stored state's format, is this program's.
+fn require_format(found: u32) -> Result<()> {
     if found != FORMAT {
         fail!(
             "the stored state of builds is in format {found}, and this builds reads format {FORMAT}: a builds install moves it; run the command again once it finishes"
@@ -477,10 +481,11 @@ pub fn enter_state(
             Ok(passed) => passed,
             Err(holder) => return Ok(Entered::Start(StateEntry::Covered(holder))),
         };
-    if !was_open && !has_this_format(places)? {
+    let found = format_of(places)?;
+    if !was_open && found != FORMAT {
         return Ok(Entered::RunAgain);
     }
-    require_this_format(places)?;
+    require_format(found)?;
     Ok(Entered::Start(StateEntry::Use(take(
         places,
         Kind::State,
