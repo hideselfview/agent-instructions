@@ -18,11 +18,24 @@ fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
         "normal\txcodebuild\t4\t2097152000\t0\t0\t\tbae's mac-1, step test\t/d/side-25\tm1,m2\n",
     )
     .unwrap();
-    std::fs::write(
-        dir.join(format!("reserved.{pid}.1")),
-        "m1\t2\t4404019200\trun\t\t\t\tbuilds cargo test in /d/side-25\t/d/side-25\t`--cores 2`\tnormal\t100\t\n",
-    )
-    .unwrap();
+    let held = crate::reservations::Held {
+        pid: pid as i32,
+        id: format!("{pid}.1"),
+        host: "m1".into(),
+        cores: 2,
+        tools: 2,
+        uses: crate::reservations::Use::Run {
+            memory: 4_404_019_200,
+        },
+        named: crate::reservations::Named::default(),
+        what: "builds cargo test in /d/side-25".into(),
+        worktree: Some("/d/side-25".into()),
+        from: "`--cores 2`".into(),
+        priority: crate::reservations::Priority::Normal,
+        started: 100,
+        suspension: None,
+    };
+    std::fs::write(dir.join(format!("reserved.{}", held.id)), held.record()).unwrap();
     let ledger = crate::reservations::read(&places).unwrap();
     let running = Running::from([(
         "/d/side-25".to_string(),

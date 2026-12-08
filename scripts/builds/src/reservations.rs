@@ -1340,7 +1340,7 @@ pub struct Held {
 impl Held {
     /// The text of its record in the ledger, whose last field is the
     /// suspension (`suspension_in`).
-    fn record(&self) -> String {
+    pub(crate) fn record(&self) -> String {
         let (uses, memory) = self.uses.fields();
         format!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
