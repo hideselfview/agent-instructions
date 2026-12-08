@@ -474,6 +474,52 @@ pub struct Held {
 }
 
 impl Held {
+    /// Makes room in the checkout's build folders for this build, by the
+    /// caps of the `.build-dirs` of the commit the checkout now holds
+    /// (units/room.rs): on this Mac under this build's guard, taken
+    /// exclusively for the room-making and shared again after it, and on a
+    /// host with `builds units room` there. A checkout here with no build
+    /// root has no folders to make room in.
+    pub fn make_room(&self) -> Result<()> {
+        let said = match crate::app_remote::split(&self.checkout) {
+            Some((host, name)) => {
+                let host = host::remote_named(&self.places, &self.checkout, host)?;
+                let words = format!(
+                    "units room {} {}",
+                    host::sh_quote(&self.repo),
+                    host::sh_quote(name)
+                );
+                match crate::host_setup::ask_builds_there(
+                    &self.places,
+                    &self.ssh,
+                    &host,
+                    &words,
+                    "making room in the checkout's build folders",
+                )? {
+                    Ok(said) => said.lines().map(str::to_string).collect(),
+                    Err(said) => fail!(
+                        "host {} could not make room in {}'s build folders: {said}",
+                        host.name,
+                        self.checkout
+                    ),
+                }
+            }
+            None => match &self._guard {
+                Some(guard) => crate::units::room::make_room_holding(
+                    &self.places,
+                    &self.repo,
+                    &self.checkout,
+                    guard,
+                )?,
+                None => Vec::new(),
+            },
+        };
+        for line in said.iter().filter(|line| !line.is_empty()) {
+            note(line.strip_prefix("builds: ").unwrap_or(line));
+        }
+        Ok(())
+    }
+
     pub fn checkout_lock(&self) -> CheckoutLock<'_> {
         CheckoutLock::new(
             &self.places.root,
@@ -834,7 +880,7 @@ impl Held {
             (None, None) => unreachable!("a build with no place is in its agent's checkout"),
         };
         let held = Held {
-            _guard: checkout_guard(&places, &ssh, &repo, &checkout)?,
+            _guard: checkout_guard(&places, &repo, &checkout)?,
             lock,
             ticket,
             queue,
@@ -875,47 +921,18 @@ impl Drop for Held {
     }
 }
 
-/// Makes room in the build folders of <checkout>, an app checkout of <repo>,
-/// for the build that has just taken its lock (units/room.rs), on the
-/// checkout's host, and returns the build's shared hold on the checkout's
-/// build guard on this Mac. Every deletion of the checkout's build files (a
-/// prune, the floor, a relief) takes that guard exclusively without waiting
-/// and leaves the files while a build holds it (`units::hold_guard`), so none
-/// empties a checkout a build is about to use. None for a checkout on a host,
-/// whose build files and guard are on that host, where `builds units room`
-/// makes the room, and for one with no build root yet.
-fn checkout_guard(places: &Places, ssh: &Ssh, repo: &str, checkout: &str) -> Result<Option<File>> {
-    let (said, guard) = match crate::app_remote::split(checkout) {
-        Some((host, name)) => {
-            let host = host::remote_named(places, checkout, host)?;
-            let words = format!(
-                "units room {} {}",
-                host::sh_quote(repo),
-                host::sh_quote(name)
-            );
-            match crate::host_setup::ask_builds_there(
-                places,
-                ssh,
-                &host,
-                &words,
-                "making room in the checkout's build folders",
-            )? {
-                Ok(said) => (said.lines().map(str::to_string).collect(), None),
-                Err(said) => fail!(
-                    "host {} could not make room in {checkout}'s build folders: {said}",
-                    host.name
-                ),
-            }
-        }
-        None => match crate::units::room::for_build(places, repo, checkout)? {
-            Some((guard, said)) => (said, Some(guard)),
-            None => (Vec::new(), None),
-        },
-    };
-    for line in said.iter().filter(|line| !line.is_empty()) {
-        note(line.strip_prefix("builds: ").unwrap_or(line));
+/// The shared hold on the build guard of <checkout>, an app checkout of <repo>
+/// on this Mac, taken once a build has the checkout's lock. Every deletion of
+/// the checkout's build files (a prune, the floor, a relief) takes that guard
+/// exclusively without waiting and leaves the files while a build holds it
+/// (`units::hold_guard`), so none empties a checkout a build is about to
+/// use. None for a checkout on a host, whose build files and guard are on
+/// that host, and for one with no build root yet.
+fn checkout_guard(places: &Places, repo: &str, checkout: &str) -> Result<Option<File>> {
+    if crate::app_remote::split(checkout).is_some() {
+        return Ok(None);
     }
-    Ok(guard)
+    crate::units::hold_guard_of(places, repo, checkout, libc::LOCK_SH)
 }
 
 /// What each host answered to one question, asked once for each when a build
@@ -2148,7 +2165,7 @@ fn take_in(
     let mut hosts = Hosts::new(at);
     let (ticket, lock, checkout) = acquire(at, &takes, grows, owner, &mut hosts)?;
     let held = Held {
-        _guard: checkout_guard(places, ssh, repo, &checkout)?,
+        _guard: checkout_guard(places, repo, &checkout)?,
         lock,
         ticket,
         queue,

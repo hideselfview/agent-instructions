@@ -1,5 +1,7 @@
-//! Room in an app checkout's build folders for its next build. Before each
-//! build takes the checkout (lock.rs), builds measures each folder of the
+//! Room in an app checkout's build folders for its next build. Once a build
+//! has checked out the commit it builds (app_build.rs `Site::check_out`),
+//! before any step runs, builds reads the caps from that commit's
+//! `.build-dirs` in the checkout, measures each folder of the
 //! checkout's manifest and books the most one of the last builds grew it: when the
 //! folder and that growth pass the folder's cap, builds deletes cargo's build
 //! copies in it, the one no build used for longest first, until they fit, and
@@ -241,27 +243,29 @@ pub fn folders_of(places: &crate::places::Places, root: &Path) -> Result<Vec<Fol
         .collect())
 }
 
-/// Takes the guard of <repo>'s app checkout <name> on this Mac or host,
-/// waiting for it exclusively, makes room in the checkout's build folders for
-/// the build that holds the checkout's lock, and returns the guard held
-/// shared for that build, with what room-making said; None for a checkout
-/// with no build root yet, which its build makes.
-pub fn for_build(
+/// Makes room in the build folders of <repo>'s app checkout <name> on this
+/// Mac or host for the build that holds the checkout's lock and <guard>, its
+/// shared hold on the checkout's guard: takes the guard exclusively for the
+/// room-making, waiting for any deletion that holds it, and shared again
+/// after. Returns what room-making said.
+pub fn make_room_holding(
     places: &crate::places::Places,
     repo: &str,
     name: &str,
-) -> Result<Option<(std::fs::File, Vec<String>)>> {
-    let Some(guard) = super::hold_guard_of(places, repo, name, libc::LOCK_EX)? else {
-        return Ok(None);
-    };
+    guard: &std::fs::File,
+) -> Result<Vec<String>> {
     let root = places.checkout_root(repo, name);
+    let guard_path = root.join(super::GUARD);
+    crate::flock::lock(guard, libc::LOCK_EX, &guard_path)?;
     let said = make_room_in(&root, &folders_of(places, &root)?)?;
-    crate::flock::lock(&guard, libc::LOCK_SH, &root.join(super::GUARD))?;
-    Ok(Some((guard, said)))
+    crate::flock::lock(guard, libc::LOCK_SH, &guard_path)?;
+    Ok(said)
 }
 
-/// `builds units room <repo> <checkout>`: `for_build` on this host for a
-/// build on this Mac that holds the checkout's lock, printing what it said.
+/// `builds units room <repo> <checkout>`: `make_room_holding` on this host
+/// for a build on this Mac that holds the checkout's lock and has checked
+/// out the commit it builds there, printing what it said; nothing for a
+/// checkout with no build root.
 pub fn cmd_room(places: &crate::places::Places, args: &crate::args::Args) -> Result<()> {
     let [repo, name] = args.positional() else {
         crate::fail!(
@@ -269,10 +273,11 @@ pub fn cmd_room(places: &crate::places::Places, args: &crate::args::Args) -> Res
             crate::command::Command::Units(crate::command::units::Room).usage_text()
         );
     };
-    if let Some((_guard, said)) = for_build(places, repo, name)? {
-        for line in said {
-            crate::output::note(line);
-        }
+    let Some(guard) = super::hold_guard_of(places, repo, name, libc::LOCK_SH)? else {
+        return Ok(());
+    };
+    for line in make_room_holding(places, repo, name, &guard)? {
+        crate::output::note(line);
     }
     Ok(())
 }

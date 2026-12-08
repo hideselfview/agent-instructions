@@ -1729,9 +1729,25 @@ impl Site<'_> {
     }
 
     /// Switches the checkout to <commit> (which must have no changes), reads
-    /// the repo's `.app-build` there, and has the checkout's machine install
-    /// the toolchain the commit pins when it lacks it, before any step runs.
-    pub fn check_out(&mut self, places: &Places, repo: &str, commit: &str) -> Result<CheckedOut> {
+    /// the repo's `.app-build` there, has the checkout's machine install
+    /// the toolchain the commit pins when it lacks it, and makes room in the
+    /// checkout's build folders by the caps of the commit's `.build-dirs`
+    /// for <held>, the build that holds the checkout (`Held::make_room`),
+    /// before any step runs.
+    pub fn check_out(
+        &mut self,
+        places: &Places,
+        repo: &str,
+        commit: &str,
+        held: &lock::Held,
+    ) -> Result<CheckedOut> {
+        let checked = self.switch(places, repo, commit)?;
+        held.make_room()?;
+        Ok(checked)
+    }
+
+    /// `check_out` up to the room-making.
+    fn switch(&mut self, places: &Places, repo: &str, commit: &str) -> Result<CheckedOut> {
         match self {
             Site::Local(top, _, checkout, system) => {
                 let checked = check_out(top, system, commit, *checkout)?;
@@ -3417,7 +3433,7 @@ impl<'a> LaneBuild<'a> {
                 // The switch and the steps change what the checkout holds.
                 Built::clear(built_file)?;
             }
-            let CheckedOut { sha, config } = site.check_out(places, repo, commit)?;
+            let CheckedOut { sha, config } = site.check_out(places, repo, commit, held)?;
             timing.commit = Some(sha.clone());
             let Some(base) = self.base.as_ref().filter(|_| probing) else {
                 let run = CommitRun {
@@ -3506,7 +3522,7 @@ impl<'a> LaneBuild<'a> {
                 .cloned()
                 .collect();
             Built::clear(built_file)?;
-            let CheckedOut { sha, config } = site.check_out(places, repo, commit)?;
+            let CheckedOut { sha, config } = site.check_out(places, repo, commit, held)?;
             let last = CommitRun {
                 sha: &sha,
                 config: &config,
@@ -3815,7 +3831,7 @@ impl<'a> LaneBuild<'a> {
         ));
         let base_held = self.base_held(base, environment, &wanted)?;
         Built::clear(built_file)?;
-        let CheckedOut { sha, config } = site.check_out(places, repo, &base.commit)?;
+        let CheckedOut { sha, config } = site.check_out(places, repo, &base.commit, held)?;
         let tree = picture_tree(&self.source, &sha, &config, lane, environment)?;
         let pictures = shots_cache::AppPictures::of(places, repo, lane, &tree);
         let query = capture_query(&config, lane, &wanted)?;

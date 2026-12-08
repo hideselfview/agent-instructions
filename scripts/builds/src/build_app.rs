@@ -360,7 +360,7 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             &tool.changed,
         )?;
         note(format!("building in {}", held.checkout));
-        let config = site.check_out(places, repo, commit)?.config;
+        let config = site.check_out(places, repo, commit, &held)?.config;
         let ran = run_build(&held, &mut site, platform.step(&config)?);
         lock::refuse_when_stopped(&format!("built {commit}'s {} app", platform.word()))?;
         match ran? {

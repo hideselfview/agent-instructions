@@ -882,12 +882,13 @@ The spec uses these words:
   hard floor of 10 GiB, builds refuses to start a build rather than let it run
   out of space halfway.
 - Each build folder of an app checkout stays within the cap its `.build-dirs`
-  line gives across every build that runs in it. When a build takes the
-  checkout, builds books the most that one of the last 10 builds grew each
-  folder, leaving out a build that refilled a folder builds had emptied, and
-  when the folder and that growth pass the cap, builds deletes the build copies
-  in it that no build used for longest until they fit, or the folder whole when
-  those are not enough.
+  line gives across every build that runs in it. Once a build has checked out
+  the commit it builds, before its first step, builds takes each folder's cap
+  from that commit's `.build-dirs`, books the most that one of the last 10
+  builds grew each folder, leaving out a build that refilled a folder builds had
+  emptied, and when the folder and that growth pass the cap, builds deletes the
+  build copies in it that no build used for longest until they fit, or the
+  folder whole when those are not enough.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 

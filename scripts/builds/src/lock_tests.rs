@@ -118,27 +118,30 @@ fn a_build_in_a_group_finishes_or_fails_with_its_exit_status() {
     held.release();
 }
 
-/// A build that takes an app checkout makes room in its build folders (the
-/// old build copies of a folder over its cap go), then holds the checkout's
-/// build guard, so no deletion empties the checkout while it builds.
+/// A build that checks out the commit it builds makes room in its checkout's
+/// build folders by the caps of that commit's `.build-dirs`, not those of the
+/// commit the checkout held: an old build copy that fit the old cap goes once
+/// the new commit's cap is tighter. The build holds the checkout's build
+/// guard, so no deletion empties the checkout while it builds.
 #[test]
-fn a_build_makes_room_in_its_checkout_and_holds_its_build_guard() {
+fn a_build_makes_room_by_the_caps_of_the_commit_it_builds_and_holds_its_build_guard() {
     let scratch = Scratch::new("lock-guard");
     let places = places(&scratch);
     let lane = Lane::MAC;
     let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target 1M\n");
+    crate::testing::repo(&main, "target 100M\n");
     let top = scratch.dir.join("demo-worktrees/app-1");
-    crate::testing::git(
-        &main,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            &top.display().to_string(),
-        ],
-    );
+    let top_arg = top.display().to_string();
+    crate::testing::git(&main, &["worktree", "add", "-q", "--detach", &top_arg]);
+    std::fs::write(main.join(".build-dirs"), "target 1M\n").unwrap();
+    std::fs::write(main.join(".app-build"), "").unwrap();
+    crate::testing::git(&main, &["add", ".app-build"]);
+    crate::testing::git(&main, &["commit", "-q", "-am", "Tighter cap"]);
+    let tighter = crate::testing::git_out(&main, &["rev-parse", "HEAD"]);
+    let origin = scratch.dir.join("origin.git").display().to_string();
+    crate::testing::git(&scratch.dir, &["init", "-q", "--bare", &origin]);
+    crate::testing::git(&main, &["remote", "add", "origin", &origin]);
+    crate::testing::git(&main, &["push", "-q", "origin", "main"]);
     let root = places.root.join("demo").join("app-1");
     std::fs::create_dir_all(&root).unwrap();
     crate::checkout::Root::mark(&root, &top).unwrap();
@@ -148,7 +151,24 @@ fn a_build_makes_room_in_its_checkout_and_holds_its_build_guard() {
     std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
     let held = take(&places, &crate::testing::no_ssh(), "demo", lane).unwrap();
     assert_eq!(held.checkout, "app-1");
-    assert!(!old.exists(), "the copy that passed the cap is gone");
+    held.make_room().unwrap();
+    assert!(
+        old.exists(),
+        "the copy fits the cap of the commit checked out"
+    );
+    let mut site = crate::app_site::Site::Local(
+        top.clone(),
+        scratch.dir.join("settings"),
+        held.checkout_lock(),
+        scratch.system(),
+    );
+    site.check_out(&places, "demo", tighter.trim(), &held)
+        .unwrap();
+    drop(site);
+    assert!(
+        !old.exists(),
+        "the copy passed the cap of the commit the build builds"
+    );
     assert!(root.join("target").is_dir());
     assert!(matches!(
         crate::units::lock_guard_creating(&root.join("target")).unwrap(),
