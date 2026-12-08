@@ -244,16 +244,22 @@ extension ShotRenderer {
             }
         let sheets = hung.map(\.0)
         let shown = [window] + sheets + overlays
+        // The window server shows a system alert's sheet only through its
+        // glass windows, which draw its face and its shadow.
+        let drawn = sheets.flatMap {
+            $0.glassWindows.isEmpty ? [$0] : $0.glassWindows
+        }
         func id(_ window: NSWindow) -> CGWindowID {
             CGWindowID(window.windowNumber)
         }
         do {
-            try await shownOnScreen(shown, scene: scene)
+            try await shownOnScreen([window] + drawn + overlays, scene: scene)
             try await hideCarets(in: shown, scene: scene)
             return try await windowPNG(
                 id(window),
-                sheets: sheets.map(id),
-                shadows: hung.filter { $0.0.hasShadow }
+                sheets: drawn.map(id),
+                shadows:
+                    hung.filter { $0.0.hasShadow && $0.0.glassWindows.isEmpty }
                     .map { SheetShadow(sheet: id($0.0), under: $0.1.map(id)) },
                 overlays: panels.map(id),
                 on: display.id,
@@ -354,6 +360,16 @@ extension ShotRenderer {
 }
 
 extension NSWindow {
+    /// The glass windows AppKit draws a system alert's sheet in. The window
+    /// server lists the alert's own window as off the screen, and these as
+    /// on it. Other windows have none.
+    fileprivate var glassWindows: [NSWindow] {
+        (childWindows ?? [])
+            .filter {
+                $0.className.contains("GlassEffectWindow")
+            }
+    }
+
     /// SwiftUI's window for a sheet it presents.
     fileprivate var isSheetPresentation: Bool {
         className.contains("SheetPresentationWindow")

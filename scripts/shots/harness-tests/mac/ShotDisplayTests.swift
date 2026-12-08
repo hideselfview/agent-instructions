@@ -125,6 +125,32 @@ private func isEditing(in view: NSView) -> Bool {
         || view.subviews.contains { isEditing(in: $0) }
 }
 
+/// A view that raises a system alert as a sheet on its window once it is in
+/// one.
+private struct AlertRaising: NSViewRepresentable {
+    let title: String
+
+    final class Raiser: NSView {
+        var title = ""
+        override func viewDidMoveToWindow() {
+            guard let window, window.attachedSheet == nil else { return }
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.addButton(withTitle: "OK")
+            alert.window.animationBehavior = .none
+            alert.beginSheetModal(for: window)
+        }
+    }
+
+    func makeNSView(context: Context) -> Raiser {
+        let view = Raiser()
+        view.title = title
+        return view
+    }
+
+    func updateNSView(_ view: Raiser, context: Context) {}
+}
+
 /// The view a test's sheet holds, which the test keeps past the scene.
 @MainActor
 private final class HeldView {
@@ -323,6 +349,33 @@ struct ShotDisplayTests {
             $0.isVisible && !before.contains($0.windowNumber)
         }
         #expect(left.isEmpty, "\(left.map { String(describing: $0.frame) })")
+    }
+
+    /// A system alert's sheet, which the window server shows only through
+    /// its glass windows, is captured over its window, and leaves no window
+    /// up.
+    @Test
+    func aSceneWithASystemAlertCapturesIt() async throws {
+        let display = try await TestDisplay.get()
+        let scene = ShotScene(
+            id: "a scene with a system alert",
+            size: CGSize(width: 600, height: 400),
+            frame: .window(title: "Shot")
+        ) {
+            ShotStage(
+                AlertRaising(title: "Alert words"),
+                isDrawn: { $0.window?.attachedSheet != nil }
+            )
+        }
+        let before = visibleWindows()
+        let capture = try await render(scene, on: display)
+        #expect(
+            capture.elements.elements.contains { $0.label == "Alert words" }
+        )
+        let left = NSApplication.shared.windows.filter {
+            $0.isVisible && !before.contains($0.windowNumber)
+        }
+        #expect(left.isEmpty, "\(left.map(\.className))")
     }
 
     /// A sheet's content leaves its window as the scene is torn down: work
