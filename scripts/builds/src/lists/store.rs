@@ -727,13 +727,24 @@ pub fn lists_of<'a>(
     else {
         return Ok(None);
     };
+    project_lists(loaded, &project).map(Some)
+}
+
+/// The lists of <project> among <loaded>, or why there are none: its store
+/// fails its check, or no store is the project's.
+pub fn project_lists<'a>(
+    loaded: &'a [Loaded],
+    project: &str,
+) -> std::result::Result<&'a Lists, String> {
     match loaded.iter().find(|one| one.project == project) {
         Some(Loaded {
             lists: Ok(lists), ..
-        }) => Ok(Some(lists)),
+        }) => Ok(lists),
         Some(Loaded {
             lists: Err(fault), ..
-        }) => Err(failed(&project, fault)),
+        }) => Err(format!(
+            "the lists of project {project} fail their check: {fault}"
+        )),
         None => Err(format!("there is no store for project {project}")),
     }
 }

@@ -169,17 +169,9 @@ fn waiting_items(lists: &Lists, builds: &[&HeldBuild], question: Option<Id>) -> 
         .collect()
 }
 
-/// <store>'s lists in <loaded>, or why they could not be read.
+/// <store>'s lists in <loaded>, or why there are none.
 fn lists_of<'a>(loaded: &'a [store::Loaded], store: &Store) -> Result<&'a Lists> {
-    match loaded.iter().find(|loaded| loaded.project == store.project) {
-        Some(store::Loaded {
-            lists: Ok(lists), ..
-        }) => Ok(lists),
-        Some(store::Loaded {
-            lists: Err(fault), ..
-        }) => fail!("reading project {}'s lists: {fault}", store.project),
-        None => fail!("the lists read have no project {}", store.project),
-    }
+    store::project_lists(loaded, &store.project).map_err(fail::Fail::Message)
 }
 
 /// Puts the question for the dialog of <host> on <store>'s stack, and makes
