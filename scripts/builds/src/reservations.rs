@@ -1879,15 +1879,26 @@ pub struct HostMemory {
 }
 
 impl HostMemory {
-    /// The memory of <host> now, reached with <ssh>.
+    /// The memory of <host> now, reached with <ssh>, with what its warm
+    /// things book by the live stores.
     pub fn of(
         places: &Places,
         ssh: &crate::host::Ssh,
         host: &crate::host::Host,
     ) -> Result<HostMemory> {
+        HostMemory::of_stores(places, ssh, host, &crate::bookings::stores(places)?)
+    }
+
+    /// `of`, with what the warm things book by <stores>.
+    pub fn of_stores(
+        places: &Places,
+        ssh: &crate::host::Ssh,
+        host: &crate::host::Host,
+        stores: &[PathBuf],
+    ) -> Result<HostMemory> {
         Ok(HostMemory {
             measured: crate::host_room::of(places, ssh, host)?,
-            warm: crate::bookings::warm(&crate::bookings::stores(places)?, &host.name)?,
+            warm: crate::bookings::warm(stores, &host.name)?,
         })
     }
 }

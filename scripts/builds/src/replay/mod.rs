@@ -104,10 +104,8 @@ pub fn cmd_replay(
     let record = record::read(places, &copies.stores, (since, until), &names)?;
     let mut hosts = Vec::new();
     for host in &known {
-        let memory = crate::reservations::HostMemory {
-            measured: crate::host_room::of(places, &ssh, host)?,
-            warm: crate::bookings::warm(&copies.stores, &host.name)?,
-        };
+        let memory =
+            crate::reservations::HostMemory::of_stores(places, &ssh, host, &copies.stores)?;
         let display = crate::cargo_place::display_of(places, &ssh, host)?;
         let devices = &memory.measured.devices;
         let idle_device = match devices.len() {
