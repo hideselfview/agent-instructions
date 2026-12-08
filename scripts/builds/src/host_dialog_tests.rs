@@ -242,8 +242,8 @@ fn a_reading_that_changes_nothing_writes_nothing() {
 }
 
 /// A held build's own reading of a standing dialog leaves the question that
-/// a reading of every held step wrote as it is: it knows only its own step,
-/// and two such readings rewrote the question in turn.
+/// a reading of every held step wrote as it is, since it knows only its own
+/// step.
 #[test]
 fn a_builds_own_reading_leaves_the_question_of_every_held_build() {
     let (demo, store, _) = Demo::new("dialog-own-reading");
