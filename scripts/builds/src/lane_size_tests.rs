@@ -358,7 +358,7 @@ fn a_checkout_whose_host_removal_fails_stays_in_the_set() {
         "size-kept",
         &format!(
             "m1:builds-android-1 builds {} 2 builds waited\n",
-            hours_ago(3)
+            hours_ago(30)
         ),
     );
     // The host has no clone of demo, so git cannot remove the worktree there.
@@ -393,7 +393,7 @@ fn a_host_under_the_floor_loses_its_least_used_app_checkout_but_a_lanes_last() {
     let world = World::new("size-floor", "m1:app-1\nm1:app-2\n");
     let places = &world.places;
     std::fs::create_dir_all(places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
-    for (entry, hours) in [("m1:app-1", 3), ("m1:app-2", 1)] {
+    for (entry, hours) in [("m1:app-1", 50), ("m1:app-2", 30)] {
         std::fs::write(
             places.app_lock_ended_file("demo", Lane::ANDROID, entry),
             hours_ago(hours).to_string(),
@@ -516,7 +516,7 @@ fn the_floor_removes_a_checkout_an_agent_owns_after_the_others_and_only_while_no
     }
     // The first agent's checkout went unused for longest.
     std::fs::create_dir_all(world.places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
-    for (entry, ago) in [("m1:app-1", 9), ("m1:app-2", 1), ("m1:app-3", 2)] {
+    for (entry, ago) in [("m1:app-1", 60), ("m1:app-2", 30), ("m1:app-3", 40)] {
         std::fs::write(
             world
                 .places
@@ -1155,6 +1155,46 @@ fn a_checkout_added_at_one_reading_stays_at_the_next_once_it_has_grown() {
     let lines = relieve_host(places, &world.ssh, &host, (target, NOW), Run::Real).unwrap();
     assert!(lines.is_empty(), "{lines:?}");
     assert_eq!(world.entries(), ["m1:app-1", "m1:builds-android-1"]);
+}
+
+/// A checkout a build used in the last day stays however far the disk is
+/// under its target: the floor removes the one idle for longer, and says why
+/// it kept the other.
+#[test]
+fn the_floor_keeps_a_checkout_a_build_used_in_the_last_day() {
+    const GIB: u64 = 1024 * 1024;
+    let world = World::new("size-floor-warm", "m1:app-1\nm1:app-2\nm1:app-3\n");
+    let places = &world.places;
+    std::fs::create_dir_all(places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
+    for (entry, hours) in [("m1:app-1", 2), ("m1:app-2", 23), ("m1:app-3", 25)] {
+        std::fs::write(
+            places.app_lock_ended_file("demo", Lane::ANDROID, entry),
+            hours_ago(hours).to_string(),
+        )
+        .unwrap();
+    }
+    let host_home = world.scratch.dir.join("host-home");
+    for entry in ["app-1", "app-2", "app-3"] {
+        std::fs::create_dir_all(host_home.join("dev/demo-worktrees").join(entry)).unwrap();
+    }
+    world.host_has(10, 2.0, 10 * GIB);
+    let host = crate::host::read_remote(places).unwrap().remove(0);
+    let lines = relieve_host(places, &world.ssh, &host, (30 * GIB, NOW), Run::Real).unwrap();
+    assert_eq!(world.entries(), ["m1:app-1", "m1:app-2"], "{lines:?}");
+    assert!(lines[0].starts_with("removed m1:app-3"), "{lines:?}");
+    assert!(
+        lines.contains(
+            &"kept m1:app-2 from demo's android app checkouts: a build used it 1380 minutes ago, within the last 24 hours"
+                .to_string()
+        ),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("kept m1:app-1") && line.contains("120 minutes ago")),
+        "{lines:?}"
+    );
 }
 
 /// The addition's one write of the lane's set records the checkout and its

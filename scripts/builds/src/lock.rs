@@ -444,6 +444,10 @@ pub struct Held {
     /// held up once it ends. None while the checkout here has no build root;
     /// `make_room` takes it once a step of the build made the root.
     guard: std::sync::Mutex<Option<File>>,
+    /// Whether this build made room in the checkout already: a later
+    /// room-making of the same build (the merge base's checkout, a takeover's
+    /// restart) is not another build for the record (units/room.rs `Counts`).
+    made_room: std::sync::atomic::AtomicBool,
     /// Declared before the ticket, so it drops first: a waiter that gets the
     /// ticket must find the checkout free.
     lock: File,
@@ -484,13 +488,22 @@ impl Held {
     /// root has no folders to make room in; once one of the build's steps
     /// made the root, the build takes its guard here.
     pub fn make_room(&self) -> Result<()> {
+        let again = self
+            .made_room
+            .swap(true, std::sync::atomic::Ordering::SeqCst);
+        let counts = if again {
+            crate::units::room::Counts::SameBuild
+        } else {
+            crate::units::room::Counts::Build
+        };
         let said = match crate::app_remote::split(&self.checkout) {
             Some((host, name)) => {
                 let host = host::remote_named(&self.places, &self.checkout, host)?;
                 let words = format!(
-                    "units room {} {}",
+                    "units room {} {}{}",
                     host::sh_quote(&self.repo),
-                    host::sh_quote(name)
+                    host::sh_quote(name),
+                    if again { " --same-build" } else { "" }
                 );
                 match crate::host_setup::ask_builds_there(
                     &self.places,
@@ -520,6 +533,7 @@ impl Held {
                         &self.places,
                         &self.repo,
                         &self.checkout,
+                        counts,
                     )?,
                     None => Vec::new(),
                 }
@@ -892,6 +906,7 @@ impl Held {
         };
         let held = Held {
             guard: std::sync::Mutex::new(checkout_guard(&places, &repo, &checkout)?),
+            made_room: std::sync::atomic::AtomicBool::new(false),
             lock,
             ticket,
             queue,
@@ -2177,6 +2192,7 @@ fn take_in(
     let (ticket, lock, checkout) = acquire(at, &takes, grows, owner, &mut hosts)?;
     let held = Held {
         guard: std::sync::Mutex::new(checkout_guard(places, repo, &checkout)?),
+        made_room: std::sync::atomic::AtomicBool::new(false),
         lock,
         ticket,
         queue,

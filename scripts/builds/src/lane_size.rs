@@ -125,6 +125,11 @@ struct Fit {
 /// How long the removal record keeps a removal.
 const REMOVED_KEPT_SECONDS: i64 = 12 * 3600;
 
+/// How long after a build used an app checkout the floor keeps it: a removed
+/// checkout starts cold, with no cargo target folder, no Xcode tree and no
+/// Gradle output, so its first builds compile everything sccache lacks.
+pub const WARM_SECONDS: i64 = 24 * 3600;
+
 /// The unreserved cores a host needs to take a new checkout while builds
 /// wait (`Room::Required`), or all of its cores when it has fewer: most
 /// steps book at least as many, so a host with fewer would only make the new
@@ -1282,8 +1287,9 @@ pub struct Disk<'a> {
     pub read: &'a dyn Fn() -> std::result::Result<u64, String>,
 }
 
-/// Removes the app checkouts that <pick> picks and no build holds, those no
-/// agent owns first and the one no build used for longest first, while <disk>
+/// Removes the app checkouts that <pick> picks and no build holds or used in
+/// the last `WARM_SECONDS`, those no agent owns first and the one no build
+/// used for longest first, while <disk>
 /// has less free than its target, after the floor deleted everything else it
 /// may: the floor's last step, for this Mac and for each host, which only this
 /// Mac can take, since the lanes' sets are here. Each lane keeps its last
@@ -1318,6 +1324,15 @@ pub fn relieve(
     for checkout in removable(places, ssh, pick)? {
         if free_kib >= target_kib {
             break;
+        }
+        if let Some(used) = checkout.used.filter(|used| now - used < WARM_SECONDS) {
+            report(Err(format!(
+                "kept {}: a build used it {} minutes ago, within the last {} hours",
+                checkout.shown(),
+                minutes_since(now, used),
+                WARM_SECONDS / 3600
+            )));
+            continue;
         }
         let why = format!(
             "{place} had {} free, under the target of {}, after its own prune, and {}{}",

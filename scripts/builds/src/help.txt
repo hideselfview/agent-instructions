@@ -258,6 +258,13 @@ build used for longest first, until they fit, and deletes the folder whole
 when those copies are not enough. The build then refills what it needs,
 mostly from sccache, and says what builds deleted.
 
+The same step deletes every build copy that none of the checkout's last 10
+builds used, whether or not the folder is over its cap: a dependency bump or a
+branch switch superseded it, or no step of the lane builds into its folder
+(bae's `target` in a Mac checkout). It deletes nothing until the checkout's
+record holds 10 builds. A build that makes room again in the same checkout,
+such as one that checks out the merge base, counts as the same build.
+
 Every build follows these rules:
 
   - Never set CARGO_TARGET_DIR, in the shell profile or on a command: the
@@ -1421,14 +1428,19 @@ DerivedData, the shots runs and pictures, the review texts and the web
 pictures each have a cap as well. A command that needs a deleted review
 text (`builds review audit`, `propose`) says so and goes on.
 
+An app checkout that a build used in the last 24 hours stays whatever the
+volume's free space: a removed checkout starts cold, with no cargo target
+folder, no Xcode tree and no Gradle output. When only such checkouts are left
+to remove, the cleanup warns instead (see below).
+
 The volume keeps a free-space floor of 30 GiB (BUILDS_FREE_FLOOR_GIB). Under
 it, the cleanup deletes idle folders, the least recently written first, until
 the floor plus 20 GiB is free: the build folders of side worktrees and idle
 app checkouts' other lanes first, then idle cache contents, and last whole
-app checkouts no build holds. It never deletes main's folders or an app
-checkout's own lane's. When it can't reach the floor it warns, naming the
-biggest folders: start no more agents until it can. Only under the hard floor
-of 10 GiB (BUILDS_HARD_FLOOR_GIB) do setup and the other commands fail,
+app checkouts no build holds and none used in the last 24 hours. It never
+deletes main's folders or an app checkout's own lane's. When it can't reach
+the floor it warns, naming the biggest folders: start no more agents until
+it can. Only under the hard floor of 10 GiB (BUILDS_HARD_FLOOR_GIB) do setup and the other commands fail,
 before the build starts.
 
 When xcodebuild fails with "Couldn't check out revision" or "file not found"
@@ -1476,6 +1488,7 @@ after a toolchain upgrade is fine.
       this host, by the caps of the commit it holds, for the build that holds
       its lock and has checked that commit out (BUILD FOLDERS); a build on
       this Mac runs it on the checkout's host, and no one runs it by hand.
+      --same-build says the build made room in this checkout already.
   {du}                        the KiB each path takes, counting blocks that
                               APFS clones and hard links share once
 

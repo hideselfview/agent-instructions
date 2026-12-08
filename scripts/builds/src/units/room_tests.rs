@@ -56,11 +56,12 @@ fn a_folder_over_its_cap_loses_its_least_used_copies_until_a_build_fits() {
         left_kib: 9 * MIB,
         emptied: false,
         growths_kib: Vec::new(),
+        started: Vec::new(),
     };
-    let (made, said, booking) = make_room(&place, Some(booking)).unwrap();
+    let (said, booking) = make_room(&place, Some(booking), 5_000, Counts::Build).unwrap();
     let grows = booking.grows_kib();
     assert!((4 * MIB..5 * MIB).contains(&grows), "{booking:?}");
-    assert!(matches!(made, Made::Copies(2, _)), "{made:?}: {said}");
+    assert!(said.starts_with("deleted 2 build copies"), "{said}");
     assert!(!oldest.exists() && !older.exists());
     assert!(newer.exists() && newest.exists());
     assert!(booking.left_kib + grows <= place.cap_kib, "{booking:?}");
@@ -70,10 +71,54 @@ fn a_folder_over_its_cap_loses_its_least_used_copies_until_a_build_fits() {
     );
 
     // Nothing grew it since: the folder and its booking fit.
-    let (made, _, booking) = make_room(&place, Some(booking)).unwrap();
-    assert_eq!(made, Made::Fits);
+    let (said, booking) = make_room(&place, Some(booking), 5_100, Counts::Build).unwrap();
+    assert_eq!(said, "");
     assert!(newer.exists());
     assert_eq!(booking.growths_kib.len(), 2, "{booking:?}");
+}
+
+/// A folder under its cap still loses the copies that none of its last
+/// `GROWTHS_KEPT` builds used, and keeps the ones the oldest of those builds
+/// or a later one used. A record that has fewer builds deletes none.
+#[test]
+fn copies_none_of_the_last_builds_used_go_though_the_folder_fits() {
+    let scratch = crate::testing::Scratch::new("room-unread");
+    let folder = scratch.dir.join("target");
+    let profile = folder.join("debug");
+    let superseded = unit(&profile, "dep", 'a', 1, 100);
+    let read_by_the_oldest = unit(&profile, "dep", 'b', 1, 1_000);
+    let read_lately = unit(&profile, "dep", 'c', 1, 2_500);
+    let place = Folder {
+        key: "target".to_string(),
+        path: folder.clone(),
+        cap_kib: 100 * MIB,
+    };
+    let record = |builds: usize| Booking {
+        left_kib: 3 * MIB,
+        emptied: false,
+        growths_kib: vec![Some(0); builds],
+        // The oldest of the last 10 builds began at 1000.
+        started: (0..builds as i64).map(|n| 1_000 + n * 100).collect(),
+    };
+    // Nine builds on record, and this one is the tenth.
+    let (said, booking) =
+        make_room(&place, Some(record(GROWTHS_KEPT - 1)), 1_900, Counts::Build).unwrap();
+    assert!(said.contains("deleted 1 build copy"), "{said}");
+    assert!(said.contains("none of its last 10 builds used"), "{said}");
+    assert!(!superseded.exists());
+    assert!(read_by_the_oldest.exists() && read_lately.exists());
+    assert_eq!(booking.started.len(), GROWTHS_KEPT);
+
+    // With fewer than ten builds on record, nothing is judged unread.
+    let (said, _) = make_room(&place, Some(record(3)), 1_900, Counts::Build).unwrap();
+    assert!(said.is_empty(), "{said}");
+    assert!(read_by_the_oldest.exists());
+
+    // A second room-making of the same build is not another build: the
+    // record keeps its ten starts, so the oldest still bounds what counts.
+    let (_, booking) = make_room(&place, Some(booking), 1_950, Counts::SameBuild).unwrap();
+    assert_eq!(booking.started.len(), GROWTHS_KEPT);
+    assert_eq!(booking.started.last(), Some(&1_900));
 }
 
 /// A booking keeps the growths of the last `GROWTHS_KEPT` builds, so an old
@@ -84,16 +129,17 @@ fn a_booking_books_the_most_one_of_the_last_builds_grew_the_folder() {
         left_kib: 0,
         emptied: false,
         growths_kib: vec![Some(50)],
+        started: Vec::new(),
     };
     for _ in 0..GROWTHS_KEPT - 2 {
-        booking.measured(booking.left_kib + 5);
+        booking.measured(booking.left_kib + 5, 0, Counts::Build);
     }
     // A refill of an emptied folder books no growth, and counts as a build.
     booking.emptied = true;
-    booking.measured(booking.left_kib + 80);
+    booking.measured(booking.left_kib + 80, 0, Counts::Build);
     booking.emptied = false;
     assert_eq!(booking.grows_kib(), 50);
-    booking.measured(booking.left_kib + 5);
+    booking.measured(booking.left_kib + 5, 0, Counts::Build);
     assert_eq!(booking.grows_kib(), 5, "{booking:?}");
 }
 
@@ -112,7 +158,11 @@ fn a_first_measure_and_the_refill_of_an_emptied_folder_book_no_growth() {
         cap_kib: 2 * MIB,
     }];
     crate::testing::fill(&folder.join("runApp/app"), MIB as usize);
-    assert!(make_room_in(&root, &folders).unwrap().is_empty());
+    assert!(
+        make_room_in(&root, &folders, 1_000, Counts::Build)
+            .unwrap()
+            .is_empty()
+    );
     let record = || -> Booking {
         let bookings: Bookings = crate::readings_file::read_value(&root.join(RECORD)).unwrap();
         bookings["bae-macos/bae/.build"].clone()
@@ -121,7 +171,7 @@ fn a_first_measure_and_the_refill_of_an_emptied_folder_book_no_growth() {
 
     // A build grew it past its cap: the folder goes whole.
     crate::testing::fill(&folder.join("runApp/more"), 1536);
-    let said = make_room_in(&root, &folders).unwrap();
+    let said = make_room_in(&root, &folders, 1_000, Counts::Build).unwrap();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("whole"), "{said:?}");
     assert!(folder.is_dir() && !folder.join("runApp").exists());
@@ -131,7 +181,11 @@ fn a_first_measure_and_the_refill_of_an_emptied_folder_book_no_growth() {
     // The next build refilled it: its growth is not booked, and the folder
     // and the growth of the build that passed the cap fit.
     crate::testing::fill(&folder.join("runApp/app"), 400);
-    assert!(make_room_in(&root, &folders).unwrap().is_empty());
+    assert!(
+        make_room_in(&root, &folders, 1_000, Counts::Build)
+            .unwrap()
+            .is_empty()
+    );
     let refilled = record().growths_kib;
     assert_eq!(refilled[..refilled.len() - 1], emptied.growths_kib[..]);
     assert_eq!(refilled.last(), Some(&None));

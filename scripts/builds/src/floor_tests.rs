@@ -247,7 +247,11 @@ fn two_app_checkouts(scratch: &Scratch, tool: &Tool) {
         age_all(&xcode, 2);
         let ended = tool.places.app_lock_ended_file("demo", Lane::MAC, side);
         std::fs::create_dir_all(ended.parent().unwrap()).unwrap();
-        std::fs::write(&ended, format!("{}\n", tool.now - 7200 + n as i64 * 3600)).unwrap();
+        std::fs::write(
+            &ended,
+            format!("{}\n", tool.now - 48 * 3600 + n as i64 * 3600),
+        )
+        .unwrap();
     }
 }
 

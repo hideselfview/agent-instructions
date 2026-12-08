@@ -18,6 +18,20 @@
 //! folders and the next app checkout it would remove and why it did not,
 //! and the build goes on. Only under the hard floor does setup fail, rather
 //! than let the build run out of space halfway.
+//!
+//! The target and the checkouts' sizes, measured on 2026-12-08 on this Mac's
+//! 460 GiB APFS container (the build volume shares it with the system and the
+//! person's data): the target is 30 GiB of floor plus 20 GiB of margin. The
+//! lanes use at most 3 Mac checkouts (about 30, 28 and 29 GiB without the
+//! host `target` that the build copy rule deletes), 1 iOS checkout (26 GiB)
+//! and 1 Android checkout (19 GiB): about 132 GiB once warm, beside the
+//! caches (sccache 31, xcode-cas 8, gradle 3 GiB). Side worktrees' folders
+//! (5-17 GiB each) go before any app checkout, so the target holds without
+//! removing a checkout while the side worktrees and caches cover what it
+//! lacks. When they do not, the floor removes only a checkout no build used
+//! in the last day (`lane_size::WARM_SECONDS`) and otherwise warns, so the
+//! person frees disk or the lanes shrink: a larger target would only delete
+//! more sooner.
 
 use std::path::{Path, PathBuf};
 
