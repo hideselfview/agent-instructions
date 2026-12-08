@@ -142,6 +142,9 @@ fn a_job_books_the_rules_percentile_of_the_runs_measured_before_it_asked() {
     assert!(cores_at(50) < cores_at(90));
 }
 
+/// A job with no grant in the record had its tools run with the cores
+/// today's rule books, 8 of the runs that kept 1 to 10 busy, or with all of
+/// its host's when it has fewer.
 #[test]
 fn a_job_without_a_grant_had_the_tools_todays_rule_gives_on_its_host() {
     let mut record = measured_before();
@@ -149,14 +152,16 @@ fn a_job_without_a_grant_had_the_tools_todays_rule_gives_on_its_host() {
         cores: 2,
         from: "`cores cargo test 2`".to_string(),
     });
-    let (jobs, _) = jobs(
-        &record,
-        Rule::LIVE,
-        &HashMap::from([(crate::host::LOCAL.to_string(), 6)]),
-    )
-    .unwrap();
-    let live = &jobs[0].booking;
-    assert_eq!(jobs[0].tools_then, live.cores.min(6));
+    let tools_then = |host_cores: u32| {
+        let (jobs, _) = jobs(
+            &record,
+            Rule::LIVE,
+            &HashMap::from([(crate::host::LOCAL.to_string(), host_cores)]),
+        )
+        .unwrap();
+        jobs[0].tools_then
+    };
+    assert_eq!([tools_then(14), tools_then(6)], [8, 6]);
 }
 
 /// The hosts a run of <subcommand> in the checkout at <top> of bae may run
