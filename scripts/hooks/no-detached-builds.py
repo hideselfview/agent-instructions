@@ -41,22 +41,13 @@ CONTINUES_LIST = {"&&", "||", "|", "|&"}
 
 
 def pieces(command: str):
-    """The words and operators of `command` in order, as (is_operator, text).
-    shell_words reads the `&` of `2>&1`, `>&2` and `&> file` as an operator;
-    here it stays inside its redirection."""
-    toks = shell_words.tokens(command)
+    """The words and operators of `command` in order, as (is_operator, text)."""
     out = []
-    for token in toks:
+    for token in shell_words.tokens(command):
         if shell_words.SEPARATOR.fullmatch(token):
             out.extend((True, op) for op in OPERATORS.findall(token))
         else:
             out.append((False, token))
-    for i, (is_op, text) in enumerate(out):
-        if is_op and text == "&":
-            after_redirect = i > 0 and not out[i - 1][0] and re.search(r"[<>]$", out[i - 1][1])
-            before_redirect = i + 1 < len(out) and not out[i + 1][0] and out[i + 1][1].startswith(">")
-            if after_redirect or before_redirect:
-                out[i] = (False, "&")
     return out
 
 

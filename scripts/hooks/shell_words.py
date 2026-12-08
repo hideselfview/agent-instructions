@@ -34,9 +34,30 @@ def tokens(command: str):
     lexer.whitespace_split = True
     lexer.commenters = "#"
     try:
-        return list(lexer)
+        return joined_redirect_ampersands(list(lexer))
     except ValueError:
         return command.split()
+
+
+def joined_redirect_ampersands(tokens):
+    """The lexer reads the `&` of `2>&1`, `>&2` and `&> file` as an operator.
+    Here the `&` of such a redirection joins its neighbors into one word, and
+    only a lone `&` that backgrounds a command stays an operator."""
+    out, i = [], 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token == "&" and out and re.search(r"[<>]$", out[-1]):
+            out[-1] += "&"
+            if i + 1 < len(tokens) and not SEPARATOR.fullmatch(tokens[i + 1]):
+                out[-1] += tokens[i + 1]
+                i += 1
+        elif token == "&" and i + 1 < len(tokens) and re.match(r">", tokens[i + 1]):
+            out.append("&" + tokens[i + 1])
+            i += 1
+        else:
+            out.append(token)
+        i += 1
+    return out
 
 
 def commands(command: str):
@@ -59,10 +80,10 @@ def without_redirections(words):
         if skip:
             skip = False
             continue
-        if re.fullmatch(r"\d*(>>?|<)", word):
+        if re.fullmatch(r"(\d*|&)(>>?|<)", word):
             skip = True
             continue
-        if re.match(r"^\d*(>>?|<)", word):
+        if re.match(r"^(\d*|&)(>>?|<)", word):
             continue
         out.append(word)
     return out
