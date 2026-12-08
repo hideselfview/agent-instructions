@@ -151,19 +151,28 @@
   "effortLevel": "high",
   "modelSettings": {
     "claude-fable-5": {
-      "effortLevel": "xhigh"
+      "effortLevel": "xhigh",
+      "autoCompactWindow": 450000
     },
     "claude-fable-5-1": {
-      "effortLevel": "high"
+      "effortLevel": "high",
+      "autoCompactWindow": 450000
     },
     "claude-opus-5-5": {
       "effortLevel": "high",
       "autoCompactWindow": 450000
     },
     "claude-sonnet-5-5": {
-      "autoCompactWindow": 500000
+      "autoCompactWindow": 550000
+    },
+    "claude-fable-5-2": {
+      "autoCompactWindow": 450000
+    },
+    "claude-haiku-5-5": {
+      "autoCompactWindow": 550000
     }
   },
+  "autoCompactWindow": 550000,
   "tui": "fullscreen",
   "voice": {
     "enabled": true,
