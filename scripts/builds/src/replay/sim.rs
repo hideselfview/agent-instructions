@@ -35,8 +35,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::fail::Result;
 use crate::reservations::{
-    self, Around, Booking, Capacity, Decision, DeviceNow, Held, HostMemory, HostNow, Ledger, Named,
-    Priority, Request, Rule, Standing, Taken, Taker, Things, Use, WaitClock, Waited, Waiter,
+    self, Around, Booking, Capacity, Decision, DeviceNow, Held, HostMemory, HostNow, Ledger, Look,
+    Named, Priority, Request, Rule, Standing, Taken, Taker, Things, Use, WaitClock, Waited, Waiter,
 };
 
 /// How far the simulated clock moves at a time.
@@ -195,6 +195,9 @@ struct InLine {
     /// The time it has waited for each of its hosts, by reason, as the
     /// line's looks find it.
     clock: WaitClock,
+    /// What the line's latest look found on each of its hosts; empty before
+    /// its first look.
+    looks: Vec<Look>,
 }
 
 /// A job that holds its cores.
@@ -418,6 +421,7 @@ impl Sim<'_> {
                     asked_ms: *at,
                     number: self.joined,
                     clock: WaitClock::default(),
+                    looks: Vec::new(),
                 });
             }
         }
@@ -479,8 +483,7 @@ impl Sim<'_> {
                     memory: job.memory,
                     things: job.things,
                     hosts: job.hosts.clone(),
-                    // The replay's line counts its waits itself (`WaitClock`).
-                    looks: Vec::new(),
+                    looks: in_line.looks.clone(),
                 }
             })
             .collect();
@@ -596,7 +599,7 @@ impl Sim<'_> {
                     return Ok(true);
                 }
                 Decision::Waits {
-                    reasons, shut_down, ..
+                    looks, shut_down, ..
                 } => {
                     if let Some((host, device)) = shut_down.first() {
                         let (host, device) = (host.name().to_string(), device.name.clone());
@@ -608,7 +611,8 @@ impl Sim<'_> {
                     let now = self.now;
                     if let Some(in_line) = self.line.iter_mut().find(|in_line| in_line.job == index)
                     {
-                        in_line.clock.look(now, reasons);
+                        in_line.clock.look(now, &looks);
+                        in_line.looks = looks;
                     }
                 }
             }
@@ -625,7 +629,7 @@ impl Sim<'_> {
             .position(|in_line| in_line.job == index)
             .expect("a job that starts waits in line");
         let mut in_line = self.line.remove(at);
-        in_line.clock.look(self.now, Vec::new());
+        in_line.clock.look(self.now, &[]);
         let job = &self.jobs[index];
         if let Some(name) = &device {
             let devices = self.devices.entry(host.clone()).or_default();

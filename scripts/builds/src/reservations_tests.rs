@@ -2273,16 +2273,19 @@ fn a_word_that_names_no_wait_reason_parses_to_none() {
 /// first, and a look that finds no reason ends the count.
 #[test]
 fn a_wait_counts_each_stretch_between_looks_for_the_reasons_of_its_first_look() {
+    let look = |host: &str, reason| Look {
+        host: host.to_string(),
+        reason,
+        adds: GB,
+        left: GB,
+    };
     let mut clock = WaitClock::default();
     clock.look(
         1_000,
-        vec![
-            ("mac".to_string(), WaitReason::Cores),
-            ("m1".to_string(), WaitReason::Line),
-        ],
+        &[look("mac", WaitReason::Cores), look("m1", WaitReason::Line)],
     );
-    clock.look(3_000, vec![("mac".to_string(), WaitReason::Memory)]);
-    clock.look(3_500, Vec::new());
+    clock.look(3_000, &[look("mac", WaitReason::Memory)]);
+    clock.look(3_500, &[]);
     let waited = |host: &str, reason, ms| Waited {
         host: host.to_string(),
         reason,

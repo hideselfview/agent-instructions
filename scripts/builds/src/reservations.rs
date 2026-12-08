@@ -908,8 +908,12 @@ pub(crate) struct WaitClock {
 
 impl WaitClock {
     /// Counts the time to a look at <at_ms> for the reasons of the last look,
-    /// and keeps <reasons> as this look's.
-    pub(crate) fn look(&mut self, at_ms: i64, reasons: Vec<(String, WaitReason)>) {
+    /// and keeps the reasons of <looks> as this look's.
+    pub(crate) fn look(&mut self, at_ms: i64, looks: &[Look]) {
+        let reasons: Vec<(String, WaitReason)> = looks
+            .iter()
+            .map(|look| (look.host.clone(), look.reason))
+            .collect();
         if let Some((last_ms, found)) = self.last.take() {
             let ms = at_ms.saturating_sub(last_ms).max(0) as u64;
             for key in found {
@@ -2084,6 +2088,18 @@ struct Load<'a> {
     gradle: bool,
 }
 
+impl<'a> Load<'a> {
+    /// What a job that asks for <need> books when it runs in <device>, the
+    /// device it would take (`HostNow::device_for`).
+    fn of(need: Need, device: &'a Option<String>) -> Load<'a> {
+        Load {
+            memory: need.memory,
+            devices: device.as_slice(),
+            gradle: need.things.gradle,
+        }
+    }
+}
+
 impl Held {
     /// What it books; nothing for a stop of unused things (`Use::Upkeep`).
     fn load(&self) -> Option<Load<'_>> {
@@ -2333,14 +2349,7 @@ impl<'a> HostNow<'a> {
     /// the first device it would try (`devices_to_try`) when it uses one.
     fn has_room(&self, need: Need) -> bool {
         let device = self.device_for(need);
-        self.fits(
-            need,
-            Load {
-                memory: need.memory,
-                devices: device.as_slice(),
-                gradle: need.things.gradle,
-            },
-        )
+        self.fits(need, Load::of(need, &device))
     }
 
     /// Why a job that asks for <need> and did not start waits for the host:
@@ -2374,11 +2383,7 @@ impl<'a> HostNow<'a> {
     fn look(&self, need: Need, reason: WaitReason) -> Look {
         let device = self.device_for(need);
         let booked = self.booked(&[]);
-        let with = self.booked(&[Load {
-            memory: need.memory,
-            devices: device.as_slice(),
-            gradle: need.things.gradle,
-        }]);
+        let with = self.booked(&[Load::of(need, &device)]);
         Look {
             host: self.name().to_owned(),
             reason,
@@ -2559,11 +2564,7 @@ impl<'a> HostNow<'a> {
             return false;
         }
         let device = self.device_for(need);
-        let load = Load {
-            memory: need.memory,
-            devices: device.as_slice(),
-            gradle: need.things.gradle,
-        };
+        let load = Load::of(need, &device);
         if self.memory_fits(load) {
             return false;
         }
@@ -2766,14 +2767,14 @@ pub(crate) enum Decision<'n, 'a, H> {
     /// The job starts.
     Starts(Placed<H>),
     /// The job waits: for the lock files of <unrecorded>, which processes
-    /// outside the ledger hold, and for room, with the reason it waits for
-    /// each of its hosts (<reasons>, in the order of `Request::hosts`).
+    /// outside the ledger hold, and for room, with what this look found on
+    /// each of its hosts (<looks>, in the order of `Request::hosts`).
     /// <shut_down> lists the idle devices it may have shut down to make room
     /// for itself, in the order it tries them
     /// (`HostNow::devices_to_shut_down`).
     Waits {
         unrecorded: Unrecorded,
-        reasons: Vec<(String, WaitReason)>,
+        looks: Vec<Look>,
         shut_down: Vec<(&'n HostNow<'a>, &'n DeviceNow)>,
     },
 }
@@ -2839,13 +2840,13 @@ pub(crate) fn decide<'n, 'a, T: Taker>(
         Ok(placed) => Decision::Starts(placed),
         Err(unrecorded) => Decision::Waits {
             unrecorded,
-            reasons: now
+            looks: now
                 .iter()
                 .map(|host| {
                     let kept = !request.standing.person
                         && !open.iter().any(|open| std::ptr::eq(*open, host));
                     let paused = around.paused && !request.standing.person;
-                    (host.name().to_owned(), host.why_waits(need, paused, kept))
+                    host.look(need, host.why_waits(need, paused, kept))
                 })
                 .collect(),
             shut_down: if around.paused || request.standing.person {
@@ -3775,7 +3776,7 @@ fn reserve_stopping_within<C: Claim>(
                             marked.record(),
                         )?;
                     }
-                    clock.look(looked_ms, Vec::new());
+                    clock.look(looked_ms, &[]);
                     let got = claim.start(
                         (&dir, &ledger),
                         (&id, &host, cores, holds),
@@ -3788,16 +3789,11 @@ fn reserve_stopping_within<C: Claim>(
                 }
                 Decision::Waits {
                     unrecorded: files,
-                    reasons,
+                    looks,
                     shut_down,
                 } => {
-                    pending.rewrite(
-                        now.iter()
-                            .zip(&reasons)
-                            .map(|(host, (_, reason))| host.look(request.need(), *reason))
-                            .collect(),
-                    )?;
-                    clock.look(looked_ms, reasons);
+                    clock.look(looked_ms, &looks);
+                    pending.rewrite(looks)?;
                     shutting = hold_to_shut_down(places, &dir, ask, &shut_down, &mut noted_leases)?;
                     let now_seconds = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
                     if shutting.is_none()
