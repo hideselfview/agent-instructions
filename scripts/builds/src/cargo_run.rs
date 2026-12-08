@@ -1138,11 +1138,13 @@ fn run_here(
     let status = child.wait().context(|| "waiting for cargo".to_string())?;
     let lock_wait = relay.map(|relay| relay.join().expect("the relay does not panic"));
     drop(guard);
-    // A run whose units were not all marked used leaves the copies as they
-    // are: a copy no kind marked is one no run used.
-    if matches!(recorded, Ok(0)) {
-        forget_unused_copies(places, checkout, subcommand, started);
-    }
+    forget_unused_copies(
+        places,
+        checkout,
+        subcommand,
+        started,
+        matches!(recorded, Ok(0)),
+    );
     let used = finished(metered);
     // cargo and the recorder print their own failures.
     let recorded = match recorded {
@@ -1169,12 +1171,15 @@ fn run_here(
 /// <checkout> and deletes the build copies no kind of run used lately
 /// (units/runs.rs), in a worktree that is no app checkout: an app checkout's
 /// builds delete them (units/room.rs). A failure is said on stderr and never
-/// changes how the run ended.
+/// changes how the run ended. A run whose recording did not mark every unit
+/// it used (<marked>) is counted but deletes nothing: a copy no kind marked
+/// is one no run used.
 fn forget_unused_copies(
     places: &Places,
     checkout: Option<&Checkout>,
     subcommand: &[String],
     started: i64,
+    marked: bool,
 ) {
     let Some(checkout) = checkout else { return };
     // An install builds in a target folder of its own.
@@ -1190,6 +1195,7 @@ fn forget_unused_copies(
             checkout,
             &crate::units::runs::kind_key(subcommand),
             started,
+            marked,
         )
     });
     match done {

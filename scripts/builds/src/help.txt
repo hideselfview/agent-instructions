@@ -272,7 +272,7 @@ units it used with its kind. After each such run, builds deletes every build
 copy in the worktree's build folders that each kind which used it last used
 before that kind's oldest recorded run: a kind with fewer than 10 runs keeps
 every copy it used, and a copy that no kind marked goes, so a run that could not mark every unit it
-used deletes nothing. builds deletes nothing, and says so, while another `builds cargo` run holds the worktree's build guard.
+used counts as a run but deletes nothing, and says so. builds deletes nothing, and says so, while another `builds cargo` run holds the worktree's build guard.
 
 Every build follows these rules:
 

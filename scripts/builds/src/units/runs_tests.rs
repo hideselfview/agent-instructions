@@ -72,8 +72,7 @@ fn a_copy_stays_while_any_kind_used_it_in_its_window() {
     assert!(current.exists() && rare.exists() && both.exists());
 }
 
-/// A copy that no kind marked, made before builds marked them, goes like a
-/// copy no kind's window used.
+/// A copy that no kind marked goes like a copy no kind's window used.
 #[test]
 fn a_copy_no_kind_marked_goes() {
     let scratch = crate::testing::Scratch::new("runs-unmarked");

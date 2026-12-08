@@ -76,7 +76,7 @@ pub fn delete_unused(folders: &[PathBuf], record: &Record) -> Result<Option<Stri
 }
 
 /// Counts the run of <kind> that started at <start> in the worktree
-/// <checkout> and, when no kind's window used them, deletes the build copies
+/// <checkout> and, when <marked> says the run marked every unit it used and no kind's window used them, deletes the build copies
 /// in the folders of its manifest, as long as no other `builds cargo` run
 /// holds the checkout's guard, which it says: a copy that run is about to
 /// reuse is old until it reports it. A skipped deletion leaves the copies for
@@ -86,12 +86,19 @@ pub fn after_run(
     checkout: &crate::checkout::Checkout,
     kind: &str,
     start: i64,
+    marked: bool,
 ) -> Result<Option<String>> {
     let root = checkout.build_root(places);
     if !root.is_dir() {
         return Ok(None);
     }
     let record = count_run(&root, kind, start)?;
+    if !marked {
+        return Ok(Some(
+            "left the build copies no recent run used, since this run did not mark every unit it used"
+                .to_string(),
+        ));
+    }
     let _guard = match super::lock_guard_creating(&root)? {
         super::Guard::Held(guard) => guard,
         super::Guard::Busy => {
