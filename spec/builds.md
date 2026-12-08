@@ -229,9 +229,13 @@ The spec uses these words:
   the number for each kind of job (`cores` lines), or the agent passes
   `--cores N` for a job the repo does not list; builds refuses a job with
   neither and books no default. A job's tools run with the cores it got,
-  whatever gave its booking, so that each job keeps about as many threads busy
-  as its cores, each host's load stays near its cores, and crowding makes no
-  job's CPU work take more than 15% longer than it would on a host of its own. A
+  whatever gave its booking: cargo's jobs and test threads, and `BUILDS_CORES`
+  for a step's commands. builds sets no limit on the job's other threads: the
+  code generation threads of each rustc that sccache's server runs for it, an
+  app under test and a simulator device. A measured booking counts what those
+  threads kept busy; a booking from a line or a flag does not. The person allows
+  crowding to make jobs' CPU work take at most 15% longer than it would on a
+  host of their own, which `builds replay` measures for each host (below). A
   cargo run that a step started runs inside the step's booking, and fails when
   it finds that booking without `BUILDS_CORES`. Each program that a cargo run
   starts before cargo, such as the build of a repo's tool that the host lacks,
