@@ -253,7 +253,6 @@ struct HostFigures {
     /// What the jobs the replay ran on the host did; None when it ran none.
     ran: Option<RanHere>,
     record_last_end_ms: Option<i64>,
-    /// The longest wait of a job that ran on the host in the replay.
     /// How many idle simulator devices the line shut down there for a
     /// waiting job's memory.
     shutdowns: u32,
