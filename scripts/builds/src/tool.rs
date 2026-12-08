@@ -42,9 +42,6 @@ pub struct Tool {
     /// The command's connection uses of the stores, None for a command that
     /// takes none (install_gate.rs).
     pub connections: Option<&'static crate::install_gate::PerConnection>,
-    /// The state use of an app build lane, which the lane gives up while it
-    /// waits for an app checkout; None in every other command.
-    pub lane_state: Option<std::sync::Arc<crate::install_gate::LaneState>>,
 }
 
 /// The descriptor that `judge_start::HELD_LOCK` names, None when it is unset.
@@ -61,8 +58,7 @@ fn held_judge_lock() -> Result<Option<i32>> {
 
 impl Tool {
     /// A tool whose builds program is <program>, which runs <system>'s
-    /// programs and adds the build roots the command changes to <changed>,
-    /// in an app build lane with the state use <lane_state>.
+    /// programs and adds the build roots the command changes to <changed>.
     pub fn new(
         places: Places,
         rules: Rules,
@@ -70,7 +66,6 @@ impl Tool {
         session: Session,
         changed: Changed,
         system: System,
-        lane_state: Option<std::sync::Arc<crate::install_gate::LaneState>>,
     ) -> Result<Tool> {
         let dir = crate::args::current_dir()?;
         let now = std::time::SystemTime::now()
@@ -91,7 +86,6 @@ impl Tool {
             deleted: Default::default(),
             held_judge_lock: held_judge_lock()?,
             connections: crate::install_gate::this_process(),
-            lane_state,
         })
     }
 

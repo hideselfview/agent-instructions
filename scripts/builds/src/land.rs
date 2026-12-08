@@ -970,16 +970,32 @@ fn forward_main_checkout(places: &crate::places::Places, pushed: &Pushed, out: &
     for line in crate::main_checkout::settle(places, project, &pushed.main, &stamp) {
         out.say(line);
     }
-    report_failed_install(&pushed.main, out);
+    report_failed_install(places, &pushed.main, out);
 }
 
 /// Prints an INSTALL FAILED line when the last install of the main checkout
-/// <main> failed. The post-merge hook runs install.sh after the fast-forward,
-/// and git does not report the hook's failure, so land reads the record
-/// install.sh leaves (`main_checkout::failed_install`). A failure from an
-/// earlier landing stays until an install succeeds.
-fn report_failed_install(main: &Path, out: &mut Report) {
-    if let Some(words) = crate::main_checkout::failed_install_words(main) {
+/// <main> failed, or the waiter of a pending install failed. The post-merge
+/// hook runs install.sh after the fast-forward, and git does not report the
+/// hook's failure, so land reads the record install.sh leaves
+/// (`main_checkout::failed_install`), and the waiter runs apart from every
+/// command, so land reads the record it leaves (`install_pending::failure`).
+/// A failure from an earlier landing stays until an install succeeds.
+fn report_failed_install(places: &crate::places::Places, main: &Path, out: &mut Report) {
+    let waiter = match crate::install_pending::failure(places) {
+        Ok(failure) => failure.map(|why| {
+            format!(
+                "the pending builds install failed after it waited for the app builds ({why}), so the builds on PATH is older than origin/main until an install succeeds"
+            )
+        }),
+        Err(error) => Some(format!(
+            "builds could not read how the last pending install ended: {}",
+            error.text()
+        )),
+    };
+    for words in crate::main_checkout::failed_install_words(main)
+        .into_iter()
+        .chain(waiter)
+    {
         out.say(format!(
             "INSTALL FAILED: {words}. Once the cause is fixed, run: {}",
             crate::main_checkout::install_command(main)

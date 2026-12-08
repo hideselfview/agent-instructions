@@ -160,6 +160,7 @@ mod inbox;
 mod install;
 mod install_gate;
 mod install_hook;
+mod install_pending;
 mod job_claim;
 mod job_signal;
 mod kept;
@@ -388,13 +389,9 @@ fn run_command(args: &[String], session: ack::agent::Session, system: &system::S
         Err(fail) => return exit_code_after(first, fail),
     };
     let nested = std::env::var_os(ack::PASSED).is_some();
-    let uses = match enter_stores(command, args) {
+    let _uses = match enter_stores(command, args) {
         Ok(held) => held,
         Err(fail) => return exit_code_after(first, fail),
-    };
-    let lane_state = match &uses.0 {
-        Some(StateHeld::Lane(lane)) => Some(lane.clone()),
-        _ => None,
     };
     if let Err(fail) = Places::from_env().and_then(|places| {
         ack::gate(&places, &session, &words, project.project())?;
@@ -427,7 +424,7 @@ fn run_command(args: &[String], session: ack::agent::Session, system: &system::S
         Err(fail) => return exit_code_after(first, fail),
     };
     let changed = roots::Changed::default();
-    let result = run(&words, session, &changed, system, lane_state);
+    let result = run(&words, session, &changed, system);
     // The roots the command changed are measured whether it succeeded or
     // not: a failed build left what it wrote.
     if let Ok(places) = Places::from_env() {
@@ -534,18 +531,11 @@ fn failure_code(command: &str) -> u8 {
 /// written that record, then ends it before it fast-forwards the main
 /// checkout, whose post-merge hook may run an install (land.rs).
 /// The state use a command holds for its life (install_gate.rs
-/// `enter_state`), or an app build lane's use (`enter_lane`), which the lane
-/// gives up while it waits in its queue, and which the command passes down to
-/// that wait.
-enum StateHeld {
-    Command { _held: install_gate::Use },
-    Lane(std::sync::Arc<install_gate::LaneState>),
-}
+/// `enter_state`), or an app build's use (`enter_app_build`), and the use it
+/// holds for its life of the stores.
+type Held = (Option<install_gate::Use>, Option<install_gate::Use>);
 
-fn enter_stores(
-    command: Command,
-    args: &[String],
-) -> Result<(Option<StateHeld>, Option<install_gate::Use>)> {
+fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
     let stores = command.stores();
     if stores == Stores::Storeless || std::env::var_os(install_gate::VARIABLE).is_some() {
         return Ok((None, None));
@@ -558,29 +548,31 @@ fn enter_stores(
     } else {
         None
     };
-    // A lane reads the state of the app lanes for its whole life, but while
-    // it waits in its queue (install_gate.rs `while_queued`), and holds a
-    // lane's use, which an install that changes the format waits for with
-    // only the lanes gate closed.
-    let state = if (command.reads_state() || parent_generation.is_some())
+    // An app build, its waits in the queue included, holds an app build's
+    // use, which an install that changes the format waits for with only the
+    // app builds gate closed; its lanes run under it, as does every builds
+    // command its steps run. `builds lock` and the person's `builds
+    // build-app` wait in the same queues and hold one too.
+    let app_build = matches!(
+        command,
+        Command::AppBuild(command::app_build::Build) | Command::Lock | Command::BuildApp
+    );
+    let state = if (command.reads_state() || app_build || parent_generation.is_some())
         && std::env::var_os(install_gate::STATE_VARIABLE).is_none()
     {
-        // `builds lock` is a lane too: it waits in the same queue, so it
-        // gives up its use while it waits as an app build's lane does.
-        let is_lane = parent_generation.is_some() || matches!(command, Command::Lock);
-        let (held, holder) = match is_lane {
-            true => match install_gate::enter_lane(places.clone(), pid, &what, &since)? {
-                install_gate::StateEntry::Use(lane) => (Some(StateHeld::Lane(lane)), pid as i32),
-                install_gate::StateEntry::Covered(holder) => (None, holder),
-            },
-            false => match install_gate::enter_state(&places, pid, &what, &since, &mut |line| {
-                output::note(line)
-            })? {
-                install_gate::StateEntry::Use(held) => {
-                    (Some(StateHeld::Command { _held: held }), pid as i32)
-                }
-                install_gate::StateEntry::Covered(holder) => (None, holder),
-            },
+        let entered = if app_build {
+            install_gate::enter_app_build(&places, pid, &what, &since)?
+        } else {
+            install_gate::enter_state(&places, pid, &what, &since, &mut |line| output::note(line))?
+        };
+        let (held, holder) = match entered {
+            install_gate::Entered::RunAgain => return Err(install_gate::run_again()),
+            install_gate::Entered::Start(install_gate::StateEntry::Use(held)) => {
+                (Some(held), pid as i32)
+            }
+            install_gate::Entered::Start(install_gate::StateEntry::Covered(holder)) => {
+                (None, holder)
+            }
         };
         // SAFETY: no other thread runs yet, so none reads the environment
         // while set_var writes it. Every builds command this one starts runs
@@ -637,14 +629,12 @@ pub fn version() -> String {
     format!("builds {}", env!("BUILDS_SOURCE"))
 }
 
-/// Runs the command of <args>. <lane_state> is the state use of an app
-/// build lane, which the lane's tool passes down to its waits.
+/// Runs the command of <args>.
 fn run(
     args: &args::Args,
     session: ack::agent::Session,
     changed: &roots::Changed,
     system: &system::System,
-    lane_state: Option<std::sync::Arc<install_gate::LaneState>>,
 ) -> Result<()> {
     use Command::*;
     use command::*;
@@ -661,7 +651,6 @@ fn run(
             session,
             changed.clone(),
             system.clone(),
-            lane_state.clone(),
         )
     };
     // A tool for a command that runs git in checkouts other than the one it
@@ -734,7 +723,7 @@ fn run(
         Waits => waits::cmd_waits(args),
         Replay => replay::cmd_replay(&Places::from_env()?, system, args),
         InstallHook => install_hook::cmd_install_hook(args),
-        Lock => lock::cmd_lock(&Places::from_env()?, system, args, lane_state.as_deref()),
+        Lock => lock::cmd_lock(&Places::from_env()?, system, args),
         Simulator => simulator_run::cmd_simulator(&Places::from_env()?, system, args),
         AppBuild(app_build::Build) => crate::app_build::cmd_app_build(&as_called(session)?, args),
         AppBuild(app_build::LandingCoverage) => {
@@ -805,7 +794,7 @@ fn run(
         }
         Prune => cleanup::cmd_prune(&tool(session)?, args),
         Cleanup => cleanup::cmd_cleanup(&tool(session)?, args),
-        Install => install::cmd_install(&tool(session)?),
+        Install => install::cmd_install(&tool(session)?, args.switch("after-app-builds")),
         Units(units::GitCheckouts) => crate::units::cmd_git_checkouts(args),
         Du => usage::cmd_du(args),
         Health => health::cmd_health(&tool(session)?, args),

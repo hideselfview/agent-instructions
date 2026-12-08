@@ -735,7 +735,7 @@ fn process_work(
         let mut roots = BTreeSet::new();
         if local {
             roots.extend(&assigned);
-            if let Ok(InstallRead::Active(wait)) = &scanned.install {
+            if let Ok(InstallRead::Active(wait) | InstallRead::Pending(wait)) = &scanned.install {
                 roots.insert(wait.installer);
                 roots.extend(wait.held.iter().chain(&wait.blocked).copied());
             }
@@ -867,10 +867,15 @@ fn review_wait(places: &Places, pid: i32) -> std::result::Result<Option<Key>, St
 
 fn process_waits(graph: &mut WorkGraph, health: &mut Health, scanned: &Scanned, places: &Places) {
     if let Some((_, Ok(local))) = scanned.scans.iter().find(|(host, _)| host.target.is_none()) {
-        if let Ok(InstallRead::Active(gates)) = &scanned.install {
+        if let Ok(InstallRead::Active(gates) | InstallRead::Pending(gates)) = &scanned.install {
             let installer = Key::local(gates.installer);
             if let Some(work) = graph.get_mut(&installer) {
-                work.name.push_str(" holding the install lock");
+                work.name.push_str(match &scanned.install {
+                    Ok(InstallRead::Pending(_)) => {
+                        " waiting for the app builds of the earlier builds before it installs"
+                    }
+                    _ => " holding the install lock",
+                });
                 work.waits
                     .extend(gates.held.iter().map(|pid| Blocker::Work(Key::local(*pid))));
             }

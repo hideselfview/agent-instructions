@@ -42,7 +42,7 @@ fn closing(places: &Places) -> (std::thread::JoinHandle<Closed>, Receiver<Event>
         let say = &mut |line| events.send(Event::Said(line)).unwrap();
         let closed = begin(&places, say)
             .unwrap()
-            .close(false, &|_| (), say)
+            .close(crate::install_gate::no_app_builds(&places), false, say)
             .unwrap();
         events.send(Event::Done(true)).unwrap();
         closed
@@ -156,7 +156,7 @@ fn while_install_waits_for_a_command_use_connections_still_open_and_install_wait
     drop(
         begin(&places, say)
             .unwrap()
-            .close(false, &|_| (), say)
+            .close(crate::install_gate::no_app_builds(&places), false, say)
             .unwrap(),
     );
     assert!(lines.is_empty(), "{lines:?}");
@@ -200,7 +200,7 @@ fn a_second_install_waits_for_the_first() {
     let closed = install
         .join()
         .unwrap()
-        .close(false, &|_| (), quiet)
+        .close(crate::install_gate::no_app_builds(&places), false, quiet)
         .unwrap();
     let (install, events) = second(&places);
     assert_eq!(
@@ -228,7 +228,7 @@ fn the_file_of_a_use_whose_process_died_holds_no_install() {
     let say = &mut |line| said.push(line);
     let closed = begin(&places, say)
         .unwrap()
-        .close(false, &|_| (), say)
+        .close(crate::install_gate::no_app_builds(&places), false, say)
         .unwrap();
     assert!(said.is_empty(), "{said:?}");
     assert_eq!(count(&Kind::Command.uses(&places)), 0);
@@ -258,7 +258,11 @@ fn a_held_use_sees_an_install_that_ran_before_it_took_it() {
     drop(
         begin(&places, &mut |_| {})
             .unwrap()
-            .close(false, &|_| (), &mut |_| {})
+            .close(
+                crate::install_gate::no_app_builds(&places),
+                false,
+                &mut |_| {},
+            )
             .unwrap(),
     );
     let held = waiting.hold().unwrap();
@@ -290,7 +294,7 @@ fn an_install_waits_for_no_app_build_lane() {
     drop(
         begin(&places, say)
             .unwrap()
-            .close(false, &|_| (), say)
+            .close(crate::install_gate::no_app_builds(&places), false, say)
             .unwrap(),
     );
     assert!(said.is_empty(), "install waited for the lane: {said:?}");
@@ -572,6 +576,7 @@ fn a_state_use_fails_on_a_state_of_another_format() {
     drop(enter_state(&places, 5, "cargo test", "10:00:00", say).unwrap());
     std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
     let said = enter_state(&places, 5, "cargo test", "10:00:00", say)
+        .map(drop)
         .unwrap_err()
         .text();
     assert!(
@@ -600,131 +605,73 @@ fn a_host_of_the_earlier_format_takes_the_new_builds_through_setup_here() {
     crate::install::move_host_state(&places, &mut |line| panic!("the host waits: {line}")).unwrap();
 }
 
-/// The use of the app build lane <what> of process <pid>, which starts
-/// while the lanes gate is open.
-fn lane_use(places: &Places, pid: u32, what: &str) -> Arc<LaneState> {
-    match enter_lane(places.clone(), pid, what, "10:00:00").unwrap() {
-        StateEntry::Use(lane) => lane,
-        StateEntry::Covered(holder) => panic!("process {holder} covers the lane"),
+/// The use of the app build <what> of process <pid>, which starts while the
+/// app builds gate is open.
+fn app_build_use(places: &Places, pid: u32, what: &str) -> Use {
+    match enter_app_build(places, pid, what, "10:00:00").unwrap() {
+        Entered::Start(StateEntry::Use(held)) => held,
+        Entered::Start(StateEntry::Covered(holder)) => {
+            panic!("process {holder} covers the app build")
+        }
+        Entered::RunAgain => panic!("the app builds gate is open"),
     }
 }
 
-/// An install that changes the state's format waits for a lane that runs a
-/// step, and for none that waits in its queue for a checkout. The queued lane
-/// then fails, asking for the app build again, since its program cannot read
-/// the moved state.
+/// An install that changes the state's format wakes and waits for every app
+/// build, one that runs a step and one that waits in its queue for a
+/// checkout alike: each ends on the builds it started with.
 #[test]
-fn a_format_install_waits_for_a_running_lane_and_not_a_queued_one() {
-    let scratch = Scratch::new("install-gate-queued-lane");
+fn a_format_install_wakes_and_waits_for_every_app_build_running_or_queued() {
+    let scratch = Scratch::new("install-gate-queued-app-build");
     let places = scratch.places();
     std::fs::create_dir_all(places.install_dir()).unwrap();
     stamp_this_format(&places).unwrap();
-    let running = lane_use(&places, 31, "app-build demo --lane mac main");
-    let queued = lane_use(&places, 32, "app-build demo --lane android main");
-    let failed = while_queued(Some(&*queued), |queued| {
-        let (events, heard) = channel();
-        let installing = places.clone();
-        let install = std::thread::spawn(move || {
-            let say = &mut |line| events.send(Event::Said(line)).unwrap();
-            let woken = std::cell::RefCell::new(Vec::new());
-            let wake = |pid| woken.borrow_mut().push(pid);
-            let closed = begin(&installing, say)
-                .unwrap()
-                .close(true, &wake, say)
-                .unwrap();
-            assert_eq!(
-                woken.into_inner(),
-                [31],
-                "the install wakes the running lane, and the queued one holds no use"
-            );
-            events.send(Event::Done(true)).unwrap();
-            closed
-        });
-        let mut lines = Vec::new();
-        loop {
-            match next(&heard) {
-                Event::Said(line) if line.contains("process 31") => break,
-                Event::Said(line) => lines.push(line),
-                Event::Done(_) => panic!("the install waited for no running lane: {lines:?}"),
-            }
-        }
-        drop(running);
-        while let Event::Said(line) = next(&heard) {
-            lines.push(line);
-        }
-        assert!(
-            lines.iter().all(|line| !line.contains("process 32")),
-            "the install waited for the queued lane: {lines:?}"
-        );
-        // The install moves the state to another format, then opens the gates.
-        std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
-        drop(install.join().unwrap());
-        // The lane's next round of reads, in which it would take a checkout.
-        let round = queued.round()?;
-        Ok(((), round))
-    })
-    .unwrap_err()
-    .text();
-    assert!(
-        failed.contains("while this command waited")
-            && failed.contains("run `builds app-build demo --lane"),
-        "{failed}"
-    );
-}
-
-/// The round of reads in which a lane takes its checkout's lock is the lane's
-/// use from then on: an install that closes the state gate meanwhile waits
-/// for the lane, so it never moves the state while the lane holds a checkout
-/// and no use.
-#[test]
-fn a_lane_keeps_the_use_of_the_round_that_took_its_checkout() {
-    let scratch = Scratch::new("install-gate-kept-round");
-    let places = scratch.places();
-    std::fs::create_dir_all(places.install_dir()).unwrap();
-    stamp_this_format(&places).unwrap();
-    let lane = lane_use(&places, 41, "app-build demo --lane mac main");
+    let running = app_build_use(&places, 31, "app-build demo main");
+    let queued = app_build_use(&places, 32, "app-build demo other");
     let (events, heard) = channel();
-    let install = while_queued(Some(&*lane), |queued| {
-        let round = queued.round()?;
-        let installing = places.clone();
-        let install = std::thread::spawn(move || {
-            let say = &mut |line| events.send(Event::Said(line)).unwrap();
-            let closed = begin(&installing, say)
-                .unwrap()
-                .close(true, &|_| (), say)
-                .unwrap();
-            events.send(Event::Done(true)).unwrap();
-            drop(closed);
-        });
+    let installing = places.clone();
+    let install = std::thread::spawn(move || {
+        let woken = std::cell::RefCell::new(Vec::new());
+        let wake = |pid| woken.borrow_mut().push(pid);
+        let ended = wait_for_app_builds(&installing, &wake, &mut |line| {
+            events.send(Event::Said(line)).unwrap()
+        })
+        .unwrap();
         assert_eq!(
-            next(&heard),
-            said("waiting for process 41, builds app-build demo --lane mac main, since 10:00:00")
+            woken.into_inner(),
+            [31, 32],
+            "the install wakes each app build"
         );
-        Ok((install, round))
-    })
-    .unwrap();
-    assert!(
-        heard.try_recv().is_err(),
-        "the install went on while the lane held its checkout"
+        events.send(Event::Done(true)).unwrap();
+        ended
+    });
+    assert_eq!(
+        next(&heard),
+        said("waiting for process 31, builds app-build demo main, since 10:00:00")
     );
-    drop(lane);
+    drop(running);
+    assert_eq!(
+        next(&heard),
+        said("waiting for process 32, builds app-build demo other, since 10:00:00")
+    );
+    drop(queued);
     assert_eq!(next(&heard), Event::Done(true));
-    install.join().unwrap();
+    drop(install.join().unwrap());
 }
 
-/// A builds command that a lane's step starts finds the state gate closed
-/// while the lane, its ancestor, holds a state use: it runs under that use
-/// and waits for nothing, though a script cleared its environment, since the
-/// install waits for the lane.
+/// A builds command that an app build's step starts finds the state gate
+/// closed while the app build, its ancestor, holds its use: it runs under
+/// that use and waits for nothing, though a script cleared its environment,
+/// since the install waits for the app build.
 #[test]
-fn a_command_under_a_lane_runs_at_a_closed_state_gate() {
+fn a_command_under_an_app_build_runs_at_a_closed_state_gate() {
     let scratch = Scratch::new("install-gate-covered");
     let places = scratch.places();
     std::fs::create_dir_all(places.install_dir()).unwrap();
     stamp_this_format(&places).unwrap();
-    // The test's parent stands for the lane.
-    let lane = unsafe { libc::getppid() } as u32;
-    let _lane_use = lane_use(&places, lane, "app-build demo --lane mac main");
+    // The test's parent stands for the app build.
+    let app_build = unsafe { libc::getppid() } as u32;
+    let _app_build_use = app_build_use(&places, app_build, "app-build demo main");
     let gate = crate::flock::lock_creating(&Kind::State.gate(&places), libc::LOCK_EX).unwrap();
     let entered = enter_state(
         &places,
@@ -735,32 +682,36 @@ fn a_command_under_a_lane_runs_at_a_closed_state_gate() {
     )
     .unwrap();
     assert!(
-        matches!(entered, StateEntry::Covered(holder) if holder == lane as i32),
-        "{entered:?}"
+        matches!(entered, Entered::Start(StateEntry::Covered(holder)) if holder == app_build as i32),
+        "the command took a use of its own or must run again"
     );
     drop(gate);
 }
 
-/// An install that changes the format waits for a lane that runs a step with
-/// only the lanes gate closed: a hook run, a landing's use and a command that
-/// reads the state start meanwhile and wait for nothing, and a lane that
-/// starts waits. Once the running lane ends, the install waits for those
-/// uses, and the lane that waited fails, asking for the app build again.
+/// An install that changes the format waits for an app build with only the
+/// app builds gate closed: a hook run, a landing's use and a command that
+/// reads the state start meanwhile and wait for nothing, and an app build
+/// that starts waits. Once the running app build ends, the install waits for
+/// those uses, and a command that reads the state and starts meanwhile
+/// waits. Once the install has moved the state, the app build and the
+/// command that waited run the installed builds in their place: neither did
+/// anything yet.
 #[test]
-fn a_format_install_holds_no_command_but_a_lane_while_a_lane_runs() {
-    let scratch = Scratch::new("install-gate-lanes-first");
+fn a_format_install_holds_no_command_but_an_app_build_while_one_runs() {
+    let scratch = Scratch::new("install-gate-app-builds-first");
     let places = scratch.places();
     std::fs::create_dir_all(places.install_dir()).unwrap();
     stamp_this_format(&places).unwrap();
-    let running = lane_use(&places, 51, "app-build demo --lane mac main");
+    let running = app_build_use(&places, 51, "app-build demo main");
     let (events, heard) = channel();
     let install = {
         let places = places.clone();
         std::thread::spawn(move || {
             let say = &mut |line| events.send(Event::Said(line)).unwrap();
+            let ended = wait_for_app_builds(&places, &|_| (), say).unwrap();
             let closed = begin(&places, say)
                 .unwrap()
-                .close(true, &|_| (), say)
+                .close(ended, true, say)
                 .unwrap();
             // The install moves the state to another format.
             std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
@@ -770,25 +721,25 @@ fn a_format_install_holds_no_command_but_a_lane_while_a_lane_runs() {
     };
     assert_eq!(
         next(&heard),
-        said("waiting for process 51, builds app-build demo --lane mac main, since 10:00:00")
+        said("waiting for process 51, builds app-build demo main, since 10:00:00")
     );
     let quiet = &mut |line: &str| panic!("the command waited: {line}");
     let hook_run = holds(enter_for_life(&places, 52, "checks run", "10:01:00", quiet).unwrap());
     let landing = PerConnection::new(places.clone(), 53, "land", "10:01:01").unwrap();
     let landing_use = landing.hold().unwrap();
     let cargo = match enter_state(&places, 54, "cargo test", "10:01:02", quiet).unwrap() {
-        StateEntry::Use(held) => held,
-        StateEntry::Covered(holder) => panic!("process {holder} covers the command"),
+        Entered::Start(StateEntry::Use(held)) => held,
+        _ => panic!("the state gate is open and no process covers the command"),
     };
-    // A lane that starts now waits at the lanes gate: the install says no
-    // wait for it, and it reads the moved state once the install ends.
-    let starter = {
+    // An app build that starts now waits at the app builds gate: the install
+    // says no wait for it.
+    let app_build = {
         let places = places.clone();
         std::thread::spawn(move || {
-            enter_lane(places, 55, "app-build demo --lane ios main", "10:01:03")
-                .map(drop)
-                .unwrap_err()
-                .text()
+            matches!(
+                enter_app_build(&places, 55, "app-build demo next", "10:01:03").unwrap(),
+                Entered::RunAgain
+            )
         })
     };
     drop(running);
@@ -806,13 +757,64 @@ fn a_format_install_holds_no_command_but_a_lane_while_a_lane_runs() {
         next(&heard),
         said("waiting for process 54, builds cargo test, since 10:01:02")
     );
+    // A command that reads the state and starts now waits at the state gate.
+    let waiting_cargo = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            matches!(
+                enter_state(&places, 56, "cargo test", "10:01:04", &mut |_| ()).unwrap(),
+                Entered::RunAgain
+            )
+        })
+    };
     drop(cargo);
     assert_eq!(next(&heard), Event::Done(true));
     install.join().unwrap();
-    let failed = starter.join().unwrap();
     assert!(
-        failed.contains("while this command waited")
-            && failed.contains("run `builds app-build demo --lane"),
-        "{failed}"
+        app_build.join().unwrap(),
+        "the app build that waited runs the installed builds"
     );
+    assert!(
+        waiting_cargo.join().unwrap(),
+        "the command that waited runs the installed builds"
+    );
+}
+
+/// While the waiter of a pending install waits for the app builds, holding
+/// no install lock, health reads it as the installer, with the app build it
+/// waits for.
+#[test]
+fn health_reads_the_waiter_of_a_pending_install() {
+    let scratch = Scratch::new("install-gate-pending-read");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    stamp_this_format(&places).unwrap();
+    let running = app_build_use(&places, 71, "app-build demo main");
+    let waiter = crate::install_pending::take_waiter(&places).unwrap();
+    let (events, heard) = channel();
+    let install = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            wait_for_app_builds(&places, &|_| (), &mut |line| {
+                events.send(Event::Said(line)).unwrap()
+            })
+            .unwrap()
+        })
+    };
+    assert_eq!(
+        next(&heard),
+        said("waiting for process 71, builds app-build demo main, since 10:00:00")
+    );
+    assert_eq!(
+        waiting(&places).unwrap(),
+        InstallRead::Pending(Waiting {
+            installer: std::process::id() as i32,
+            held: vec![71],
+            blocked: Vec::new(),
+        })
+    );
+    drop(running);
+    drop(install.join().unwrap());
+    drop(waiter);
+    assert_eq!(waiting(&places).unwrap(), InstallRead::Idle);
 }

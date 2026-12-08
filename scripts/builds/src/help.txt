@@ -1981,33 +1981,34 @@ INSTALLING
   {install}
       install.sh runs this from a fresh build, never from the installed
       binary. It waits until no hook run, review or landing would write a
-      store with the schema it started with, moves the stores to this
-      builds' schema, puts builds on PATH, restarts each running dashboard,
-      and installs the same builds on every host. While it waits, hook runs,
-      reviews and landings that start wait for it, and an app build lane that
-      started before goes on with its own builds. A lane that has not started
-      when the stores move asks you to run `builds app-build` again. When the
-      install also changes the format of the stored state (the core ledger,
-      the hosts file, and the app lanes' run and lock files), it first waits
-      for every app build lane that runs a step, while only an app build lane
-      that starts meanwhile waits for it: hook runs, reviews, landings and
-      every other command go on with the earlier builds. A lane that holds a
-      step because its host cannot show windows waits for you, not for its
-      work: the install wakes it, and it lets its checkout go at once and
-      waits for the install as a queued lane does. Once no lane runs a
-      step, it waits as above, and for each cargo run and remote run too,
-      and a process that starts meanwhile waits for it; an install that
-      keeps the format waits for none of them. A lane or a `builds lock` that waits in
-      its queue for an app checkout counts as not started: the install waits
-      for none. A `builds lock` that holds a checkout counts as a lane that
-      runs a step. An
-      install that changes the format takes each queued lane out of its queue,
-      with the records of its wait, and wakes it. The lane then fails at its
-      next round of reads of the line, before it gets any checkout, and asks
-      you to run `builds app-build` again.
-      A builds command that a lane's step runs, such as its `builds cargo`,
-      never waits for an install that waits for the lane. When a host cannot take the install,
-      builds installs on every other host, fails naming that host, and
-      `builds health` lists it.
+      store with the schema it started with, puts builds on PATH, restarts
+      each running dashboard, and installs the same builds on every host.
+      An install that keeps every store's schema and the format of the
+      stored state (the core ledger, the hosts file, and the app lanes' run
+      and lock files) waits for none of them and moves nothing. An install
+      that moves a store or the stored state never stops or restarts an app
+      build: it returns at once, leaves the earlier builds on PATH, and
+      starts a waiter, `builds install --after-app-builds`, which waits until
+      no app build, `builds build-app` or `builds lock` of the earlier
+      builds runs or waits in a queue. Each of those ends on the builds it
+      started with, while an app build that starts meanwhile waits for the
+      install and then runs the installed builds; hook runs, reviews,
+      landings and every other command go on with the earlier builds. A
+      lane that holds a step because its host cannot show windows waits for
+      you, not for its work: the waiter wakes its app build, and the lane
+      ends at once, lets its checkout go and asks you to run `builds
+      app-build` again, which waits for the install. Once no app build is
+      left, the waiter moves the stores and the state as above, after it
+      also waits for each cargo run and remote run when the format changes;
+      a command that waits meanwhile runs the installed builds once the
+      install ends. A later install that moves a store or the state replaces
+      the earlier one's record, and its waiter runs once the earlier waiter
+      ends. The waiter writes what it says to pending-install.log in the
+      install folder, and when it fails, `builds land` says INSTALL FAILED
+      until an install succeeds. A builds command that an app build's step
+      runs, such as its `builds cargo`, never waits for an install that
+      waits for the app build. When a host cannot take the install, builds
+      installs on every other host, fails naming that host, and `builds
+      health` lists it.
   {version}                   print `builds` and a hash of the sources this
                               program was built from

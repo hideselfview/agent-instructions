@@ -398,7 +398,8 @@ pub fn run_sccache_server(places: &Places, system: &crate::system::System) -> Re
 /// Moves a host's stored state to this program's format
 /// (`install_gate::FORMAT`), as install does on this Mac: takes the install
 /// lock, closes the gates and waits for every use of the state that the
-/// earlier program holds, then stamps the format. A host keeps no store and none
+/// earlier program holds, then stamps the format. A host runs no app build,
+/// so the install waits for none there. A host keeps no store and none
 /// of the records that a format change has moved, so nothing else moves with
 /// the stamp. <say> gets each line for the person.
 pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(String)) -> Result<()> {
@@ -408,33 +409,55 @@ pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(Strin
     if crate::install_gate::has_this_format(places)? {
         return Ok(());
     }
-    let closed = installing.close(true, &crate::install_gate::wake_lane, say)?;
+    let ended = crate::install_gate::wait_for_app_builds(
+        places,
+        &crate::install_gate::wake_app_build,
+        say,
+    )?;
+    let closed = installing.close(ended, true, say)?;
     crate::install_gate::stamp_this_format(places)?;
     drop(closed);
     Ok(())
 }
 
-/// The builds processes whose uses cover the install that runs under them.
-#[derive(Default)]
-struct Holders {
-    /// The process that holds a use of the stores (`install_gate::VARIABLE`).
-    use_holder: Option<std::ffi::OsString>,
-    /// The process that holds a state use (`install_gate::STATE_VARIABLE`).
-    state_holder: Option<std::ffi::OsString>,
+/// How `replace_program` ended.
+enum Replaced {
+    /// It put this program on PATH.
+    Put,
+    /// A store has another schema than this program's, or the state another
+    /// format, and no waiter has waited for the app builds yet
+    /// (install_pending.rs): the caller records this install as pending
+    /// while it holds the install lock.
+    Pending(Box<crate::install_gate::Installing>),
+    /// A waiter found that the pending install is not this program's: it
+    /// was cleared, or names another version, whose waiter runs it.
+    NotPending,
 }
 
 /// Moves the stores to this program's schema and the stored state to its
 /// format (`install_gate::FORMAT`), and puts this program on PATH with <put>,
-/// which also restarts the dashboards. <holders> name the builds processes whose uses
-/// cover this one, if any. Gives
-/// <say> each line it has for the person.
+/// which also restarts the dashboards. A program that moves a store or the
+/// state moves them only with <app_builds>, the closed app builds gate that
+/// a waiter of a pending install holds once no app build of the earlier
+/// builds is left (install_pending.rs), since an app build reads the stores
+/// and the state from its start to its end; without it, the install is
+/// pending. A waiter's install runs only while the pending install is this
+/// program's. Every install that puts its program on PATH clears the
+/// pending install. Gives <say> each line it has for the person.
 fn replace_program(
     places: &crate::places::Places,
-    holders: Holders,
-    put: impl FnOnce() -> Result<()>,
+    (put, app_builds): (
+        impl FnOnce() -> Result<()>,
+        Option<crate::install_gate::AppBuildsEnded>,
+    ),
     say: &mut dyn FnMut(String),
-) -> Result<()> {
+) -> Result<Replaced> {
     let installing = crate::install_gate::begin(places, say)?;
+    if app_builds.is_some()
+        && crate::install_pending::pending(places)?.as_deref() != Some(env!("BUILDS_SOURCE"))
+    {
+        return Ok(Replaced::NotPending);
+    }
     let keeps_format = crate::install_gate::has_this_format(places)?;
     if crate::migrate::every_store_has_this_schema(places)? && keeps_format {
         // A command that runs the installed program writes the schema this
@@ -444,50 +467,90 @@ fn replace_program(
                 .to_string(),
         );
         put()?;
+        crate::install_pending::clear(places)?;
         installing.remove_ended_uses()?;
         drop(installing);
-        return Ok(());
+        return Ok(Replaced::Put);
     }
-    // Install waits for every command that uses the stores, so it would wait
-    // forever for the builds command that started it.
-    if let Some(holder) = holders
-        .use_holder
-        .or(holders.state_holder.filter(|_| !keeps_format))
-    {
-        fail!(
-            "builds install is running inside builds process {}, and install would wait forever for that process to end; run install from a shell outside it",
-            holder.to_string_lossy()
-        );
-    }
+    let Some(app_builds) = app_builds else {
+        return Ok(Replaced::Pending(Box::new(installing)));
+    };
     // No builds command uses the stores from closing the gates until the new
     // program is on PATH, so none writes a store of another schema. Install
-    // waits for each app build lane and job only when it changes the format
-    // of the stored state, and for the lanes first, while every other command
-    // runs on the earlier builds (install_gate.rs `Installing::close`).
-    let closed = installing.close(!keeps_format, &crate::install_gate::wake_lane, say)?;
+    // waits for each job that reads the state only when it changes the
+    // format (install_gate.rs `Installing::close`); its waiter waited for the
+    // app builds before. The waiter runs apart from every builds command, so
+    // none of them waits for it.
+    let closed = installing.close(app_builds, !keeps_format, say)?;
     crate::migrate::migrate_stores(places)?;
     if !keeps_format {
-        crate::queue::drop_waiters_for_format_change(places)?;
         crate::lane_size::move_format_9_bookings(places)?;
     }
     crate::install_gate::stamp_this_format(places)?;
     put()?;
+    crate::install_pending::clear(places)?;
     drop(closed);
+    Ok(Replaced::Put)
+}
+
+/// `builds install [--after-app-builds]`. An install of a program that
+/// moves a store or the stored state is pending until no app build of the
+/// earlier builds is left: it records itself, starts its waiter and returns
+/// (install_pending.rs). The waiter is this command with <after_app_builds>:
+/// it waits for the app builds, then installs, and records why it failed
+/// when it fails, since no caller waits for it.
+pub fn cmd_install(tool: &Tool, after_app_builds: bool) -> Result<()> {
+    let places = &tool.places;
+    if !after_app_builds {
+        return install(tool, None);
+    }
+    let _waiter = crate::install_pending::take_waiter(places)?;
+    let installed = crate::install_gate::wait_for_app_builds(
+        places,
+        &crate::install_gate::wake_app_build,
+        &mut |line| note(line),
+    )
+    .and_then(|ended| install(tool, Some(ended)));
+    if let Err(error) = &installed {
+        crate::install_pending::record_failure(places, &error.to_string())?;
+    }
+    installed
+}
+
+/// Installs this program, or records it as pending and starts its waiter
+/// when it moves a store or the state with no <app_builds> (`replace_program`).
+fn install(tool: &Tool, app_builds: Option<crate::install_gate::AppBuildsEnded>) -> Result<()> {
+    let places = &tool.places;
+    let replaced = replace_program(
+        places,
+        (|| put_on_path(places, &tool.program), app_builds),
+        &mut |line| note(line),
+    )?;
+    match replaced {
+        Replaced::Put => install_the_rest(tool)?,
+        Replaced::Pending(installing) => {
+            let folder = match crate::programs::pin_this(&places.home)? {
+                crate::programs::Pin::Pinned(pinned) => pinned,
+                crate::programs::Pin::Replaced(why) => fail!("{why}"),
+            };
+            let version = folder.version().to_string();
+            crate::install_pending::record(places, &version)?;
+            drop(installing);
+            let (hold, _) = folder.for_exec(None)?;
+            crate::install_pending::start_waiter(places, &version, hold)?;
+        }
+        Replaced::NotPending => note(
+            "the pending builds install is not this version's: a later install's waiter runs it, or an install that moved nothing put its program on PATH meanwhile",
+        ),
+    }
     Ok(())
 }
 
-/// `builds install`.
-pub fn cmd_install(tool: &Tool) -> Result<()> {
+/// What `builds install` does once its program is on PATH: the caches, the
+/// cargo programs, the sccache server, the cleanup service, Xcode's
+/// DerivedData, and the same builds on every host.
+fn install_the_rest(tool: &Tool) -> Result<()> {
     let home = &tool.places.home;
-    replace_program(
-        &tool.places,
-        Holders {
-            use_holder: std::env::var_os(crate::install_gate::VARIABLE),
-            state_holder: std::env::var_os(crate::install_gate::STATE_VARIABLE),
-        },
-        || put_on_path(&tool.places, &tool.program),
-        &mut |line| note(line),
-    )?;
     tool.places.require_volume()?;
     let caches = tool.places.caches();
     let derived_data = tool.places.derived_data();
@@ -698,8 +761,9 @@ mod tests {
         Said(String),
         /// `replace_program` called its `put`.
         Put,
-        /// `replace_program` returned.
-        Done,
+        /// `replace_program` returned, with how it ended: `put`, `pending`
+        /// or `not pending`.
+        Done(&'static str),
     }
 
     /// How long a test waits for an event that must come before it fails:
@@ -707,9 +771,12 @@ mod tests {
     const PATIENCE: Duration = Duration::from_secs(30);
 
     /// Runs `replace_program` on a thread with no holder, and sends what it
-    /// says, when it puts the program on PATH and when it returns.
-    fn installing(
+    /// says, when it puts the program on PATH and when it returns. With
+    /// <after_app_builds>, the thread is a waiter of a pending install: it
+    /// waits for the app builds first (`install_gate::wait_for_app_builds`).
+    fn installing_as(
         places: &crate::places::Places,
+        after_app_builds: bool,
     ) -> (
         std::thread::JoinHandle<()>,
         std::sync::mpsc::Receiver<Event>,
@@ -718,19 +785,40 @@ mod tests {
         let places = places.clone();
         let install = std::thread::spawn(move || {
             let put = events.clone();
-            replace_program(
+            let say = &mut |line| events.send(Event::Said(line)).unwrap();
+            let app_builds = after_app_builds
+                .then(|| crate::install_gate::wait_for_app_builds(&places, &|_| (), say).unwrap());
+            let replaced = replace_program(
                 &places,
-                Holders::default(),
-                move || {
-                    put.send(Event::Put).unwrap();
-                    Ok(())
-                },
-                &mut |line| events.send(Event::Said(line)).unwrap(),
+                (
+                    move || {
+                        put.send(Event::Put).unwrap();
+                        Ok(())
+                    },
+                    app_builds,
+                ),
+                say,
             )
             .unwrap();
-            events.send(Event::Done).unwrap();
+            events
+                .send(Event::Done(match replaced {
+                    Replaced::Put => "put",
+                    Replaced::Pending(_) => "pending",
+                    Replaced::NotPending => "not pending",
+                }))
+                .unwrap();
         });
         (install, received)
+    }
+
+    /// `installing_as` for an install that no waiter runs.
+    fn installing(
+        places: &crate::places::Places,
+    ) -> (
+        std::thread::JoinHandle<()>,
+        std::sync::mpsc::Receiver<Event>,
+    ) {
+        installing_as(places, false)
     }
 
     fn next(events: &std::sync::mpsc::Receiver<Event>) -> Event {
@@ -781,7 +869,7 @@ mod tests {
             )
         );
         assert_eq!(next(&events), Event::Put);
-        assert_eq!(next(&events), Event::Done);
+        assert_eq!(next(&events), Event::Done("put"));
         install.join().unwrap();
         assert!(
             !uses.join("99").exists(),
@@ -792,23 +880,27 @@ mod tests {
         drop(held);
     }
 
-    /// When a store has an older schema, install waits for the hook run's
-    /// use before it moves the store and puts the program on PATH.
+    /// When a store has an older schema, the install is pending, and its
+    /// waiter waits for the hook run's use before it moves the store and puts
+    /// the program on PATH.
     #[test]
     fn an_install_that_changes_a_schema_waits_for_the_commands_that_use_the_stores() {
         let scratch = crate::testing::Scratch::new("install-older-schema");
         let places = scratch.places();
         let store =
             crate::migrate::tests::store_before_kept_open_finding(&places.lists.join("bae"));
+        std::fs::create_dir_all(places.install_dir()).unwrap();
+        crate::install_gate::stamp_this_format(&places).unwrap();
         let held = hook_run(&places, 11);
-        let (install, events) = installing(&places);
+        crate::install_pending::record(&places, env!("BUILDS_SOURCE")).unwrap();
+        let (install, events) = installing_as(&places, true);
         assert_eq!(
             next(&events),
             Event::Said("waiting for process 11, builds checks run, since 10:00:00".to_string())
         );
         drop(held);
         assert_eq!(next(&events), Event::Put);
-        assert_eq!(next(&events), Event::Done);
+        assert_eq!(next(&events), Event::Done("put"));
         install.join().unwrap();
         assert!(
             crate::db::open_reader(&store).unwrap().is_some(),
@@ -816,23 +908,13 @@ mod tests {
         );
     }
 
-    /// An app build lane's use, held for its life, for process <pid>.
-    fn lane(
-        places: &crate::places::Places,
-        pid: u32,
-    ) -> std::sync::Arc<crate::install_gate::LaneState> {
-        match crate::install_gate::enter_lane(
-            places.clone(),
-            pid,
-            "app-build demo --lane mac",
-            "10:00:00",
-        )
-        .unwrap()
+    /// An app build's use, held for its life, for process <pid>.
+    fn app_build(places: &crate::places::Places, pid: u32) -> crate::install_gate::Use {
+        match crate::install_gate::enter_app_build(places, pid, "app-build demo", "10:00:00")
+            .unwrap()
         {
-            crate::install_gate::StateEntry::Use(held) => held,
-            crate::install_gate::StateEntry::Covered(holder) => {
-                panic!("process {holder} covers the lane")
-            }
+            crate::install_gate::Entered::Start(crate::install_gate::StateEntry::Use(held)) => held,
+            _ => panic!("the app builds gate is open and no process covers this one"),
         }
     }
 
@@ -848,38 +930,71 @@ mod tests {
         (scratch, places)
     }
 
-    /// When the stored state has another format, install waits for a running
-    /// lane, as it waits for a command that uses a store of another schema;
-    /// once the lane ends, the state has this program's format.
+    /// When the stored state has another format, an install moves nothing,
+    /// puts nothing on PATH and waits for nothing: it is pending, while an
+    /// app build runs on the earlier builds.
     #[test]
-    fn an_install_that_changes_the_format_waits_for_a_running_lane() {
-        let (_scratch, places) = places_with_current_stores("install-format-changes");
-        // The install wakes the lane by its pid (`install_gate::wake_lane`):
-        // this process's, whose signal does nothing.
-        let pid = std::process::id();
-        let held = lane(&places, pid);
+    fn an_install_that_changes_the_format_is_pending_and_waits_for_nothing() {
+        let (_scratch, places) = places_with_current_stores("install-format-pending");
+        let held = app_build(&places, 21);
         std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
-        assert!(!crate::install_gate::has_this_format(&places).unwrap());
         let (install, events) = installing(&places);
+        assert_eq!(next(&events), Event::Done("pending"));
+        install.join().unwrap();
+        assert!(!crate::install_gate::has_this_format(&places).unwrap());
+        assert!(places.install_dir().join("lanes/21").exists());
+        drop(held);
+    }
+
+    /// The waiter of a pending install waits for every app build of the
+    /// earlier builds, then moves the state to its format, puts its program
+    /// on PATH and clears the record.
+    #[test]
+    fn a_pending_install_moves_the_state_once_no_app_build_is_left() {
+        let (_scratch, places) = places_with_current_stores("install-format-waiter");
+        let held = app_build(&places, 21);
+        std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
+        crate::install_pending::record(&places, env!("BUILDS_SOURCE")).unwrap();
+        let (install, events) = installing_as(&places, true);
         assert_eq!(
             next(&events),
-            Event::Said(format!(
-                "waiting for process {pid}, builds app-build demo --lane mac, since 10:00:00"
-            ))
+            Event::Said(
+                "waiting for process 21, builds app-build demo, since 10:00:00".to_string()
+            )
         );
         drop(held);
         assert_eq!(next(&events), Event::Put);
-        assert_eq!(next(&events), Event::Done);
+        assert_eq!(next(&events), Event::Done("put"));
         install.join().unwrap();
         assert!(crate::install_gate::has_this_format(&places).unwrap());
+        assert_eq!(crate::install_pending::pending(&places).unwrap(), None);
+    }
+
+    /// A waiter whose version the record does not name installs nothing: a
+    /// later install's waiter runs that one.
+    #[test]
+    fn a_waiter_of_an_install_that_is_no_longer_pending_installs_nothing() {
+        let (_scratch, places) = places_with_current_stores("install-format-superseded");
+        std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
+        crate::install_pending::record(&places, "later").unwrap();
+        let (install, events) = installing_as(&places, true);
+        assert_eq!(next(&events), Event::Done("not pending"));
+        install.join().unwrap();
+        assert!(!crate::install_gate::has_this_format(&places).unwrap());
+        assert_eq!(
+            crate::install_pending::pending(&places).unwrap().as_deref(),
+            Some("later")
+        );
     }
 
     /// When the stored state keeps its format, install waits for no running
-    /// lane, and the lane keeps its use.
+    /// app build, which keeps its use, and clears a pending install, whose
+    /// program it replaces on PATH.
     #[test]
-    fn an_install_that_keeps_the_format_waits_for_no_running_lane() {
+    fn an_install_that_keeps_the_format_waits_for_no_app_build() {
         let (_scratch, places) = places_with_current_stores("install-format-kept");
-        let held = lane(&places, 21);
+        let held = app_build(&places, 21);
+        crate::install_pending::record(&places, "earlier").unwrap();
         let (install, events) = installing(&places);
         assert_eq!(
             next(&events),
@@ -889,28 +1004,33 @@ mod tests {
             )
         );
         assert_eq!(next(&events), Event::Put);
-        assert_eq!(next(&events), Event::Done);
+        assert_eq!(next(&events), Event::Done("put"));
         install.join().unwrap();
         assert!(places.install_dir().join("lanes/21").exists());
+        assert_eq!(crate::install_pending::pending(&places).unwrap(), None);
         drop(held);
     }
 
     /// With no store that has a schema, the stores do not say which schema
-    /// the installed program writes, so install waits for the hook run's use.
+    /// the installed program writes, so the waiter of the install waits for
+    /// the hook run's use.
     #[test]
     fn an_install_with_no_store_waits_for_the_commands_that_use_the_stores() {
         let scratch = crate::testing::Scratch::new("install-no-store");
         let places = scratch.places();
         std::fs::create_dir_all(places.lists.join("builds")).unwrap();
+        std::fs::create_dir_all(places.install_dir()).unwrap();
+        crate::install_gate::stamp_this_format(&places).unwrap();
         let held = hook_run(&places, 11);
-        let (install, events) = installing(&places);
+        crate::install_pending::record(&places, env!("BUILDS_SOURCE")).unwrap();
+        let (install, events) = installing_as(&places, true);
         assert_eq!(
             next(&events),
             Event::Said("waiting for process 11, builds checks run, since 10:00:00".to_string())
         );
         drop(held);
         assert_eq!(next(&events), Event::Put);
-        assert_eq!(next(&events), Event::Done);
+        assert_eq!(next(&events), Event::Done("put"));
         install.join().unwrap();
     }
 

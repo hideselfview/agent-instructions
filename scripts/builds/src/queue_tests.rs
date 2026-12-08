@@ -195,7 +195,7 @@ fn a_dead_ticket_in_line_lets_no_one_past_the_holder() {
     let waiting = queue.clone();
     let name = last.name.clone();
     std::thread::spawn(move || {
-        waiting.wait_for_turn(&name, &Default::default()).unwrap();
+        waiting.wait_for_turn(&name).unwrap();
         done.send(()).unwrap();
     });
     assert!(
@@ -228,7 +228,7 @@ fn a_signal_between_reading_the_order_and_waiting_is_not_lost() {
     std::thread::spawn(move || {
         let mut sent = false;
         waiting
-            .wait_for_turn_with(&name, &Default::default(), None, || {
+            .wait_for_turn_with(&name, None, || {
                 // The order changes and its signal comes in the gap: the wait
                 // on the second ticket is already started, no event waited
                 // for yet.
@@ -300,17 +300,13 @@ fn as_many_waiters_as_slots_go_at_once_and_the_next_goes_when_any_of_them_leaves
     let (first, _) = queue.join(Where::Anywhere, 4).unwrap();
     let (second, _) = queue.join(Where::Anywhere, 4).unwrap();
     let (third, _) = queue.join(Where::Anywhere, 4).unwrap();
-    queue
-        .wait_for_turn(&first.name, &Default::default())
-        .unwrap();
-    queue
-        .wait_for_turn(&second.name, &Default::default())
-        .unwrap();
+    queue.wait_for_turn(&first.name).unwrap();
+    queue.wait_for_turn(&second.name).unwrap();
     let (done, finished) = channel();
     let waiting = queue.clone();
     let name = third.name.clone();
     std::thread::spawn(move || {
-        waiting.wait_for_turn(&name, &Default::default()).unwrap();
+        waiting.wait_for_turn(&name).unwrap();
         done.send(()).unwrap();
     });
     assert!(
@@ -505,9 +501,7 @@ fn a_dead_ticket_of_an_earlier_builds_is_dropped_and_lets_the_waiter_go() {
     let queue = queue(&scratch);
     plant_dead(&queue, "85902-1-hosts");
     let (mine, _) = queue.join(Where::Anywhere, 4).unwrap();
-    queue
-        .wait_for_turn(&mine.name, &Default::default())
-        .unwrap();
+    queue.wait_for_turn(&mine.name).unwrap();
     assert_eq!(queue.order().unwrap(), vec![mine.name.clone()]);
     assert!(!queue.ticket_path("85902-1-hosts").exists());
     drop(mine);
@@ -520,9 +514,7 @@ fn an_order_entry_with_no_ticket_file_is_dropped() {
     std::fs::create_dir_all(&queue.dir).unwrap();
     queue.write_order(&["85902-1-hosts".to_string()]).unwrap();
     let (mine, _) = queue.join(Where::Anywhere, 4).unwrap();
-    queue
-        .wait_for_turn(&mine.name, &Default::default())
-        .unwrap();
+    queue.wait_for_turn(&mine.name).unwrap();
     assert_eq!(queue.order().unwrap(), vec![mine.name.clone()]);
     drop(mine);
 }
@@ -539,7 +531,7 @@ fn a_live_ticket_of_an_earlier_builds_is_a_build_to_wait_behind() {
     let name = mine.name.clone();
     std::thread::spawn(move || {
         let result = waiting
-            .wait_for_turn_with(&name, &Default::default(), None, || {
+            .wait_for_turn_with(&name, None, || {
                 let _ = reached.send(());
             })
             .map_err(|_| "wait failed");
@@ -625,53 +617,6 @@ fn a_build_that_waits_for_its_agents_checkout_counts_as_waiting() {
     assert!(queue.waiting().unwrap().is_empty());
 }
 
-/// An install that changes the state's format takes every waiting build of
-/// the earlier builds out of the line, whatever shape its records have, so
-/// that no reader of the new format meets them.
-#[test]
-fn a_format_change_takes_every_earlier_waiter_and_its_records_out_of_the_line() {
-    let scratch = Scratch::new("queue-format-change");
-    let queue = queue_with(&scratch, &["app-1", "m1:app-2"]);
-    std::fs::create_dir_all(&queue.dir).unwrap();
-    let ticket = plant_live_named(&queue, "20-1-anywhere".to_string());
-    queue
-        .record_checkout_wait(&ticket.name, &["app-1".to_string()])
-        .unwrap();
-    std::fs::write(queue.owned_wait_file(30, 1), "m1:app-2").unwrap();
-    let mut pids = drop_waiters_in(&queue.dir).unwrap();
-    pids.sort();
-    assert_eq!(pids, [20, 30]);
-    assert!(queue.order().unwrap().is_empty());
-    let left: Vec<String> = std::fs::read_dir(&queue.dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name != "order" && name != ".next")
-        .collect();
-    assert!(left.is_empty(), "{left:?}");
-    drop(ticket);
-}
-
-/// The install finds each lane's line by its folder, an app's not named for
-/// its platform among them, with no `.app-build` to read, and a volume that
-/// is not mounted holds no line.
-#[test]
-fn a_format_change_empties_the_line_of_every_lane_folder_on_the_volume() {
-    let scratch = Scratch::new("queue-format-change-volume");
-    let places = scratch.places();
-    let dir = places.root.join("demo").join("app-shop.queue");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("order"), "20-1-anywhere\n").unwrap();
-    std::fs::write(dir.join("20-1-anywhere"), "").unwrap();
-    drop_waiters_for_format_change(&places).unwrap();
-    assert!(order_in(&dir).unwrap().is_empty());
-    assert!(!dir.join("20-1-anywhere").exists());
-    let unmounted = crate::places::Places {
-        root: scratch.dir.join("no-volume"),
-        ..places
-    };
-    drop_waiters_for_format_change(&unmounted).unwrap();
-}
-
 #[test]
 fn an_agents_checkout_is_the_pools_again_when_its_session_ends() {
     let scratch = Scratch::new("queue-owner-session");
@@ -711,12 +656,9 @@ fn a_waiting_build_checks_again_when_a_watched_folder_changes_until_its_turn() {
             Ok(())
         };
         waiting
-            .wait_for_turn_with(
-                &name,
-                &Default::default(),
-                Some((&folders, &mut check)),
-                || blocked.send(()).unwrap(),
-            )
+            .wait_for_turn_with(&name, Some((&folders, &mut check)), || {
+                blocked.send(()).unwrap()
+            })
             .unwrap();
         done.send(()).unwrap();
     });

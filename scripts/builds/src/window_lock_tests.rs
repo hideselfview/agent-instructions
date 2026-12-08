@@ -1,7 +1,7 @@
 use super::*;
 use crate::host::Ssh;
 use crate::lane::Lane;
-use crate::lock::{Waiter, Where, take_where};
+use crate::lock::{Where, take_where};
 use crate::places::Places;
 use crate::reservations::{Job, Reservation, Things};
 use crate::testing::Scratch;
@@ -424,7 +424,7 @@ fn health_names_a_window_step_that_a_closed_lid_holds() {
         Where::Anywhere,
         0,
         (
-            Waiter::default(),
+            None,
             crate::reservations::Need::default(),
             crate::host_display::Windows {
                 draws: true,
@@ -536,7 +536,7 @@ fn the_mac_lane_holds_a_window_step_while_this_macs_screen_is_locked() {
             &[crate::lane::AppCheckout::by_person("app-1").unwrap()],
         )
         .unwrap();
-    let held = crate::lock::take(&places, &scratch.ssh(), "demo", Lane::MAC, None).unwrap();
+    let held = crate::lock::take(&places, &scratch.ssh(), "demo", Lane::MAC).unwrap();
     assert_eq!(
         held.hold_display("shots").unwrap(),
         crate::host_display::Outcome::Shows,
@@ -590,7 +590,7 @@ fn a_window_step_leaves_a_host_that_cannot_show_windows_for_one_that_can() {
         Where::Anywhere,
         0,
         (
-            Waiter::default(),
+            None,
             crate::reservations::Need::default(),
             crate::host_display::Windows {
                 drives_ui: true,
@@ -610,7 +610,7 @@ fn a_window_step_leaves_a_host_that_cannot_show_windows_for_one_that_can() {
         crate::host_display::Outcome::Leaves,
         "the step left the host that cannot show windows"
     );
-    let moved = held.requeue(None).unwrap();
+    let moved = held.requeue().unwrap();
     assert_eq!(
         moved.checkout, "m2:mac-2",
         "the build runs on the host that can"
@@ -637,7 +637,7 @@ fn a_window_step_stays_when_no_other_host_can_show_windows() {
         Where::Anywhere,
         0,
         (
-            Waiter::default(),
+            None,
             crate::reservations::Need::default(),
             crate::host_display::Windows {
                 drives_ui: true,
@@ -679,7 +679,7 @@ fn a_window_step_stays_when_the_other_host_has_no_free_checkout() {
         Where::Anywhere,
         0,
         (
-            Waiter::default(),
+            None,
             crate::reservations::Need::default(),
             crate::host_display::Windows {
                 drives_ui: true,
@@ -711,25 +711,26 @@ fn a_window_step_stays_when_the_other_host_has_no_free_checkout() {
 /// a reading of the display, says the lid is closed with no display, with the
 /// screen unlocked and Terminal in front. Its wait for the display to change
 /// writes a line to the FIFO <waiting>, which the lane starts only once it has
-/// recorded its hold, then waits for ten minutes, longer than the real wait,
-/// so that only a wake ends it before the test's time runs out.
+/// recorded its hold, then becomes a wait of ten minutes, longer than the
+/// real wait, so that only a wake ends it before the test's time runs out,
+/// and the lane's wait for it ends only once it has.
 fn lid_stays_closed_ssh(dir: &std::path::Path, waiting: &std::path::Path) -> Ssh {
     crate::testing::ssh_program(
         dir,
         &format!(
-            "case \"$*\" in\n*PPID*) echo held > '{waiting}'; sleep 600 ;;\n*AppleClamshellState*)\n  echo lid=closed; echo screens=0\n  echo 'screen_locked=\"IOConsoleLocked\" = No'\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  echo login_dialogs=\n  echo \"ui_automation=This device DOES NOT REQUIRE user authentication to enable Automation Mode.\"\n  echo alerts= ;;\n*) {probe} ;;\nesac\n",
+            "case \"$*\" in\n*PPID*) echo held > '{waiting}'; exec sleep 600 ;;\n*AppleClamshellState*)\n  echo lid=closed; echo screens=0\n  echo 'screen_locked=\"IOConsoleLocked\" = No'\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  echo login_dialogs=\n  echo \"ui_automation=This device DOES NOT REQUIRE user authentication to enable Automation Mode.\"\n  echo alerts= ;;\n*) {probe} ;;\nesac\n",
             waiting = waiting.display(),
             probe = crate::testing::probe_answer("0.00")
         ),
     )
 }
 
-/// An install that changes the format waits for no lane that holds a window
-/// step for a person: it wakes the lane, which ends its wait for the display
-/// and lets its checkout go, the install moves the state while the lane waits
-/// at the gate with no checkout, and the lane then takes a checkout again.
+/// An install that changes the format waits for every app build but one whose
+/// lane holds a window step for a person: it wakes the app build, whose held
+/// lane ends its wait for the display, fails and lets its checkout go, so the
+/// install's wait ends without the person.
 #[test]
-fn an_install_that_changes_the_format_goes_on_while_a_build_waits_for_windows() {
+fn a_build_that_waits_for_windows_ends_for_an_install_that_changes_the_format() {
     let scratch = Scratch::new("window-install");
     let places = scratch.places();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
@@ -742,21 +743,16 @@ fn an_install_that_changes_the_format_goes_on_while_a_build_waits_for_windows() 
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     let ssh = lid_stays_closed_ssh(&scratch.dir.join("ssh"), &waiting);
     crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
-    // The install wakes the lane by its pid: this process's.
+    // The install wakes the app build by its pid: this process's, which is
+    // also the lane here.
     let pid = std::process::id();
-    let lane = match crate::install_gate::enter_lane(
-        places.clone(),
-        pid,
-        "app-build demo --lane mac",
-        "10:00:00",
-    )
-    .unwrap()
-    {
-        crate::install_gate::StateEntry::Use(lane) => lane,
-        crate::install_gate::StateEntry::Covered(holder) => {
-            panic!("process {holder} covers the lane")
-        }
-    };
+    let app_build =
+        match crate::install_gate::enter_app_build(&places, pid, "app-build demo", "10:00:00")
+            .unwrap()
+        {
+            crate::install_gate::Entered::Start(crate::install_gate::StateEntry::Use(held)) => held,
+            _ => panic!("the app builds gate is open and no process covers this one"),
+        };
     let held = crate::lock::take_windows_owning(
         &places,
         &ssh,
@@ -765,10 +761,7 @@ fn an_install_that_changes_the_format_goes_on_while_a_build_waits_for_windows() 
         Where::Anywhere,
         0,
         (
-            Waiter {
-                owner: None,
-                lane: Some(&lane),
-            },
+            None,
             crate::reservations::Need::default(),
             crate::host_display::Windows {
                 draws: true,
@@ -777,50 +770,42 @@ fn an_install_that_changes_the_format_goes_on_while_a_build_waits_for_windows() 
         ),
     )
     .unwrap();
+    let lock = places.app_lock_file("demo", Lane::MAC, "m1:mac-1");
     std::thread::scope(|scope| {
-        let step = scope.spawn(|| {
-            let outcome = held.hold_display("shots").unwrap();
-            let again = held.requeue(Some(&lane)).unwrap();
-            let checkout = again.checkout.clone();
-            again.release();
-            (outcome, checkout)
+        // The lane, which ends with the app build when its step fails.
+        let step = scope.spawn(move || {
+            let ended = held.hold_display("shots");
+            drop(held);
+            drop(app_build);
+            ended.unwrap_err().text()
         });
         let said = std::fs::read_to_string(&waiting).unwrap();
         assert_eq!(said, "held\n", "the lane reached its wait for the display");
         let (told, heard) = channel();
-        let (open, opens) = channel::<()>();
         let install_places = places.clone();
-        scope.spawn(move || {
-            let installing = crate::install_gate::begin(&install_places, &mut |_| ()).unwrap();
-            let closed = installing
-                .close(true, &crate::install_gate::wake_lane, &mut |line| {
-                    told.send(line).unwrap()
-                })
-                .unwrap();
-            told.send("closed".to_string()).unwrap();
-            opens.recv().unwrap();
-            drop(closed);
+        let install = scope.spawn(move || {
+            drop(
+                crate::install_gate::wait_for_app_builds(
+                    &install_places,
+                    &crate::install_gate::wake_app_build,
+                    &mut |line| told.send(line).unwrap(),
+                )
+                .unwrap(),
+            );
         });
         assert_eq!(
             heard.recv_timeout(Duration::from_secs(10)).unwrap(),
-            format!("waiting for process {pid}, builds app-build demo --lane mac, since 10:00:00")
+            format!("waiting for process {pid}, builds app-build demo, since 10:00:00")
         );
+        let failed = step.join().unwrap();
         assert_eq!(
-            heard.recv_timeout(Duration::from_secs(10)).unwrap(),
-            "closed",
-            "the install closed every gate while the build waited for windows"
+            failed,
+            "builds install waits for every app build of the earlier builds to end before it moves the stores or the stored state, and this build waits for host m1 to show windows, which only a person can fix, so it ends and lets m1:mac-1 go. Run `builds app-build` again: it waits for the install and runs the installed builds"
         );
+        install.join().unwrap();
         assert!(
-            !step.is_finished(),
-            "the lane waits at the gate while the install holds it closed"
+            !crate::flock::is_held(&lock).unwrap(),
+            "the lane let its checkout go"
         );
-        open.send(()).unwrap();
-        let (outcome, checkout) = step.join().unwrap();
-        assert_eq!(
-            outcome,
-            crate::host_display::Outcome::Leaves,
-            "the lane let its checkout go for the install"
-        );
-        assert_eq!(checkout, "m1:mac-1", "the lane took a checkout again");
     });
 }

@@ -34,23 +34,26 @@
 //! A command that reads the files that builds processes write for each
 //! other (the core ledger and the hosts file, the `.run` and lock files of
 //! the app lanes) also holds a state use for its life (`enter_state`). An
-//! app build lane and a `builds lock` hold a lane's use instead
-//! (`enter_lane`), except while it
-//! waits in its queue for an app checkout: a queued lane takes a lane's use
-//! only for each round of reads (`while_queued`), so an install that changes
-//! the format waits for no lane that holds no checkout, and keeps the use of
-//! the round in which it takes its checkout.
+//! app build and a `builds lock` hold an app build's use instead, for their
+//! whole lives, their waits in the queue included (`enter_app_build`), and
+//! an app build's lanes run under its use.
 //!
 //! Install first takes the install lock, which it holds until its program
 //! is on PATH, so a second install waits for it, and no install moves a
 //! store or replaces the program while another reads the stores' schemas. Then it
 //! reads each store's schema (migrate.rs) and, when every store has its
-//! program's, puts the program on PATH with both gates open.
+//! program's and the state its format, puts the program on PATH with every
+//! gate open. Otherwise the install is pending and returns, and its waiter
+//! (install_pending.rs) runs it once no app build of the earlier builds is
+//! left (`wait_for_app_builds`), since an app build reads the stores and the
+//! state from its start to its end.
 //!
 //! Each kind of use has a gate: a file that a use holds a shared lock on
-//! while it starts and that install locks exclusively. An install that moves
-//! a store, or that finds no store with a schema, closes the commands gate,
-//! waits for every command use, then closes the connections gate and waits
+//! while it starts and that install locks exclusively. The waiter of an
+//! install that moves a store, or that finds no store with a schema, closes
+//! the app builds gate and waits for every app build, then closes the
+//! commands gate, waits for every command use, then closes the connections
+//! gate and waits
 //! for every connection use, then counts one more install in the generation
 //! file, moves the stores, puts its program on PATH and opens the gates. So
 //! while install waits for a long command, only a command that would hold a
@@ -59,26 +62,30 @@
 //! The state has one stamp for all of it, `FORMAT`: the file `format` in the
 //! install folder, which names the shapes of the records and files in that
 //! state, and a folder with no such file is in format 1. An install that
-//! changes `FORMAT` first closes the lanes gate alone and waits for every
-//! lane's use, since a lane's step can run for an hour: meanwhile every
-//! command but a lane starts and runs on the earlier builds and format, and
-//! a lane waits. A lane that holds a step because its host cannot show
-//! windows waits for a person, not for its own work: install wakes each lane
-//! once it has closed the lanes gate (`LANES_WAKE`), and a held lane then
-//! lets its checkout go (lock.rs `Held::hold_display`) and waits at the gate
-//! as a queued lane does. Once no lane holds a checkout, it
-//! closes the commands gate
-//! as any install does, then the state gate, before the connections gate,
-//! waits for every state use, and takes each lane that waits in its queue
-//! out of it (queue.rs `drop_waiters_for_format_change`). One that keeps
-//! `FORMAT` waits for none, so an ordinary install waits for no lane or
-//! job. A command that
-//! passes the state gate fails when the stamp differs from its program's
-//! `FORMAT`, so no process reads a stored file in a shape it does not know.
+//! changes `FORMAT` or moves a store returns at once and leaves the earlier
+//! builds on PATH: a waiter of its own (install_pending.rs) closes the app
+//! builds gate alone and waits for every app build's use
+//! (`wait_for_app_builds`), since an app build can run for an hour.
+//! Meanwhile every command but a new app build starts and runs on the
+//! earlier builds, stores and format, and every app build that started
+//! before, running or queued, ends on them; a new app build waits. An app build whose lane holds a step because its host cannot show
+//! windows waits for a person, not for its own work: the waiter wakes each
+//! app build once it has closed the gate (`LANES_WAKE`), and a held lane
+//! then ends and lets its checkout go (lock.rs `Held::hold_display`). Once
+//! no app build of the earlier builds is left, the waiter runs the install:
+//! it closes the commands gate as any install does, then, when it changes
+//! `FORMAT`, the state gate, before the connections gate, and waits for
+//! every state use. One that keeps every store's schema and `FORMAT` waits
+//! for no app build, so an ordinary install waits for no lane or job. A command that waited at the state gate or the app builds
+//! gate runs the installed builds in its place when the format changed
+//! meanwhile, and a command that passes an open gate fails when the stamp
+//! differs from its program's `FORMAT`, so no process reads a stored file in
+//! a shape it does not know.
 //!
 //! A command that finds a gate closed when it starts waits until the gate
-//! opens. A lane started by an app build waits too, then goes on whatever
-//! the generation: it runs the programs its parent started with and counts
+//! opens. A lane started by an app build waits at the connections gate too,
+//! then goes on whatever the generation: it runs the programs its parent
+//! started with and counts
 //! the installs from its parent's generation, so a write it makes after an
 //! install moved the stores goes to the installed builds (handed_runs.rs).
 //! An app build holds no connection while it waits for its lanes, so a lane
@@ -226,11 +233,12 @@ enum Kind {
     /// A command's life, for a command that reads the stored state
     /// (`FORMAT`). Install waits for it only when it changes `FORMAT`.
     State,
-    /// An app build lane's hold of the stored state: from its start until it
-    /// waits in its queue, each round of reads it makes there, and from the
-    /// round in which it takes its app checkout until it ends. An install
-    /// that changes `FORMAT` waits for these first, with only their gate
-    /// closed, since a lane's step can run for an hour.
+    /// An app build's or a `builds lock`'s hold of the stored state, from its
+    /// start to its end, its waits in the queue included; an app build's
+    /// lanes run under it. An install that changes `FORMAT` waits for these
+    /// first, with only their gate closed (`wait_for_app_builds`), since an
+    /// app build can run for an hour. Its files keep the names `lanes`, which
+    /// every builds that reads the gates looks for.
     Lane,
 }
 
@@ -406,8 +414,6 @@ const RUNS_AGAIN: &str =
 const WAITS_FOR_STATE: &str =
     "builds install moves the stored state: this command waits until it finishes";
 
-const WAITS_FOR_LANES: &str = "builds install waits for the app build lanes that run, then moves the stored state: this command waits until it finishes";
-
 const WAITS_FOR_MOVE: &str =
     "builds install moves the stores: this command waits until it finishes";
 
@@ -444,23 +450,25 @@ pub fn enter_for_life(
 }
 
 /// How a command that reads the stored state entered it: a command with a
-/// state use (`enter_state`), or an app build lane with a lane's use
-/// (`enter_lane`).
+/// state use (`enter_state`), or an app build or `builds lock` with an app
+/// build's use (`enter_app_build`).
 #[derive(Debug)]
-pub enum StateEntry<T> {
-    /// It holds a use of its own: a state use, or the lane's use, which the
-    /// lane's tool shares with its waits.
-    Use(T),
+pub enum StateEntry {
+    /// It holds a use of its own.
+    Use(Use),
     /// It found its gate closed while the process named here, one of its
-    /// ancestors, held a state use or a lane's use: it runs under that use.
+    /// ancestors, held a state use or an app build's use: it runs under that
+    /// use.
     Covered(i32),
 }
 
 /// Passes the state gate and takes a use for the life of the command <what>
 /// of process <pid>, started at the local time <since>, which reads the stored
-/// state; gives <say> the line that says it waits at the closed gate. Fails
-/// when the state has another format than this program's (`FORMAT`): an
-/// install moved it while the command waited.
+/// state; gives <say> the line that says it waits at the closed gate. When
+/// the command waited and the install moved the state to another format
+/// than this program's (`FORMAT`) meanwhile, the command runs the installed
+/// builds in its place (`RunAgain`): it has done nothing yet. Fails when the
+/// state has another format with the gate open.
 ///
 /// A command that finds the gate closed while one of its ancestors holds a
 /// state use runs under that use and waits for nothing: the install waits for
@@ -473,26 +481,29 @@ pub fn enter_state(
     what: &str,
     since: &str,
     say: &mut dyn FnMut(&str),
-) -> Result<StateEntry<Use>> {
+) -> Result<Entered<StateEntry>> {
     let covered = || ancestor_state_use(places, pid);
-    let gate = match pass_unless_covered(places, Kind::State, pid, (WAITS_FOR_STATE, say), covered)?
-    {
-        Ok((gate, _)) => gate,
-        Err(holder) => return Ok(StateEntry::Covered(holder)),
-    };
+    let (gate, was_open) =
+        match pass_unless_covered(places, Kind::State, pid, (WAITS_FOR_STATE, say), covered)? {
+            Ok(passed) => passed,
+            Err(holder) => return Ok(Entered::Start(StateEntry::Covered(holder))),
+        };
+    if !was_open && !has_this_format(places)? {
+        return Ok(Entered::RunAgain);
+    }
     require_this_format(places)?;
-    Ok(StateEntry::Use(take(
+    Ok(Entered::Start(StateEntry::Use(take(
         places,
         Kind::State,
         gate,
         pid,
         what,
         since,
-    )?))
+    )?)))
 }
 
-/// The first ancestor of process <pid> that holds a state use or a lane's
-/// use.
+/// The first ancestor of process <pid> that holds a state use or an app
+/// build's use.
 fn ancestor_state_use(places: &Places, pid: u32) -> Result<Option<i32>> {
     let processes = crate::procs::Processes::read()?;
     let ancestors: Vec<i32> = processes
@@ -504,7 +515,7 @@ fn ancestor_state_use(places: &Places, pid: u32) -> Result<Option<i32>> {
     state_use_of(places, &ancestors)
 }
 
-/// The first of <pids> that holds a state use or a lane's use.
+/// The first of <pids> that holds a state use or an app build's use.
 fn state_use_of(places: &Places, pids: &[i32]) -> Result<Option<i32>> {
     let dirs = [Kind::State.uses(places), Kind::Lane.uses(places)];
     for pid in pids {
@@ -517,133 +528,43 @@ fn state_use_of(places: &Places, pids: &[i32]) -> Result<Option<i32>> {
     Ok(None)
 }
 
-/// Who an app build lane is, for the state uses it takes: the lane <what>
-/// of process <pid>, started at the local time <since>.
-struct LaneId {
-    places: Places,
-    pid: u32,
-    what: String,
-    since: String,
-}
-
-impl LaneId {
-    /// A use of the lane's, waiting at the lanes gate while an install runs
-    /// (`LaneId::take`).
-    fn enter(&self) -> Result<Use> {
-        let (gate, _) = pass(
-            &self.places,
-            Kind::Lane,
-            self.pid,
-            WAITS_FOR_LANES,
-            &mut |line| crate::output::note(line),
-        )?;
-        self.take(gate)
-    }
-
-    /// Takes the lane's use while <gate> holds the lanes gate open. Fails
-    /// when an install changed the format while the lane waited, which this
-    /// lane's program cannot read: the lane holds no checkout, and the app
-    /// build runs again with the installed builds.
-    fn take(&self, gate: File) -> Result<Use> {
-        let found = format_of(&self.places)?;
-        if found != FORMAT {
-            fail!(
-                "builds install moved the stored state to format {found} while this command waited, and this command's builds reads format {FORMAT}: run `builds {}` again",
-                self.what
-            );
-        }
-        take(
-            &self.places,
-            Kind::Lane,
-            gate,
-            self.pid,
-            &self.what,
-            &self.since,
-        )
-    }
-}
-
-/// An app build lane's use, which the lane gives up while it waits in its
-/// queue for an app checkout (`while_queued`). main.rs takes it when the
-/// lane starts (`enter_lane`) and passes it down to the lane's waits (tool.rs
-/// `lane_state`).
-pub struct LaneState {
-    id: LaneId,
-    /// The lane's use; None while the lane waits for a checkout.
-    life: Mutex<Option<Use>>,
-}
-
-/// Passes the lanes gate and takes a use for the app build lane <what> of
-/// process <pid>, started at the local time <since>, waiting while an
-/// install that changes the format waits for the lanes that run. Fails when
-/// that install changed the format (`LaneId::take`).
-pub fn enter_lane(
-    places: Places,
+/// Passes the app builds gate and takes a use for the life of the app build
+/// or `builds lock` <what> of process <pid>, started at the local time
+/// <since>: its lanes, its waits in the queue and its steps run under it.
+/// When the gate was closed, an install that changes the format waited for
+/// the app builds of the earlier builds and moved the state meanwhile, so
+/// the command runs the installed builds in its place (`RunAgain`): it has
+/// done nothing yet. Fails when the state has another format than this
+/// program's with the gate open, as `require_this_format` says.
+pub fn enter_app_build(
+    places: &Places,
     pid: u32,
     what: &str,
     since: &str,
-) -> Result<StateEntry<Arc<LaneState>>> {
-    let covered = || ancestor_state_use(&places, pid);
+) -> Result<Entered<StateEntry>> {
+    let covered = || ancestor_state_use(places, pid);
     let passed = pass_unless_covered(
-        &places,
+        places,
         Kind::Lane,
         pid,
-        (WAITS_FOR_LANES, &mut |line| crate::output::note(line)),
+        (RUNS_AGAIN, &mut |line| crate::output::note(line)),
         covered,
     )?;
-    let gate = match passed {
-        Ok((gate, _)) => gate,
-        Err(holder) => return Ok(StateEntry::Covered(holder)),
-    };
-    let id = LaneId {
-        places,
-        pid,
-        what: what.to_string(),
-        since: since.to_string(),
-    };
-    let life = id.take(gate)?;
-    Ok(StateEntry::Use(Arc::new(LaneState {
-        id,
-        life: Mutex::new(Some(life)),
-    })))
-}
-
-/// A wait for an app checkout (`while_queued`): a lane's, which holds no
-/// state use but for each round of reads (`round`), or a wait of a process
-/// that is no lane, which holds whatever uses it took.
-#[derive(Default)]
-pub struct Queued<'a>(Option<&'a LaneId>);
-
-impl Queued<'_> {
-    /// A state use for one round of reads of a lane that waits for a
-    /// checkout (`LaneId::enter`), which the caller drops before it waits,
-    /// or hands on with the checkout's lock when the round took one. None
-    /// for a process that is no lane.
-    pub fn round(&self) -> Result<Option<Use>> {
-        self.0.map(LaneId::enter).transpose()
+    match passed {
+        Err(holder) => Ok(Entered::Start(StateEntry::Covered(holder))),
+        Ok((_, false)) => Ok(Entered::RunAgain),
+        Ok((gate, true)) => {
+            require_this_format(places)?;
+            Ok(Entered::Start(StateEntry::Use(take(
+                places,
+                Kind::Lane,
+                gate,
+                pid,
+                what,
+                since,
+            )?)))
+        }
     }
-}
-
-/// Runs <wait>, a wait for an app checkout, which returns what it took with
-/// the use of the round of reads in which it took the checkout's lock
-/// (`Queued::round`). For <lane>, an app build lane, it runs without the
-/// lane's state use, so that an install that changes the state's format waits
-/// for no lane that holds no checkout: the lane takes a use only for each
-/// round of reads it makes meanwhile. The round that took the lock is the
-/// lane's use from then on, so a lane that holds a checkout always holds a
-/// use, and no install moves the state between the lock and the lane's use.
-pub fn while_queued<T>(
-    lane: Option<&LaneState>,
-    wait: impl FnOnce(&Queued) -> Result<(T, Option<Use>)>,
-) -> Result<T> {
-    let Some(lane) = lane else {
-        return Ok(wait(&Queued::default())?.0);
-    };
-    let mut life = lane.life.lock().unwrap_or_else(PoisonError::into_inner);
-    drop(life.take());
-    let (waited, round) = wait(&Queued(Some(&lane.id)))?;
-    *life = Some(round.expect("each round of a lane's wait takes a use"));
-    Ok(waited)
 }
 
 /// The connection uses of one process: the first open connection takes the
@@ -993,32 +914,72 @@ pub fn hand_to_installed(
     Ok(())
 }
 
-/// Whether an install that changes the format has closed the lanes gate, so
-/// that it waits for every lane's use (`Installing::close`). A lane that holds
-/// a step for windows lets its checkout go when it has (lock.rs
-/// `Held::hold_display`): the person, not the lane, ends that hold.
-pub fn waits_for_lanes(places: &Places) -> Result<bool> {
+/// Whether an install that moves a store or the state waits for the app
+/// builds of the earlier builds (`wait_for_app_builds`). A lane that holds a step for
+/// windows ends when it does (lock.rs `Held::hold_display`): only the person
+/// ends that hold, and the install must not wait for the person.
+pub fn waits_for_app_builds(places: &Places) -> Result<bool> {
     gate_closed(&Kind::Lane.gate(places))
 }
 
-/// The signal an install that changes the format sends each lane that holds
-/// a use once it has closed the lanes gate (`wake_lane`), so that a lane that
-/// waits for a host's display reads the gate at once (lock.rs
-/// `wake_for_install`). Its default action is to do nothing, so a lane of an
-/// earlier builds, which has no handler for it, goes on as it was.
+/// The signal an install that moves a store or the state sends each app build that
+/// holds a use once it has closed the app builds gate (`wake_app_build`).
+/// The app build passes it on to its lanes (app_build.rs `run_lanes`), and a
+/// lane that waits for a host's display reads the gate at once (lock.rs
+/// `wake_for_install`). Its default action is to do nothing, so a process of
+/// an earlier builds, which has no handler for it, goes on as it was.
 pub const LANES_WAKE: libc::c_int = libc::SIGURG;
 
-/// Sends <pid>, a lane that holds a use, `LANES_WAKE`. A lane that ended
-/// meanwhile needs no wake.
-pub fn wake_lane(pid: i32) {
+/// Sends <pid>, an app build or `builds lock` that holds a use,
+/// `LANES_WAKE`. A process that ended meanwhile needs no wake.
+pub fn wake_app_build(pid: i32) {
     if unsafe { libc::kill(pid, LANES_WAKE) } != 0 {
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::ESRCH) {
             crate::output::note(format!(
-                "could not wake lane process {pid} to read the lanes gate: {error}; it reads the gate at its next reading of its host's display"
+                "could not wake app build process {pid} to read the app builds gate: {error}; a lane of it that waits for a host's display reads the gate at its next reading of the display"
             ));
         }
     }
+}
+
+/// The app builds gate, closed by an install that moves a store or the state
+/// once no app build of the earlier builds runs or waits
+/// (`wait_for_app_builds`): each app build that starts meanwhile waits at the
+/// gate, and the install closes the other gates (`Installing::close`) and
+/// moves the stores and the state before it opens this one.
+pub struct AppBuildsEnded {
+    gate: File,
+}
+
+/// The app builds gate, closed with no app build to wait for, for a test of
+/// an install that moves a store while none runs.
+#[cfg(test)]
+pub fn no_app_builds(places: &Places) -> AppBuildsEnded {
+    wait_for_app_builds(places, &|pid| panic!("app build {pid} runs"), &mut |line| {
+        panic!("the install waited: {line}")
+    })
+    .unwrap()
+}
+
+/// Closes the app builds gate, gives <wake> the pid of each app build that
+/// holds a use, and waits for every app build's use, telling <say> each one
+/// it waits on, with every other gate open: hook runs, reviews, landings and
+/// every other command start and run on the earlier builds meanwhile, and
+/// only a new app build waits. The caller holds no install lock, so a second
+/// install meanwhile records itself as pending and returns
+/// (install_pending.rs); one waiter at a time calls this.
+pub fn wait_for_app_builds(
+    places: &Places,
+    wake: &dyn Fn(i32),
+    say: &mut dyn FnMut(String),
+) -> Result<AppBuildsEnded> {
+    let gate = close_gate(places, Kind::Lane)?;
+    for pid in held_pids(&Kind::Lane.uses(places))? {
+        wake(pid);
+    }
+    wait_for_uses(places, Kind::Lane, say)?;
+    Ok(AppBuildsEnded { gate })
 }
 
 /// Whether some process holds the lock of the gate or lock file at <path>
@@ -1097,12 +1058,9 @@ impl Installing {
         Ok(())
     }
 
-    /// When <changes_format>, closes the lanes gate, gives <wake_lane> the
-    /// pid of each lane that holds a use, and waits for every lane's use
-    /// first, with every other gate open: hook runs, reviews,
-    /// landings and every other command start and run on the earlier builds
-    /// while a lane's step runs, and only a new lane waits. Then closes the
-    /// commands gate and waits for every command use, then, when
+    /// With <app_builds>, the app builds gate that the install closed once no
+    /// app build of the earlier builds was left (`wait_for_app_builds`),
+    /// closes the commands gate and waits for every command use, then, when
     /// <changes_format>, closes the state gate and waits for every state use,
     /// then closes the connections gate and waits for every connection use,
     /// telling <say> each use it waits on; then counts one more install. The
@@ -1110,18 +1068,11 @@ impl Installing {
     /// holds a state use opens connections while it runs.
     pub fn close(
         self,
+        app_builds: AppBuildsEnded,
         changes_format: bool,
-        wake_lane: &dyn Fn(i32),
         say: &mut dyn FnMut(String),
     ) -> Result<Closed> {
-        let mut gates = Vec::new();
-        if changes_format {
-            gates.push(close_gate(&self.places, Kind::Lane)?);
-            for pid in held_pids(&Kind::Lane.uses(&self.places))? {
-                wake_lane(pid);
-            }
-            wait_for_uses(&self.places, Kind::Lane, say)?;
-        }
+        let mut gates = vec![app_builds.gate];
         gates.push(close_gate(&self.places, Kind::Command)?);
         wait_for_uses(&self.places, Kind::Command, say)?;
         if changes_format {
@@ -1147,8 +1098,10 @@ pub struct Closed {
     _install: File,
 }
 
-/// Closes <kind>'s gate. The install lock keeps every other install out, so
-/// only a command that passes the gate holds a lock on it: a shared lock,
+/// Closes <kind>'s gate. The install lock keeps every other install out of
+/// each gate but the app builds gate, and one waiter at a time closes that
+/// one (`wait_for_app_builds`), so only a command that passes the gate holds
+/// a lock on it: a shared lock,
 /// held while the command takes its use. A child process that another thread
 /// of the command starts holds the same lock until the child calls exec,
 /// which closes the gate's file in the child.
@@ -1242,12 +1195,26 @@ pub enum InstallRead {
     Idle,
     Handoff,
     Active(Waiting),
+    /// The waiter of a pending install (install_pending.rs) closed the app
+    /// builds gate and waits for the app builds of the earlier builds,
+    /// holding no install lock.
+    Pending(Waiting),
 }
 
-/// Reads the install that holds the lock and the processes that wait on
-/// either side of it, without waiting on a lock.
+/// Reads the install that holds the lock, or the waiter of a pending install
+/// that closed the app builds gate, and the processes that wait on either
+/// side of it, without waiting on a lock.
 pub fn waiting(places: &Places) -> Result<InstallRead> {
     if !gate_closed(&install_lock(places))? {
+        if gate_closed(&Kind::Lane.gate(places))?
+            && let Some(waiter) = crate::install_pending::waiter(places)?
+        {
+            return Ok(InstallRead::Pending(Waiting {
+                installer: waiter,
+                held: held_pids(&Kind::Lane.uses(places))?,
+                blocked: held_pids(&Kind::Lane.waiters(places))?,
+            }));
+        }
         return Ok(InstallRead::Idle);
     }
     let owner_records = installers(places);
@@ -1303,9 +1270,10 @@ impl crate::command::Command {
     /// `.run` and lock files of the app lanes. It holds a state use for its
     /// life. A diagnostic that reads it (`health`, `status`, `du`) holds
     /// none, so it can show what an install waits for, and fails on a state
-    /// of another format (`require_this_format`). An app build lane reads it
-    /// too, though its command does not say so, and holds a lane's use in
-    /// place of a state use (main.rs `enter_stores`), as does `builds lock`.
+    /// of another format (`require_this_format`). An app build reads it too,
+    /// though its command does not say so, and holds an app build's use in
+    /// place of a state use (main.rs `enter_stores`), as does `builds lock`;
+    /// an app build's lanes run under its use.
     pub fn reads_state(self) -> bool {
         use crate::command::Command::*;
         use crate::command::*;

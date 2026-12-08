@@ -36,7 +36,7 @@ fn take_on_thread(
     let (free, freed): (_, Receiver<()>) = channel();
     let places = places.clone();
     std::thread::spawn(move || {
-        let held = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
+        let held = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
         said.send(name).unwrap();
         freed.recv().unwrap();
         held.release();
@@ -106,7 +106,7 @@ fn waiters_take_the_lock_in_the_order_they_came() {
 fn a_build_in_a_group_finishes_or_fails_with_its_exit_status() {
     let scratch = Scratch::new("lock-ran");
     let places = places(&scratch);
-    let held = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
+    let held = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
     assert_eq!(
         run_in_group(Command::new("true"), "true").unwrap(),
         Ran::Finished
@@ -126,7 +126,7 @@ fn a_build_holds_its_checkouts_build_guard_so_no_deletion_empties_the_checkout()
     let root = places.root.join("demo").join("app-1");
     std::fs::create_dir_all(root.join("target")).unwrap();
     std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
-    let held = take(&places, &crate::testing::no_ssh(), "demo", lane, None).unwrap();
+    let held = take(&places, &crate::testing::no_ssh(), "demo", lane).unwrap();
     assert_eq!(held.checkout, "app-1");
     assert!(matches!(
         crate::units::lock_guard_creating(&root.join("target")).unwrap(),
@@ -150,7 +150,7 @@ fn an_android_step_can_leave_a_daemon_without_holding_the_checkout() {
     let places = places(&scratch);
     let lane = Lane::ANDROID;
     std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
-    let held = take(&places, &crate::testing::no_ssh(), "demo", lane, None).unwrap();
+    let held = take(&places, &crate::testing::no_ssh(), "demo", lane).unwrap();
     let lock = places.app_lock_file("demo", lane, &held.checkout);
     let ticket = held.queue.ticket_path(&held.ticket.as_ref().unwrap().name);
 
@@ -212,8 +212,8 @@ fn builds_take_different_checkouts_at_once_and_wait_when_every_lock_is_held() {
     let scratch = Scratch::new("lock-set");
     let places = places(&scratch);
     set_of(&places, 2);
-    let first = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
-    let second = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
+    let first = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
+    let second = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
     let mut held = [first.checkout.clone(), second.checkout.clone()];
     held.sort();
     assert_eq!(
@@ -378,7 +378,7 @@ fn a_build_that_runs_here_never_takes_a_checkout_on_a_host() {
             need: STEP,
         },
         None,
-        (Waiter::default(), 0),
+        (None, 0),
     ) else {
         panic!("only a host's checkout is recorded");
     };
@@ -445,12 +445,12 @@ fn a_holder_records_how_long_it_waited_and_the_step_it_runs() {
     let scratch = Scratch::new("lock-record");
     let places = places(&scratch);
     let record = places.app_lock_run_file("demo", Lane::MAC, "app-1");
-    let first = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
+    let first = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
     let (said, heard) = channel();
     let (free, freed): (_, Receiver<()>) = channel();
     let waiter = places.clone();
     std::thread::spawn(move || {
-        let held = take(&waiter, &crate::testing::no_ssh(), "demo", Lane::MAC, None).unwrap();
+        let held = take(&waiter, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
         said.send(()).unwrap();
         freed.recv().unwrap();
         held.runs("macos-tests").unwrap();
@@ -531,7 +531,7 @@ fn a_build_that_draws_takes_a_host_whose_lid_is_closed_only_when_no_other_can_dr
         Where::Anywhere,
         0,
         (
-            Waiter::default(),
+            None,
             STEP,
             crate::host_display::Windows {
                 draws: true,
@@ -558,7 +558,7 @@ fn a_build_that_draws_takes_a_host_whose_lid_is_closed_only_when_no_other_can_dr
         Where::Anywhere,
         0,
         (
-            Waiter::default(),
+            None,
             STEP,
             crate::host_display::Windows {
                 draws: true,
@@ -587,7 +587,7 @@ fn a_build_that_draws_takes_this_macs_checkout_without_asking_about_a_lid() {
         Where::Anywhere,
         0,
         (
-            Waiter::default(),
+            None,
             STEP,
             crate::host_display::Windows {
                 draws: true,
@@ -617,7 +617,7 @@ fn a_build_that_draws_takes_a_host_with_its_lid_open_or_another_display() {
             Where::Anywhere,
             0,
             (
-                Waiter::default(),
+                None,
                 STEP,
                 crate::host_display::Windows {
                     draws: true,
@@ -777,7 +777,7 @@ mod owners {
             Lane::MAC,
             Where::Here,
             0,
-            (Waiter { owner, lane: None }, STEP),
+            (owner, STEP),
         )
         .unwrap()
     }
@@ -931,13 +931,7 @@ mod owners {
             Lane::MAC,
             Where::Here,
             0,
-            (
-                Waiter {
-                    owner: Some(&agent),
-                    lane: None,
-                },
-                STEP,
-            ),
+            (Some(&agent), STEP),
         ) else {
             panic!("the record names a checkout the lane does not have");
         };
@@ -1055,13 +1049,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            (
-                Waiter {
-                    owner: Some(&agent),
-                    lane: None,
-                },
-                STEP,
-            ),
+            (Some(&agent), STEP),
         )
         .unwrap();
         let owned_checkout = owned.checkout.clone();
@@ -1079,13 +1067,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Here,
             0,
-            (
-                Waiter {
-                    owner: Some(&agent),
-                    lane: None,
-                },
-                STEP,
-            ),
+            (Some(&agent), STEP),
         )
         .unwrap();
         // A build that may run only on this Mac cannot use a checkout on a
@@ -1128,13 +1110,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            (
-                Waiter {
-                    owner: Some(&agent),
-                    lane: None,
-                },
-                STEP,
-            ),
+            (Some(&agent), STEP),
         )
         .unwrap();
         assert_eq!(first.checkout, "m1:app-1");
@@ -1158,13 +1134,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            (
-                Waiter {
-                    owner: Some(&agent),
-                    lane: None,
-                },
-                STEP,
-            ),
+            (Some(&agent), STEP),
         )
         .unwrap();
         assert_eq!(moved.checkout, "app-2");
@@ -1198,13 +1168,7 @@ mod owner_fallbacks {
                 Lane::ANDROID,
                 Where::Anywhere,
                 0,
-                (
-                    Waiter {
-                        owner: Some(&agent),
-                        lane: None,
-                    },
-                    STEP,
-                ),
+                (Some(&agent), STEP),
             )
             .unwrap();
             taken.send(held.checkout.clone()).unwrap();
@@ -1242,13 +1206,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            (
-                Waiter {
-                    owner: Some(&agent),
-                    lane: None,
-                },
-                STEP,
-            ),
+            (Some(&agent), STEP),
         )
         .unwrap();
         assert_eq!(moved.checkout, "app-2");
@@ -1289,13 +1247,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            (
-                Waiter {
-                    owner: Some(&agent),
-                    lane: None,
-                },
-                STEP,
-            ),
+            (Some(&agent), STEP),
         )
         .unwrap();
         assert_eq!(stayed.checkout, "m1:app-1");
@@ -1507,7 +1459,7 @@ fn a_build_that_drives_the_ui_takes_a_host_whose_automation_mode_asks_for_no_pas
             Lane::ANDROID,
             Where::Anywhere,
             0,
-            (Waiter::default(), STEP, drives_ui),
+            (None, STEP, drives_ui),
         )
         .unwrap()
     };
@@ -1560,4 +1512,105 @@ fn a_quiet_command_is_sampled_before_it_is_stopped() {
     let within = run_in_group_keeping(start, "sh", Some(Duration::from_millis(300)), keep).unwrap();
     assert!(matches!(within, Within::TimedOut));
     assert_eq!(watch.stopped(), Some(Stopped::Quiet("sampled".to_string())));
+}
+
+/// The use of the app build <pid>, which starts while the app builds gate is
+/// open.
+fn app_build_use(places: &Places, pid: u32) -> crate::install_gate::Use {
+    match crate::install_gate::enter_app_build(
+        places,
+        pid,
+        &format!("app-build demo {pid}"),
+        "10:00:00",
+    )
+    .unwrap()
+    {
+        crate::install_gate::Entered::Start(crate::install_gate::StateEntry::Use(held)) => held,
+        _ => panic!("the app builds gate is open and no process covers this one"),
+    }
+}
+
+/// An install that changes the format waits for an app build that runs a
+/// step and one that waits in the queue for the same checkout: the queued
+/// one takes the checkout once the running one lets it go, so both end on
+/// the builds they started with and neither starts again. An app build that
+/// starts while the install waits waits at the gate, then runs the installed
+/// builds in its place.
+#[test]
+fn an_install_that_changes_the_format_lets_running_and_queued_app_builds_finish() {
+    let scratch = Scratch::new("lock-install-waits");
+    let places = places(&scratch);
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    crate::install_gate::stamp_this_format(&places).unwrap();
+    let running_use = app_build_use(&places, 61);
+    let running = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
+    let queued_use = app_build_use(&places, 62);
+    let (said, heard) = channel();
+    let queued = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            let held = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
+            said.send(held.checkout.clone()).unwrap();
+            held.release();
+            drop(queued_use);
+        })
+    };
+    until_tickets(&Queue::of(&places, "demo", Lane::MAC), 2);
+    let (told, install_said) = channel();
+    let install = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            let ended = crate::install_gate::wait_for_app_builds(&places, &|_| (), &mut |line| {
+                told.send(line).unwrap()
+            })
+            .unwrap();
+            told.send("ended".to_string()).unwrap();
+            ended
+        })
+    };
+    assert_eq!(
+        install_said.recv_timeout(Duration::from_secs(10)).unwrap(),
+        "waiting for process 61, builds app-build demo 61, since 10:00:00"
+    );
+    let later = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            matches!(
+                crate::install_gate::enter_app_build(&places, 63, "app-build demo 63", "10:01:00")
+                    .unwrap(),
+                crate::install_gate::Entered::RunAgain
+            )
+        })
+    };
+    running.release();
+    drop(running_use);
+    assert_eq!(
+        heard.recv_timeout(Duration::from_secs(10)).unwrap(),
+        "app-1",
+        "the queued app build took the checkout"
+    );
+    queued.join().unwrap();
+    let mut lines = Vec::new();
+    loop {
+        let line = install_said.recv_timeout(Duration::from_secs(10)).unwrap();
+        if line == "ended" {
+            break;
+        }
+        lines.push(line);
+    }
+    assert!(
+        lines
+            .iter()
+            .all(|line| line == "waiting for process 62, builds app-build demo 62, since 10:00:00"),
+        "{lines:?}"
+    );
+    assert!(
+        !later.is_finished(),
+        "the app build that started meanwhile waits at the gate"
+    );
+    drop(install.join().unwrap());
+    assert!(
+        later.join().unwrap(),
+        "the app build that waited runs the installed builds"
+    );
 }

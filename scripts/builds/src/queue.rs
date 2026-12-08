@@ -730,10 +730,8 @@ impl Queue {
     /// Waits until a free checkout <mine> may use is left once the tickets
     /// ahead of it have taken theirs (`may_go`). Fails once this process got
     /// a stop signal (lock.rs `refuse_when_stopped`).
-    /// A lane's reads take a state use for each round (install_gate.rs
-    /// `while_queued`), as <queued> says, which ends before it waits.
-    pub fn wait_for_turn(&self, mine: &str, queued: &crate::install_gate::Queued) -> Result<()> {
-        self.wait_for_turn_with(mine, queued, None, || {})
+    pub fn wait_for_turn(&self, mine: &str) -> Result<()> {
+        self.wait_for_turn_with(mine, None, || {})
     }
 
     /// `wait_for_turn` that also calls <check> before each read of the order,
@@ -745,11 +743,10 @@ impl Queue {
     pub fn wait_for_turn_watching(
         &self,
         mine: &str,
-        queued: &crate::install_gate::Queued,
         watching: &[PathBuf],
         mut check: impl FnMut() -> Result<()>,
     ) -> Result<()> {
-        self.wait_for_turn_with(mine, queued, Some((watching, &mut check)), || {})
+        self.wait_for_turn_with(mine, Some((watching, &mut check)), || {})
     }
 
     /// `wait_for_turn`, calling <after_read> once the order is read and the
@@ -758,7 +755,6 @@ impl Queue {
     fn wait_for_turn_with(
         &self,
         mine: &str,
-        queued: &crate::install_gate::Queued,
         mut watching: Option<Watching>,
         mut after_read: impl FnMut(),
     ) -> Result<()> {
@@ -789,7 +785,6 @@ impl Queue {
                 if let Some((_, check)) = watching.as_mut() {
                     check()?;
                 }
-                let round = queued.round()?;
                 let order = self.order()?;
                 let Some(at) = order.iter().position(|name| name == mine) else {
                     fail!(
@@ -832,7 +827,6 @@ impl Queue {
                     }
                 }
                 after_read();
-                drop(round);
                 if wake.wait()?.ready {
                     while let Some((from, locked)) = wake.message() {
                         let Some(found) = waiting.iter().position(|(started, _)| *started == from)
@@ -1123,50 +1117,6 @@ fn owned_wait_records_in(dir: &Path) -> Result<Vec<(PathBuf, String)>> {
         }
     }
     Ok(records)
-}
-
-/// Takes every build out of the line in the folder <dir>, with the records
-/// of its wait, and returns their processes
-/// (`drop_waiters_for_format_change`).
-fn drop_waiters_in(dir: &Path) -> Result<Vec<i32>> {
-    let _guard = guard_in(dir)?;
-    let order = order_in(dir)?;
-    let mut pids = pids_in(&order);
-    for name in &order {
-        unlink_in(dir, name)?;
-    }
-    write_order_in(dir, &[])?;
-    for (path, stem) in owned_wait_records_in(dir)? {
-        pids.extend(pid_of(&stem));
-        crate::whole_file::remove_if_present(&path)?;
-    }
-    Ok(pids)
-}
-
-/// Takes every build out of every lane's line, with the records of its wait,
-/// and tells each one's process to read the line again. Install runs this
-/// when it changes the state's format, once every use of the state has ended
-/// (install_gate.rs): each build still in a line then is a lane of the
-/// earlier builds that waits for an app checkout, which holds no use and
-/// wrote its records in the earlier format. The lane fails when it next reads
-/// the line (install_gate.rs `LaneId::enter`), so it needs no place, and no
-/// builds of the new format reads its records. It finds each line by its
-/// folder in a repo's folder on the volume (lane.rs `app_of_queue_dir`), so it
-/// reads no repo's `.app-build`; a volume that is not mounted holds no line.
-pub fn drop_waiters_for_format_change(places: &Places) -> Result<()> {
-    if !places.root.is_dir() {
-        return Ok(());
-    }
-    for repo in places.repo_folder_names()? {
-        for name in places.repo_entry_names(&repo)? {
-            let dir = places.root.join(&repo).join(&name);
-            if crate::lane::app_of_queue_dir(&name).is_some() && dir.is_dir() {
-                let pids = drop_waiters_in(&dir)?;
-                signal_all(&pids, libc::SIGUSR1)?;
-            }
-        }
-    }
-    Ok(())
 }
 
 /// `builds queue <repo> [--lane <lane>] [top <pid>]`.

@@ -860,40 +860,40 @@ The spec uses these words:
 
 - A landing in agent-instructions installs builds from the main checkout's
   committed HEAD, on this Mac and every host.
-- An install waits for the hook runs, reviews and landings that would write the
-  lists with the earlier version, and those that start meanwhile wait for the
-  install.
+- An install never stops or restarts an app build, running or queued: each one
+  ends on the builds it started with.
+- An install that keeps every store's schema and the format of the stored state
+  moves nothing and waits for no builds command.
+- An install that moves a store or the stored state returns at once and leaves
+  the earlier builds on PATH, so a landing never waits for it. Its waiter waits
+  until no app build, `builds build-app` or `builds lock` of the earlier builds
+  runs or waits in a queue; meanwhile an app build that starts waits for the
+  install, then runs the installed builds, and every hook run, review, landing
+  and other command starts and runs on the earlier builds. Once no app build is
+  left, the waiter waits for the hook runs, reviews and landings that would
+  write the lists with the earlier version, and those that start meanwhile wait
+  for the install. A later install that moves a store or the state replaces the
+  earlier one, and its waiter runs once the earlier waiter ends. When the waiter
+  fails, `builds land` says so until an install succeeds.
+- A lane that holds a step because its host cannot show windows waits for a
+  person, not for its own work, so an install never waits for it: the waiter
+  wakes its app build, and the lane ends at once, lets its checkout go and asks
+  for the app build again, which waits for the install.
 - One format stamp covers the state that builds processes write for each other:
   the core ledger, the hosts file, the app lanes' run and lock files, and every
   other file a running builds reads that another builds process writes. Each
-  process that reads that state holds a use of the install gate, and each app
-  build lane holds one for its whole life, except while it waits in its queue
-  for an app checkout: a queued lane has not started, takes a use only for each
-  round of reads, and fails at its next round when an install changed the format
-  meanwhile, asking for the app build again. A `builds lock` is a lane in this:
-  it holds no use while it waits in its queue, and holds a lane's use while it
-  holds a checkout, so no install waits for a lock that waits for lanes that
-  wait for the install. An install that changes the format first waits for the
-  lanes that run a step, and only an app build lane waits for the install
-  meanwhile. A lane that holds a step because its host cannot show windows waits
-  for a person, not for its own work: the install wakes it, and it lets its
-  checkout go at once and waits for the install as a queued lane does, and asks
-  for the app build again when the install changed the format. Meanwhile every
-  hook run, review, landing and other command starts and runs on the earlier
-  builds and format. Once no lane runs a step, the install waits for the hook
-  runs, reviews and landings and for every other use of the state, and a process
-  that starts meanwhile waits for the install. Then it takes each queued lane
-  out of its queue, with the records of its wait, and wakes it, so the lane
-  makes that round at once and no builds of the new format reads records of the
-  earlier one. So the hook runs, reviews and landings that wait for an install
-  never wait for a lane's step. A builds command that a lane's step runs, such
-  as its `builds cargo`, runs under the lane's use and never waits for an
-  install that waits for the lane, even when a script cleared its environment.
-  The diagnostics `builds health`, `status` and `du` hold none, so they can show
-  what an install waits for, and they fail on a state in another format. An
-  install that keeps the format waits for no use of the state, so an ordinary
-  install waits for no lane or job. A process that finds the state in another
-  format than its own fails and says to run the command again. An install moves
-  each host to the format too: `builds host setup-here`, which install runs on a
-  host, stamps the host's state with the program's format before it reads any
-  state, so a host whose state has the earlier format takes the new builds.
+  process that reads that state holds a use of the install gate for its whole
+  life; an app build holds one for its lanes and its waits in a queue, and a
+  builds command that an app build's step runs, such as its `builds cargo`, runs
+  under that use and never waits for an install that waits for the app build,
+  even when a script cleared its environment. When an install changes the
+  format, its waiter also waits for each other use of the state, such as a cargo
+  run, once no app build is left. A process that waited for an install runs the
+  installed builds in its place, since it did nothing yet; a process that finds
+  the state in another format with no install to wait for fails and says to run
+  the command again. The diagnostics `builds health`, `status` and `du` hold no
+  use, so they can show what an install waits for, and they fail on a state in
+  another format. An install moves each host to the format too:
+  `builds host setup-here`, which install runs on a host, stamps the host's
+  state with the program's format before it reads any state, so a host whose
+  state has the earlier format takes the new builds.

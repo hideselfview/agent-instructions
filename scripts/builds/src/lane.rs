@@ -206,14 +206,6 @@ impl Lane {
     }
 }
 
-/// The app whose queue folder <name>, an entry of a repo's folder, is
-/// (`Lane::queue_dir_name`).
-pub fn app_of_queue_dir(name: &str) -> Option<&str> {
-    name.strip_prefix("app-")?
-        .strip_suffix(".queue")
-        .filter(|app| boards::app_build::is_app_name(app))
-}
-
 /// Is <name>, an entry of a repo's folder, one of the lanes' set files,
 /// removal records, owner records or lock folders?
 pub fn is_lane_file(name: &str) -> bool {
@@ -443,10 +435,6 @@ mod tests {
         );
         assert!(is_lane_file("app-mac-checkouts-removed"));
         assert_eq!(app_of_file("app-web-checkouts"), Some("web"));
-        assert_eq!(app_of_queue_dir(&Lane::MAC.queue_dir_name()), Some("mac"));
-        assert_eq!(app_of_queue_dir("app-shop.queue"), Some("shop"));
-        assert_eq!(app_of_queue_dir("app.queue"), None);
-        assert_eq!(app_of_queue_dir("app-mac.locks"), None);
     }
 
     #[test]

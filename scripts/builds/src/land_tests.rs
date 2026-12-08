@@ -1789,7 +1789,7 @@ fn an_install_that_moves_the_store_waits_until_the_landing_records_its_run() {
             };
             let closed = begin(&places, say)
                 .unwrap()
-                .close(false, &|_| (), say)
+                .close(crate::install_gate::no_app_builds(&places), false, say)
                 .unwrap();
             let (landed, _) = landings_and_stamp(&database);
             let conn = rusqlite::Connection::open(&database).unwrap();

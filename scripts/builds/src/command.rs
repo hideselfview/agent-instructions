@@ -162,7 +162,7 @@ declare! {
             "builds land <worktree> [--project P] [--done N]... [--part N]... [<sha>...]",
         ];
         Brief => [["brief"]], ["builds brief [--project P] PATH..."];
-        Install => [["install"]], ["builds install"];
+        Install => [["install"]], ["builds install [--after-app-builds]"];
         Version => [["version"]], ["builds version"];
         Next => [["next"]], ["builds next [--for coordinator|design-session] [--project P]"];
         Pause => [["pause"]], ["builds pause --why TEXT [--by WHO]"];

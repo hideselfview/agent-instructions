@@ -236,7 +236,7 @@ fn a_waiting_build_adds_a_checkout_once_a_hosts_cores_free_up() {
             lane: Lane::ANDROID,
         };
         waiting
-            .wait_for_turn_watching(&name, &Default::default(), &[ledger], || {
+            .wait_for_turn_watching(&name, &[ledger], || {
                 looked.send(super::grow(at, 0, NOW)?).unwrap();
                 Ok(())
             })

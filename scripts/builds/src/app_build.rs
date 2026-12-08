@@ -3184,12 +3184,8 @@ fn build_lane(
         return Err(no_lane_steps(lane).into());
     };
     let need = ask_of(first).need(places, repo, request.of.person)?.need;
-    let waiter = lock::Waiter {
-        owner,
-        lane: tool.lane_state.as_deref(),
-    };
     let mut held = if windows == crate::host_display::Windows::default() {
-        lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, (waiter, need))?
+        lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, (owner, need))?
     } else {
         lock::take_windows_owning(
             places,
@@ -3198,7 +3194,7 @@ fn build_lane(
             lane,
             allowed,
             growth,
-            (waiter, need, windows),
+            (owner, need, windows),
         )?
     };
     held.worktree = process_worktree()?;
@@ -3259,7 +3255,7 @@ fn build_lane(
             }
         }
         drop(site);
-        held = held.requeue(tool.lane_state.as_deref())?;
+        held = held.requeue()?;
     }
 }
 
@@ -4080,6 +4076,20 @@ static PASSED_ON: AtomicI32 = AtomicI32::new(0);
 
 extern "C" fn pass_to_lanes(signal: libc::c_int) {
     PASSED_ON.store(signal, Ordering::SeqCst);
+    send_to_lanes(signal);
+}
+
+/// `install_gate::LANES_WAKE`: an install that changes the format waits for
+/// this app build, which passes the wake on to its lanes (lock.rs
+/// `wake_for_install`). A lane that starts after the wake finds the gate
+/// closed at its first reading of a host's display.
+extern "C" fn wake_lanes(signal: libc::c_int) {
+    send_to_lanes(signal);
+}
+
+/// Sends <signal> to each lane that has started. Async-signal-safe: a
+/// handler calls it.
+fn send_to_lanes(signal: libc::c_int) {
     let slots = LANE_PIDS.load(Ordering::SeqCst);
     if slots.is_null() {
         return;
@@ -4274,6 +4284,10 @@ pub fn run_lanes(
         for signal in lock::STOP_SIGNALS {
             libc::signal(signal, pass_to_lanes as *const () as libc::sighandler_t);
         }
+        libc::signal(
+            install_gate::LANES_WAKE,
+            wake_lanes as *const () as libc::sighandler_t,
+        );
     }
     let mut running = Vec::new();
     for (at, (lane, names)) in lanes.iter().enumerate() {
