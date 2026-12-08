@@ -49,9 +49,8 @@ fn record_checkout(run: &mut RunRecord, commit: String) {
 
 const NOW: i64 = 1_000_000;
 
-/// The steps' figures find each run's steps by its key. A scan of every
-/// step ever recorded took the dashboard CPU at each change of a store that
-/// keeps months of app builds.
+/// The steps' figures find each run's steps by its key, so their cost
+/// follows the window's runs, not every step a store has kept.
 #[test]
 fn the_steps_figures_read_each_runs_steps_by_its_key() {
     let scratch = Scratch::new("timing-plan");

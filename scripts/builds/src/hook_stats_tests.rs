@@ -789,8 +789,8 @@ fn a_check_comes_back_with_where_it_ran_and_how_loaded_that_host_was() {
 }
 
 /// The checks' figures find the window's runs by their start and each run's
-/// checks by its key. A scan of every check ever recorded took the dashboard
-/// seconds of CPU at each change of a store that keeps months of runs.
+/// checks by its key, so their cost follows the window's runs, not every
+/// check a store has kept.
 #[test]
 fn the_checks_figures_read_the_windows_runs_and_no_other_checks() {
     let scratch = Scratch::new("hook-stats-plan");
