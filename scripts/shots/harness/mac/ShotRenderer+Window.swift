@@ -298,6 +298,15 @@ extension ShotRenderer {
         on displayID: CGDirectDisplayID,
         sceneId: String
     ) async throws -> Data {
+        // For a moment after the renderer moves the window, ScreenCaptureKit
+        // can list it at its frame from before, and a capture sized from that
+        // frame lies off the display, so the capture takes the frame the
+        // window server shows the window at. The window server lists the
+        // window, which `shownOnScreen` waited for, so a missing frame is a
+        // failure.
+        guard let shownAt = serverFrame(of: windowID) else {
+            throw WindowNotDrawn(sceneId: sceneId, frame: .zero)
+        }
         let content = try await SCShareableContent.currentProcess
         let over = sheets + overlays
         let held = ([windowID] + over)
@@ -321,13 +330,13 @@ extension ShotRenderer {
         let filter = SCContentFilter(display: display, including: held)
         let configuration = SCStreamConfiguration()
         configuration.sourceRect = CGRect(
-            x: parent.frame.minX - display.frame.minX,
-            y: parent.frame.minY - display.frame.minY,
-            width: parent.frame.width,
-            height: parent.frame.height
+            x: shownAt.minX - display.frame.minX,
+            y: shownAt.minY - display.frame.minY,
+            width: shownAt.width,
+            height: shownAt.height
         )
-        configuration.width = Int(parent.frame.width) * scale
-        configuration.height = Int(parent.frame.height) * scale
+        configuration.width = Int(shownAt.width) * scale
+        configuration.height = Int(shownAt.height) * scale
         configuration.showsCursor = false
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: filter,
@@ -357,6 +366,15 @@ extension ShotRenderer {
         }
         return data
     }
+}
+
+/// The frame the window server shows window `id` at, in its coordinates,
+/// which ScreenCaptureKit's are too; nil for a window it does not list.
+private func serverFrame(of id: CGWindowID) -> CGRect? {
+    let listed =
+        CGWindowListCopyWindowInfo([.optionIncludingWindow], id)
+        as? [[String: Any]]
+    return listed?.first.flatMap(ShotWindowState.entry(from:))?.frame
 }
 
 extension NSWindow {

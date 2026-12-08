@@ -616,6 +616,9 @@ The spec uses these words:
 - A Mac shot shows a macOS system alert as the screen shows it. macOS draws the
   alert in a glass window of its own, and the Mac shots host captures that
   window with the scene's.
+- The Mac shots host captures a scene's window at the place where the window
+  server shows it, so a window that the host has just moved onto the shot
+  display is captured there.
 - No agent draws a board or takes a shot itself: it asks builds for the picture
   with `builds shots picture`. builds gives the picture from any cached run of
   the commit that took the scene, and runs an app build only when none did.

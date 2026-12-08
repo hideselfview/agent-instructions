@@ -119,7 +119,9 @@ struct ShotWindowState: Sendable, Equatable {
         )
     }
 
-    private static func entry(from info: [String: Any]) -> Entry? {
+    /// The entry the window server's description of a window gives, or nil
+    /// when the description lacks its number or frame.
+    static func entry(from info: [String: Any]) -> Entry? {
         guard
             let number = info[kCGWindowNumber as String] as? Int,
             let bounds = info[kCGWindowBounds as String] as? [String: Any],
