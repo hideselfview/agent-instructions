@@ -159,7 +159,7 @@ pub fn idle_claim(
         return Ok(None);
     }
     let work = crate::unlanded::in_worktree(checkout, claim.since, every, Vec::new(), known)?;
-    Ok(work.git_is_empty().then_some(work.copied_on))
+    Ok(work.is_empty_but_committing().then_some(work.copied_on))
 }
 
 /// When the branches <checkout> left start to count, in seconds since 1970:

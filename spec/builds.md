@@ -64,10 +64,16 @@ The spec uses these words:
   review, land, checks and item commands on any branch but the branch of the
   item that runs there.
 - Work that origin/main lacks never disappears by accident: builds refuses to
-  release, retire or hand out a worktree that has commits or files that no
-  landing and no item keeps. The coordinator throws such work away only with
-  `builds discard` or `builds item drop`, with a reason that builds records in
-  the decision log.
+  release, retire or hand out a worktree that has commits, files or scratch
+  boards that no landing and no item keeps. The coordinator throws such work
+  away only with `builds discard` or `builds item drop`, with a reason that
+  builds records in the decision log.
+- builds counts a scratch board (design/mocks/scratch.\*.dc.html) as work that
+  origin/main lacks, because each design repo's .gitignore leaves scratch boards
+  out of every commit. When an item stops, or its agent ends, with a scratch
+  board in its worktree, the item keeps the worktree, and the stop's note names
+  each scratch board. `builds discard` deletes a worktree's scratch boards with
+  the rest of its work and names each in the decision it records.
 - A local branch with unlanded commits that no worktree checks out and no item
   names shows in `builds health` as work left behind.
 - builds removes side worktrees that are free, and adds one when none is. A

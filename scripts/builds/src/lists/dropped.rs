@@ -3,8 +3,9 @@
 //! item drop`), and drop refuses an item that shares a worktree with another
 //! open item (`require_alone`). The drop records each worktree's branch, the
 //! commits on it and on HEAD that origin/main lacks and the files that were
-//! not committed, and after the store's write commits, it detaches the
-//! worktree at origin/main, discards its changes, deletes the branch and
+//! not committed, scratch boards among them, and after the store's write commits, it detaches the
+//! worktree at origin/main, discards its changes, deletes its scratch
+//! boards, deletes the branch and
 //! removes the worktree's claim. Each git step does nothing to work already
 //! thrown away, so a drop that git failed can run again.
 
@@ -36,7 +37,7 @@ pub struct DroppedWork {
     /// The commits on the branch and on HEAD that origin/main had no copy
     /// of, newest first.
     pub commits: Vec<DroppedCommit>,
-    /// The files that were not committed.
+    /// The files that were not committed, scratch boards among them.
     pub files: Vec<String>,
 }
 
@@ -96,6 +97,7 @@ pub fn read(worktree: &str, branch: &str) -> Result<DroppedWork> {
             .map_err(unread)?
             .into_iter()
             .collect();
+        files.extend(crate::unlanded::scratch_boards(&checkout.top)?);
     }
     Ok(DroppedWork {
         repo,
@@ -349,7 +351,8 @@ fn place_of<'a>(
 }
 
 /// Throws <work> away: detaches its worktree at origin/main, discarding the
-/// files not committed (`git::detach_at_main`), deletes its branch and removes the
+/// files not committed (`git::detach_at_main`), deletes the scratch boards
+/// among them, which git leaves, deletes its branch and removes the
 /// worktree's claim. The worktree is then free. The claim goes last, so no one
 /// takes the worktree before the rest is done; a second run after a failure
 /// does again only what is left.
@@ -358,6 +361,11 @@ pub fn discard(work: &DroppedWork) -> Result<()> {
     let live = crate::lists::running::live_worktree(&work.worktree)?;
     if let Some(checkout) = &live {
         detach_at_main(&checkout.top)?;
+        for board in crate::unlanded::scratch_boards(&checkout.top)? {
+            if work.files.contains(&board) {
+                crate::discard::remove_file(&checkout.top.join(&board))?;
+            }
+        }
     }
     delete_branch(&main, &work.branch)?;
     if let Some(checkout) = &live {

@@ -200,6 +200,45 @@ fn a_worktree_with_an_unlanded_commit_is_kept() {
     );
 }
 
+/// A scratch board is work no commit holds: neither `new` nor the cleanup
+/// takes a worktree that has one, and `retire` refuses it.
+#[test]
+fn a_worktree_with_a_scratch_board_is_kept() {
+    let scratch = Scratch::new("free-scratch-board");
+    let (tool, main) = demo(&scratch);
+    new(&tool, &main, &["--for", "agent"]);
+    new(&tool, &main, &["--for", "agent"]);
+    release(&scratch, 2);
+    let top = side(&scratch, 2);
+    let board = crate::testing::scratch_board(&top, "pick");
+
+    retire_free(&tool, &tool.roots().unwrap(), Run::Real).unwrap();
+    assert!(
+        top.join(&board).is_file(),
+        "a worktree with a scratch board was retired"
+    );
+    assert!(
+        find_free(&tool, &main).unwrap().is_none(),
+        "a worktree with a scratch board counted as free"
+    );
+    let said = crate::worktree::cmd_retire(
+        &tool,
+        &crate::args::Args::of(
+            crate::command::Command::Retire,
+            &[top.display().to_string()],
+        )
+        .unwrap(),
+    )
+    .unwrap_err()
+    .text();
+    assert!(said.contains(&board), "{said}");
+    new(&tool, &main, &[]);
+    assert!(
+        side(&scratch, 3).exists() && top.join(&board).is_file(),
+        "a worktree with a scratch board was handed out"
+    );
+}
+
 /// Another branch that has a worktree's commits is not origin/main: the
 /// worktree stays on its branch, though releasing its claim loses nothing.
 #[test]

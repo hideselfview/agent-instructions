@@ -270,6 +270,42 @@ fn an_agent_that_ends_with_running_items_stops_them_and_keeps_its_worktree_witho
     );
 }
 
+/// A scratch board is work no commit holds: an agent that ends with one in
+/// its worktree leaves the worktree to its item, and the stop note names the
+/// board.
+#[test]
+fn an_agent_that_ends_with_a_scratch_board_keeps_its_worktree_and_names_the_board() {
+    let demo = project_demo("agent-end-scratch");
+    let side = demo.add_side(1, "agent A", "work");
+    let checkout = crate::checkout::Checkout::find(&side.display().to_string()).unwrap();
+    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    let board = crate::testing::scratch_board(&side, "pick");
+    let brief = demo.brief("b.md");
+    take(&demo, &["1"], &side, "work", &brief);
+    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-sonnet-5-5");
+    fake_claude(&demo, &[&init, RESULT], 0);
+    let (result, _) = run_command(&demo, &["--role", "implementing", "1"]);
+    result.unwrap();
+    assert!(running_ids(&demo).is_empty());
+    let lists = demo.store.load().unwrap();
+    let item = lists.item(Id(1)).unwrap();
+    let top = side.display().to_string();
+    assert_eq!(
+        item.kept
+            .iter()
+            .map(|place| (place.worktree.as_str(), place.branch.as_str()))
+            .collect::<Vec<_>>(),
+        [(top.as_str(), "work")]
+    );
+    assert_eq!(
+        item.notes.last().unwrap().text,
+        format!(
+            "stopped: its agent ended; {top} has 1 scratch board, which no commit holds: {board}"
+        )
+    );
+    assert!(side.join(&board).is_file());
+}
+
 #[test]
 fn an_agent_that_ends_with_running_items_tells_the_coordinator_with_its_last_message() {
     let demo = project_demo("agent-end-tells");

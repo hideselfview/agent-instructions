@@ -129,7 +129,8 @@ worktree, is the unit of work.
   - agent-instructions, which holds builds, works the same way, in side
     worktrees from `builds new ~/dev/agent-instructions --for <who> --project
     builds` (the opening of `builds help`).
-  - Work that origin/main lacks (commits, or files not committed) leaves a
+  - Work that origin/main lacks (commits, files not committed, or scratch
+    boards, which .gitignore leaves out of every commit) leaves a
     worktree only by landing, with an item that holds it, or when the
     coordinator throws it away. The coordinator decides that on its own
     judgment and never asks the person: `builds item drop` throws away an

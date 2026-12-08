@@ -404,7 +404,7 @@ origin/main has no commit with the same change.
       (default "builds new"). A free worktree has no claim, no agent that
       builds started still running in it (an agent keeps running after it
       lands, to write its report), no item running in or keeping it, a clean
-      tree and nothing origin/main lacks. -b names
+      tree, no scratch board and nothing origin/main lacks. -b names
       the branch and refuses one that exists. --resume checks out an existing
       branch that no worktree checks out. --project P records which project's
       work it is, and a repo that two projects hold requires it. An agent
@@ -423,9 +423,11 @@ origin/main has no commit with the same change.
       Removes the claim. Refused while an item runs in the worktree, and
       while the worktree has work origin/main lacks that no item keeps:
       commits on HEAD or on a branch it left since its claim began that no
-      worktree checks out, files not committed, or a `git commit` that runs
-      there. A commit whose copy is on a branch another worktree checks out,
-      or that an open item keeps, counts as no such work. The refusal names
+      worktree checks out, files not committed, scratch boards
+      (design/mocks/scratch.*.dc.html, which .gitignore leaves out of every
+      commit), or a `git commit` that runs there. A commit whose copy is on
+      a branch another worktree checks out, or that an open item keeps,
+      counts as no such work. The refusal names
       the work and the commands that keep it: land it, stop its item
       (`builds item stop`), or take an item there (`builds item take`, with
       --held when the item waits on something open). The coordinator may
@@ -434,14 +436,14 @@ origin/main has no commit with the same change.
       Throws away work origin/main lacks that no item keeps. The coordinator
       decides that on its own judgment and never asks the person. For a side
       worktree, discard throws away its commits, the commits of the branches
-      it left since its claim began and its files not committed (ignored
-      files stay), deletes those branches, detaches it at origin/main and
-      removes its claim. With --branch B, it deletes branch B of the repo,
+      it left since its claim began, its files not committed and its scratch
+      boards (other ignored files stay), deletes those branches, detaches it
+      at origin/main and removes its claim. With --branch B, it deletes branch B of the repo,
       which no worktree checks out and no open item names. It refuses a
       worktree an item runs in or keeps (`builds item drop` throws away an
       item's work), one where a `git commit` runs, and a worktree or branch
       with no such work. It records a decision in the decision log first:
-      who, why, and each commit and file. Running the same discard again
+      who, why, and each commit, file and scratch board. Running the same discard again
       after a git failure throws away what is left.
   {main sync}
       Brings the main checkout of each repo of the project (of every project,

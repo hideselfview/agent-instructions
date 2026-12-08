@@ -434,7 +434,8 @@ fn handoff(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
 /// `item stop N --why WHY`: ends each agent that works where the item runs
 /// (agent_end.rs), then ends the item's run and puts it back in the
 /// queue. A worktree where the item ran, that holds work origin/main lacks
-/// (commits or files not committed) and where no other item runs, stays the
+/// (commits, files not committed or scratch boards) and where no other item
+/// runs, stays the
 /// item's: the item keeps the worktree and branch (lists/kept_work.rs). The
 /// store's write commits first, and then stop removes the claim of each kept
 /// worktree, since no agent works there. A claim that stays (its removal
@@ -462,16 +463,18 @@ fn stop(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     end_agents_of(tool, &store, &every, item)?;
     let lists = store.load()?;
     let item = open_item(&lists, id)?;
-    let kept = work_to_keep(&every, &store.project, item, &[id], &stamp)?;
+    let keeping = work_to_keep(&every, &store.project, item, &[id], &stamp)?;
     store.write(&stamp, &format!("item stop {id}"), |db| {
-        stop_in(db, id, &stamp, &why, &kept)
+        stop_in(db, id, &stamp, &why, &keeping)
     })?;
+    let kept = kept_of(&keeping);
     if kept.is_empty() {
         note(format!("stopped {id}; it is back in the queue"));
     } else {
         note(format!(
-            "stopped {id}; it is back in the queue and keeps {}",
-            kept_work::places_words(kept.iter().map(|k| (&k.worktree, &k.branch)))
+            "stopped {id}; it is back in the queue and keeps {}{}",
+            kept_work::places_words(kept.iter().map(|k| (&k.worktree, &k.branch))),
+            scratch_words(&keeping)
         ));
     }
     remove_claims(id, &kept, false)?;
@@ -565,17 +568,30 @@ pub fn end_and_discard_each(
     Ok(())
 }
 
+/// A worktree a stopping item keeps, with the scratch boards in it.
+pub struct Keeping {
+    pub work: kept_work::KeptWork,
+    /// The paths of its scratch boards' files, which no commit holds.
+    pub scratch_boards: Vec<String>,
+}
+
+/// The worktrees of <keeping>.
+pub fn kept_of(keeping: &[Keeping]) -> Vec<kept_work::KeptWork> {
+    keeping.iter().map(|keeping| keeping.work.clone()).collect()
+}
+
 /// The worktrees open item <item> of project <project> keeps when its run
 /// stops at <stamp> together with the items <stopping> of the project: each
-/// worktree it runs in, where no item but those runs and that holds work origin/main lacks (commits, or files not committed). Reads
-/// the worktrees' git state, so it runs before the store's write.
+/// worktree it runs in, where no item but those runs and that holds work
+/// origin/main lacks (commits, files not committed or scratch boards). Reads
+/// the worktrees' git state and files, so it runs before the store's write.
 pub fn work_to_keep(
     every: &[Lists],
     project: &str,
     item: &Item,
     stopping: &[Id],
     stamp: &Stamp,
-) -> Result<Vec<kept_work::KeptWork>> {
+) -> Result<Vec<Keeping>> {
     let mut kept = Vec::new();
     for running in &item.running {
         let shared = crate::lists::running::running_in_any(every, &running.worktree)
@@ -585,11 +601,15 @@ pub fn work_to_keep(
             Ok(git) => git,
             Err(error) => fail!("reading {}: {error}", running.worktree),
         };
-        if !shared && (!git.ahead.is_empty() || git.uncommitted > 0) {
-            kept.push(kept_work::KeptWork {
-                worktree: running.worktree.clone(),
-                branch: running.branch.clone(),
-                since: stamp.clone(),
+        let scratch_boards = crate::unlanded::scratch_boards(Path::new(&running.worktree))?;
+        if !shared && (!git.ahead.is_empty() || git.uncommitted > 0 || !scratch_boards.is_empty()) {
+            kept.push(Keeping {
+                work: kept_work::KeptWork {
+                    worktree: running.worktree.clone(),
+                    branch: running.branch.clone(),
+                    since: stamp.clone(),
+                },
+                scratch_boards,
             });
         }
     }
@@ -598,17 +618,18 @@ pub fn work_to_keep(
 
 /// The store changes of stopping running item <id>, inside a write: its run
 /// ends (`running::stop` refuses an item that is closed or does not run), it
-/// keeps <kept> (from `work_to_keep`), and it gets a note with <why>.
+/// keeps <keeping> (from `work_to_keep`), and it gets a note with <why> that
+/// names each scratch board in a worktree it keeps.
 pub fn stop_in(
     db: &Connection,
     id: Id,
     stamp: &Stamp,
     why: &str,
-    kept: &[kept_work::KeptWork],
+    keeping: &[Keeping],
 ) -> Result<()> {
     running::stop(db, id, stamp)?;
-    if !kept.is_empty() {
-        kept_work::keep(db, id, kept)?;
+    if !keeping.is_empty() {
+        kept_work::keep(db, id, &kept_of(keeping))?;
     }
     add_note(
         db,
@@ -616,9 +637,30 @@ pub fn stop_in(
         Note {
             at: stamp.at,
             by: stamp.by.clone(),
-            text: format!("stopped: {why}"),
+            text: format!("stopped: {why}{}", scratch_words(keeping)),
         },
     )
+}
+
+/// What a stop note says of the scratch boards in the worktrees of
+/// <keeping>: empty when there are none.
+pub fn scratch_words(keeping: &[Keeping]) -> String {
+    keeping
+        .iter()
+        .filter(|keeping| !keeping.scratch_boards.is_empty())
+        .map(|keeping| {
+            format!(
+                "; {} has {}, which no commit holds: {}",
+                keeping.work.worktree,
+                crate::text::counted(
+                    keeping.scratch_boards.len(),
+                    "scratch board",
+                    "scratch boards"
+                ),
+                keeping.scratch_boards.join(", ")
+            )
+        })
+        .collect()
 }
 
 /// Removes the claim of each worktree <kept> names, which item <id> keeps,

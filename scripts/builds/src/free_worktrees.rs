@@ -7,7 +7,7 @@
 //! A side worktree is free when it has no claim, no agent that builds started
 //! still runs in it, and nothing keeps it
 //! (kept.rs): no item of any project runs or is kept in it, its tree is
-//! clean, no `git commit` runs there, origin/main has every commit on its
+//! clean and has no scratch board, no `git commit` runs there, origin/main has every commit on its
 //! HEAD, and no branch it left since its last claim began holds work that
 //! only that branch has. `builds release` removes a claim on less: another
 //! branch's copy of a commit on HEAD is enough for it, since the worktree

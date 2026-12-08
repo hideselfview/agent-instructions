@@ -1,4 +1,6 @@
-//! Work that origin/main lacks. `builds release` and `builds retire` refuse a
+//! Work that origin/main lacks: commits, files not committed, and scratch
+//! boards (scratch_board.rs), which .gitignore leaves out of every commit.
+//! `builds release` and `builds retire` refuse a
 //! worktree that holds such work which nothing else holds, and `builds new`
 //! hands out no such worktree (`in_worktree`, which kept.rs calls for all
 //! three; `retire` and `new` also refuse one whose HEAD has such work that
@@ -33,6 +35,9 @@ pub struct Held {
     pub past_main: Vec<Commit>,
     /// The files not committed.
     pub uncommitted: Vec<String>,
+    /// The scratch boards' files, as paths from the worktree's top: boards
+    /// that no commit holds.
+    pub scratch_boards: Vec<String>,
     /// The pids of the `git commit`s that run in it: files git is still
     /// committing, which a pre-commit hook can make take minutes.
     pub committing: Vec<i32>,
@@ -45,13 +50,15 @@ pub struct Held {
 
 impl Held {
     pub fn is_empty(&self) -> bool {
-        self.committing.is_empty() && self.git_is_empty()
+        self.committing.is_empty() && self.is_empty_but_committing()
     }
 
-    pub fn git_is_empty(&self) -> bool {
+    /// Is there no work but the `git commit`s that run?
+    pub fn is_empty_but_committing(&self) -> bool {
         self.head.1.is_empty()
             && self.left.iter().all(|(_, commits)| commits.is_empty())
             && self.uncommitted.is_empty()
+            && self.scratch_boards.is_empty()
     }
 }
 
@@ -149,7 +156,7 @@ pub fn item_branches<'a>(
 /// HEAD's commits, the commits of each branch the worktree left since
 /// <since> (its claim's start) that no worktree checks out now and no name
 /// of <held> (the branches open items run or are kept on) covers, the
-/// files not committed, and the `git commit`s of <commits> (every one that
+/// files not committed, the scratch boards, and the `git commit`s of <commits> (every one that
 /// runs) that run there. A commit that a branch another worktree checks out,
 /// or a name of <held>, has a copy of (the same patch) is no work: that
 /// branch holds it (`Held::copied_on` names the branches). <known> is a read
@@ -222,9 +229,19 @@ pub fn in_worktree(
                 .into_iter()
                 .collect()
         },
+        scratch_boards: scratch_boards(top)?,
         committing,
         copied_on,
     })
+}
+
+/// The paths of the scratch boards' files in the worktree <top>, from its
+/// top, in file name order.
+pub fn scratch_boards(top: &Path) -> Result<Vec<String>> {
+    Ok(crate::scratch_board::files_in(top)?
+        .into_iter()
+        .map(|file| format!("{}/{}", boards::MOCKS, file.file))
+        .collect())
 }
 
 /// What release says of the branches that hold copies of the worktree's
@@ -277,6 +294,13 @@ pub fn refusal(what: &str, top: &Path, held: &Held) -> String {
             held.uncommitted.join(", ")
         ));
     }
+    if !held.scratch_boards.is_empty() {
+        lines.push(format!(
+            "  {}, which no commit holds: {}",
+            crate::text::counted(held.scratch_boards.len(), "scratch board", "scratch boards"),
+            held.scratch_boards.join(", ")
+        ));
+    }
     if !held.committing.is_empty() {
         lines.push(format!(
             "  a git commit runs in it (pid {}); wait for it to end",
@@ -289,7 +313,7 @@ pub fn refusal(what: &str, top: &Path, held: &Held) -> String {
     }
     let branch = branch.as_deref().unwrap_or("BRANCH");
     lines.push(format!(
-        "Land it (`builds land {top} --done N SHA...`), or give it to an item: take one there (`builds item take N --worktree {top} --branch {branch} --brief P`, with `--held WHY` when the item waits on something open). Commit the files and give detached commits a branch (`git -C {top} switch -c NAME`) first. The coordinator may instead throw the work away (`builds discard {top} --why WHY`) without asking the person."
+        "Land it (`builds land {top} --done N SHA...`), or give it to an item: take one there (`builds item take N --worktree {top} --branch {branch} --brief P`, with `--held WHY` when the item waits on something open). Commit the files and give detached commits a branch (`git -C {top} switch -c NAME`) first. A scratch board leaves when the design session that drew it deletes it, once the person has picked a version (`builds help workflow`, BOARD EDITS). The coordinator may instead throw the work away (`builds discard {top} --why WHY`) without asking the person."
     ));
     lines.join("\n")
 }

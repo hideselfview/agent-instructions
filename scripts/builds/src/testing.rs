@@ -256,6 +256,28 @@ pub fn git(dir: &Path, args: &[&str]) {
     git_out(dir, args);
 }
 
+/// Draws scratch board <name> (`scratch.<name>`) in the worktree <top>, with
+/// the repo ignoring scratch boards as each design repo's .gitignore does, so
+/// that git sees no change. Gives the file's path from the worktree's top.
+pub fn scratch_board(top: &Path, name: &str) -> String {
+    let common = git_out(
+        top,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let info = Path::new(&common).join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("exclude"), "design/mocks/scratch.*.dc.html\n").unwrap();
+    let path = format!("design/mocks/scratch.{name}.dc.html");
+    std::fs::create_dir_all(top.join("design/mocks")).unwrap();
+    std::fs::write(top.join(&path), "<x-dc></x-dc>").unwrap();
+    let status = git_out(top, &["status", "--porcelain", "-uall"]);
+    assert!(
+        !status.contains("scratch."),
+        "git sees the scratch board: {status}"
+    );
+    path
+}
+
 /// What `git <args>` prints in <dir>, trimmed; fails the test when git fails.
 pub fn git_out(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")

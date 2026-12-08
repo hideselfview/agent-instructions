@@ -6,8 +6,8 @@
 //!
 //! A scratch board is a board that no commit holds:
 //! `design/mocks/scratch.<name>.dc.html` (scratch_board.rs), which each
-//! design repo's .gitignore leaves out, so git, and with it health, release and
-//! land, never counts it as work. A design session draws versions of a board
+//! design repo's .gitignore leaves out, so git never counts it as work, and
+//! builds counts it itself (unlanded.rs). A design session draws versions of a board
 //! on one, side by side, shows the person its scratch view, and commits only
 //! the version the person picks to the real board (decision #349). A scratch
 //! board is on no canvas, so canvas.json gives it no size: the page sizes its

@@ -308,10 +308,12 @@ main checkout holds or that more than one holds; an absolute path is itself.
 
   {item stop}
       Puts the item back in the queue; the why is a note. A worktree where
-      the item ran that holds work origin/main lacks (commits, or files not
-      committed), and where no other item runs, stays the item's: the item
+      the item ran that holds work origin/main lacks (commits, files not
+      committed, or scratch boards, which .gitignore leaves out of every
+      commit), and where no other item runs, stays the item's: the item
       keeps its worktree and branch with no agent, and stop removes the
-      worktree's claim and keeps its project. The item waits in the queue,
+      worktree's claim and keeps its project. The why's note names each
+      scratch board in a worktree the item keeps. The item waits in the queue,
       ready, and its card on the dashboard says Ready. A kept worktree
       belongs to its item: `item take` of the item without --worktree and
       --branch runs it there again (claim the worktree for the agent first),
@@ -341,9 +343,10 @@ main checkout holds or that more than one holds; an absolute path is itself.
       nowhere throws nothing away. For each worktree the item runs in or
       keeps, drop first closes the item and records on it the branch,
       the commits on it and on HEAD that origin/main lacks and the files not
-      committed, in one store write that saves all of it or none. Then drop
-      detaches the worktree at origin/main, discards those files (ignored ones
-      stay), deletes the branch and, last, removes the worktree's claim. When
+      committed, scratch boards among them, in one store write that saves
+      all of it or none. Then drop detaches the worktree at origin/main,
+      discards those files (other ignored files stay), deletes the branch
+      and, last, removes the worktree's claim. When
       git fails, drop says what failed; running the same drop again throws
       away the rest of the recorded work. `item show` prints what a dropped
       item held, and git keeps the commits until it removes unreachable

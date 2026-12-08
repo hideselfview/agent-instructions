@@ -1125,6 +1125,43 @@ fn a_claim_made_after_the_keep_is_neither_reported_nor_removed() {
     assert_eq!(claim.who, "agent B");
 }
 
+/// Stopping an item whose worktree holds only a scratch board keeps the
+/// worktree for the item, and the stop's note names the board.
+#[test]
+fn stop_keeps_the_worktree_of_a_scratch_board_and_names_it() {
+    let demo = demo("item-stop-scratch");
+    let side = demo.add_side(1, "agent A", "work");
+    let side_arg = side.display().to_string();
+    let checkout = Checkout::find(&side_arg).unwrap();
+    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    let board = crate::testing::scratch_board(&side, "pick");
+    add(&demo, FIVE, &[]).unwrap();
+    let brief = demo.brief("b.md");
+    item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
+
+    item(
+        &demo,
+        &["stop", "1", "--why", "the agent drew the versions"],
+    )
+    .unwrap();
+    let stopped = &open(&demo).items[0];
+    assert_eq!(
+        stopped
+            .kept
+            .iter()
+            .map(|p| (p.worktree.as_str(), p.branch.as_str()))
+            .collect::<Vec<_>>(),
+        [(side_arg.as_str(), "work")]
+    );
+    assert_eq!(
+        stopped.notes.last().unwrap().text,
+        format!(
+            "stopped: the agent drew the versions; {side_arg} has 1 scratch board, which no commit holds: {board}"
+        )
+    );
+    assert!(side.join(&board).is_file());
+}
+
 /// Stopping an item whose worktree holds nothing origin/main lacks keeps
 /// nothing and leaves the claim.
 #[test]
@@ -1477,8 +1514,9 @@ fn release_and_health_see_an_item_of_another_project_in_the_worktree() {
 
 /// Dropping a running item throws its work away in one step: the closed item
 /// records the branch, the commits origin/main lacks and the files not
-/// committed, the branch is gone, the worktree is detached at origin/main
-/// with nothing left uncommitted, and its claim is gone.
+/// committed and its scratch boards, the branch is gone, the worktree is
+/// detached at origin/main with nothing left uncommitted and no scratch
+/// board, and its claim is gone.
 #[test]
 fn drop_records_and_throws_away_a_running_items_work() {
     let demo = demo("item-drop-work");
@@ -1489,6 +1527,7 @@ fn drop_records_and_throws_away_a_running_items_work() {
     item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
     let sha = demo.commit(&side, "unlanded");
     std::fs::write(side.join("loose"), "x").unwrap();
+    let board = crate::testing::scratch_board(&side, "pick");
 
     item(
         &demo,
@@ -1518,7 +1557,7 @@ fn drop_records_and_throws_away_a_running_items_work() {
             .collect::<Vec<_>>(),
         [sha.as_str()]
     );
-    assert_eq!(work.files, ["loose"]);
+    assert_eq!(work.files, [board.clone(), "loose".to_string()]);
     let checkout = Checkout::find(&side_arg).unwrap();
     assert_eq!(
         checkout.branch().unwrap(),
@@ -1526,7 +1565,7 @@ fn drop_records_and_throws_away_a_running_items_work() {
         "the worktree is still on a branch"
     );
     assert!(
-        !side.join("loose").exists(),
+        !side.join("loose").exists() && !side.join(&board).exists(),
         "the files not committed stayed"
     );
     assert!(
@@ -1854,6 +1893,20 @@ fn release_refuses_a_worktree_with_uncommitted_files() {
     std::fs::write(side.join("loose"), "x").unwrap();
     let said = release_refused(&demo, &side);
     assert!(said.contains("1 file not committed: loose"), "{said}");
+}
+
+/// Release refuses a worktree with a scratch board, which no commit holds,
+/// and names it.
+#[test]
+fn release_refuses_a_worktree_with_a_scratch_board() {
+    let demo = demo("release-scratch");
+    let side = demo.add_side(1, "agent A", "work");
+    let board = crate::testing::scratch_board(&side, "pick");
+    let said = release_refused(&demo, &side);
+    assert!(
+        said.contains(&format!("1 scratch board, which no commit holds: {board}")),
+        "{said}"
+    );
 }
 
 /// Switching the worktree off its branch does not hide the branch's work:

@@ -1,6 +1,6 @@
 //! `builds discard`: throws away work origin/main lacks that no open item
 //! holds, either a side worktree's (its commits, the commits of the branches
-//! it left, its files not committed) or that of a branch no worktree checks
+//! it left, its files not committed, its scratch boards) or that of a branch no worktree checks
 //! out. An item's work goes with `builds item drop` (lists/dropped.rs). The
 //! coordinator decides (`builds help workflow`, WORKTREES).
 //!
@@ -39,7 +39,8 @@ pub fn cmd_discard(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
 }
 
 /// Throws away the work in the side worktree <checkout> that no item holds,
-/// detaches it at origin/main and removes its claim. Refused while an item of
+/// its scratch boards included, detaches it at origin/main and removes its
+/// claim. Refused while an item of
 /// any project runs in or keeps the worktree, and while a `git commit` runs
 /// there.
 fn discard_worktree(
@@ -80,7 +81,7 @@ fn discard_worktree(
     // HEAD's commits count as the worktree's work even when another branch
     // has copies of them, since the worktree checks the branch out.
     let head = &held.past_main;
-    if held.git_is_empty() && head.is_empty() {
+    if held.is_empty_but_committing() && head.is_empty() {
         fail!("{top} holds no work to throw away; `builds release {top}` removes its claim");
     }
     let named = crate::unlanded::named_branches(every.iter());
@@ -103,6 +104,11 @@ fn discard_worktree(
             .iter()
             .map(|path| format!("file not committed: {path}")),
     );
+    lines.extend(
+        held.scratch_boards
+            .iter()
+            .map(|path| format!("scratch board: {path}")),
+    );
     record(
         tool,
         checkout,
@@ -117,6 +123,11 @@ fn discard_worktree(
             branches
                 .iter()
                 .try_for_each(|branch| delete_branch(&checkout.main, branch))
+        })
+        .and_then(|()| {
+            held.scratch_boards
+                .iter()
+                .try_for_each(|path| remove_file(&checkout.top.join(path)))
         })
         .and_then(|()| crate::claim::forget(checkout).map(drop))
         .map_err(|error| rerun(error, &format!("builds discard {top} --why WHY")))?;
@@ -181,6 +192,16 @@ fn discard_branch(
     })?;
     note(format!("threw away the branch {branch} of {repo}"));
     Ok(())
+}
+
+/// Deletes the file at <path>; a file already gone, as after an earlier run
+/// of the same discard, is no error.
+pub fn remove_file(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => fail!("deleting {}: {error}", path.display()),
+    }
 }
 
 /// One line for each commit of <commits> on <on>, with its full id, which git

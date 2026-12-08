@@ -57,6 +57,24 @@ fn discard_throws_away_and_records_a_worktrees_work() {
     );
 }
 
+/// A scratch board is work no commit holds: discard deletes it and names it
+/// in the decision it records.
+#[test]
+fn discard_deletes_and_records_a_scratch_board() {
+    let demo = demo("discard-scratch");
+    let side = demo.add_side(1, "agent A", "first");
+    let board = crate::testing::scratch_board(&side, "pick");
+    let side_arg = side.display().to_string();
+
+    discard(&demo, &[&side_arg, "--why", "the person picked a version"]).unwrap();
+
+    assert!(!side.join(&board).exists());
+    assert_eq!(
+        recorded(&demo).body,
+        format!("the person picked a version\n\nscratch board: {board}")
+    );
+}
+
 /// The commits of the branch a worktree checks out are its work even when a
 /// branch of another worktree has copies of them.
 #[test]

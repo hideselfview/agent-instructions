@@ -556,7 +556,7 @@ struct ItemStop {
     id: Id,
     /// The item's number and title, as the coordinator reads them.
     named: String,
-    kept: Vec<crate::lists::kept_work::KeptWork>,
+    kept: Vec<crate::lists::item_command::Keeping>,
 }
 
 /// What the end of an agent stops: its items that still run, and the
@@ -711,8 +711,16 @@ fn write_ending(
     })?;
     let mut items = Vec::new();
     for stop in stops.items.iter().filter(|stop| stopped.contains(&stop.id)) {
-        note(format!("stopped {}: its agent ended", stop.id));
-        crate::lists::item_command::remove_claims(stop.id, &stop.kept, false)?;
+        note(format!(
+            "stopped {}: its agent ended{}",
+            stop.id,
+            crate::lists::item_command::scratch_words(&stop.kept)
+        ));
+        crate::lists::item_command::remove_claims(
+            stop.id,
+            &crate::lists::item_command::kept_of(&stop.kept),
+            false,
+        )?;
         items.push(stop.named.clone());
     }
     Ok((!items.is_empty()).then(|| Ended {
