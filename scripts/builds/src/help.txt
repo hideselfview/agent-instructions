@@ -1163,8 +1163,9 @@ that waits for another run's compile in the same folder books no cores while it
 waits and says so.
 A job gives its cores back while one of its processes on this Mac waits for a
 lock that another builds job holds (a Rust toolchain's lock while a job runs a
-checkout's prepare programs or builds a repo's tool, a toolchain's install, or
-the cleanup of the build volume), so other jobs start on them,
+checkout's prepare programs or builds a repo's tool, a toolchain's install, a
+tool that another job copies or builds, or the cleanup of the build volume), so
+other jobs start on them,
 and the process says so. Once the process has the lock, it takes the cores
 back before it goes on: when they are not free, it waits in line for all of
 them, ahead of each job that asked for cores after the job started, through a

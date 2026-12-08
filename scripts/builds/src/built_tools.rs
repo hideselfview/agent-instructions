@@ -35,7 +35,6 @@ use std::process::{Command, Stdio};
 use crate::checkout::{Root, parallel_map};
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::flock::lock_creating;
 use crate::host::{self, Host, Ssh, sh_quote};
 use crate::manifest::{BuiltTool, built_tools};
 use crate::output::note;
@@ -216,7 +215,14 @@ fn obtain(
         .parent()
         .expect("a key's folder has a toolchain folder");
     std::fs::create_dir_all(toolchain).context(|| format!("creating {}", toolchain.display()))?;
-    let _one_at_a_time = lock_creating(&toolchain.join(LOCK), libc::LOCK_EX)?;
+    let _one_at_a_time = crate::job_wait::wait_for(
+        places,
+        ssh,
+        &toolchain.join(LOCK),
+        libc::LOCK_EX,
+        &format!("copies or builds tool {}", line.name),
+        &|words| note(words),
+    )?;
     if dest.is_dir() {
         return Ok(());
     }
