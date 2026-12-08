@@ -1051,7 +1051,7 @@ fn run_here(
     // and <watch> reads what they say.
     let mut messages = match format {
         MessageFormat::Builds(_) => None,
-        MessageFormat::Callers => Some(crate::cargo_run_outcome::Tee::of_messages(
+        MessageFormat::Callers => Some(crate::cargo_run_outcome::PassedMessages::new(
             crate::output::child_stdout().lock(),
             watch.clone(),
         )),
@@ -1062,7 +1062,9 @@ fn run_here(
             crate::output::child_stdout().lock(),
             watch.clone(),
         ),
-        messages.as_mut().map(|tee| tee as &mut dyn std::io::Write),
+        messages
+            .as_mut()
+            .map(|passed| passed as &mut dyn crate::units::record::Messages),
     );
     let status = child.wait().context(|| "waiting for cargo".to_string())?;
     let lock_wait = relay.map(|relay| relay.join().expect("the relay does not panic"));

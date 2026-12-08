@@ -587,6 +587,13 @@ fn mark(
     Ok(())
 }
 
+/// What reads cargo's JSON messages beside the recorder, for a caller that
+/// asked cargo for them.
+pub trait Messages {
+    /// Takes the message <message>, which cargo printed as <line>.
+    fn message(&mut self, line: &[u8], message: &Value);
+}
+
 /// Reads cargo's output from <input>. Each of cargo's own messages marks the
 /// units it reports as used, at the moment cargo's first message came, the
 /// same for every unit of the build: cargo reports nothing before it holds
@@ -602,7 +609,7 @@ fn mark(
 pub fn record(
     mut input: impl BufRead,
     output: &mut impl Write,
-    mut messages: Option<&mut dyn Write>,
+    mut messages: Option<&mut dyn Messages>,
 ) -> Result<i32> {
     let mut error: Option<crate::fail::Fail> = None;
     let mut fingerprints = Fingerprints::default();
@@ -631,10 +638,8 @@ pub fn record(
             }
             continue;
         };
-        if let Some(to) = &mut messages
-            && (to.write_all(&line).is_err() || to.flush().is_err())
-        {
-            messages = None;
+        if let Some(to) = &mut messages {
+            to.message(&line, &message);
         }
         if error.is_some() {
             continue;
@@ -876,14 +881,23 @@ mod tests {
         );
         let finished = "{\"reason\":\"build-finished\",\"success\":true}\n";
         let input = format!("{message}program output\n{finished}");
+        /// The lines of the messages it takes, after checking that each
+        /// message is its line's.
+        struct Lines(Vec<u8>);
+        impl Messages for Lines {
+            fn message(&mut self, line: &[u8], message: &Value) {
+                assert_eq!(&serde_json::from_slice::<Value>(line).unwrap(), message);
+                self.0.extend_from_slice(line);
+            }
+        }
         for asked in [false, true] {
             touch(&unit.join("fingerprint"), &long_ago).unwrap();
             let mut output = Vec::new();
-            let mut messages = Vec::new();
+            let mut messages = Lines(Vec::new());
             let code = record(
                 std::io::Cursor::new(input.clone()),
                 &mut output,
-                asked.then_some(&mut messages as &mut dyn Write),
+                asked.then_some(&mut messages as &mut dyn Messages),
             )
             .unwrap();
             assert_eq!(code, 0, "asked: {asked}");
@@ -893,7 +907,7 @@ mod tests {
             } else {
                 String::new()
             };
-            assert_eq!(String::from_utf8(messages).unwrap(), passed);
+            assert_eq!(String::from_utf8(messages.0).unwrap(), passed);
             assert!(
                 std::fs::metadata(unit.join("fingerprint"))
                     .unwrap()

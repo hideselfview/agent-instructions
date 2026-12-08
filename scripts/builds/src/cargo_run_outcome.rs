@@ -138,19 +138,23 @@ impl Watch {
     /// and without its colors, as cargo prints it on stderr when no format is
     /// named, and the message that says cargo has compiled. Every other
     /// message says nothing of how the run ends.
-    pub fn message(&self, bytes: &[u8]) {
-        let Ok(message) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-            return;
-        };
+    /// <message> is the message cargo printed as <line>. A compiler message
+    /// without its rendered text, which cargo always gives, is reported on
+    /// stderr, since the run's excerpt then lacks its error.
+    pub fn message(&self, message: &serde_json::Value, line: &[u8]) {
         match message["reason"].as_str() {
-            Some("compiler-message") => {
-                if let Some(rendered) = message["message"]["rendered"].as_str() {
+            Some("compiler-message") => match message["message"]["rendered"].as_str() {
+                Some(rendered) => {
                     for line in without_colors(rendered).lines() {
                         self.line(line.as_bytes());
                     }
                 }
-            }
-            Some("build-finished") => self.line(bytes),
+                None => crate::output::note(format!(
+                    "builds read no rendered text in this compiler message of cargo's, so the run's record lacks it: {}",
+                    String::from_utf8_lossy(line).trim_end()
+                )),
+            },
+            Some("build-finished") => self.line(line),
             _ => {}
         }
     }
@@ -187,16 +191,7 @@ impl Watch {
 pub struct Tee<W: Write> {
     inner: W,
     watch: Watch,
-    reads: Reads,
     partial: Vec<u8>,
-}
-
-/// What a `Tee` gives its watch of each line it passes on.
-enum Reads {
-    /// The line, as a person reads it.
-    Lines,
-    /// What one of cargo's JSON messages says (`Watch::message`).
-    Messages,
 }
 
 impl<W: Write> Tee<W> {
@@ -204,25 +199,35 @@ impl<W: Write> Tee<W> {
         Tee {
             inner,
             watch,
-            reads: Reads::Lines,
             partial: Vec::new(),
         }
     }
+}
 
-    /// A `Tee` of cargo's JSON messages, each on a line of its own.
-    pub fn of_messages(inner: W, watch: Watch) -> Tee<W> {
-        Tee {
+/// Passes cargo's JSON messages on to <inner>, for a caller that asked cargo
+/// for them, and gives a `Watch` what each says. The watch reads every
+/// message even after a write failed.
+pub struct PassedMessages<W: Write> {
+    inner: W,
+    watch: Watch,
+    open: bool,
+}
+
+impl<W: Write> PassedMessages<W> {
+    pub fn new(inner: W, watch: Watch) -> PassedMessages<W> {
+        PassedMessages {
             inner,
             watch,
-            reads: Reads::Messages,
-            partial: Vec::new(),
+            open: true,
         }
     }
+}
 
-    fn give(&self, line: &[u8]) {
-        match self.reads {
-            Reads::Lines => self.watch.line(line),
-            Reads::Messages => self.watch.message(line),
+impl<W: Write> crate::units::record::Messages for PassedMessages<W> {
+    fn message(&mut self, line: &[u8], message: &serde_json::Value) {
+        self.watch.message(message, line);
+        if self.open && (self.inner.write_all(line).is_err() || self.inner.flush().is_err()) {
+            self.open = false;
         }
     }
 }
@@ -244,7 +249,7 @@ impl<W: Write> Tee<W> {
         for byte in buf {
             self.partial.push(*byte);
             if *byte == b'\n' {
-                self.give(&self.partial);
+                self.watch.line(&self.partial);
                 self.partial.clear();
             }
         }
@@ -271,7 +276,7 @@ impl<W: Write> Write for Tee<W> {
 impl<W: Write> Drop for Tee<W> {
     fn drop(&mut self) {
         if !self.partial.is_empty() {
-            self.give(&self.partial);
+            self.watch.line(&self.partial);
         }
     }
 }

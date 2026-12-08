@@ -97,15 +97,17 @@ fn the_watch_reads_every_line_even_after_printing_failed() {
 #[test]
 fn a_run_that_passes_messages_on_keeps_the_rendered_error() {
     let watch = Watch::default();
-    let mut out = Tee::of_messages(Vec::new(), watch.clone());
+    let mut out = PassedMessages::new(Vec::new(), watch.clone());
     let messages = concat!(
         "{\"reason\":\"compiler-artifact\",\"filenames\":[\"/t/debug/deps/libdep.rlib\"]}\n",
         "{\"reason\":\"compiler-message\",\"message\":{\"rendered\":\"\\u001b[1m\\u001b[91merror[E0308]\\u001b[0m: mismatched types\\n --> src/lib.rs:1:1\\n\"}}\n",
         "{\"reason\":\"build-finished\",\"success\":false}\n",
     );
-    out.write_all(messages.as_bytes()).unwrap();
-    let printed = String::from_utf8(out.inner.clone()).unwrap();
-    drop(out);
+    for line in messages.split_inclusive('\n') {
+        let message = serde_json::from_str(line).unwrap();
+        crate::units::record::Messages::message(&mut out, line.as_bytes(), &message);
+    }
+    let printed = String::from_utf8(out.inner).unwrap();
     assert_eq!(printed, messages);
     assert_eq!(
         watch.outcome(101).excerpt.as_deref(),
