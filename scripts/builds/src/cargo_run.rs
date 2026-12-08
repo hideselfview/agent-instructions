@@ -1158,7 +1158,7 @@ impl Reserved {
     fn cores(&self) -> u32 {
         match self {
             Reserved::Inherited(cores) => *cores,
-            Reserved::Held(held) => held.grant.tools,
+            Reserved::Held(held) => held.cores(),
         }
     }
 
