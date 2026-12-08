@@ -916,7 +916,8 @@ The spec uses these words:
   "for a simulator device", "behind a job ahead of it", "for a lock outside
   builds" and "until builds resumes". When the reasons differ by host, it names
   each host's: "waits 4m: m1 for 6.0G of memory (1.3G left to book), local for 2
-  cores". Its buttons that change state work only from this Mac.
+  cores". A job that has not looked yet reads "waits 0m for its first look at m1
+  or local". Its buttons that change state work only from this Mac.
 
 ## Disk
 
