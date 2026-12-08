@@ -250,10 +250,10 @@ struct HostFigures {
     /// The time the CPU work of the jobs that the replay ran there took, over
     /// the time it would have taken with the host to themselves.
     slowdown: Option<f64>,
-    last_end_ms: Option<i64>,
+    /// What the jobs the replay ran on the host did; None when it ran none.
+    ran: Option<RanHere>,
     record_last_end_ms: Option<i64>,
     /// The longest wait of a job that ran on the host in the replay.
-    longest_wait_ms: Option<i64>,
     /// How many idle simulator devices the line shut down there for a
     /// waiting job's memory.
     shutdowns: u32,
@@ -267,6 +267,15 @@ struct HostFigures {
     /// by reason, in the replay and in the record (`Reasons`); None when no
     /// job's record keeps them.
     recorded_reasons: Option<Reasons>,
+}
+
+/// What the jobs that ran on a host in the replay did.
+#[derive(Debug, PartialEq)]
+struct RanHere {
+    /// The longest wait of one of them.
+    longest_wait_ms: i64,
+    /// When the last of them ended.
+    last_end_ms: i64,
 }
 
 /// The time <jobs> jobs waited for a host, by reason, in the replay and in
@@ -368,8 +377,15 @@ fn figures(record: &record::Record, host: &Host, replay: &Replay) -> HostFigures
                 .map(|(job, ran)| (ran.waited_ms(), job.ran_from_ms() - job.asked_ms)),
         ),
         slowdown: (alone > 0.0).then(|| busy / alone),
-        last_end_ms: here.iter().map(|ran| ran.ended_ms).max(),
-        longest_wait_ms: here.iter().map(|ran| ran.waited_ms()).max(),
+        ran: here
+            .iter()
+            .map(|ran| ran.ended_ms)
+            .max()
+            .zip(here.iter().map(|ran| ran.waited_ms()).max())
+            .map(|(last_end_ms, longest_wait_ms)| RanHere {
+                longest_wait_ms,
+                last_end_ms,
+            }),
         shutdowns: run.shutdowns,
         record_last_end_ms: was_here.iter().map(|(job, _)| job.ended_ms).max(),
         quarter_error: (!errors.is_empty()).then(|| {
@@ -419,8 +435,9 @@ fn summary_row(
         let figures = figures(record, host, replay);
         row.push(
             figures
-                .longest_wait_ms
-                .map_or("-".to_string(), |ms| hours(ms as f64)),
+                .ran
+                .as_ref()
+                .map_or("-".to_string(), |ran| hours(ran.longest_wait_ms as f64)),
         );
         row.push(figures.shutdowns.to_string());
         row.push(
@@ -431,11 +448,9 @@ fn summary_row(
         row.push(figures.slowdown.map_or("-".to_string(), |slowdown| {
             format!("{:.1}%", (slowdown - 1.0) * 100.0)
         }));
-        row.push(
-            figures
-                .last_end_ms
-                .map_or("-".to_string(), |ms| crate::text::local_minute(ms / 1000)),
-        );
+        row.push(figures.ran.as_ref().map_or("-".to_string(), |ran| {
+            crate::text::local_minute(ran.last_end_ms / 1000)
+        }));
     }
     row
 }
@@ -519,8 +534,11 @@ fn report(
         lines.push(format!(
             "  the longest wait of a job it ran: {}",
             figures
-                .longest_wait_ms
-                .map_or("no job".to_string(), |ms| hours(ms as f64))
+                .ran
+                .as_ref()
+                .map_or("no job".to_string(), |ran| hours(
+                    ran.longest_wait_ms as f64
+                ))
         ));
         lines.push(format!(
             "  idle simulator devices shut down there for a waiting job's memory: {}",
@@ -557,7 +575,10 @@ fn report(
         ));
         lines.push(format!(
             "  its last job ended {} (the record: {})",
-            figures.last_end_ms.map_or("never".to_string(), time),
+            figures
+                .ran
+                .as_ref()
+                .map_or("never".to_string(), |ran| time(ran.last_end_ms)),
             figures.record_last_end_ms.map_or("never".to_string(), time),
         ));
         if let Some((error, quarters)) = figures.quarter_error {
