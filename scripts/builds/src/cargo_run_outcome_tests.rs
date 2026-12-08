@@ -90,3 +90,27 @@ fn the_watch_reads_every_line_even_after_printing_failed() {
     drop(tee);
     assert_eq!(watch.outcome(101).failed, vec!["a::one", "a::two"]);
 }
+
+/// A failed run whose caller reads cargo's JSON messages keeps the rendered
+/// error of its compiler message as its excerpt, without colors, and none of
+/// the other messages; the caller gets every message as cargo printed it.
+#[test]
+fn a_run_that_passes_messages_on_keeps_the_rendered_error() {
+    let watch = Watch::default();
+    let mut out = Tee::of_messages(Vec::new(), watch.clone());
+    let messages = concat!(
+        "{\"reason\":\"compiler-artifact\",\"filenames\":[\"/t/debug/deps/libdep.rlib\"]}\n",
+        "{\"reason\":\"compiler-message\",\"message\":{\"rendered\":\"\\u001b[1m\\u001b[91merror[E0308]\\u001b[0m: mismatched types\\n --> src/lib.rs:1:1\\n\"}}\n",
+        "{\"reason\":\"build-finished\",\"success\":false}\n",
+    );
+    out.write_all(messages.as_bytes()).unwrap();
+    let printed = String::from_utf8(out.inner.clone()).unwrap();
+    drop(out);
+    assert_eq!(printed, messages);
+    assert_eq!(
+        watch.outcome(101).excerpt.as_deref(),
+        Some(
+            "error[E0308]: mismatched types\n --> src/lib.rs:1:1\n{\"reason\":\"build-finished\",\"success\":false}"
+        )
+    );
+}

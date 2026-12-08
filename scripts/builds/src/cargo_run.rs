@@ -999,18 +999,11 @@ impl MessageFormat {
             MessageFormat::Callers => None,
         }
     }
-
-    /// Who reads cargo's messages besides the recorder.
-    fn messages(&self) -> crate::units::record::Messages {
-        match self {
-            MessageFormat::Builds(_) => crate::units::record::Messages::Kept,
-            MessageFormat::Callers => crate::units::record::Messages::PassedOn,
-        }
-    }
 }
 
 /// Runs cargo here, with the recorder reading its output and <watch> each
-/// line of it that reaches the caller (`MessageFormat`). When this process's
+/// line of it that reaches the caller, and what each of cargo's messages
+/// that reaches the caller says (`MessageFormat`). When this process's
 /// stderr is no terminal, cargo's messages pass through builds, which times
 /// cargo's waits for its file locks and gives each line to <watch>; to a
 /// terminal, cargo prints them itself, with its colors and progress bar.
@@ -1063,13 +1056,22 @@ fn run_here(
         )
     });
     let stdout = child.stdout.take().expect("piped above");
+    // A caller that named a JSON format reads cargo's messages on stdout,
+    // and <watch> reads what they say.
+    let mut messages = match format {
+        MessageFormat::Builds(_) => None,
+        MessageFormat::Callers => Some(crate::cargo_run_outcome::Tee::of_messages(
+            crate::output::child_stdout().lock(),
+            watch.clone(),
+        )),
+    };
     let recorded = record(
         BufReader::new(stdout),
         &mut crate::cargo_run_outcome::Tee::new(
             crate::output::child_stdout().lock(),
             watch.clone(),
         ),
-        format.messages(),
+        messages.as_mut().map(|tee| tee as &mut dyn std::io::Write),
     );
     let status = child.wait().context(|| "waiting for cargo".to_string())?;
     let lock_wait = relay.map(|relay| relay.join().expect("the relay does not panic"));

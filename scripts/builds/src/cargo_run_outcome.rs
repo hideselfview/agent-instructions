@@ -70,6 +70,29 @@ pub fn failed_test(line: &str) -> Option<&str> {
         .map(|end| end.name)
 }
 
+/// <text> without the terminal's color codes (`ESC [ ... m` and the other
+/// control sequences of that form) that `json-diagnostic-rendered-ansi` puts
+/// in a rendered diagnostic.
+fn without_colors(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            plain.push(c);
+            continue;
+        }
+        if chars.next() == Some('[') {
+            // A sequence ends at its first byte in @ to ~.
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        }
+    }
+    plain
+}
+
 /// Whether <line> says cargo has compiled everything: its JSON message
 /// `build-finished`, or the `Finished` line it prints to stderr.
 fn compiled(line: &str) -> bool {
@@ -110,6 +133,28 @@ impl Watch {
         read.excerpt.line(text);
     }
 
+    /// Reads one of cargo's JSON messages, which builds passes on to a caller
+    /// that asked for them: a compiler message's rendered text, line by line
+    /// and without its colors, as cargo prints it on stderr when no format is
+    /// named, and the message that says cargo has compiled. Every other
+    /// message says nothing of how the run ends.
+    pub fn message(&self, bytes: &[u8]) {
+        let Ok(message) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+            return;
+        };
+        match message["reason"].as_str() {
+            Some("compiler-message") => {
+                if let Some(rendered) = message["message"]["rendered"].as_str() {
+                    for line in without_colors(rendered).lines() {
+                        self.line(line.as_bytes());
+                    }
+                }
+            }
+            Some("build-finished") => self.line(bytes),
+            _ => {}
+        }
+    }
+
     /// The tests the run reported finished, with their times, in the order
     /// they finished, and why each line that ends a test gave no time.
     pub fn tests(&self) -> (Vec<crate::test_times::TestTime>, Vec<String>) {
@@ -142,7 +187,16 @@ impl Watch {
 pub struct Tee<W: Write> {
     inner: W,
     watch: Watch,
+    reads: Reads,
     partial: Vec<u8>,
+}
+
+/// What a `Tee` gives its watch of each line it passes on.
+enum Reads {
+    /// The line, as a person reads it.
+    Lines,
+    /// What one of cargo's JSON messages says (`Watch::message`).
+    Messages,
 }
 
 impl<W: Write> Tee<W> {
@@ -150,7 +204,25 @@ impl<W: Write> Tee<W> {
         Tee {
             inner,
             watch,
+            reads: Reads::Lines,
             partial: Vec::new(),
+        }
+    }
+
+    /// A `Tee` of cargo's JSON messages, each on a line of its own.
+    pub fn of_messages(inner: W, watch: Watch) -> Tee<W> {
+        Tee {
+            inner,
+            watch,
+            reads: Reads::Messages,
+            partial: Vec::new(),
+        }
+    }
+
+    fn give(&self, line: &[u8]) {
+        match self.reads {
+            Reads::Lines => self.watch.line(line),
+            Reads::Messages => self.watch.message(line),
         }
     }
 }
@@ -172,7 +244,7 @@ impl<W: Write> Tee<W> {
         for byte in buf {
             self.partial.push(*byte);
             if *byte == b'\n' {
-                self.watch.line(&self.partial);
+                self.give(&self.partial);
                 self.partial.clear();
             }
         }
@@ -199,7 +271,7 @@ impl<W: Write> Write for Tee<W> {
 impl<W: Write> Drop for Tee<W> {
     fn drop(&mut self) {
         if !self.partial.is_empty() {
-            self.watch.line(&self.partial);
+            self.give(&self.partial);
         }
     }
 }
