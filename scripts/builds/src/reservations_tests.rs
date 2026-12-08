@@ -2354,35 +2354,55 @@ fn a_take_back_needs_no_room_once_the_job_has_its_cores_and_passes_a_pause() {
     assert_eq!(read(&places).unwrap().reserved_on()["mac"], 4);
 }
 
-/// A record whose person flag is neither set nor empty, or that marks a job
-/// of another priority than the person's as the person's, is no reservation.
+/// The record of a person's job in <places>' ledger, whose path the test
+/// writes damaged records to, and its text.
+fn persons_record(places: &Places) -> (std::path::PathBuf, String) {
+    let path = std::fs::read_dir(dir_of(places))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| crate::checkout::file_name(path).starts_with("reserved."))
+        .unwrap();
+    let held = read(places).unwrap().reserved.remove(0);
+    let person = Held {
+        standing: Standing::of(Priority::Normal, true),
+        ..held
+    };
+    std::fs::write(&path, person.record()).unwrap();
+    assert!(read(places).unwrap().reserved[0].standing.person);
+    (path, person.record())
+}
+
+/// The read of <places>' ledger fails once the record at <path> says
+/// <damaged>, no reservation.
+fn fails_as_no_reservation(places: &Places, path: &Path, damaged: &str) {
+    std::fs::write(path, damaged).unwrap();
+    let error = read(places).unwrap_err().text();
+    assert!(error.contains("is not a reservation"), "{error}");
+}
+
+/// A record whose person flag is neither set nor empty is no reservation.
 #[test]
 fn a_record_with_a_damaged_person_flag_fails_the_read() {
     let scratch = Scratch::new("cores-person-flag");
     let places = scratch.places();
     let _job = Reservation::in_ledger_for_test(&places, "mac", 4);
-    let path = std::fs::read_dir(dir_of(&places))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| crate::checkout::file_name(path).starts_with("reserved."))
-        .unwrap();
-    let held = read(&places).unwrap().reserved.remove(0);
-    let person = Held {
-        standing: Standing::of(Priority::Normal, true),
-        ..held.clone()
-    };
-    std::fs::write(&path, person.record()).unwrap();
-    assert!(read(&places).unwrap().reserved[0].standing.person);
-    let text = person.record();
-    for damaged in [
-        text.replace("\tperson\t1\t", "\tperson\tyes\t"),
-        text.replace("\tperson\t1\t", "\tnormal\t1\t"),
-    ] {
-        assert_ne!(damaged, text);
-        std::fs::write(&path, &damaged).unwrap();
-        let error = read(&places).unwrap_err().text();
-        assert!(error.contains("is not a reservation"), "{error}");
-    }
+    let (path, text) = persons_record(&places);
+    let damaged = text.replace("\tperson\t1\t", "\tperson\tyes\t");
+    assert_ne!(damaged, text);
+    fails_as_no_reservation(&places, &path, &damaged);
+}
+
+/// A record that marks a job of another priority than the person's as the
+/// person's is no reservation.
+#[test]
+fn a_record_of_a_persons_job_at_another_priority_fails_the_read() {
+    let scratch = Scratch::new("cores-person-priority");
+    let places = scratch.places();
+    let _job = Reservation::in_ledger_for_test(&places, "mac", 4);
+    let (path, text) = persons_record(&places);
+    let damaged = text.replace("\tperson\t1\t", "\tnormal\t1\t");
+    assert_ne!(damaged, text);
+    fails_as_no_reservation(&places, &path, &damaged);
 }
 
 /// The reservation <id> of <places>' ledger, given back as a process of its
