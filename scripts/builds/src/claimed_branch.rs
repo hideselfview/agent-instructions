@@ -114,12 +114,7 @@ impl crate::command::Command {
         use crate::command::Command::*;
         use crate::command::*;
         match self {
-            AppBuild(
-                app_build::Build
-                | app_build::LandingCoverage
-                | app_build::DropShots
-                | app_build::RecordHanded,
-            )
+            AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | Land
             | Cargo
             | Review(

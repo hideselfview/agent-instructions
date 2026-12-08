@@ -732,7 +732,9 @@ pub enum MissCause {
     BoardChanged,
     /// No run of the merge base on the lane.
     NoneSaved,
-    /// The step is from a build that kept no cause.
+    /// The step is from a build that kept no cause. Only the readers of
+    /// stored runs make it, and only tests read runs back.
+    #[cfg_attr(not(test), expect(dead_code))]
     Unrecorded,
 }
 
@@ -748,6 +750,7 @@ impl MissCause {
         }
     }
 
+    #[cfg(test)]
     pub fn from_word(word: &str) -> Result<MissCause> {
         Ok(match word {
             "program" => MissCause::ProgramChanged,

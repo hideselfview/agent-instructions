@@ -1,5 +1,6 @@
 use super::*;
-use crate::app_timing::{DATABASE, RunRecord, StepKind, StepResult};
+use crate::app_timing::{RunRecord, StepKind, StepResult};
+use crate::db::DATABASE;
 use crate::lane::Lane;
 use crate::run_end::RunEnd;
 use crate::testing::Scratch;

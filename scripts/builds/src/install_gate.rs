@@ -27,9 +27,8 @@
 //! - Every other command takes a connection use while each store connection
 //!   it opens is open. Its writes are each one short transaction, so a
 //!   command such as `builds cargo test` holds no use while it builds. An
-//!   app build's lane is such a command. The lane hands its run to the
-//!   installed builds if the generation changed since its parent started
-//!   (handed_runs.rs).
+//!   app build's lane is such a command, and runs under its app build's
+//!   use, so no install moves a store while it runs.
 //!
 //! A command that reads the files that builds processes write for each
 //! other (the core ledger and the hosts file, the `.run` and lock files of
@@ -83,14 +82,7 @@
 //! a shape it does not know.
 //!
 //! A command that finds a gate closed when it starts waits until the gate
-//! opens. A lane started by an app build waits at the connections gate too,
-//! then goes on whatever the generation: it runs the programs its parent
-//! started with and counts
-//! the installs from its parent's generation, so a write it makes after an
-//! install moved the stores goes to the installed builds (handed_runs.rs).
-//! An app build holds no connection while it waits for its lanes, so a lane
-//! at the gate never waits for an install that waits for the lane's parent.
-//! Other commands run the program at their own path in their place. A connection that finds the gate closed waits too,
+//! opens, then runs the program at its own path in its place. A connection that finds the gate closed waits too,
 //! then opens the store; when install moved it to another schema, db.rs
 //! refuses it and says to run the command again.
 //!
@@ -132,9 +124,6 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// 11 gives each record of the core ledger no count of its tools' cores
 /// apart from its cores.
 pub const FORMAT: u32 = 11;
-
-/// The install generation an app build passes to each lane it starts.
-const LANE_GENERATION: &str = "BUILDS_APP_BUILD_GENERATION";
 
 /// Runs the program at this program's path with this process's arguments in
 /// its place; returns only when it cannot, with the error that says why.
@@ -589,57 +578,32 @@ pub struct PerConnection {
 }
 
 impl PerConnection {
-    /// Captures the starting generation while holding the connections gate.
-    /// A lane compares it with its parent's generation to check that it can
-    /// start on the program its parent selected. Other commands get RunAgain
-    /// if they had to wait.
+    /// Counts the installs from now, passing the connections gate; RunAgain
+    /// when it had to wait, since an install ran meanwhile.
     pub fn enter(
         places: Places,
         pid: u32,
         what: &str,
         since: &str,
-        parent_generation: Option<u64>,
         say: &mut dyn FnMut(&str),
     ) -> Result<Entered<Self>> {
-        let waiting = if parent_generation.is_some() {
-            WAITS_FOR_MOVE
-        } else {
-            RUNS_AGAIN
-        };
-        let (_gate, was_open) = pass(&places, Kind::Connection, pid, waiting, say)?;
-        if !was_open && parent_generation.is_none() {
+        let (_gate, was_open) = pass(&places, Kind::Connection, pid, RUNS_AGAIN, say)?;
+        if !was_open {
             return Ok(Entered::RunAgain);
         }
-        Ok(Entered::Start(match parent_generation {
-            Some(parent) => Self::counting_from(places, pid, what, since, parent),
-            None => Self::new(places, pid, what, since)?,
-        }))
+        Ok(Entered::Start(Self::new(places, pid, what, since)?))
     }
 
     pub fn new(places: Places, pid: u32, what: &str, since: &str) -> Result<PerConnection> {
-        let installs = generation(&places)?;
-        Ok(Self::counting_from(places, pid, what, since, installs))
-    }
-
-    /// A process that counts the installs from <generation>: a lane counts
-    /// from the generation of the app build that started it, since it runs
-    /// the programs that build started with.
-    fn counting_from(
-        places: Places,
-        pid: u32,
-        what: &str,
-        since: &str,
-        generation: u64,
-    ) -> PerConnection {
-        PerConnection {
-            generation,
+        Ok(PerConnection {
+            generation: generation(&places)?,
             places,
             pid,
             what: what.to_string(),
             since: since.to_string(),
             shared: Mutex::new(Weak::new()),
             holding: AtomicBool::new(false),
-        }
+        })
     }
 
     /// Takes a command use that the process holds until it drops the value
@@ -763,30 +727,6 @@ impl ConnectionUse {
 /// This process's connection uses, when it takes them. `use_per_connection`
 /// sets it once, when the process starts.
 static PER_CONNECTION: OnceLock<PerConnection> = OnceLock::new();
-
-/// Gives a lane the install generation of the app build that starts it.
-/// A parent covered by another command's use needs no generation to compare.
-pub fn set_lane_generation(child: &mut std::process::Command) {
-    if let Some(uses) = PER_CONNECTION.get() {
-        child.env(LANE_GENERATION, uses.generation.to_string());
-    }
-}
-
-/// Reads the parent app build's generation at process startup and removes it
-/// from the environment before the lane starts any children.
-pub fn take_lane_generation() -> Result<Option<u64>> {
-    let word = match std::env::var(LANE_GENERATION) {
-        Ok(word) => word,
-        Err(std::env::VarError::NotPresent) => return Ok(None),
-        Err(error) => fail!("Builds could not read {LANE_GENERATION}: {error}"),
-    };
-    // SAFETY: the command reads the variable before starting any thread.
-    unsafe { std::env::remove_var(LANE_GENERATION) };
-    let generation = word
-        .parse()
-        .context(|| format!("Builds could not read the install generation in {LANE_GENERATION}"))?;
-    Ok(Some(generation))
-}
 
 /// This process's connection uses (`use_per_connection`), None for a process
 /// that takes none. The command's start passes it down to what needs it.
@@ -1346,12 +1286,7 @@ impl crate::command::Command {
             | Discard
             | Main(main_sync::Sync)
             | Cargo
-            | AppBuild(
-                app_build::Build
-                | app_build::LandingCoverage
-                | app_build::DropShots
-                | app_build::RecordHanded,
-            )
+            | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp
             | Lock
             | Pause

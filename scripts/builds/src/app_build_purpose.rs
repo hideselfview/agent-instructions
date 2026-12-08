@@ -55,6 +55,7 @@ pub fn record(db: &Connection, run: i64, purpose: Purpose) -> rusqlite::Result<(
 }
 
 /// Why app build run <run> ran.
+#[cfg(test)]
 pub fn read(db: &Connection, run: i64) -> rusqlite::Result<Purpose> {
     let picture: bool = db.query_row(
         "SELECT EXISTS (SELECT 1 FROM app_build_picture_runs WHERE run_id = ?1)",

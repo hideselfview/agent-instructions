@@ -254,7 +254,6 @@ fn a_command_reads_the_project_flag_by_its_words() {
         ("app-build demo main", true),
         ("app-build demo --list", false),
         ("app-build --landing-coverage /w b r", false),
-        ("app-build --record-handed demo s", false),
         ("shots picture demo main s shot", true),
         ("shots run", false),
         ("checks stats", true),

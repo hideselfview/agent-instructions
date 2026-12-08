@@ -151,7 +151,7 @@ impl Args {
             Help
             | Setup
             | Tool
-            | AppBuild(app_build::LandingCoverage | app_build::RecordHanded)
+            | AppBuild(app_build::LandingCoverage)
             | Note
             | Release
             | Retire

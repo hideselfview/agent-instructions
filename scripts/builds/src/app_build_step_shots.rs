@@ -8,10 +8,13 @@
 //! (`ReusedRead`) and builds each step's `ShotsUse`; app_timing.rs calls
 //! `record` in the transaction that writes the run.
 
+#[cfg(test)]
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{Connection, Transaction, params};
+#[cfg(test)]
+use rusqlite::Connection;
+use rusqlite::{Transaction, params};
 
 use crate::app_timing::StepRecord;
 use crate::db::Sql;
@@ -45,6 +48,7 @@ impl BaseRun {
 
     /// The base run a stored <word> says, with <miss> the stored cause of a
     /// built one, which every built step has.
+    #[cfg(test)]
     pub fn from_word(word: &str, miss: Option<MissCause>) -> Result<BaseRun> {
         Ok(match word {
             "not needed" => BaseRun::NotNeeded,
@@ -101,6 +105,7 @@ pub struct ShotsUse {
 impl ShotsUse {
     /// The use a stored row says: the row's environment, base run word and
     /// counts.
+    #[cfg(test)]
     pub fn stored(
         environment: String,
         base_run: &str,
@@ -230,6 +235,7 @@ pub fn record(tx: &Transaction, run_id: i64, steps: &[StepRecord]) -> Result<()>
 
 /// A stored row: position, environment, base run, the cause of a miss,
 /// reused and captured.
+#[cfg(test)]
 type StoredUse = (
     u32,
     String,
@@ -241,6 +247,7 @@ type StoredUse = (
 
 /// What each shots step of run <run_id> used, by its position, when builds
 /// kept it.
+#[cfg(test)]
 pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, ShotsUse>> {
     let rows: Vec<StoredUse> = db
         .prepare(

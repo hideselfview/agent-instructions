@@ -191,12 +191,7 @@ impl crate::command::Command {
         use crate::command::*;
         match self {
             Land
-            | AppBuild(
-                app_build::Build
-                | app_build::LandingCoverage
-                | app_build::DropShots
-                | app_build::RecordHanded,
-            )
+            | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp
             | Programs
             | New

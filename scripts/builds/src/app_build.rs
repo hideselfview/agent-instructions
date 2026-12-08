@@ -97,9 +97,9 @@
 //! says it stopped once the lanes have ended.
 //!
 //! An install never stops a lane: the lane builds to its end on the programs
-//! the build started with (programs.rs), and when the install moved the
-//! stores meanwhile, its run reaches the store through the installed builds
-//! (handed_runs.rs).
+//! the build started with (programs.rs), and an install that moves the stores
+//! waits until no app build is left (install_pending.rs), so the lane writes
+//! its run to a store of the schema it knows.
 //!
 //! When a step of a lane that builds with Xcode fails after xcodebuild printed
 //! that it cannot start (xcode.rs), or after XCTest printed that it timed out
@@ -2791,10 +2791,8 @@ impl Timing {
     }
 
     /// Writes the run of <request>, which ended with <outcome>, to the store
-    /// of the request's project when it took a checkout. When an install moved the store to
-    /// another schema while the run built, the run goes to the store through
-    /// the installed builds (handed_runs.rs). A repo in no project has no
-    /// store to write to.
+    /// of the request's project when it took a checkout. A repo in no project
+    /// has no store to write to.
     fn record(
         self,
         places: &Places,
@@ -2834,7 +2832,14 @@ impl Timing {
             steps: self.steps,
             base: self.base,
         };
-        crate::handed_runs::record(places, &run, project).context(|| {
+        let recorded = (|| -> Result<()> {
+            if let Some(project) = crate::lists::store::project_named(places, repo, project)? {
+                let store = crate::lists::store::Store::named(places, &project)?;
+                crate::app_timing::record(&store.database(), &run)?;
+            }
+            Ok(())
+        })();
+        recorded.context(|| {
             format!(
                 "recording the {} app build of {repo} {built_ref}",
                 lane.word()
@@ -4316,7 +4321,6 @@ pub fn run_lanes(
             None => command.env_remove(APP_BUILD_PROJECT_VARIABLE),
         };
         of.purpose.pass_to(&mut command);
-        install_gate::set_lane_generation(&mut command);
         let mut child = command
             .spawn()
             .context(|| format!("starting the {} lane's build", lane.word()))?;

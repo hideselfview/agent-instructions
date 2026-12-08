@@ -3,9 +3,12 @@
 //! same work. app_timing.rs calls `record` in the transaction that writes the
 //! run.
 
+#[cfg(test)]
 use std::collections::HashMap;
 
-use rusqlite::{Connection, Transaction, params};
+#[cfg(test)]
+use rusqlite::Connection;
+use rusqlite::{Transaction, params};
 
 use crate::app_timing::StepRecord;
 use crate::db::Sql;
@@ -27,6 +30,7 @@ pub fn record(tx: &Transaction, run_id: i64, steps: &[StepRecord]) -> Result<()>
 
 /// The work of each step of run <run_id> that has its work recorded, by the
 /// step's position.
+#[cfg(test)]
 pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, String>> {
     db.prepare("SELECT position, work FROM app_build_step_work WHERE run_id = ?1")
         .sql()?

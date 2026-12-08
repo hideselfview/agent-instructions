@@ -95,15 +95,12 @@ fn while_install_waits_for_a_command_use_connections_still_open_and_install_wait
     assert_eq!(active(&places).blocked, [13]);
     // A command that takes a use per connection starts, and its two
     // connections share one use.
-    let Entered::Start(listing) = PerConnection::enter(
-        places.clone(),
-        12,
-        "item list",
-        "10:00:01",
-        None,
-        &mut |line| panic!("the connections gate is open: {line}"),
-    )
-    .unwrap() else {
+    let Entered::Start(listing) =
+        PerConnection::enter(places.clone(), 12, "item list", "10:00:01", &mut |line| {
+            panic!("the connections gate is open: {line}")
+        })
+        .unwrap()
+    else {
         panic!("the connections gate is open");
     };
     let first = listing.take().unwrap();
@@ -275,34 +272,6 @@ fn a_held_use_sees_an_install_that_ran_before_it_took_it() {
     assert!(!landing(21).install_ran().unwrap());
 }
 
-/// An app build's lane holds no use while it is out of the core ledger, so an install that
-/// moves the stores waits for no lane's steps; the lane then sees that the
-/// install ran when it writes its run (handed_runs.rs).
-#[test]
-fn an_install_waits_for_no_app_build_lane() {
-    let scratch = Scratch::new("install-gate-lane");
-    let places = scratch.places();
-    let building = PerConnection::new(
-        places.clone(),
-        23,
-        "app-build demo --lane mac main",
-        "10:00:00",
-    )
-    .unwrap();
-    let mut said = Vec::new();
-    let say = &mut |line| said.push(line);
-    drop(
-        begin(&places, say)
-            .unwrap()
-            .close(crate::install_gate::no_app_builds(&places), false, say)
-            .unwrap(),
-    );
-    assert!(said.is_empty(), "install waited for the lane: {said:?}");
-    assert!(building.install_ran().unwrap());
-}
-
-/// A use removes its file when it ends, whether it lasts a command's life or
-/// one connection.
 #[test]
 fn a_use_removes_its_file_when_it_ends() {
     let scratch = Scratch::new("install-gate-own-file");
@@ -426,7 +395,7 @@ fn waiting_names_each_use_a_running_install_waits_for() {
     // them until it calls exec, so wait for each lock to free before reading.
     drop(begin(&places, &mut |_| {}).unwrap());
     assert!(matches!(
-        PerConnection::enter(places.clone(), 16, "item list", "10:00:05", None, quiet).unwrap(),
+        PerConnection::enter(places.clone(), 16, "item list", "10:00:05", quiet).unwrap(),
         Entered::Start(_)
     ));
     drop(holds(
@@ -457,56 +426,6 @@ fn health_distinguishes_an_install_handoff_from_an_idle_lock() {
     let file = open(&path).unwrap();
     lock(&file, libc::LOCK_EX, &path).unwrap();
     assert_eq!(waiting(&places).unwrap(), InstallRead::Handoff);
-}
-
-/// An install that runs while an app build waits for its lanes waits for no
-/// use of the build, and the lane that starts meanwhile waits at the closed
-/// gate until the install ends, then runs on its parent's programs.
-#[test]
-fn an_app_build_lane_that_starts_during_an_install_waits_for_it_and_runs() {
-    let scratch = Scratch::new("install-lane-parent");
-    let places = scratch.places();
-    let quiet = &mut |_: &str| {};
-    let Entered::Start(parent) =
-        PerConnection::enter(places.clone(), 21, "app-build", "10:00:00", None, quiet).unwrap()
-    else {
-        panic!("the connections gate is open");
-    };
-    let parent_generation = parent.generation;
-    // The parent has no connection open while it waits for its lanes.
-    let (closer, install) = closing(&places);
-    assert_eq!(next(&install), Event::Done(true));
-    let closed = closer.join().unwrap();
-    let (events, lane) = channel();
-    let starter = {
-        let places = places.clone();
-        std::thread::spawn(move || {
-            let entered = PerConnection::enter(
-                places,
-                22,
-                "app-build lane",
-                "10:00:01",
-                Some(parent_generation),
-                &mut |line| events.send(line.to_string()).unwrap(),
-            );
-            let Ok(Entered::Start(lane)) = entered else {
-                panic!("the lane starts");
-            };
-            lane
-        })
-    };
-    assert_eq!(
-        lane.recv_timeout(PATIENCE).unwrap(),
-        WAITS_FOR_MOVE,
-        "the lane waits for the install"
-    );
-    drop(closed);
-    let lane = starter.join().unwrap();
-    assert!(
-        lane.install_ran().unwrap(),
-        "the lane counts the install that ran since its parent started"
-    );
-    assert!(lane.take().unwrap().is_some());
 }
 
 #[test]

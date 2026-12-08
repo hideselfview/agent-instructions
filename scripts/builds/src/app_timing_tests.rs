@@ -3,7 +3,7 @@ use crate::testing::Scratch;
 
 /// A store file with the whole schema, in a scratch folder.
 fn store(scratch: &Scratch) -> std::path::PathBuf {
-    let path = scratch.dir.join(DATABASE);
+    let path = scratch.dir.join(crate::db::DATABASE);
     crate::db::open(&path, crate::db::Make::Allowed).unwrap();
     path
 }

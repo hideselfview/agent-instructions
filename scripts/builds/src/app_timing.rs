@@ -34,7 +34,6 @@ use crate::run_end::RunEnd;
 use crate::step_failure::StepFailure;
 
 use crate::branch_end::BranchEnd;
-pub use crate::db::DATABASE;
 use crate::db::Sql;
 
 /// The trailing time the dashboard's figures cover.
@@ -97,6 +96,7 @@ impl StepResult {
     /// The result `word` names, as the store holds it. A step that failed or
     /// ran past its limit carries <failure>, what the store kept of what it
     /// said; a store with none for such a step is damaged.
+    #[cfg(test)]
     pub fn from_word(word: &str, failure: Option<StepFailure>) -> Result<StepResult> {
         let said = || match failure.clone() {
             Some(failure) => Ok(failure),
@@ -432,18 +432,16 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     tx.commit().context(what)
 }
 
-/// A step's columns as `read_run` reads them: name, kind, start, wall time,
+/// A step's columns as `read_named_run` reads them: name, kind, start, wall time,
 /// whether it ran at the merge base, and result.
+#[cfg(test)]
 type StepRow = (String, String, i64, i64, Option<bool>, String);
 
-/// The one run the database at <path> records, as `record` wrote it: what a
-/// lane's run hands the installed builds when an install moved the stores
-/// while the run built (handed_runs.rs). Fails when the store holds none or
-/// more than one.
-pub fn read_run(
-    path: &Path,
-    lane_of: impl FnOnce(&str, &str) -> Result<Lane>,
-) -> Result<RunRecord> {
+/// The one run the database at <path> records, as `record` wrote it, of an
+/// app named for its platform. Fails when the store holds none or more than
+/// one.
+#[cfg(test)]
+pub fn read_named_run(path: &Path) -> Result<RunRecord> {
     let Some(conn) = crate::db::open_reader(path)? else {
         fail!("{} does not exist", path.display());
     };
@@ -495,7 +493,7 @@ pub fn read_run(
         (Some(one), true) => one,
         _ => fail!("{} does not hold exactly one run", path.display()),
     };
-    let lane = lane_of(&repo, &lane)?;
+    let lane = Lane::named_for(&lane).expect("a platform's app");
     let mut run = RunRecord {
         purpose: crate::app_build_purpose::read(&conn, id).context(what)?,
         started_at,
@@ -1163,14 +1161,6 @@ impl<'de> serde::Deserialize<'de> for StepKind {
         StepKind::from_word(&word)
             .ok_or_else(|| serde::de::Error::custom(format!("no step kind {word:?}")))
     }
-}
-
-/// `read_run` for a run of an app named for its platform.
-#[cfg(test)]
-pub fn read_named_run(path: &Path) -> Result<RunRecord> {
-    read_run(path, |_, word| {
-        Ok(Lane::named_for(word).expect("a platform's app"))
-    })
 }
 
 /// A lane's run of `builds app-build` that started at or after a moment.

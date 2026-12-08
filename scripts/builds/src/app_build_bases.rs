@@ -5,7 +5,9 @@
 //! the run and `read` when it reads the run back; `builds health` reads the
 //! failed ones with `failed_in` (main_broken.rs).
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+#[cfg(test)]
+use rusqlite::OptionalExtension;
+use rusqlite::{Connection, Transaction, params};
 
 use crate::db::Sql;
 use crate::fail::{Context, Result};
@@ -29,6 +31,7 @@ pub fn record(tx: &Transaction, run_id: i64, base: &BaseBuild) -> Result<()> {
 }
 
 /// The merge base run <run_id> built; None when it built none.
+#[cfg(test)]
 pub fn read(db: &Connection, run_id: i64) -> Result<Option<BaseBuild>> {
     db.query_row(
         "SELECT base_commit, failed_position FROM app_build_bases WHERE run_id = ?1",

@@ -408,7 +408,8 @@ fn a_recorded_hook_run_reaches_the_feeds_hooks_json_and_moves_no_version() {
 
 #[test]
 fn a_recorded_app_build_run_reaches_the_feeds_hooks_and_health() {
-    use crate::app_timing::{DATABASE, RunRecord, StepKind, StepRecord, StepResult, record};
+    use crate::app_timing::{RunRecord, StepKind, StepRecord, StepResult, record};
+    use crate::db::DATABASE;
     let scratch = Scratch::new("daemon-app-timing");
     let places = scratch.places();
     let store = make_store(&places, &["bae", "coven"]);

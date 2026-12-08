@@ -274,12 +274,7 @@ impl crate::command::Command {
             | Retire
             | Discard
             | Main(main_sync::Sync)
-            | AppBuild(
-                app_build::Build
-                | app_build::LandingCoverage
-                | app_build::DropShots
-                | app_build::RecordHanded,
-            )
+            | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | Lock
             | Simulator
             | Programs

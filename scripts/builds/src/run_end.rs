@@ -25,6 +25,7 @@ impl RunEnd {
 
     /// The end `word` names, as a store holds it, or None for a word that is
     /// no end's.
+    #[cfg(test)]
     pub fn from_word(word: &str) -> Option<RunEnd> {
         [RunEnd::Passed, RunEnd::Failed, RunEnd::Stopped]
             .into_iter()

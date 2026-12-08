@@ -216,9 +216,6 @@ declare! {
                 "builds app-build --drop-shots <repo> <branch> <lane> <prefix> --why TEXT [--by WHO] \
                  [--project P]",
             ];
-            RecordHanded => [["app-build", "--record-handed"]], [
-                "builds app-build --record-handed <repo> <store> [<project>]",
-            ];
         }
         Shots(shots::Shots) {
             Findings => [["shots", "findings"]], [

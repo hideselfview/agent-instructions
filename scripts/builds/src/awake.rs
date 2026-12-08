@@ -352,12 +352,7 @@ impl crate::command::Command {
             | Discard
             | Main(main_sync::Sync)
             | Cargo
-            | AppBuild(
-                app_build::Build
-                | app_build::LandingCoverage
-                | app_build::DropShots
-                | app_build::RecordHanded,
-            )
+            | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp
             | Lock
             | Programs

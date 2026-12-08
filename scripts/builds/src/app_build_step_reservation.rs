@@ -4,13 +4,17 @@
 //! writes it in the transaction that writes the run and reads it back with
 //! the run, and a replay reads it (replay/record.rs).
 
+#[cfg(test)]
 use std::collections::HashMap;
 
-use rusqlite::{Connection, Transaction, params};
+#[cfg(test)]
+use rusqlite::Connection;
+use rusqlite::{Transaction, params};
 
 use crate::app_timing::StepRecord;
 use crate::db::Sql;
 use crate::fail::Result;
+#[cfg(test)]
 use crate::reservations::{GrantRow, Granted};
 
 /// Writes what each step of <steps>, the steps of run <run_id> by their
@@ -42,6 +46,7 @@ pub fn record(tx: &Transaction, run_id: i64, steps: &[StepRecord]) -> Result<()>
 }
 
 /// What each step of run <run_id> was granted, by its position.
+#[cfg(test)]
 pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, Granted>> {
     let mut waits = crate::app_build_step_wait::read(db, run_id)?;
     db.prepare(

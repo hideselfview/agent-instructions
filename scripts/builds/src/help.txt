@@ -880,8 +880,6 @@ installed program and says so.
       landings only. Drop only a prefix the branch no longer reaches, never
       shots that fail because the app does not match a board yet: change the
       app to match, and run the shots.
-  {app-build --record-handed}
-      A lane runs this itself after an install; no one else does.
   {shots findings}
       Prints the findings of the cached run of <ref>'s commit, the lane and
       the prefix, one line each (`scene: level: sentence`), and a count, with

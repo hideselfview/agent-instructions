@@ -1616,7 +1616,7 @@ fn a_finished_lane_run_writes_its_wait_steps_and_checkout_to_its_projects_store(
     timing
         .record(&places, "demo", Lane::MAC, my_branch(), RunEnd::Passed)
         .unwrap();
-    let path = store.dir.join(app_timing::DATABASE);
+    let path = store.dir.join(crate::db::DATABASE);
     let conn = rusqlite::Connection::open(&path).unwrap();
     let row: (i64, i64, String, String, String, i64, f64) = conn
         .query_row(

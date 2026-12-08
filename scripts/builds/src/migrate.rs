@@ -134,9 +134,8 @@ pub fn every_store_has_this_schema(places: &Places) -> Result<bool> {
 }
 
 /// Moves the store at <path> to today's schema, as `migrate_stores` moves
-/// each project's store; also the store an app build lane hands the installed
-/// builds (handed_runs.rs).
-pub fn move_store(path: &Path) -> Result<()> {
+/// each project's store.
+fn move_store(path: &Path) -> Result<()> {
     if !path.is_file() {
         return Ok(());
     }

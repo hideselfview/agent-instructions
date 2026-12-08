@@ -117,7 +117,6 @@ mod free_worktrees;
 mod fsevents_log;
 mod git;
 mod glob;
-mod handed_runs;
 mod health;
 mod health_actions;
 mod health_fix;
@@ -516,17 +515,15 @@ fn failure_code(command: &str) -> u8 {
 /// Returns the state use the command holds for its life, when it reads the
 /// stored state or is an app build lane (`Command::reads_state`), and the use
 /// it holds for its life, or None when the command takes a use per store
-/// connection, takes none, or runs under a holder's use. An app build lane
-/// waits at a closed gate and counts the installs from its parent's
-/// generation. Other commands that waited at a closed connections or commands
-/// gate run the program at the same path in their place, with the same
-/// arguments.
+/// connection, takes none, or runs under a holder's use. A command that
+/// waited at a closed connections or commands gate runs the program at the
+/// same path in its place, with the same arguments.
 ///
 /// Every command but those that hold a use for their life writes in short
 /// transactions, or runs under a holder's use: `builds cargo` records a run
 /// only for a hook check, under the hook run's use. An app build's lane
-/// records its run after long work too: it hands its run to the installed
-/// builds when an install moved the stores meanwhile (handed_runs.rs). A landing records
+/// records its run after long work too, under its app build's use, which an
+/// install that moves the stores waits for. A landing records
 /// its run after long work, and holds its use from its start until it has
 /// written that record, then ends it before it fast-forwards the main
 /// checkout, whose post-merge hook may run an install (land.rs).
@@ -543,11 +540,6 @@ fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
     let places = Places::from_env()?;
     let pid = std::process::id();
     let (what, since) = (args.join(" "), text::clock());
-    let parent_generation = if stores == Stores::PerConnection {
-        install_gate::take_lane_generation()?
-    } else {
-        None
-    };
     // An app build, its waits in the queue included, holds an app build's
     // use, which an install that changes the format waits for with only the
     // app builds gate closed; its lanes run under it, as does every builds
@@ -557,7 +549,7 @@ fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
         command,
         Command::AppBuild(command::app_build::Build) | Command::Lock | Command::BuildApp
     );
-    let state = if (command.reads_state() || app_build || parent_generation.is_some())
+    let state = if (command.reads_state() || app_build)
         && std::env::var_os(install_gate::STATE_VARIABLE).is_none()
     {
         let entered = if app_build {
@@ -585,14 +577,9 @@ fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
     match stores {
         Stores::Storeless => unreachable!("a command that takes no use returned above"),
         Stores::PerConnection => {
-            match install_gate::PerConnection::enter(
-                places,
-                pid,
-                &what,
-                &since,
-                parent_generation,
-                &mut |line| output::note(line),
-            )? {
+            match install_gate::PerConnection::enter(places, pid, &what, &since, &mut |line| {
+                output::note(line)
+            })? {
                 install_gate::Entered::Start(uses) => install_gate::use_per_connection(uses),
                 install_gate::Entered::RunAgain => return Err(install_gate::run_again()),
             }
@@ -731,9 +718,6 @@ fn run(
         }
         AppBuild(app_build::DropShots) => {
             crate::app_shots_drop::cmd_drop_shots(&as_called(session)?, args)
-        }
-        AppBuild(app_build::RecordHanded) => {
-            crate::handed_runs::cmd_record_handed(&Places::from_env()?, args)
         }
         Shots(shots::Picture) => shots_picture::cmd(&as_called(session)?, args),
         Shots(shots::WarningCall) => shot_warning_calls::cmd_call(&as_called(session)?, args),
