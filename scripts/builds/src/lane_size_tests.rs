@@ -286,47 +286,20 @@ fn a_lane_at_its_cap_or_a_host_with_no_room_gets_no_checkout() {
     assert_eq!(world.entries(), ["m1:app-1"]);
 }
 
+/// A host with the cores and the disk for a checkout takes one however many
+/// checkouts of other lanes and repos it holds: its room, not a count,
+/// decides.
 #[test]
-fn two_lanes_that_add_at_once_never_pass_the_host_cap() {
-    let world = World::new("size-host-cap", "");
+fn a_host_with_room_takes_a_checkout_whatever_it_holds_already() {
+    let world = World::new("size-host-room", "m1:app-1\n");
     let places = &world.places;
-    for round in 0..5 {
-        // m1 holds one checkout under its cap, and builds wait in both lanes.
-        std::fs::write(
-            places.app_checkouts_file("demo", Lane::ANDROID),
-            "m1:app-1\nm1:app-2\n",
-        )
-        .unwrap();
-        let mac: String = (1..HOST_CAP - 2).map(|n| format!("m1:mac-{n}\n")).collect();
-        std::fs::write(places.app_checkouts_file("demo", Lane::MAC), mac).unwrap();
-        for lane in [Lane::MAC, Lane::ANDROID] {
-            let dir = places.root.join("demo").join(lane.queue_dir_name());
-            std::fs::create_dir_all(&dir).unwrap();
-            let order: String = (1..=HOST_CAP).map(|n| format!("{n}-{round}\n")).collect();
-            std::fs::write(dir.join("order"), order).unwrap();
-        }
-        let start = std::sync::Barrier::new(2);
-        let grown: Vec<bool> = std::thread::scope(|scope| {
-            let threads: Vec<_> = [Lane::MAC, Lane::ANDROID]
-                .into_iter()
-                .map(|lane| {
-                    let start = &start;
-                    let at = world.at(lane);
-                    scope.spawn(move || {
-                        start.wait();
-                        grow(at, 0, NOW).unwrap()
-                    })
-                })
-                .collect();
-            threads.into_iter().map(|t| t.join().unwrap()).collect()
-        });
-        assert_eq!(
-            grown.iter().filter(|added| **added).count(),
-            1,
-            "round {round}: {grown:?}"
-        );
-        assert_eq!(checkouts_on(places, "m1").unwrap(), HOST_CAP);
-    }
+    let mac: String = (1..=6).map(|n| format!("m1:mac-{n}\n")).collect();
+    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), mac).unwrap();
+    let dir = places.root.join("demo/app-android.queue");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("order"), "1-1\n2-1\n").unwrap();
+    assert!(grow(world.at(Lane::ANDROID), 0, NOW).unwrap());
+    assert_eq!(world.entries(), ["m1:app-1", "m1:builds-android-1"]);
 }
 
 #[test]
@@ -484,31 +457,17 @@ fn a_lane_at_its_cap_adds_no_checkout_whether_or_not_agents_own_them() {
 }
 
 #[test]
-fn the_host_cap_and_this_macs_cap_count_the_checkouts_agents_own() {
-    let scratch_entries: String = (1..=HOST_CAP).map(|n| format!("m1:app-{n}\n")).collect();
-    let world = World::new("size-owned-host-cap", &scratch_entries);
-    let agent = crate::app_owner::tests::owner_in(&world.scratch, "agent");
-    {
-        let _guard = Queue::of(&world.places, "demo", Lane::ANDROID)
-            .guard()
-            .unwrap();
-        crate::app_owner::give(&world.places, "demo", Lane::ANDROID, &agent, "m1:app-1").unwrap();
-    }
-    assert_eq!(checkouts_on(&world.places, "m1").unwrap(), HOST_CAP);
-}
-
-#[test]
-fn this_mac_takes_no_checkout_past_the_lane_cap_or_its_own_cap() {
+fn this_mac_takes_no_checkout_past_the_lane_cap() {
     let local: String = (1..=LANE_CAP).map(|n| format!("app-{n}\n")).collect();
     let world = World::new("size-local-cap", &local);
-    let lack = local_cap_lack(&world.places, "demo", Lane::ANDROID)
+    let lack = lane_cap_lack(&world.places, "demo", Lane::ANDROID)
         .unwrap()
         .expect("the lane is at its cap");
     assert!(lack.contains("the most a lane has"), "{lack}");
     let fewer: String = (1..LANE_CAP).map(|n| format!("app-{n}\n")).collect();
     let world = World::new("size-local-room", &fewer);
     assert_eq!(
-        local_cap_lack(&world.places, "demo", Lane::ANDROID).unwrap(),
+        lane_cap_lack(&world.places, "demo", Lane::ANDROID).unwrap(),
         None
     );
 }
@@ -844,19 +803,20 @@ fn growth_picks_the_host_with_the_most_unreserved_cores() {
     );
 }
 
-/// On a tie of unreserved cores, growth puts the checkout on another host
-/// before this Mac, which is the person's own.
+/// Of two hosts with as many unreserved cores, growth puts the checkout on
+/// the one with more free disk left above the target.
 #[test]
-fn growth_picks_another_host_before_this_mac_on_a_tie() {
-    let here = Host::local();
+fn growth_picks_the_host_with_more_disk_on_a_tie_of_cores() {
+    let mut roomy = mac_probe(10, 0.0);
+    roomy.free_kib *= 2;
     let probes = [
-        (here.clone(), Ok(mac_probe(14, 0.0))),
-        (host_named("m1"), Ok(mac_probe(10, 0.0))),
+        (host_named("a"), Ok(mac_probe(10, 0.0))),
+        (host_named("b"), Ok(roomy)),
     ];
-    let free = [(here.name.clone(), 6), ("m1".to_string(), 6)];
+    let free = [("a".to_string(), 6), ("b".to_string(), 6)];
     let (fits, _) = fitting_hosts(Lane::MAC, &probes, judged(&free, &none_booked(&free)));
     let names: Vec<&str> = fits.iter().map(|fit| fit.host.name.as_str()).collect();
-    assert_eq!(names, ["m1", here.name.as_str()]);
+    assert_eq!(names, ["b", "a"]);
 }
 
 #[test]
@@ -1137,7 +1097,13 @@ fn three_lanes_that_add_at_once_add_one_checkout_when_the_disk_covers_one() {
         .map(|(lane, _)| lane)
         .collect();
     assert_eq!(added.len(), 1, "{grown:?}");
-    assert_eq!(checkouts_on(places, "m1").unwrap(), 1);
+    let on_m1 = places
+        .app_checkout_entries("demo")
+        .unwrap()
+        .iter()
+        .filter(|entry| crate::app_remote::host_of(entry) == "m1")
+        .count();
+    assert_eq!(on_m1, 1);
     let set = places.app_checkouts_recorded("demo", added[0]).unwrap();
     let AddedBy::Builds { why, .. } = &set[1].added_by else {
         panic!("builds added it: {set:?}");

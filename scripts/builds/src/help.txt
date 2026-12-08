@@ -620,8 +620,10 @@ that builds hands to no agent, one or more per lane. A lane (mac, ios,
 android) is the part of a repo's app builds that shares no build output with
 the others, with its own app checkouts and queue, so a Mac build and an
 Android build never wait on each other. builds adds app checkouts while builds
-wait in a lane's queue, on the host with the most unreserved cores (CORES;
-another Mac before this Mac on a tie). A build looks for room when it joins the
+wait in a lane's queue, on the build host with the most unreserved cores
+(CORES), and of those with as many, the one with the most free disk left above
+the removal target (below); this Mac takes one only when no host can. No count
+of the checkouts a host keeps stops it from taking one. A build looks for room when it joins the
 queue and again whenever a build's cores free up or a cleanup ends while it
 waits, so a lane adds a checkout when that room appears. builds adds a
 checkout on a host only when the host's free disk, less the size the new

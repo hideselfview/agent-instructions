@@ -9,9 +9,13 @@
 //! the reservation ledger's folder or the cleanup's folder changes: a build's
 //! cores freed, a cleanup ended (queue.rs `wait_for_turn_watching`). Only the
 //! first look may run the cleanup for this Mac's disk (`Cleaning`). `grow` adds one only while the queue has more waiting
-//! builds than the lane has checkouts: on the host with the most unreserved cores, of those
-//! with room for the lane's build step, disk room for the checkout (`DiskRoom`), and fewer than `HOST_CAP` app checkouts, while the
-//! lane has fewer than `LANE_CAP`. A host's unreserved cores are the ones no
+//! builds than the lane has checkouts: on the host with the most room, of
+//! those with room for the lane's build step and disk room for the checkout
+//! (`DiskRoom`), while the lane has fewer than `LANE_CAP`. A host's room is
+//! its unreserved cores, then on a tie the free disk it keeps above the
+//! target once its checkouts grow. This Mac, the person's own, takes one only
+//! when no host can (`grow_here`). No count of a host's checkouts limits it:
+//! a checkout no build holds takes only disk, which `DiskRoom` judges. A host's unreserved cores are the ones no
 //! cargo run or app build step has reserved (reservations.rs), the same cores
 //! that admit the work, never the cores its CPU left idle a moment ago or its
 //! load average: a host can look idle while its cores are all reserved, and
@@ -52,9 +56,9 @@
 //! every build's take of a lock (lock.rs), so two builds never add the same
 //! checkout and no build takes one that `relieve` is removing. An addition on a
 //! host also holds the host's guard (`Places::app_host_guard_file`) while it
-//! counts the host's checkouts and their bookings across repos and lanes and
-//! writes its own, so builds of two lanes never pass `HOST_CAP` or the disk
-//! target together. A build takes the
+//! counts the bookings of the host's checkouts across repos and lanes and
+//! writes its own, so builds of two lanes never pass the disk target
+//! together. A build takes the
 //! lane's guard first and the host's second, and nothing takes them the other
 //! way round, except on this Mac: an addition here holds this Mac's host guard
 //! from its count until the lane's set records the new checkout, taking the
@@ -83,11 +87,6 @@ use std::path::PathBuf;
 /// building, covered 97% of the minutes the mac lane had any and 90% of the
 /// android lane's.
 pub const LANE_CAP: usize = 4;
-
-/// The most app checkouts one host holds, across repos and lanes. On the same
-/// day, with each lane held to `LANE_CAP`, 6 builds at once covered 89% of
-/// the minutes either lane had any.
-pub const HOST_CAP: usize = 6;
 
 /// Whether a host must have unreserved cores for the lane's build step
 /// (reservations.rs) to take a new checkout.
@@ -118,6 +117,9 @@ struct Fit {
     probe: Probe,
     /// The cores of the host that no reservation holds.
     unreserved: u32,
+    /// The free disk the host keeps above the target once its booked
+    /// checkouts and this one grow (`DiskRoom::left_kib`).
+    left_kib: u64,
 }
 
 /// How long the removal record keeps a removal.
@@ -575,8 +577,8 @@ fn grow_by(at: RepoLane, target_kib: u64, now: i64, empty: bool) -> Result<Grew>
 
 /// Adds a checkout of <at>'s lane on <fit>'s host, which `fitting` says can
 /// take one, to <set> and records the set, under the host's guard, once the
-/// host's checkouts and their bookings, read again under the guard, leave it
-/// room under `HOST_CAP` and above <target_kib>; the caller holds the
+/// bookings of the host's checkouts, read again under the guard, leave it
+/// room above <target_kib>; the caller holds the
 /// lane's queue guard. <reason> and the time are what the record says. Returns
 /// the new entry and why builds added it, or why the host takes no more.
 fn add_on_host(
@@ -593,15 +595,9 @@ fn add_on_host(
         host,
         probe,
         unreserved,
+        ..
     } = fit;
     let _host_guard = queue::guard_at(&places.app_host_guard_file(&host.name))?;
-    let held = checkouts_on(places, &host.name)?;
-    if held >= HOST_CAP {
-        return Ok(Err(format!(
-            "{} holds {held} app checkouts, the most a host holds",
-            host.name
-        )));
-    }
     let disk = DiskRoom::read(
         places,
         (repo, lane),
@@ -654,8 +650,8 @@ fn announce_added(
 
 /// Makes sure <at>'s lane has a checkout on the host <name>, which a build
 /// that chose the host takes (`Where::On`): when the lane has none there,
-/// adds one on the same terms as `grow` (the host answers, it has disk room
-/// above <target_kib>, it holds fewer than `HOST_CAP` checkouts). Fails naming
+/// adds one on the same terms as `grow` (the host answers, it has unreserved
+/// cores and disk room above <target_kib>). Fails naming
 /// why when the host takes none, and for a host builds does not know.
 pub fn ensure_on(at: RepoLane, target_kib: u64, name: &str, now: i64) -> Result<()> {
     let RepoLane {
@@ -745,7 +741,7 @@ pub fn grow_here(
         repo,
         lane,
     } = at;
-    if let Some(lack) = local_cap_lack(places, repo, lane)? {
+    if let Some(lack) = lane_cap_lack(places, repo, lane)? {
         return Ok(Some(vec![lack]));
     }
     let local = host::Host::local();
@@ -794,7 +790,7 @@ pub fn grow_here(
         return Ok(Some(lacks));
     };
     let host_guard = queue::guard_at(&places.app_host_guard_file(&local.name))?;
-    if let Some(lack) = local_cap_lack(places, repo, lane)? {
+    if let Some(lack) = lane_cap_lack(places, repo, lane)? {
         return Ok(Some(vec![lack]));
     }
     let disk = DiskRoom::read(
@@ -825,21 +821,14 @@ pub fn grow_here(
     Ok(None)
 }
 
-/// Why this Mac may not take another checkout of <repo>'s <lane>: the lane has
-/// `LANE_CAP` checkouts or this Mac holds `HOST_CAP`, in both the checkouts
-/// that agents own counted. None when it may.
-pub fn local_cap_lack(places: &Places, repo: &str, lane: Lane) -> Result<Option<String>> {
+/// Why <repo>'s <lane> may not take another checkout: it has `LANE_CAP`,
+/// the checkouts that agents own counted. None when it may.
+pub fn lane_cap_lack(places: &Places, repo: &str, lane: Lane) -> Result<Option<String>> {
     let size = Queue::of(places, repo, lane).lane_size()?;
     if size >= LANE_CAP {
         return Ok(Some(format!(
             "{repo}'s {} lane has {size} app checkouts, those that agents own included, the most a lane has",
             lane.word()
-        )));
-    }
-    let held = checkouts_on(places, host::LOCAL)?;
-    if held >= HOST_CAP {
-        return Ok(Some(format!(
-            "this Mac holds {held} app checkouts, those that agents own included, the most a host holds"
         )));
     }
     Ok(None)
@@ -861,14 +850,14 @@ struct Judged<'a> {
     room: Room,
 }
 
-/// The hosts that may take a checkout of <lane>, the one with the most
-/// unreserved cores first, and another host before this Mac, which is the
-/// person's own, on a tie: of the hosts in <probes>, those that answer, take
+/// The hosts that may take a checkout of <lane>, the one with the most room
+/// first: the most unreserved cores, then the most free disk left above the
+/// target: of the hosts in <probes>, those that answer, take
 /// jobs, are Macs, are not in `refusing`, have
 /// `CHECKOUT_CORES` unreserved when
 /// `room` requires it, and have disk room for the checkout (`DiskRoom`).
-/// With them, what each other host lacks. The caller checks `HOST_CAP` and
-/// the disk room again under the host's guard.
+/// With them, what each other host lacks. The caller checks the disk room
+/// again under the host's guard.
 fn fitting_hosts(
     lane: Lane,
     probes: &[(Host, std::result::Result<Probe, String>)],
@@ -938,27 +927,12 @@ fn fitting_hosts(
                 host: host.clone(),
                 probe: probe.clone(),
                 unreserved: free,
+                left_kib: disk.left_kib().expect("`judge` passed the disk room"),
             });
         }
     }
-    fits.sort_by_key(|fit| std::cmp::Reverse((fit.unreserved, fit.host.name != host::LOCAL)));
+    fits.sort_by_key(|fit| std::cmp::Reverse((fit.unreserved, fit.left_kib)));
     (fits, lacks)
-}
-
-/// How many app checkouts of the pools, of every repo's lanes on the volume,
-/// are on <host>: the checkouts that agents own count for the disk they take
-/// (the free-space floor), and for nothing else, since a build runs in one
-/// only while its agent builds.
-fn checkouts_on(places: &Places, host_name: &str) -> Result<usize> {
-    let mut count = 0;
-    for repo in places.repo_folder_names()? {
-        count += places
-            .app_checkout_entries(&repo)?
-            .iter()
-            .filter(|entry| crate::app_remote::host_of(entry) == host_name)
-            .count();
-    }
-    Ok(count)
 }
 
 /// When a build last used <entry>, a checkout of <at>'s lane: the later of
