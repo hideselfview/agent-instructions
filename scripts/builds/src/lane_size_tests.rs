@@ -1044,7 +1044,7 @@ fn let_go(places: &Places, lane: Lane, entry: &str) {
 /// <entry> and let it go, so the checkout has grown.
 fn grew(places: &Places, lane: Lane, entry: &str) {
     let_go(places, lane, entry);
-    record_grown(places, "demo", lane, entry).unwrap();
+    end_booking(places, "demo", lane, entry).unwrap();
 }
 
 /// Records that the build folders of demo's checkout <name> on this Mac take
@@ -1073,11 +1073,13 @@ fn a_lanes_grown_size_is_the_most_a_grown_checkout_here_took() {
     for (name, gib) in [("app-1", 17), ("app-2", 19), ("app-3", 30)] {
         measured(places, name, gib * GIB);
     }
-    // app-3 has not grown, though a build that failed before its build
-    // steps finished let it go, and m1's checkout has no measure here.
+    // builds added app-3, and a build that failed before its build steps
+    // finished let it go, so it has not grown; m1's checkout has no measure
+    // here.
     for entry in ["app-1", "app-2", "m1:app-4"] {
         grew(places, Lane::ANDROID, entry);
     }
+    book(places, ("demo", Lane::ANDROID), "app-3", NOW).unwrap();
     let_go(places, Lane::ANDROID, "app-3");
     assert_eq!(grown_kib(places, "demo", Lane::ANDROID).unwrap(), 19 * GIB);
     assert_eq!(
@@ -1169,8 +1171,17 @@ fn a_checkout_added_at_one_reading_stays_at_the_next_once_it_has_grown() {
     world.host_has(10, 2.0, target + grows + GIB);
     assert!(grow(world.at(Lane::ANDROID), target, NOW).unwrap());
     assert_eq!(world.entries(), ["m1:app-1", "m1:builds-android-1"]);
+    assert_eq!(
+        booked_on(places, "m1").unwrap(),
+        Booked {
+            kib: grows,
+            checkouts: 1
+        },
+        "the new checkout books its size, and the person's checkout nothing"
+    );
     // Its first build's build steps filled it, and the build let it go.
     grew(places, Lane::ANDROID, "m1:builds-android-1");
+    assert_eq!(booked_on(places, "m1").unwrap(), Booked::default());
     world.host_has(10, 2.0, target + GIB);
     let host = crate::host::read_remote(places).unwrap().remove(0);
     let lines = relieve_host(places, &world.ssh, &host, (target, NOW), Run::Real).unwrap();

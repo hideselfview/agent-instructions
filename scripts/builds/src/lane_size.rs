@@ -150,27 +150,38 @@ pub fn checkout_kib(lane: Lane) -> u64 {
     }
 }
 
-/// Whether a build's build steps finished in <repo>'s <lane> checkout
-/// <entry> (`record_grown`), which filled its build folders. A build that
-/// failed before then leaves the checkout to grow in a later build.
-fn has_grown(places: &Places, repo: &str, lane: Lane, entry: &str) -> bool {
-    places.app_lock_grown_file(repo, lane, entry).exists()
+/// Whether <repo>'s <lane> checkout <entry> books its lane's grown size:
+/// builds added it (`book`), and no build's build steps have finished in it
+/// yet (`end_booking`). A build that failed before then leaves the checkout
+/// to grow in a later build, and a checkout a person added books nothing.
+fn is_booked(places: &Places, repo: &str, lane: Lane, entry: &str) -> bool {
+    places.app_lock_booked_file(repo, lane, entry).exists()
 }
 
-/// Records that a build's build steps finished in <repo>'s <lane> checkout
-/// <entry>, so it books no more disk (`booked_on`) and its size stands for
-/// the lane's (`grown_kib`). The record goes with the checkout's other lock
+/// Records that builds adds <repo>'s <lane> checkout <entry> at <now>, in
+/// seconds since 1970, while the addition holds the host's guard, so every
+/// addition that checks the host's disk room under that guard counts its
+/// grown size (`booked_on`).
+fn book(places: &Places, (repo, lane): (&str, Lane), entry: &str, now: i64) -> Result<()> {
+    let dir = places.app_locks_dir(repo, lane);
+    std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
+    crate::whole_file::write(
+        &places.app_lock_booked_file(repo, lane, entry),
+        now.to_string(),
+    )
+}
+
+/// Ends the booking of <repo>'s <lane> checkout <entry> once a build's build
+/// steps finished in it, which filled its build folders: the host's free
+/// disk counts it from then on, and its size stands for the lane's
+/// (`grown_kib`). The record also goes with the checkout's other lock
 /// records when builds removes it (`write_out`).
-pub fn record_grown(places: &Places, repo: &str, lane: Lane, entry: &str) -> Result<()> {
-    let file = places.app_lock_grown_file(repo, lane, entry);
-    if file.exists() {
-        return Ok(());
-    }
-    crate::whole_file::write(&file, crate::app_timing::now().to_string())
+pub fn end_booking(places: &Places, repo: &str, lane: Lane, entry: &str) -> Result<()> {
+    crate::whole_file::remove_if_present(&places.app_lock_booked_file(repo, lane, entry)).map(drop)
 }
 
 /// The disk a grown checkout of <repo>'s <lane> takes: the most that one of
-/// the lane's grown checkouts on this Mac (`has_grown`) took when the last
+/// the lane's checkouts on this Mac that book nothing (`is_booked`) took when the last
 /// command that wrote in it measured its build folders (sizes.rs), or
 /// `checkout_kib` while none has a measure. A checkout on a host builds the
 /// same lane's output, so the size stands for every host. A checkout cloned
@@ -179,7 +190,7 @@ pub fn record_grown(places: &Places, repo: &str, lane: Lane, entry: &str) -> Res
 pub fn grown_kib(places: &Places, repo: &str, lane: Lane) -> Result<u64> {
     let mut most: Option<u64> = None;
     for entry in places.app_checkouts_of(repo, lane)? {
-        if split(&entry).is_some() || !has_grown(places, repo, lane, &entry) {
+        if split(&entry).is_some() || is_booked(places, repo, lane, &entry) {
             continue;
         }
         let sizes = crate::sizes::read(places, &places.checkout_root(repo, &entry))?;
@@ -200,9 +211,9 @@ pub struct Booked {
 }
 
 /// What <host_name>'s app checkouts that have not grown yet book: each
-/// checkout there of every repo's lanes in which no build's build steps have
-/// finished (`has_grown`) books its lane's grown size (`grown_kib`), which
-/// such a build fills. The host's free disk already counts what the
+/// checkout there of every repo's lanes that builds added and in which no
+/// build's build steps have finished (`is_booked`) books its lane's grown
+/// size (`grown_kib`), which such a build fills. The host's free disk already counts what the
 /// checkout's builds wrote so far, so the booking is the most the checkout
 /// can still take.
 pub fn booked_on(places: &Places, host_name: &str) -> Result<Booked> {
@@ -214,7 +225,7 @@ pub fn booked_on(places: &Places, host_name: &str) -> Result<Booked> {
                 .into_iter()
                 .filter(|entry| {
                     crate::app_remote::host_of(entry) == host_name
-                        && !has_grown(places, &repo, lane, entry)
+                        && is_booked(places, &repo, lane, entry)
                 })
                 .count();
             if young > 0 {
@@ -567,6 +578,9 @@ fn add_on_host(
         why: why.clone(),
     };
     set.push(AppCheckout::new(&entry, added_by)?);
+    // Booked first: a booking whose checkout the set never names counts
+    // nothing, since `booked_on` reads the sets.
+    book(places, (repo, lane), &entry, now)?;
     places.write_app_checkouts(repo, lane, set)?;
     Ok(Ok((entry, why)))
 }
@@ -733,7 +747,7 @@ pub fn grow_here(
     else {
         return Ok(Some(lacks));
     };
-    let _host_guard = queue::guard_at(&places.app_host_guard_file(&local.name))?;
+    let host_guard = queue::guard_at(&places.app_host_guard_file(&local.name))?;
     if let Some(lack) = local_cap_lack(places, repo, lane)? {
         return Ok(Some(vec![lack]));
     }
@@ -755,6 +769,8 @@ pub fn grow_here(
         at: now,
         why: why.clone(),
     })?;
+    book(places, (repo, lane), &entry, now)?;
+    drop(host_guard);
     queue::repoint(places, repo, lane)?;
     note(format!(
         "builds added {entry} to {repo}'s {} app checkouts on this Mac: {why}",
@@ -991,7 +1007,7 @@ pub fn require_in_set(places: &Places, repo: &str, lane: Lane, entry: &str) -> R
 
 /// Takes the checkout that <lock> locks out of <repo>'s <lane> set, under the
 /// lane's queue guard, and deletes its lock file and the records beside it
-/// (its last holder's run, when that holder let it go, and that it grew). With <removal>,
+/// (its last holder's run, when that holder let it go, and its booking). With <removal>,
 /// builds removed the checkout, which it added on a host: the lane's removal
 /// record gets the line, and the folder here that holds the checkout's copied
 /// results goes too. Then it tells the builds in the lane's queue to read the
@@ -1058,7 +1074,7 @@ fn write_out(
         places.app_lock_file(repo, lane, entry),
         places.app_lock_run_file(repo, lane, entry),
         places.app_lock_ended_file(repo, lane, entry),
-        places.app_lock_grown_file(repo, lane, entry),
+        places.app_lock_booked_file(repo, lane, entry),
     ] {
         match std::fs::remove_file(&file) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {

@@ -604,8 +604,8 @@ another Mac before this Mac on a tie). A build looks for room when it joins the
 queue and again whenever a build's cores free up or a cleanup ends while it
 waits, so a lane adds a checkout when that room appears. builds adds a
 checkout on a host only when the host's free disk, less the size the new
-checkout grows to and less the size of each checkout there in which no
-build's build steps have finished yet, stays at or above the floor plus 20
+checkout grows to and less the size of each checkout that builds added there
+and in which no build's build steps have finished yet, stays at or above the floor plus 20
 GiB (DISK). A checkout's size is the most that a grown checkout of its lane
 on this Mac took when builds last measured it. Several adds in the same minute count each other's
 checkouts, and each checkout's line in `builds queue` says what the add

@@ -3660,7 +3660,7 @@ impl<'a> LaneBuild<'a> {
                     steps,
                 }
                 .write(built_file)?;
-                crate::lane_size::record_grown(self.places, self.repo, self.lane, &held.checkout)?;
+                crate::lane_size::end_booking(self.places, self.repo, self.lane, &held.checkout)?;
             }
             if ended == Ended::Finished {
                 ended = site.run_steps(held, &tests, &with(&results), &mut timing.steps)?;
