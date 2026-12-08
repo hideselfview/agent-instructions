@@ -1545,6 +1545,11 @@ fn an_install_that_changes_the_format_lets_running_and_queued_app_builds_finish(
     let running_use = app_build_use(&places, 61);
     let running = take(&places, &crate::testing::no_ssh(), "demo", Lane::MAC).unwrap();
     let queued_use = app_build_use(&places, 62);
+    let queue = Queue::of(&places, "demo", Lane::MAC);
+    // Before the queued build starts, so its ticket's change is seen.
+    let joined =
+        crate::lock_wake::Change::start(&places.root.join("demo").join(Lane::MAC.queue_dir_name()))
+            .unwrap();
     let (said, heard) = channel();
     let queued = {
         let places = places.clone();
@@ -1555,7 +1560,16 @@ fn an_install_that_changes_the_format_lets_running_and_queued_app_builds_finish(
             drop(queued_use);
         })
     };
-    until_tickets(&Queue::of(&places, "demo", Lane::MAC), 2);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while queue.order().unwrap().len() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "the queued app build never joined the line"
+        );
+        joined
+            .wait(&[], "the queued app build", &|| false, Some(deadline))
+            .unwrap();
+    }
     let (told, install_said) = channel();
     let install = {
         let places = places.clone();
