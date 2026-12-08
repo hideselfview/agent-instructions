@@ -37,7 +37,7 @@ pub fn macos_package(args: &[String], checkout: &Checkout, dir: &Path) -> Result
 }
 
 /// The packages cargo's own arguments name (those before any `--`).
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Selection {
     /// Those `-p` and `--package` name (`cargo_run_crate::named`).
     named: Vec<String>,
@@ -46,21 +46,18 @@ struct Selection {
 }
 
 fn selection(args: &[String]) -> Selection {
-    let mut selected = Selection {
+    Selection {
         named: crate::cargo_run_crate::named(args),
-        ..Selection::default()
-    };
-    let mut words = args.iter().take_while(|arg| *arg != "--");
-    while let Some(word) = words.next() {
-        match word.as_str() {
-            "--exclude" => selected.excluded.extend(words.next().cloned()),
-            "--workspace" | "--all" => selected.workspace = true,
-            other => selected
-                .excluded
-                .extend(other.strip_prefix("--exclude=").map(str::to_string)),
-        }
+        workspace: args
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--workspace" || arg == "--all"),
+        excluded: crate::cargo_run::flag_values(args, "--exclude")
+            .into_iter()
+            .flatten()
+            .map(str::to_string)
+            .collect(),
     }
-    selected
 }
 
 /// Does the package spec <spec> (`bae-util`, `bae-util@0.1.0`, `bae-*`)
