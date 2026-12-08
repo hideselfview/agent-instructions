@@ -1631,6 +1631,51 @@ mod tests {
         assert!(hook_runs(&conn, "/d/bae", 100, &path).unwrap().is_empty());
     }
 
+    /// A run's cores cap cargo's jobs and its test programs' threads, and
+    /// reach the commands below it in `BUILDS_CORES`; test threads that the
+    /// caller set stay as the caller set them.
+    #[test]
+    fn a_runs_cores_cap_cargos_jobs_and_its_test_threads() {
+        let setup = |caller: &[(&str, &str)]| {
+            let caller: Vec<(String, std::ffi::OsString)> = caller
+                .iter()
+                .map(|(name, value)| (name.to_string(), (*value).into()))
+                .collect();
+            CargoSetup {
+                config: Vec::new(),
+                linker: Vec::new(),
+                wrapper: None,
+                workspace_wrapper: None,
+                runner: None,
+                variables: Vec::new(),
+            }
+            .with_reservation(&Reserved::Inherited(3), &|name| {
+                caller
+                    .iter()
+                    .find(|(set, _)| set == name)
+                    .map(|(_, value)| value.clone())
+            })
+        };
+        let plain = setup(&[]);
+        assert_eq!(plain.config, ["--config", "build.jobs=3"]);
+        assert_eq!(
+            plain.variables,
+            [
+                ("RUST_TEST_THREADS", "3".to_string()),
+                ("NEXTEST_TEST_THREADS", "3".to_string()),
+                (crate::reservations::VARIABLE, "3".to_string()),
+            ]
+        );
+        let set = setup(&[("RUST_TEST_THREADS", "1")]);
+        assert_eq!(
+            set.variables,
+            [
+                ("NEXTEST_TEST_THREADS", "3".to_string()),
+                (crate::reservations::VARIABLE, "3".to_string()),
+            ]
+        );
+    }
+
     /// A run books the cores its kind's measured runs kept busy, unless the
     /// caller passed `--cores`; a kind with no measured run books its line's
     /// number.
