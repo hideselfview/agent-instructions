@@ -37,3 +37,65 @@ fn a_hosts_background_is_its_cpu_use_less_the_recorded_jobs_there() {
         [(5_000, 1.0), (15_000, 3.0), (25_000, 0.0)]
     );
 }
+
+/// Every file under <dir>, with a digest of its bytes and its modification
+/// time, but SQLite's shared-memory and log files of a store, which every
+/// reader of the store writes.
+fn files_under(
+    dir: &std::path::Path,
+) -> BTreeMap<std::path::PathBuf, (u64, std::time::SystemTime)> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.to_string_lossy();
+            if path.is_dir() {
+                folders.push(path);
+            } else if !name.ends_with("-shm") && !name.ends_with("-wal") {
+                let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+                let mut digest = std::hash::DefaultHasher::new();
+                std::hash::Hash::hash(&std::fs::read(&path).unwrap(), &mut digest);
+                let digest = std::hash::Hasher::finish(&digest);
+                found.insert(path.clone(), (digest, modified));
+            }
+        }
+    }
+    found
+}
+
+/// A replay reads copies of the stores and takes no use of the install: it
+/// leaves every file of the live state as it was, the install's format file
+/// among them, adds none, and deletes its copies when it ends.
+#[test]
+fn a_replay_leaves_every_live_file_as_it_was() {
+    let scratch = crate::testing::Scratch::new("replay-live-files");
+    let places = scratch.places();
+    let store = places.lists.join("demo");
+    std::fs::create_dir_all(&store).unwrap();
+    let at = crate::text::local_minute_epoch("2026-12-07 10:30").unwrap();
+    crate::db::open(&store.join(crate::db::DATABASE), crate::db::Make::Allowed)
+        .unwrap()
+        .execute(
+            "INSERT INTO host_cpu_sample (host, at, used_percent) VALUES ('local', ?1, 20)",
+            [at],
+        )
+        .unwrap();
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    crate::install_gate::stamp_this_format(&places).unwrap();
+    let command = crate::command::Command::Replay;
+    assert_eq!(command.stores(), crate::install_gate::Stores::Storeless);
+    assert!(!command.reads_state());
+    let system = scratch.system();
+    let before = files_under(&scratch.dir);
+    let args: Vec<String> = ["--since", "2026-12-07 10:00", "--until", "2026-12-07 11:00"]
+        .map(String::from)
+        .to_vec();
+    cmd_replay(
+        &places,
+        &system,
+        &crate::args::Args::of(command, &args).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(files_under(&scratch.dir), before);
+}

@@ -140,9 +140,11 @@ fn cargo_hosts(subcommand: &str, checkout: &Checkout, hosts: &[String]) -> Resul
 }
 
 /// Reads the record of the span from <since> to <until> (seconds since
-/// 1970) in every store of <places>, for <hosts>, the names of the hosts.
+/// 1970) in <stores>, the databases of the projects' stores, for <hosts>, the
+/// names of the hosts, with the repos and hosts of <places>.
 pub fn read(
     places: &crate::places::Places,
+    stores: &[PathBuf],
     (since, until): (i64, i64),
     hosts: &[String],
 ) -> Result<Record> {
@@ -153,15 +155,12 @@ pub fn read(
         .iter()
         .map(|host| Ok((host.clone(), crate::host::keeps_simulators(places, host)?)))
         .collect::<Result<_>>()?;
-    for (store, path) in crate::lists::store::database_paths(places)?
-        .into_iter()
-        .enumerate()
-    {
-        let Some(db) = crate::db::open_reader(&path)? else {
+    for (store, path) in stores.iter().enumerate() {
+        let Some(db) = crate::db::open_reader(path)? else {
             continue;
         };
         read_cargo(
-            (&db, &path),
+            (&db, path),
             (since, until),
             places,
             hosts,
@@ -169,14 +168,14 @@ pub fn read(
             &mut record,
         )?;
         read_steps(
-            (&db, &path),
+            (&db, path),
             store,
             (since, until),
             (places, &keeps),
             &mut configs,
             &mut record,
         )?;
-        read_measured((&db, &path), until, &mut record)?;
+        read_measured((&db, path), until, &mut record)?;
         let what = || format!("reading {}", path.display());
         let mut statement = db
             .prepare(

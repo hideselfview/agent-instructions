@@ -67,25 +67,25 @@ impl Default for Warm {
 }
 
 /// The databases of every project's store that exist.
-fn stores(places: &Places) -> Result<Vec<PathBuf>> {
+pub fn stores(places: &Places) -> Result<Vec<PathBuf>> {
     Ok(crate::lists::store::database_paths(places)?
         .into_iter()
         .filter(|path| path.is_file())
         .collect())
 }
 
-/// The rows that <query> returns from every store, with <params>, each with
-/// its time first; the latest `RECENT` of all.
+/// The rows that <query> returns from each of <stores>, with <params>, each
+/// with its time first; the latest `RECENT` of all.
 fn latest<T>(
-    places: &Places,
+    stores: &[PathBuf],
     query: &str,
     params: &[&dyn rusqlite::ToSql],
     row: impl Fn(&rusqlite::Row) -> rusqlite::Result<(i64, T)>,
 ) -> Result<Vec<T>> {
     use crate::db::Sql;
     let mut found: Vec<(i64, T)> = Vec::new();
-    for path in stores(places)? {
-        let Some(db) = crate::db::open_reader(&path)? else {
+    for path in stores {
+        let Some(db) = crate::db::open_reader(path)? else {
             continue;
         };
         let rows: Vec<(i64, T)> = db
@@ -107,7 +107,7 @@ fn latest<T>(
 /// or `by_hand` when they have none.
 pub fn step(places: &Places, repo: &str, work: &str, job: Job) -> Result<u64> {
     let own = latest(
-        places,
+        &stores(places)?,
         &format!(
             "SELECT r.started_at, u.peak_bytes, u.device_peak_bytes, u.gradle_peak_bytes
              FROM app_build_step_usage u
@@ -165,7 +165,7 @@ pub struct Busy {
 /// measured runs (`Busy`). None when no such step has a measured run.
 pub fn busy(places: &Places, repo: &str, work: &str) -> Result<Option<Busy>> {
     let kept = latest(
-        places,
+        &stores(places)?,
         &format!(
             "SELECT r.started_at, u.cpu_ms, s.wall_ms
              FROM app_build_step_usage u
@@ -187,7 +187,7 @@ pub fn busy(places: &Places, repo: &str, work: &str) -> Result<Option<Busy>> {
 /// (cargo_run_usage.sql). None when no such run has a measured use.
 pub fn cargo_busy(places: &Places, repo: &str, kind: &str) -> Result<Option<Busy>> {
     let kept = latest(
-        places,
+        &stores(places)?,
         &format!(
             "SELECT r.started_at, u.cpu_ms, u.wall_ms
              FROM builds_cargo_run_usage u
@@ -232,12 +232,12 @@ impl Busy {
 }
 
 /// The memory each warm thing of <host> books: the most each used in the
-/// latest measured steps on the host that used it, or its `Default` size
-/// when no step measured it there.
-pub fn warm(places: &Places, host: &str) -> Result<Warm> {
+/// latest measured steps of <stores> on the host that used it, or its
+/// `Default` size when no step measured it there.
+pub fn warm(stores: &[PathBuf], host: &str) -> Result<Warm> {
     let read = |column: &str| -> Result<Option<u64>> {
         let sizes = latest(
-            places,
+            stores,
             &format!(
                 "SELECT r.started_at, u.{column}
                  FROM app_build_step_usage u

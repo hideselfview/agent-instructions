@@ -1702,7 +1702,7 @@ impl HostMemory {
     ) -> Result<HostMemory> {
         Ok(HostMemory {
             measured: crate::host_room::of(places, ssh, host)?,
-            warm: crate::bookings::warm(places, &host.name)?,
+            warm: crate::bookings::warm(&crate::bookings::stores(places)?, &host.name)?,
         })
     }
 }

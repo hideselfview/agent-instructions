@@ -82,7 +82,10 @@ fn a_step_and_a_host_with_no_record_book_the_sizes_measured_by_hand() {
         step(&places, "bae", "shots ios", Job::Simulator).unwrap(),
         by_hand(Job::Simulator)
     );
-    assert_eq!(warm(&places, "m1").unwrap(), Warm::default());
+    assert_eq!(
+        warm(&stores(&places).unwrap(), "m1").unwrap(),
+        Warm::default()
+    );
 }
 
 /// A step books the most its own processes used in the recorded runs of its
@@ -113,7 +116,7 @@ fn bookings_are_the_most_each_used_in_the_records() {
         7 * GB
     );
     assert_eq!(
-        warm(&places, "m1").unwrap(),
+        warm(&stores(&places).unwrap(), "m1").unwrap(),
         Warm {
             device_running: 6 * GB,
             gradle: 2 * GB,

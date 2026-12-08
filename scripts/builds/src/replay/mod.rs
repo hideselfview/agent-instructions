@@ -13,11 +13,16 @@
 //! at each CPU sample is the share of its cores in use then less what the
 //! recorded jobs that ran there then kept busy (`background`).
 //!
+//! The replay reads copies of the stores that it makes and deletes
+//! (replay/copies.rs), and takes no use of the install, so it writes none of
+//! the live install's files.
+//!
 //! The replay compares itself with the record (`Calibration`): each host's
 //! CPU use in each quarter hour, and the waits of the jobs whose record
 //! says how long they waited. Until those agree, its figures for any other
 //! rule say little.
 
+mod copies;
 mod record;
 mod sim;
 
@@ -95,10 +100,14 @@ pub fn cmd_replay(
     let ssh = system.ssh(&places.root);
     let known = crate::host::all(places)?;
     let names: Vec<String> = known.iter().map(|host| host.name.clone()).collect();
-    let record = record::read(places, (since, until), &names)?;
+    let copies = copies::Copies::take(places)?;
+    let record = record::read(places, &copies.stores, (since, until), &names)?;
     let mut hosts = Vec::new();
     for host in &known {
-        let memory = crate::reservations::HostMemory::of(places, &ssh, host)?;
+        let memory = crate::reservations::HostMemory {
+            measured: crate::host_room::of(places, &ssh, host)?,
+            warm: crate::bookings::warm(&copies.stores, &host.name)?,
+        };
         let display = crate::cargo_place::display_of(places, &ssh, host)?;
         let devices = &memory.measured.devices;
         let idle_device = match devices.len() {

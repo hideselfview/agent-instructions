@@ -779,6 +779,15 @@ fn connect_read_only(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Writes a copy of the database at <from>, at whatever schema it has, to
+/// <to>, a path where no file is, through a read-only connection to <from>.
+pub fn copy_store(from: &Path, to: &Path) -> Result<()> {
+    let conn = connect_read_only(from)?;
+    conn.execute("VACUUM INTO ?1", [to.to_string_lossy()])
+        .context(|| format!("copying {} to {}", from.display(), to.display()))?;
+    Ok(())
+}
+
 fn open_read_only(path: &Path) -> Result<Option<Connection>> {
     let conn = connect_read_only(path)?;
     let found = stamp_of(&conn, path)?;

@@ -309,7 +309,10 @@ The spec uses these words:
   reservation follows the cores its processes keep busy, interval by interval.
   The replay ends with a table of each rule's waits, the longest wait of one
   job, each host's CPU use while work waited for it, slowdown and last end. A
-  replay changes no rule that builds runs.
+  replay changes no rule that builds runs. A replay reads copies of the stores,
+  which it moves to its own schema and deletes when it ends, and takes no use of
+  the install, so it writes none of the install's files, and a builds of another
+  schema or state format replays the live record.
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build

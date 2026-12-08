@@ -1199,8 +1199,8 @@ pub fn waiting(places: &Places) -> Result<InstallRead> {
 /// How a command uses the stores (install_gate.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stores {
-    /// It takes no use of the stores: install, which migrates them, and the
-    /// commands that read none.
+    /// It takes no use of the stores: install, which migrates them, the
+    /// commands that read none, and a replay, which reads copies of them.
     Storeless,
     /// It takes a use for each store connection it opens.
     PerConnection,
@@ -1249,7 +1249,6 @@ impl crate::command::Command {
                 | AppCheckout(_)
                 | Host(_)
                 | Remote(remote::Run | remote::Step)
-                | Replay
         )
     }
 
@@ -1270,7 +1269,9 @@ impl crate::command::Command {
             | Host(host::SetupHere | host::MemoryHere)
             | Dashboard(dashboard::Serve | dashboard::Stage)
             | Shots(shots::Checker)
-            | Web(web::Picture) => Stores::Storeless,
+            | Web(web::Picture)
+            // A replay reads copies of the stores (replay/copies.rs).
+            | Replay => Stores::Storeless,
             // A hook run records its run once its checks end (hook_stats.rs).
             // A review records what the reviewers answered once they answer
             // (review/mod.rs).
@@ -1306,7 +1307,6 @@ impl crate::command::Command {
             | Health
             | InstallHook
             | Waits
-            | Replay
             | Land
             | Next
             | Agent(agent::Run | agent::Resume | agent::List | agent::Show | agent::Record)

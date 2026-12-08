@@ -1660,8 +1660,11 @@ replay gives: the share of its cores in use while work waited for it, the time
 its jobs waited, the time jobs waited for it by reason (cores, memory, windows,
 gradle, device, line, lock or paused, as builds records each wait), how much
 longer crowding made their CPU work take, and when its last job ended. builds
-reads each host's cores and memory now. A replay changes nothing that builds
-runs.
+reads each host's cores and memory now. A replay reads copies of the stores,
+which it moves to its own schema and deletes when it ends, and takes no use of
+the install, so it writes none of the install's files and changes nothing that
+builds runs; a builds of another schema or state format replays the live
+record.
 
   {replay}
       Replays the span under each rule that --rule names, or under live
