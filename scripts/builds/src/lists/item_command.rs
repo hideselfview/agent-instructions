@@ -650,14 +650,9 @@ pub fn scratch_words(keeping: &[Keeping]) -> String {
         .filter(|keeping| !keeping.scratch_boards.is_empty())
         .map(|keeping| {
             format!(
-                "; {} has {}, which no commit holds: {}",
+                "; {} has {}",
                 keeping.work.worktree,
-                crate::text::counted(
-                    keeping.scratch_boards.len(),
-                    "scratch board",
-                    "scratch boards"
-                ),
-                keeping.scratch_boards.join(", ")
+                crate::unlanded::scratch_board_words(&keeping.scratch_boards)
             )
         })
         .collect()

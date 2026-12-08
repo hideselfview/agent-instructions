@@ -125,9 +125,9 @@ fn discard_worktree(
                 .try_for_each(|branch| delete_branch(&checkout.main, branch))
         })
         .and_then(|()| {
-            held.scratch_boards
-                .iter()
-                .try_for_each(|path| remove_file(&checkout.top.join(path)))
+            held.scratch_boards.iter().try_for_each(|path| {
+                crate::whole_file::remove_if_present(&checkout.top.join(path)).map(drop)
+            })
         })
         .and_then(|()| crate::claim::forget(checkout).map(drop))
         .map_err(|error| rerun(error, &format!("builds discard {top} --why WHY")))?;
@@ -192,16 +192,6 @@ fn discard_branch(
     })?;
     note(format!("threw away the branch {branch} of {repo}"));
     Ok(())
-}
-
-/// Deletes the file at <path>; a file already gone, as after an earlier run
-/// of the same discard, is no error.
-pub fn remove_file(path: &Path) -> Result<()> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => fail!("deleting {}: {error}", path.display()),
-    }
 }
 
 /// One line for each commit of <commits> on <on>, with its full id, which git

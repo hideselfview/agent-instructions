@@ -244,6 +244,16 @@ pub fn scratch_boards(top: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+/// <paths>, the paths of scratch boards' files, as a refusal or a stop note
+/// names them: their count, and each path.
+pub fn scratch_board_words(paths: &[String]) -> String {
+    format!(
+        "{}, which no commit holds: {}",
+        crate::text::counted(paths.len(), "scratch board", "scratch boards"),
+        paths.join(", ")
+    )
+}
+
 /// What release says of the branches that hold copies of the worktree's
 /// commits: empty when none does.
 pub fn copies_words(branches: &BTreeSet<String>) -> String {
@@ -295,11 +305,7 @@ pub fn refusal(what: &str, top: &Path, held: &Held) -> String {
         ));
     }
     if !held.scratch_boards.is_empty() {
-        lines.push(format!(
-            "  {}, which no commit holds: {}",
-            crate::text::counted(held.scratch_boards.len(), "scratch board", "scratch boards"),
-            held.scratch_boards.join(", ")
-        ));
+        lines.push(format!("  {}", scratch_board_words(&held.scratch_boards)));
     }
     if !held.committing.is_empty() {
         lines.push(format!(
