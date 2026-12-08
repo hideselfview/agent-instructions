@@ -55,9 +55,11 @@ impl From<boards::Error> for Fail {
 /// own code, or 128 plus the signal that ended it.
 pub fn exit_code(status: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
-    status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+    status.code().unwrap_or_else(|| {
+        128 + status
+            .signal()
+            .expect("a status with no exit code has a signal")
+    })
 }
 
 /// Is <error> what reading a path gives when the path does not exist: it, or

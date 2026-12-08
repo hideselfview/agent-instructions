@@ -97,10 +97,13 @@ impl HeldConnection {
 
 impl Drop for HeldConnection {
     /// Ends the connection: closing its input releases what the host holds,
-    /// and killing ssh ends the connection if that does not.
+    /// and ending ssh ends the connection if that does not. SIGTERM, not a
+    /// kill: the child may be the process that holds ssh's session slot
+    /// (ssh_sessions.rs), which passes SIGTERM on to ssh and waits for it.
     fn drop(&mut self) {
         drop(self.child.stdin.take());
-        let _ = self.child.kill();
+        // SAFETY: kill(2) takes any pid and signal.
+        unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) };
         let _ = self.child.wait();
     }
 }

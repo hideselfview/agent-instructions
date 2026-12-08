@@ -504,9 +504,35 @@ impl HostBusy {
 }
 
 /// The start time of each process that still runs, by the host's clock.
-fn live_starts(ssh: &Ssh, host: &Host) -> Result<HashMap<i32, i64>, String> {
+/// The lines ssh printed when the host refused a session go to <ssh_refused>
+/// and out of the failure text.
+fn live_starts(
+    ssh: &Ssh,
+    host: &Host,
+    ssh_refused: &mut Option<String>,
+) -> Result<HashMap<i32, i64>, String> {
     let what = format!("process lifetimes on {}", crate::host::place(&host.name));
-    let listing = crate::host::output_at(ssh, host, &crate::host_scan::timed_ps_script(), &what)?;
+    let output = command_output(
+        command_at(
+            ssh,
+            host,
+            &crate::host_scan::timed_ps_script(),
+            crate::host::Terminal::None,
+        )
+        .map_err(crate::fail::Fail::text)?,
+        &what,
+    )?;
+    let (refused, rest) =
+        crate::ssh_sessions::split_refused(&String::from_utf8_lossy(&output.stderr));
+    *ssh_refused = ssh_refused.take().or(refused);
+    if !output.status.success() {
+        return Err(format!(
+            "{what} failed ({}): {}",
+            output.status,
+            rest.trim()
+        ));
+    }
+    let listing = String::from_utf8_lossy(&output.stdout);
     let (_, at, rows) =
         crate::host_scan::timed_rows(&listing).map_err(|error| format!("{what}: {error}"))?;
     Ok(rows
@@ -540,11 +566,8 @@ fn folders_on(
     let folders = parse_lsof(&String::from_utf8_lossy(&output.stdout));
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stderr = stderr.trim();
-    let (refused, rest): (Vec<&str>, Vec<&str>) = stderr
-        .lines()
-        .partition(|line| line.contains(crate::ssh_sessions::REFUSED));
-    *ssh_refused = (!refused.is_empty()).then(|| refused.join("; "));
-    let rest = rest.join("\n");
+    let (refused, rest) = crate::ssh_sessions::split_refused(stderr);
+    *ssh_refused = refused.or(ssh_refused.take());
     let rest = rest.trim();
     let diagnostic = (!rest.is_empty()).then(|| format!("{what} wrote: {rest}"));
     if output.status.success()
@@ -639,7 +662,7 @@ fn read_activity(
                 if !unplaced.is_empty() {
                     // lsof can omit a living process whose working folder
                     // it cannot see. Recheck only the unplaced rows' lifetimes.
-                    match live_starts(ssh, host) {
+                    match live_starts(ssh, host, ssh_refused) {
                         Ok(live) => {
                             let mut without_folder = Vec::new();
                             rows.to_mut().retain(|row| {

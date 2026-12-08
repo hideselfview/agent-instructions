@@ -70,10 +70,7 @@ pub fn parse_limit(sshd_config: &str) -> Option<usize> {
 fn key(target: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(target.as_bytes());
-    digest[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::text::hex(&digest[..8])
 }
 
 /// The command line word that makes builds hold a session slot while it runs
@@ -95,9 +92,7 @@ impl Slot {
     /// locked descriptor; this process drops its copy with the command.
     pub fn hold_for(self, ssh: &Command) -> Result<Command> {
         use std::os::unix::process::CommandExt;
-        let builds =
-            std::env::current_exe().context(|| "finding the builds program".to_string())?;
-        let mut command = Command::new(builds);
+        let mut command = Command::new(crate::this_program()?);
         command
             .arg(COMMAND)
             .arg(ssh.get_program())
@@ -145,10 +140,7 @@ pub fn run_holding(program: &OsStr, args: &[OsString]) -> Result<i32> {
     let status = child
         .wait()
         .context(|| format!("waiting for {}", program.to_string_lossy()))?;
-    Ok(status.code().unwrap_or_else(|| {
-        use std::os::unix::process::ExitStatusExt;
-        128 + status.signal().unwrap_or(0)
-    }))
+    Ok(crate::fail::exit_code(status))
 }
 
 /// The lowest free session slot of the host at <target>, whose slot files are
@@ -181,23 +173,21 @@ fn limit_file(folder: &Path, target: &str) -> PathBuf {
     folder.join(format!("{}.max-sessions", key(target)))
 }
 
-/// The limit recorded for the host at <target>: None when builds recorded
-/// none, and a failure when the record cannot be read or is no number.
+/// The limit recorded for the host at <target>, if builds recorded one; a
+/// record that cannot be read or is no number fails.
 pub fn recorded_limit(folder: &Path, target: &str) -> Result<Option<usize>> {
-    let file = limit_file(folder, target);
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => crate::fail!("reading {}: {error}", file.display()),
-    };
-    match text.trim().parse() {
-        Ok(limit) => Ok(Some(limit)),
-        Err(_) => crate::fail!(
-            "{} holds {:?}, which is no number",
-            file.display(),
-            text.trim()
-        ),
-    }
+    crate::readings_file::read_value(&limit_file(folder, target))
+}
+
+/// <stderr> without the lines ssh printed when a host refused a session, and
+/// those lines joined, when there are any.
+pub fn split_refused(stderr: &str) -> (Option<String>, String) {
+    let (refused, rest): (Vec<&str>, Vec<&str>) =
+        stderr.lines().partition(|line| line.contains(REFUSED));
+    (
+        (!refused.is_empty()).then(|| refused.join("; ")),
+        rest.join("\n"),
+    )
 }
 
 /// Records <limit> for the host at <target>, whole.
