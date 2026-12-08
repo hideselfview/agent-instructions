@@ -553,10 +553,14 @@ type Held = (Option<install_gate::Use>, Option<install_gate::Use>);
 
 fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
     let stores = command.stores();
-    if stores == Stores::Storeless || std::env::var_os(install_gate::VARIABLE).is_some() {
+    if stores == Stores::Storeless {
         return Ok((None, None));
     }
     let places = Places::from_env()?;
+    db::learn_installed_program(&places.home)?;
+    if std::env::var_os(install_gate::VARIABLE).is_some() {
+        return Ok((None, None));
+    }
     let pid = std::process::id();
     let (what, since) = (args.join(" "), text::clock());
     // An app build, its waits in the queue included, holds an app build's

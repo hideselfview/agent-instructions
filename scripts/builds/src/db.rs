@@ -615,18 +615,26 @@ pub fn stamp_at(path: &Path) -> Result<i64> {
     stamp_of(&connect_read_only(path)?, path)
 }
 
-/// Whether the running program is the installed builds, `~/.local/bin/builds`
-/// (install.rs): a worktree's debug build opens the live stores too, and must
-/// not move them to a schema that may never land.
-fn is_installed_program() -> bool {
-    let (Some(home), Ok(me)) = (std::env::var_os("HOME"), std::env::current_exe()) else {
-        return false;
+/// Whether the running program is the installed builds, which
+/// `learn_installed_program` set: a worktree's debug build opens the live
+/// stores too, and must not move them to a schema that may never land. A
+/// process that learned nothing is not the installed builds.
+static INSTALLED_PROGRAM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Learns whether the running program is the one at `~/.local/bin/builds`
+/// under <home>. Fails when it cannot find its own path, or when the
+/// installed one exists and cannot be read; an absent one means it is not.
+pub fn learn_installed_program(home: &Path) -> Result<()> {
+    let me = std::env::current_exe().context(|| "finding this program".to_string())?;
+    let me = std::fs::canonicalize(&me).context(|| format!("resolving {}", me.display()))?;
+    let installed = crate::links::path(home, "builds");
+    let is_installed = match std::fs::canonicalize(&installed) {
+        Ok(installed) => me == installed,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => fail!("resolving {}: {error}", installed.display()),
     };
-    let installed = crate::links::path(Path::new(&home), "builds");
-    match (std::fs::canonicalize(me), std::fs::canonicalize(installed)) {
-        (Ok(me), Ok(installed)) => me == installed,
-        _ => false,
-    }
+    let _ = INSTALLED_PROGRAM.set(is_installed);
+    Ok(())
 }
 
 /// The stamp of <conn>, the store at <path>, after the installed builds moved
@@ -635,7 +643,12 @@ fn is_installed_program() -> bool {
 /// ran past an install that only added made such a store, and the move is one
 /// transaction that does nothing when another process moved the store first.
 fn stamp_after_move(conn: &Connection, found: i64, path: &Path) -> Result<i64> {
-    moved_stamp(conn, found, path, is_installed_program())
+    moved_stamp(
+        conn,
+        found,
+        path,
+        INSTALLED_PROGRAM.get().copied().unwrap_or(false),
+    )
 }
 
 /// `stamp_after_move`, told whether the running program is the installed one.
@@ -648,7 +661,7 @@ fn moved_stamp(conn: &Connection, found: i64, path: &Path, installed: bool) -> R
         return Ok(found);
     }
     crate::migrate::move_store(path)?;
-    stamp_of(conn, path)
+    Ok(stamp())
 }
 
 /// Refuses a stamp that is not this schema's, naming both, unless the schema

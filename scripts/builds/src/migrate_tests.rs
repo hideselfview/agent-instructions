@@ -443,3 +443,31 @@ fn a_store_from_before_run_usage_gains_its_table() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// Two processes that open a store from before run usage move it at once: the
+/// one that waits for the write lock finds the move done and does nothing.
+#[test]
+fn two_moves_of_one_store_at_once_both_succeed() {
+    let scratch = Scratch::new("move-twice");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_run_usage(),
+        BEFORE_RUN_USAGE_STAMP,
+    );
+    let barrier = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        let moves: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    move_store(&path)
+                })
+            })
+            .collect();
+        for moved in moves {
+            moved.join().unwrap().unwrap();
+        }
+    });
+    assert_eq!(db::stamp_at(&path).unwrap(), db::stamp());
+}

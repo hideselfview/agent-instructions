@@ -205,6 +205,12 @@ pub fn move_store(path: &Path) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .sql()?;
+    // Another process may have moved the store while this one waited for the
+    // write lock: the installed builds moves a store it opens (db.rs
+    // `stamp_after_move`) as an install does.
+    if db::stamp_of(&tx, path)? != found {
+        return Ok(());
+    }
     // Every older store lacks the `builds run` jobs' use, and a store of the
     // schema before it lacks only that.
     if found != BEFORE_RUN_USAGE_STAMP {
