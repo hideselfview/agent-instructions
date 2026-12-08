@@ -93,17 +93,55 @@ fn failure_file(places: &Places) -> PathBuf {
     places.install_dir().join("pending-install.failed")
 }
 
-/// Records why the waiter failed, <why>, for `builds land` to say
-/// (`failure`): no caller waits for the waiter, and the earlier builds stays
-/// on PATH until an install puts its program there.
-pub fn record_failure(places: &Places, why: &str) -> Result<()> {
-    crate::whole_file::write(&failure_file(places), format!("{why}\n"))
+/// How a waiter failed, which `builds land` says, since no caller waits for
+/// the waiter.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// It failed before it put its program on PATH, so the earlier builds
+    /// stays there, with why.
+    EarlierOnPath(String),
+    /// It put its program on PATH, then failed at the rest of the install
+    /// (install.rs `install_the_rest`), with why.
+    AfterPath(String),
 }
 
-/// Why the last waiter failed, when no install has put its program on PATH
+impl Failure {
+    /// The word of the record's first line.
+    fn word(&self) -> &'static str {
+        match self {
+            Failure::EarlierOnPath(_) => "earlier-on-path",
+            Failure::AfterPath(_) => "after-path",
+        }
+    }
+
+    pub fn why(&self) -> &str {
+        match self {
+            Failure::EarlierOnPath(why) | Failure::AfterPath(why) => why,
+        }
+    }
+}
+
+/// Records how the waiter failed, for `builds land` to say (`failure`),
+/// until an install that puts its program on PATH clears it.
+pub fn record_failure(places: &Places, failure: &Failure) -> Result<()> {
+    let text = format!("{}\n{}\n", failure.word(), failure.why());
+    crate::whole_file::write(&failure_file(places), text)
+}
+
+/// How the last waiter failed, when no install has put its program on PATH
 /// since.
-pub fn failure(places: &Places) -> Result<Option<String>> {
-    read_text(&failure_file(places))
+pub fn failure(places: &Places) -> Result<Option<Failure>> {
+    let path = failure_file(places);
+    let Some(text) = read_text(&path)? else {
+        return Ok(None);
+    };
+    let (word, why) = text.split_once('\n').unwrap_or((&text, ""));
+    let why = why.to_string();
+    Ok(Some(match word {
+        "earlier-on-path" => Failure::EarlierOnPath(why),
+        "after-path" => Failure::AfterPath(why),
+        _ => crate::fail!("{} names no kind of failure: {text:?}", path.display()),
+    }))
 }
 
 /// The waiter's hold of the waiter lock, waiting while another waiter holds

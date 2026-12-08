@@ -497,8 +497,8 @@ fn replace_program(
 /// moves a store or the stored state is pending until no app build of the
 /// earlier builds is left: it records itself, starts its waiter and returns
 /// (install_pending.rs). The waiter is this command with <after_app_builds>:
-/// it waits for the app builds, then installs, and records why it failed
-/// when it fails before its program is on PATH, since no caller waits for it.
+/// it waits for the app builds, then installs, and records how it failed
+/// when it fails, since no caller waits for it.
 pub fn cmd_install(tool: &Tool, after_app_builds: bool) -> Result<()> {
     let places = &tool.places;
     if !after_app_builds {
@@ -513,14 +513,15 @@ pub fn cmd_install(tool: &Tool, after_app_builds: bool) -> Result<()> {
         &mut |line| note(line),
     )
     .and_then(|ended| replace(tool, Some(ended)));
-    let replaced = match replaced {
-        Ok(replaced) => replaced,
-        Err(error) => {
-            let recorded = crate::install_pending::record_failure(places, &error.to_string());
-            return crate::fail::with_cleanup(Err(error), recorded);
-        }
+    let failed = |error: crate::fail::Fail, failure: fn(String) -> Failure| {
+        let recorded = crate::install_pending::record_failure(places, &failure(error.to_string()));
+        crate::fail::with_cleanup(Err(error), recorded)
     };
-    finish(tool, replaced)
+    use crate::install_pending::Failure;
+    match replaced {
+        Ok(replaced) => finish(tool, replaced).or_else(|error| failed(error, Failure::AfterPath)),
+        Err(error) => failed(error, Failure::EarlierOnPath),
+    }
 }
 
 /// Puts this program on PATH, or finds it pending when it moves a store or
@@ -1001,6 +1002,24 @@ mod tests {
             crate::install_pending::pending(&places).unwrap().as_deref(),
             Some("later")
         );
+    }
+
+    /// A waiter's failure keeps whether it came before or after the waiter
+    /// put its program on PATH, and an install that puts its program there
+    /// clears it.
+    #[test]
+    fn a_waiters_failure_says_whether_its_builds_reached_path() {
+        use crate::install_pending::{Failure, clear, failure, record_failure};
+        let (_scratch, places) = places_with_current_stores("install-pending-failure");
+        for recorded in [
+            Failure::EarlierOnPath("the stores did not move\nat step 2".to_string()),
+            Failure::AfterPath("host mini cannot take it".to_string()),
+        ] {
+            record_failure(&places, &recorded).unwrap();
+            assert_eq!(failure(&places).unwrap(), Some(recorded));
+        }
+        clear(&places).unwrap();
+        assert_eq!(failure(&places).unwrap(), None);
     }
 
     /// A record of a pending install that names no version is damaged, and
