@@ -3073,7 +3073,7 @@ fn build_lane(
     timing: &mut Timing,
 ) -> LaneResult<()> {
     let places = &tool.places;
-    let floor_kib = tool.rules.floor_kib;
+    let target_kib = tool.rules.floor_target_kib();
     let (source, target, config) = commit_and_config(places, repo, request.of.commit)?;
     let commit = target.as_str();
     let request = LaneRequest {
@@ -3170,12 +3170,12 @@ fn build_lane(
             &ssh,
             repo,
             lane,
-            floor_kib,
+            target_kib,
             (reason, room, cleaning),
         )
     };
     let growth = lock::Growth {
-        floor_kib,
+        target_kib,
         here: Some(&here),
     };
     // The build goes to a host where its first step starts.

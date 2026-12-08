@@ -115,14 +115,25 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
 }
 
 /// What `fitting_hosts` is told of <unreserved> cores on hosts, with
-/// `Room::Required`, and no host refusing or cloning.
-fn judged(unreserved: &[(String, u32)]) -> Judged<'_> {
+/// `Room::Required`, no host refusing, nothing booked on the hosts that
+/// <booked> names, and no disk target.
+fn judged<'a>(unreserved: &'a [(String, u32)], booked: &'a [(String, Booked)]) -> Judged<'a> {
     Judged {
         refusing: &[],
-        cloning: &[],
+        booked,
+        grows_kib: checkout_kib(Lane::MAC),
+        target_kib: 0,
         unreserved,
         room: Room::Required,
     }
+}
+
+/// Nothing booked on each host of <unreserved>.
+fn none_booked(unreserved: &[(String, u32)]) -> Vec<(String, Booked)> {
+    unreserved
+        .iter()
+        .map(|(name, _)| (name.clone(), Booked::default()))
+        .collect()
 }
 
 /// Whether `grow` added a checkout.
@@ -344,15 +355,15 @@ fn a_host_that_cannot_build_the_mac_lane_takes_no_mac_checkout() {
         }),
     )];
     let free = [("m1".to_string(), 10)];
-    let (fits, _) = fitting_hosts(Lane::MAC, 0, &probes, judged(&free));
+    let (fits, _) = fitting_hosts(Lane::MAC, &probes, judged(&free, &none_booked(&free)));
     assert_eq!(fits.len(), 1);
+    let booked = none_booked(&free);
     let (fits, lacks) = fitting_hosts(
         Lane::MAC,
-        0,
         &probes,
         Judged {
             refusing: &["m1".to_string()],
-            ..judged(&free)
+            ..judged(&free, &booked)
         },
     );
     assert!(fits.is_empty());
@@ -362,7 +373,7 @@ fn a_host_that_cannot_build_the_mac_lane_takes_no_mac_checkout() {
         probe.platform.os = crate::host_platform::Os::Linux;
     }
     for lane in [Lane::MAC, Lane::ANDROID] {
-        let (fits, lacks) = fitting_hosts(lane, 0, &linux, judged(&free));
+        let (fits, lacks) = fitting_hosts(lane, &linux, judged(&free, &none_booked(&free)));
         assert!(fits.is_empty(), "a Linux host takes no {lane:?} checkout");
         assert!(lacks[0].contains("m1 runs Linux"), "{lacks:?}");
     }
@@ -398,21 +409,6 @@ fn a_checkout_whose_host_removal_fails_stays_in_the_set() {
             .unwrap()
             .is_empty()
     );
-}
-
-#[test]
-fn a_host_with_a_checkout_to_clone_needs_only_what_the_clone_does_not_share() {
-    const GIB: u64 = 1024 * 1024;
-    assert_eq!(new_checkout_kib(Lane::MAC, false), 22 * GIB);
-    assert_eq!(new_checkout_kib(Lane::ANDROID, false), 10 * GIB);
-    let ios_whole = new_checkout_kib(Lane::IOS, false);
-    assert!(ios_whole > 26 * GIB && ios_whole < 27 * GIB, "{ios_whole}");
-    let mac = new_checkout_kib(Lane::MAC, true);
-    let ios = new_checkout_kib(Lane::IOS, true);
-    let android = new_checkout_kib(Lane::ANDROID, true);
-    assert!(mac > 12 * GIB && mac < 13 * GIB, "{mac}");
-    assert!(ios > 8 * GIB && ios < 9 * GIB, "{ios}");
-    assert!(android > GIB && android < 2 * GIB, "{android}");
 }
 
 /// A host under the floor after its own prune loses the app checkout no
@@ -812,7 +808,12 @@ fn a_hosts_room_is_its_unreserved_cores_never_its_load_average() {
     let host = host_named("this");
     let fits = |probe: Probe, unreserved: u32| {
         let free = [("this".to_string(), unreserved)];
-        fitting_hosts(Lane::MAC, 0, &[(host.clone(), Ok(probe))], judged(&free)).0
+        fitting_hosts(
+            Lane::MAC,
+            &[(host.clone(), Ok(probe))],
+            judged(&free, &none_booked(&free)),
+        )
+        .0
     };
     assert_eq!(fits(mac_probe(14, 37.0), 10).len(), 1);
     assert!(
@@ -834,7 +835,7 @@ fn growth_picks_the_host_with_the_most_unreserved_cores() {
         ("b".to_string(), 12),
         ("c".to_string(), 1),
     ];
-    let (fits, lacks) = fitting_hosts(Lane::MAC, 0, &probes, judged(&free));
+    let (fits, lacks) = fitting_hosts(Lane::MAC, &probes, judged(&free, &none_booked(&free)));
     let names: Vec<&str> = fits.iter().map(|fit| fit.host.name.as_str()).collect();
     assert_eq!(names, ["b", "a"], "b's load does not count, its cores do");
     assert!(
@@ -853,7 +854,7 @@ fn growth_picks_another_host_before_this_mac_on_a_tie() {
         (host_named("m1"), Ok(mac_probe(10, 0.0))),
     ];
     let free = [(here.name.clone(), 6), ("m1".to_string(), 6)];
-    let (fits, _) = fitting_hosts(Lane::MAC, 0, &probes, judged(&free));
+    let (fits, _) = fitting_hosts(Lane::MAC, &probes, judged(&free, &none_booked(&free)));
     let names: Vec<&str> = fits.iter().map(|fit| fit.host.name.as_str()).collect();
     assert_eq!(names, ["m1", here.name.as_str()]);
 }
@@ -989,7 +990,7 @@ fn a_build_of_an_empty_lane_fails_naming_each_host_that_lacks_disk() {
         Ok(Some(vec!["this Mac has 5 GiB free".to_string()]))
     };
     let growth = crate::lock::Growth {
-        floor_kib: 30 << 20,
+        target_kib: 30 << 20,
         here: Some(&here),
     };
     let Err(error) = take_where(
@@ -1025,4 +1026,146 @@ fn a_build_of_an_emptied_lane_takes_the_checkout_builds_adds_for_it() {
     .unwrap();
     assert_eq!(held.checkout, "m1:builds-android-1");
     held.release();
+}
+
+const GIB: u64 = 1024 * 1024;
+
+/// Records that a build let <repo>'s <lane> checkout <entry> go, so the
+/// checkout has grown.
+fn let_go(places: &Places, lane: Lane, entry: &str) {
+    std::fs::create_dir_all(places.app_locks_dir("demo", lane)).unwrap();
+    std::fs::write(
+        places.app_lock_ended_file("demo", lane, entry),
+        hours_ago(1).to_string(),
+    )
+    .unwrap();
+}
+
+/// Records that the build folders of demo's checkout <name> on this Mac take
+/// <kib>, as the last command that wrote in them measured.
+fn measured(places: &Places, name: &str, kib: u64) {
+    let sizes: crate::sizes::Sizes = [(
+        "target".to_string(),
+        crate::usage::Measure {
+            kib,
+            newest: Some(hours_ago(1)),
+        },
+    )]
+    .into();
+    crate::sizes::write(places, &places.checkout_root("demo", name), &sizes).unwrap();
+}
+
+#[test]
+fn a_lanes_grown_size_is_the_most_a_grown_checkout_here_took() {
+    let world = World::new("size-grown", "app-1\napp-2\napp-3\nm1:app-4\n");
+    let places = &world.places;
+    assert_eq!(
+        grown_kib(places, "demo", Lane::ANDROID).unwrap(),
+        checkout_kib(Lane::ANDROID),
+        "builds has measured no grown checkout"
+    );
+    for (name, gib) in [("app-1", 17), ("app-2", 19), ("app-3", 30)] {
+        measured(places, name, gib * GIB);
+    }
+    // app-3 has not grown, and m1's checkout has no measure here.
+    for entry in ["app-1", "app-2", "m1:app-4"] {
+        let_go(places, Lane::ANDROID, entry);
+    }
+    assert_eq!(grown_kib(places, "demo", Lane::ANDROID).unwrap(), 19 * GIB);
+    assert_eq!(
+        booked_on(places, host::LOCAL).unwrap(),
+        Booked {
+            kib: 19 * GIB,
+            checkouts: 1
+        },
+        "app-3 books the lane's grown size"
+    );
+    assert_eq!(booked_on(places, "m1").unwrap(), Booked::default());
+}
+
+/// Builds wait in three lanes, and m1's free disk covers one checkout's
+/// grown size above the target: the first addition books its checkout's
+/// size, and the other two see the booking and add none.
+#[test]
+fn three_lanes_that_add_at_once_add_one_checkout_when_the_disk_covers_one() {
+    let world = World::new("size-booked", "");
+    let places = &world.places;
+    let lanes = [Lane::MAC, Lane::IOS, Lane::ANDROID];
+    for lane in lanes {
+        // Each lane has one grown checkout here, measured at 20 GiB, and two
+        // builds in line for it.
+        std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
+        let_go(places, lane, "app-1");
+        let dir = places.root.join("demo").join(lane.queue_dir_name());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("order"), "1-1\n2-1\n").unwrap();
+    }
+    measured(places, "app-1", 20 * GIB);
+    let target = 50 * GIB;
+    world.host_has(10, 2.0, target + 25 * GIB);
+    let start = std::sync::Barrier::new(lanes.len());
+    let grown: Vec<Grew> = std::thread::scope(|scope| {
+        let threads: Vec<_> = lanes
+            .into_iter()
+            .map(|lane| {
+                let start = &start;
+                let at = world.at(lane);
+                scope.spawn(move || {
+                    start.wait();
+                    super::grow(at, target, NOW).unwrap()
+                })
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let added: Vec<Lane> = lanes
+        .into_iter()
+        .zip(&grown)
+        .filter(|(_, grew)| **grew == Grew::Added)
+        .map(|(lane, _)| lane)
+        .collect();
+    assert_eq!(added.len(), 1, "{grown:?}");
+    assert_eq!(checkouts_on(places, "m1").unwrap(), 1);
+    let set = places.app_checkouts_recorded("demo", added[0]).unwrap();
+    let AddedBy::Builds { why, .. } = &set[1].added_by else {
+        panic!("builds added it: {set:?}");
+    };
+    assert!(
+        why.ends_with("75.0G free, which leaves 5.0G above the target of 50.0G once this checkout grows to about 20.0G"),
+        "{why}"
+    );
+    for (lane, grew) in lanes.into_iter().zip(&grown) {
+        if let Grew::NoHost { lacks, .. } = grew {
+            let lack = format!(
+                "m1 has 75.0G free, of which 20.0G is booked for 1 checkout that no build has finished in yet, and a {} lane checkout that grows to about 20.0G would take it under the target of 50.0G",
+                lane.word()
+            );
+            assert_eq!(lacks, &[lack]);
+        }
+    }
+}
+
+/// A checkout that builds added stays at the next reading of the disk once it
+/// has grown and a build used it: the addition kept the disk above the
+/// target that the removal goes by.
+#[test]
+fn a_checkout_added_at_one_reading_stays_at_the_next_once_it_has_grown() {
+    let world = World::new("size-added-stays", "m1:app-1\n");
+    let places = &world.places;
+    let_go(places, Lane::ANDROID, "m1:app-1");
+    let dir = places.root.join("demo/app-android.queue");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("order"), "1-1\n2-1\n").unwrap();
+    let target = 50 * GIB;
+    let grows = checkout_kib(Lane::ANDROID);
+    world.host_has(10, 2.0, target + grows + GIB);
+    assert!(grow(world.at(Lane::ANDROID), target, NOW).unwrap());
+    assert_eq!(world.entries(), ["m1:app-1", "m1:builds-android-1"]);
+    // Its first build filled it and let it go.
+    let_go(places, Lane::ANDROID, "m1:builds-android-1");
+    world.host_has(10, 2.0, target + GIB);
+    let host = crate::host::read_remote(places).unwrap().remove(0);
+    let lines = relieve_host(places, &world.ssh, &host, (target, NOW), Run::Real).unwrap();
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(world.entries(), ["m1:app-1", "m1:builds-android-1"]);
 }

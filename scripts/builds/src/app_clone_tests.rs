@@ -71,15 +71,11 @@ fn a_source_is_on_the_new_checkouts_host_and_is_not_the_new_checkout() {
     let ssh = crate::testing::no_ssh();
     let at = at(&places, &ssh);
     assert_eq!(
-        ranked(at, "m1", Some("m1:builds-mac-1")).unwrap(),
+        ranked(at, "m1", "m1:builds-mac-1").unwrap(),
         ["m1:app-1"],
         "the new checkout is not its own source, and no other host's checkout is one"
     );
-    assert_eq!(
-        ranked(at, crate::host::LOCAL, Some("app-9")).unwrap(),
-        ["app-3"]
-    );
-    assert!(has_source(at, "m1").unwrap() && !has_source(at, "m3").unwrap());
+    assert_eq!(ranked(at, crate::host::LOCAL, "app-9").unwrap(), ["app-3"]);
     let source = take_source(at, "m1", "m1:builds-mac-1")
         .unwrap()
         .expect("m1:app-1 is free");

@@ -37,24 +37,16 @@ pub struct Source {
     pub lock: CheckoutLock,
 }
 
-/// The lane's checkouts on <host>, other than <new_entry> when there is one,
-/// warmest first.
-fn ranked(at: RepoLane, host: &str, new_entry: Option<&str>) -> Result<Vec<String>> {
+/// The lane's checkouts on <host>, other than <new_entry>, warmest first.
+fn ranked(at: RepoLane, host: &str, new_entry: &str) -> Result<Vec<String>> {
     let mut used = Vec::new();
     for entry in at.places.app_checkouts_of(at.repo, at.lane)? {
-        if Some(entry.as_str()) != new_entry && host_of(&entry) == host {
+        if entry != new_entry && host_of(&entry) == host {
             let last = last_use(at, &entry)?;
             used.push((entry, last));
         }
     }
     Ok(rank_sources(&used))
-}
-
-/// Does <host> have a checkout of <at>'s lane that a new checkout there starts
-/// from? The caller holds the lane's queue guard or does not need the answer
-/// to stay true.
-pub fn has_source(at: RepoLane, host: &str) -> Result<bool> {
-    Ok(!ranked(at, host, None)?.is_empty())
 }
 
 /// Locks the warmest checkout of <at>'s lane on <host>, other than
@@ -63,7 +55,7 @@ pub fn has_source(at: RepoLane, host: &str) -> Result<bool> {
 /// lane's queue guard, as every take of a lock is (lane_size.rs).
 pub fn take_source(at: RepoLane, host: &str, new_entry: &str) -> Result<Option<Source>> {
     let _guard = Queue::of(at.places, at.repo, at.lane).guard()?;
-    for entry in ranked(at, host, Some(new_entry))? {
+    for entry in ranked(at, host, new_entry)? {
         if let Some(lock) = lock_checkout(at.places, at.repo, at.lane, &entry)? {
             return Ok(Some(Source { entry, lock }));
         }

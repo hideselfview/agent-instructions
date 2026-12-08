@@ -1716,7 +1716,7 @@ fn look_for_room(
     cleaning: crate::lane_size::Cleaning,
 ) -> Result<()> {
     growth.fall_back(
-        crate::lane_size::grow(at, growth.floor_kib, crate::app_timing::now())?,
+        crate::lane_size::grow(at, growth.target_kib, crate::app_timing::now())?,
         cleaning,
     )?;
     Ok(())
@@ -1834,13 +1834,14 @@ pub type PlaceHere<'a> = &'a dyn Fn(
     crate::lane_size::Cleaning,
 ) -> Result<Option<Vec<String>>>;
 
-/// How a build that has to wait asks for another app checkout: the free-disk
-/// floor a host keeps above (lane_size.rs `grow`), and, for a caller that can
-/// make a checkout on this Mac, how it tries that when no host takes one
-/// (lane_size.rs `grow_here`). A bare floor asks hosts alone.
+/// How a build that has to wait asks for another app checkout: the free disk
+/// a host keeps above once its checkouts grow, the target that builds removes
+/// checkouts at (lane_size.rs `DiskRoom`), and, for a caller that can make a
+/// checkout on this Mac, how it tries that when no host takes one
+/// (lane_size.rs `grow_here`). A bare target asks hosts alone.
 #[derive(Clone, Copy)]
 pub struct Growth<'a> {
-    pub floor_kib: u64,
+    pub target_kib: u64,
     pub here: Option<PlaceHere<'a>>,
 }
 
@@ -1873,9 +1874,9 @@ impl Growth<'_> {
 }
 
 impl From<u64> for Growth<'_> {
-    fn from(floor_kib: u64) -> Self {
+    fn from(target_kib: u64) -> Self {
         Growth {
-            floor_kib,
+            target_kib,
             here: None,
         }
     }
@@ -2051,7 +2052,7 @@ fn take_in(
         // The lane lost its checkouts (builds removes an idle one), so the
         // build adds one as a waiting build does, on any host with the disk.
         lacks = growth.fall_back(
-            crate::lane_size::grow_empty(at, growth.floor_kib, now)?,
+            crate::lane_size::grow_empty(at, growth.target_kib, now)?,
             crate::lane_size::Cleaning::May,
         )?;
     }
@@ -2129,7 +2130,7 @@ pub fn growth_while_waiting<'a>(
 ) -> Result<Option<Growth<'a>>> {
     match (allowed, grows) {
         (Where::On(host), Some(growth)) => {
-            crate::lane_size::ensure_on(at, growth.floor_kib, host, now)?;
+            crate::lane_size::ensure_on(at, growth.target_kib, host, now)?;
             Ok(None)
         }
         (_, grows) => Ok(grows),

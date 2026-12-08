@@ -10,8 +10,7 @@
 //! cores freed, a cleanup ended (queue.rs `wait_for_turn_watching`). Only the
 //! first look may run the cleanup for this Mac's disk (`Cleaning`). `grow` adds one only while the queue has more waiting
 //! builds than the lane has checkouts: on the host with the most unreserved cores, of those
-//! with room for the lane's build step, disk free above the floor by one
-//! checkout of the lane, and fewer than `HOST_CAP` app checkouts, while the
+//! with room for the lane's build step, disk room for the checkout (`DiskRoom`), and fewer than `HOST_CAP` app checkouts, while the
 //! lane has fewer than `LANE_CAP`. A host's unreserved cores are the ones no
 //! cargo run or app build step has reserved (reservations.rs), the same cores
 //! that admit the work, never the cores its CPU left idle a moment ago or its
@@ -21,11 +20,18 @@
 //! records it in the lane's set as its own, with when and why (lane.rs `AppCheckout`). Its first
 //! build makes it on the host, as for a checkout `builds app-checkout --host`
 //! records, and starts its cargo build folders from clones of the lane's
-//! warmest checkout on that host (app_clone.rs), which is why a host with such
-//! a checkout needs less free disk (`new_checkout_kib`). When no host can take one,
+//! warmest checkout on that host (app_clone.rs). When no host can take one,
 //! a waiting build adds a checkout on this Mac on the same terms
 //! (`grow_here`), after the free-space floor deleted what it may. A build that may run only on this Mac, in a lane with no checkout here, makes one local
 //! checkout (worktree.rs `ensure_local_app_checkout`) that stays.
+//!
+//! A host has disk room for a checkout when its free disk, less what the
+//! checkouts there that have not grown yet will still take (`booked_on`) and
+//! less the size the new checkout grows to (`grown_kib`), stays at or above
+//! the target that builds removes checkouts at (`Rules::floor_target_kib`),
+//! so builds never adds a checkout that it would remove at the next reading
+//! of the disk, and adds that come one after another count each other's
+//! checkouts before those grow.
 //!
 //! A lane keeps a warm checkout. A build that finds its lane with no
 //! checkout adds one under the lane's guard (`grow_empty`) whatever the cores
@@ -34,8 +40,8 @@
 //! lack of disk, or a cap, on every host stops it, and the build's failure
 //! says which host lacked what.
 //!
-//! builds removes a checkout only when its host's disk is under the floor
-//! (`relieve`), for this Mac and for each host: the one no build used for
+//! builds removes a checkout only when its host's free disk is under the
+//! same target (`relieve`), for this Mac and for each host: the one no build used for
 //! longest first, those no agent owns before those an agent owns, and each
 //! lane's last stays. It removes the worktree and build folders on the host
 //! first, holding the checkout's lock so no build takes it meanwhile, then its
@@ -46,10 +52,14 @@
 //! every build's take of a lock (lock.rs), so two builds never add the same
 //! checkout and no build takes one that `relieve` is removing. An addition on a
 //! host also holds the host's guard (`Places::app_host_guard_file`) while it
-//! counts the host's checkouts across repos and lanes and writes its own, so
-//! builds of two lanes never pass `HOST_CAP` together. A build takes the
+//! counts the host's checkouts and their bookings across repos and lanes and
+//! writes its own, so builds of two lanes never pass `HOST_CAP` or the disk
+//! target together. A build takes the
 //! lane's guard first and the host's second, and nothing takes them the other
-//! way round. A build asks the hosts for their load and disk before it takes
+//! way round, except on this Mac: an addition here holds this Mac's host guard
+//! from its count until the lane's set records the new checkout, taking the
+//! lane's guard inside it to write the set, and no build that holds a lane's
+//! guard waits for this Mac's host guard. A build asks the hosts for their load and disk before it takes
 //! either guard, since asking takes a second or more, and reads the set again
 //! under the lane's guard.
 
@@ -119,12 +129,13 @@ const REMOVED_KEPT_SECONDS: i64 = 12 * 3600;
 /// checkout's builds wait.
 const CHECKOUT_CORES: u32 = 2;
 
-/// About how much disk one built checkout of <lane> takes. On the M1 on
-/// 2026-11-16, a mac lane checkout held 22 GiB (target-macos 9.0, bae-macos
-/// 10.1, BaeKit 1.7, target 0.7) and an android lane checkout 10 GiB
-/// (target-android 8.0, bae-android 0.9, target 0.7). The M1's first ios lane
-/// checkout held 26.2 GiB after its first build and test run (target-ios 18,
-/// bae-ios/bae/.build 5.2, BaeKit/Frameworks 3.0, and target 4 KiB, since
+/// About how much disk one built checkout of <lane> takes, which `grown_kib`
+/// gives while builds has measured no grown checkout of the lane. On the M1
+/// on 2026-11-16, a mac lane checkout held 22 GiB (target-macos 9.0,
+/// bae-macos 10.1, BaeKit 1.7, target 0.7) and an android lane checkout 10
+/// GiB (target-android 8.0, bae-android 0.9, target 0.7). The M1's first ios
+/// lane checkout held 26.2 GiB after its first build and test run (target-ios
+/// 18, bae-ios/bae/.build 5.2, BaeKit/Frameworks 3.0, and target 4 KiB, since
 /// every cargo build there goes into target-ios).
 pub fn checkout_kib(lane: Lane) -> u64 {
     const GIB: u64 = 1024 * 1024;
@@ -139,34 +150,133 @@ pub fn checkout_kib(lane: Lane) -> u64 {
     }
 }
 
-/// How much of `checkout_kib` a new checkout of <lane> shares with the warmest
-/// checkout it is cloned from (warm.rs `clone_lane`): its cargo folders,
-/// target-macos 9.0 GiB and the host target 0.7 for the mac lane,
-/// target-ios 18 and the host target, which holds 4 KiB, for the ios lane,
-/// and target-android 8.0 and the host target 0.7 for the android lane, as
-/// measured with `checkout_kib`. A clone shares every block with its source
-/// until a build rewrites it, and a new checkout's first build rewrites only
-/// the units of the crates that changed, so the clone adds none of these
-/// blocks when the host is asked; `checkout_kib` less this is what the
-/// checkout adds before its first build.
-pub fn cloned_kib(lane: Lane) -> u64 {
-    const GIB_TENTHS: u64 = 1024 * 1024 / 10;
-    match lane.platform() {
-        Platform::Mac => 97 * GIB_TENTHS,
-        Platform::Ios => 180 * GIB_TENTHS,
-        Platform::Android => 87 * GIB_TENTHS,
-        Platform::Web => 7 * GIB_TENTHS,
-    }
+/// Whether a build has let <repo>'s <lane> checkout <entry> go (lock.rs
+/// `Held`'s drop records when): a checkout no build has let go of has not
+/// grown yet, since its first build fills it.
+fn has_grown(places: &Places, repo: &str, lane: Lane, entry: &str) -> bool {
+    places.app_lock_ended_file(repo, lane, entry).exists()
 }
 
-/// The disk a new checkout of <lane> adds on a host: `checkout_kib`, less
-/// what its clone shares with a source there (`cloned_kib`) when the host has
-/// one.
-pub fn new_checkout_kib(lane: Lane, has_source: bool) -> u64 {
-    if has_source {
-        checkout_kib(lane) - cloned_kib(lane)
-    } else {
-        checkout_kib(lane)
+/// The disk a grown checkout of <repo>'s <lane> takes: the most that one of
+/// the lane's grown checkouts on this Mac (`has_grown`) took when the last
+/// command that wrote in it measured its build folders (sizes.rs), or
+/// `checkout_kib` while none has a measure. A checkout on a host builds the
+/// same lane's output, so the size stands for every host. A checkout cloned
+/// from a warm one shares blocks with it until its builds rewrite them, and
+/// the size counts them all.
+pub fn grown_kib(places: &Places, repo: &str, lane: Lane) -> Result<u64> {
+    let mut most: Option<u64> = None;
+    for entry in places.app_checkouts_of(repo, lane)? {
+        if split(&entry).is_some() || !has_grown(places, repo, lane, &entry) {
+            continue;
+        }
+        let sizes = crate::sizes::read(places, &places.checkout_root(repo, &entry))?;
+        let kib: u64 = sizes.values().map(|measured| measured.kib).sum();
+        if kib > 0 {
+            most = most.max(Some(kib));
+        }
+    }
+    Ok(most.unwrap_or_else(|| checkout_kib(lane)))
+}
+
+/// The disk that a host's checkouts that have not grown yet will still take.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Booked {
+    pub kib: u64,
+    /// How many checkouts book it.
+    pub checkouts: usize,
+}
+
+/// What <host_name>'s app checkouts that have not grown yet book: each
+/// checkout there of every repo's lanes that no build has let go of
+/// (`has_grown`) books its lane's grown size (`grown_kib`), which its first
+/// build fills. The host's free disk already counts what that build wrote so
+/// far, so the booking is the most the checkout can still take.
+pub fn booked_on(places: &Places, host_name: &str) -> Result<Booked> {
+    let mut booked = Booked::default();
+    for repo in places.repo_folder_names()? {
+        for lane in crate::repo_lanes::with_files(places, &repo)? {
+            let young = places
+                .app_checkouts_of(&repo, lane)?
+                .into_iter()
+                .filter(|entry| {
+                    crate::app_remote::host_of(entry) == host_name
+                        && !has_grown(places, &repo, lane, entry)
+                })
+                .count();
+            if young > 0 {
+                booked.kib += young as u64 * grown_kib(places, &repo, lane)?;
+                booked.checkouts += young;
+            }
+        }
+    }
+    Ok(booked)
+}
+
+/// A host's free disk against one more checkout of a lane: what an addition
+/// checks, and what the checkout's record says of it.
+#[derive(Clone, Copy, Debug)]
+pub struct DiskRoom {
+    pub free_kib: u64,
+    /// What the host's checkouts that have not grown yet book (`booked_on`).
+    pub booked: Booked,
+    /// The size the new checkout grows to (`grown_kib`).
+    pub grows_kib: u64,
+    /// The free disk under which builds removes checkouts
+    /// (`Rules::floor_target_kib`).
+    pub target_kib: u64,
+}
+
+impl DiskRoom {
+    /// The free disk the host needs for the checkout.
+    pub fn needed_kib(&self) -> u64 {
+        self.target_kib + self.booked.kib + self.grows_kib
+    }
+
+    /// The free disk left above the target once the booked checkouts and the
+    /// new one have grown; None when that goes under the target.
+    pub fn left_kib(&self) -> Option<u64> {
+        self.free_kib.checked_sub(self.needed_kib())
+    }
+
+    /// `<free> free`, and what the checkouts that have not grown book of it.
+    fn free_said(&self) -> String {
+        let Booked { kib, checkouts } = self.booked;
+        if checkouts == 0 {
+            return format!("{} free", human(self.free_kib));
+        }
+        format!(
+            "{} free, of which {} {} booked for {} that no build has finished in yet",
+            human(self.free_kib),
+            human(kib),
+            if checkouts == 1 { "is" } else { "are" },
+            crate::text::counted(checkouts, "checkout", "checkouts")
+        )
+    }
+
+    /// Why <host> takes no checkout of <lane>; None when it has the room.
+    fn lack(&self, host: &str, lane: Lane) -> Option<String> {
+        if self.left_kib().is_some() {
+            return None;
+        }
+        Some(format!(
+            "{host} has {}, and a {} lane checkout that grows to about {} would take it under the target of {}",
+            self.free_said(),
+            lane.word(),
+            human(self.grows_kib),
+            human(self.target_kib)
+        ))
+    }
+
+    /// What the record of an added checkout says of the disk.
+    fn said(&self) -> String {
+        format!(
+            "{}, which leaves {} above the target of {} once this checkout grows to about {}",
+            self.free_said(),
+            human(self.left_kib().unwrap_or(0)),
+            human(self.target_kib),
+            human(self.grows_kib)
+        )
     }
 }
 
@@ -226,11 +336,11 @@ fn demand(queue: &Queue, lane: Lane) -> Result<Demand> {
 type Fitting = (Vec<Fit>, Vec<String>);
 
 /// The hosts of <probes> that may take a checkout of <at>'s lane, and what
-/// each other lacks (`fitting_hosts`), judged with the hosts that have a
-/// checkout of the lane to clone from.
+/// each other lacks (`fitting_hosts`), judged with each host's bookings and
+/// the size the lane's checkouts grow to, against <target_kib>.
 fn fitting(
     at: RepoLane,
-    floor_kib: u64,
+    target_kib: u64,
     probes: &[(Host, std::result::Result<Probe, String>)],
     room: Room,
 ) -> Result<Fitting> {
@@ -238,10 +348,10 @@ fn fitting(
         .into_iter()
         .map(|refusal| refusal.host)
         .collect();
-    let mut cloning = Vec::new();
-    for (host, _) in probes {
-        if crate::app_clone::has_source(at, &host.name)? {
-            cloning.push(host.name.clone());
+    let mut booked = Vec::new();
+    for (host, probe) in probes {
+        if probe.is_ok() {
+            booked.push((host.name.clone(), booked_on(at.places, &host.name)?));
         }
     }
     let capacities: Vec<Capacity> = probes
@@ -256,11 +366,12 @@ fn fitting(
     let unreserved = reservations::unreserved(at.places, &capacities)?;
     Ok(fitting_hosts(
         at.lane,
-        floor_kib,
         probes,
         Judged {
             refusing: &refusing,
-            cloning: &cloning,
+            booked: &booked,
+            grows_kib: grown_kib(at.places, at.repo, at.lane)?,
+            target_kib,
             unreserved: &unreserved,
             room,
         },
@@ -287,23 +398,24 @@ pub enum Grew {
 /// Adds a checkout of <at>'s lane on a host for a build that joined the queue
 /// and waits behind the builds that hold the lane's locks, when a host and the
 /// caps allow it, and returns its entry. A host whose
-/// free disk would go under <floor_kib> takes none. <now> is the time the
+/// free disk would go under <target_kib> once its checkouts grow takes none
+/// (`DiskRoom`). <now> is the time the
 /// checkout's record gives, in seconds since 1970. When builds adds none, it
 /// says why.
-pub fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<Grew> {
-    grow_by(at, floor_kib, now, false)
+pub fn grow(at: RepoLane, target_kib: u64, now: i64) -> Result<Grew> {
+    grow_by(at, target_kib, now, false)
 }
 
 /// `grow` for a build that finds its lane with no checkout at all: the lane
 /// needs one whatever the queue says, and gets one only while it has none, so
 /// two builds that find it empty at once add one between them.
-pub fn grow_empty(at: RepoLane, floor_kib: u64, now: i64) -> Result<Grew> {
-    grow_by(at, floor_kib, now, true)
+pub fn grow_empty(at: RepoLane, target_kib: u64, now: i64) -> Result<Grew> {
+    grow_by(at, target_kib, now, true)
 }
 
 /// `grow`, or `grow_empty` when <empty> is set: the lane's demand is its lack
 /// of a checkout, not the builds that wait.
-fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> {
+fn grow_by(at: RepoLane, target_kib: u64, now: i64, empty: bool) -> Result<Grew> {
     let RepoLane {
         places,
         ssh,
@@ -352,10 +464,10 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
     let Some(reason) = needed(&queue)? else {
         return Ok(Grew::Unneeded);
     };
-    let (fits, mut lacks) = fitting(at, floor_kib, &probes, room)?;
+    let (fits, mut lacks) = fitting(at, target_kib, &probes, room)?;
     for fit in fits {
         let host = fit.host.clone();
-        match add_on_host(at, &fit, (&reason, now), &mut set)? {
+        match add_on_host(at, &fit, target_kib, (&reason, now), &mut set)? {
             Ok((entry, why)) => {
                 announce_added(at, lane_guard, (&entry, &why), &host.name)?;
                 return Ok(Grew::Added);
@@ -376,12 +488,15 @@ fn grow_by(at: RepoLane, floor_kib: u64, now: i64, empty: bool) -> Result<Grew> 
 }
 
 /// Adds a checkout of <at>'s lane on <fit>'s host, which `fitting` says can
-/// take one, to <set> and records the set, under the host's guard; the caller holds the
+/// take one, to <set> and records the set, under the host's guard, once the
+/// host's checkouts and their bookings, read again under the guard, leave it
+/// room under `HOST_CAP` and above <target_kib>; the caller holds the
 /// lane's queue guard. <reason> and the time are what the record says. Returns
 /// the new entry and why builds added it, or why the host takes no more.
 fn add_on_host(
     at: RepoLane,
     fit: &Fit,
+    target_kib: u64,
     (reason, now): (&str, i64),
     set: &mut Vec<AppCheckout>,
 ) -> Result<std::result::Result<(String, String), String>> {
@@ -401,16 +516,25 @@ fn add_on_host(
             host.name
         )));
     }
+    let disk = DiskRoom {
+        free_kib: probe.free_kib,
+        booked: booked_on(places, &host.name)?,
+        grows_kib: grown_kib(places, repo, lane)?,
+        target_kib,
+    };
+    if let Some(lack) = disk.lack(&host.name, lane) {
+        return Ok(Err(lack));
+    }
     let taken: Vec<String> = places.app_checkout_entries(repo)?;
     let entry = (1..)
         .map(|n| entry_of(&host.name, &builds_name(lane, n)))
         .find(|entry| !taken.contains(entry))
         .expect("some number names no checkout");
     let why = format!(
-        "{reason}, and host {} had {unreserved} of {} cores unreserved and {} of disk free",
+        "{reason}, and host {} had {unreserved} of {} cores unreserved and {}",
         host.name,
         probe.cores,
-        human(probe.free_kib)
+        disk.said()
     );
     let added_by = AddedBy::Builds {
         at: now,
@@ -444,10 +568,10 @@ fn announce_added(
 
 /// Makes sure <at>'s lane has a checkout on the host <name>, which a build
 /// that chose the host takes (`Where::On`): when the lane has none there,
-/// adds one on the same terms as `grow` (the host answers, its free disk stays
-/// above <floor_kib>, it holds fewer than `HOST_CAP` checkouts). Fails naming
+/// adds one on the same terms as `grow` (the host answers, it has disk room
+/// above <target_kib>, it holds fewer than `HOST_CAP` checkouts). Fails naming
 /// why when the host takes none, and for a host builds does not know.
-pub fn ensure_on(at: RepoLane, floor_kib: u64, name: &str, now: i64) -> Result<()> {
+pub fn ensure_on(at: RepoLane, target_kib: u64, name: &str, now: i64) -> Result<()> {
     let RepoLane {
         places,
         ssh,
@@ -473,7 +597,7 @@ pub fn ensure_on(at: RepoLane, floor_kib: u64, name: &str, now: i64) -> Result<(
         return Ok(());
     }
     let mut set = places.app_checkouts_recorded(repo, lane)?;
-    let (fits, lacks) = fitting(at, floor_kib, &probes, Room::Required)?;
+    let (fits, lacks) = fitting(at, target_kib, &probes, Room::Required)?;
     let reason = format!("a build chose host {name}, which has none");
     let Some(fit) = fits.into_iter().next() else {
         fail!(
@@ -482,7 +606,7 @@ pub fn ensure_on(at: RepoLane, floor_kib: u64, name: &str, now: i64) -> Result<(
             lacks.join("; ")
         );
     };
-    match add_on_host(at, &fit, (&reason, now), &mut set)? {
+    match add_on_host(at, &fit, target_kib, (&reason, now), &mut set)? {
         Ok((entry, why)) => announce_added(at, lane_guard, (&entry, &why), name),
         Err(lack) => fail!(
             "host {name} cannot take a {} lane checkout of {repo}: {lack}",
@@ -513,15 +637,17 @@ pub struct Here<'a> {
 /// host with room first) and this Mac has unreserved cores for the lane's
 /// build step, unless <room> is `Room::Optional`, for a lane with no
 /// checkout: so one Mac never idles while every build of the lane waits on another. This Mac
-/// takes one only with disk above <floor_kib> by one checkout of the lane;
+/// takes one only with disk room for it above <target_kib> (`DiskRoom`);
 /// when it lacks that, `Here::make_room` deletes what the floor may delete
 /// until it has that, once, and waits for the deletion to end, unless
-/// <cleaning> says it may not. The checkout is recorded as builds' own, <now> is the time the record gives, in
+/// <cleaning> says it may not. It checks the caps and the disk room again
+/// under this Mac's host guard, which it holds until the lane's set records
+/// the checkout, so additions here at the same time count each other. The checkout is recorded as builds' own, <now> is the time the record gives, in
 /// seconds since 1970. Returns why this Mac takes none when it should have
 /// taken one, and None when it added one or none was needed.
 pub fn grow_here(
     at: RepoLane,
-    floor_kib: u64,
+    target_kib: u64,
     now: i64,
     reason: &str,
     (room, cleaning): (Room, Cleaning),
@@ -541,11 +667,16 @@ pub fn grow_here(
     let mut made_room = false;
     let (fits, lacks) = loop {
         let probes = [(local.clone(), probe.clone())];
-        let (fits, lacks) = fitting(at, floor_kib, &probes, room)?;
+        let (fits, lacks) = fitting(at, target_kib, &probes, room)?;
         // Short of disk and nothing else: the host fits when its disk is
         // taken as free.
-        let needed_kib =
-            floor_kib + new_checkout_kib(lane, crate::app_clone::has_source(at, &local.name)?);
+        let needed_kib = DiskRoom {
+            free_kib: 0,
+            booked: booked_on(places, &local.name)?,
+            grows_kib: grown_kib(places, repo, lane)?,
+            target_kib,
+        }
+        .needed_kib();
         let short_of_disk = match &probe {
             Ok(read) => {
                 let roomy = [(
@@ -573,10 +704,23 @@ pub fn grow_here(
     else {
         return Ok(Some(lacks));
     };
+    let _host_guard = queue::guard_at(&places.app_host_guard_file(&local.name))?;
+    if let Some(lack) = local_cap_lack(places, repo, lane)? {
+        return Ok(Some(vec![lack]));
+    }
+    let disk = DiskRoom {
+        free_kib: probe.free_kib,
+        booked: booked_on(places, &local.name)?,
+        grows_kib: grown_kib(places, repo, lane)?,
+        target_kib,
+    };
+    if let Some(lack) = disk.lack("this Mac", lane) {
+        return Ok(Some(vec![lack]));
+    }
     let why = format!(
-        "{reason}, and this Mac had {unreserved} of {} cores unreserved and {} of disk free while no host could take one",
+        "{reason}, and this Mac had {unreserved} of {} cores unreserved and {} while no host could take one",
         probe.cores,
-        human(probe.free_kib)
+        disk.said()
     );
     let entry = (here.add)(AddedBy::Builds {
         at: now,
@@ -614,8 +758,12 @@ pub fn local_cap_lack(places: &Places, repo: &str, lane: Lane) -> Result<Option<
 struct Judged<'a> {
     /// The hosts that refuse the lane's builds.
     refusing: &'a [String],
-    /// The hosts with a checkout of the lane to clone.
-    cloning: &'a [String],
+    /// What each host that answered has booked (`booked_on`).
+    booked: &'a [(String, Booked)],
+    /// The size the lane's new checkout grows to (`grown_kib`).
+    grows_kib: u64,
+    /// The free disk under which builds removes checkouts.
+    target_kib: u64,
     /// The cores of each host that no reservation holds
     /// (`reservations::unreserved`).
     unreserved: &'a [(String, u32)],
@@ -627,38 +775,48 @@ struct Judged<'a> {
 /// person's own, on a tie: of the hosts in <probes>, those that answer, take
 /// jobs, are Macs, are not in `refusing`, have
 /// `CHECKOUT_CORES` unreserved when
-/// `room` requires it, and would keep their free disk above <floor_kib> with one more
-/// checkout of the lane, which takes only what its clone does not share
-/// (`new_checkout_kib`) on a host in `cloning`. With them, what each other
-/// host lacks. The caller checks `HOST_CAP` under the host's guard.
+/// `room` requires it, and have disk room for the checkout (`DiskRoom`).
+/// With them, what each other host lacks. The caller checks `HOST_CAP` and
+/// the disk room again under the host's guard.
 fn fitting_hosts(
     lane: Lane,
-    floor_kib: u64,
     probes: &[(Host, std::result::Result<Probe, String>)],
     judged: Judged,
 ) -> (Vec<Fit>, Vec<String>) {
     let Judged {
         refusing,
-        cloning,
+        booked,
+        grows_kib,
+        target_kib,
         unreserved,
         room,
     } = judged;
     let mut fits: Vec<Fit> = Vec::new();
     let mut lacks = Vec::new();
     for (host, probe) in probes {
-        if let Some(why) = host::passed_over(host, probe, floor_kib) {
+        // The disk room below judges the free disk, with the host's bookings.
+        if let Some(why) = host::passed_over(host, probe, 0) {
             lacks.push(why.to_string());
             continue;
         }
         let Ok(probe) = probe else {
             unreachable!("passed_over passes over a host that does not answer");
         };
-        let adds = new_checkout_kib(lane, cloning.contains(&host.name));
         let free = unreserved
             .iter()
             .find(|(name, _)| *name == host.name)
             .map(|(_, free)| *free)
             .expect("`fitting` gives every host that answered its unreserved cores");
+        let disk = DiskRoom {
+            free_kib: probe.free_kib,
+            booked: booked
+                .iter()
+                .find(|(name, _)| *name == host.name)
+                .map(|(_, booked)| *booked)
+                .expect("`fitting` gives every host that answered its bookings"),
+            grows_kib,
+            target_kib,
+        };
         let need = Capacity {
             host: host.name.clone(),
             cores: probe.cores,
@@ -682,15 +840,8 @@ fn fitting_hosts(
                 probe.cores,
                 lane.word()
             ));
-        } else if probe.free_kib < floor_kib + adds {
-            lacks.push(format!(
-                "{} has {} free, and a {} lane checkout that adds about {} would take it under the floor of {}",
-                host.name,
-                human(probe.free_kib),
-                lane.word(),
-                human(adds),
-                human(floor_kib)
-            ));
+        } else if let Some(lack) = disk.lack(&host.name, lane) {
+            lacks.push(lack);
         } else {
             fits.push(Fit {
                 host: host.clone(),
@@ -1134,20 +1285,20 @@ pub fn relieve(
     Ok(removed)
 }
 
-/// `relieve` to <floor_kib> on <host>: the line for each checkout it removed
+/// `relieve` to <target_kib> on <host>: the line for each checkout it removed
 /// or kept.
 pub fn relieve_host(
     places: &Places,
     ssh: &Ssh,
     host: &Host,
-    (floor_kib, now): (u64, i64),
+    (target_kib, now): (u64, i64),
     run: Run,
 ) -> Result<Vec<String>> {
     let on_host = |entry: &str| split(entry).is_some_and(|(on, _)| on == host.name);
     let place = format!("host {}", host.name);
     let disk = Disk {
         place: &place,
-        target_kib: floor_kib,
+        target_kib,
         read: &|| host::probe(places, ssh, host).map(|probe| probe.free_kib),
     };
     let mut lines = Vec::new();
@@ -1157,11 +1308,18 @@ pub fn relieve_host(
     Ok(lines)
 }
 
-/// `relieve_host` for every recorded host, for `builds prune`, after each
-/// host's own prune: prints what it did.
-pub fn relieve_hosts(places: &Places, ssh: &Ssh, floor_kib: u64, run: Run, now: i64) -> Result<()> {
+/// `relieve_host` for every recorded host, to <target_kib>, the target that
+/// additions keep above (`DiskRoom`), for `builds prune`, after each host's
+/// own prune: prints what it did.
+pub fn relieve_hosts(
+    places: &Places,
+    ssh: &Ssh,
+    target_kib: u64,
+    run: Run,
+    now: i64,
+) -> Result<()> {
     for host in host::read_remote(places)? {
-        for line in relieve_host(places, ssh, &host, (floor_kib, now), run)? {
+        for line in relieve_host(places, ssh, &host, (target_kib, now), run)? {
             note(line);
         }
     }
@@ -1178,7 +1336,7 @@ pub fn place_on_this_mac(
     ssh: &crate::host::Ssh,
     repo: &str,
     lane: Lane,
-    floor_kib: u64,
+    target_kib: u64,
     (reason, room, cleaning): (&str, Room, Cleaning),
 ) -> Result<Option<Vec<String>>> {
     let places = &tool.places;
@@ -1202,7 +1360,7 @@ pub fn place_on_this_mac(
         Some(lack) => Some(vec![lack]),
         None => crate::lane_size::grow_here(
             at,
-            floor_kib,
+            target_kib,
             crate::app_timing::now(),
             reason,
             (room, cleaning),
