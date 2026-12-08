@@ -1429,13 +1429,17 @@ fn take_free_lock(
         drop(round);
         // The build reads again when a lock it tried frees, a record it
         // reads changes (each build's run and end in the locks' folder, the
-        // lane's set and owners in the repo's), or a signal comes; a build
+        // lane's set and owners in the repo's, the hosts' refusals of app
+        // builds in their folders), or a signal comes; a build
         // with window steps also once the hosts' answers about their screens
         // go stale. A watch started after this round's reads may have missed
         // a change, so the round after the watch starts waits for nothing.
         let Some(change) = &change else {
             let mut started = crate::lock_wake::Change::start(&dir)?;
             started.watch_folder(&places.root.join(repo))?;
+            for refusals in host::app_refusal_dirs(places)? {
+                started.watch_folder(&refusals)?;
+            }
             change = Some(started);
             continue;
         };
