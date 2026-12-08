@@ -860,7 +860,8 @@ The spec uses these words:
 
 - A landing in agent-instructions installs builds from the main checkout's
   committed HEAD, on this Mac and every host.
-- An install never stops or restarts an app build, running or queued: each one
+- An install never stops or restarts an app build, running or queued, except a
+  lane that a host holds because it cannot show windows (below): each other one
   ends on the builds it started with.
 - An install that keeps every store's schema and the format of the stored state
   moves nothing and waits for no builds command.
