@@ -201,8 +201,11 @@ something. To offer more, ask in one line.
 
 # Commits
 
-**Each commit or PR has one concern.** It holds one change a reader understands
-at a glance; avoid bundling unrelated fixes.
+**Each commit or PR has one concern.** A concern is one purpose that a reader
+can name in one sentence. A change that applies one purpose across many files or
+crates is one commit: removing the unused pub items of twenty crates is one
+commit, not twenty. Split a branch into commits only where purposes differ, and
+avoid bundling unrelated fixes.
 
 **Commit messages are brief.** Say why when the diff doesn't show it, with no
 padding or celebration.

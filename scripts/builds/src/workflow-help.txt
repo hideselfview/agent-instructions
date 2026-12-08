@@ -141,18 +141,20 @@ worktree, is the unit of work.
 Land the fixes you have ready together, in one batch (decision #1391 in project
 bae), since each branch takes its own review, compile check and, for app
 changes, app build. An agent with several fixes in hand, such as the items of
-its brief, makes them all on one branch, one commit for each fix. A difference
-you find in a component or board you are already changing gets its own commit
-on the same branch (decision #604 in project builds), and so does each cleanup
-of a series you find one after another as you work, with no review, record or
-landing between them. The branch gets one review, run with `--item N` for each
-item, and one `builds land` that names each item with `--done N`. Each commit still holds one concern
-(~/.claude/CLAUDE.md, Commits). The agent checks each change with spot tests
-of what it touches (~/.claude/CLAUDE.md, "Check with spot tests"), and runs no
-full set of boards and no full test suite. The app build
-runs last (WHAT AN IMPLEMENTING AGENT DOES, step 9). A fix waits for the batch
-only while the agent still works on its other fixes or the next cleanup of its
-series, never for work that nobody has started.
+its brief, makes them all on one branch, one commit for each purpose. A
+difference you find in a component or board you are already changing gets its
+own commit on the same branch (decision #604 in project builds). Cleanups you
+find as you work go on the same branch too, with no review, record or landing
+between them: the cleanups of one kind go in one commit, such as the removal of
+unused pub items across twenty crates, and a cleanup of another kind gets its
+own. The branch gets one review, run with `--item N` for each item, and one
+`builds land` that names each item with `--done N`. Each commit still holds one
+concern (~/.claude/CLAUDE.md, Commits). The agent checks each change with spot
+tests of what it touches (~/.claude/CLAUDE.md, "Check with spot tests"), and
+runs no full set of boards and no full test suite. The app build runs last
+(WHAT AN IMPLEMENTING AGENT DOES, step 9). A fix waits for the batch only while
+the agent still works on its other fixes or on cleanups it found as it worked,
+never for work that nobody has started.
 
 
 BUILDS
@@ -435,8 +437,8 @@ Each health check, and each time an agent ends:
 
 Starting agents:
   - Give each agent one task, or several to do one after another, one commit
-    each. Send the fixes of one area as one batch (WORKTREES): take their
-    items together (`builds item take N M ...`) with one brief.
+    for each purpose. Send the fixes of one area as one batch (WORKTREES):
+    take their items together (`builds item take N M ...`) with one brief.
   - Give work to the agent that already knows the area (`builds agent
     resume`): a finding goes back to the agent that reported it, and an item
     to the agent that last finished work there. Start a new agent (`builds
