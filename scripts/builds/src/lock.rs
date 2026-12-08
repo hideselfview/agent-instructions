@@ -552,13 +552,14 @@ impl Held {
         );
         // A build that leaves the host, or ends, no longer waits on its
         // dialog.
-        if !matches!(
+        if matches!(
             ended,
             Ok(crate::host_display::Outcome::Shows | crate::host_display::Outcome::Stopped)
         ) {
-            crate::host_dialog::release(&self.places, &held, crate::app_timing::now())?;
+            return ended;
         }
-        ended
+        let released = crate::host_dialog::release(&self.places, &held, crate::app_timing::now());
+        crate::fail::with_cleanup(ended, released)
     }
 
     /// What the lane says when this build leaves <from> for a checkout on
