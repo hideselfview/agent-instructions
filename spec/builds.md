@@ -53,6 +53,27 @@ The spec uses these words:
   rule most often.
 - The person's own terminal needs no acknowledgement.
 
+## Searches start in the folder that holds the file
+
+- A hook on the Bash tool refuses a recursive file search whose starting folder
+  is the whole disk or a whole top folder, because such a search walks every
+  file for minutes and loads the Mac beyond what builds booked: agents' shell
+  commands take no booking. The refusal tells the agent to search the folder
+  that holds what it looks for.
+- The searches are `find`, `bfs`, `fd`, `mdfind -onlyin`, `grep -r` and `-R`,
+  `rg` and `ls -R`. The refused folders are `/`, the home folder (`~`, `$HOME`
+  or `/Users/<name>`), `/Users`, `/Volumes`, a volume's root
+  (`/Volumes/<name>`), `/System`, `/Library`, `/private`, `/opt` and `/usr`. Any
+  deeper folder passes, such as `~/.gradle/caches`, `~/dev/bae` or
+  `/Volumes/Builds/agents/X`.
+- A search that names no starting folder starts in the folder the command runs
+  in, and the hook refuses it when that folder is one of the refused folders.
+  The hook follows `cd` and `pushd` through `&&`, `;`, pipes and subshells.
+- The refusal names the folders to search instead: the repo or worktree, the
+  build folder, `~/.gradle/caches` for a Gradle library, `~/.cargo/registry` for
+  a crate, the Xcode derived data, and `builds help` for where builds keeps a
+  file.
+
 ## Worktrees and claims
 
 - builds hands an agent a side worktree with a fresh branch from origin/main,
