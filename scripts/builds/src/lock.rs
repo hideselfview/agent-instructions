@@ -431,6 +431,11 @@ pub struct Held {
     /// their cores the person's way, with the cores of the run's `--cores`
     /// for each step that has no simulator device of its own.
     pub person: Option<crate::reservations::Person>,
+    /// Whether the build runs in an app build lane that holds a lane's use of
+    /// its own (install_gate.rs `LaneState`), which an install that changes
+    /// the format waits for. A build covered by an ancestor's use lets no
+    /// checkout go for an install: the install waits for the ancestor.
+    lane_use: bool,
 }
 
 impl Held {
@@ -445,8 +450,13 @@ impl Held {
     /// Waits, in the mac lane, while the display of this checkout's host
     /// gives a reason it cannot show the windows of <step> (host_display.rs),
     /// recording that hold beside its lock (`holds`). Ends with `Leaves`
-    /// when another host can run the step now (`host_to_leave_for`), and
-    /// with `Stopped` when a takeover stopped this build while it waited.
+    /// when another host can run the step now (`host_to_leave_for`), or
+    /// when an install that changes the format waits for the lanes
+    /// (install_gate.rs `waits_for_lanes`) and this build's lane holds a use
+    /// of its own: the hold waits for a person, so the build lets its
+    /// checkout go, and its requeue waits for the install with no use, as a
+    /// queued lane does. Ends with `Stopped` when a takeover stopped this
+    /// build while it waited.
     /// The step then asks for the window lock with the rest of what it needs
     /// (`take`).
     pub fn hold_display(&self, step: &str) -> Result<crate::host_display::Outcome> {
@@ -474,6 +484,12 @@ impl Held {
             &host,
             windows,
             &|| {
+                if self.lane_use
+                    && crate::install_gate::waits_for_lanes(&self.places)
+                        .map_err(|error| error.text())?
+                {
+                    return Ok(Some(self.yielding_words(&host.name)));
+                }
                 let (other, unanswered) = self.host_to_leave_for()?;
                 // The hold asks every minute, and each host that gives no
                 // answer is said once.
@@ -513,6 +529,16 @@ impl Held {
             host::place(to),
             host::place(from),
             host::place(to)
+        )
+    }
+
+    /// What the lane says when this build, held on <host>, lets its
+    /// checkout go for an install that waits for the lanes.
+    fn yielding_words(&self, host: &str) -> String {
+        format!(
+            "builds install waits for the app build lanes to move the stored state, and this build waits for {} to show windows, so it lets {} go and waits for the install",
+            host::place(host),
+            self.checkout
         )
     }
 
@@ -725,6 +751,7 @@ impl Held {
         let owner = self.owner.clone();
         let worktree = self.worktree.clone();
         let person = self.person;
+        let lane_use = self.lane_use;
         let own = self.ticket.is_none().then(|| self.checkout.clone());
         let (lane, takes, joined_at, waited) =
             (self.lane, self.takes.clone(), self.joined_at, self.waited);
@@ -794,6 +821,7 @@ impl Held {
             waited: waited + waiting.elapsed(),
             worktree,
             person,
+            lane_use,
         };
         held.record(None)?;
         queue::repoint(&held.places, &held.repo, held.lane)?;
@@ -2112,6 +2140,7 @@ fn take_in(
         waited: waiting.elapsed(),
         worktree: None,
         person: None,
+        lane_use: lane_state.is_some(),
     };
     held.record(None)?;
     // The waiters behind read the locks and the holders' records again: a

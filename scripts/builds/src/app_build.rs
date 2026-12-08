@@ -859,8 +859,9 @@ enum Ended {
     Finished,
     /// A takeover stopped a step.
     Stopped,
-    /// The host holds a window step, and another host can run it: the words
-    /// that say where the build goes (`Held::hold_display`).
+    /// The host holds a window step, and the build lets its checkout go:
+    /// another host can run the step, or an install waits for the lane. The
+    /// words say why (`Held::hold_display`).
     Left(String),
     /// The host failed the lane, not the code: a step failed after printing
     /// a line that says so (`HOST_FAULTS`), or the host has no iOS simulator
@@ -3243,7 +3244,8 @@ fn build_lane(
                     "the build was stopped for a takeover; building {commit} again after it"
                 ));
             }
-            Ended::Left(words) => note(format!("{words}; building {commit} there")),
+            // `hold_display` announced the words.
+            Ended::Left(_) => {}
             Ended::HostFault(fault, said) => {
                 let host = site.host().name;
                 crate::host::record_refusal(places, Refused::AppBuilds(fault), &host, &said)?;

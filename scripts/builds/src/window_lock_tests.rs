@@ -707,3 +707,121 @@ fn a_window_step_stays_when_the_other_host_has_no_free_checkout() {
     );
     held.release();
 }
+
+/// A program in place of ssh that answers a host probe with no load and, to
+/// a reading of the display, says the lid is closed with no display, with the
+/// screen unlocked and Terminal in front. Its first wait for the display to
+/// change writes a line to the FIFO <waiting>, which the lane starts only once
+/// it has recorded its hold, and each wait returns soon after, as the real
+/// wait does once its time is up.
+fn lid_stays_closed_ssh(dir: &std::path::Path, waiting: &std::path::Path) -> Ssh {
+    let said = dir.join("said");
+    crate::testing::ssh_program(
+        dir,
+        &format!(
+            "case \"$*\" in\n*PPID*) if [ ! -e '{said}' ]; then touch '{said}'; echo held > '{waiting}'; fi; sleep 0.05 ;;\n*AppleClamshellState*)\n  echo lid=closed; echo screens=0\n  echo 'screen_locked=\"IOConsoleLocked\" = No'\n  echo 'front_app=\"LSDisplayName\"=\"Terminal\" \"pid\"=1'\n  echo login_dialogs=\n  echo \"ui_automation=This device DOES NOT REQUIRE user authentication to enable Automation Mode.\"\n  echo alerts= ;;\n*) {probe} ;;\nesac\n",
+            said = said.display(),
+            waiting = waiting.display(),
+            probe = crate::testing::probe_answer("0.00")
+        ),
+    )
+}
+
+/// An install that changes the format waits for no lane that holds a window
+/// step for a person: the lane lets its checkout go, the install moves the
+/// state while the lane waits at the gate with no checkout, and the lane then
+/// takes a checkout again.
+#[test]
+fn an_install_that_changes_the_format_goes_on_while_a_build_waits_for_windows() {
+    let scratch = Scratch::new("window-install");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.root.join("demo")).unwrap();
+    std::fs::create_dir_all(&places.home).unwrap();
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    crate::install_gate::stamp_this_format(&places).unwrap();
+    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "m1:mac-1\n").unwrap();
+    let waiting = scratch.dir.join("waiting");
+    let fifo = std::ffi::CString::new(waiting.display().to_string()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let ssh = lid_stays_closed_ssh(&scratch.dir.join("ssh"), &waiting);
+    crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
+    let lane = match crate::install_gate::enter_lane(
+        places.clone(),
+        21,
+        "app-build demo --lane mac",
+        "10:00:00",
+    )
+    .unwrap()
+    {
+        crate::install_gate::StateEntry::Use(lane) => lane,
+        crate::install_gate::StateEntry::Covered(holder) => {
+            panic!("process {holder} covers the lane")
+        }
+    };
+    let held = crate::lock::take_windows_owning(
+        &places,
+        &ssh,
+        "demo",
+        Lane::MAC,
+        Where::Anywhere,
+        0,
+        (
+            Waiter {
+                owner: None,
+                lane: Some(&lane),
+            },
+            crate::reservations::Need::default(),
+            crate::host_display::Windows {
+                draws: true,
+                ..Default::default()
+            },
+        ),
+    )
+    .unwrap();
+    std::thread::scope(|scope| {
+        let step = scope.spawn(|| {
+            let outcome = held.hold_display("shots").unwrap();
+            let again = held.requeue(Some(&lane)).unwrap();
+            let checkout = again.checkout.clone();
+            again.release();
+            (outcome, checkout)
+        });
+        let said = std::fs::read_to_string(&waiting).unwrap();
+        assert_eq!(said, "held\n", "the lane reached its wait for the display");
+        let (told, heard) = channel();
+        let (open, opens) = channel::<()>();
+        let install_places = places.clone();
+        scope.spawn(move || {
+            let installing = crate::install_gate::begin(&install_places, &mut |_| ()).unwrap();
+            let closed = installing
+                .close(true, &mut |line| told.send(line).unwrap())
+                .unwrap();
+            told.send("closed".to_string()).unwrap();
+            opens.recv().unwrap();
+            drop(closed);
+        });
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "waiting for process 21, builds app-build demo --lane mac, since 10:00:00"
+        );
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "closed",
+            "the install closed every gate while the build waited for windows"
+        );
+        assert!(
+            !step.is_finished(),
+            "the lane waits at the gate while the install holds it closed"
+        );
+        open.send(()).unwrap();
+        let (outcome, checkout) = step.join().unwrap();
+        assert_eq!(
+            outcome,
+            crate::host_display::Outcome::Leaves(
+                "builds install waits for the app build lanes to move the stored state, and this build waits for host m1 to show windows, so it lets m1:mac-1 go and waits for the install"
+                    .to_string()
+            )
+        );
+        assert_eq!(checkout, "m1:mac-1", "the lane took a checkout again");
+    });
+}

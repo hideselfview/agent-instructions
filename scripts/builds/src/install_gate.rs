@@ -62,7 +62,11 @@
 //! changes `FORMAT` first closes the lanes gate alone and waits for every
 //! lane's use, since a lane's step can run for an hour: meanwhile every
 //! command but a lane starts and runs on the earlier builds and format, and
-//! a lane waits. Once no lane holds a checkout, it closes the commands gate
+//! a lane waits. A lane that holds a step because its host cannot show
+//! windows waits for a person, not for its own work, so it lets its checkout
+//! go once it sees the lanes gate closed (lock.rs `Held::hold_display`) and
+//! waits at the gate as a queued lane does. Once no lane holds a checkout, it
+//! closes the commands gate
 //! as any install does, then the state gate, before the connections gate,
 //! waits for every state use, and takes each lane that waits in its queue
 //! out of it (queue.rs `drop_waiters_for_format_change`). One that keeps
@@ -986,6 +990,14 @@ pub fn hand_to_installed(
         fail!("{} could not record {what} ({status})", installed.display());
     }
     Ok(())
+}
+
+/// Whether an install that changes the format has closed the lanes gate, so
+/// that it waits for every lane's use (`Installing::close`). A lane that holds
+/// a step for windows lets its checkout go when it has (lock.rs
+/// `Held::hold_display`): the person, not the lane, ends that hold.
+pub fn waits_for_lanes(places: &Places) -> Result<bool> {
+    gate_closed(&Kind::Lane.gate(places))
 }
 
 /// Whether some process holds the lock of the gate or lock file at <path>

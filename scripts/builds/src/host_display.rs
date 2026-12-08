@@ -652,15 +652,15 @@ pub fn wait(ssh: &Ssh, host: &Host, seen: &Reading) -> Result<Ran> {
 pub enum Outcome {
     /// The host shows windows.
     Shows,
-    /// Another host can run the step, so the build leaves this one: the
-    /// words that say where it goes.
+    /// The build lets this host's checkout go: another host can run the
+    /// step, or an install waits for the build's lane. The words say why.
     Leaves(String),
     /// A takeover stopped the build.
     Stopped,
 }
 
 /// What a hold asks, once a reading gives reasons, to know whether the build
-/// leaves its host: in words, where it goes, or None when it stays.
+/// lets its host's checkout go: in words, why, or None when it stays.
 pub type Leave<'a> = &'a dyn Fn() -> std::result::Result<Option<String>, String>;
 
 /// Holds a step while <read> gives <host> a reason it cannot show the
@@ -668,10 +668,10 @@ pub type Leave<'a> = &'a dyn Fn() -> std::result::Result<Option<String>, String>
 /// it blocks in <wait>, which returns when the host's display changed or a
 /// signal ended the waiter (the next reading says what holds), and returns
 /// `Stopped` as soon as <wait> says a takeover stopped the build. Each
-/// reading that gives reasons first asks <leave>, which says in words where
-/// the build goes when another host can run the step now: the hold then ends
-/// with `Leaves` (<announce> gets the words), and <watch> sees no reading
-/// of a host the build leaves. <watch> gets the reasons of each other
+/// reading that gives reasons first asks <leave>, which says in words why
+/// the build lets its checkout go when it does, such as when another host can
+/// run the step now: the hold then ends with `Leaves` (<announce> gets the
+/// words), and <watch> sees no reading of a host the build leaves. <watch> gets the reasons of each other
 /// reading, the one that ends the hold included, and its failure fails the
 /// hold. Each reading whose reasons differ from the last gives <announce>
 /// the words that name the host and the reasons, and <record> the hold with
