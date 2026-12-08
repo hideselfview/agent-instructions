@@ -217,23 +217,26 @@ pub fn hold_guard(
     checkout: Option<&crate::checkout::Checkout>,
 ) -> Result<Option<File>> {
     match checkout {
-        Some(checkout) => hold_guard_of(places, &checkout.repo(), &checkout.name()),
+        Some(checkout) => hold_guard_of(places, &checkout.repo(), &checkout.name(), libc::LOCK_SH),
         None => Ok(None),
     }
 }
 
 /// `hold_guard` for the checkout <name> of <repo>, which a caller that has no
-/// `Checkout` names (a build holding an app checkout).
+/// `Checkout` names (a build holding an app checkout), taken <how> (shared,
+/// or exclusive for room-making, units/room.rs); None when the checkout has
+/// no build root.
 pub fn hold_guard_of(
     places: &crate::places::Places,
     repo: &str,
     name: &str,
+    how: libc::c_int,
 ) -> Result<Option<File>> {
     let root = places.checkout_root(repo, name);
     if !root.is_dir() {
         return Ok(None);
     }
-    crate::flock::lock_creating(&root.join(GUARD), libc::LOCK_SH).map(Some)
+    crate::flock::lock_creating(&root.join(GUARD), how).map(Some)
 }
 
 /// The guard of the checkout <path> is in: the nearest <GUARD> at <path> or

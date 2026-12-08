@@ -861,10 +861,11 @@ The spec uses these words:
   out of space halfway.
 - Each build folder of an app checkout stays within the cap its `.build-dirs`
   line gives across every build that runs in it. When a build takes the
-  checkout, builds books the most an earlier build grew each folder, and when
-  the folder and that growth pass the cap, builds deletes the build copies in it
-  that no build used for longest until they fit, or the folder whole when those
-  are not enough.
+  checkout, builds books the most that one of the last 10 builds grew each
+  folder, leaving out a build that refilled a folder builds had emptied, and
+  when the folder and that growth pass the cap, builds deletes the build copies
+  in it that no build used for longest until they fit, or the folder whole when
+  those are not enough.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 

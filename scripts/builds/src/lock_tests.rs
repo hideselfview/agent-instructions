@@ -118,16 +118,38 @@ fn a_build_in_a_group_finishes_or_fails_with_its_exit_status() {
     held.release();
 }
 
+/// A build that takes an app checkout makes room in its build folders (the
+/// old build copies of a folder over its cap go), then holds the checkout's
+/// build guard, so no deletion empties the checkout while it builds.
 #[test]
-fn a_build_holds_its_checkouts_build_guard_so_no_deletion_empties_the_checkout() {
+fn a_build_makes_room_in_its_checkout_and_holds_its_build_guard() {
     let scratch = Scratch::new("lock-guard");
     let places = places(&scratch);
     let lane = Lane::MAC;
+    let main = scratch.dir.join("demo");
+    crate::testing::repo(&main, "target 1M\n");
+    let top = scratch.dir.join("demo-worktrees/app-1");
+    crate::testing::git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &top.display().to_string(),
+        ],
+    );
     let root = places.root.join("demo").join("app-1");
-    std::fs::create_dir_all(root.join("target")).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    crate::checkout::Root::mark(&root, &top).unwrap();
+    let old = root.join("target/debug/build/dep/aaaaaaaaaaaaaaaa");
+    crate::testing::fill(&old.join("out/lib.a"), 2048);
+    crate::testing::fill(&old.join("fingerprint/lib-dep"), 1);
     std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
     let held = take(&places, &crate::testing::no_ssh(), "demo", lane).unwrap();
     assert_eq!(held.checkout, "app-1");
+    assert!(!old.exists(), "the copy that passed the cap is gone");
+    assert!(root.join("target").is_dir());
     assert!(matches!(
         crate::units::lock_guard_creating(&root.join("target")).unwrap(),
         crate::units::Guard::Busy

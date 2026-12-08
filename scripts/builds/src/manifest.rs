@@ -58,6 +58,14 @@ impl BuildDir {
             .is_some_and(|lane| self.lanes.as_ref().is_none_or(|lanes| lanes.contains(lane)))
     }
 
+    /// The cap that builds applies to the folder in a checkout of <lane>
+    /// (None for no app checkout): its cap there (`cap_kib`), at most
+    /// `BUILD_FOLDER_CAP_KIB`.
+    pub fn cap_in(&self, lane: Option<Lane>) -> u64 {
+        self.cap_kib(self.is_app_in(lane))
+            .min(crate::places::BUILD_FOLDER_CAP_KIB)
+    }
+
     /// The folder's cap in an app checkout (<app>, from `is_app_in`) or in any
     /// other checkout.
     pub fn cap_kib(&self, app: bool) -> u64 {

@@ -52,52 +52,81 @@ fn a_folder_over_its_cap_loses_its_least_used_copies_until_a_build_fits() {
     };
     // The last room-making left 9 MiB, and the build since grew it by about
     // 4.
-    let mut booking = Booking {
+    let booking = Booking {
         left_kib: 9 * MIB,
-        grows_kib: 0,
+        emptied: false,
+        growths_kib: Vec::new(),
     };
-    let (made, said) = make_room(&place, &mut booking).unwrap();
-    assert!(
-        booking.grows_kib >= 4 * MIB && booking.grows_kib < 5 * MIB,
-        "{booking:?}"
-    );
+    let (made, said, booking) = make_room(&place, Some(booking)).unwrap();
+    let grows = booking.grows_kib();
+    assert!((4 * MIB..5 * MIB).contains(&grows), "{booking:?}");
     assert!(matches!(made, Made::Copies(2, _)), "{made:?}: {said}");
     assert!(!oldest.exists() && !older.exists());
     assert!(newer.exists() && newest.exists());
-    assert!(
-        booking.left_kib + booking.grows_kib <= place.cap_kib,
-        "{booking:?}"
-    );
+    assert!(booking.left_kib + grows <= place.cap_kib, "{booking:?}");
     assert!(
         said.contains("so its next build fits in its 10M cap"),
         "{said}"
     );
 
     // Nothing grew it since: the folder and its booking fit.
-    let (made, _) = make_room(&place, &mut booking).unwrap();
+    let (made, _, booking) = make_room(&place, Some(booking)).unwrap();
     assert_eq!(made, Made::Fits);
     assert!(newer.exists());
+    assert_eq!(booking.growths_kib.len(), 2, "{booking:?}");
 }
 
-/// A folder whose build copies are too few to free the room goes whole, and
-/// the record of the root's folders keeps each folder's booking.
+/// A booking keeps the growths of the last `GROWTHS_KEPT` builds, so an old
+/// large growth stops counting.
 #[test]
-fn a_folder_its_copies_cannot_free_goes_whole_and_the_root_records_its_booking() {
+fn a_booking_books_the_most_one_of_the_last_builds_grew_the_folder() {
+    let mut booking = Booking {
+        left_kib: 0,
+        emptied: false,
+        growths_kib: vec![50],
+    };
+    for _ in 0..GROWTHS_KEPT - 1 {
+        booking.measured(booking.left_kib + 5);
+    }
+    assert_eq!(booking.grows_kib(), 50);
+    booking.measured(booking.left_kib + 5);
+    assert_eq!(booking.grows_kib(), 5, "{booking:?}");
+}
+
+/// A folder with no record books no growth, since nothing measured one: it
+/// goes whole only when it alone passes its cap. The refill of a folder
+/// room-making emptied books no growth either, and the root's record keeps
+/// each folder's booking.
+#[test]
+fn a_first_measure_and_the_refill_of_an_emptied_folder_book_no_growth() {
     let scratch = crate::testing::Scratch::new("room-whole");
     let root = scratch.dir.join("root");
     let folder = root.join("bae-macos/bae/.build");
-    crate::testing::fill(&folder.join("runApp/app"), (3 * MIB) as usize);
     let folders = [Folder {
         key: "bae-macos/bae/.build".to_string(),
         path: folder.clone(),
         cap_kib: 2 * MIB,
     }];
+    crate::testing::fill(&folder.join("runApp/app"), MIB as usize);
+    assert!(make_room_in(&root, &folders).unwrap().is_empty());
+    let record = || -> Booking {
+        let bookings: Bookings = crate::readings_file::read_value(&root.join(RECORD)).unwrap();
+        bookings["bae-macos/bae/.build"].clone()
+    };
+    assert_eq!(record().growths_kib, Vec::<u64>::new());
+
+    // A build grew it past its cap: the folder goes whole.
+    crate::testing::fill(&folder.join("runApp/more"), 1536);
     let said = make_room_in(&root, &folders).unwrap();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("whole"), "{said:?}");
     assert!(folder.is_dir() && !folder.join("runApp").exists());
-    let bookings: Bookings = crate::readings_file::read_value(&root.join(RECORD)).unwrap();
-    let booking = bookings["bae-macos/bae/.build"];
-    assert!(booking.grows_kib >= 3 * MIB, "{booking:?}");
-    assert!(booking.left_kib < MIB, "{booking:?}");
+    let emptied = record();
+    assert!(emptied.emptied && emptied.left_kib < MIB, "{emptied:?}");
+
+    // The next build refilled it: its growth is not booked, and the folder
+    // and the growth of the build that passed the cap fit.
+    crate::testing::fill(&folder.join("runApp/app"), 400);
+    assert!(make_room_in(&root, &folders).unwrap().is_empty());
+    assert_eq!(record().growths_kib, emptied.growths_kib);
 }

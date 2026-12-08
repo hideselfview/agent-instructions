@@ -90,7 +90,7 @@ pub fn prune_root(
             kib = kib.saturating_sub(pruned);
         }
         let app = entry.is_app_in(lane);
-        let cap_kib = entry.cap_kib(app).min(crate::places::BUILD_FOLDER_CAP_KIB);
+        let cap_kib = entry.cap_in(lane);
         let idle = if checkout.is_main() || app {
             warm_idle
         } else {

@@ -248,8 +248,9 @@ other lines:
 An app checkout's build folders stay within their caps across every build,
 though builds run in them one after another and the cleanup deletes no folder
 a build holds. When a build takes an app checkout, builds measures each of
-the checkout's folders on the checkout's host and books the most an earlier
-build grew it. When the folder and that growth pass the folder's cap, builds
+the checkout's folders on the checkout's host and books the most that one of
+the last 10 builds grew it, leaving out a build that refilled a folder builds
+had emptied. When the folder and that growth pass the folder's cap, builds
 deletes cargo's build copies in it, in either of cargo's layouts, the one no
 build used for longest first, until they fit, and deletes the folder whole
 when those copies are not enough. The build then refills what it needs,

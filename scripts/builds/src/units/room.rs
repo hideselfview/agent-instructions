@@ -1,17 +1,21 @@
 //! Room in an app checkout's build folders for its next build. Before each
 //! build takes the checkout (lock.rs), builds measures each folder of the
-//! checkout's manifest and books the most an earlier build grew it: when the
+//! checkout's manifest and books the most one of the last builds grew it: when the
 //! folder and that growth pass the folder's cap, builds deletes cargo's build
 //! copies in it, the one no build used for longest first, until they fit, and
 //! deletes the folder whole when the copies it may delete are not enough. The
 //! build then refills what it needs, mostly from sccache, and the folder ends
-//! the build within its cap whenever the build grows it no more than an
-//! earlier one did.
+//! the build within its cap whenever the build grows it no more than one of
+//! the last builds did.
 //!
 //! The booking is the root's record (`RECORD`): for each folder, its size
-//! when the last room-making ended and the most a build grew it since the
-//! record began. The next room-making reads the folder's growth as its size
-//! now less that size, since only builds write an app checkout's folders.
+//! when the last room-making ended, whether that room-making emptied it, and
+//! what each of the last `GROWTHS_KEPT` builds grew it. The next room-making
+//! reads the folder's growth as its size now less that size, since only
+//! builds write an app checkout's folders. A build that refilled a folder
+//! room-making emptied grew it by a whole cold build, which one build's
+//! changes never take, so its growth is not booked; nor is a folder's first
+//! measure, which follows no recorded size.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,13 +29,39 @@ use crate::text::human;
 /// folders.
 pub const RECORD: &str = ".builds-room.json";
 
+/// How many of the last builds' growths a booking keeps: the most of them is
+/// what it books, so a growth older than these stops counting.
+pub const GROWTHS_KEPT: usize = 10;
+
 /// One build folder's booking.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Booking {
     /// The folder's size when the last room-making ended.
     pub left_kib: u64,
-    /// The most a build grew the folder.
-    pub grows_kib: u64,
+    /// Whether that room-making deleted the folder whole.
+    pub emptied: bool,
+    /// What each of the last builds grew the folder, oldest first, at most
+    /// `GROWTHS_KEPT`.
+    pub growths_kib: Vec<u64>,
+}
+
+impl Booking {
+    /// The most one of the last builds grew the folder: what the next build
+    /// books.
+    pub fn grows_kib(&self) -> u64 {
+        self.growths_kib.iter().copied().max().unwrap_or(0)
+    }
+
+    /// Records the folder's size <size> at the start of a room-making: the
+    /// growth of the build since the last one, unless that build refilled
+    /// an emptied folder.
+    fn measured(&mut self, size: u64) {
+        if !self.emptied {
+            self.growths_kib.push(size.saturating_sub(self.left_kib));
+            let over = self.growths_kib.len().saturating_sub(GROWTHS_KEPT);
+            self.growths_kib.drain(..over);
+        }
+    }
 }
 
 /// The bookings of a root's folders, by the folder's path in the manifest.
@@ -59,7 +89,11 @@ fn copies_in(folder: &Path) -> Result<Vec<Copy>> {
     for profile in profile_dirs(folder)? {
         for unit in units_in(&profile)?.list {
             let Some(used) = unit.last_use()? else {
-                continue;
+                crate::fail!(
+                    "a build copy in {} has none of its files ({:?}), though the folder was just listed and no build uses it",
+                    profile.display(),
+                    unit.paths()
+                );
             };
             copies.push(Copy {
                 paths: unit.paths(),
@@ -82,16 +116,28 @@ pub enum Made {
     Whole,
 }
 
-/// Makes room in <folder> for one build, by <booking>, the folder's record,
-/// which it brings up to date, and says what it did. The caller holds the
+/// Makes room in <folder> for one build, by <booking>, the folder's record
+/// (None for a folder with none yet, whose growth is not known), and says
+/// what it did. Returns the record brought up to date. The caller holds the
 /// checkout's guard exclusively, so no build uses the folder meanwhile.
-pub fn make_room(folder: &Folder, booking: &mut Booking) -> Result<(Made, String)> {
+pub fn make_room(folder: &Folder, booking: Option<Booking>) -> Result<(Made, String, Booking)> {
     let measure = |path: &Path| -> Result<u64> {
         Ok(crate::usage::measure_many(&[path.to_path_buf()])?[0].kib)
     };
     let size = measure(&folder.path)?;
-    booking.grows_kib = booking.grows_kib.max(size.saturating_sub(booking.left_kib));
-    let fits = |size: u64| size + booking.grows_kib <= folder.cap_kib;
+    let mut booking = match booking {
+        Some(mut booking) => {
+            booking.measured(size);
+            booking
+        }
+        None => Booking {
+            left_kib: size,
+            emptied: false,
+            growths_kib: Vec::new(),
+        },
+    };
+    let grows = booking.grows_kib();
+    let fits = |size: u64| size + grows <= folder.cap_kib;
     let mut left = size;
     let mut made = Made::Fits;
     if !fits(left) {
@@ -122,6 +168,7 @@ pub fn make_room(folder: &Folder, booking: &mut Booking) -> Result<(Made, String
         left = measure(&folder.path)?;
     }
     booking.left_kib = left;
+    booking.emptied = made == Made::Whole;
     let said = match made {
         Made::Fits => String::new(),
         Made::Copies(count, freed) => format!(
@@ -132,17 +179,17 @@ pub fn make_room(folder: &Folder, booking: &mut Booking) -> Result<(Made, String
             human(folder.cap_kib),
             human(size),
             human(left),
-            human(booking.grows_kib)
+            human(grows)
         ),
         Made::Whole => format!(
             "deleted {} whole ({} before), since a build grows it by up to {} and its cap is {}; the next build refills it",
             folder.path.display(),
             human(size),
-            human(booking.grows_kib),
+            human(grows),
             human(folder.cap_kib)
         ),
     };
-    Ok((made, said))
+    Ok((made, said, booking))
 }
 
 /// Makes room in each of <folders>, the capped folders of the build root
@@ -156,8 +203,8 @@ pub fn make_room_in(root: &Path, folders: &[Folder]) -> Result<Vec<String>> {
         if !folder.path.is_dir() {
             continue;
         }
-        let booking = bookings.entry(folder.key.clone()).or_default();
-        let (made, line) = make_room(folder, booking)?;
+        let (made, line, booking) = make_room(folder, bookings.remove(&folder.key))?;
+        bookings.insert(folder.key.clone(), booking);
         if made != Made::Fits {
             said.push(line);
         }
@@ -167,26 +214,23 @@ pub fn make_room_in(root: &Path, folders: &[Folder]) -> Result<Vec<String>> {
 }
 
 /// The capped folders of the app checkout whose build root is <root>, with
-/// the cap each takes there (`prune.rs` `prune_root` applies the same caps);
-/// none for a root with no checkout or no manifest.
+/// the cap each takes there (`BuildDir::cap_in`). Fails when the root names
+/// no checkout that is there: a build holds the checkout's lock, so its
+/// checkout is there.
 pub fn folders_of(places: &crate::places::Places, root: &Path) -> Result<Vec<Folder>> {
-    let Some(root_read) = crate::checkout::Root::read(places, root)? else {
-        return Ok(Vec::new());
+    let read = crate::checkout::Root::read(places, root)?;
+    let Some(checkout) = read.as_ref().and_then(|read| read.live.as_ref()) else {
+        crate::fail!(
+            "{} names no checkout that is there, though a build holds its checkout's lock",
+            root.display()
+        );
     };
-    let Some(checkout) = &root_read.live else {
-        return Ok(Vec::new());
-    };
-    if !crate::manifest::has_manifest(&checkout.top) {
-        return Ok(Vec::new());
-    }
     let lane = checkout.app_lane(places)?;
     Ok(crate::manifest::build_dirs(&checkout.top)?
         .into_iter()
         .map(|entry| Folder {
             path: root.join(&entry.path),
-            cap_kib: entry
-                .cap_kib(entry.is_app_in(lane))
-                .min(crate::places::BUILD_FOLDER_CAP_KIB),
+            cap_kib: entry.cap_in(lane),
             key: entry.path,
         })
         .collect())
@@ -202,14 +246,12 @@ pub fn for_build(
     repo: &str,
     name: &str,
 ) -> Result<Option<(std::fs::File, Vec<String>)>> {
-    let root = places.checkout_root(repo, name);
-    if !root.is_dir() {
+    let Some(guard) = super::hold_guard_of(places, repo, name, libc::LOCK_EX)? else {
         return Ok(None);
-    }
-    let guard_path = root.join(super::GUARD);
-    let guard = crate::flock::lock_creating(&guard_path, libc::LOCK_EX)?;
+    };
+    let root = places.checkout_root(repo, name);
     let said = make_room_in(&root, &folders_of(places, &root)?)?;
-    crate::flock::lock(&guard, libc::LOCK_SH, &guard_path)?;
+    crate::flock::lock(&guard, libc::LOCK_SH, &root.join(super::GUARD))?;
     Ok(Some((guard, said)))
 }
 
