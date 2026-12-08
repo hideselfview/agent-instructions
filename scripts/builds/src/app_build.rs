@@ -1547,7 +1547,7 @@ fn run_steps_with(
             Err(_) => StepResult::Failed(read.failure()),
         };
         let mut record = timer.finish(&step.name, kind, &step.work, result);
-        record.granted = Some(crate::reservations::Given::of(&reservation).into());
+        record.granted = Some(crate::reservations::Given::of(&reservation)?.into());
         record.usage = step_usage(
             &step.name,
             &usage,

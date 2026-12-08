@@ -451,6 +451,7 @@ impl Sim<'_> {
                         standing: Standing::waits(job.priority),
                         started: nanos(holding.started_ms),
                         lent: Vec::new(),
+                        back: Vec::new(),
                         suspension: None,
                     }
                 })

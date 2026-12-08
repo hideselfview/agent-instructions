@@ -583,7 +583,7 @@ pub fn cmd_cargo(
                     _ => None,
                 },
                 granted: match &reservation {
-                    Reserved::Held(held) => Some(crate::reservations::Given::of(held)),
+                    Reserved::Held(held) => Some(crate::reservations::Given::of(held)?),
                     Reserved::Inherited(_) => None,
                 },
             };

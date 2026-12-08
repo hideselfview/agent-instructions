@@ -751,13 +751,56 @@ pub struct Given {
 }
 
 impl Given {
-    /// What <reservation> gave its job.
-    pub fn of(reservation: &Reservation) -> Given {
-        Given {
+    /// What <reservation> gave its job: its grant, and its waits before it
+    /// with those of its job's processes that took its cores back
+    /// (`Held::back`), which its record in the ledger keeps.
+    pub fn of(reservation: &Reservation) -> Result<Given> {
+        let dir = dir_of_record(&reservation.path);
+        let lock = lock_dir(&dir)?;
+        let id = reservation.id();
+        let Some(held) = read_locked(&dir, &lock)?
+            .reserved
+            .into_iter()
+            .find(|held| held.id == id)
+        else {
+            fail!(
+                "the ledger has no record of reservation {id} ({}), which still runs",
+                reservation.host
+            );
+        };
+        Ok(Given {
             grant: reservation.grant,
-            waits: reservation.waits.clone(),
-        }
+            waits: added(reservation.waits.clone(), held.back),
+        })
     }
+}
+
+/// <waits> with <more> added, by host and reason.
+fn added(waits: Vec<Waited>, more: Vec<Waited>) -> Vec<Waited> {
+    let mut sums: std::collections::BTreeMap<(String, WaitReason), u64> = Default::default();
+    for waited in waits.into_iter().chain(more) {
+        *sums.entry((waited.host, waited.reason)).or_default() += waited.ms;
+    }
+    sums.into_iter()
+        .map(|((host, reason), ms)| Waited { host, reason, ms })
+        .collect()
+}
+
+/// The waits that a record's field <text> lists, each `host:reason:ms`,
+/// comma-separated (`Held::record`); None for text that is not such a list.
+fn waits_in(text: &str) -> Option<Vec<Waited>> {
+    text.split(',')
+        .filter(|wait| !wait.is_empty())
+        .map(|wait| {
+            let mut parts = wait.split(':');
+            let waited = Waited {
+                host: parts.next()?.to_string(),
+                reason: WaitReason::parse(parts.next()?)?,
+                ms: parts.next()?.parse().ok()?,
+            };
+            parts.next().is_none().then_some(waited)
+        })
+        .collect()
 }
 
 /// A grant as the store records it: its figures, and what its job waited
@@ -947,7 +990,7 @@ impl Reservation {
         ));
         std::fs::write(
             &path,
-            format!("{host}\t{cores}\t0\trun\t\t\t\ta test\t\ta test\tnormal\t\t0\t\t\n"),
+            format!("{host}\t{cores}\t0\trun\t\t\t\ta test\t\ta test\tnormal\t\t0\t\t\t\n"),
         )
         .unwrap();
         Reservation::for_test(path, host, cores)
@@ -1325,6 +1368,10 @@ pub struct Held {
     /// for another builds job (`lend`), each while it runs (`read_locked`):
     /// while one is listed, the reservation holds none of its cores.
     pub lent: Vec<i32>,
+    /// How long its job's processes waited in line to take its cores back
+    /// (`Lent::take_back`), by host and reason, which the job records with
+    /// its waits before its grant (`Given::of`).
+    pub back: Vec<Waited>,
     /// Why its commands stand still; None while they run, and when the job
     /// that marked it is gone (`read_locked`).
     pub suspension: Option<Suspension>,
@@ -1342,7 +1389,7 @@ impl Held {
     pub(crate) fn record(&self) -> String {
         let (uses, memory) = self.uses.fields();
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             self.host,
             self.cores,
             memory,
@@ -1359,6 +1406,11 @@ impl Held {
             self.lent
                 .iter()
                 .map(i32::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+            self.back
+                .iter()
+                .map(|waited| format!("{}:{}:{}", waited.host, waited.reason.word(), waited.ms))
                 .collect::<Vec<_>>()
                 .join(","),
             Suspension::text(&self.suspension)
@@ -1727,16 +1779,18 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     person,
                     started,
                     lent,
+                    back,
                     suspension,
                 ],
             ) => {
-                let (Ok(cores), Ok(started), Ok(lent)) = (
+                let (Ok(cores), Ok(started), Ok(lent), Some(back)) = (
                     cores.parse(),
                     started.parse(),
                     lent.split(',')
                         .filter(|pid| !pid.is_empty())
                         .map(str::parse::<i32>)
                         .collect::<std::result::Result<Vec<_>, _>>(),
+                    waits_in(back),
                 ) else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
@@ -1781,6 +1835,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     standing: Standing { priority, person },
                     started,
                     lent,
+                    back,
                     suspension,
                 });
             }
@@ -3346,6 +3401,7 @@ impl Claim for New {
             standing: request.standing,
             started: crate::job_claim::now_nanos(),
             lent: Vec::new(),
+            back: Vec::new(),
             suspension: None,
         };
         crate::whole_file::write(&path, held.record())?;
@@ -3417,7 +3473,7 @@ impl Claim for Back {
         (dir, ledger): (&Path, &Ledger),
         _: (&str, &str, u32, Holds),
         _: &Ask,
-        _: Vec<Waited>,
+        waits: Vec<Waited>,
     ) -> Result<()> {
         let held = ledger
             .reserved
@@ -3426,6 +3482,7 @@ impl Claim for Back {
             .expect("`had` found the job's reservation in this ledger");
         let back = Held {
             lent: Vec::new(),
+            back: added(held.back.clone(), waits),
             ..held.clone()
         };
         crate::whole_file::write(&dir.join(format!("reserved.{}", self.id)), back.record())
@@ -3910,6 +3967,7 @@ fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reser
         standing: Standing::waits(Priority::Normal),
         started: crate::job_claim::now_nanos(),
         lent: Vec::new(),
+        back: Vec::new(),
         suspension: None,
     };
     crate::whole_file::write(&path, held.record())?;

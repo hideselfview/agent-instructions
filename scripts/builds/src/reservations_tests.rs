@@ -540,6 +540,7 @@ fn held(cores: u32, memory: u64, devices: &[&str], gradle: bool) -> Held {
         standing: Standing::waits(Priority::Normal),
         started: 100,
         lent: Vec::new(),
+        back: Vec::new(),
         suspension: None,
     }
 }
@@ -2184,7 +2185,7 @@ fn a_job_that_waited_for_cores_gives_the_wait_with_its_grant() {
     drop(first);
     assert_eq!(received.recv(), Ok("second"));
     let second = waiter.join().unwrap();
-    let waits = Given::of(&second).waits;
+    let waits = Given::of(&second).unwrap().waits;
     assert_eq!(
         waits
             .iter()
@@ -2293,6 +2294,15 @@ fn a_job_that_gives_its_cores_back_holds_none_until_it_takes_them_back() {
         lender.cores(),
         4,
         "the job's tools run with the cores it got"
+    );
+    // The job records the take-back's wait with its waits before its grant.
+    let waits = Given::of(&lender).unwrap().waits;
+    assert_eq!(
+        waits
+            .iter()
+            .map(|waited| (waited.host.as_str(), waited.reason))
+            .collect::<Vec<_>>(),
+        [("mac", WaitReason::Cores)]
     );
 }
 
