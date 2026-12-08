@@ -67,12 +67,9 @@ const FOLDER_HOLD: &str = "BUILDS_PENDING_INSTALL_FOLDER_HOLD";
 /// on, set to close on exec so that no process the waiter starts, such as a
 /// dashboard that the install restarts, keeps the folder.
 pub fn adopt_folder_hold() -> Result<std::fs::File> {
-    let Some(value) = std::env::var_os(FOLDER_HOLD) else {
-        crate::fail!("{FOLDER_HOLD} is unset: only `builds install` starts its waiter");
-    };
-    match value.to_str().and_then(|text| text.parse().ok()) {
+    match crate::flock::descriptor_named(FOLDER_HOLD)? {
         Some(fd) => crate::flock::adopt(fd),
-        None => crate::fail!("{FOLDER_HOLD} names no descriptor: {value:?}"),
+        None => crate::fail!("{FOLDER_HOLD} is unset: only `builds install` starts its waiter"),
     }
 }
 

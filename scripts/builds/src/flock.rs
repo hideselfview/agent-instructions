@@ -28,6 +28,18 @@ pub fn close_on_exec(fd: RawFd) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The descriptor that the environment variable <variable> names, which a
+/// parent process passed on with `inherit`; None when the variable is unset.
+pub fn descriptor_named(variable: &str) -> Result<Option<RawFd>> {
+    let Some(value) = std::env::var_os(variable) else {
+        return Ok(None);
+    };
+    match value.to_str().and_then(|text| text.parse().ok()) {
+        Some(fd) => Ok(Some(fd)),
+        None => fail!("{variable} names no descriptor: {value:?}"),
+    }
+}
+
 /// The lock file that descriptor <fd> names, which a parent process locked
 /// and passed on with `inherit`. The descriptor closes on exec from here on.
 /// The caller owns the descriptor: nothing else closes it.
