@@ -2562,15 +2562,18 @@ fn for_caller(
 }
 
 /// The message that tells a coordinator of <new>, the lines of its report at
-/// <now> that its last report did not have: each on one line, between a line
-/// that dates them and one that says where the rest is.
+/// <now> that its last report did not have: each on one line, after a line
+/// that dates them, then one that says where the rest is and one that says
+/// what the coordinator does with each line (workflow-help.txt, HEALTH CHECK).
 fn message(new: &[&crate::health_actions::Line], now: i64) -> String {
     let lines: Vec<String> = new
         .iter()
         .map(|line| line.text.lines().collect::<Vec<_>>().join(" "))
         .collect();
     format!(
-        "`builds health` at {}\n{}\nRun `builds health` to read the full report.",
+        "`builds health` at {}\n{}\nRun `builds health` to read the full report.\n\
+         Find the cause of each far line from the records and fix it or start an agent on it; \
+         an explanation is not an action.",
         crate::text::local_clock(now),
         lines.join("\n")
     )
@@ -2789,7 +2792,11 @@ mod tests {
         let mut health = health(&tool).unwrap();
         let at = crate::text::local_clock(tool.now);
         let message = |line: &str| {
-            format!("`builds health` at {at}\n{line}\nRun `builds health` to read the full report.")
+            format!(
+                "`builds health` at {at}\n{line}\nRun `builds health` to read the full report.\n\
+                 Find the cause of each far line from the records and fix it or start an agent \
+                 on it; an explanation is not an action."
+            )
         };
         health.findings = vec![disk("disk: the volume is under its floor")];
         assert_eq!(
