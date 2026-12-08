@@ -245,11 +245,8 @@ enum ShotRenderer {
         // The borderless panel sits past the edge of every display.
         let window = ShotPanel(
             contentRect: NSRect(origin: offscreenOrigin, size: size),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
+            style: .borderless
         )
-        window.hidesOnDeactivate = false
         // Ordering a window in plays its zoom-in on a thread of its own,
         // paced by the display it is on; past every display there is
         // none, and the animation would never end.
@@ -264,19 +261,10 @@ enum ShotRenderer {
         for scene: ShotScene,
         at origin: NSPoint
     ) -> NSWindow {
-        let contentRect = NSRect(origin: origin, size: scene.size)
-        let titled: NSWindow.StyleMask = [
-            .titled, .closable, .miniaturizable, .resizable,
-        ]
-        let panel = ShotPanel(
-            contentRect: contentRect,
-            styleMask: titled.union(.nonactivatingPanel),
-            backing: .buffered,
-            defer: false
+        ShotPanel(
+            contentRect: NSRect(origin: origin, size: scene.size),
+            style: [.titled, .closable, .miniaturizable, .resizable]
         )
-        // A panel hides when its app is not active, which this app never is.
-        panel.hidesOnDeactivate = false
-        return panel
     }
 
     /// The size a scene is drawn at: a component's is its board's, which
@@ -424,6 +412,19 @@ private struct WindowScene {
 private final class ShotPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    /// A panel of `style` that does not activate the app and stays up while
+    /// the app is not active.
+    convenience init(contentRect: NSRect, style: NSWindow.StyleMask) {
+        self.init(
+            contentRect: contentRect,
+            styleMask: style.union(.nonactivatingPanel),
+            backing: .buffered,
+            defer: false
+        )
+        // A panel hides when its app is not active, which this app never is.
+        hidesOnDeactivate = false
+    }
 
     /// The panel keeps the size the scene gives it. AppKit fits a window to
     /// a display as it sizes it and orders it in, and can fit it to the Mac's
