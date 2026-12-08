@@ -607,16 +607,17 @@ fn a_command_under_an_app_build_runs_at_a_closed_state_gate() {
     drop(gate);
 }
 
-/// An install that changes the format waits for an app build with only the
-/// app builds gate closed: a hook run, a landing's use and a command that
-/// reads the state start meanwhile and wait for nothing, and an app build
-/// that starts waits. Once the running app build ends, the install waits for
-/// those uses, and a command that reads the state and starts meanwhile
+/// An install that changes the format waits for an app build with every gate
+/// open: a hook run, a landing's use, a command that reads the state and an
+/// app build start meanwhile and wait for nothing, and the install waits for
+/// that app build too. Once no app build is left, the install closes the app
+/// builds gate, and an app build that starts waits. Then the install waits
+/// for the other uses, and a command that reads the state and starts meanwhile
 /// waits. Once the install has moved the state, the app build and the
 /// command that waited run the installed builds in their place: neither did
 /// anything yet.
 #[test]
-fn a_format_install_holds_no_command_but_an_app_build_while_one_runs() {
+fn a_format_install_holds_no_command_and_no_app_build_while_one_runs() {
     let scratch = Scratch::new("install-gate-app-builds-first");
     let places = scratch.places();
     std::fs::create_dir_all(places.install_dir()).unwrap();
@@ -650,22 +651,30 @@ fn a_format_install_holds_no_command_but_an_app_build_while_one_runs() {
         Entered::Start(StateEntry::Use(held)) => held,
         _ => panic!("the state gate is open and no process covers the command"),
     };
-    // An app build that starts now waits at the app builds gate: the install
-    // says no wait for it.
-    let app_build = {
-        let places = places.clone();
-        std::thread::spawn(move || {
-            matches!(
-                enter_app_build(&places, 55, "app-build demo next", "10:01:03").unwrap(),
-                Entered::RunAgain
-            )
-        })
-    };
+    // An app build that starts now runs on the earlier builds, and the
+    // install waits for it too.
+    let started = app_build_use(&places, 55, "app-build demo next");
     drop(running);
+    assert_eq!(
+        next(&heard),
+        said("waiting for process 55, builds app-build demo next, since 10:00:00")
+    );
+    drop(started);
     assert_eq!(
         next(&heard),
         said("waiting for process 52, builds checks run, since 10:01:00")
     );
+    // An app build that starts once no app build is left waits at the app
+    // builds gate.
+    let app_build = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            matches!(
+                enter_app_build(&places, 57, "app-build demo last", "10:01:05").unwrap(),
+                Entered::RunAgain
+            )
+        })
+    };
     drop(hook_run);
     assert_eq!(
         next(&heard),
@@ -736,4 +745,38 @@ fn health_reads_the_waiter_of_a_pending_install() {
     drop(install.join().unwrap());
     drop(waiter);
     assert_eq!(waiting(&places).unwrap(), InstallRead::Idle);
+}
+
+/// While the waiter of a pending install waits for an app build, with every
+/// gate open, a lane that holds a step for windows reads that the install
+/// waits, and an app build that starts runs at once.
+#[test]
+fn the_waiter_says_it_waits_while_an_app_build_that_starts_runs_at_once() {
+    let scratch = Scratch::new("install-gate-waits-says");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    stamp_this_format(&places).unwrap();
+    assert!(!waits_for_app_builds(&places).unwrap());
+    let running = app_build_use(&places, 81, "app-build demo main");
+    let (events, heard) = channel();
+    let install = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            wait_for_app_builds(&places, &|_| (), &mut |line| {
+                events.send(Event::Said(line)).unwrap()
+            })
+            .unwrap()
+        })
+    };
+    assert_eq!(
+        next(&heard),
+        said("waiting for process 81, builds app-build demo main, since 10:00:00")
+    );
+    assert!(waits_for_app_builds(&places).unwrap());
+    drop(app_build_use(&places, 82, "app-build demo next"));
+    drop(running);
+    let ended = install.join().unwrap();
+    assert!(waits_for_app_builds(&places).unwrap());
+    drop(ended);
+    assert!(!waits_for_app_builds(&places).unwrap());
 }

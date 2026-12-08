@@ -439,14 +439,16 @@ enum Replaced {
 
 /// Moves the stores to this program's schema and the stored state to its
 /// format (`install_gate::FORMAT`), and puts this program on PATH with <put>,
-/// which also restarts the dashboards. A program that moves a store or the
-/// state moves them only with <app_builds>, the closed app builds gate that
-/// a waiter of a pending install holds once no app build of the earlier
-/// builds is left (install_pending.rs), since an app build reads the stores
-/// and the state from its start to its end; without it, the install is
-/// pending. A waiter's install runs only while the pending install is this
-/// program's. Every install that puts its program on PATH clears the
-/// pending install. Gives <say> each line it has for the person.
+/// which also restarts the dashboards. A program whose schema only adds to
+/// the stores' moves them at once and waits for no command. A program that
+/// changes a store in another way, or the state, moves them only with
+/// <app_builds>, the closed app builds gate that a waiter of a pending install
+/// holds once no app build of the earlier builds is left (install_pending.rs),
+/// since an app build reads the stores and the state from its start to its
+/// end; without it, the install is pending. A waiter's install runs only
+/// while the pending install is this program's. Every install that puts its
+/// program on PATH clears the pending install. Gives <say> each line it has
+/// for the person.
 fn replace_program(
     places: &crate::places::Places,
     (put, app_builds): (
@@ -462,13 +464,30 @@ fn replace_program(
         return Ok(Replaced::NotPending);
     }
     let keeps_format = crate::install_gate::has_this_format(places)?;
-    if crate::migrate::every_store_has_this_schema(places)? && keeps_format {
-        // A command that runs the installed program writes the schema this
-        // program reads, so install waits for none.
-        say(
-            "every store has this builds' schema and the stored state has its format, so install waits for no builds command"
-                .to_string(),
-        );
+    let moves = crate::migrate::stores_move(places)?;
+    if moves != crate::migrate::StoresMove::Changes && keeps_format {
+        if moves == crate::migrate::StoresMove::Adds {
+            // This program's schema only adds to each store's, so the
+            // earlier builds reads and writes a moved store as it did (db.rs
+            // `require_stamp`): no command, app build included, waits, and
+            // each one goes on with the earlier builds. SQLite makes each
+            // store's move one transaction. A store file that does not exist
+            // yet is made now, since an earlier command that made it after
+            // the move would give it the earlier schema.
+            say(
+                "this builds' schema only adds to the stores' schemas and the stored state has its format, so install moves the stores now and waits for no builds command"
+                    .to_string(),
+            );
+            crate::migrate::migrate_stores(places)?;
+            crate::migrate::make_absent_stores(places)?;
+        } else {
+            // A command that runs the installed program writes the schema
+            // this program reads, so install waits for none.
+            say(
+                "every store has this builds' schema and the stored state has its format, so install waits for no builds command"
+                    .to_string(),
+            );
+        }
         put()?;
         crate::install_pending::clear(places)?;
         installing.remove_ended_uses()?;
@@ -1062,6 +1081,62 @@ mod tests {
         install.join().unwrap();
         assert!(places.install_dir().join("lanes/21").exists());
         assert_eq!(crate::install_pending::pending(&places).unwrap(), None);
+        drop(held);
+    }
+
+    /// A store of the schema before one table, which this program's schema
+    /// adds, moves at once: the install waits for no app build, which goes on
+    /// with the earlier builds, and needs no waiter.
+    #[test]
+    fn an_install_that_only_adds_to_a_schema_moves_the_stores_and_waits_for_no_app_build() {
+        let (_scratch, places) = places_with_current_stores("install-adds");
+        let store = places.lists.join("bae");
+        std::fs::create_dir_all(&store).unwrap();
+        let path = store.join(crate::db::DATABASE);
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(&crate::db::schema_before_run_usage())
+            .unwrap();
+        conn.pragma_update(None, "user_version", crate::migrate::BEFORE_RUN_USAGE_STAMP)
+            .unwrap();
+        drop(conn);
+        // A project folder whose store file does not exist yet.
+        let bare = places.lists.join("coven");
+        std::fs::create_dir_all(&bare).unwrap();
+        let held = app_build(&places, 21);
+        let (install, events) = installing(&places);
+        assert_eq!(
+            next(&events),
+            Event::Said(
+                "this builds' schema only adds to the stores' schemas and the stored state has its format, so install moves the stores now and waits for no builds command"
+                    .to_string()
+            )
+        );
+        assert_eq!(next(&events), Event::Put);
+        assert_eq!(next(&events), Event::Done("put"));
+        install.join().unwrap();
+        assert_eq!(crate::db::stamp_at(&path).unwrap(), crate::db::stamp());
+        assert_eq!(
+            crate::db::stamp_at(&bare.join(crate::db::DATABASE)).unwrap(),
+            crate::db::stamp(),
+            "the store that did not exist is made with this schema"
+        );
+        assert!(places.install_dir().join("lanes/21").exists());
+        drop(held);
+    }
+
+    /// A store that this program's schema changes by dropping what the
+    /// earlier builds writes stays as it is while an app build runs: the
+    /// install is pending.
+    #[test]
+    fn an_install_that_drops_from_a_schema_is_pending_while_an_app_build_runs() {
+        let (_scratch, places) = places_with_current_stores("install-drops");
+        let store =
+            crate::migrate::tests::store_before_kept_open_finding(&places.lists.join("bae"));
+        let held = app_build(&places, 21);
+        let (install, events) = installing(&places);
+        assert_eq!(next(&events), Event::Done("pending"));
+        install.join().unwrap();
+        assert_ne!(crate::db::stamp_at(&store).unwrap(), crate::db::stamp());
         drop(held);
     }
 

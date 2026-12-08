@@ -73,7 +73,7 @@ const BEFORE_COMPILE_REASONS_STAMP: i64 = 854_757_435;
 
 /// The stamp of the schema before builds recorded what each `builds run` job
 /// used.
-const BEFORE_RUN_USAGE_STAMP: i64 = 969_434_588;
+pub(crate) const BEFORE_RUN_USAGE_STAMP: i64 = 969_434_588;
 
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
@@ -122,13 +122,30 @@ pub fn migrate_stores(places: &Places) -> Result<()> {
     Ok(())
 }
 
-/// Whether every store already has this program's schema, so `migrate_stores`
-/// moves none: true when one store at least has a schema and every store that
-/// has one has this program's. The function skips a store with no schema yet.
-/// When no store has a schema, the function cannot tell which schema the
-/// installed program writes, so it returns false.
-pub fn every_store_has_this_schema(places: &Places) -> Result<bool> {
+/// What `builds install` does to the stores.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StoresMove {
+    /// Every store that has a schema has this program's, so install moves
+    /// none.
+    Nothing,
+    /// Every store has this program's schema or one that this program's only
+    /// adds to (`schema_adds::only_adds`), so the program that wrote the
+    /// store goes on reading and writing it as it did, and install moves the
+    /// stores at once.
+    Adds,
+    /// A store's schema differs from this program's by more than additions,
+    /// or no store has a schema, so the install moves the stores only once no
+    /// app build of the earlier builds is left.
+    Changes,
+}
+
+/// What moving every store to this program's schema does. A store with no
+/// schema yet is skipped. When no store has a schema, the function cannot tell
+/// which schema the installed program writes, so it returns `Changes`.
+pub fn stores_move(places: &Places) -> Result<StoresMove> {
     let mut any = false;
+    let mut adds = false;
+    let mut fresh = None;
     for store in crate::lists::store::database_paths(places)? {
         if !store.is_file() {
             continue;
@@ -136,10 +153,33 @@ pub fn every_store_has_this_schema(places: &Places) -> Result<bool> {
         match db::stamp_at(&store)? {
             0 => {}
             found if found == db::stamp() => any = true,
-            _ => return Ok(false),
+            _ => {
+                let fresh = fresh.get_or_insert_with(db::memory);
+                if !crate::schema_adds::only_adds(&db::connect_read_only(&store)?, fresh)? {
+                    return Ok(StoresMove::Changes);
+                }
+                any = true;
+                adds = true;
+            }
         }
     }
-    Ok(any)
+    Ok(match (any, adds) {
+        (false, _) => StoresMove::Changes,
+        (true, false) => StoresMove::Nothing,
+        (true, true) => StoresMove::Adds,
+    })
+}
+
+/// Makes the store file of each project folder that has none, with today's
+/// schema, so that no earlier program makes it with its own schema after an
+/// install that only adds to the schemas moved the other stores.
+pub fn make_absent_stores(places: &Places) -> Result<()> {
+    for store in crate::lists::store::database_paths(places)? {
+        if !store.is_file() {
+            drop(db::open(&store, db::Make::Allowed)?);
+        }
+    }
+    Ok(())
 }
 
 /// Moves the store at <path> to today's schema, as `migrate_stores` moves

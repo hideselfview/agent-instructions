@@ -1607,8 +1607,8 @@ fn app_build_use(places: &Places, pid: u32) -> crate::install_gate::Use {
 /// step and one that waits in the queue for the same checkout: the queued
 /// one takes the checkout once the running one lets it go, so both end on
 /// the builds they started with and neither starts again. An app build that
-/// starts while the install waits waits at the gate, then runs the installed
-/// builds in its place.
+/// starts while the install waits runs on the earlier builds, and the install
+/// waits for it too.
 #[test]
 fn an_install_that_changes_the_format_lets_running_and_queued_app_builds_finish() {
     let scratch = Scratch::new("lock-install-waits");
@@ -1659,16 +1659,15 @@ fn an_install_that_changes_the_format_lets_running_and_queued_app_builds_finish(
         install_said.recv_timeout(Duration::from_secs(10)).unwrap(),
         "waiting for process 61, builds app-build demo 61, since 10:00:00"
     );
-    let later = {
-        let places = places.clone();
-        std::thread::spawn(move || {
-            matches!(
-                crate::install_gate::enter_app_build(&places, 63, "app-build demo 63", "10:01:00")
-                    .unwrap(),
-                crate::install_gate::Entered::RunAgain
-            )
-        })
-    };
+    // An app build that starts while the install waits runs on the earlier
+    // builds, and the install waits for it too.
+    let later =
+        match crate::install_gate::enter_app_build(&places, 63, "app-build demo 63", "10:01:00")
+            .unwrap()
+        {
+            crate::install_gate::Entered::Start(crate::install_gate::StateEntry::Use(held)) => held,
+            _ => panic!("the app builds gate is open and no process covers the app build"),
+        };
     running.release();
     drop(running_use);
     assert_eq!(
@@ -1678,26 +1677,20 @@ fn an_install_that_changes_the_format_lets_running_and_queued_app_builds_finish(
     );
     queued.join().unwrap();
     let mut lines = Vec::new();
-    loop {
-        let line = install_said.recv_timeout(Duration::from_secs(10)).unwrap();
-        if line == "ended" {
-            break;
-        }
-        lines.push(line);
+    let last = "waiting for process 63, builds app-build demo 63, since 10:01:00";
+    while lines.last().map(String::as_str) != Some(last) {
+        lines.push(install_said.recv_timeout(Duration::from_secs(10)).unwrap());
     }
     assert!(
-        lines
+        lines[..lines.len() - 1]
             .iter()
             .all(|line| line == "waiting for process 62, builds app-build demo 62, since 10:00:00"),
         "{lines:?}"
     );
-    assert!(
-        !later.is_finished(),
-        "the app build that started meanwhile waits at the gate"
+    drop(later);
+    assert_eq!(
+        install_said.recv_timeout(Duration::from_secs(10)).unwrap(),
+        "ended"
     );
     drop(install.join().unwrap());
-    assert!(
-        later.join().unwrap(),
-        "the app build that waited runs the installed builds"
-    );
 }

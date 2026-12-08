@@ -2,10 +2,11 @@
 //! the format of the stored state (install_gate.rs `FORMAT`), pending until
 //! no app build of the earlier builds runs or waits.
 //!
-//! `builds install` of a program whose schemas or format differ from the
-//! stored ones moves nothing and returns at once: every command goes on with the earlier
-//! builds on PATH, and every app build that started on it, running or
-//! queued, ends on it. The install copies its program into its version's
+//! `builds install` of a program whose schemas differ from the stored ones by
+//! more than additions (schema_adds.rs), or whose format differs, moves
+//! nothing and returns at once: every command goes on with the earlier
+//! builds on PATH, and every app build that started on it, running, queued or
+//! started meanwhile, ends on it. The install copies its program into its version's
 //! folder (programs.rs), records the version in the install folder's
 //! `pending-install` under the install lock (`record`), and starts a waiter:
 //! that version's `builds install --after-app-builds`, in a process group of
@@ -15,9 +16,9 @@
 //!
 //! One waiter runs at a time: it holds the lock of `pending-install.waiter`,
 //! and the waiters of later installs wait for it in turn (`take_waiter`).
-//! The waiter that holds it closes the app builds gate, so that a new app
-//! build waits, and waits for every app build (install_gate.rs
-//! `wait_for_app_builds`). Then it takes the install lock and reads the
+//! The waiter that holds it waits for every app build, one that starts while
+//! it waits included, then closes the app builds gate, so that a new app
+//! build waits (install_gate.rs `wait_for_app_builds`). Then it takes the install lock and reads the
 //! record: when it names this version, the waiter runs the install, which
 //! clears the record; otherwise it ends, since the record names a later
 //! install, whose waiter waits for the lock, or none, when an install that
@@ -204,7 +205,7 @@ pub fn start_waiter(places: &Places, version: &str, folder_hold: std::fs::File) 
         .spawn()
         .context(|| format!("starting {} install --after-app-builds", program.display()))?;
     crate::output::note(format!(
-        "builds install of version {version} moves the stores and the stored state to its schemas and format once no app build of the earlier builds runs or waits; until then every command runs the earlier builds, and a new app build waits for the move. {} says how the wait goes",
+        "builds install of version {version} moves the stores and the stored state to its schemas and format once no app build of the earlier builds runs or waits; until then every command, a new app build included, runs the earlier builds. {} says how the wait goes",
         log.display()
     ));
     Ok(())

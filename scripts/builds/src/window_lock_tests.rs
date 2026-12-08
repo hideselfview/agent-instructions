@@ -802,7 +802,7 @@ fn a_build_that_waits_for_windows_ends_for_an_install_that_changes_the_format() 
         let failed = step.join().unwrap();
         assert_eq!(
             failed,
-            "builds install waits for every app build of the earlier builds to end before it moves the stores or the stored state, and this build waits for host m1 to show windows, which only a person can fix, so it ends and lets m1:mac-1 go. Run `builds app-build` again: it waits for the install and runs the installed builds"
+            "builds install waits for every app build of the earlier builds to end before it moves the stores or the stored state, and this build waits for host m1 to show windows, which only a person can fix, so it ends and lets m1:mac-1 go. Run `builds app-build` again once the host shows windows, or once the install ends, which runs the installed builds"
         );
         install.join().unwrap();
         assert!(

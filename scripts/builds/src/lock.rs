@@ -198,9 +198,9 @@ extern "C" fn stop(_: libc::c_int) {
 }
 
 /// `install_gate::LANES_WAKE`, which the app build passes on to this lane: an
-/// install that changes the format closed the app builds gate and waits for
-/// the app build. A lane that waits for a host's display ends that wait, so
-/// its hold reads the gate at once (`Held::hold_display`); a lane that runs a
+/// install that moves a store or the format waits for the app builds. A lane
+/// that waits for a host's display ends that wait, so its hold reads whether
+/// the install waits at once (`Held::hold_display`); a lane that runs a
 /// step goes on, and only records the wake.
 extern "C" fn wake_for_install(_: libc::c_int) {
     INSTALL_WOKE.store(true, Ordering::SeqCst);
@@ -591,8 +591,9 @@ impl Held {
             &host,
             windows,
             &|| {
-                // A wake that comes after this finds the gate closed at the
-                // next reading, since the install closes the gate first.
+                // A wake that comes after this finds the install waiting at the
+                // next reading, since the install says it waits before it
+                // wakes.
                 INSTALL_WOKE.store(false, Ordering::SeqCst);
                 if crate::install_gate::waits_for_app_builds(&self.places)
                     .map_err(|error| error.text())?
@@ -651,7 +652,7 @@ impl Held {
     /// the app builds.
     fn yielding_words(&self, host: &str) -> String {
         format!(
-            "builds install waits for every app build of the earlier builds to end before it moves the stores or the stored state, and this build waits for {} to show windows, which only a person can fix, so it ends and lets {} go. Run `builds app-build` again: it waits for the install and runs the installed builds",
+            "builds install waits for every app build of the earlier builds to end before it moves the stores or the stored state, and this build waits for {} to show windows, which only a person can fix, so it ends and lets {} go. Run `builds app-build` again once the host shows windows, or once the install ends, which runs the installed builds",
             host::place(host),
             self.checkout
         )

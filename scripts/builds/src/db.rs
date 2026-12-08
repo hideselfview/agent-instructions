@@ -615,22 +615,25 @@ pub fn stamp_at(path: &Path) -> Result<i64> {
     stamp_of(&connect_read_only(path)?, path)
 }
 
-/// Refuses a stamp that is not this schema's, naming both.
-fn require_stamp(found: i64, path: &Path) -> Result<()> {
-    if found != stamp() && crate::install_gate::install_ran()? {
+/// Refuses a stamp that is not this schema's, naming both, unless the schema
+/// of <conn>, the store at <path>, only adds to this program's: an install
+/// moved the store to a later program's schema in a way that leaves what this
+/// program reads and writes as it was (`schema_adds::only_adds`).
+fn require_stamp(conn: &Connection, found: i64, path: &Path) -> Result<()> {
+    if found == stamp() || crate::schema_adds::only_adds(&memory(), conn)? {
+        return Ok(());
+    }
+    if crate::install_gate::install_ran()? {
         fail!(
             "builds install ran while this command ran, and moved {} to the installed program's schema; run the command again",
             path.display()
         );
     }
-    if found != stamp() {
-        fail!(
-            "{} was made by another builds schema (it carries {found}, this builds' schema is {}); `builds install` moves a store of an older one",
-            path.display(),
-            stamp()
-        );
-    }
-    Ok(())
+    fail!(
+        "{} was made by another builds schema (it carries {found}, this builds' schema is {}); `builds install` moves a store of an older one",
+        path.display(),
+        stamp()
+    )
 }
 
 fn has_tables(conn: &Connection, path: &Path) -> Result<bool> {
@@ -722,7 +725,7 @@ fn open_connection(path: &Path, make: Make) -> Result<Connection> {
         tx.commit().context(what)?;
         return Ok(conn);
     }
-    require_stamp(found, path)?;
+    require_stamp(&conn, found, path)?;
     Ok(conn)
 }
 
@@ -804,7 +807,7 @@ fn data_version(conn: &Connection, path: &Path) -> Result<i64> {
 
 /// A read-only connection to the database at <path> that waits while
 /// another connection writes, with no stamp check.
-fn connect_read_only(path: &Path) -> Result<Connection> {
+pub fn connect_read_only(path: &Path) -> Result<Connection> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .context(|| format!("opening {}", path.display()))?;
     conn.busy_timeout(BUSY)
@@ -827,7 +830,7 @@ fn open_read_only(path: &Path) -> Result<Option<Connection>> {
     if found == 0 {
         return Ok(None);
     }
-    require_stamp(found, path)?;
+    require_stamp(&conn, found, path)?;
     Ok(Some(conn))
 }
 

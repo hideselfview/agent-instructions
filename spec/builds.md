@@ -1104,21 +1104,35 @@ The spec uses these words:
   ends on the builds it started with.
 - An install that keeps every store's schema and the format of the stored state
   moves nothing and waits for no builds command.
-- An install that moves a store or the stored state returns at once and leaves
-  the earlier builds on PATH, so a landing never waits for it. Its waiter waits
-  until no app build, `builds build-app` or `builds lock` of the earlier builds
-  runs or waits in a queue; meanwhile an app build that starts waits for the
-  install, then runs the installed builds, and every hook run, review, landing
-  and other command starts and runs on the earlier builds. Once no app build is
-  left, the waiter waits for the hook runs, reviews and landings that would
-  write the lists with the earlier version, and those that start meanwhile wait
-  for the install. A later install that moves a store or the state replaces the
-  earlier one, and its waiter runs once the earlier waiter ends. When the waiter
-  fails, `builds land` says so until an install succeeds.
+- An install whose schemas only add to the stores' moves the stores at once,
+  waits for no builds command and starts no waiter. A schema only adds when
+  every table, column, index, foreign key, `CHECK`, view and trigger of the
+  store is in the new schema as it is, and the new schema adds only tables,
+  columns after the old ones that a write may leave out (nullable or with a
+  default), and indexes that refuse no write. builds decides it by comparing the
+  store's schema with the new one, never from a flag that the change sets. A
+  builds program opens a store whose schema only adds to its own, so the earlier
+  builds goes on reading and writing a moved store as before.
+- An install that moves the stored state, or changes a store in another way (it
+  renames, drops or retypes what the earlier builds reads or writes), returns at
+  once and leaves the earlier builds on PATH, so a landing never waits for it.
+  Its waiter waits until no app build, `builds build-app` or `builds lock` of
+  the earlier builds runs or waits in a queue; meanwhile an app build that
+  starts runs on the earlier builds, the waiter waits for it too, and every hook
+  run, review, landing and other command starts and runs on the earlier builds.
+  Once no app build is left, the waiter closes the app builds gate, so that an
+  app build that starts waits for the install, then runs the installed builds;
+  it waits for the hook runs, reviews and landings that would write the lists
+  with the earlier version, and those that start meanwhile wait for the install.
+  A later install that moves a store or the state replaces the earlier one, and
+  its waiter runs once the earlier waiter ends. When the waiter fails,
+  `builds land` says so until an install succeeds.
 - A lane that holds a step because its host cannot show windows waits for a
   person, not for its own work, so an install never waits for it: the waiter
   wakes its app build, and the lane ends at once, lets its checkout go and asks
-  for the app build again, which waits for the install.
+  for the app build again, which runs on the earlier builds and ends again at
+  its next hold while the waiter waits, so the app build runs only once the host
+  shows windows or the install ends.
 - One format stamp covers the state that builds processes write for each other:
   the core ledger, the hosts file, the app lanes' run and lock files, and every
   other file a running builds reads that another builds process writes. Each

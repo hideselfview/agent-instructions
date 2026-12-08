@@ -63,10 +63,11 @@ fn a_file_that_is_not_there_is_not_made_by_a_reader_or_a_writer_that_may_not() {
 fn a_stamp_of_another_schema_and_tables_without_a_stamp_are_refused() {
     let scratch = Scratch::new("db-stamp");
     let path = scratch.dir.join(DATABASE);
-    open(&path, Make::Allowed)
-        .unwrap()
-        .pragma_update(None, "user_version", 12345)
+    let made = open(&path, Make::Allowed).unwrap();
+    made.execute_batch("DROP INDEX idx_hook_runs_started")
         .unwrap();
+    made.pragma_update(None, "user_version", 12345).unwrap();
+    drop(made);
     assert!(
         open(&path, Make::Allowed)
             .unwrap_err()
@@ -298,4 +299,39 @@ fn a_store_made_with_other_comments_has_the_schema_of_a_fresh_store() {
     ))
     .unwrap();
     assert_eq!(schema_rows(&conn).unwrap(), schema_rows(&memory()).unwrap());
+}
+
+/// A store at <path> with this program's schema, then <change>, stamped as
+/// another program's schema.
+fn store_of_another_schema(path: &Path, change: &str) {
+    drop(open(path, Make::Allowed).unwrap());
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch(change).unwrap();
+    conn.pragma_update(None, "user_version", stamp() + 1)
+        .unwrap();
+}
+
+/// A program opens a store that a later program's schema moved by adding a
+/// table, for writing and for reading.
+#[test]
+fn a_store_that_a_later_schema_moved_by_adding_a_table_opens() {
+    let scratch = Scratch::new("db-later-adds");
+    let path = scratch.dir.join(DATABASE);
+    store_of_another_schema(&path, "CREATE TABLE later_table (x INTEGER) STRICT");
+    open(&path, Make::Never).unwrap();
+    assert!(open_reader(&path).unwrap().is_some());
+}
+
+/// A program refuses a store of another stamp whose schema lacks what this
+/// program's has, and says to install.
+#[test]
+fn a_store_of_another_schema_that_lacks_an_index_is_refused() {
+    let scratch = Scratch::new("db-other-schema");
+    let path = scratch.dir.join(DATABASE);
+    store_of_another_schema(&path, "DROP INDEX idx_hook_runs_started");
+    let refused = open(&path, Make::Never).unwrap_err().text();
+    assert!(
+        refused.contains("made by another builds schema"),
+        "{refused}"
+    );
 }

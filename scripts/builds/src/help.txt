@@ -2113,18 +2113,25 @@ INSTALLING
       An install that keeps every store's schema and the format of the
       stored state (the core ledger, the hosts file, and the app lanes' run
       and lock files) waits for none of them and moves nothing. An install
-      that moves a store or the stored state never stops or restarts an app
-      build: it returns at once, leaves the earlier builds on PATH, and
-      starts a waiter, `builds install --after-app-builds`, which waits until
-      no app build, `builds build-app` or `builds lock` of the earlier
-      builds runs or waits in a queue. Each of those ends on the builds it
-      started with, while an app build that starts meanwhile waits for the
-      install and then runs the installed builds; hook runs, reviews,
+      whose schema only adds to the stores' (a new table, a column after the
+      old ones that a write may leave out, an index that refuses no write,
+      which builds reads off the schemas themselves) moves the stores at
+      once and waits for no builds command: the earlier builds reads and
+      writes a moved store as before, so every command and app build goes on
+      with it. An install that renames, drops or retypes what the earlier
+      builds reads or writes, or moves the stored state, never stops or
+      restarts an app build: it returns at once, leaves the earlier builds
+      on PATH, and starts a waiter, `builds install --after-app-builds`,
+      which waits until no app build, `builds build-app` or `builds lock` of
+      the earlier builds runs or waits in a queue. Each of those ends on the
+      builds it started with, and so does an app build that starts
+      meanwhile, which the waiter waits for too; hook runs, reviews,
       landings and every other command go on with the earlier builds. A
       lane that holds a step because its host cannot show windows waits for
       you, not for its work: the waiter wakes its app build, and the lane
       ends at once, lets its checkout go and asks you to run `builds
-      app-build` again, which waits for the install. Once no app build is
+      app-build` again once the host shows windows or once the install
+      ends. Once no app build is
       left, the waiter moves the stores and the state as above, after it
       also waits for each cargo run and remote run when the format changes;
       a command that waits meanwhile runs the installed builds once the
