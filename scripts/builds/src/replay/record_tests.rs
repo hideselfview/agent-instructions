@@ -17,6 +17,7 @@ pub(in crate::replay) fn recorded(agent: &str, asked_ms: i64, ended_ms: i64) -> 
         priority: Priority::Normal,
         things: Things::default(),
         hosts: vec![crate::host::LOCAL.to_string()],
+        checkout: None,
         here: false,
         warm: None,
         asked_ms,
@@ -53,6 +54,40 @@ fn a_job_asks_its_gap_after_the_job_of_its_agent_that_ended_last_before_it() {
                 job: 2,
                 gap_ms: 3_000
             },
+        ]
+    );
+}
+
+#[test]
+fn the_first_step_of_a_build_asks_its_gap_after_the_last_step_of_the_build_before_it_in_its_checkout()
+ {
+    let step = |run: i64, asked_ms: i64, ended_ms: i64, checkout: &str| {
+        let mut step = recorded("unused", asked_ms, ended_ms);
+        step.agent = Agent::Build { store: 0, run };
+        step.checkout = Some(format!("bae {checkout}"));
+        step
+    };
+    let jobs = [
+        step(1, 0, 10_000, "builds-mac-1"),
+        step(1, 12_000, 20_000, "builds-mac-1"),
+        step(2, 25_000, 30_000, "builds-mac-1"),
+        step(3, 26_000, 30_000, "builds-mac-2"),
+    ];
+    assert_eq!(
+        arrivals(&jobs),
+        [
+            Arrival::At(0),
+            Arrival::After {
+                job: 0,
+                gap_ms: 2_000
+            },
+            // Build 2 waits for the checkout until build 1 ends.
+            Arrival::After {
+                job: 1,
+                gap_ms: 5_000
+            },
+            // Another checkout takes its build at once.
+            Arrival::At(26_000),
         ]
     );
 }

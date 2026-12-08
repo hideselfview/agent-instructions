@@ -63,6 +63,9 @@ pub struct Recorded {
     pub priority: Priority,
     pub things: Things,
     pub hosts: Vec<String>,
+    /// The app checkout a step ran in, as "<repo> <checkout>"; None for a
+    /// cargo run. One build at a time runs in a checkout (lock.rs).
+    pub checkout: Option<String>,
     /// Whether its repo's `.app-build` keeps the step on this Mac (a `here`
     /// line), which keeps its build's checkout off the other hosts.
     pub here: bool,
@@ -331,6 +334,7 @@ fn read_cargo(
             },
             things: Things::default(),
             hosts: cargo_hosts(&subcommand, &checkout, hosts)?,
+            checkout: None,
             here: false,
             warm: Some(format!("{worktree} {subcommand}")),
             asked_ms,
@@ -506,6 +510,7 @@ fn read_steps(
         ended_before = Some((run, ended_ms));
         record.jobs.push(Recorded {
             what: format!("{repo}'s {checkout}, step {name}"),
+            checkout: Some(format!("{repo} {checkout}")),
             agent: Agent::Build { store, run },
             kind,
             repo,
@@ -779,8 +784,9 @@ fn place_builds(
 }
 
 /// When each of <jobs> asks: a recorded gap after the job of its agent
-/// that ended last before it asked, or at its recorded time when no job of
-/// its agent ended before.
+/// that ended last before it asked; else, for the first step of a build, the
+/// same gap after the last step of the build that ran in its checkout before
+/// it, since a checkout takes one build at a time; else at its recorded time.
 fn arrivals(jobs: &[Recorded]) -> Vec<Arrival> {
     let mut by_agent: HashMap<&Agent, Vec<usize>> = HashMap::new();
     for (index, job) in jobs.iter().enumerate() {
@@ -794,7 +800,19 @@ fn arrivals(jobs: &[Recorded]) -> Vec<Arrival> {
                 .iter()
                 .filter(|&&other| other != index && jobs[other].ended_ms <= job.asked_ms)
                 .max_by_key(|&&other| jobs[other].ended_ms);
-            arrivals[index] = match before {
+            let before = before.copied().or_else(|| {
+                let checkout = job.checkout.as_ref()?;
+                jobs.iter()
+                    .enumerate()
+                    .filter(|(_, other)| {
+                        other.checkout.as_ref() == Some(checkout)
+                            && other.agent != job.agent
+                            && other.ended_ms <= job.asked_ms
+                    })
+                    .max_by_key(|(_, other)| other.ended_ms)
+                    .map(|(other, _)| other)
+            });
+            arrivals[index] = match before.as_ref() {
                 Some(&other) => Arrival::After {
                     job: other,
                     gap_ms: job.asked_ms - jobs[other].ended_ms,
