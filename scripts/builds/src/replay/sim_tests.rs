@@ -270,6 +270,7 @@ fn an_app_build_whose_largest_step_does_not_fit_on_m1_goes_to_this_mac() {
         takes_core_count: false,
         memory,
         things: Things::default(),
+        takes_back: false,
     };
     let mut first = job(2, Arrival::At(0), (2.0, 10_000.0));
     first.memory = 2 * GB;
@@ -310,6 +311,7 @@ fn a_simulator_step_counts_against_a_host_only_where_the_host_keeps_simulators()
             simulator,
             ..Things::default()
         },
+        takes_back: false,
     };
     let mut first = job(2, Arrival::At(0), (2.0, 10_000.0));
     first.memory = 2 * GB;

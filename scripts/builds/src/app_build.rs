@@ -1554,15 +1554,18 @@ fn run_steps_with(
         // The device stays booted for the next step, so the step's apps end
         // with it, and the device keeps only the simulator's own processes.
         // A failure to end them leaves memory in a device that books a fixed
-        // share, so it is said and does not change the step's result.
+        // share, so a step that ran to its end fails with it, naming the device.
+        let mut end_failure = None;
         if let Some((device, udid)) = &simulator
             && let Err(error) = runner.end_simulator_apps(&reservation.host, device, udid)
         {
-            note(format!(
+            let said = format!(
                 "step {} could not end the apps in the simulator device {device}: {}",
                 step.name,
                 error.text()
-            ));
+            );
+            note(said.clone());
+            end_failure = Some(said);
         }
         // How well a test run ran, which its reader then says, and the limits
         // a `test-time` line sets for it.
@@ -1591,6 +1594,7 @@ fn run_steps_with(
         // check, so a step that ran to its end fails.
         if matches!(&outcome, Ok(Within::Ran(Ran::Finished))) {
             breaches.extend(unread);
+            breaches.extend(end_failure);
         }
         let failed_pairs =
             kind == StepKind::Shots && !read.failure().failed.is_empty() && !read.host_failed();

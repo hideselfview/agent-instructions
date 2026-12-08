@@ -15,6 +15,7 @@ const STEP: crate::reservations::Need = crate::reservations::Need {
         gradle: false,
         window: None,
     },
+    takes_back: false,
 };
 
 const SETTLE: Duration = Duration::from_millis(200);

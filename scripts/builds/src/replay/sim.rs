@@ -345,7 +345,7 @@ pub fn run(hosts: &[Host], jobs: &[Job], rule: Rule) -> Result<Replay> {
         holding: Vec::new(),
         devices: hosts
             .iter()
-            .filter(|host| host.memory.keeps_simulators)
+            .filter(|host| host.memory.keeps_simulators && host.capacity.host == crate::host::LOCAL)
             .map(|host| {
                 let devices = (1..=rule.devices_booted)
                     .map(|number| Device {

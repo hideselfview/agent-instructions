@@ -40,6 +40,17 @@ fn lines_without_a_number_fail() {
     assert!(said.contains("UDID-1:x"), "{said}");
 }
 
+/// An answer with no pressure level, as an older builds prints, fails and names
+/// the missing line.
+#[test]
+fn an_answer_with_no_pressure_level_fails_naming_the_line() {
+    let said =
+        Measured::parse("memory_total=1\nmemory_reserve=1\ngradle_running=0\ndevice_memory=\n")
+            .unwrap_err()
+            .text();
+    assert!(said.contains("memory_pressure_level"), "{said}");
+}
+
 /// The memory builds can book is the host's less the reserve.
 #[test]
 fn the_bookable_memory_is_the_total_less_the_reserve() {

@@ -210,7 +210,7 @@ fn a_job_that_does_not_fit_waits_and_starts_when_a_reservation_ends() {
 
 /// Writes `before-2026-12-08`, the rule before 2026-12-08, as the live rule of
 /// <places>, for a test of what that rule does.
-fn before_1338(places: &Places) {
+fn before_2026_12_08(places: &Places) {
     std::fs::write(places.live_rule_file(), "before-2026-12-08\n").unwrap();
 }
 
@@ -218,7 +218,7 @@ fn before_1338(places: &Places) {
 fn the_preferred_host_is_taken_while_it_fits_and_the_one_with_most_room_otherwise() {
     let scratch = Scratch::new("cores-warm");
     let places = scratch.places();
-    before_1338(&places);
+    before_2026_12_08(&places);
     let hosts = [capacity("mac", 14), capacity("m1", 10)];
     // The preferred host has fewer unreserved cores and still comes first.
     let warm = take(&places, &ask(Job::Cargo, &hosts, Some("m1")));
@@ -434,7 +434,7 @@ fn the_lines_say_each_hosts_reserved_and_total_cores_and_who_waits() {
 fn an_idle_device_books_what_its_processes_use_now() {
     let scratch = Scratch::new("cores-lines-idle");
     let places = scratch.places();
-    before_1338(&places);
+    before_2026_12_08(&places);
     let hosts = [capacity("mac", 8)];
     std::fs::create_dir_all(places.install_dir()).unwrap();
     crate::install_gate::stamp_this_format(&places).unwrap();
@@ -1004,6 +1004,7 @@ fn a_host_has_room_for_a_job_with_its_things() {
         takes_core_count: true,
         memory: 2 * GB,
         things,
+        takes_back: false,
     };
     assert!(now.has_room(need(Things::default())));
     assert!(
@@ -1053,6 +1054,7 @@ fn a_later_job_passes_a_window_waiter_only_while_the_waiter_keeps_its_room() {
         takes_core_count: true,
         memory: memory * GB,
         things: Things::default(),
+        takes_back: false,
     };
     let roomy = Ledger {
         reserved: vec![windows(4)],
@@ -2064,7 +2066,7 @@ fn a_job_short_of_memory_lets_a_simulator_step_use_an_idle_device_before_one_shu
 fn shut_down_for_a_compile(scratch: &str, outside: Option<&str>) -> Vec<ShutDown> {
     let scratch = Scratch::new(scratch);
     let places = scratch.places();
-    before_1338(&places);
+    before_2026_12_08(&places);
     let hosts = [capacity(crate::host::LOCAL, 14)];
     saw_on(
         &places,
@@ -2214,6 +2216,7 @@ fn needing(cores: u32, memory: u64, things: Things) -> Need {
         takes_core_count: true,
         memory: memory * GB,
         things,
+        takes_back: false,
     }
 }
 
@@ -2422,7 +2425,7 @@ fn a_job_whose_tools_take_a_core_count_starts_on_two_free_cores() {
 /// every job, telling <say> that it waits.
 fn take_back_on_mac(lent: Lent, places: &Places, cores: u32, say: &dyn Fn(String)) -> Result<()> {
     lent.take_back_on(
-        places,
+        (places, crate::testing::live_rule(places)),
         say,
         capacity("mac", cores),
         &roomy,
@@ -2635,7 +2638,7 @@ fn a_persons_job_takes_back_only_the_cores_its_suspended_jobs_do_not_hold() {
     let lent = lend_reservation(&places, &id_in(&person));
     assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
     lent.take_back_on(
-        &places,
+        (&places, crate::testing::live_rule(&places)),
         &|said| panic!("{said}"),
         capacity("mac", 8),
         &roomy,
@@ -2808,6 +2811,22 @@ fn no_job_starts_under(pressure: crate::host_memory::Pressure) {
     now.memory.measured.pressure = pressure;
     assert!(!now.has_room(small), "{pressure:?}");
     assert_eq!(now.why_waits(small, false, false), WaitReason::Memory);
+}
+
+/// A job that takes back the cores it lent starts under any pressure: its
+/// processes run already.
+#[test]
+fn a_job_that_takes_back_its_cores_starts_under_memory_pressure() {
+    let host = capacity("mac", 14);
+    let idle = Ledger::default();
+    let mut now = now_of(&host, &idle, 64, &[]);
+    now.memory.measured.pressure = crate::host_memory::Pressure::Critical;
+    let small = needing(1, 1, Things::default());
+    assert!(!now.has_room(small));
+    assert!(now.has_room(Need {
+        takes_back: true,
+        ..small
+    }));
 }
 
 #[test]

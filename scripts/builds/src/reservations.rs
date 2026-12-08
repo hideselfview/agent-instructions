@@ -484,6 +484,9 @@ pub struct Need {
     pub takes_core_count: bool,
     pub memory: u64,
     pub things: Things,
+    /// Whether the job takes back cores it lent (`Job::Resumes`), which
+    /// starts whatever the host's memory pressure: its processes run already.
+    pub takes_back: bool,
 }
 
 impl Need {
@@ -500,6 +503,7 @@ impl Need {
             takes_core_count: job.takes_core_count(),
             memory,
             things,
+            takes_back: job == Job::Resumes,
         }
     }
 }
@@ -745,11 +749,11 @@ impl Rule {
             "shut-for-memory" => self.shuts_idle_devices = true,
             "idle-measured" => self.idle_device = IdleDevice::Measured,
             "before-2026-12-08" => {
-                self.apps_on_this_mac = false;
-                self.cargo_off_this_mac = false;
-                self.devices_booted = 0;
-                self.shuts_idle_devices = true;
-                self.idle_device = IdleDevice::Measured;
+                self.apps_on_this_mac = Rule::BASE.apps_on_this_mac;
+                self.cargo_off_this_mac = Rule::BASE.cargo_off_this_mac;
+                self.devices_booted = Rule::BASE.devices_booted;
+                self.shuts_idle_devices = Rule::BASE.shuts_idle_devices;
+                self.idle_device = Rule::BASE.idle_device;
                 self.lane_checkouts = Rule::BASE.lane_checkouts;
             }
             _ => {
@@ -861,7 +865,7 @@ pub struct Request<'a> {
 
 /// What a live job asks for: its request, what names it, and how builds
 /// reaches its hosts.
-#[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Clone, Copy))]
 pub struct Ask<'a> {
     pub request: Request<'a>,
     /// What the job is, for a line that names who holds or waits for cores:
@@ -2085,13 +2089,14 @@ impl Lent {
         ssh: &crate::host::Ssh,
         say: &dyn Fn(String),
     ) -> Result<()> {
+        let rule = Rule::live(places)?;
         let host = crate::host::named(places, &self.held.host)?;
         let capacity = Capacity {
             host: host.name.clone(),
             cores: host.cores,
         };
         self.take_back_on(
-            places,
+            (places, rule),
             say,
             capacity,
             &|_| HostMemory::of(places, ssh, &host),
@@ -2105,7 +2110,7 @@ impl Lent {
     /// devices <shut_down> shuts down (`Ask`).
     fn take_back_on(
         self,
-        places: &Places,
+        (places, rule): (&Places, Rule),
         say: &dyn Fn(String),
         host: Capacity,
         memory_of: &(dyn Fn(&str) -> Result<HostMemory> + Sync),
@@ -2135,7 +2140,7 @@ impl Lent {
             worktree: held.worktree.as_deref(),
             shows_windows_alone: None,
             memory_of,
-            rule: Rule::live(places)?,
+            rule,
             stopper,
             shut_down,
         };
@@ -2717,7 +2722,9 @@ impl<'a> HostNow<'a> {
     /// book <load> has room: the host has the cores it starts with
     /// unreserved (`least`) and the memory (`memory_fits`).
     fn fits(&self, need: Need, load: Load) -> bool {
-        self.free >= self.least(need) && self.pressure_normal() && self.memory_fits(load)
+        self.free >= self.least(need)
+            && (need.takes_back || self.pressure_normal())
+            && self.memory_fits(load)
     }
 
     /// Whether a job that asks for <need> has room there now: `fits`, with

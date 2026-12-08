@@ -410,6 +410,7 @@ impl StepAsk<'_> {
             takes_core_count: self.job.takes_core_count(),
             memory: crate::bookings::step(places, repo, self.work, self.job)?,
             things: self.things,
+            takes_back: false,
         };
         Ok(StepNeed {
             booking,

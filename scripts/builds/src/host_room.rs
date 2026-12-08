@@ -92,9 +92,12 @@ impl Measured {
                 ),
             },
             devices: parse_devices(text)?,
-            pressure: Pressure::parse(
-                crate::host::answer_value(text, "memory_pressure_level").unwrap_or(""),
-            )?,
+            pressure: match crate::host::answer_value(text, "memory_pressure_level") {
+                Some(level) => Pressure::parse(level)?,
+                None => fail!(
+                    "`builds host memory-here` printed no memory_pressure_level line: {text:?}"
+                ),
+            },
         })
     }
 }
@@ -256,18 +259,16 @@ mod os {
     use crate::fail;
     use crate::fail::Result;
 
-    /// This Mac's memory and the memory in use, in bytes: what Activity
-    /// Monitor calls Memory Used, the anonymous pages less the purgeable
-    /// ones, the wired pages and the pages the compressor occupies.
-    pub fn total_and_used() -> Result<(u64, u64)> {
-        let mut total: u64 = 0;
-        let mut size = std::mem::size_of::<u64>();
-        // SAFETY: hw.memsize is a 64-bit number, which sysctlbyname writes
-        // into <total>, whose size <size> gives.
+    /// The number the sysctl <name> holds, which <what> names in the error.
+    fn sysctl<T: Default>(name: &std::ffi::CStr, what: &str) -> Result<T> {
+        let mut value = T::default();
+        let mut size = std::mem::size_of::<T>();
+        // SAFETY: <value> is a number the size of <size>, which sysctlbyname
+        // writes into, and the callers name numbers of that type.
         let read = unsafe {
             libc::sysctlbyname(
-                c"hw.memsize".as_ptr(),
-                (&mut total as *mut u64).cast(),
+                name.as_ptr(),
+                (&mut value as *mut T).cast(),
                 &mut size,
                 std::ptr::null_mut(),
                 0,
@@ -275,10 +276,18 @@ mod os {
         };
         if read != 0 {
             fail!(
-                "reading this Mac's memory size: {}",
+                "reading this Mac's {what}: {}",
                 std::io::Error::last_os_error()
             );
         }
+        Ok(value)
+    }
+
+    /// This Mac's memory and the memory in use, in bytes: what Activity
+    /// Monitor calls Memory Used, the anonymous pages less the purgeable
+    /// ones, the wired pages and the pages the compressor occupies.
+    pub fn total_and_used() -> Result<(u64, u64)> {
+        let total: u64 = sysctl(c"hw.memsize", "memory size")?;
         let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
         let mut count = libc::HOST_VM_INFO64_COUNT;
         // SAFETY: host_statistics64 writes at most <count> integers of the
@@ -308,25 +317,10 @@ mod os {
 
     /// The kernel's memory pressure level.
     pub fn pressure() -> Result<crate::host_memory::Pressure> {
-        let mut level: libc::c_int = 0;
-        let mut size = std::mem::size_of::<libc::c_int>();
-        // SAFETY: the level is an int, which sysctlbyname writes into
-        // <level>, whose size <size> gives.
-        let read = unsafe {
-            libc::sysctlbyname(
-                c"kern.memorystatus_vm_pressure_level".as_ptr(),
-                (&mut level as *mut libc::c_int).cast(),
-                &mut size,
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        if read != 0 {
-            fail!(
-                "reading this Mac's memory pressure level: {}",
-                std::io::Error::last_os_error()
-            );
-        }
+        let level: libc::c_int = sysctl(
+            c"kern.memorystatus_vm_pressure_level",
+            "memory pressure level",
+        )?;
         crate::host_memory::Pressure::from_level(level)
     }
 }

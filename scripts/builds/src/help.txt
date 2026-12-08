@@ -1297,8 +1297,9 @@ a host is its memory less what macOS and the person's own apps use now,
 which builds reads on the host each time a job looks for room, with each
 device's memory and the host's memory pressure (`builds host memory-here`).
 No job starts on a host whose memory pressure is not normal until it is normal
-again, the person's job and a job that takes back its own cores aside. A host
-where no job holds cores, and the person's job, start whatever the memory. builds finds a job's processes by its
+again, a job that takes back its own cores aside. A host where no job holds
+cores, and the person's job, start whatever the memory while its pressure is
+normal. builds finds a job's processes by its
 reservation, which the job's commands carry in `BUILDS_RESERVATION`. Every
 job runs 5 nice values below the process that started it, and the
 `launchd_sim` of each simulator device it boots too, so the control processes
