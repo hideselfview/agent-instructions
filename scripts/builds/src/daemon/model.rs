@@ -1516,6 +1516,7 @@ impl Model {
         let machine = state.sample.as_ref().map(|sample| &sample.machine);
         let last_health = state.health.as_ref().and_then(HealthReading::last);
         let mut repos: Vec<RepoPage> = Vec::new();
+        let mut app_lanes = crate::checkout::AppLanes::new(&self.places);
         for root in &state.roots {
             let repo_name = root
                 .path
@@ -1570,6 +1571,7 @@ impl Model {
             };
             let mut checkout = match &root.live {
                 Some(live) => {
+                    let app_lane = app_lanes.of(live)?;
                     let total = facts.folders.as_ref().map(|folders| {
                         folders
                             .iter()
@@ -1584,10 +1586,8 @@ impl Model {
                         live: true,
                         main: live.is_main(),
                         branch: facts.branch.clone(),
-                        app_checkout: root.is_app_checkout(&self.places)?,
-                        app_lane: root
-                            .app_lane(&self.places)?
-                            .map(|lane| lane.word().to_string()),
+                        app_checkout: app_lane.is_some(),
+                        app_lane: app_lane.map(|lane| lane.word().to_string()),
                         // The card's state, which `judge_card` gives below.
                         state: None,
                         claim: facts.claim.clone(),
@@ -1758,9 +1758,10 @@ impl Model {
             )
         };
         let mut cards = Vec::new();
+        let mut app_lanes = crate::checkout::AppLanes::new(&self.places);
         for root in &roots {
             let Some(live) = &root.live else { continue };
-            if live.is_main() || root.is_app_checkout(&self.places)? {
+            if live.is_main() || app_lanes.of(live)?.is_some() {
                 continue;
             }
             let Some(facts) = facts.get(&root.path) else {

@@ -481,16 +481,7 @@ impl Places {
 
     /// The lane <checkout> is one of <repo>'s app checkouts of, if it is one.
     pub fn app_lane_of(&self, repo: &str, checkout: &str) -> Result<Option<Lane>> {
-        for lane in crate::repo_lanes::with_files(self, repo)? {
-            if self
-                .app_checkouts_of(repo, lane)?
-                .iter()
-                .any(|name| name == checkout)
-            {
-                return Ok(Some(lane));
-            }
-        }
-        Ok(None)
+        crate::checkout::AppLanes::new(self).in_sets(repo, checkout)
     }
 
     /// Claude Code sessions' scratch folders: /private/tmp/claude-<uid>.

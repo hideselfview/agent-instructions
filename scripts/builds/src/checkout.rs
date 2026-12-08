@@ -6,6 +6,7 @@
 //! `.checkout` file names the checkout it belongs to; a root whose checkout is
 //! gone, or is no longer that worktree, is gone too and prune deletes it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -230,12 +231,11 @@ impl Checkout {
     /// an app checkout on a host writes its lane to `app_lane_file`, and a
     /// host reads that.
     pub fn app_lane(&self, places: &Places) -> Result<Option<Lane>> {
-        if self.is_main() {
-            return Ok(None);
-        }
-        if !places.is_host()? {
-            return places.app_lane_of(&self.repo(), &self.name());
-        }
+        AppLanes::new(places).of(self)
+    }
+
+    /// `app_lane` on a host, from `app_lane_file`.
+    fn app_lane_written(&self, places: &Places) -> Result<Option<Lane>> {
         let file = self.app_lane_file();
         match std::fs::read_to_string(&file) {
             Ok(text) => match crate::repo_lanes::parse(places, &self.repo(), text.trim()) {
@@ -438,6 +438,56 @@ impl Root {
     /// Is this an app checkout of either lane?
     pub fn is_app_checkout(&self, places: &Places) -> Result<bool> {
         Ok(self.app_lane(places)?.is_some())
+    }
+}
+
+/// The lanes of many checkouts (`Checkout::app_lane`), reading whether this
+/// is a host, and each repo's sets of app checkouts, once for all of them.
+pub struct AppLanes<'a> {
+    places: &'a Places,
+    host: Option<bool>,
+    /// Each repo's lanes with the app checkouts of each, by repo.
+    sets: HashMap<String, Vec<(Lane, Vec<String>)>>,
+}
+
+impl<'a> AppLanes<'a> {
+    pub fn new(places: &'a Places) -> AppLanes<'a> {
+        AppLanes {
+            places,
+            host: None,
+            sets: HashMap::new(),
+        }
+    }
+
+    /// The lane <checkout> is an app checkout of (`Checkout::app_lane`).
+    pub fn of(&mut self, checkout: &Checkout) -> Result<Option<Lane>> {
+        if checkout.is_main() {
+            return Ok(None);
+        }
+        let host = match self.host {
+            Some(host) => host,
+            None => *self.host.insert(self.places.is_host()?),
+        };
+        if host {
+            return checkout.app_lane_written(self.places);
+        }
+        self.in_sets(&checkout.repo(), &checkout.name())
+    }
+
+    /// The lane whose set of <repo>'s app checkouts on this Mac names
+    /// <entry> (`Places::app_lane_of`).
+    pub fn in_sets(&mut self, repo: &str, entry: &str) -> Result<Option<Lane>> {
+        if !self.sets.contains_key(repo) {
+            let mut sets = Vec::new();
+            for lane in crate::repo_lanes::with_files(self.places, repo)? {
+                sets.push((lane, self.places.app_checkouts_of(repo, lane)?));
+            }
+            self.sets.insert(repo.to_string(), sets);
+        }
+        Ok(self.sets[repo]
+            .iter()
+            .find(|(_, set)| set.iter().any(|name| name == entry))
+            .map(|(lane, _)| *lane))
     }
 }
 
