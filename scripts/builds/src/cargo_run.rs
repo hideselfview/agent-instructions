@@ -1197,19 +1197,19 @@ fn cores_of(
 /// The cores of a program that builds starts in <checkout> outside any
 /// `builds cargo` run, such as the build of a repo's tool that `builds tool`
 /// or `builds setup` puts in place, so that a `builds cargo` the program runs,
-/// in any folder, runs inside them: the cores a `builds cargo <subcommand>`
-/// in <checkout> would get (`cores_of`), with <env> as its environment,
+/// in any folder, runs inside them: the cores a `builds cargo build` in
+/// <checkout> would get (`cores_of`), since such a program builds with
+/// `cargo build`, with <env> as its environment,
 /// reserved on this Mac under <what> when it books its own. Returns once the
 /// program may start (`Reserved::wait_until_running`).
 pub fn reserve_for_program(
     places: &Places,
     ssh: &Ssh,
     checkout: &Checkout,
-    subcommand: &str,
     what: &str,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Result<Reserved> {
-    let reserved = match cores_of(places, Some(checkout), subcommand, None, env)? {
+    let reserved = match cores_of(places, Some(checkout), "build", None, env)? {
         Cores::Inherited(cores) => Reserved::Inherited(cores),
         Cores::Books(booking) => {
             let standing = crate::reservations::Standing::of(

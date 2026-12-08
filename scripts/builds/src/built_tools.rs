@@ -53,11 +53,6 @@ const WORK: &str = ".work";
 /// The lock a build or a copy of a toolchain's key holds.
 const LOCK: &str = ".lock";
 
-/// The kind of `builds cargo` run whose cores a tool's build gets in the
-/// checkout that declares the tool, when no cargo run puts the tool in place:
-/// a tool's program builds the tool with `cargo build`.
-const BUILD_KIND: &str = "build";
-
 /// Where the cores of a tool's build come from.
 pub enum Cores<'a> {
     /// The `builds cargo` run that puts the tool in place, with the
@@ -337,7 +332,6 @@ fn build(
                 places,
                 ssh,
                 checkout,
-                BUILD_KIND,
                 &format!("the build of tool {} in {}", line.name, top.display()),
                 *env,
             )?;
