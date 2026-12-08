@@ -285,7 +285,16 @@ pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare)
     crate::rust_toolchain::ensure_in(&tool.places, ssh.system(), &checkout.top, &checkout.top)?;
     self::prepare(&tool.places, ssh, &checkout.top, &[])?;
     crate::lean::ensure(&tool.places, &checkout.top)?;
-    crate::built_tools::ensure_all(&tool.places, ssh, &checkout.top, &[])?;
+    let env = |name: &str| std::env::var_os(name);
+    crate::built_tools::ensure_all(
+        &tool.places,
+        ssh,
+        &checkout.top,
+        &crate::built_tools::Cores::Own {
+            checkout,
+            env: &env,
+        },
+    )?;
     crate::built_tools::send_to_hosts(&tool.places, ssh, &checkout.top)
 }
 

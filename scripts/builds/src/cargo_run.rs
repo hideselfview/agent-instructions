@@ -345,25 +345,7 @@ pub fn cmd_cargo(
         person,
     );
     let say = |words: String| crate::output::note(words);
-    // A run that a step of an app build or a host's job started runs inside
-    // the cores that were reserved for it, and reserves none itself.
-    let inherited = inherited_cores(
-        &places,
-        &crate::procs::Processes::read()?,
-        std::process::id() as i32,
-        &env,
-    )?;
-    // A run that books cores of its own needs a number for them, and is
-    // refused before it books anything when it has none.
-    let own = match inherited {
-        Some(cores) => Cores::Inherited(cores),
-        None => Cores::Books(booking_of(
-            &places,
-            checkout.as_ref(),
-            &subcommand[0],
-            flagged,
-        )?),
-    };
+    let own = cores_of(&places, checkout.as_ref(), &subcommand[0], flagged, &env)?;
     let watch = crate::cargo_run_outcome::Watch::default();
     // The choice, the reservation and, for a run that may leave this Mac,
     // the arguments a host runs.
@@ -899,7 +881,12 @@ fn prepare_here(
     }
     crate::setup::prepare(places, ssh, &checkout.top, run)?;
     if env(crate::built_tools::WORK_VARIABLE).is_none() {
-        crate::built_tools::ensure_all(places, ssh, &checkout.top, run)?;
+        crate::built_tools::ensure_all(
+            places,
+            ssh,
+            &checkout.top,
+            &crate::built_tools::Cores::Run(run),
+        )?;
     }
     Ok(())
 }
@@ -1183,6 +1170,66 @@ fn inherited_cores(
     }
 }
 
+/// Where the cores of a run of `cargo <subcommand>` in <checkout> come from.
+/// A run that a step of an app build or a host's job started runs inside the
+/// cores that were reserved for it, and reserves none itself. A run that
+/// books cores of its own needs a number for them (`booking_of`), and is
+/// refused before it books anything when it has none.
+fn cores_of(
+    places: &Places,
+    checkout: Option<&Checkout>,
+    subcommand: &str,
+    flagged: Option<crate::reservations::Booking>,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Cores> {
+    let inherited = inherited_cores(
+        places,
+        &crate::procs::Processes::read()?,
+        std::process::id() as i32,
+        env,
+    )?;
+    Ok(match inherited {
+        Some(cores) => Cores::Inherited(cores),
+        None => Cores::Books(booking_of(places, checkout, subcommand, flagged)?),
+    })
+}
+
+/// The cores of a program that builds starts in <checkout> outside any
+/// `builds cargo` run, such as the build of a repo's tool that `builds tool`
+/// or `builds setup` puts in place, so that a `builds cargo` the program runs,
+/// in any folder, runs inside them: the cores a `builds cargo <subcommand>`
+/// in <checkout> would get (`cores_of`), with <env> as its environment,
+/// reserved on this Mac under <what> when it books its own. Returns once the
+/// program may start (`Reserved::wait_until_running`).
+pub fn reserve_for_program(
+    places: &Places,
+    ssh: &Ssh,
+    checkout: &Checkout,
+    subcommand: &str,
+    what: &str,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Reserved> {
+    let reserved = match cores_of(places, Some(checkout), subcommand, None, env)? {
+        Cores::Inherited(cores) => Reserved::Inherited(cores),
+        Cores::Books(booking) => {
+            let standing = crate::reservations::Standing::of(
+                crate::reservations::priority_of(places, Some(checkout))?,
+                false,
+            );
+            Reserved::Held(Box::new(reserve_here(
+                places,
+                ssh,
+                standing,
+                (what, Some(&checkout.top.display().to_string())),
+                &booking,
+                &|words| crate::output::note(words),
+            )?))
+        }
+    };
+    reserved.wait_until_running()?;
+    Ok(reserved)
+}
+
 /// Where a run's cores come from: the reservation it runs inside, or the
 /// booking it reserves its own by.
 enum Cores {
@@ -1191,7 +1238,7 @@ enum Cores {
 }
 
 /// The cores a run holds: the ones it reserved, or the ones it inherited.
-enum Reserved {
+pub enum Reserved {
     Inherited(u32),
     Held(Box<crate::reservations::Reservation>),
 }
@@ -1217,7 +1264,7 @@ impl Reserved {
     /// that holds its reservation the mark of its processes as the job's
     /// (job_signal.rs). A run that inherited its cores has no mark of its
     /// own: its processes carry the mark of the job that reserved them.
-    fn variables(&self) -> Vec<(&'static str, String)> {
+    pub fn variables(&self) -> Vec<(&'static str, String)> {
         match self {
             Reserved::Inherited(cores) => vec![(crate::reservations::VARIABLE, cores.to_string())],
             Reserved::Held(held) => held.variables().to_vec(),

@@ -53,6 +53,26 @@ const WORK: &str = ".work";
 /// The lock a build or a copy of a toolchain's key holds.
 const LOCK: &str = ".lock";
 
+/// The kind of `builds cargo` run whose cores a tool's build gets in the
+/// checkout that declares the tool, when no cargo run puts the tool in place:
+/// a tool's program builds the tool with `cargo build`.
+const BUILD_KIND: &str = "build";
+
+/// Where the cores of a tool's build come from.
+pub enum Cores<'a> {
+    /// The `builds cargo` run that puts the tool in place, with the
+    /// variables of its reservation (`cargo_place::of_run`).
+    Run(&'a [(&'a str, String)]),
+    /// No run: `builds tool` or `builds setup` puts the tool in place in
+    /// <checkout>, and the build takes the cores a `builds cargo build`
+    /// there would in the environment <env>
+    /// (`cargo_run::reserve_for_program`).
+    Own {
+        checkout: &'a crate::checkout::Checkout,
+        env: &'a dyn Fn(&str) -> Option<std::ffi::OsString>,
+    },
+}
+
 /// Is <name> a name builds can use as a folder: letters, digits, `.`, `_`
 /// and `-`, not starting with a dot?
 pub fn is_plain_name(name: &str) -> bool {
@@ -153,17 +173,20 @@ pub fn cmd_tool(places: &Places, ssh: &Ssh, args: &crate::args::Args) -> Result<
     };
     // The key and the build run the checkout's toolchain.
     crate::rust_toolchain::ensure_in(places, ssh.system(), &checkout.top, &checkout.top)?;
-    let dest = ensure(places, ssh, &checkout.top, line, prepare, &[])?;
+    let cores = Cores::Own {
+        checkout: &checkout,
+        env: &env,
+    };
+    let dest = ensure(places, ssh, &checkout.top, line, prepare, &cores)?;
     crate::output::answer_line(dest.display());
     Ok(())
 }
 
-/// Puts each tool <top>'s manifest declares in place and links it (setup),
-/// each build as a program of the run whose variables are <run>
-/// (`cargo_place::of_run`).
-pub fn ensure_all(places: &Places, ssh: &Ssh, top: &Path, run: &[(&str, String)]) -> Result<()> {
+/// Puts each tool <top>'s manifest declares in place and links it, each
+/// build with <cores>.
+pub fn ensure_all(places: &Places, ssh: &Ssh, top: &Path, cores: &Cores) -> Result<()> {
     for line in built_tools(top)? {
-        ensure(places, ssh, top, &line, Prepare::Yes, run)?;
+        ensure(places, ssh, top, &line, Prepare::Yes, cores)?;
     }
     Ok(())
 }
@@ -173,20 +196,20 @@ pub fn ensure_all(places: &Places, ssh: &Ssh, top: &Path, run: &[(&str, String)]
 /// is put in place first, from another Mac or by building it. With
 /// `Prepare::No`, for a run a pre-commit hook check started, which installs,
 /// fetches and builds nothing, a missing key fails at once, naming `builds
-/// setup`.
+/// setup`. A build runs with <cores>.
 pub fn ensure(
     places: &Places,
     ssh: &Ssh,
     top: &Path,
     line: &BuiltTool,
     prepare: Prepare,
-    run: &[(&str, String)],
+    cores: &Cores,
 ) -> Result<PathBuf> {
     let key = key(top, line)?;
     let dest = key_dir(places, &line.name, &key);
     if !dest.is_dir() {
         match prepare {
-            Prepare::Yes => obtain(places, ssh, top, line, (&key, &dest), run)?,
+            Prepare::Yes => obtain(places, ssh, top, line, (&key, &dest), cores)?,
             Prepare::No => fail!(
                 "this Mac has no build of tool {} for the checkout's key ({} {}), and a hook check builds and copies none. Run `builds setup {}` on the Mac you work on: it builds the key, or copies it from a host, and copies it to every host",
                 line.name,
@@ -209,7 +232,7 @@ fn obtain(
     top: &Path,
     line: &BuiltTool,
     (key, dest): (&Key, &Path),
-    run: &[(&str, String)],
+    cores: &Cores,
 ) -> Result<()> {
     let toolchain = dest
         .parent()
@@ -251,7 +274,7 @@ fn obtain(
                 top,
                 line,
                 (&toolchain.join(WORK), &staged),
-                run,
+                cores,
             )
             .and_then(|()| check(&staged));
             if let Err(error) = built {
@@ -290,23 +313,40 @@ fn discard(staged: &Path) -> Result<()> {
 
 /// Runs `<program> build <staged>` in <top>, its output on stderr, holding
 /// the pinned toolchain's prepare lock, since a build may add components to
-/// it (rust_toolchain.rs), as a program of the run whose variables are <run>
-/// (`cargo_place::of_run`).
+/// it (rust_toolchain.rs), with <cores>: the variables of the run that puts
+/// the tool in place, or of the cores the build reserves itself and holds
+/// until the program exits (`cargo_place::of_run`).
 fn build(
     places: &Places,
     ssh: &Ssh,
     top: &Path,
     line: &BuiltTool,
     (work, staged): (&Path, &Path),
-    run: &[(&str, String)],
+    cores: &Cores,
 ) -> Result<()> {
     std::fs::create_dir_all(work).context(|| format!("creating {}", work.display()))?;
     let program = top.join(&line.program);
     let toolchain = crate::rust_toolchain::in_checkout(top, top)?;
     let preparing = crate::rust_toolchain::preparing(places, ssh, toolchain.as_ref())?;
+    // The cores a build reserves stay reserved until the function returns.
+    let reserved;
+    let run = match cores {
+        Cores::Run(run) => run.to_vec(),
+        Cores::Own { checkout, env } => {
+            reserved = crate::cargo_run::reserve_for_program(
+                places,
+                ssh,
+                checkout,
+                BUILD_KIND,
+                &format!("the build of tool {} in {}", line.name, top.display()),
+                *env,
+            )?;
+            reserved.variables()
+        }
+    };
     let mut command = Command::new(&program);
     preparing.pass_to(&mut command);
-    crate::cargo_place::of_run(&mut command, run);
+    crate::cargo_place::of_run(&mut command, &run);
     let status = command
         .arg("build")
         .arg(staged)

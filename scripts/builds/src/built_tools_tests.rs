@@ -10,13 +10,15 @@ const MANIFEST: &str = "target 1G\ntool lints tool.sh built\n";
 
 /// A tool program that prints the key in key.txt and builds a folder holding
 /// `tool` and the check in check.sh, counting its builds in the work
-/// folder's builds.txt.
+/// folder's builds.txt and writing the cores and the reservation it got to
+/// its cores.txt.
 const PROGRAM: &str = r#"#!/bin/sh
 case "$1" in
 key) cat key.txt ;;
 build)
   mkdir -p "$2"
   echo built >> "$BUILDS_TOOL_WORK/builds.txt"
+  echo "${BUILDS_CORES:-none} ${BUILDS_RESERVATION:-none}" > "$BUILDS_TOOL_WORK/cores.txt"
   echo tool > "$2/tool"
   cp check.sh "$2/check"
   ;;
@@ -27,13 +29,32 @@ esac
 /// the folder's checks.txt.
 const PASSING: &str = "#!/bin/sh\n[ -f tool ] && echo ran >> checks.txt\n";
 
-/// A repo at <top> that declares tool `lints` with key <key> and <check>.
+/// A repo at <top> that declares tool `lints` with key <key> and <check>,
+/// and books 1 core for its `cargo build` runs.
 fn tool_repo(top: &Path, key: &str, check: &str) -> BuiltTool {
     repo(top, MANIFEST);
+    std::fs::write(top.join(".app-build"), "cores cargo build 1\n").unwrap();
     crate::testing::executable(&top.join("tool.sh"), PROGRAM);
     crate::testing::executable(&top.join("check.sh"), check);
     std::fs::write(top.join("key.txt"), format!("{key}\n")).unwrap();
     built_tools(top).unwrap().remove(0)
+}
+
+/// `ensure` in the checkout at <top>, from no `builds cargo` run, in an
+/// environment that names no job's cores.
+fn ensure_in(
+    places: &Places,
+    ssh: &Ssh,
+    top: &Path,
+    line: &BuiltTool,
+    prepare: Prepare,
+) -> Result<PathBuf> {
+    let checkout = Checkout::at(top).unwrap().unwrap();
+    let cores = Cores::Own {
+        checkout: &checkout,
+        env: &|_| None,
+    };
+    ensure(places, ssh, top, line, prepare, &cores)
 }
 
 fn key_of(text: &str) -> Key {
@@ -82,11 +103,11 @@ fn builds_a_missing_key_once_and_links_every_checkout_to_it() {
             &side.display().to_string(),
         ],
     );
-    for file in ["tool.sh", "check.sh", "key.txt"] {
+    for file in ["tool.sh", "check.sh", "key.txt", ".app-build"] {
         std::fs::copy(main.join(file), side.join(file)).unwrap();
     }
 
-    let dest = ensure(&places, &no_ssh(), &main, &line, Prepare::Yes, &[]).unwrap();
+    let dest = ensure_in(&places, &no_ssh(), &main, &line, Prepare::Yes).unwrap();
     assert_eq!(dest, key_dir(&places, "lints", &key_of("tc1 src1")));
     assert!(dest.join("tool").is_file());
     assert_eq!(std::fs::read_link(main.join("built")).unwrap(), dest);
@@ -97,7 +118,7 @@ fn builds_a_missing_key_once_and_links_every_checkout_to_it() {
     );
 
     assert_eq!(
-        ensure(&places, &no_ssh(), &side, &line, Prepare::Yes, &[]).unwrap(),
+        ensure_in(&places, &no_ssh(), &side, &line, Prepare::Yes).unwrap(),
         dest
     );
     assert_eq!(std::fs::read_link(side.join("built")).unwrap(), dest);
@@ -108,10 +129,58 @@ fn builds_a_missing_key_once_and_links_every_checkout_to_it() {
     );
 
     std::fs::write(side.join("key.txt"), "tc1 src2\n").unwrap();
-    let other = ensure(&places, &no_ssh(), &side, &line, Prepare::Yes, &[]).unwrap();
+    let other = ensure_in(&places, &no_ssh(), &side, &line, Prepare::Yes).unwrap();
     assert_eq!(other, key_dir(&places, "lints", &key_of("tc1 src2")));
     assert_eq!(std::fs::read_link(side.join("built")).unwrap(), other);
     assert_eq!(builds_count(&places, "tc1"), 2);
+}
+
+/// A build that no `builds cargo` run started, as `builds tool` and `builds
+/// setup` start one, runs inside cores it reserves by the checkout's `cores
+/// cargo build` line, so a `builds cargo` its program runs in a folder that
+/// is no checkout gets them, and gives them back when the program exits.
+#[test]
+fn a_build_outside_a_cargo_run_runs_inside_the_cores_of_the_checkouts_cargo_build() {
+    let scratch = Scratch::new("tools-own-cores");
+    let places = scratch.places();
+    let top = scratch.dir.join("demo");
+    let line = tool_repo(&top, "tc1 src1", PASSING);
+
+    ensure_in(&places, &no_ssh(), &top, &line, Prepare::Yes).unwrap();
+    let said =
+        std::fs::read_to_string(tool_dir(&places, "lints").join("tc1/.work/cores.txt")).unwrap();
+    let [cores, reservation] = said.split_whitespace().collect::<Vec<_>>()[..] else {
+        panic!("the program wrote {said:?}");
+    };
+    assert_eq!(cores, "1", "the build got no cores of its own: {said:?}");
+    assert_ne!(
+        reservation, "none",
+        "the build's processes carry no job's mark"
+    );
+    assert!(
+        crate::reservations::read(&places)
+            .unwrap()
+            .reserved
+            .is_empty(),
+        "the build kept its cores after its program exited"
+    );
+}
+
+/// A build outside a cargo run in a checkout that lists no cores for `cargo
+/// build` fails naming the line to add, and builds nothing.
+#[test]
+fn a_build_outside_a_cargo_run_in_a_checkout_with_no_cores_line_fails() {
+    let scratch = Scratch::new("tools-no-cores");
+    let places = scratch.places();
+    let top = scratch.dir.join("demo");
+    let line = tool_repo(&top, "tc1 src1", PASSING);
+    std::fs::write(top.join(".app-build"), "").unwrap();
+    let Err(Fail::Message(message)) = ensure_in(&places, &no_ssh(), &top, &line, Prepare::Yes)
+    else {
+        panic!("a build with no cores line passed");
+    };
+    assert!(message.contains("cores cargo build"), "{message}");
+    assert_eq!(builds_count(&places, "tc1"), 0, "a build ran with no cores");
 }
 
 #[test]
@@ -124,7 +193,7 @@ fn a_build_whose_check_fails_never_takes_its_place() {
         "tc1 src1",
         "#!/bin/sh\necho no toolchain >&2\nexit 1\n",
     );
-    let Err(Fail::Message(message)) = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes, &[])
+    let Err(Fail::Message(message)) = ensure_in(&places, &no_ssh(), &top, &line, Prepare::Yes)
     else {
         panic!("a failing check passed");
     };
@@ -166,7 +235,7 @@ fn copies_a_key_from_a_host_that_has_it_instead_of_building_it() {
     std::fs::write(remote.join("tool"), "tool\n").unwrap();
     crate::testing::executable(&remote.join("check"), PASSING);
 
-    let dest = ensure(&places, &ssh, &top, &line, Prepare::Yes, &[]).unwrap();
+    let dest = ensure_in(&places, &ssh, &top, &line, Prepare::Yes).unwrap();
     assert_eq!(
         std::fs::read_to_string(dest.join("tool")).unwrap(),
         "tool\n"
@@ -190,7 +259,7 @@ fn sends_a_key_the_host_lacks_and_checks_it_there() {
     let top = scratch.dir.join("demo");
     let line = tool_repo(&top, "tc1 src1", PASSING);
     let (ssh, host, there) = host_m1(&scratch, &places);
-    let here = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes, &[]).unwrap();
+    let here = ensure_in(&places, &no_ssh(), &top, &line, Prepare::Yes).unwrap();
 
     send_to(&places, &ssh, &host, &top);
     let remote = there.join("tc1/src1");
@@ -342,7 +411,7 @@ fn a_rejected_copy_builds_cannot_delete_is_an_error() {
         "#!/bin/sh\nmkdir locked && touch locked/file && chmod 555 locked\nexit 1\n",
     );
 
-    let Err(Fail::Message(message)) = ensure(&places, &ssh, &top, &line, Prepare::Yes, &[]) else {
+    let Err(Fail::Message(message)) = ensure_in(&places, &ssh, &top, &line, Prepare::Yes) else {
         panic!("a copy that could not be deleted passed");
     };
     assert!(
@@ -394,7 +463,7 @@ fn a_failed_build_builds_cannot_delete_says_both_failures() {
         &top.join("tool.sh"),
         "#!/bin/sh\ncase \"$1\" in\nkey) cat key.txt ;;\nbuild) mkdir \"$2/locked\" && touch \"$2/locked/file\" && chmod 555 \"$2/locked\"; echo no compiler >&2; exit 4 ;;\nesac\n",
     );
-    let Err(Fail::Message(message)) = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes, &[])
+    let Err(Fail::Message(message)) = ensure_in(&places, &no_ssh(), &top, &line, Prepare::Yes)
     else {
         panic!("a failed build passed");
     };
@@ -415,7 +484,7 @@ fn a_hook_check_only_links_a_build_this_mac_has() {
     let places = scratch.places();
     let top = scratch.dir.join("demo");
     let line = tool_repo(&top, "tc1 src1", PASSING);
-    let Err(Fail::Message(message)) = ensure(&places, &no_ssh(), &top, &line, Prepare::No, &[])
+    let Err(Fail::Message(message)) = ensure_in(&places, &no_ssh(), &top, &line, Prepare::No)
     else {
         panic!("a missing build passed");
     };
@@ -427,10 +496,10 @@ fn a_hook_check_only_links_a_build_this_mac_has() {
     );
     assert!(!top.join("built").exists());
 
-    let dest = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes, &[]).unwrap();
+    let dest = ensure_in(&places, &no_ssh(), &top, &line, Prepare::Yes).unwrap();
     std::fs::remove_file(top.join("built")).unwrap();
     assert_eq!(
-        ensure(&places, &no_ssh(), &top, &line, Prepare::No, &[]).unwrap(),
+        ensure_in(&places, &no_ssh(), &top, &line, Prepare::No).unwrap(),
         dest
     );
     assert_eq!(std::fs::read_link(top.join("built")).unwrap(), dest);
@@ -448,13 +517,13 @@ fn a_workspace_wrapper_under_a_tools_link_names_the_build_of_the_checkouts_key()
     };
     assert!(message.contains("builds tool lints"), "{message}");
 
-    let first = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes, &[]).unwrap();
+    let first = ensure_in(&places, &no_ssh(), &top, &line, Prepare::Yes).unwrap();
     assert_eq!(
         cargo_workspace_wrapper(&top, &wrapper).unwrap(),
         Some(first.join("tool"))
     );
     std::fs::write(top.join("key.txt"), "tc1 src2\n").unwrap();
-    let second = ensure(&places, &no_ssh(), &top, &line, Prepare::Yes, &[]).unwrap();
+    let second = ensure_in(&places, &no_ssh(), &top, &line, Prepare::Yes).unwrap();
     assert_eq!(
         cargo_workspace_wrapper(&top, &wrapper).unwrap(),
         Some(second.join("tool")),

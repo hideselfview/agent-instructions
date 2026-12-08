@@ -620,7 +620,8 @@ impl Before {
 /// processes (job_signal.rs), so a `builds cargo` the program runs, as a
 /// tool's build does, runs inside the reservation, and the run's patches
 /// (cargo_patches.rs), so it builds against the same Cargo.lock. <run> is
-/// empty for a command that reserved nothing, such as `builds setup`. The program gets
+/// empty for a command that reserved nothing, such as a prepare program that
+/// `builds setup` runs. The program gets
 /// none of the run's requests (`without_requests`): a tool's build that ran
 /// the `Before` program, which may ask for that tool, would wait for itself.
 pub fn of_run(command: &mut std::process::Command, run: &[(&str, String)]) {
