@@ -533,7 +533,8 @@ pub fn cmd_cargo(
                         .with_runner(runner)
                         .with_reservation(&reservation, &env);
                     let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
-                    run_here(
+                    let started = crate::stuck::now_seconds();
+                    let exited = run_here(
                         &places,
                         checkout.as_ref(),
                         subcommand,
@@ -541,7 +542,9 @@ pub fn cmd_cargo(
                         args,
                         &setup,
                         (&watch, measure),
-                    )
+                    )?;
+                    forget_unused_copies(&places, checkout.as_ref(), subcommand, tool, started);
+                    Ok(exited)
                 })?
         }
         (Some(job), _) => cargo_place::finish(job, &watch)?,
@@ -1078,7 +1081,6 @@ fn run_here(
 ) -> Result<Exited> {
     // Held until cargo has exited and the recorder has read its last line.
     let guard = crate::units::hold_guard(places, checkout)?;
-    let started = crate::stuck::now_seconds();
     let metered = measure
         .map(crate::cargo_run_usage::Metered::start)
         .transpose()?;
@@ -1137,7 +1139,6 @@ fn run_here(
     let status = child.wait().context(|| "waiting for cargo".to_string())?;
     let lock_wait = relay.map(|relay| relay.join().expect("the relay does not panic"));
     drop(guard);
-    forget_unused_copies(places, checkout, subcommand, started);
     let used = finished(metered);
     // cargo and the recorder print their own failures.
     let recorded = match recorded {
@@ -1169,10 +1170,13 @@ fn forget_unused_copies(
     places: &Places,
     checkout: Option<&Checkout>,
     subcommand: &[String],
+    tool: cargo_place::CargoTool,
     started: i64,
 ) {
     let Some(checkout) = checkout else { return };
-    if !crate::units::runs::compiles(subcommand) {
+    // A mutants run is read by no recorder, and an install builds in a target
+    // folder of its own.
+    if tool == cargo_place::CargoTool::Mutants || subcommand[0] == "install" {
         return;
     }
     let done = checkout.app_lane(places).and_then(|lane| {

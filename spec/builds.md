@@ -1071,14 +1071,17 @@ The spec uses these words:
   not the folder is over its cap, and nothing before the checkout has recorded
   10 builds.
 - A worktree that is no app checkout has no builds to count, so each kind of
-  `builds cargo` run in it (`check`, `clippy`, `test`, `nextest run`, `doc`,
-  `build`) keeps its own record of its last 10 runs. After each such run, builds
-  deletes, in each folder of the worktree's `.build-dirs`, every build copy that
-  no run in any kind's last 10 used, and deletes nothing until every kind that
-  has run there has recorded 10 runs, since a copy records no kind. While
+  `builds cargo` run in it keeps its own record of its last 10 runs: a kind is
+  cargo's subcommand (`check`, `clippy`, `test`, `doc`, `build`, `bench`, `run`,
+  `rustc`, `rustdoc`) or `nextest` with its own subcommand (`nextest run`,
+  `nextest list`). `install` and `mutants` runs are no kind. After each such
+  run, builds deletes, in each folder of the worktree's `.build-dirs`, every
+  build copy last used before the oldest run in any kind's record, and deletes
+  nothing until one kind has recorded 10 runs. A kind with fewer runs keeps
+  every copy since its first run and never holds back the deletion. While
   another `builds cargo` run holds the worktree's build guard, builds deletes
-  nothing and leaves the copies to a later run. A run that fails or is stopped
-  counts as a run.
+  nothing, says so, and leaves the copies to a later run. A run that fails or is
+  stopped counts as a run.
 - builds removes no app checkout that a build used in the last 24 hours to reach
   the free-space target, since a removed checkout starts cold. Under the target
   with only such checkouts left to remove, builds warns and goes on.

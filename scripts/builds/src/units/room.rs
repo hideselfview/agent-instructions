@@ -48,12 +48,23 @@ pub fn count_build(root: &Path, now: i64, counts: Counts) -> Result<Option<i64>>
     let file = root.join(BUILDS);
     let mut starts: Vec<i64> = crate::readings_file::read_value(&file)?;
     if counts == Counts::Build {
-        starts.push(now);
-        let over = starts.len().saturating_sub(GROWTHS_KEPT);
-        starts.drain(..over);
+        keep_start(&mut starts, now);
         crate::readings_file::write_value(&file, &starts)?;
     }
-    Ok((starts.len() >= GROWTHS_KEPT).then(|| starts[0]))
+    Ok(window_start(&starts))
+}
+
+/// Adds the start <start> of a build or run to <starts>, which keeps the last
+/// `GROWTHS_KEPT`.
+pub(super) fn keep_start(starts: &mut Vec<i64>, start: i64) {
+    starts.push(start);
+    let over = starts.len().saturating_sub(GROWTHS_KEPT);
+    starts.drain(..over);
+}
+
+/// The start of the oldest of <starts>, once it holds all `GROWTHS_KEPT`.
+pub(super) fn window_start(starts: &[i64]) -> Option<i64> {
+    (starts.len() >= GROWTHS_KEPT).then(|| starts[0])
 }
 
 /// Whether a room-making starts a build that the record counts, or is
@@ -176,14 +187,13 @@ pub(super) fn delete_copies(
     Ok((count, freed))
 }
 
-/// What room-making says of the <count> build copies, taking <kib>, that it
-/// deleted from <folder>.
-fn deleted_copies(count: usize, kib: u64, folder: &Path) -> String {
+/// What a deletion says of the <count> build copies, taking <kib>, that it
+/// deleted.
+pub(super) fn deleted_copies(count: usize, kib: u64) -> String {
     format!(
-        "deleted {count} build {} ({}) from {}",
+        "deleted {count} build {} ({})",
         if count == 1 { "copy" } else { "copies" },
-        human(kib),
-        folder.display()
+        human(kib)
     )
 }
 
@@ -245,15 +255,17 @@ pub fn make_room(
     let mut said = Vec::new();
     if unread > 0 {
         said.push(format!(
-            "{}, which none of its last {GROWTHS_KEPT} builds used",
-            deleted_copies(unread, unread_kib, &folder.path)
+            "{} from {}, which none of its last {GROWTHS_KEPT} builds used",
+            deleted_copies(unread, unread_kib),
+            folder.path.display()
         ));
     }
     match made {
         Made::Fits => {}
         Made::Copies(count, freed) => said.push(format!(
-            "{}, the ones no build used for longest, so its next build fits in its {} cap: {} before, {} now, and a build grows it by up to {}",
-            deleted_copies(count, freed, &folder.path),
+            "{} from {}, the ones no build used for longest, so its next build fits in its {} cap: {} before, {} now, and a build grows it by up to {}",
+            deleted_copies(count, freed),
+            folder.path.display(),
             human(folder.cap_kib),
             human(size),
             human(left),

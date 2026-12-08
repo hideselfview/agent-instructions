@@ -24,19 +24,18 @@ fn runs(starts: std::ops::Range<i64>) -> Vec<i64> {
     starts.map(|start| start * 100).collect()
 }
 
-/// Nothing is deleted until every kind of run has filled its window, and then
-/// the oldest start of any window is the line: a kind that has run less
-/// lately keeps the copies its older runs used.
+/// Nothing is deleted until one kind has filled its window, and then the
+/// oldest start of any kind's record is the line: a kind that ran less keeps
+/// the copies its runs used, and never holds back the deletion.
 #[test]
-fn the_line_is_the_oldest_window_start_once_every_kind_has_filled_its_window() {
+fn the_line_is_the_oldest_start_once_one_kind_has_filled_its_window() {
     let mut record = Record::new();
-    record.insert("check".into(), runs(10..20));
     record.insert("clippy".into(), runs(1..10));
-    assert_eq!(unused_before(&record), None, "clippy has 9 runs");
-    record.get_mut("clippy").unwrap().push(950);
+    assert_eq!(unused_before(&record), None, "no kind has 10 runs");
+    record.insert("check".into(), runs(10..20));
     assert_eq!(unused_before(&record), Some(100));
-    record.insert("test".into(), runs(15..25));
-    assert_eq!(unused_before(&record), Some(100));
+    record.insert("bench".into(), vec![50]);
+    assert_eq!(unused_before(&record), Some(50));
     assert_eq!(unused_before(&Record::new()), None);
 }
 
@@ -50,7 +49,8 @@ fn a_counted_run_keeps_its_kinds_last_ten_starts() {
     }
     assert_eq!(count_run(&scratch.dir, "test", 10).unwrap(), Some(1));
     assert_eq!(count_run(&scratch.dir, "test", 11).unwrap(), Some(2));
-    assert_eq!(count_run(&scratch.dir, "check", 12).unwrap(), None);
+    // The line stays the oldest start of any kind's record.
+    assert_eq!(count_run(&scratch.dir, "check", 12).unwrap(), Some(2));
 }
 
 /// Copies last used before the line go, in either profile's `build` folder,
@@ -73,15 +73,4 @@ fn copies_used_before_the_line_are_deleted_and_the_rest_stay() {
         delete_unused(&[scratch.dir.join("target")], 1_000).unwrap(),
         None
     );
-}
-
-#[test]
-fn only_runs_that_compile_count() {
-    let words = |text: &str| -> Vec<String> { text.split(' ').map(String::from).collect() };
-    for yes in ["check", "clippy", "test", "nextest run", "doc", "build"] {
-        assert!(compiles(&words(yes)), "{yes}");
-    }
-    for no in ["mutants", "install", "update"] {
-        assert!(!compiles(&words(no)), "{no}");
-    }
 }

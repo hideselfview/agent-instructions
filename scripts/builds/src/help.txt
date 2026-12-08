@@ -266,11 +266,12 @@ record holds 10 builds. A build that makes room again in the same checkout,
 such as one that checks out the merge base, counts as the same build.
 
 A worktree that is no app checkout has no builds to count, so each kind of
-`builds cargo` run in it (check, clippy, test, nextest run, doc, build) keeps
-the starts of its last 10 runs in the build root's .builds-runs.json. After each
-such run, builds deletes every build copy in the worktree's build folders that
-no kind's last 10 runs used, once every kind that has run there has recorded 10
-runs. It deletes nothing while another `builds cargo` run holds the worktree's
+`builds cargo` run in it (cargo's subcommand, or nextest with its own) keeps the
+starts of its last 10 runs in the build root's .builds-runs.json. After each
+such run, builds deletes every build copy in the worktree's build folders last
+used before the oldest run in any kind's record, once one kind has recorded 10
+runs; a kind with fewer runs keeps every copy since its first run. It deletes
+nothing, and says so, while another `builds cargo` run holds the worktree's
 build guard.
 
 Every build follows these rules:
