@@ -616,18 +616,22 @@ pub fn stamp_at(path: &Path) -> Result<i64> {
 }
 
 /// Whether the running program is the installed builds, which
-/// `learn_installed_program` set: a worktree's debug build opens the live
-/// stores too, and must not move them to a schema that may never land. A
-/// process that learned nothing is not the installed builds.
+/// `learn_installed_program` set at the start of the process: a worktree's
+/// debug build opens the live stores too, and must not move them to a schema
+/// that may never land.
 static INSTALLED_PROGRAM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
-/// Learns whether the running program is the one at `~/.local/bin/builds`
-/// under <home>. Fails when it cannot find its own path, or when the
-/// installed one exists and cannot be read; an absent one means it is not.
-pub fn learn_installed_program(home: &Path) -> Result<()> {
-    let me = std::env::current_exe().context(|| "finding this program".to_string())?;
+/// Learns, at the start of the process, whether the running program is the
+/// one at `~/.local/bin/builds` of the home that HOME names. Fails when HOME
+/// is unset, when the program cannot find its own path, or when the installed
+/// one exists and cannot be read; an absent one means it is not.
+pub fn learn_installed_program() -> Result<()> {
+    let Some(home) = std::env::var_os("HOME") else {
+        fail!("HOME is not set")
+    };
+    let me = crate::this_program()?;
     let me = std::fs::canonicalize(&me).context(|| format!("resolving {}", me.display()))?;
-    let installed = crate::links::path(home, "builds");
+    let installed = crate::links::path(Path::new(&home), "builds");
     let is_installed = match std::fs::canonicalize(&installed) {
         Ok(installed) => me == installed,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -637,18 +641,22 @@ pub fn learn_installed_program(home: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A test's process is no installed builds.
+#[cfg(test)]
+pub fn learn_not_installed() {
+    let _ = INSTALLED_PROGRAM.set(false);
+}
+
 /// The stamp of <conn>, the store at <path>, after the installed builds moved
 /// it to this schema (`move_store`) because it carries a stamp that move knows
 /// and its schema only lacks what this program's adds: an earlier program that
 /// ran past an install that only added made such a store, and the move is one
 /// transaction that does nothing when another process moved the store first.
 fn stamp_after_move(conn: &Connection, found: i64, path: &Path) -> Result<i64> {
-    moved_stamp(
-        conn,
-        found,
-        path,
-        INSTALLED_PROGRAM.get().copied().unwrap_or(false),
-    )
+    let Some(installed) = INSTALLED_PROGRAM.get() else {
+        fail!("this process opened a store before it learned whether it is the installed builds")
+    };
+    moved_stamp(conn, found, path, *installed)
 }
 
 /// `stamp_after_move`, told whether the running program is the installed one.
@@ -669,7 +677,13 @@ fn moved_stamp(conn: &Connection, found: i64, path: &Path, installed: bool) -> R
 /// moved the store to a later program's schema in a way that leaves what this
 /// program reads and writes as it was (`schema_adds::only_adds`).
 fn require_stamp(conn: &Connection, found: i64, path: &Path) -> Result<()> {
-    if found == stamp() || crate::schema_adds::only_adds(&memory(), conn)? {
+    if found == stamp() {
+        return Ok(());
+    }
+    // A store whose schema is this program's yet carries another stamp is no
+    // later schema's store.
+    let mine = memory();
+    if schema_rows(conn)? != schema_rows(&mine)? && crate::schema_adds::only_adds(&mine, conn)? {
         return Ok(());
     }
     if crate::install_gate::install_ran()? {

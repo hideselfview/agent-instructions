@@ -50,6 +50,7 @@ impl Scratch {
             std::env::var_os("NEXTEST").is_some(),
             "builds' tests run one process each: use `builds cargo nextest run --bin builds -E 'test(/^<module>::/)'`, not `cargo test`"
         );
+        crate::db::learn_not_installed();
         let prefix = scratch_prefix().display().to_string();
         let dir = PathBuf::from(format!("{prefix}{name}-{}", std::process::id()));
         if dir.exists() {

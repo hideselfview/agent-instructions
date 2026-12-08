@@ -299,6 +299,9 @@ fn main() -> ExitCode {
 }
 
 fn run_program() -> ExitCode {
+    if let Err(error) = db::learn_installed_program() {
+        return exit_code_after("builds", error);
+    }
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
     let args: Vec<std::ffi::OsString> = argv.collect();
@@ -557,7 +560,6 @@ fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
         return Ok((None, None));
     }
     let places = Places::from_env()?;
-    db::learn_installed_program(&places.home)?;
     if std::env::var_os(install_gate::VARIABLE).is_some() {
         return Ok((None, None));
     }

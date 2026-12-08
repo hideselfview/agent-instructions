@@ -208,8 +208,15 @@ pub fn move_store(path: &Path) -> Result<()> {
     // Another process may have moved the store while this one waited for the
     // write lock: the installed builds moves a store it opens (db.rs
     // `stamp_after_move`) as an install does.
-    if db::stamp_of(&tx, path)? != found {
+    let now = db::stamp_of(&tx, path)?;
+    if now == db::stamp() {
         return Ok(());
+    }
+    if now != found {
+        fail!(
+            "{} changed its stamp from {found} to {now} while it waited to be moved",
+            path.display()
+        );
     }
     // Every older store lacks the `builds run` jobs' use, and a store of the
     // schema before it lacks only that.
