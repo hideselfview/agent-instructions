@@ -65,6 +65,7 @@ mod card_profile;
 mod card_state;
 mod cargo_mutants;
 mod cargo_needs;
+mod cargo_patches;
 mod cargo_place;
 mod cargo_program;
 mod cargo_read;

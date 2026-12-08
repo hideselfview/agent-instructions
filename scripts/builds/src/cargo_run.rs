@@ -268,7 +268,8 @@ pub fn locked_flag(args: &[String]) -> Option<&'static str> {
 /// unit it uses on stdout, which the recorder reads, `--locked`
 /// (`locked_flag`) and the settings of the checkout's role (`role_config`). Exits with cargo's status, or the
 /// recorder's when cargo succeeded and a reported unit could not be recorded.
-/// An update builds nothing and runs as cargo_update.rs says, and a read as
+/// The arguments take the patches that a run which started this one gave
+/// its checkout (cargo_patches.rs). An update builds nothing and runs as cargo_update.rs says, and a read as
 /// cargo_read.rs says. A build adds its checkout's build root to <changed>.
 pub fn cmd_cargo(
     system: &crate::system::System,
@@ -277,6 +278,9 @@ pub fn cmd_cargo(
     flagged: Option<crate::reservations::Booking>,
     changed: &Changed,
 ) -> Result<()> {
+    let here = std::env::current_dir().context(|| "reading the working directory".to_string())?;
+    let patched = with_inherited_patches(args, &here, &|name: &str| std::env::var_os(name))?;
+    let args = patched.as_deref().unwrap_or(args);
     let (subcommand, tool): (&[String], cargo_place::CargoTool) = match args
         .first()
         .map(String::as_str)
@@ -502,7 +506,13 @@ pub fn cmd_cargo(
         std::thread::spawn(move || crate::tree_state::read(&top))
     });
     reservation.wait_until_running()?;
-    let variables = reservation.variables();
+    let mut variables = reservation.variables();
+    if let Some(checkout) = &checkout {
+        variables.extend(crate::cargo_patches::variable(
+            &checkout.top,
+            &crate::cargo_patches::of_args(args),
+        )?);
+    }
     let exited = match (job, &format) {
         // Only cargo-mutants has no message format.
         (None, None) => prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env, &variables)
@@ -887,6 +897,33 @@ fn prepare_here(
         crate::built_tools::ensure_all(places, ssh, &checkout.top, run)?;
     }
     Ok(())
+}
+
+/// <args> with the patches that the run which started this one gave the
+/// checkout of the working directory (cargo_patches.rs); None when no run
+/// gave any, or it gave them for another checkout than <dir>'s.
+fn with_inherited_patches(
+    args: &[String],
+    dir: &Path,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Option<Vec<String>>> {
+    let Some(value) = env(crate::cargo_patches::VARIABLE) else {
+        return Ok(None);
+    };
+    let Some(value) = value.to_str() else {
+        fail!(
+            "{} is no UTF-8 text: {value:?}",
+            crate::cargo_patches::VARIABLE
+        );
+    };
+    let Some(checkout) = Checkout::at_keeping_env(dir)? else {
+        return Ok(None);
+    };
+    let patches = crate::cargo_patches::inherited(value, &checkout.top);
+    if patches.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(crate::cargo_patches::with(args, &patches)))
 }
 
 /// Runs the program `BUILDS_CARGO_BEFORE` names, if any, in the checkout.
@@ -1949,6 +1986,47 @@ mod tests {
         assert!(
             top.join("built/tool").is_file(),
             "the run built the key's tool"
+        );
+    }
+
+    #[test]
+    fn a_run_in_the_checkout_a_run_patched_builds_with_its_patches() {
+        let scratch = Scratch::new("cargo-patches");
+        let bae = scratch.dir.join("bae");
+        repo(&bae, "target 1G\n");
+        let coven = scratch.dir.join("coven");
+        repo(&coven, "target 1G\n");
+        let patch = "patch.\"https://github.com/bae-fm/coven\".coven.path=\"/c\"".to_string();
+        let top = Checkout::at(&bae).unwrap().unwrap().top;
+        let (name, value) = crate::cargo_patches::variable(&top, std::slice::from_ref(&patch))
+            .unwrap()
+            .unwrap();
+        let given = |asked: &str| (asked == name).then(|| value.clone().into());
+        let build = ["build".to_string(), "-p".to_string(), "x".to_string()];
+        assert_eq!(
+            with_inherited_patches(&build, &bae, &given).unwrap(),
+            Some(vec![
+                "build".to_string(),
+                "-p".to_string(),
+                "x".to_string(),
+                "--config".to_string(),
+                patch
+            ])
+        );
+        assert_eq!(
+            with_inherited_patches(&build, &coven, &given).unwrap(),
+            None,
+            "another checkout builds against another lock"
+        );
+        let outside = scratch.dir.join("fetched");
+        std::fs::create_dir_all(&outside).unwrap();
+        assert_eq!(
+            with_inherited_patches(&build, &outside, &given).unwrap(),
+            None
+        );
+        assert_eq!(
+            with_inherited_patches(&build, &bae, &|_| None).unwrap(),
+            None
         );
     }
 

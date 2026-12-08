@@ -213,6 +213,13 @@ The spec uses these words:
 - Build scripts, compilers and test programs get the variables that give them
   the run's cores and mark their processes. builds passes cargo none of the
   variables that only tell builds how to run the command.
+- A cargo run may take dependencies from other sources than the manifests name,
+  with `--config 'patch.…'` settings, and its Cargo.lock then names those
+  sources: coven's check of unused `pub` items over coven and an app updates the
+  app's Cargo.lock to coven's crates in a local checkout for one run. When a
+  program that builds starts before cargo, such as the build of a repo's tool,
+  runs cargo in the same checkout, that cargo run takes the same patch settings,
+  so it builds against the same Cargo.lock.
 - When ssh to a host exits 255 under a job's command, builds fails the run and
   reports the last lines ssh printed on its stderr, with what each Mac's power
   log records of sleeps while the command ran. It does not run the command

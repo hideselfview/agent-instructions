@@ -337,7 +337,10 @@ repo's <program> answers two requests in the checkout's top folder:
 builds keeps one build of each key on each host and points <link> in the
 checkout at it. `builds setup` and `builds cargo` put the checkout's key in
 place, by copying it from another host of the same platform or building it,
-and say why when they build. A hook check builds nothing: the first `builds
+and say why when they build. When a tool's build that `builds cargo` starts
+runs cargo in the same checkout, that cargo run takes the run's `--config
+patch.…` settings, so a run whose Cargo.lock names crates of a local checkout
+builds the tool against that lock. A hook check builds nothing: the first `builds
 cargo` after a change to a tool's sources builds the new key. A cargo wrapper
 under a link that points at no build fails the command, naming `builds tool`.
 

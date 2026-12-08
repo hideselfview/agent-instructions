@@ -616,10 +616,11 @@ impl Before {
 
 /// Gives <command>, a program builds starts before cargo (a prepare program,
 /// a tool's build, the `Before` program, the Lean runner's lake), the
-/// variables of the run's reservation in <run>: its cores and the mark of its
+/// variables of the run in <run>: its reservation's cores and the mark of its
 /// processes (job_signal.rs), so a `builds cargo` the program runs, as a
-/// tool's build does, runs inside the reservation. <run> is empty for a
-/// command that reserved nothing, such as `builds setup`. The program gets
+/// tool's build does, runs inside the reservation, and the run's patches
+/// (cargo_patches.rs), so it builds against the same Cargo.lock. <run> is
+/// empty for a command that reserved nothing, such as `builds setup`. The program gets
 /// none of the run's requests (`without_requests`): a tool's build that ran
 /// the `Before` program, which may ask for that tool, would wait for itself.
 pub fn of_run(command: &mut std::process::Command, run: &[(&str, String)]) {
@@ -639,13 +640,15 @@ fn without_requests(command: &mut std::process::Command) -> &mut std::process::C
 
 /// Removes from <command>, which runs cargo, what builds alone reads of its
 /// environment, so no build script, compiler or test program gets it: the
-/// run's requests (`without_requests`), the host the run was told to run on
-/// and the hook check that started it. The variables of the run's reservation
+/// run's requests (`without_requests`), the host the run was told to run on,
+/// the hook check that started it and the patches a run gave it
+/// (cargo_patches.rs). The variables of the run's reservation
 /// stay, which those programs run within.
 pub fn for_cargo(command: &mut std::process::Command) -> &mut std::process::Command {
     without_requests(command)
         .env_remove(HOST_VARIABLE)
         .env_remove(crate::cargo_run::HOOK_CHECK_VARIABLE)
+        .env_remove(crate::cargo_patches::VARIABLE)
 }
 
 /// The words a host runs for <args>: `builds cargo` with the forwarded
