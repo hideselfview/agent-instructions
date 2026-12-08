@@ -239,8 +239,15 @@ fn obtain(
                 line.name, line.program
             ));
             let staged = staging(toolchain)?;
-            let built = build(places, top, line, (&toolchain.join(WORK), &staged), run)
-                .and_then(|()| check(&staged));
+            let built = build(
+                places,
+                ssh,
+                top,
+                line,
+                (&toolchain.join(WORK), &staged),
+                run,
+            )
+            .and_then(|()| check(&staged));
             if let Err(error) = built {
                 return fail::both(Err(error), discard(&staged));
             }
@@ -281,6 +288,7 @@ fn discard(staged: &Path) -> Result<()> {
 /// (`cargo_place::of_run`).
 fn build(
     places: &Places,
+    ssh: &Ssh,
     top: &Path,
     line: &BuiltTool,
     (work, staged): (&Path, &Path),
@@ -289,7 +297,7 @@ fn build(
     std::fs::create_dir_all(work).context(|| format!("creating {}", work.display()))?;
     let program = top.join(&line.program);
     let toolchain = crate::rust_toolchain::in_checkout(top, top)?;
-    let preparing = crate::rust_toolchain::preparing(places, toolchain.as_ref())?;
+    let preparing = crate::rust_toolchain::preparing(places, ssh, toolchain.as_ref())?;
     let mut command = Command::new(&program);
     preparing.pass_to(&mut command);
     crate::cargo_place::of_run(&mut command, run);

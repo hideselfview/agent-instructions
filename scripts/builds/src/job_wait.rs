@@ -8,14 +8,17 @@ use std::fs::File;
 use std::path::Path;
 
 use crate::fail::Result;
+use crate::host::Ssh;
 use crate::places::Places;
 
 /// Takes <how> (`LOCK_SH` or `LOCK_EX`) on the lock at <path>, as
 /// `flock::wait_for` does, telling <say> that builds waits while another
 /// builds job <what>. While it waits, the job this process runs in holds none
-/// of its cores, and it has them again when this returns the lock.
+/// of its cores, and it has them again, reaching the job's host with <ssh>,
+/// when this returns the lock.
 pub fn wait_for(
     places: &Places,
+    ssh: &Ssh,
     path: &Path,
     how: libc::c_int,
     what: &str,
@@ -38,7 +41,7 @@ pub fn wait_for(
     }
     let lock = crate::flock::wait_for(path, how, what, say)?;
     if let Some(lent) = lent {
-        lent.take_back(places, say)?;
+        lent.take_back(places, ssh, say)?;
     }
     Ok(lock)
 }

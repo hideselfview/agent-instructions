@@ -210,7 +210,7 @@ fn a_held_prepare_lock_is_not_waited_for() {
     let scratch = Scratch::new("toolchain-preparing");
     let mut places = scratch.places();
     let lock = places.root.join(".toolchains/1.100.1.prepare.lock");
-    let held = preparing(&places, Some(&pinned())).unwrap();
+    let held = preparing(&places, &scratch.ssh(), Some(&pinned())).unwrap();
     assert!(crate::flock::is_held(&lock).unwrap());
     let mut command = Command::new("true");
     held.pass_to(&mut command);
@@ -224,11 +224,16 @@ fn a_held_prepare_lock_is_not_waited_for() {
     );
     // The builds a holder starts takes no lock of its own.
     places.preparing = Some("1.100.1".to_string());
-    let inner = preparing(&places, Some(&pinned())).unwrap();
+    let inner = preparing(&places, &scratch.ssh(), Some(&pinned())).unwrap();
     assert!(inner.lock().is_none());
     drop(held);
     assert!(!crate::flock::is_held(&lock).unwrap());
-    assert!(preparing(&places, None).unwrap().lock().is_none());
+    assert!(
+        preparing(&places, &scratch.ssh(), None)
+            .unwrap()
+            .lock()
+            .is_none()
+    );
 }
 
 #[test]

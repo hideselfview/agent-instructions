@@ -22,10 +22,11 @@ fn a_job_holds_no_cores_while_its_process_waits_for_another_jobs_lock() {
     let other = crate::flock::lock_creating(&path, libc::LOCK_EX).unwrap();
     let (said, heard) = channel::<String>();
     let waiting = {
-        let (places, path) = (places.clone(), path.clone());
+        let (places, path, ssh) = (places.clone(), path.clone(), scratch.ssh());
         std::thread::spawn(move || {
             wait_for(
                 &places,
+                &ssh,
                 &path,
                 libc::LOCK_EX,
                 "holds a test lock",
@@ -52,6 +53,7 @@ fn a_process_in_no_job_waits_for_a_lock_as_it_is() {
     let path = scratch.dir.join("free.lock");
     let _lock = wait_for(
         &places,
+        &scratch.ssh(),
         &path,
         libc::LOCK_EX,
         "holds a test lock",

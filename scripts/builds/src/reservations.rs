@@ -1610,10 +1610,14 @@ impl Lent {
     /// cores its tools run with. It stands where the job stood when its
     /// reservation started, waits through a pause, since the job runs
     /// already, and takes the cores of other jobs when it is the person's.
-    /// <say> says that it waits.
-    pub fn take_back(self, places: &Places, say: &dyn Fn(String)) -> Result<()> {
+    /// <ssh> reaches the job's host, and <say> says that it waits.
+    pub fn take_back(
+        self,
+        places: &Places,
+        ssh: &crate::host::Ssh,
+        say: &dyn Fn(String),
+    ) -> Result<()> {
         let host = crate::host::named(places, &self.held.host)?;
-        let ssh = crate::system::System::from_env()?.ssh(&places.root);
         let capacity = Capacity {
             host: host.name.clone(),
             cores: host.cores,
@@ -1622,9 +1626,9 @@ impl Lent {
             places,
             say,
             capacity,
-            &|_| HostMemory::of(places, &ssh, &host),
-            &|_| crate::job_signal::Over::on(places, &ssh, &host),
-            &|shut| crate::simulator_lock::shut_down_idle(places, &ssh, &host, shut),
+            &|_| HostMemory::of(places, ssh, &host),
+            &|_| crate::job_signal::Over::on(places, ssh, &host),
+            &|shut| crate::simulator_lock::shut_down_idle(places, ssh, &host, shut),
         )
     }
 

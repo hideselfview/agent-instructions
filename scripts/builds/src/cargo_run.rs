@@ -882,7 +882,7 @@ fn prepare_here(
     if in_hook(env) {
         return Ok(());
     }
-    crate::setup::prepare(places, &checkout.top, run)?;
+    crate::setup::prepare(places, ssh, &checkout.top, run)?;
     if env(crate::built_tools::WORK_VARIABLE).is_none() {
         crate::built_tools::ensure_all(places, ssh, &checkout.top, run)?;
     }
