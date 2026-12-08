@@ -186,16 +186,18 @@ The spec uses these words:
   builds sends a new run to that host only when no other host has room for the
   run, even when that host is warm. A run that has started stays where it is. A
   command that needs this Mac stays here.
-- A cargo run's arguments keep it on this Mac only when they name something a
-  host lacks. A path inside the checkout, relative or absolute, goes, and the
-  host reads the same file in its copy of the worktree. `--release` goes.
-  `--target T` goes when the toolchain file of the run's folder lists T, since
-  builds installs those targets on the host, and stays when the caller's
-  environment sets a C tool, linker, runner or flags for T, which builds does
-  not pass to a host. A path outside the checkout, `--message-format`,
-  `cargo build`, `cargo run` and `BUILDS_CARGO_HOST=local` keep the run here. A
-  measurement that compares its numbers with this Mac's sets
-  `BUILDS_CARGO_HOST=local`.
+- Only `cargo test`, `clippy`, `check` and `doc`, `cargo nextest run` and
+  `list`, and `cargo mutants` may go to a host: every other subcommand, such as
+  `build`, `run`, `bench`, `rustc` or `install`, stays on this Mac. Such a run's
+  arguments keep it on this Mac only when they name something a host lacks. A
+  path inside the checkout, relative or absolute, goes, and the host reads the
+  same file in its copy of the worktree. `--release` goes. `--target T` goes
+  when the toolchain file of the run's folder lists T, since builds installs
+  those targets on the host, and stays when the caller's environment sets a C
+  tool, linker, runner or flags for T, which builds does not pass to a host. A
+  path outside the checkout, `--message-format` and `BUILDS_CARGO_HOST=local`
+  keep the run here. A measurement that compares its numbers with this Mac's
+  sets `BUILDS_CARGO_HOST=local`.
 - `builds cargo` prints cargo's JSON messages on stdout when the caller names a
   JSON message format (`--message-format=json…`, or
   `--cargo-message-format=json…` for nextest), as cargo itself does, and builds
