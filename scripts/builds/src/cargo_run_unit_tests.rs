@@ -18,12 +18,16 @@ const SAMPLE: &str = "\
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.16s
 ";
 
-fn read(text: &str) -> Units {
+fn read_result(text: &str) -> std::result::Result<Units, String> {
     let mut reader = Reader::default();
     for line in text.lines() {
         reader.line(line);
     }
-    reader.units().unwrap()
+    reader.units()
+}
+
+fn read(text: &str) -> Units {
+    read_result(text).unwrap()
 }
 
 #[test]
@@ -145,11 +149,7 @@ fn a_warning_is_not_added_by_dash_v() {
 }
 
 fn unread_error(text: &str) -> String {
-    let mut reader = Reader::default();
-    for line in text.lines() {
-        reader.line(line);
-    }
-    reader.units().unwrap_err()
+    read_result(text).unwrap_err()
 }
 
 /// A `Dirty` line the reader cannot split into a unit and a reason is an
