@@ -1,4 +1,7 @@
 use super::*;
+
+/// The most checkouts a lane has under `Rule::BASE`.
+const LANE_CAP: usize = 4;
 use crate::lock::{Where, take_where};
 use crate::testing::Scratch;
 use std::sync::mpsc::channel;
@@ -17,6 +20,9 @@ impl World {
     fn new(name: &str, android: &str) -> World {
         let scratch = Scratch::new(name);
         let places = scratch.places();
+        // `before-2026-12-08`, the rule before 2026-12-08: app builds run on any
+        // host, and builds adds their checkouts on the host with room.
+        std::fs::write(places.live_rule_file(), "before-2026-12-08\n").unwrap();
         std::fs::create_dir_all(places.root.join("demo")).unwrap();
         std::fs::create_dir_all(&places.home).unwrap();
         std::fs::create_dir_all(scratch.dir.join("host-home/dev")).unwrap();
@@ -138,7 +144,7 @@ fn none_booked(unreserved: &[(String, u32)]) -> Vec<(String, Booked)> {
 
 /// Whether `grow` added a checkout.
 fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<bool> {
-    Ok(super::grow(at, floor_kib, now)? == Grew::Added)
+    Ok(super::grow(at, &crate::testing::live_rule(at.places), floor_kib, now)? == Grew::Added)
 }
 
 /// The time the sizing tests pass as now, in seconds since 1970.
@@ -237,7 +243,14 @@ fn a_waiting_build_adds_a_checkout_once_a_hosts_cores_free_up() {
         };
         waiting
             .wait_for_turn_watching(&name, &[ledger], || {
-                looked.send(super::grow(at, 0, NOW)?).unwrap();
+                looked
+                    .send(super::grow(
+                        at,
+                        &crate::testing::live_rule(at.places),
+                        0,
+                        NOW,
+                    )?)
+                    .unwrap();
                 Ok(())
             })
             .unwrap();
@@ -460,14 +473,23 @@ fn a_lane_at_its_cap_adds_no_checkout_whether_or_not_agents_own_them() {
 fn this_mac_takes_no_checkout_past_the_lane_cap() {
     let local: String = (1..=LANE_CAP).map(|n| format!("app-{n}\n")).collect();
     let world = World::new("size-local-cap", &local);
-    let lack = lane_cap_lack(&world.places, "demo", Lane::ANDROID)
-        .unwrap()
-        .expect("the lane is at its cap");
+    let lack = lane_cap_lack(
+        &world.places,
+        &crate::testing::live_rule(&world.places),
+        ("demo", Lane::ANDROID),
+    )
+    .unwrap()
+    .expect("the lane is at its cap");
     assert!(lack.contains("the most a lane has"), "{lack}");
     let fewer: String = (1..LANE_CAP).map(|n| format!("app-{n}\n")).collect();
     let world = World::new("size-local-room", &fewer);
     assert_eq!(
-        lane_cap_lack(&world.places, "demo", Lane::ANDROID).unwrap(),
+        lane_cap_lack(
+            &world.places,
+            &crate::testing::live_rule(&world.places),
+            ("demo", Lane::ANDROID),
+        )
+        .unwrap(),
         None
     );
 }
@@ -616,6 +638,7 @@ fn grow_here_cleaning(
     };
     let did = grow_here(
         world.at(Lane::ANDROID),
+        &crate::testing::live_rule(&world.places),
         30 << 20,
         NOW,
         "1 build waited for the android lane's 1 checkout",
@@ -665,6 +688,146 @@ fn this_mac_takes_none_when_every_core_is_reserved() {
     assert!(added.is_empty());
 }
 
+/// Each platform's lane has at most the checkouts the rule sets for it.
+#[test]
+fn a_lane_has_at_most_the_checkouts_its_rules_count_for_its_platform() {
+    let world = World::new("size-lane-counts", "app-1\napp-2\n");
+    std::fs::write(world.places.live_rule_file(), "checkouts-android-2\n").unwrap();
+    let lack = lane_cap_lack(
+        &world.places,
+        &crate::testing::live_rule(&world.places),
+        ("demo", Lane::ANDROID),
+    )
+    .unwrap()
+    .expect("2 of 2");
+    assert!(lack.contains("has 2 app checkouts"), "{lack}");
+    std::fs::write(world.places.live_rule_file(), "checkouts-android-3\n").unwrap();
+    assert_eq!(
+        lane_cap_lack(
+            &world.places,
+            &crate::testing::live_rule(&world.places),
+            ("demo", Lane::ANDROID),
+        )
+        .unwrap(),
+        None
+    );
+    std::fs::write(world.places.live_rule_file(), "checkouts-mac-1\n").unwrap();
+    assert_eq!(
+        lane_cap_lack(
+            &world.places,
+            &crate::testing::live_rule(&world.places),
+            ("demo", Lane::ANDROID),
+        )
+        .unwrap(),
+        None,
+        "the mac lane's count leaves the android lane's"
+    );
+}
+
+/// Under a rule that runs every app build on this Mac, the checkouts on a
+/// host count for neither a lane's cap nor its pool: no build takes them.
+#[test]
+fn under_apps_local_the_checkouts_on_a_host_count_for_no_lane_cap() {
+    let world = World::new("size-cap-host", "app-1\nm1:app-2\n");
+    std::fs::write(
+        world.places.live_rule_file(),
+        "apps-local+checkouts-android-2\n",
+    )
+    .unwrap();
+    assert_eq!(
+        lane_cap_lack(
+            &world.places,
+            &crate::testing::live_rule(&world.places),
+            ("demo", Lane::ANDROID),
+        )
+        .unwrap(),
+        None
+    );
+    std::fs::write(world.places.live_rule_file(), "checkouts-android-2\n").unwrap();
+    assert!(
+        lane_cap_lack(
+            &world.places,
+            &crate::testing::live_rule(&world.places),
+            ("demo", Lane::ANDROID),
+        )
+        .unwrap()
+        .is_some()
+    );
+}
+
+/// Under a rule that runs every app build on this Mac, a waiting build asks
+/// for a checkout on this Mac alone: no host takes one, whatever its room.
+#[test]
+fn under_apps_local_a_waiting_build_asks_this_mac_and_no_host_takes_a_checkout() {
+    let world = World::new("size-grow-apps-local", "m1:app-1\n");
+    std::fs::write(world.places.live_rule_file(), "apps-local\n").unwrap();
+    let (said, heard) = channel();
+    let free = world.build_on_thread(said);
+    heard.recv_timeout(Duration::from_secs(30)).unwrap();
+    // The build that holds m1:app-1 is no waiter for a checkout here; the
+    // one that waits behind it is.
+    let dir = world.places.root.join("demo/app-android.queue");
+    let mine = std::process::id();
+    std::fs::write(dir.join("order"), format!("{mine}-1\n424242-1\n")).unwrap();
+    let Grew::NoHost { reason, lacks, .. } = super::grow(
+        world.at(Lane::ANDROID),
+        &crate::testing::live_rule(&world.places),
+        0,
+        NOW,
+    )
+    .unwrap() else {
+        panic!("m1 has room, but takes no checkout");
+    };
+    assert_eq!(reason, "1 build waited for the android lane's 0 checkouts");
+    assert!(lacks.is_empty(), "{lacks:?}");
+    assert_eq!(world.entries(), ["m1:app-1"]);
+    free.send(()).unwrap();
+}
+
+/// Under a rule that runs every app build on this Mac, the prune removes the
+/// app checkouts on a host other than this Mac, whatever its disk holds and
+/// whenever a build last used them, except the lane's last.
+#[test]
+fn under_apps_local_the_checkouts_on_another_host_are_removed_whatever_its_disk_holds() {
+    let world = World::new("size-remove-host", "app-1\nm1:app-2\nm1:app-3\n");
+    let places = &world.places;
+    std::fs::write(places.live_rule_file(), "apps-local\n").unwrap();
+    std::fs::create_dir_all(places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
+    for (entry, hours) in [("m1:app-2", 1), ("m1:app-3", 30)] {
+        std::fs::write(
+            places.app_lock_ended_file("demo", Lane::ANDROID, entry),
+            hours_ago(hours).to_string(),
+        )
+        .unwrap();
+    }
+    let host_home = world.scratch.dir.join("host-home");
+    for entry in ["app-2", "app-3"] {
+        std::fs::create_dir_all(host_home.join("dev/demo-worktrees").join(entry)).unwrap();
+    }
+    world.host_has(10, 2.0, 900 * (1 << 20));
+    let host = crate::host::read_remote(places).unwrap().remove(0);
+    let lines = remove_checkouts_on(places, &world.ssh, &host, (NOW, Run::Dry)).unwrap();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(world.entries(), ["app-1", "m1:app-2", "m1:app-3"]);
+    let lines = remove_checkouts_on(places, &world.ssh, &host, (NOW, Run::Real)).unwrap();
+    assert_eq!(world.entries(), ["app-1"], "{lines:?}");
+    assert!(
+        lines.iter().all(|line| line.starts_with("removed m1:app-")
+            && line.contains("every app build runs only on this Mac")),
+        "{lines:?}"
+    );
+    assert!(!host_home.join("dev/demo-worktrees/app-2").exists());
+    // `builds prune` removes them under the rule, and relieves the host's
+    // disk instead under the rule before.
+    std::fs::write(
+        places.app_checkouts_file("demo", Lane::ANDROID),
+        "app-1\nm1:app-4\n",
+    )
+    .unwrap();
+    relieve_hosts(places, &world.ssh, 0, Run::Real, NOW).unwrap();
+    assert_eq!(world.entries(), ["app-1"]);
+}
+
 #[test]
 fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
     let world = World::new("size-grow-no-host", "m1:app-1\n");
@@ -676,7 +839,13 @@ fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
         .unwrap();
     // Every core of m1 is reserved.
     let busy = world.reserve("m1", 10);
-    let Grew::NoHost { reason, .. } = super::grow(world.at(Lane::ANDROID), 0, NOW).unwrap() else {
+    let Grew::NoHost { reason, .. } = super::grow(
+        world.at(Lane::ANDROID),
+        &crate::testing::live_rule(&world.places),
+        0,
+        NOW,
+    )
+    .unwrap() else {
         panic!("no host has room");
     };
     assert_eq!(reason, "1 build waited for the android lane's 1 checkout");
@@ -684,7 +853,13 @@ fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
     // m1 has room: grow adds the checkout there.
     drop(busy);
     assert!(matches!(
-        super::grow(world.at(Lane::ANDROID), 0, NOW).unwrap(),
+        super::grow(
+            world.at(Lane::ANDROID),
+            &crate::testing::live_rule(&world.places),
+            0,
+            NOW,
+        )
+        .unwrap(),
         Grew::Added
     ));
     free.send(()).unwrap();
@@ -852,12 +1027,21 @@ fn a_build_that_chose_a_host_asks_for_no_checkout_on_another_host_while_it_waits
     let world = World::new("size-chosen-waits", "m1:app-1\n");
     crate::host::add(&world.places, &world.ssh, "m2", "user@m2").unwrap();
     let at = world.at(Lane::ANDROID);
-    let chosen =
-        crate::lock::growth_while_waiting(at, &Where::On("m1".to_string()), Some(0.into()), NOW)
-            .unwrap();
+    let chosen = crate::lock::growth_while_waiting(
+        at,
+        &Where::On("m1".to_string()),
+        Some(crate::testing::bare_growth(&world.places)),
+        NOW,
+    )
+    .unwrap();
     assert!(chosen.is_none(), "it waits for m1's checkout");
-    let anywhere =
-        crate::lock::growth_while_waiting(at, &Where::Anywhere, Some(0.into()), NOW).unwrap();
+    let anywhere = crate::lock::growth_while_waiting(
+        at,
+        &Where::Anywhere,
+        Some(crate::testing::bare_growth(&world.places)),
+        NOW,
+    )
+    .unwrap();
     assert!(anywhere.is_some(), "a build that may run anywhere asks");
     assert_eq!(
         world.entries(),
@@ -870,12 +1054,24 @@ fn a_build_that_chose_a_host_asks_for_no_checkout_on_another_host_while_it_waits
 fn a_build_that_finds_its_lane_with_no_checkout_adds_one_and_a_second_build_adds_none() {
     let world = World::new("size-empty-lane", "");
     assert_eq!(
-        super::grow_empty(world.at(Lane::ANDROID), 0, NOW).unwrap(),
+        super::grow_empty(
+            world.at(Lane::ANDROID),
+            &crate::testing::live_rule(&world.places),
+            0,
+            NOW,
+        )
+        .unwrap(),
         Grew::Added
     );
     assert_eq!(world.entries(), ["m1:builds-android-1"]);
     assert_eq!(
-        super::grow_empty(world.at(Lane::ANDROID), 0, NOW).unwrap(),
+        super::grow_empty(
+            world.at(Lane::ANDROID),
+            &crate::testing::live_rule(&world.places),
+            0,
+            NOW,
+        )
+        .unwrap(),
         Grew::Unneeded,
         "the lane has a checkout now"
     );
@@ -887,7 +1083,13 @@ fn a_build_that_finds_its_lane_with_no_checkout_adds_one_though_every_core_is_re
     let world = World::new("size-empty-busy", "");
     let _busy = world.reserve("m1", 10);
     assert_eq!(
-        super::grow_empty(world.at(Lane::ANDROID), 0, NOW).unwrap(),
+        super::grow_empty(
+            world.at(Lane::ANDROID),
+            &crate::testing::live_rule(&world.places),
+            0,
+            NOW,
+        )
+        .unwrap(),
         Grew::Added
     );
     assert_eq!(world.entries(), ["m1:builds-android-1"]);
@@ -918,6 +1120,7 @@ fn this_mac_takes_a_checkout_for_an_empty_lane_though_every_core_is_reserved() {
     let reason = "no app checkout of the android lane is recorded";
     let required = grow_here(
         world.at(Lane::ANDROID),
+        &crate::testing::live_rule(&world.places),
         30 << 20,
         NOW,
         reason,
@@ -929,6 +1132,7 @@ fn this_mac_takes_a_checkout_for_an_empty_lane_though_every_core_is_reserved() {
     assert!(added.borrow().is_empty());
     let optional = grow_here(
         world.at(Lane::ANDROID),
+        &crate::testing::live_rule(&world.places),
         30 << 20,
         NOW,
         reason,
@@ -950,16 +1154,18 @@ fn a_build_of_an_empty_lane_fails_naming_each_host_that_lacks_disk() {
         Ok(Some(vec!["this Mac has 5 GiB free".to_string()]))
     };
     let growth = crate::lock::Growth {
+        rule: crate::testing::live_rule(&world.places),
         target_kib: 30 << 20,
         here: Some(&here),
     };
-    let Err(error) = take_where(
+    let Err(error) = crate::lock::take_where_owning(
         &world.places,
         &world.ssh,
         "demo",
         Lane::ANDROID,
         Where::Anywhere,
         growth,
+        (None, crate::reservations::Need::default()),
     ) else {
         panic!("no host has the disk");
     };
@@ -1084,7 +1290,7 @@ fn three_lanes_that_add_at_once_add_one_checkout_when_the_disk_covers_one() {
                 let at = world.at(lane);
                 scope.spawn(move || {
                     start.wait();
-                    super::grow(at, target, NOW).unwrap()
+                    super::grow(at, &crate::testing::live_rule(at.places), target, NOW).unwrap()
                 })
             })
             .collect();
@@ -1215,7 +1421,12 @@ fn a_checkout_and_its_booking_are_recorded_in_one_write() {
     queue::guard_at(&places.app_host_guard_file("m1")).unwrap();
     let folder = places.root.join("demo");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let failed = super::grow(world.at(Lane::ANDROID), 0, NOW);
+    let failed = super::grow(
+        world.at(Lane::ANDROID),
+        &crate::testing::live_rule(&world.places),
+        0,
+        NOW,
+    );
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
     let said = failed.expect_err("the set cannot be written").text();
     assert!(said.contains("app-android-checkouts"), "{said}");
@@ -1265,6 +1476,7 @@ fn this_macs_checkout_and_its_booking_are_recorded_in_one_write() {
     let grow_with = |here: &Here| {
         grow_here(
             world.at(Lane::ANDROID),
+            &crate::testing::live_rule(&world.places),
             0,
             NOW,
             "1 build waited for the android lane's 1 checkout",

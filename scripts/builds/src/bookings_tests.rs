@@ -1,4 +1,7 @@
 use super::*;
+
+/// The percentile of the rule the tests book under.
+const PERCENTILE: usize = crate::reservations::Rule::BASE.booking_percentile;
 use crate::app_build_step_usage::{DeviceUse, StepUsage};
 use crate::app_timing::{RunRecord, StepKind, StepRecord, StepResult};
 use crate::lane::Lane;
@@ -142,7 +145,10 @@ fn bookings_are_the_most_each_used_in_the_records() {
 fn a_steps_busy_cores_are_the_high_percentile_and_the_most_of_its_works_runs() {
     let scratch = Scratch::new("bookings-busy");
     let places = scratch.places();
-    assert_eq!(busy(&places, "bae", "step ios-tests").unwrap(), None);
+    assert_eq!(
+        busy(&places, "bae", "step ios-tests", PERCENTILE).unwrap(),
+        None
+    );
     // Each recorded step ran 1 ms: its CPU time in ms is the cores it kept
     // busy.
     let busy_with = |cpu_ms| StepUsage {
@@ -164,7 +170,7 @@ fn a_steps_busy_cores_are_the_high_percentile_and_the_most_of_its_works_runs() {
         );
     }
     assert_eq!(
-        busy(&places, "bae", "step ios-tests").unwrap(),
+        busy(&places, "bae", "step ios-tests", PERCENTILE).unwrap(),
         Some(Busy {
             work: "step ios-tests".to_string(),
             high: 5,
@@ -184,7 +190,10 @@ fn a_cargo_runs_busy_cores_come_from_the_measured_runs_of_its_kind_and_repo() {
     use crate::cargo_run_usage::{RunUsage, Used};
     let scratch = Scratch::new("bookings-cargo-busy");
     let places = scratch.places();
-    assert_eq!(cargo_busy(&places, "bae", "cargo test").unwrap(), None);
+    assert_eq!(
+        cargo_busy(&places, "bae", "cargo test", PERCENTILE).unwrap(),
+        None
+    );
     let write = |project: &str, at: i64, repo: &str, kind: &str, cpu_ms: u64, wall_ms: u64| {
         let path = places.lists.join(project).join(crate::db::DATABASE);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -237,7 +246,7 @@ fn a_cargo_runs_busy_cores_come_from_the_measured_runs_of_its_kind_and_repo() {
     write("two", 1_000_101, "coven", "cargo test", 9_000, 1_000);
     write("two", 1_000_102, "bae", "cargo test", 9_000, 0);
     assert_eq!(
-        cargo_busy(&places, "bae", "cargo test").unwrap(),
+        cargo_busy(&places, "bae", "cargo test", PERCENTILE).unwrap(),
         Some(Busy {
             work: "cargo test".to_string(),
             high: 5,
@@ -246,7 +255,7 @@ fn a_cargo_runs_busy_cores_come_from_the_measured_runs_of_its_kind_and_repo() {
         })
     );
     assert_eq!(
-        cargo_busy(&places, "bae", "cargo clippy")
+        cargo_busy(&places, "bae", "cargo clippy", PERCENTILE)
             .unwrap()
             .map(|busy| busy.high),
         Some(9)

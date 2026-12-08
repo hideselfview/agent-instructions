@@ -908,7 +908,13 @@ fn a_lane_with_no_app_checkout_on_this_mac_gets_one_and_keeps_it_from_new() {
         )
         .unwrap();
 
-    ensure_local_app_checkout(&tool, &ssh, "demo", Lane::MAC).unwrap();
+    ensure_local_app_checkout(
+        &tool,
+        &ssh,
+        ("demo", Lane::MAC),
+        &crate::testing::live_rule(&tool.places),
+    )
+    .unwrap();
     let entries = tool.places.app_checkouts_of("demo", Lane::MAC).unwrap();
     assert_eq!(entries, ["m1:mac-1", "builds-mac-1"]);
     let top = scratch.dir.join("home/dev/demo-worktrees/builds-mac-1");
@@ -930,7 +936,13 @@ fn a_lane_with_no_app_checkout_on_this_mac_gets_one_and_keeps_it_from_new() {
     );
 
     // A lane that has one on this Mac is left as it is.
-    ensure_local_app_checkout(&tool, &ssh, "demo", Lane::MAC).unwrap();
+    ensure_local_app_checkout(
+        &tool,
+        &ssh,
+        ("demo", Lane::MAC),
+        &crate::testing::live_rule(&tool.places),
+    )
+    .unwrap();
     assert_eq!(
         tool.places.app_checkouts_of("demo", Lane::MAC).unwrap(),
         entries

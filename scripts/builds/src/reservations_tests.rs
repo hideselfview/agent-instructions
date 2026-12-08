@@ -24,6 +24,7 @@ fn host_memory(bookable: u64) -> HostMemory {
             reserve: 0,
             gradle_running: false,
             devices: Default::default(),
+            pressure: crate::host_memory::Pressure::Normal,
         },
         warm: crate::bookings::Warm::default(),
         keeps_simulators: true,
@@ -65,20 +66,30 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         worktree: None,
         shows_windows_alone: None,
         memory_of: &roomy,
+        rule: Rule::named(Rule::DEFAULT_NAME).unwrap(),
         stopper: &|_| Recording::standing_by(),
         shut_down: &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
     }
 }
 
 fn take(places: &Places, ask: &Ask) -> Reservation {
-    reserve(places, ask, &|_| {}, &|| false)
+    // The live rule is read from <places>, where a test may have written one.
+    let ask = Ask {
+        rule: Rule::live(places).unwrap(),
+        ..*ask
+    };
+    reserve(places, &ask, &|_| {}, &|| false)
         .unwrap()
         .expect("nothing stopped the wait")
 }
 
 /// The reservation of <ask>, taken without a wait: a wait fails the test.
 fn take_at_once(places: &Places, ask: &Ask) -> Reservation {
-    reserve(places, ask, &|said| panic!("{said}"), &|| false)
+    let ask = Ask {
+        rule: Rule::live(places).unwrap(),
+        ..*ask
+    };
+    reserve(places, &ask, &|said| panic!("{said}"), &|| false)
         .unwrap()
         .expect("nothing stopped the wait")
 }
@@ -197,10 +208,17 @@ fn a_job_that_does_not_fit_waits_and_starts_when_a_reservation_ends() {
     drop(third);
 }
 
+/// Writes `before-2026-12-08`, the rule before 2026-12-08, as the live rule of
+/// <places>, for a test of what that rule does.
+fn before_1338(places: &Places) {
+    std::fs::write(places.live_rule_file(), "before-2026-12-08\n").unwrap();
+}
+
 #[test]
 fn the_preferred_host_is_taken_while_it_fits_and_the_one_with_most_room_otherwise() {
     let scratch = Scratch::new("cores-warm");
     let places = scratch.places();
+    before_1338(&places);
     let hosts = [capacity("mac", 14), capacity("m1", 10)];
     // The preferred host has fewer unreserved cores and still comes first.
     let warm = take(&places, &ask(Job::Cargo, &hosts, Some("m1")));
@@ -219,6 +237,33 @@ fn the_preferred_host_is_taken_while_it_fits_and_the_one_with_most_room_otherwis
     let scratch = Scratch::new("cores-tie");
     let first = take(&scratch.places(), &ask(Job::Cargo, &tied, None));
     assert_eq!(first.host, "mac");
+}
+
+/// Under the live rule's `cargo-m1`, a cargo run goes to m1 while m1 has the
+/// cores it starts with and the memory it books, whichever host is warm, and
+/// to this Mac when m1 has not; a step of an app build keeps going to its
+/// preferred host.
+#[test]
+fn a_cargo_run_goes_to_m1_while_it_has_room_and_here_when_it_has_not() {
+    let scratch = Scratch::new("cores-cargo-m1");
+    let places = scratch.places();
+    let hosts = [capacity(crate::host::LOCAL, 14), capacity("m1", 10)];
+    let warm_here = Some(crate::host::LOCAL);
+    let first = take(&places, &ask(Job::Cargo, &hosts, warm_here));
+    let second = take(&places, &ask(Job::Cargo, &hosts, warm_here));
+    assert_eq!([first.host.as_str(), second.host.as_str()], ["m1", "m1"]);
+    // m1 has 2 cores left, and a run whose tools take a core count starts
+    // on 2 free cores, so a third fits.
+    let third = take(&places, &ask(Job::Cargo, &hosts, warm_here));
+    assert_eq!(third.host, "m1");
+    let fourth = take(&places, &ask(Job::Cargo, &hosts, warm_here));
+    assert_eq!(fourth.host, crate::host::LOCAL, "m1 has no cores left");
+    let step = take(&places, &ask(Job::Xcodebuild, &hosts, warm_here));
+    assert_eq!(
+        step.host,
+        crate::host::LOCAL,
+        "a step goes to its warm host"
+    );
 }
 
 #[test]
@@ -389,6 +434,7 @@ fn the_lines_say_each_hosts_reserved_and_total_cores_and_who_waits() {
 fn an_idle_device_books_what_its_processes_use_now() {
     let scratch = Scratch::new("cores-lines-idle");
     let places = scratch.places();
+    before_1338(&places);
     let hosts = [capacity("mac", 8)];
     std::fs::create_dir_all(places.install_dir()).unwrap();
     crate::install_gate::stamp_this_format(&places).unwrap();
@@ -402,7 +448,7 @@ fn an_idle_device_books_what_its_processes_use_now() {
     assert_eq!(
         lines(&places, &hosts, &memory_of).unwrap(),
         [
-            "mac has 0 of 8 cores reserved and 11.0G of its 64.0G of bookable memory booked (builds-1: idle, 11.0G)"
+            "mac has 0 of 8 cores reserved and 11.0G of its 64.0G of bookable memory booked (builds-1: idle, 11.0G; builds-2: shut down)"
         ]
     );
 }
@@ -682,7 +728,7 @@ fn under_line(now: HostNow<'_>) -> HostNow<'_> {
     HostNow {
         rule: Rule {
             line_keeps_hosts: true,
-            ..Rule::LIVE
+            ..Rule::BASE
         },
         ..now
     }
@@ -715,7 +761,8 @@ fn now_of<'a>(
             })
             .collect(),
         unseen_memory: 0,
-        rule: Rule::LIVE,
+        unseen_devices: 0,
+        rule: Rule::BASE,
     }
 }
 
@@ -752,6 +799,7 @@ fn the_booked_memory_counts_jobs_devices_and_daemons() {
         ],
     );
     now.unseen_memory = GB;
+    now.unseen_devices = 1;
     assert_eq!(
         now.booked(&[]),
         6 * GB + warm.device_running + 11 * GB + 5 * GB + GB + warm.gradle,
@@ -1874,7 +1922,8 @@ fn this_mac_with_two_idle_devices<'a>(host: &'a Capacity, ledger: &'a Ledger) ->
         held: ledger.reserved.iter().collect(),
         devices: vec![device("builds-1", at(200)), device("builds-2", at(100))],
         unseen_memory: 0,
-        rule: Rule::LIVE,
+        unseen_devices: 0,
+        rule: Rule::BASE,
     }
 }
 
@@ -2015,6 +2064,7 @@ fn a_job_short_of_memory_lets_a_simulator_step_use_an_idle_device_before_one_shu
 fn shut_down_for_a_compile(scratch: &str, outside: Option<&str>) -> Vec<ShutDown> {
     let scratch = Scratch::new(scratch);
     let places = scratch.places();
+    before_1338(&places);
     let hosts = [capacity(crate::host::LOCAL, 14)];
     saw_on(
         &places,
@@ -2656,4 +2706,145 @@ fn a_run_job_books_its_cores_and_memory_waits_for_room_and_frees_them_when_dropp
 fn a_run_job_needs_all_the_cores_it_books() {
     assert!(!Job::Run.takes_core_count());
     assert!(Job::Cargo.takes_core_count());
+}
+
+/// A booted idle device books what the rule's `IdleDevice` says: the fixed
+/// share under `idle-512m` whatever its processes use, what they use under
+/// `idle-measured`, and a shut down device books nothing.
+#[test]
+fn an_idle_device_books_the_share_the_rule_names() {
+    let host = capacity("mac", 14);
+    let ledger = Ledger::default();
+    let mut now = now_of(
+        &host,
+        &ledger,
+        64,
+        &[
+            ("builds-1", Some(11)),
+            ("builds-2", Some(5)),
+            ("builds-3", None),
+        ],
+    );
+    now.rule = Rule::named("idle-measured").unwrap();
+    assert_eq!(now.booked(&[]), 16 * GB);
+    now.rule = Rule::named("idle-512m").unwrap();
+    assert_eq!(
+        now.booked(&[]),
+        2 * (GB / 2),
+        "two booted devices, 0.5 GB each"
+    );
+}
+
+/// Under a rule that never shuts a device down, a job that waits for memory
+/// that idle devices book has none shut down; under one that does, the device
+/// idle longest goes.
+#[test]
+fn no_device_shuts_down_for_a_waiting_job_under_never_shut() {
+    let host = capacity(crate::host::LOCAL, 14);
+    let ledger = Ledger {
+        reserved: vec![Held {
+            host: crate::host::LOCAL.to_string(),
+            ..held(4, 6, &[], false)
+        }],
+        waiting: Vec::new(),
+    };
+    let compile = waiting_here(1, 4, 4, false);
+    let alone = [compile.clone()];
+    let mut now = under_line(this_mac_with_two_idle_devices(&host, &ledger));
+    now.rule = Rule {
+        shuts_idle_devices: true,
+        ..now.rule
+    };
+    assert_eq!(
+        now.devices_to_shut_down(compile.need(), compile.order(), &alone)
+            .len(),
+        2
+    );
+    now.rule = Rule {
+        shuts_idle_devices: false,
+        ..now.rule
+    };
+    assert!(
+        now.devices_to_shut_down(compile.need(), compile.order(), &alone)
+            .is_empty()
+    );
+}
+
+/// Under a rule that books an idle device its fixed share, a shutdown frees
+/// that share and no more: a job that would not fit with the shares freed has
+/// no device shut down, however much memory the devices' processes use.
+#[test]
+fn a_shutdown_frees_the_fixed_share_under_a_fixed_idle_booking() {
+    let host = capacity(crate::host::LOCAL, 14);
+    let ledger = Ledger {
+        reserved: vec![Held {
+            host: crate::host::LOCAL.to_string(),
+            ..held(4, 6, &[], false)
+        }],
+        waiting: Vec::new(),
+    };
+    let compile = waiting_here(1, 4, 4, false);
+    let alone = [compile.clone()];
+    let mut now = under_line(this_mac_with_two_idle_devices(&host, &ledger));
+    now.rule = Rule {
+        shuts_idle_devices: true,
+        idle_device: IdleDevice::Fixed(1),
+        ..now.rule
+    };
+    assert!(
+        now.devices_to_shut_down(compile.need(), compile.order(), &alone)
+            .is_empty()
+    );
+}
+
+/// No job starts on a host whose memory pressure is <pressure>, whatever it
+/// books and even when no job runs there.
+fn no_job_starts_under(pressure: crate::host_memory::Pressure) {
+    let host = capacity("mac", 14);
+    let idle = Ledger::default();
+    let small = needing(1, 1, Things::default());
+    let mut now = now_of(&host, &idle, 64, &[]);
+    assert!(now.has_room(small));
+    now.memory.measured.pressure = pressure;
+    assert!(!now.has_room(small), "{pressure:?}");
+    assert_eq!(now.why_waits(small, false, false), WaitReason::Memory);
+}
+
+#[test]
+fn no_job_starts_on_a_host_under_warning_memory_pressure() {
+    no_job_starts_under(crate::host_memory::Pressure::Warning);
+}
+
+#[test]
+fn no_job_starts_on_a_host_under_critical_memory_pressure() {
+    no_job_starts_under(crate::host_memory::Pressure::Critical);
+}
+
+/// A job that waits for memory under a rule that shuts idle devices down has
+/// none shut down while the host's memory pressure is the reason it waits.
+#[test]
+fn a_host_under_pressure_shuts_no_device_down_for_a_job_whose_memory_fits() {
+    let host = capacity(crate::host::LOCAL, 14);
+    let ledger = Ledger::default();
+    let compile = waiting_here(1, 4, 4, false);
+    let alone = [compile.clone()];
+    let mut now = under_line(this_mac_with_two_idle_devices(&host, &ledger));
+    now.memory.measured.pressure = crate::host_memory::Pressure::Warning;
+    assert!(
+        now.devices_to_shut_down(compile.need(), compile.order(), &alone)
+            .is_empty()
+    );
+}
+
+/// A booted device that builds has not seen yet, such as one created since
+/// its last reading, books the fixed share like any other idle device.
+#[test]
+fn an_unseen_booted_device_books_the_fixed_share() {
+    let host = capacity("mac", 14);
+    let ledger = Ledger::default();
+    let mut now = now_of(&host, &ledger, 64, &[]);
+    now.rule = Rule::named("idle-512m").unwrap();
+    now.unseen_memory = 9 * GB;
+    now.unseen_devices = 2;
+    assert_eq!(now.booked(&[]), GB, "two devices book 0.5 GB each");
 }

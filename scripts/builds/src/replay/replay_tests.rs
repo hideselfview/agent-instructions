@@ -1,8 +1,11 @@
 use super::*;
 
 #[test]
-fn a_rule_is_the_rule_its_words_name() {
-    let rule = rule_named("p70+line+whole+share+tracks-cpu").unwrap();
+fn a_rule_is_the_live_rule_with_the_changes_its_words_name() {
+    let scratch = crate::testing::Scratch::new("replay-rule-words");
+    let places = scratch.places();
+    let live = Rule::live(&places).unwrap();
+    let rule = rule_named(&places, "p70+line+whole+share+tracks-cpu").unwrap();
     assert_eq!(
         rule,
         Rule {
@@ -11,15 +14,15 @@ fn a_rule_is_the_rule_its_words_name() {
             starts_short_from: None,
             placement: crate::reservations::Placement::MostFreeShare,
             tracks_cpu: true,
-            apps_on_this_mac: false,
-            cargo_off_this_mac: false,
+            ..live
         }
     );
 }
 
 #[test]
 fn a_rule_word_the_replay_does_not_know_fails() {
-    let error = rule_named("p95").unwrap_err().text();
+    let scratch = crate::testing::Scratch::new("replay-rule-unknown");
+    let error = rule_named(&scratch.places(), "p95").unwrap_err().text();
     assert!(error.contains("p50 to p90, line, no-line"), "{error}");
 }
 
@@ -99,24 +102,76 @@ fn a_replay_leaves_every_live_file_as_it_was() {
 #[test]
 fn memfit_joins_the_other_changes_with_a_plus() {
     use crate::reservations::Placement;
-    let rule = rule_named("memfit+line").unwrap();
+    let scratch = crate::testing::Scratch::new("replay-memfit");
+    let places = scratch.places();
+    let rule = rule_named(&places, "apps-anywhere+memfit+line").unwrap();
     assert_eq!(rule.placement, Placement::MostMemoryLeft);
     assert!(rule.line_keeps_hosts);
-    let rule = rule_named("memfit-builds").unwrap();
+    let rule = rule_named(&places, "apps-anywhere+memfit-builds").unwrap();
     assert_eq!(rule.placement, Placement::BuildsMostMemoryLeft);
+}
+
+/// Live builds runs the rule the file `live-rule` names, else the default
+/// name's rule: every app build on this Mac, a cargo run on m1 whenever it has
+/// room, 3 devices booted and never shut down, and an idle device booking
+/// 0.5 GB; the replay's `live` is that rule, and `before-2026-12-08` the rule before.
+#[test]
+fn live_is_the_rule_the_live_rule_file_names() {
+    use crate::reservations::IdleDevice;
+    let scratch = crate::testing::Scratch::new("replay-live-rule");
+    let places = scratch.places();
+    let live = rule_named(&places, "live").unwrap();
+    assert!(live.apps_on_this_mac && live.cargo_off_this_mac);
+    assert_eq!(live.devices_booted, 3);
+    assert!(!live.shuts_idle_devices);
+    assert_eq!(live.idle_device, IdleDevice::Fixed(512 << 20));
+    let before = rule_named(&places, "before-2026-12-08").unwrap();
+    assert_eq!(before, Rule::BASE);
+    std::fs::write(places.live_rule_file(), "before-2026-12-08+p70\n").unwrap();
+    let named = rule_named(&places, "live").unwrap();
+    assert_eq!(
+        named,
+        Rule {
+            booking_percentile: 70,
+            ..Rule::BASE
+        }
+    );
+    std::fs::write(places.live_rule_file(), "apps-sometimes\n").unwrap();
+    let error = Rule::live(&places).unwrap_err().text();
+    assert!(
+        error.contains("live-rule") && error.contains("apps-sometimes"),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_live_rule_counts_each_platforms_checkouts() {
+    let rule = Rule::named(Rule::DEFAULT_NAME).unwrap();
+    assert_eq!(
+        [
+            rule.lane_checkouts.mac,
+            rule.lane_checkouts.ios,
+            rule.lane_checkouts.android
+        ],
+        [2, 2, 1]
+    );
+    let more = Rule::named("checkouts-mac-3+checkouts-web-1").unwrap();
+    assert_eq!((more.lane_checkouts.mac, more.lane_checkouts.web), (3, 1));
+    assert!(Rule::named("checkouts-mac-0").is_err());
+    assert!(Rule::named("checkouts-tv-2").is_err());
 }
 
 #[test]
 fn the_split_rules_join_with_a_plus() {
-    let rule = rule_named("apps-local+cargo-m1").unwrap();
+    let rule = Rule::named("apps-local+cargo-m1").unwrap();
     assert!(rule.apps_on_this_mac && rule.cargo_off_this_mac);
-    let rule = rule_named("cargo-m1").unwrap();
+    let rule = Rule::named("cargo-m1").unwrap();
     assert!(!rule.apps_on_this_mac && rule.cargo_off_this_mac);
 }
 
 #[test]
 fn apps_local_does_not_join_with_a_rule_that_places_app_builds() {
-    let error = rule_named("memfit+apps-local").unwrap_err().text();
+    let error = Rule::named("memfit+apps-local").unwrap_err().text();
     assert!(error.contains("do not join"), "{error}");
-    assert!(rule_named("memfit-builds+apps-local").is_err());
+    assert!(Rule::named("memfit-builds+apps-local").is_err());
 }

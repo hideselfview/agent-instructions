@@ -754,3 +754,29 @@ fn a_create_that_prints_no_device_id_fails_naming_what_simctl_printed_and_moves_
         assert!(!scratch.places().root.join(DATA_FOLDER).exists());
     }
 }
+
+/// A step's end ends each app that runs in its device: the script lists the
+/// device's running apps and terminates each by its bundle id.
+#[test]
+fn a_steps_end_terminates_the_apps_that_run_in_its_device() {
+    let mut ran = Vec::new();
+    terminate_apps(
+        &mut |script, what| {
+            ran.push((script.to_string(), what.to_string()));
+            Ok(String::new())
+        },
+        "builds-2",
+        "UDID-2",
+    )
+    .unwrap();
+    let [(script, what)] = &ran[..] else {
+        panic!("one command: {ran:?}")
+    };
+    assert!(
+        script.contains("simctl spawn 'UDID-2' launchctl list) || exit 1")
+            && script.contains("UIKitApplication:")
+            && script.contains("simctl terminate 'UDID-2' \"$bundle\" || failed=1"),
+        "{script}"
+    );
+    assert!(what.contains("builds-2"), "{what}");
+}

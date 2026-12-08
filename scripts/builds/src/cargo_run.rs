@@ -353,7 +353,14 @@ pub fn cmd_cargo(
         person,
     );
     let say = |words: String| crate::output::note(words);
-    let own = cores_of(&places, checkout.as_ref(), &subcommand[0], flagged, &env)?;
+    let rule = crate::reservations::Rule::live(&places)?;
+    let own = cores_of(
+        (&places, &rule),
+        checkout.as_ref(),
+        &subcommand[0],
+        flagged,
+        &env,
+    )?;
     let watch = crate::cargo_run_outcome::Watch::default();
     // The choice, the reservation and, for a run that may leave this Mac,
     // the arguments a host runs.
@@ -373,7 +380,7 @@ pub fn cmd_cargo(
                     (
                         Choice::Here(why),
                         Reserved::Held(Box::new(reserve_here(
-                            &places,
+                            (&places, rule),
                             &ssh,
                             standing,
                             (&what, worktree.as_deref()),
@@ -416,6 +423,7 @@ pub fn cmd_cargo(
                             what: &what,
                             worktree: worktree.as_deref(),
                             booking,
+                            rule,
                         },
                         &say,
                     )?;
@@ -478,7 +486,7 @@ pub fn cmd_cargo(
             Reserved::Inherited(cores),
         ));
         reservation = Reserved::Held(Box::new(reserve_here(
-            &places,
+            (&places, rule),
             &ssh,
             standing,
             (&what, worktree.as_deref()),
@@ -651,7 +659,7 @@ fn run_kind(subcommand: &str) -> String {
 /// `cargo_busy`), with the tools of the kind's `cores` line; else that line's
 /// booking.
 fn booking_of(
-    places: &Places,
+    (places, rule): (&Places, &crate::reservations::Rule),
     checkout: Option<&Checkout>,
     subcommand: &str,
     flagged: Option<crate::reservations::Booking>,
@@ -667,7 +675,12 @@ fn booking_of(
         return Ok(line);
     };
     Ok(
-        match crate::bookings::cargo_busy(places, &checkout.repo(), &run_kind(subcommand))? {
+        match crate::bookings::cargo_busy(
+            places,
+            &checkout.repo(),
+            &run_kind(subcommand),
+            rule.booking_percentile,
+        )? {
             Some(busy) => crate::reservations::Booking::measured(&busy),
             None => line,
         },
@@ -1256,7 +1269,7 @@ fn inherited_cores(
 /// books cores of its own needs a number for them (`booking_of`), and is
 /// refused before it books anything when it has none.
 fn cores_of(
-    places: &Places,
+    (places, rule): (&Places, &crate::reservations::Rule),
     checkout: Option<&Checkout>,
     subcommand: &str,
     flagged: Option<crate::reservations::Booking>,
@@ -1270,7 +1283,7 @@ fn cores_of(
     )?;
     Ok(match inherited {
         Some(cores) => Cores::Inherited(cores),
-        None => Cores::Books(booking_of(places, checkout, subcommand, flagged)?),
+        None => Cores::Books(booking_of((places, rule), checkout, subcommand, flagged)?),
     })
 }
 
@@ -1289,7 +1302,8 @@ pub fn reserve_for_program(
     what: &str,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Result<Reserved> {
-    let reserved = match cores_of(places, Some(checkout), "build", None, env)? {
+    let rule = crate::reservations::Rule::live(places)?;
+    let reserved = match cores_of((places, &rule), Some(checkout), "build", None, env)? {
         Cores::Inherited(cores) => Reserved::Inherited(cores),
         Cores::Books(booking) => {
             let standing = crate::reservations::Standing::of(
@@ -1297,7 +1311,7 @@ pub fn reserve_for_program(
                 false,
             );
             Reserved::Held(Box::new(reserve_here(
-                places,
+                (places, rule),
                 ssh,
                 standing,
                 (what, Some(&checkout.top.display().to_string())),
@@ -1364,7 +1378,7 @@ impl Reserved {
 /// Reserves the cores and memory of a cargo run on this Mac, waiting in line
 /// while it has too few cores unreserved or too little memory unbooked.
 pub fn reserve_here(
-    places: &Places,
+    (places, rule): (&Places, crate::reservations::Rule),
     ssh: &crate::host::Ssh,
     standing: crate::reservations::Standing,
     (what, worktree): (&str, Option<&str>),
@@ -1372,7 +1386,7 @@ pub fn reserve_here(
     say: &dyn Fn(String),
 ) -> Result<crate::reservations::Reservation> {
     crate::reservations::reserve_here_as(
-        places,
+        (places, rule),
         ssh,
         (
             crate::reservations::Job::Cargo,
@@ -1631,6 +1645,7 @@ mod tests {
                 what: "a step",
                 worktree: None,
                 shows_windows_alone: None,
+                rule: crate::reservations::Rule::live(&places).unwrap(),
                 memory_of: &|_| {
                     crate::reservations::HostMemory::of(
                         &places,
@@ -1709,7 +1724,14 @@ mod tests {
         let run =
             |what: &str, watch: &crate::cargo_run_outcome::Watch, say: &(dyn Fn(String) + Sync)| {
                 crate::build_folder::before(&places, &checkout, say, watch, || {
-                    reserve_here(&places, &ssh, standing, (what, None), &booking, say)
+                    reserve_here(
+                        (&places, crate::testing::live_rule(&places)),
+                        &ssh,
+                        standing,
+                        (what, None),
+                        &booking,
+                        say,
+                    )
                 })
                 .unwrap()
             };
@@ -1855,7 +1877,13 @@ mod tests {
         .unwrap();
         let checkout = Checkout::at(&top).unwrap().unwrap();
         let booked = |subcommand: &str, flag: Option<Booking>| {
-            booking_of(&places, Some(&checkout), subcommand, flag).unwrap()
+            booking_of(
+                (&places, &crate::reservations::Rule::live(&places).unwrap()),
+                Some(&checkout),
+                subcommand,
+                flag,
+            )
+            .unwrap()
         };
         assert_eq!(booked("test", None).cores, 2);
         let path = places.lists.join("demo").join(crate::db::DATABASE);

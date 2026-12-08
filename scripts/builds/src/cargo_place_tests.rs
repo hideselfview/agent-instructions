@@ -583,6 +583,7 @@ fn chosen_with(
             what: "a test",
             worktree: None,
             booking: &crate::testing::booking(),
+            rule: crate::testing::live_rule(places),
         },
         &|_| {},
     )
@@ -670,6 +671,9 @@ fn a_tie_in_unreserved_cores_goes_to_the_other_host() {
 fn the_host_of_the_checkouts_last_run_takes_the_run_while_it_fits() {
     let (r, _main, _side) = remote("place-warm", true, RECORDING_BUILDS);
     let places = r.scratch.places();
+    // Rule::BASE takes the warm host; the live rule sends a run to
+    // m1 whenever it has room (reservations_tests.rs).
+    std::fs::write(places.live_rule_file(), "before-2026-12-08\n").unwrap();
     two_hosts(&places);
     let local_cores = Host::local().cores;
     let warm = |host| Wanted::Warm(Warm { host });
@@ -757,6 +761,7 @@ fn warm_on_m1(r: &Remote) -> String {
             what: "a test",
             worktree: None,
             booking: &crate::testing::booking(),
+            rule: crate::testing::live_rule(&r.scratch.places()),
         },
         &|_| {},
     )

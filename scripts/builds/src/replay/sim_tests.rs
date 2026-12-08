@@ -16,6 +16,7 @@ fn host(name: &str, cores: u32, bookable: u64) -> Host {
                 reserve: 4 * GB,
                 gradle_running: false,
                 devices: BTreeMap::new(),
+                pressure: crate::host_memory::Pressure::Normal,
             },
             warm: crate::bookings::Warm {
                 device_running: 2 * GB,
@@ -67,7 +68,7 @@ fn a_job_waits_until_the_job_that_holds_the_cores_it_needs_ends() {
         job(4, Arrival::At(0), (4.0, 10_000.0)),
         job(2, Arrival::At(1_000), (2.0, 5_000.0)),
     ];
-    let replay = run(&[host("local", 4, 32 * GB)], &jobs, Rule::LIVE).unwrap();
+    let replay = run(&[host("local", 4, 32 * GB)], &jobs, Rule::BASE).unwrap();
     assert_eq!(starts(&replay), [0, 10_000]);
     assert_eq!(replay.jobs[1].waited_ms(), 9_000);
     assert_eq!(replay.jobs[1].ended_ms, 15_000);
@@ -86,7 +87,7 @@ fn a_job_asks_the_recorded_gap_after_the_job_before_it_ends() {
             (4.0, 2_000.0),
         ),
     ];
-    let replay = run(&[host("local", 4, 32 * GB)], &jobs, Rule::LIVE).unwrap();
+    let replay = run(&[host("local", 4, 32 * GB)], &jobs, Rule::BASE).unwrap();
     assert_eq!(replay.jobs[1].asked_ms, 13_000);
     assert_eq!(replay.jobs[1].waited_ms(), 0);
 }
@@ -98,7 +99,7 @@ fn work_outside_builds_slows_the_jobs_that_share_its_host() {
     let replay = run(
         &[busy],
         &[job(4, Arrival::At(0), (4.0, 10_000.0))],
-        Rule::LIVE,
+        Rule::BASE,
     )
     .unwrap();
     assert_eq!(replay.jobs[0].ended_ms, 20_000);
@@ -113,7 +114,7 @@ fn a_stretch_of_no_cpu_takes_its_time_however_busy_the_host() {
     let replay = run(
         &[busy],
         &[job(4, Arrival::At(0), (0.0, 3_000.0))],
-        Rule::LIVE,
+        Rule::BASE,
     )
     .unwrap();
     assert_eq!(replay.jobs[0].ended_ms, 3_000);
@@ -134,7 +135,7 @@ fn one_waits_for_the_whole_host() -> [Job; 3] {
 const WITH_LINE: Rule = Rule {
     line_keeps_hosts: true,
     starts_short_from: None,
-    ..Rule::LIVE
+    ..Rule::BASE
 };
 
 #[test]
@@ -177,7 +178,7 @@ fn without_the_line_clause_a_later_job_takes_the_free_cores() {
     let rule = Rule {
         line_keeps_hosts: false,
         starts_short_from: None,
-        ..Rule::LIVE
+        ..Rule::BASE
     };
     let replay = run(
         &[host("local", 4, 32 * GB)],
@@ -192,7 +193,7 @@ fn without_the_line_clause_a_later_job_takes_the_free_cores() {
 fn a_job_that_starts_short_runs_at_the_cores_its_tools_get() {
     let rule = Rule {
         starts_short_from: Some(2),
-        ..Rule::LIVE
+        ..Rule::BASE
     };
     let jobs = [
         job(2, Arrival::At(0), (2.0, 100_000.0)),
@@ -209,7 +210,7 @@ fn a_job_that_starts_short_runs_at_the_cores_its_tools_get() {
 fn a_reservation_that_tracks_cpu_frees_the_cores_its_job_leaves_idle() {
     let rule = Rule {
         tracks_cpu: true,
-        ..Rule::LIVE
+        ..Rule::BASE
     };
     let jobs = [
         job(4, Arrival::At(0), (1.0, 100_000.0)),
@@ -225,7 +226,7 @@ fn a_reservation_that_tracks_cpu_frees_the_cores_its_job_leaves_idle() {
 fn a_job_goes_to_the_host_with_the_larger_free_share_under_share_placement() {
     let rule = Rule {
         placement: reservations::Placement::MostFreeShare,
-        ..Rule::LIVE
+        ..Rule::BASE
     };
     let mut holder = job(2, Arrival::At(0), (2.0, 100_000.0));
     holder.hosts = vec!["local".to_string()];
@@ -249,12 +250,12 @@ fn a_cargo_run_goes_where_memory_is_left_in_proportion_under_memfit() {
     run_of.hosts = vec!["m1".to_string(), "local".to_string()];
     let memfit = Rule {
         placement: reservations::Placement::MostMemoryLeft,
-        ..Rule::LIVE
+        ..Rule::BASE
     };
     // local leaves 26 of 28 GB, m1 10 of 12.
     let replay = run(&hosts, std::slice::from_ref(&run_of), memfit).unwrap();
     assert_eq!(replay.jobs[0].host, "local");
-    let replay = run(&hosts, &[run_of], Rule::LIVE).unwrap();
+    let replay = run(&hosts, &[run_of], Rule::BASE).unwrap();
     assert_eq!(replay.jobs[0].host, "m1");
 }
 
@@ -280,7 +281,7 @@ fn an_app_build_whose_largest_step_does_not_fit_on_m1_goes_to_this_mac() {
     later.build = BuildPart::Follows(0);
     let memfit = Rule {
         placement: reservations::Placement::MostMemoryLeft,
-        ..Rule::LIVE
+        ..Rule::BASE
     };
     let replay = run(&hosts, &[first.clone(), later.clone()], memfit).unwrap();
     assert_eq!(replay.jobs[0].host, "local");
@@ -289,7 +290,7 @@ fn an_app_build_whose_largest_step_does_not_fit_on_m1_goes_to_this_mac() {
     first.build = BuildPart::Alone;
     later.hosts = vec!["local".to_string()];
     later.build = BuildPart::Alone;
-    let replay = run(&hosts, &[first, later], Rule::LIVE).unwrap();
+    let replay = run(&hosts, &[first, later], Rule::BASE).unwrap();
     assert_eq!(replay.jobs[0].host, "m1");
 }
 
@@ -316,7 +317,7 @@ fn a_simulator_step_counts_against_a_host_only_where_the_host_keeps_simulators()
     first.build = BuildPart::First(vec![step(2 * GB, false), step(12 * GB, true)]);
     let memfit = Rule {
         placement: reservations::Placement::MostMemoryLeft,
-        ..Rule::LIVE
+        ..Rule::BASE
     };
     // Only local would book the simulator step, so m1 leaves more.
     let replay = run(&[local, m1], &[first], memfit).unwrap();
@@ -338,11 +339,11 @@ fn a_cargo_run_goes_to_the_other_host_whenever_it_has_room_under_cargo_m1() {
     run_of.arrival = Arrival::After { job: 0, gap_ms: 0 };
     let off = Rule {
         cargo_off_this_mac: true,
-        ..Rule::LIVE
+        ..Rule::BASE
     };
     // The first run is warm on this Mac; the second goes where it prefers
     // under live, and to m1 under cargo-m1.
-    let replay = run(&hosts, &[before.clone(), run_of.clone()], Rule::LIVE).unwrap();
+    let replay = run(&hosts, &[before.clone(), run_of.clone()], Rule::BASE).unwrap();
     assert_eq!(replay.jobs[1].host, "local");
     let replay = run(&hosts, &[before.clone(), run_of.clone()], off).unwrap();
     assert_eq!(replay.jobs[1].host, "m1");
@@ -365,7 +366,7 @@ fn a_job_waits_for_memory_while_another_job_holds_cores() {
     for job in &mut jobs {
         job.memory = 6 * GB;
     }
-    let replay = run(&[host("local", 4, 10 * GB)], &jobs, Rule::LIVE).unwrap();
+    let replay = run(&[host("local", 4, 10 * GB)], &jobs, Rule::BASE).unwrap();
     assert_eq!(starts(&replay), [0, 10_000]);
 }
 
@@ -386,7 +387,7 @@ fn a_job_that_opens_windows_alone_waits_for_the_one_that_holds_them() {
         job.kind = reservations::Job::Xcodebuild;
         job.things = window;
     }
-    let replay = run(&[host("local", 4, 32 * GB)], &jobs, Rule::LIVE).unwrap();
+    let replay = run(&[host("local", 4, 32 * GB)], &jobs, Rule::BASE).unwrap();
     assert_eq!(starts(&replay), [0, 10_000]);
 }
 
@@ -413,7 +414,7 @@ fn a_cargo_job_leaves_the_window_host_to_a_window_job_that_waits_for_it() {
     cargo.hosts = vec!["local".to_string(), "m1".to_string()];
     cargo.leaves_window_host = true;
     let jobs = [steps[0].clone(), steps[1].clone(), cargo];
-    let replay = run(&[host("local", 4, 32 * GB), other], &jobs, Rule::LIVE).unwrap();
+    let replay = run(&[host("local", 4, 32 * GB), other], &jobs, Rule::BASE).unwrap();
     assert_eq!(replay.jobs[2].host, "m1");
     assert_eq!(replay.jobs[2].started_ms, 2_000);
 }
@@ -422,7 +423,7 @@ fn a_cargo_job_leaves_the_window_host_to_a_window_job_that_waits_for_it() {
 fn a_job_on_a_host_the_replay_lacks_fails_the_replay() {
     let mut lost = job(1, Arrival::At(0), (1.0, 1_000.0));
     lost.hosts = vec!["gone".to_string()];
-    let error = run(&[host("local", 4, 32 * GB)], &[lost], Rule::LIVE)
+    let error = run(&[host("local", 4, 32 * GB)], &[lost], Rule::BASE)
         .unwrap_err()
         .text();
     assert!(error.contains("host gone"), "{error}");
@@ -435,7 +436,7 @@ fn a_host_counts_the_cores_in_use_in_each_quarter_hour() {
     let replay = run(
         &[busy],
         &[job(2, Arrival::At(0), (2.0, 10_000.0))],
-        Rule::LIVE,
+        Rule::BASE,
     )
     .unwrap();
     let (sum, ticks) = replay.hosts["local"].quarters[&0];
@@ -450,7 +451,7 @@ fn a_host_with_no_cpu_samples_fails_the_replay() {
     let error = run(
         &[unsampled],
         &[job(1, Arrival::At(0), (1.0, 1_000.0))],
-        Rule::LIVE,
+        Rule::BASE,
     )
     .unwrap_err()
     .text();

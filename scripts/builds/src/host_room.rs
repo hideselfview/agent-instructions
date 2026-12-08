@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::fail;
 use crate::fail::{Context, Result};
+use crate::host_memory::Pressure;
 use crate::places::Places;
 
 /// What a host's memory holds now.
@@ -42,6 +43,10 @@ pub struct Measured {
     /// by the device's id: the footprint of its `launchd_sim` and every
     /// process below it, counted in the memory of builds' own processes.
     pub devices: BTreeMap<String, u64>,
+    /// The host's memory pressure level now (host_memory.rs), which a job
+    /// starts on the host only while it is normal (reservations.rs
+    /// `HostNow::has_room`).
+    pub pressure: Pressure,
 }
 
 impl Measured {
@@ -59,11 +64,12 @@ impl Measured {
             .map(|(id, bytes)| format!("{id}:{bytes}"))
             .collect();
         format!(
-            "memory_total={}\nmemory_reserve={}\ngradle_running={}\ndevice_memory={}\n",
+            "memory_total={}\nmemory_reserve={}\ngradle_running={}\ndevice_memory={}\nmemory_pressure_level={}\n",
             self.total,
             self.reserve,
             u8::from(self.gradle_running),
-            devices.join(",")
+            devices.join(","),
+            self.pressure as u8
         )
     }
 
@@ -86,6 +92,9 @@ impl Measured {
                 ),
             },
             devices: parse_devices(text)?,
+            pressure: Pressure::parse(
+                crate::host::answer_value(text, "memory_pressure_level").unwrap_or(""),
+            )?,
         })
     }
 }
@@ -184,6 +193,7 @@ pub fn here(places: &Places) -> Result<Measured> {
         reserve: used.saturating_sub(builds),
         gradle_running,
         devices: device_memory,
+        pressure: os::pressure()?,
     })
 }
 
@@ -238,6 +248,7 @@ const STAND_IN: Measured = Measured {
     reserve: 0,
     gradle_running: false,
     devices: BTreeMap::new(),
+    pressure: Pressure::Normal,
 };
 
 #[cfg(target_os = "macos")]
@@ -294,6 +305,30 @@ mod os {
             + u64::from(stats.compressor_page_count);
         Ok((total, pages * page))
     }
+
+    /// The kernel's memory pressure level.
+    pub fn pressure() -> Result<crate::host_memory::Pressure> {
+        let mut level: libc::c_int = 0;
+        let mut size = std::mem::size_of::<libc::c_int>();
+        // SAFETY: the level is an int, which sysctlbyname writes into
+        // <level>, whose size <size> gives.
+        let read = unsafe {
+            libc::sysctlbyname(
+                c"kern.memorystatus_vm_pressure_level".as_ptr(),
+                (&mut level as *mut libc::c_int).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if read != 0 {
+            fail!(
+                "reading this Mac's memory pressure level: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+        crate::host_memory::Pressure::from_level(level)
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -327,6 +362,16 @@ mod os {
         let total = kib("MemTotal")? * 1024;
         let available = kib("MemAvailable")? * 1024;
         Ok((total, total.saturating_sub(available)))
+    }
+
+    /// The pressure level judged from the memory available, as the probe
+    /// script does (host_memory.rs `Pressure::of_available_percent`).
+    pub fn pressure() -> Result<crate::host_memory::Pressure> {
+        let (total, used) = total_and_used()?;
+        let available_percent = total.saturating_sub(used) * 100 / total.max(1);
+        Ok(crate::host_memory::Pressure::of_available_percent(
+            available_percent,
+        ))
     }
 }
 

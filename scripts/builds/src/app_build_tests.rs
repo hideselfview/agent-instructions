@@ -1146,7 +1146,7 @@ fn a_test_run_that_opens_windows_may_take_any_checkout_and_holds_the_window_lock
     .unwrap();
     assert!(steps[1].window.is_some());
     assert!(steps[2].window.is_none(), "a unit test class opens none");
-    assert_eq!(place_of(&steps), lock::Where::Anywhere);
+    assert_eq!(place_of(false, &steps), lock::Where::Anywhere);
     let signed = lane_steps(
         &config,
         Lane::MAC,
@@ -1156,7 +1156,7 @@ fn a_test_run_that_opens_windows_may_take_any_checkout_and_holds_the_window_lock
         &program_of,
     )
     .unwrap();
-    assert_eq!(place_of(&signed), lock::Where::Here);
+    assert_eq!(place_of(false, &signed), lock::Where::Here);
     let both = lane_steps(
         &config,
         Lane::MAC,
@@ -1167,7 +1167,7 @@ fn a_test_run_that_opens_windows_may_take_any_checkout_and_holds_the_window_lock
     )
     .unwrap();
     assert_eq!(
-        place_of(&both),
+        place_of(false, &both),
         lock::Where::Here,
         "the signed app and a window run share this Mac's checkout"
     );
@@ -1195,7 +1195,7 @@ fn a_shots_run_holds_the_window_lock_for_each_prefix_that_selects_a_scene_shown_
         component[0].window.is_none(),
         "a component run draws no window"
     );
-    assert_eq!(place_of(&component), lock::Where::Anywhere);
+    assert_eq!(place_of(false, &component), lock::Where::Anywhere);
 }
 
 #[test]
@@ -3189,23 +3189,41 @@ fn a_chosen_host_sets_where_the_steps_run_unless_a_step_stays_on_this_mac() {
             .collect::<Vec<_>>()
     };
     let build = steps("build");
-    assert_eq!(place_for(&build, None).unwrap(), lock::Where::Anywhere);
     assert_eq!(
-        place_for(&build, Some("m1")).unwrap(),
+        place_for(false, &build, None).unwrap(),
+        lock::Where::Anywhere
+    );
+    assert_eq!(
+        place_for(false, &build, Some("m1")).unwrap(),
         lock::Where::On("m1".to_string())
     );
     assert_eq!(
-        place_for(&build, Some(crate::host::LOCAL)).unwrap(),
+        place_for(false, &build, Some(crate::host::LOCAL)).unwrap(),
         lock::Where::Here
     );
     let signed = steps("signed");
-    assert_eq!(place_for(&signed, None).unwrap(), lock::Where::Here);
+    assert_eq!(place_for(false, &signed, None).unwrap(), lock::Where::Here);
     assert_eq!(
-        place_for(&signed, Some(crate::host::LOCAL)).unwrap(),
+        place_for(false, &signed, Some(crate::host::LOCAL)).unwrap(),
         lock::Where::Here
     );
-    let error = place_for(&signed, Some("m1")).unwrap_err().text();
+    let error = place_for(false, &signed, Some("m1")).unwrap_err().text();
     assert!(error.contains("--host m1 cannot run signed"), "{error}");
+}
+
+/// Under a rule that runs every app build on this Mac, every build's
+/// checkout is this Mac's, and no other host can be chosen.
+#[test]
+fn under_apps_local_every_app_build_runs_only_on_this_mac() {
+    let config = parse_config("step mac build ./b\n").unwrap();
+    let build = config.steps.clone();
+    assert_eq!(place_for(true, &build, None).unwrap(), lock::Where::Here);
+    assert_eq!(
+        place_for(true, &build, Some(crate::host::LOCAL)).unwrap(),
+        lock::Where::Here
+    );
+    let error = place_for(true, &build, Some("m1")).unwrap_err().text();
+    assert!(error.contains("--host m1 is not this Mac"), "{error}");
 }
 
 /// A lane of the person's run is told so, with the cores the run names.

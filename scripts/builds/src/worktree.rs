@@ -672,11 +672,23 @@ pub fn clone_lack(home: &std::path::Path, repo: &str) -> Option<String> {
 /// install): a local app checkout recorded as the person's, which builds
 /// never removes (`make_local_app_checkout`). A lane that has one already is
 /// left as it is.
-pub fn ensure_local_app_checkout(tool: &Tool, ssh: &Ssh, repo: &str, lane: Lane) -> Result<()> {
+pub fn ensure_local_app_checkout(
+    tool: &Tool,
+    ssh: &Ssh,
+    (repo, lane): (&str, Lane),
+    rule: &crate::reservations::Rule,
+) -> Result<()> {
     if let Some(lack) = clone_lack(&tool.places.home, repo) {
         fail!("{lack}");
     }
-    make_local_app_checkout(tool, ssh, repo, lane, Added::OnlyWithNone(AddedBy::Person)).map(|_| ())
+    make_local_app_checkout(
+        tool,
+        ssh,
+        repo,
+        lane,
+        Added::OnlyWithNone(AddedBy::Person, rule),
+    )
+    .map(|_| ())
 }
 
 /// Adds a local app checkout to <repo>'s <lane> for a waiting build, which
@@ -697,9 +709,10 @@ pub fn add_builds_local_app_checkout(
 
 /// When `make_local_app_checkout` makes a checkout, and who it records as
 /// its adder.
-enum Added {
-    /// Only when the lane has no checkout on this Mac.
-    OnlyWithNone(AddedBy),
+enum Added<'a> {
+    /// Only when the lane has no checkout on this Mac, and the lane's cap
+    /// under the rule allows one.
+    OnlyWithNone(AddedBy, &'a crate::reservations::Rule),
     Always(AddedBy),
 }
 
@@ -713,7 +726,7 @@ fn make_local_app_checkout(
     ssh: &Ssh,
     repo: &str,
     lane: Lane,
-    added: Added,
+    added: Added<'_>,
 ) -> Result<Option<String>> {
     let has_local = || -> Result<bool> {
         Ok(tool
@@ -722,14 +735,15 @@ fn make_local_app_checkout(
             .iter()
             .any(|entry| crate::app_remote::split(entry).is_none()))
     };
-    let (only_with_none, added_by) = match added {
-        Added::OnlyWithNone(by) => (true, by),
-        Added::Always(by) => (false, by),
+    let (only_with_none, added_by, rule) = match added {
+        Added::OnlyWithNone(by, rule) => (true, by, Some(rule)),
+        Added::Always(by) => (false, by, None),
     };
     if only_with_none && has_local()? {
         return Ok(None);
     }
-    if only_with_none && let Some(lack) = crate::lane_size::lane_cap_lack(&tool.places, repo, lane)?
+    if let Some(rule) = rule
+        && let Some(lack) = crate::lane_size::lane_cap_lack(&tool.places, rule, (repo, lane))?
     {
         fail!(
             "{repo}'s {} lane has no app checkout on this Mac, and builds adds none: {lack}",

@@ -19,7 +19,7 @@ pub enum Pressure {
 impl Pressure {
     /// The level that the number <text> names; any other value fails and
     /// names it.
-    fn parse(text: &str) -> Result<Pressure> {
+    pub fn parse(text: &str) -> Result<Pressure> {
         match text {
             "1" => Ok(Pressure::Normal),
             "2" => Ok(Pressure::Warning),
@@ -27,6 +27,22 @@ impl Pressure {
             other => fail!(
                 "the host's memory pressure level is {other:?}, not 1 (normal), 2 (warning) or 4 (critical)"
             ),
+        }
+    }
+
+    /// The level that the kernel's number <level> names.
+    #[cfg(target_os = "macos")]
+    pub fn from_level(level: i32) -> Result<Pressure> {
+        Pressure::parse(&level.to_string())
+    }
+
+    /// The level that <percent> of the memory available names on Linux,
+    /// which reports none: warning under 10% and critical under 5%.
+    pub fn of_available_percent(percent: u64) -> Pressure {
+        match percent {
+            0..5 => Pressure::Critical,
+            5..10 => Pressure::Warning,
+            _ => Pressure::Normal,
         }
     }
 
@@ -58,10 +74,11 @@ pub struct Memory {
 /// On macOS the kernel reports its own pressure level, `memory_pressure` the
 /// free share, and awk turns the unit of `vm.swapusage`'s used amount (K, M
 /// or G) into MiB.
-/// Linux reports no level of its own, so the script judges one from
-/// /proc/meminfo's MemAvailable, the memory the kernel can give without
-/// swapping: warning under 10% of MemTotal and critical under 5%, with that
-/// share as the free share, and SwapTotal less SwapFree as the swap in use.
+/// Linux reports no level of its own, so the script prints no level line:
+/// the free share is /proc/meminfo's MemAvailable, the memory the kernel can
+/// give without swapping, as a share of MemTotal, and `Memory::parse` judges
+/// the level from it (`Pressure::of_available_percent`); SwapTotal less
+/// SwapFree is the swap in use.
 pub const SCRIPT: &str = r#"case "$os" in
 Darwin)
   echo memory_free_percent=$(memory_pressure | awk '/free percentage/{gsub("%","",$NF); print $NF}')
@@ -70,13 +87,13 @@ Darwin)
   echo swap_used_mib=$(sysctl -n vm.swapusage | awk '{for(i=1;i<=NF;i++) if($i=="used"){v=$(i+2); u=substr(v,length(v)); n=substr(v,1,length(v)-1)+0; if(u=="G")n*=1024; else if(u=="K")n/=1024; printf "%.2f", n}}')
   ;;
 *)
-  awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{st=$2} /^SwapFree:/{sf=$2} END{p=int(a*100/t); l=1; if(p<10)l=2; if(p<5)l=4; print "memory_free_percent=" p; print "memory_bytes=" t*1024; print "memory_pressure_level=" l; printf "swap_used_mib=%.2f\n", (st-sf)/1024}' /proc/meminfo
+  awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{st=$2} /^SwapFree:/{sf=$2} END{p=int(a*100/t); print "memory_free_percent=" p; print "memory_bytes=" t*1024; printf "swap_used_mib=%.2f\n", (st-sf)/1024}' /proc/meminfo
   ;;
 esac"#;
 
 impl Memory {
-    /// Reads the lines `SCRIPT` printed in <text>.
-    pub fn parse(text: &str) -> Result<Memory> {
+    /// Reads the lines `SCRIPT` printed in <text> by a host that runs <os>.
+    pub fn parse(text: &str, os: crate::host_platform::Os) -> Result<Memory> {
         let value = |key: &str| -> Result<&str> {
             match crate::host::answer_value(text, key) {
                 Some(value) => Ok(value),
@@ -95,8 +112,14 @@ impl Memory {
         let Ok(swap_used_mib) = swap.parse::<f64>() else {
             fail!("the host's swap in use is not a number of MiB: {swap:?}");
         };
-        let level = value("memory_pressure_level")?;
-        let pressure = Pressure::parse(level)?;
+        // macOS reports its pressure level; Linux reports none, so the level
+        // is judged from the free share.
+        let pressure = match os {
+            crate::host_platform::Os::Mac => Pressure::parse(value("memory_pressure_level")?)?,
+            crate::host_platform::Os::Linux => {
+                Pressure::of_available_percent(u64::from(free_percent))
+            }
+        };
         Ok(Memory {
             free_percent,
             total_bytes,

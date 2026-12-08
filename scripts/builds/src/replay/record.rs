@@ -700,7 +700,7 @@ pub fn jobs(
         let tools_then = match &job.granted {
             Some(granted) => granted.grant.tools,
             None => {
-                let (live, _) = booking_at(Rule::LIVE.booking_percentile);
+                let (live, _) = booking_at(Rule::BASE.booking_percentile);
                 let Some(host_cores) = cores.get(&job.host) else {
                     crate::fail!(
                         "{} ran on host {}, which the replay lacks",

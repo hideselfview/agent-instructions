@@ -439,7 +439,7 @@ pub fn ready(
     if booted {
         crate::output::note(format!("simulator {name} already booted"));
     } else {
-        boot(run, log, name, &udid)?;
+        boot(run, log, name, &udid, BOOT_FOR_LEASE)?;
     }
     Ok(Ok(udid))
 }
@@ -613,7 +613,7 @@ pub fn ready_as_it_is(
         .iter()
         .any(|device| device.udid == udid && device.booted)
     {
-        boot(run, log, name, &udid)?;
+        boot(run, log, name, &udid, BOOT_FOR_LEASE)?;
     }
     Ok(Ok(udid))
 }
@@ -667,34 +667,61 @@ pub fn booted(run: &mut dyn FnMut(&str, &str) -> Result<String>, log: &Log) -> R
 /// Boots the device <name>, whose id is <udid> and which is shut down, for
 /// the run that leased it, and returns once it has booted and its
 /// `launchd_sim` runs `NICE` below where it started, with <run> as for
-/// `ready`, writing the change to <log>.
-fn boot(
+/// `ready`, writing the change to <log> with <why>.
+pub fn boot(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
     log: &Log,
     name: &str,
     udid: &str,
+    why: &str,
 ) -> Result<()> {
     // The device's processes start under its `launchd_sim`, which launchd
     // starts, so they take its priority and not the step's: it runs
     // `NICE` below where it started (reservations.rs `NICE`; renice -n adds to
     // the current value), and the processes it starts later inherit that.
-    log.change(
-        Change::Boot,
-        (name, udid),
-        "the run leased it and found it shut down",
-        || {
-            run(
-                &format!(
-                    "xcrun simctl bootstatus {udid} -b && renice -n {} -p $(pgrep -f '[l]aunchd_sim.*'{udid})",
-                    crate::reservations::NICE,
-                    udid = sh_quote(udid)
-                ),
-                &format!("booting the simulator device {name}"),
-            )
-            .map(|_| ())
-        },
-    )
+    log.change(Change::Boot, (name, udid), why, || {
+        run(
+            &format!(
+                "xcrun simctl bootstatus {udid} -b && renice -n {} -p $(pgrep -f '[l]aunchd_sim.*'{udid})",
+                crate::reservations::NICE,
+                udid = sh_quote(udid)
+            ),
+            &format!("booting the simulator device {name}"),
+        )
+        .map(|_| ())
+    })
 }
+
+/// Ends every app that runs in the device <name>, whose id is <udid>, with
+/// <run> as for `ready`, when the step that ran in it ends: an app a step
+/// leaves running keeps the memory it used in the booted device, which stays
+/// booted for the next step. Each app of the device's `launchctl list` that
+/// runs (the labels `UIKitApplication:<bundle id>[...]`) goes to `simctl
+/// terminate`, so the device keeps only the simulator's own processes.
+pub fn terminate_apps(
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    name: &str,
+    udid: &str,
+) -> Result<()> {
+    let udid = sh_quote(udid);
+    // The list is read first, so a failed read fails the script, and each
+    // failed `terminate` makes the script fail after the others ran.
+    run(
+        &format!(
+            r#"apps=$(xcrun simctl spawn {udid} launchctl list) || exit 1
+failed=0
+for bundle in $(printf '%s\n' "$apps" | awk '$1 != "-" && $3 ~ /^UIKitApplication:/ {{print $3}}' | sed -E 's/^UIKitApplication:([^[]*).*/\1/'); do
+  xcrun simctl terminate {udid} "$bundle" || failed=1
+done
+exit $failed"#
+        ),
+        &format!("ending the apps that run in the simulator device {name}"),
+    )
+    .map(|_| ())
+}
+
+/// Why a run's lease boots a device it finds shut down.
+const BOOT_FOR_LEASE: &str = "the run leased it and found it shut down";
 
 /// Shuts down the device <name>, whose id is <udid>, because of <why>, with
 /// <run> as for `ready`, writing the change to <log>.

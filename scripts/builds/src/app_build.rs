@@ -27,7 +27,9 @@
 //!
 //! `--host <name>` on either form runs the build's steps on that host (`local`
 //! for this Mac): the lane's lock is one of that host's checkouts, and one is
-//! added there when the lane has none (lane_size.rs `ensure_on`).
+//! added there when the lane has none (lane_size.rs `ensure_on`). Under a
+//! rule that runs every app build on this Mac (reservations.rs
+//! `Rule::apps_on_this_mac`), any other `--host` fails.
 //!
 //! `--test <lane> <Class>` and `--shots <lane> <prefix>` (any number of each,
 //! in any order, after the steps) add, to the end of that lane's steps, the
@@ -722,8 +724,17 @@ fn capture_step(
 /// Where a lane's checkout must be to run all of <steps>, on the host the
 /// caller chose when it chose one: this Mac for the name of this Mac, else the
 /// host. Fails when a step the repo keeps on this Mac cannot run there.
-pub fn place_for(steps: &[Step], host: Option<&str>) -> Result<lock::Where> {
-    let required = place_of(steps);
+pub fn place_for(apps_here: bool, steps: &[Step], host: Option<&str>) -> Result<lock::Where> {
+    if apps_here
+        && let Some(name) = host
+        && name != crate::host::LOCAL
+    {
+        fail!(
+            "--host {name} is not this Mac: the live rule runs every app build only on this Mac (--host {} or none)",
+            crate::host::LOCAL
+        );
+    }
+    let required = place_of(apps_here, steps);
     let Some(name) = host else {
         return Ok(required);
     };
@@ -743,9 +754,10 @@ pub fn place_for(steps: &[Step], host: Option<&str>) -> Result<lock::Where> {
 }
 
 /// Where a lane's checkout must be to run all of <steps>: on this Mac when
-/// any of them runs only there, else anywhere.
-pub fn place_of(steps: &[Step]) -> lock::Where {
-    if steps.iter().any(|step| step.place == lock::Where::Here) {
+/// the rule runs every app build there (<apps_here>) or any of them runs only
+/// there, else anywhere.
+pub fn place_of(apps_here: bool, steps: &[Step]) -> lock::Where {
+    if apps_here || steps.iter().any(|step| step.place == lock::Where::Here) {
         lock::Where::Here
     } else {
         lock::Where::Anywhere
@@ -1018,6 +1030,11 @@ trait StepRunner {
         device_type: &str,
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>>;
 
+    /// Ends the apps that run in the simulator device <device>, whose id is
+    /// <udid>, on <host>'s record (as `ready_simulator`), once the step that
+    /// ran in it ends.
+    fn end_simulator_apps(&mut self, host: &str, device: &str, udid: &str) -> Result<()>;
+
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
     /// <simulator> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
@@ -1176,6 +1193,15 @@ impl StepRunner for LocalSteps<'_> {
         ready_here(self.system, &self.root, log, device, device_type)
     }
 
+    fn end_simulator_apps(&mut self, _host: &str, device: &str, udid: &str) -> Result<()> {
+        let system = self.system;
+        crate::simulator::terminate_apps(
+            &mut |script, what| crate::host::output_here(system, script, what),
+            device,
+            udid,
+        )
+    }
+
     /// A shots run compares with its before run, read where the cache holds
     /// it, takes the board pictures earlier runs drew from the cache's picture
     /// folder, and caches the findings it printed. While the shots program
@@ -1313,6 +1339,23 @@ impl StepRunner for RemoteSteps<'_, '_> {
             &root,
             device,
             device_type,
+        )
+    }
+
+    fn end_simulator_apps(&mut self, host: &str, device: &str, udid: &str) -> Result<()> {
+        let remote = &mut *self.remote;
+        if host != remote.host.name {
+            let system = remote.ssh().system().clone();
+            return crate::simulator::terminate_apps(
+                &mut |script, what| crate::host::output_here(&system, script, what),
+                device,
+                udid,
+            );
+        }
+        crate::simulator::terminate_apps(
+            &mut |script, what| remote.on_host(script, what),
+            device,
+            udid,
         )
     }
 
@@ -1508,6 +1551,19 @@ fn run_steps_with(
             &each,
             &overrun,
         );
+        // The device stays booted for the next step, so the step's apps end
+        // with it, and the device keeps only the simulator's own processes.
+        // A failure to end them leaves memory in a device that books a fixed
+        // share, so it is said and does not change the step's result.
+        if let Some((device, udid)) = &simulator
+            && let Err(error) = runner.end_simulator_apps(&reservation.host, device, udid)
+        {
+            note(format!(
+                "step {} could not end the apps in the simulator device {device}: {}",
+                step.name,
+                error.text()
+            ));
+        }
         // How well a test run ran, which its reader then says, and the limits
         // a `test-time` line sets for it.
         let tests = match &step.tests {
@@ -3205,9 +3261,10 @@ fn build_lane(
     }
     // A step the repo keeps on this Mac (`here` lines) keeps the build off
     // the hosts' checkouts.
-    let allowed = place_for(&steps, request.of.host)?;
+    let rule = crate::reservations::Rule::live(places)?;
+    let allowed = place_for(rule.apps_on_this_mac, &steps, request.of.host)?;
     if allowed == lock::Where::Here {
-        crate::worktree::ensure_local_app_checkout(tool, &ssh, repo, lane)?;
+        crate::worktree::ensure_local_app_checkout(tool, &ssh, (repo, lane), &rule)?;
     }
     // One build of a branch, and one of a commit, at a time in a lane: a
     // second build waits here, with no checkout and no place in the queue
@@ -3258,13 +3315,13 @@ fn build_lane(
         crate::lane_size::place_on_this_mac(
             tool,
             &ssh,
-            repo,
-            lane,
-            target_kib,
+            (repo, lane),
+            (&rule, target_kib),
             (reason, room, cleaning),
         )
     };
     let growth = lock::Growth {
+        rule,
         target_kib,
         here: Some(&here),
     };
@@ -3272,7 +3329,9 @@ fn build_lane(
     let Some(first) = steps.first() else {
         return Err(no_lane_steps(lane).into());
     };
-    let need = ask_of(first).need(places, repo, request.of.person)?.need;
+    let need = ask_of(first)
+        .need((places, &rule), repo, request.of.person)?
+        .need;
     let mut held = if windows == crate::host_display::Windows::default() {
         lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, (owner, need))?
     } else {

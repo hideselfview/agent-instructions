@@ -1496,6 +1496,7 @@ pub fn pick_host_for(
                 window,
                 ..Default::default()
             },
+            crate::reservations::Rule::live(places)?,
         ),
         (None, None),
         &|words| note(words),

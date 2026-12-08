@@ -445,6 +445,7 @@ fn a_build_that_runs_here_never_takes_a_checkout_on_a_host() {
         },
         Takes {
             allowed: Where::Here,
+            rule: crate::testing::live_rule(&places),
             windows: Default::default(),
             first: false,
             need: STEP,
@@ -471,6 +472,7 @@ fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
         let mut rooms = Rooms {
             places: &places,
             ssh,
+            rule: crate::testing::live_rule(&places),
             asked: HashMap::new(),
             fresh_for: None,
         };
@@ -601,7 +603,7 @@ fn a_build_that_draws_takes_a_host_whose_lid_is_closed_only_when_no_other_can_dr
         "demo",
         Lane::ANDROID,
         Where::Anywhere,
-        0,
+        crate::testing::bare_growth(&places),
         (
             None,
             STEP,
@@ -628,7 +630,7 @@ fn a_build_that_draws_takes_a_host_whose_lid_is_closed_only_when_no_other_can_dr
         "demo",
         Lane::ANDROID,
         Where::Anywhere,
-        0,
+        crate::testing::bare_growth(&places),
         (
             None,
             STEP,
@@ -657,7 +659,7 @@ fn a_build_that_draws_takes_this_macs_checkout_without_asking_about_a_lid() {
         "demo",
         Lane::ANDROID,
         Where::Anywhere,
-        0,
+        crate::testing::bare_growth(&places),
         (
             None,
             STEP,
@@ -687,7 +689,7 @@ fn a_build_that_draws_takes_a_host_with_its_lid_open_or_another_display() {
             "demo",
             Lane::ANDROID,
             Where::Anywhere,
-            0,
+            crate::testing::bare_growth(&places),
             (
                 None,
                 STEP,
@@ -848,7 +850,7 @@ mod owners {
             "demo",
             Lane::MAC,
             Where::Here,
-            0,
+            crate::testing::bare_growth(places),
             (owner, STEP),
         )
         .unwrap()
@@ -1002,7 +1004,7 @@ mod owners {
             "demo",
             Lane::MAC,
             Where::Here,
-            0,
+            crate::testing::bare_growth(&places),
             (Some(&agent), STEP),
         ) else {
             panic!("the record names a checkout the lane does not have");
@@ -1099,7 +1101,7 @@ mod owners {
         let queue = Queue::of(&places, "demo", Lane::MAC);
         assert_eq!(queue.pool_size().unwrap(), 1);
         // The agent's build holds a ticket, which asks the pool for nothing.
-        assert_eq!(queue.pool_tickets().unwrap(), 0);
+        assert_eq!(queue.pool_tickets(&Where::Anywhere).unwrap(), 0);
         held.release();
     }
 }
@@ -1120,7 +1122,7 @@ mod owner_fallbacks {
             "demo",
             Lane::ANDROID,
             Where::Anywhere,
-            0,
+            crate::testing::bare_growth(&places),
             (Some(&agent), STEP),
         )
         .unwrap();
@@ -1138,7 +1140,7 @@ mod owner_fallbacks {
             "demo",
             Lane::ANDROID,
             Where::Here,
-            0,
+            crate::testing::bare_growth(&places),
             (Some(&agent), STEP),
         )
         .unwrap();
@@ -1181,7 +1183,7 @@ mod owner_fallbacks {
             "demo",
             Lane::ANDROID,
             Where::Anywhere,
-            0,
+            crate::testing::bare_growth(&places),
             (Some(&agent), STEP),
         )
         .unwrap();
@@ -1205,7 +1207,7 @@ mod owner_fallbacks {
             "demo",
             Lane::ANDROID,
             Where::Anywhere,
-            0,
+            crate::testing::bare_growth(&places),
             (Some(&agent), STEP),
         )
         .unwrap();
@@ -1239,7 +1241,7 @@ mod owner_fallbacks {
                 "demo",
                 Lane::ANDROID,
                 Where::Anywhere,
-                0,
+                crate::testing::bare_growth(&places),
                 (Some(&agent), STEP),
             )
             .unwrap();
@@ -1277,7 +1279,7 @@ mod owner_fallbacks {
             "demo",
             Lane::ANDROID,
             Where::Anywhere,
-            0,
+            crate::testing::bare_growth(&places),
             (Some(&agent), STEP),
         )
         .unwrap();
@@ -1318,7 +1320,7 @@ mod owner_fallbacks {
             "demo",
             Lane::ANDROID,
             Where::Anywhere,
-            0,
+            crate::testing::bare_growth(&places),
             (Some(&agent), STEP),
         )
         .unwrap();
@@ -1466,7 +1468,9 @@ fn a_step_with_measured_runs_books_what_they_kept_busy() {
         things: crate::reservations::Things::default(),
     };
     use crate::reservations::Job;
-    let asked = ask(Job::Xcodebuild).need(&places, "demo", None).unwrap();
+    let asked = ask(Job::Xcodebuild)
+        .need((&places, &crate::testing::live_rule(&places)), "demo", None)
+        .unwrap();
     assert_eq!(
         (asked.booking.cores, asked.need.cores, asked.busy_at_most),
         (7, 7, Some(7))
@@ -1475,9 +1479,21 @@ fn a_step_with_measured_runs_books_what_they_kept_busy() {
     let person = Some(crate::reservations::Person {
         cores: std::num::NonZeroU32::new(8),
     });
-    let theirs = ask(Job::Xcodebuild).need(&places, "demo", person).unwrap();
+    let theirs = ask(Job::Xcodebuild)
+        .need(
+            (&places, &crate::testing::live_rule(&places)),
+            "demo",
+            person,
+        )
+        .unwrap();
     assert_eq!((theirs.booking.cores, theirs.busy_at_most), (8, None));
-    let in_simulator = ask(Job::Simulator).need(&places, "demo", person).unwrap();
+    let in_simulator = ask(Job::Simulator)
+        .need(
+            (&places, &crate::testing::live_rule(&places)),
+            "demo",
+            person,
+        )
+        .unwrap();
     assert_eq!(
         (in_simulator.booking.cores, in_simulator.need.cores),
         (7, 1)
@@ -1503,7 +1519,13 @@ fn a_step_of_the_persons_run_asks_for_the_runs_cores() {
         cores: std::num::NonZeroU32::new(8),
     });
     let cores = |job, person| {
-        let asked = ask(job).need(&places, "demo", person).unwrap();
+        let asked = ask(job)
+            .need(
+                (&places, &crate::testing::live_rule(&places)),
+                "demo",
+                person,
+            )
+            .unwrap();
         (asked.booking.cores, asked.need.cores)
     };
     use crate::reservations::Job;
@@ -1531,7 +1553,7 @@ fn a_build_that_drives_the_ui_takes_a_host_whose_automation_mode_asks_for_no_pas
             "demo",
             Lane::ANDROID,
             Where::Anywhere,
-            0,
+            crate::testing::bare_growth(&places),
             (None, STEP, drives_ui),
         )
         .unwrap()

@@ -525,9 +525,13 @@ incremental on in a profile, set profile.dev.incremental in Cargo.toml, never
 CARGO_INCREMENTAL=1.
 
 In a side worktree, `builds cargo` runs test, clippy, check, doc and nextest
-run|list on the host where it finishes first: the host that ran the checkout's
-last run of the same subcommand while that host has room, else the host with
-the most unreserved cores (CORES; another host before this Mac on a tie). It
+run|list on the host where it finishes first. Under the live rule (CORES,
+"The live rule"), it goes to m1 whenever m1 has the cores the run starts with
+and the memory it books, whichever host ran the checkout's last run, and to
+this Mac when m1 has not; under a rule without `cargo-m1`, it goes to the host
+that ran the checkout's last run of the same subcommand while that host has
+room, else the host with the most unreserved cores (another host before this
+Mac on a tie). It
 sends the checkout's HEAD plus its
 working tree (staged and unstaged edits, deletions and untracked files),
 prints the same output and exits with the same status. One line on stderr
@@ -681,11 +685,17 @@ only in main and in its app checkouts: worktrees, here or on another host,
 that builds hands to no agent, one or more per lane. A lane (mac, ios,
 android) is the part of a repo's app builds that shares no build output with
 the others, with its own app checkouts and queue, so a Mac build and an
-Android build never wait on each other. builds adds app checkouts while builds
-wait in a lane's queue, on the build host with the most unreserved cores
-(CORES), and of those with as many, the one with the most free disk left above
-the removal target (below); this Mac takes one only when no host can. No count
-of the checkouts a host keeps stops it from taking one. A build looks for room when it joins the
+Android build never wait on each other. Under the live rule (CORES, "The live
+rule") every app build runs only on this Mac: builds adds app checkouts on this
+Mac alone while builds wait in a lane's queue, gives the checkouts on another
+host no build, and `builds prune` removes them whatever the host's disk holds.
+A lane has at most as many checkouts as the rule counts for its platform
+(`checkouts-mac-N`, `checkouts-ios-N`, `checkouts-android-N`), the agents' own
+included. Under a rule without `apps-local`, builds adds a checkout on the
+build host with the most unreserved cores (CORES), and of those with as many,
+the one with the most free disk left above the removal target (below); this
+Mac takes one only when no host can. No count of the checkouts a host keeps
+stops it from taking one. A build looks for room when it joins the
 queue and again whenever a build's cores free up or a cleanup ends while it
 waits, so a lane adds a checkout when that room appears. builds adds a
 checkout on a host only when the host's free disk, less the size the new
@@ -702,14 +712,16 @@ by hand. Every side worktree builds host output only. A
 worktree's name says what it is: side-N for a side worktree, any other name
 for an app checkout.
 
-A build runs on a Mac where its first step starts: the cores the step books
-that no step has booked, and unbooked memory for the step and the things it
-uses (CORES).
+Under a rule without `apps-local`, a build runs on a Mac where its first step
+starts: the cores the step books that no step has booked, and unbooked memory
+for the step and the things it uses (CORES); under the live rule it runs on
+this Mac.
 Each agent's Claude Code session keeps one app checkout in each lane on each
 Mac it builds on, so each Mac keeps the agent's build output and every build
 there is incremental. Its first `builds app-build` in a lane, from a side
 worktree, takes a checkout from the lane's pool, and its later builds in the
-lane run without waiting in the queue. Both Macs take builds at once: a build
+lane run without waiting in the queue. Under a rule without `apps-local`, both
+Macs take builds at once: a build
 goes to the Mac with the most free cores where its first step starts, and to
 another Mac, such as m1, when it has as many as this Mac. There it runs in the agent's free checkout, or,
 when the agent keeps none on that Mac, in a free checkout of the pool that no
@@ -721,8 +733,9 @@ room, it waits in the agent's checkout on the Mac with the most room. When anoth
 next build says so. When the session ends, the checkout goes back to the pool, and a
 fresh agent that takes over the items takes a checkout of its own. A build
 from a folder that is no side worktree, such as the main checkout, or from a
-shell that no Claude Code session started, keeps none. A lane holds at most 4
-app checkouts and a host at most 6, the agents' own included: at the cap, a
+shell that no Claude Code session started, keeps none. A lane holds at most
+the app checkouts its rule counts for its platform (above; 4 under a rule with
+no `checkouts-` word), the agents' own included: at the cap, a
 build waits for a checkout to free. `builds queue` names each checkout's
 agent.
 
@@ -1273,14 +1286,19 @@ cargo, 2 GB for any other). Each warm thing books its own size on its host:
 a device that a job runs in books the most a device used while a step ran,
 and the Gradle and Kotlin daemons of builds book the most they used
 together, once while one of them runs or a job uses them. A device that no
-job runs in books what its processes use now, not its peak: builds counts
-that memory in its own and takes the rest of the memory in use from what it
-can book, so the device takes from that only what macOS counts it using,
-its compressed memory at its compressed size. The memory builds can book on
+job runs in books what the rule says (`idle-<N>m` books N MiB, which the live
+rule sets to 512; `idle-measured` books what its processes use now, not its
+peak: builds counts that memory in its own and takes the rest of the memory in
+use from what it can book, so the device takes from that only what macOS
+counts it using, its compressed memory at its compressed size). When a step
+that ran in a device ends, builds ends the apps that still run in it, so an
+idle device holds only the simulator's own processes. The memory builds can book on
 a host is its memory less what macOS and the person's own apps use now,
 which builds reads on the host each time a job looks for room, with each
-device's memory (`builds host memory-here`). A host where no job holds
-cores, and the person's job, start whatever the memory. builds finds a job's processes by its
+device's memory and the host's memory pressure (`builds host memory-here`).
+No job starts on a host whose memory pressure is not normal until it is normal
+again, the person's job and a job that takes back its own cores aside. A host
+where no job holds cores, and the person's job, start whatever the memory. builds finds a job's processes by its
 reservation, which the job's commands carry in `BUILDS_RESERVATION`. Every
 job runs 5 nice values below the process that started it, and the
 `launchd_sim` of each simulator device it boots too, so the control processes
@@ -1295,7 +1313,10 @@ person's own builds (run from a main checkout), then the builds of items
 placed first in the queue, then every other job. A job takes any host with
 room for it, even one that a job ahead of it waits for, unless that job has
 room there too.
-This Mac keeps its simulator devices booted while no job uses them, and shuts
+This Mac keeps its simulator devices booted while no job uses them. Under the
+live rule it keeps builds-1, -2 and -3 booted (`devices-3`): the builds daemon
+boots each one it finds shut down, at its start and at each round, and never
+shuts one down (`never-shut`). Under a rule with `shut-for-memory`, it shuts
 one down only for a job that waits for memory: when a waiting job has its cores
 and things on this Mac and would fit with the booted devices no job runs in
 shut down, each waiting simulator or shots step that can start on such a
@@ -1306,7 +1327,24 @@ stops a running job only for the person's job (below). `builds host
 list` shows each host's reserved and total cores, its booked and bookable
 memory, what holds them (each with the line, flag or measured runs that gave
 its cores, its memory and its things), each device no job runs in with what
-it books, and what waits.
+it books or that it is shut down, the memory pressure when it is not normal,
+and what waits.
+
+THE LIVE RULE. Live builds runs under one rule, the first line of the file
+`live-rule` beside the lists' folder, or this one when the file does not exist:
+
+  apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1
+
+`builds replay` (REPLAY) takes the same words, so the rule that a replay ranks
+first goes live by changing that one line. Each word sets one setting: where
+app builds run (`apps-local`, or `apps-anywhere`), where a cargo run prefers
+(`cargo-m1`, or `cargo-anywhere`), how many simulator devices this Mac keeps
+booted (`devices-N`), whether an idle device shuts down for a waiting job's
+memory (`never-shut` or `shut-for-memory`), what an idle device books
+(`idle-<N>m` or `idle-measured`), how many app checkouts a lane of a platform
+has (`checkouts-<mac|ios|android|web>-N`), and the booking levels and the line's
+rules that the replay's words set (p50 to p90, line, short and the rest).
+`before-2026-12-08` names the rule builds ran under before 2026-12-08.
 
 `builds app-build ... --person` and `builds cargo --person ...` mark one command
 as the person's, for each step it runs, until it ends; the dashboard's shots
@@ -1751,7 +1789,8 @@ replay gives: the share of its cores in use while work waited for it, the time
 its jobs waited, the time jobs waited for it by reason (cores, memory, windows,
 gradle, device, line, lock or paused, as builds records each wait), how much
 longer crowding made their CPU work take, how many idle simulator devices
-the line shut down there for a waiting job's memory, the longest wait of a job
+the line shut down there for a waiting job's memory (only a rule with
+`shut-for-memory` shuts any), the longest wait of a job
 it ran, and when its last job ended. builds
 reads each host's cores and memory now. A replay reads copies of the stores,
 which it moves to its own schema and deletes when it ends, and takes no use of
@@ -1761,8 +1800,11 @@ record.
 
   {replay}
       Replays the span under each rule that --rule names, or under live
-      alone. live is builds' rule today. Any other rule names changes to
-      it, joined with +: p50 to p90 books that percentile of each kind's
+      alone. live is the rule live builds runs under (CORES, "The live
+      rule"). Any other rule names changes to it, joined with +, as the
+      live rule's name does (`before-2026-12-08` is the rule before 2026-12-08;
+      devices-N, never-shut, shut-for-memory, idle-<N>m, idle-measured and
+      checkouts-<platform>-N set the settings CORES lists): p50 to p90 books that percentile of each kind's
       measured runs; line keeps a job off a host that a job ahead of it
       waits for, and no-line lets it take one; short starts a job whose
       tools take a core count on 2 or more free cores, up to its booking,
@@ -1774,11 +1816,13 @@ record.
       build, where a live build runs on the Mac where its first step
       starts); memfit-builds does that for app builds alone and sends a
       cargo run as live does; apps-local runs every app build on this Mac
-      alone; cargo-m1 sends a cargo run to a host other than this Mac
+      alone, and apps-anywhere runs it on the host it ran on in the record;
+      cargo-m1 sends a cargo run to a host other than this Mac
       whenever one has the cores it starts with and the memory it books,
       whichever host is warm, and to this Mac only when none has, except
-      the person's own run, which goes where it starts at once as under
-      live; apps-local does not join with memfit or memfit-builds;
+      the person's own run, which goes where it starts at once, and
+      cargo-anywhere sends it to the warm host; apps-local does not join
+      with memfit or memfit-builds (use apps-anywhere with them);
       tracks-cpu sets a running job's reservation to the cores it
       keeps busy, as its CPU changes. So p90+line+whole is builds' rule
       before 2026-12-07. Every rule replays on the same reading of the hosts, and a

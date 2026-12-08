@@ -54,6 +54,7 @@ pub fn cmd_lake(
     let Some(subcommand) = args.first() else {
         fail!("{}", crate::command::Command::Lake.usage_text());
     };
+    let rule = crate::reservations::Rule::live(&places)?;
     let booking = crate::app_config::booking_in(
         checkout.as_ref().map(|checkout| checkout.top.as_path()),
         "lake",
@@ -70,7 +71,7 @@ pub fn cmd_lake(
         Some(why) => {
             cargo_place::note_runs_here(named.as_deref(), &why);
             let held = crate::cargo_run::reserve_here(
-                &places,
+                (&places, rule),
                 &ssh,
                 standing,
                 (&what, worktree.as_deref()),
@@ -95,6 +96,7 @@ pub fn cmd_lake(
                 what: &what,
                 worktree: worktree.as_deref(),
                 booking: &booking,
+                rule,
             },
             &say,
         )?,
@@ -118,7 +120,7 @@ pub fn cmd_lake(
     if job.is_none() && remote {
         drop(reservation);
         reservation = crate::cargo_run::reserve_here(
-            &places,
+            (&places, rule),
             &ssh,
             standing,
             (&what, worktree.as_deref()),

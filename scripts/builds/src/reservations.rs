@@ -20,17 +20,19 @@
 //! reserve that macOS and the person's own apps use, which builds reads live
 //! on the host each time the job looks for room (host_room.rs). Each job
 //! books its kind's memory, each simulator device a job leases books a
-//! running device's size, each other device books what its processes use
-//! now (`HostNow::idle_memory`), and the Gradle daemons book a daemon's size each, as many
-//! as run or as jobs use them, whichever is more (`booked`). A host where no
-//! job holds cores takes a job whatever its memory: a job that waited there
-//! would wait while the host runs nothing. Each job's commands carry its
+//! running device's size, each other device books what the rule's
+//! `IdleDevice` says (`HostNow::idle_memory`), and the Gradle daemons book a
+//! daemon's size each, as many as run or as jobs use them, whichever is more
+//! (`booked`). A host whose memory pressure is not normal takes no job
+//! (`HostNow::pressure_normal`). A host where no job holds cores takes a job
+//! whatever its memory, while its pressure is normal: a job that waited
+//! there would wait while the host runs nothing. Each job's commands carry its
 //! reservation's id, by which the host finds its processes (job_signal.rs).
 //!
 //! The line's rule is one function, `decide`: it weighs what a job asks for
 //! (`Request`) against the ledger and what each of its hosts has now
 //! (`HostNow`), under a `Rule`, and takes the job's things through a `Taker`.
-//! `reserve` runs it on the live records under `Rule::LIVE` with the lock
+//! `reserve` runs it on the live records under `Rule::live` with the lock
 //! files of the build volume, and a replay runs it on simulated hosts
 //! (replay/sim.rs).
 //!
@@ -66,7 +68,7 @@
 //!
 //! Waiting jobs go by priority (`Priority`: the person's builds, then those of
 //! items placed first, then the rest), and within a priority in the order they
-//! began to wait, for each host (`HostNow::kept_by`). Under `Rule::LIVE`, a
+//! began to wait, for each host (`HostNow::kept_by`). Under `Rule::BASE`, a
 //! job ahead keeps a later job off a host only while it has room there itself
 //! and waits there for no thing another reservation holds that the later job
 //! does not use: jobs that fit start in line order, a job ahead that lacks
@@ -503,7 +505,7 @@ impl Need {
 }
 
 /// How the line admits jobs and what they book: builds' own rule
-/// (`Rule::LIVE`), or another that a replay tries against the recorded jobs
+/// (`Rule::live`), or another that a replay tries against the recorded jobs
 /// (replay/mod.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
@@ -524,13 +526,78 @@ pub struct Rule {
     /// keep busy, interval by interval, instead of keeping its booking: a
     /// replay alone runs it (replay/sim.rs).
     pub tracks_cpu: bool,
-    /// Whether every app build runs on this Mac alone: a replay alone tries
-    /// it (replay/record.rs `jobs`).
+    /// Whether every app build runs on this Mac alone: no app checkout is
+    /// added on a host, a host's checkouts take no build, and the prune
+    /// removes them (lock.rs `Where::Here`, lane_size.rs, prune.rs); a replay
+    /// runs the recorded builds here (replay/record.rs `jobs`).
     pub apps_on_this_mac: bool,
     /// Whether a cargo run goes to a host other than this Mac whenever one
     /// has room for it, whichever host is warm, and to this Mac only when no
     /// other has (`place`); a person's run goes where `bump` starts it.
     pub cargo_off_this_mac: bool,
+    /// How many of this Mac's simulator devices (`builds-1` on) builds keeps
+    /// booted: the builds daemon boots each it finds shut down
+    /// (simulator_lock.rs `boot_shut_down`). With 0, a device boots when a run
+    /// leases it.
+    pub devices_booted: usize,
+    /// Whether a job that waits only for memory that idle devices book has
+    /// an idle device of this Mac shut down (`HostNow::devices_to_shut_down`).
+    pub shuts_idle_devices: bool,
+    /// What a booted device no job runs in books (`IdleDevice`).
+    pub idle_device: IdleDevice,
+    /// The most app checkouts each lane has on this Mac (`LaneCaps`).
+    pub lane_checkouts: LaneCaps,
+}
+
+/// The most app checkouts a lane has, those that agents own included
+/// (lane_size.rs): the same for every lane of a platform. A checkout holds
+/// a built tree of 5 to 42 GiB, so the counts decide how much of this Mac's
+/// build volume the lanes' checkouts take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaneCaps {
+    pub mac: usize,
+    pub ios: usize,
+    pub android: usize,
+    /// A lane of the web platform.
+    pub web: usize,
+}
+
+impl LaneCaps {
+    /// The most checkouts <lane> has.
+    pub fn of(&self, lane: crate::lane::Lane) -> usize {
+        use boards::app_build::Platform;
+        match lane.platform() {
+            Platform::Mac => self.mac,
+            Platform::Ios => self.ios,
+            Platform::Android => self.android,
+            Platform::Web => self.web,
+        }
+    }
+
+    fn set(&mut self, platform: &str, count: usize) -> bool {
+        use boards::app_build::Platform;
+        match Platform::parse(platform) {
+            Some(Platform::Mac) => self.mac = count,
+            Some(Platform::Ios) => self.ios = count,
+            Some(Platform::Android) => self.android = count,
+            Some(Platform::Web) => self.web = count,
+            None => return false,
+        }
+        true
+    }
+}
+
+/// What a booted simulator device that no job runs in books on its host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdleDevice {
+    /// The memory its processes use now, which a job reads each time it
+    /// looks for room (`HostNow::idle_memory`).
+    Measured,
+    /// This many bytes, whatever its processes use. The person set 0.5 GB on
+    /// 2026-12-08: exact accounting is not the point, and memory must never
+    /// get badly overcommitted, which a host's memory pressure guards
+    /// (`HostNow::pressure_normal`).
+    Fixed(u64),
 }
 
 /// Which of the hosts with room for a job, past its preferred one, it goes
@@ -562,11 +629,24 @@ impl Placement {
 }
 
 impl Rule {
-    /// The rule every live job runs under: each job books the 80th
-    /// percentile of its measured runs, a job whose tools take a core count
-    /// starts on 2 free cores, and a job keeps off only a host where a job
-    /// ahead of it has room.
-    pub const LIVE: Rule = Rule {
+    /// The app checkouts a build may take under this rule: only those on this
+    /// Mac when every app build runs here, else any.
+    pub fn checkouts_usable(&self) -> crate::lock::Where {
+        if self.apps_on_this_mac {
+            crate::lock::Where::Here
+        } else {
+            crate::lock::Where::Anywhere
+        }
+    }
+
+    /// The rule that every word of a rule's name changes: each job books the
+    /// 80th percentile of its measured runs, a job whose tools take a core
+    /// count starts on 2 free cores, a job keeps off only a host where a job
+    /// ahead of it has room, app builds run on any host, a cargo run goes
+    /// where it is warm, builds boots a device when a run leases it, shuts an
+    /// idle device down for a waiting job's memory, and books an idle device
+    /// what its processes use: the rule builds ran under before 2026-12-08.
+    pub const BASE: Rule = Rule {
         line_keeps_hosts: false,
         starts_short_from: Some(2),
         booking_percentile: 80,
@@ -574,7 +654,137 @@ impl Rule {
         tracks_cpu: false,
         apps_on_this_mac: false,
         cargo_off_this_mac: false,
+        devices_booted: 0,
+        shuts_idle_devices: true,
+        idle_device: IdleDevice::Measured,
+        // On 2026-11-16, the busiest day recorded (85 android and 101 mac
+        // runs), 4 builds at once, waiting or building, covered 97% of the
+        // minutes the mac lane had any and 90% of the android lane's.
+        lane_checkouts: LaneCaps {
+            mac: 4,
+            ios: 4,
+            android: 4,
+            web: 4,
+        },
     };
+
+    /// The name of the rule live builds runs under when the file
+    /// `Places::live_rule_file` does not exist: every app build on this Mac,
+    /// a cargo run on m1 whenever it has room, the 3 devices booted and
+    /// never shut down, and an idle device booking 0.5 GB.
+    pub const DEFAULT_NAME: &'static str = "apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1";
+
+    /// The rule that <name> names: `BASE` with each word of the name, joined
+    /// with `+`, applied in order (`change`).
+    pub fn named(name: &str) -> Result<Rule> {
+        Rule::BASE.changed_by(name)
+    }
+
+    /// The rule live builds runs under: the rule the first line of
+    /// `Places::live_rule_file` names, else `DEFAULT_NAME`'s. A file that
+    /// names no rule fails, naming the file.
+    pub fn live(places: &Places) -> Result<Rule> {
+        let file = places.live_rule_file();
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) if crate::fail::gone(&error) => Rule::DEFAULT_NAME.to_string(),
+            Err(error) => fail!("reading {}: {error}", file.display()),
+        };
+        let name = text.lines().next().unwrap_or("").trim();
+        Rule::named(name).map_err(|error| {
+            crate::fail::Fail::Message(format!("{}: {}", file.display(), error.text()))
+        })
+    }
+
+    /// This rule with the words of <changes>, joined with `+`, applied in
+    /// order:
+    ///   `p50` to `p90`: each job books that percentile of its kind's
+    ///   measured runs; `line` and `no-line`: a job keeps off a host that a
+    ///   job ahead of it waits for, or does not; `short` and `whole`: a job
+    ///   whose tools take a core count starts on 2 or more of the free
+    ///   cores, or waits for all it books; `share`, `memfit` and
+    ///   `memfit-builds`: where a job goes (`Placement`); `tracks-cpu`: a
+    ///   running job's reservation follows the cores it keeps busy;
+    ///   `apps-local` and `apps-anywhere`, `cargo-m1` and `cargo-anywhere`:
+    ///   where app builds run and where a cargo run prefers (`Rule`);
+    ///   `devices-N`: builds keeps N devices booted; `never-shut` and
+    ///   `shut-for-memory`: an idle device never shuts down, or shuts down
+    ///   for a waiting job's memory; `idle-<N>m` and `idle-measured`: a
+    ///   booted idle device books N MiB, or what its processes use;
+    ///   `checkouts-<platform>-N`: a lane of the platform (mac, ios, android
+    ///   or web) has at most N app checkouts; `before-2026-12-08`: the settings
+    ///   that the rule of 2026-12-08 changed, as `BASE` has them. `memfit` and `memfit-builds` place app builds on a host, so
+    ///   they do not join with `apps-local`.
+    pub fn changed_by(mut self, changes: &str) -> Result<Rule> {
+        for word in changes.split('+') {
+            self.change(word)?;
+        }
+        if self.apps_on_this_mac && self.placement.places_builds_by_memory() {
+            fail!(
+                "a rule with apps-local runs every app build on this Mac, and memfit places app builds on a host: they do not join"
+            );
+        }
+        Ok(self)
+    }
+
+    fn change(&mut self, word: &str) -> Result<()> {
+        match word {
+            "line" => self.line_keeps_hosts = true,
+            "no-line" => self.line_keeps_hosts = false,
+            "short" => self.starts_short_from = Some(2),
+            "whole" => self.starts_short_from = None,
+            "share" => self.placement = Placement::MostFreeShare,
+            "memfit-builds" => self.placement = Placement::BuildsMostMemoryLeft,
+            "memfit" => self.placement = Placement::MostMemoryLeft,
+            "tracks-cpu" => self.tracks_cpu = true,
+            "apps-local" => self.apps_on_this_mac = true,
+            "apps-anywhere" => self.apps_on_this_mac = false,
+            "cargo-m1" => self.cargo_off_this_mac = true,
+            "cargo-anywhere" => self.cargo_off_this_mac = false,
+            "never-shut" => self.shuts_idle_devices = false,
+            "shut-for-memory" => self.shuts_idle_devices = true,
+            "idle-measured" => self.idle_device = IdleDevice::Measured,
+            "before-2026-12-08" => {
+                self.apps_on_this_mac = false;
+                self.cargo_off_this_mac = false;
+                self.devices_booted = 0;
+                self.shuts_idle_devices = true;
+                self.idle_device = IdleDevice::Measured;
+                self.lane_checkouts = Rule::BASE.lane_checkouts;
+            }
+            _ => {
+                let number = |digits: &str| digits.parse::<usize>().ok();
+                if let Some(percentile) = word
+                    .strip_prefix('p')
+                    .and_then(number)
+                    .filter(|percentile| (50..=90).contains(percentile))
+                {
+                    self.booking_percentile = percentile;
+                } else if let Some(count) = word.strip_prefix("devices-").and_then(number) {
+                    self.devices_booted = count;
+                } else if let Some(mib) = word
+                    .strip_prefix("idle-")
+                    .and_then(|rest| rest.strip_suffix('m'))
+                    .and_then(number)
+                {
+                    self.idle_device = IdleDevice::Fixed(mib as u64 * (1 << 20));
+                } else if word
+                    .strip_prefix("checkouts-")
+                    .and_then(|rest| rest.rsplit_once('-'))
+                    .and_then(|(platform, count)| Some((platform, number(count)?)))
+                    .is_some_and(|(platform, count)| {
+                        count >= 1 && self.lane_checkouts.set(platform, count)
+                    })
+                {
+                } else {
+                    fail!(
+                        "a rule's name is words joined with +: p50 to p90, line, no-line, short, whole, share, memfit, memfit-builds, tracks-cpu, apps-local, apps-anywhere, cargo-m1, cargo-anywhere, devices-<N>, never-shut, shut-for-memory, idle-<N>m, idle-measured, checkouts-<mac|ios|android|web>-<N>, before-2026-12-08; not {word:?}"
+                    )
+                }
+            }
+        }
+        Ok(())
+    }
 
     /// The fewest cores a job that asks for <need> and <asked> cores of a
     /// host starts with there.
@@ -651,6 +861,7 @@ pub struct Request<'a> {
 
 /// What a live job asks for: its request, what names it, and how builds
 /// reaches its hosts.
+#[derive(Clone, Copy)]
 pub struct Ask<'a> {
     pub request: Request<'a>,
     /// What the job is, for a line that names who holds or waits for cores:
@@ -666,6 +877,9 @@ pub struct Ask<'a> {
     /// (`HostMemory::of`), which the job reads again each time it looks for
     /// room.
     pub memory_of: &'a (dyn Fn(&str) -> Result<HostMemory> + Sync),
+    /// The live rule the job read when its ask started, which it keeps while
+    /// it waits.
+    pub rule: Rule,
     /// What stops and continues the processes of a job on the host of each
     /// name in <hosts>.
     pub stopper: &'a (dyn Fn(&str) -> Arc<dyn Stopper> + Sync),
@@ -987,7 +1201,7 @@ impl WaitClock {
 /// kind <job>, waiting in line while it has too few cores unreserved or too
 /// little memory unbooked.
 pub fn reserve_here_as(
-    places: &Places,
+    (places, rule): (&Places, Rule),
     ssh: &crate::host::Ssh,
     (job, memory): (Job, u64),
     standing: Standing,
@@ -1018,6 +1232,7 @@ pub fn reserve_here_as(
             worktree,
             shows_windows_alone: None,
             memory_of: &|_| HostMemory::of(places, ssh, &local),
+            rule,
             stopper: &|_| crate::job_signal::Over::on(places, ssh, &local),
             shut_down: &|shut| crate::simulator_lock::shut_down_idle(places, ssh, &local, shut),
         },
@@ -1920,6 +2135,7 @@ impl Lent {
             worktree: held.worktree.as_deref(),
             shows_windows_alone: None,
             memory_of,
+            rule: Rule::live(places)?,
             stopper,
             shut_down,
         };
@@ -2245,18 +2461,21 @@ pub(crate) struct HostNow<'a> {
     /// that builds has not seen yet, such as one created since its last
     /// reading.
     unseen_memory: u64,
+    /// How many devices those are.
+    unseen_devices: usize,
     rule: Rule,
 }
 
 impl<'a> HostNow<'a> {
-    /// What <host> has now, with <memory>, given <ledger>, under the live
-    /// rule: the devices builds last saw there, each with what its
+    /// What <host> has now, with <memory>, given <ledger>, under <rule>, which
+    /// the caller read once (`Rule::live`): the devices builds last saw there, each with what its
     /// processes use now and when a run last used it.
     fn of(
         places: &Places,
         host: &'a Capacity,
         ledger: &'a Ledger,
         memory: HostMemory,
+        rule: Rule,
     ) -> Result<HostNow<'a>> {
         let seen = crate::simulator_log::last_seen(places, &host.host)?;
         let measured = &memory.measured.devices;
@@ -2280,28 +2499,28 @@ impl<'a> HostNow<'a> {
                 })
             })
             .collect::<Result<_>>()?;
-        let unseen_memory = measured
+        let unseen: Vec<u64> = measured
             .iter()
             .filter(|(id, _)| !seen.iter().any(|device| device.ids.contains(id)))
-            .map(|(_, bytes)| bytes)
-            .sum();
+            .map(|(_, bytes)| *bytes)
+            .collect();
         Ok(HostNow::new(
             host,
             ledger,
             memory,
-            (devices, unseen_memory),
-            Rule::LIVE,
+            (devices, unseen.iter().sum(), unseen.len()),
+            rule,
         ))
     }
 
     /// What <host> has with <memory>, given <ledger>, with the devices of
-    /// builds there and the memory of those builds has not seen
-    /// (<devices>), under <rule>.
+    /// builds there, the memory of those builds has not seen and how many
+    /// they are (<devices>), under <rule>.
     pub(crate) fn new(
         host: &'a Capacity,
         ledger: &'a Ledger,
         memory: HostMemory,
-        (devices, unseen_memory): (Vec<DeviceNow>, u64),
+        (devices, unseen_memory, unseen_devices): (Vec<DeviceNow>, u64, usize),
         rule: Rule,
     ) -> HostNow<'a> {
         let held: Vec<&Held> = ledger
@@ -2318,6 +2537,7 @@ impl<'a> HostNow<'a> {
             held,
             devices,
             unseen_memory,
+            unseen_devices,
             memory,
             rule,
         }
@@ -2413,8 +2633,9 @@ impl<'a> HostNow<'a> {
             }
     }
 
-    /// The memory that the devices no job runs in, all but <running>, book:
-    /// what their processes use now, measured while no step holds them.
+    /// The memory that the devices no job runs in, all but <running>, book,
+    /// by the rule's `IdleDevice`: the fixed share of each booted one, or what
+    /// the processes of each use now, measured while no step holds them.
     ///
     /// The person's rule (decision 1219): "an idle device books the memory
     /// it really uses once macOS compresses it (about 5 GB), not its peak".
@@ -2432,16 +2653,30 @@ impl<'a> HostNow<'a> {
         self.idle_devices(running)
             .map(|(_, bytes)| bytes)
             .sum::<u64>()
-            + self.unseen_memory
+            + match self.rule.idle_device {
+                IdleDevice::Measured => self.unseen_memory,
+                IdleDevice::Fixed(bytes) => bytes * self.unseen_devices as u64,
+            }
     }
 
-    /// The devices builds has seen whose processes run and that no job runs
-    /// in, all but <running>, each with what its processes use now.
+    /// The devices builds has seen that book memory and that no job runs in,
+    /// all but <running>, each with what it books: its fixed share when it
+    /// is booted, or what its processes use now.
     fn idle_devices<'b>(&'b self, running: &'b [&str]) -> impl Iterator<Item = (&'b str, u64)> {
         self.devices
             .iter()
             .filter(|device| !running.contains(&device.name.as_str()))
-            .filter_map(|device| Some((device.name.as_str(), device.memory?)))
+            .filter_map(|device| Some((device.name.as_str(), self.idle_booking(device)?)))
+    }
+
+    /// What <device> books while no job runs in it under the rule: its fixed
+    /// share when it is booted, or what its processes use now. None when it
+    /// books nothing.
+    fn idle_booking(&self, device: &DeviceNow) -> Option<u64> {
+        match self.rule.idle_device {
+            IdleDevice::Measured => device.memory,
+            IdleDevice::Fixed(bytes) => device.booted.then_some(bytes),
+        }
     }
 
     /// The devices the reservations there run in.
@@ -2460,21 +2695,29 @@ impl<'a> HostNow<'a> {
         !self.busy || self.booked(&[load]) <= self.memory.measured.bookable()
     }
 
+    /// Whether the host's memory pressure is normal, which a job needs to
+    /// start there: no job starts on a host whose pressure left normal, until
+    /// it is normal again.
+    fn pressure_normal(&self) -> bool {
+        self.memory.measured.pressure == crate::host_memory::Pressure::Normal
+    }
+
     /// Whether the memory of <request>'s job, which runs in <devices>, fits
     /// there (`memory_fits`).
     pub(crate) fn memory_fits_with(&self, request: &Request, devices: &[String]) -> bool {
-        self.memory_fits(Load {
-            memory: request.memory,
-            devices,
-            gradle: request.things.gradle,
-        })
+        self.pressure_normal()
+            && self.memory_fits(Load {
+                memory: request.memory,
+                devices,
+                gradle: request.things.gradle,
+            })
     }
 
     /// Whether a job that asks for <need> and whose processes and things
     /// book <load> has room: the host has the cores it starts with
     /// unreserved (`least`) and the memory (`memory_fits`).
     fn fits(&self, need: Need, load: Load) -> bool {
-        self.free >= self.least(need) && self.memory_fits(load)
+        self.free >= self.least(need) && self.pressure_normal() && self.memory_fits(load)
     }
 
     /// Whether a job that asks for <need> has room there now: `fits`, with
@@ -2635,9 +2878,10 @@ impl<'a> HostNow<'a> {
 
     /// Whether the host keeps its idle devices booted and shuts one down
     /// only for a waiting job's memory: this Mac (simulator_lock.rs
-    /// `stops_idle_devices`).
+    /// `stops_idle_devices`), under a rule that shuts idle devices down
+    /// (`Rule::shuts_idle_devices`).
     fn yields_idle_devices(&self) -> bool {
-        !crate::simulator_lock::stops_idle_devices(&self.host.host)
+        self.rule.shuts_idle_devices && !crate::simulator_lock::stops_idle_devices(&self.host.host)
     }
 
     /// The device a job in the simulator would take there when it is a
@@ -2681,8 +2925,8 @@ impl<'a> HostNow<'a> {
     /// (`yields_idle_devices`), the job has the cores it starts with and
     /// none of its things is held against it (`waits_for`), its memory does
     /// not fit, and it might fit with the devices it could have shut down
-    /// (`idle_to_shut_down`) gone: it would fit if they freed all their
-    /// processes' footprint. A shutdown frees only what the device adds to
+    /// (`idle_to_shut_down`) gone: it would fit if they freed what the rule
+    /// books for each (`idle_booking`). A shutdown frees only what the device adds to
     /// the memory in use, its compressed pages at their compressed size, and
     /// the bookable memory falls by the rest (`idle_memory`), which no
     /// reading tells apart for one device before it shuts down; so the job
@@ -2703,7 +2947,7 @@ impl<'a> HostNow<'a> {
         let freed: u64 = self
             .idle_to_shut_down(need)
             .iter()
-            .filter_map(|device| device.memory)
+            .filter_map(|device| self.idle_booking(device))
             .sum();
         freed > 0 && self.booked(&[load]).saturating_sub(freed) <= self.memory.measured.bookable()
     }
@@ -2802,7 +3046,8 @@ pub(crate) trait Taker {
     /// Takes on <now>'s host the things of <request>: the windows with its
     /// access, the Gradle daemons shared, and the first device of
     /// `HostNow::devices_to_try` that it can lease, then checks the memory
-    /// with that device (`HostNow::memory_fits`) when <memory> says so.
+    /// and the memory pressure with that device (`HostNow::memory_fits_with`)
+    /// when <memory> says so.
     fn take(
         &mut self,
         request: &Request,
@@ -3127,7 +3372,7 @@ fn place<T: Taker>(
             off(now),
             // A cargo run that goes off this Mac goes there whichever host
             // is warm.
-            !whole(now) && !now.rule.cargo_off_this_mac,
+            !(whole(now) || now.rule.cargo_off_this_mac && request.job == Job::Cargo),
             std::cmp::Reverse(now.room(request)),
         )
     });
@@ -3833,6 +4078,7 @@ fn reserve_stopping_within<C: Claim>(
     let mut noted_leases = std::collections::BTreeSet::new();
     let mut clock = WaitClock::default();
     loop {
+        let rule = ask.rule;
         let memories = read_memories(ask)?;
         let alone = host_left_free_now(places, ask)?;
         // Read for a job that may book more than it asks for alone.
@@ -3870,7 +4116,7 @@ fn reserve_stopping_within<C: Claim>(
                     .get(&host.host)
                     .expect("`read_memories` reads every host of the ask")
                     .clone();
-                now.push(HostNow::of(places, host, &ledger, memory)?);
+                now.push(HostNow::of(places, host, &ledger, memory, rule)?);
             }
             // Read under the ledger's lock, which `pause::set` takes too, so
             // a job that waits in line when builds is paused books nothing.
@@ -4278,7 +4524,7 @@ pub fn room(
     places: &Places,
     ssh: &crate::host::Ssh,
     host: &crate::host::Host,
-    cores: u32,
+    (cores, rule): (u32, &Rule),
     need: Need,
 ) -> Result<Room> {
     let memory = HostMemory::of(places, ssh, host)?;
@@ -4287,7 +4533,7 @@ pub fn room(
         cores,
     };
     let ledger = read(places)?;
-    let now = HostNow::of(places, &capacity, &ledger, memory)?;
+    let now = HostNow::of(places, &capacity, &ledger, memory, *rule)?;
     Ok(Room {
         free: now.free,
         unbooked: now
@@ -4312,11 +4558,14 @@ struct Shown<'a> {
 struct MemoryShown {
     booked: u64,
     bookable: u64,
-    /// Each device no job runs in whose processes run, with what they use
-    /// now.
+    /// Each device no job runs in that books memory, with what it books.
     idle: Vec<(String, u64)>,
+    /// The devices no job runs in that are shut down.
+    shut: Vec<String>,
     /// The memory of the devices builds has not seen yet.
     unseen: u64,
+    /// The memory pressure level the host read.
+    pressure: crate::host_memory::Pressure,
 }
 
 impl<'a> Shown<'a> {
@@ -4331,7 +4580,14 @@ impl<'a> Shown<'a> {
                     .idle_devices(&running)
                     .map(|(name, bytes)| (name.to_string(), bytes))
                     .collect(),
+                shut: now
+                    .devices
+                    .iter()
+                    .filter(|device| !device.booted && !running.contains(&device.name.as_str()))
+                    .map(|device| device.name.clone())
+                    .collect(),
                 unseen: now.unseen_memory,
+                pressure: now.memory.measured.pressure,
             }),
         }
     }
@@ -4406,12 +4662,21 @@ fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
                         .map(|(name, bytes)| {
                             format!("{name}: idle, {}", crate::text::human_bytes(*bytes))
                         })
+                        .chain(memory.shut.iter().map(|name| format!("{name}: shut down")))
                         .chain((memory.unseen > 0).then(|| {
                             format!(
                                 "devices builds has not seen yet: {}",
                                 crate::text::human_bytes(memory.unseen)
                             )
                         }))
+                        .chain(
+                            (memory.pressure != crate::host_memory::Pressure::Normal).then(|| {
+                                format!(
+                                    "memory pressure {}: no job starts here until it is normal",
+                                    memory.pressure.word()
+                                )
+                            }),
+                        )
                 }))
                 .collect();
             format!(
@@ -4456,13 +4721,16 @@ pub fn lines(
     } else {
         Ledger::default()
     };
+    let rule = Rule::live(places)?;
     let memories = crate::checkout::parallel_map(hosts, |host| memory_of(&host.host));
     let mut lines = Vec::new();
     for (host, memory) in hosts.iter().zip(memories) {
         let mut line = match memory {
             Ok(memory) => describe(
                 &ledger,
-                &[Shown::of(&HostNow::of(places, host, &ledger, memory)?)],
+                &[Shown::of(&HostNow::of(
+                    places, host, &ledger, memory, rule,
+                )?)],
             ),
             Err(error) => format!(
                 "{}, and its memory did not read: {}",

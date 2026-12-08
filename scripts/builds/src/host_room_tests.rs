@@ -1,4 +1,5 @@
 use super::*;
+use crate::host_memory::Pressure;
 
 const GB: u64 = 1 << 30;
 
@@ -13,6 +14,7 @@ fn the_printed_lines_read_back() {
             ("UDID-1".to_string(), 11 * GB),
             ("UDID-2".to_string(), 5 * GB),
         ]),
+        pressure: Pressure::Warning,
     };
     assert_eq!(Measured::parse(&measured.lines()).unwrap(), measured);
     let none = Measured {
@@ -26,12 +28,12 @@ fn the_printed_lines_read_back() {
 #[test]
 fn lines_without_a_number_fail() {
     let said =
-        Measured::parse("memory_total=1\nmemory_reserve=x\ngradle_running=0\ndevice_memory=\n")
+        Measured::parse("memory_total=1\nmemory_reserve=x\ngradle_running=0\ndevice_memory=\nmemory_pressure_level=1\n")
             .unwrap_err()
             .text();
     assert!(said.contains("memory_reserve"), "{said}");
     let said = Measured::parse(
-        "memory_total=1\nmemory_reserve=1\ngradle_running=0\ndevice_memory=UDID-1:x\n",
+        "memory_total=1\nmemory_reserve=1\ngradle_running=0\ndevice_memory=UDID-1:x\nmemory_pressure_level=1\n",
     )
     .unwrap_err()
     .text();
@@ -46,6 +48,7 @@ fn the_bookable_memory_is_the_total_less_the_reserve() {
         reserve: 20 * GB,
         gradle_running: false,
         devices: BTreeMap::new(),
+        pressure: Pressure::Normal,
     };
     assert_eq!(measured.bookable(), 44 * GB);
 }

@@ -83,6 +83,8 @@ fn window(
             what,
             worktree: None,
             shows_windows_alone: None,
+            rule: crate::reservations::Rule::named(crate::reservations::Rule::DEFAULT_NAME)
+                .unwrap(),
             memory_of: &|_| {
                 Ok(crate::reservations::HostMemory {
                     measured: crate::host_room::Measured {
@@ -90,6 +92,7 @@ fn window(
                         reserve: 0,
                         gradle_running: false,
                         devices: Default::default(),
+                        pressure: crate::host_memory::Pressure::Normal,
                     },
                     warm: crate::bookings::Warm::default(),
                     keeps_simulators: true,
@@ -424,7 +427,7 @@ fn health_names_a_window_step_that_a_closed_lid_holds() {
         "demo",
         Lane::MAC,
         Where::Anywhere,
-        0,
+        crate::testing::bare_growth(&places),
         (
             None,
             crate::reservations::Need::default(),
@@ -590,7 +593,7 @@ fn a_window_step_leaves_a_host_that_cannot_show_windows_for_one_that_can() {
         "demo",
         Lane::MAC,
         Where::Anywhere,
-        0,
+        crate::testing::bare_growth(&places),
         (
             None,
             crate::reservations::Need::default(),
@@ -637,7 +640,7 @@ fn a_window_step_stays_when_no_other_host_can_show_windows() {
         "demo",
         Lane::MAC,
         Where::Anywhere,
-        0,
+        crate::testing::bare_growth(&places),
         (
             None,
             crate::reservations::Need::default(),
@@ -679,7 +682,7 @@ fn a_window_step_stays_when_the_other_host_has_no_free_checkout() {
         "demo",
         Lane::MAC,
         Where::Anywhere,
-        0,
+        crate::testing::bare_growth(&places),
         (
             None,
             crate::reservations::Need::default(),
@@ -761,7 +764,7 @@ fn a_build_that_waits_for_windows_ends_for_an_install_that_changes_the_format() 
         "demo",
         Lane::MAC,
         Where::Anywhere,
-        0,
+        crate::testing::bare_growth(&places),
         (
             None,
             crate::reservations::Need::default(),

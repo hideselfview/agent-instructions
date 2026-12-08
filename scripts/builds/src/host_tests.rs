@@ -41,7 +41,7 @@ use std::path::Path;
 #[test]
 fn reads_what_a_host_prints() {
     let probe = parse_probe(
-        "os=Linux\narch=x86_64\ncores=10\nload=1.50 1.20 1.10 \ncpu_used_percent=10\nfree_kib=447000000\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=12.50\nmemory_pressure_level=2\nprocs=300\nmax_procs=8000\n",
+        "os=Linux\narch=x86_64\ncores=10\nload=1.50 1.20 1.10 \ncpu_used_percent=10\nfree_kib=447000000\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=12.50\nprocs=300\nmax_procs=8000\n",
     )
     .unwrap();
     assert_eq!(
@@ -58,7 +58,7 @@ fn reads_what_a_host_prints() {
                 free_percent: 61,
                 total_bytes: 16_000_000_000,
                 swap_used_mib: 12.5,
-                pressure: Pressure::Warning,
+                pressure: Pressure::Normal,
             },
             git_fails: None,
             nextest: crate::cargo_program::Has::Nothing,

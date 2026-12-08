@@ -1,10 +1,11 @@
 use super::*;
+use crate::host_platform::Os;
 use crate::testing::Scratch;
 
 #[test]
 fn reads_the_lines_the_script_prints() {
     let memory =
-        Memory::parse("memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=12.50\nmemory_pressure_level=2\n")
+        Memory::parse("memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=12.50\nmemory_pressure_level=2\n", Os::Mac)
             .unwrap();
     assert_eq!(
         memory,
@@ -28,7 +29,7 @@ macro_rules! fails_to_parse {
         $(
             #[test]
             fn $name() {
-                assert!(Memory::parse($text).is_err(), "{:?}", $text);
+                assert!(Memory::parse($text, Os::Mac).is_err(), "{:?}", $text);
             }
         )*
     };
@@ -39,8 +40,6 @@ fails_to_parse! {
         "swap_used_mib=0\nmemory_pressure_level=1\n",
     an_answer_with_no_swap_fails:
         "memory_free_percent=61\nmemory_bytes=16000000000\nmemory_pressure_level=1\n",
-    an_answer_with_no_pressure_level_fails:
-        "memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\n",
     an_empty_pressure_level_fails:
         "memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=\n",
     an_empty_free_share_fails:
@@ -49,6 +48,44 @@ fails_to_parse! {
         "memory_free_percent=61\nswap_used_mib=0\nmemory_pressure_level=1\n",
     an_empty_swap_fails:
         "memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=\nmemory_pressure_level=1\n",
+}
+
+/// A Linux answer has no pressure level, so it is judged from the free share:
+/// warning under 10% and critical under 5%.
+fn linux_pressure_at(free: u32) -> Pressure {
+    Memory::parse(
+        &format!("memory_free_percent={free}\nmemory_bytes=16000000000\nswap_used_mib=0\n"),
+        Os::Linux,
+    )
+    .unwrap()
+    .pressure
+}
+
+#[test]
+fn linux_at_61_percent_free_is_normal() {
+    assert_eq!(linux_pressure_at(61), Pressure::Normal);
+}
+
+#[test]
+fn linux_at_9_percent_free_is_warning() {
+    assert_eq!(linux_pressure_at(9), Pressure::Warning);
+}
+
+#[test]
+fn linux_at_4_percent_free_is_critical() {
+    assert_eq!(linux_pressure_at(4), Pressure::Critical);
+}
+
+/// A macOS answer with no kernel pressure level fails.
+#[test]
+fn a_macos_answer_with_no_pressure_level_fails() {
+    assert!(
+        Memory::parse(
+            "memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\n",
+            Os::Mac
+        )
+        .is_err()
+    );
 }
 
 /// The script turns the unit of `vm.swapusage` into MiB, and reads the
@@ -99,7 +136,7 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
                 "case \"$2\" in kern.*) echo 4;; hw.*) echo 16000000000;; *) echo '{swap}';; esac"
             ),
         );
-        let memory = Memory::parse(&run()).unwrap();
+        let memory = Memory::parse(&run(), Os::Mac).unwrap();
         assert_eq!(memory.free_percent, 37);
         assert_eq!(memory.total_bytes, 16_000_000_000);
         assert_eq!(memory.pressure, Pressure::Critical);
@@ -111,7 +148,7 @@ fn the_script_reads_memory_pressure_and_swap_in_any_unit() {
 /// value, so health says the host's answer cannot be read.
 #[test]
 fn an_unknown_pressure_level_fails_naming_the_value() {
-    let fault = Memory::parse("memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=3\n")
+    let fault = Memory::parse("memory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\nmemory_pressure_level=3\n", Os::Mac)
         .unwrap_err()
         .text();
     assert!(fault.contains("\"3\""), "{fault}");

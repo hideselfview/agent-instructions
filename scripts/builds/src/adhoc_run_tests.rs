@@ -60,7 +60,12 @@ fn a_command_is_named_for_its_program_unless_named() {
 fn a_job_books_its_stated_cores_and_memory() {
     let scratch = Scratch::new("run-stated");
     let places = scratch.places();
-    let weight = weight(&places, "solver", flags(Some(4), Some(2048 * MB))).unwrap();
+    let weight = weight(
+        (&places, &crate::testing::live_rule(&places)),
+        "solver",
+        flags(Some(4), Some(2048 * MB)),
+    )
+    .unwrap();
     assert_eq!(weight.booking.cores, 4);
     assert_eq!(weight.memory, 2048 * MB);
 }
@@ -75,12 +80,22 @@ fn a_job_books_what_its_name_measured() {
     record(&path, "solver", 100, &used(6_000, 2_000, 900 * MB)).unwrap();
     record(&path, "solver", 200, &used(5_900, 2_000, 1500 * MB)).unwrap();
     record(&path, "other", 300, &used(60_000, 1_000, 9000 * MB)).unwrap();
-    let weight = weight(&places, "solver", flags(None, None)).unwrap();
+    let weight = weight(
+        (&places, &crate::testing::live_rule(&places)),
+        "solver",
+        flags(None, None),
+    )
+    .unwrap();
     assert_eq!(weight.booking.cores, 3);
     assert_eq!(weight.memory, 1500 * MB);
     assert_eq!(weight.booking.from, "2 measured runs of solver");
     // A flag outranks the measured number for its own figure only.
-    let weight = super::weight(&places, "solver", flags(Some(1), None)).unwrap();
+    let weight = super::weight(
+        (&places, &crate::testing::live_rule(&places)),
+        "solver",
+        flags(Some(1), None),
+    )
+    .unwrap();
     assert_eq!((weight.booking.cores, weight.memory), (1, 1500 * MB));
 }
 
@@ -90,11 +105,19 @@ fn a_job_books_what_its_name_measured() {
 fn an_unmeasured_job_needs_both_flags() {
     let scratch = Scratch::new("run-unmeasured");
     let places = scratch.places();
-    let Err(Fail::Message(said)) = weight(&places, "solver", flags(None, Some(MB))) else {
+    let Err(Fail::Message(said)) = weight(
+        (&places, &crate::testing::live_rule(&places)),
+        "solver",
+        flags(None, Some(MB)),
+    ) else {
         panic!("a job with no cores");
     };
     assert!(said.contains("--cores N"), "{said}");
-    let Err(Fail::Message(said)) = weight(&places, "solver", flags(Some(2), None)) else {
+    let Err(Fail::Message(said)) = weight(
+        (&places, &crate::testing::live_rule(&places)),
+        "solver",
+        flags(Some(2), None),
+    ) else {
         panic!("a job with no memory");
     };
     assert!(said.contains("--memory SIZE"), "{said}");
@@ -106,5 +129,12 @@ fn a_measured_run_that_took_no_time_books_nothing() {
     let scratch = Scratch::new("run-instant");
     let places = scratch.places();
     record(&store(&places), "solver", 100, &used(0, 0, MB)).unwrap();
-    assert!(weight(&places, "solver", flags(None, None)).is_err());
+    assert!(
+        weight(
+            (&places, &crate::testing::live_rule(&places)),
+            "solver",
+            flags(None, None)
+        )
+        .is_err()
+    );
 }

@@ -393,11 +393,11 @@ impl StepAsk<'_> {
     /// (bookings.rs `step`) and its things.
     pub fn need(
         &self,
-        places: &Places,
+        (places, rule): (&Places, &crate::reservations::Rule),
         repo: &str,
         person: Option<crate::reservations::Person>,
     ) -> Result<StepNeed> {
-        let busy = crate::bookings::busy(places, repo, self.work)?;
+        let busy = crate::bookings::busy(places, repo, self.work, rule.booking_percentile)?;
         let booking = match (person.and_then(|person| person.cores), &busy) {
             (Some(cores), _) if self.job != crate::reservations::Job::Simulator => {
                 crate::reservations::Booking::flagged_for_person(cores)
@@ -427,6 +427,8 @@ impl StepAsk<'_> {
 #[derive(Clone)]
 struct Takes {
     allowed: Where,
+    /// The live rule the take reads once at its start.
+    rule: crate::reservations::Rule,
     windows: crate::host_display::Windows,
     /// Whether the build goes in front of the lane's waiting builds: the
     /// person's own build does (`take_first`).
@@ -688,7 +690,7 @@ impl Held {
                 others.push(entry);
             }
         }
-        let mut hosts = Hosts::new(at);
+        let mut hosts = Hosts::new(at, self.takes.rule);
         let Sorted {
             drawing,
             mut unanswered,
@@ -752,7 +754,7 @@ impl Held {
             booking,
             need,
             busy_at_most,
-        } = ask.need(&self.places, &self.repo, self.person)?;
+        } = ask.need((&self.places, &self.takes.rule), &self.repo, self.person)?;
         let stopper = crate::job_signal::Over::on(&self.places, &self.ssh, host);
         crate::reservations::reserve(
             &self.places,
@@ -775,6 +777,7 @@ impl Held {
                 worktree: self.worktree.as_deref(),
                 shows_windows_alone: None,
                 memory_of: &|_| crate::reservations::HostMemory::of(&self.places, &self.ssh, host),
+                rule: self.takes.rule,
                 stopper: &|_| stopper.clone(),
                 shut_down: &|shut| {
                     crate::simulator_lock::shut_down_idle(&self.places, &self.ssh, host, shut)
@@ -878,7 +881,7 @@ impl Held {
             repo: &repo,
             lane,
         };
-        let mut hosts = Hosts::new(at);
+        let mut hosts = Hosts::new(at, takes.rule);
         let (ticket, lock, checkout) = match (ticket, own) {
             (Some(ticket), _) => {
                 queue.wait_for_turn(&ticket.name)?;
@@ -973,6 +976,8 @@ fn checkout_guard(places: &Places, repo: &str, checkout: &str) -> Result<Option<
 struct Asked<'a, T> {
     places: &'a Places,
     ssh: &'a Ssh,
+    /// The live rule the take read, which a host's room is judged by.
+    rule: crate::reservations::Rule,
     asked: HashMap<String, (Instant, std::result::Result<T, String>)>,
     /// How long an answer stands; None for as long as the build asks.
     fresh_for: Option<Duration>,
@@ -1023,10 +1028,10 @@ impl Rooms<'_> {
         host: &str,
         need: crate::reservations::Need,
     ) -> std::result::Result<Room, String> {
-        let places = self.places;
+        let (places, rule) = (self.places, self.rule);
         self.ask(host, |ssh, known| {
             let probe = host::probe(places, ssh, known)?;
-            crate::reservations::room(places, ssh, known, probe.cores, need)
+            crate::reservations::room(places, ssh, known, (probe.cores, &rule), need)
                 .map_err(|error| error.text())
         })
     }
@@ -1166,17 +1171,19 @@ struct Hosts<'a> {
 }
 
 impl<'a> Hosts<'a> {
-    fn new(at: RepoLane<'a>) -> Hosts<'a> {
+    fn new(at: RepoLane<'a>, rule: crate::reservations::Rule) -> Hosts<'a> {
         Hosts {
             rooms: Rooms {
                 places: at.places,
                 ssh: at.ssh,
+                rule,
                 asked: HashMap::new(),
                 fresh_for: None,
             },
             screens: Screens {
                 places: at.places,
                 ssh: at.ssh,
+                rule,
                 asked: HashMap::new(),
                 fresh_for: Some(SCREEN_FRESH),
             },
@@ -1835,7 +1842,12 @@ fn look_for_room(
     cleaning: crate::lane_size::Cleaning,
 ) -> Result<()> {
     growth.fall_back(
-        crate::lane_size::grow(at, growth.target_kib, crate::app_timing::now())?,
+        crate::lane_size::grow(
+            at,
+            &growth.rule,
+            growth.target_kib,
+            crate::app_timing::now(),
+        )?,
         cleaning,
     )?;
     Ok(())
@@ -1922,6 +1934,7 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
         },
         Takes {
             allowed: Where::Here,
+            rule: crate::reservations::Rule::live(places)?,
             windows: Default::default(),
             first: false,
             // A build on this Mac alone asks no host for room.
@@ -1948,6 +1961,8 @@ pub type PlaceHere<'a> = &'a dyn Fn(
 /// (lane_size.rs `grow_here`). A bare target asks hosts alone.
 #[derive(Clone, Copy)]
 pub struct Growth<'a> {
+    /// The live rule the take reads once, which decides each part of it.
+    pub rule: crate::reservations::Rule,
     pub target_kib: u64,
     pub here: Option<PlaceHere<'a>>,
 }
@@ -1980,9 +1995,13 @@ impl Growth<'_> {
     }
 }
 
-impl From<u64> for Growth<'_> {
-    fn from(target_kib: u64) -> Self {
+impl Growth<'_> {
+    /// A growth that asks hosts alone, under <rule>, with <target_kib> as
+    /// the disk target.
+    #[cfg(test)]
+    pub fn bare(rule: crate::reservations::Rule, target_kib: u64) -> Self {
         Growth {
+            rule,
             target_kib,
             here: None,
         }
@@ -2000,10 +2019,10 @@ pub fn take_first<'a>(
     repo: &str,
     lane: Lane,
     allowed: Where,
-    growth: impl Into<Growth<'a>>,
+    growth: Growth<'a>,
     need: crate::reservations::Need,
 ) -> Result<Held> {
-    let grows = (allowed != Where::Here).then(|| growth.into());
+    let grows = (allowed != Where::Here || growth.rule.apps_on_this_mac).then_some(growth);
     take_in(
         RepoLane {
             places,
@@ -2013,6 +2032,7 @@ pub fn take_first<'a>(
         },
         Takes {
             allowed,
+            rule: growth.rule,
             windows: Default::default(),
             first: true,
             need,
@@ -2024,13 +2044,13 @@ pub fn take_first<'a>(
 
 /// `take_where_owning` for a build of no agent.
 #[cfg(test)]
-pub fn take_where<'a>(
+pub fn take_where(
     places: &Places,
     ssh: &Ssh,
     repo: &str,
     lane: Lane,
     allowed: Where,
-    growth: impl Into<Growth<'a>>,
+    target_kib: u64,
 ) -> Result<Held> {
     take_where_owning(
         places,
@@ -2038,7 +2058,7 @@ pub fn take_where<'a>(
         repo,
         lane,
         allowed,
-        growth,
+        Growth::bare(crate::reservations::Rule::live(places)?, target_kib),
         (None, crate::reservations::Need::default()),
     )
 }
@@ -2057,10 +2077,10 @@ pub fn take_where_owning<'a>(
     repo: &str,
     lane: Lane,
     allowed: Where,
-    growth: impl Into<Growth<'a>>,
+    growth: Growth<'a>,
     (owner, need): (Option<&Owner>, crate::reservations::Need),
 ) -> Result<Held> {
-    let grows = (allowed != Where::Here).then(|| growth.into());
+    let grows = (allowed != Where::Here || growth.rule.apps_on_this_mac).then_some(growth);
     take_in(
         RepoLane {
             places,
@@ -2070,6 +2090,7 @@ pub fn take_where_owning<'a>(
         },
         Takes {
             allowed,
+            rule: growth.rule,
             windows: Default::default(),
             first: false,
             need,
@@ -2090,7 +2111,7 @@ pub fn take_windows_owning<'a>(
     repo: &str,
     lane: Lane,
     allowed: Where,
-    growth: impl Into<Growth<'a>>,
+    growth: Growth<'a>,
     (owner, need, windows): (
         Option<&Owner>,
         crate::reservations::Need,
@@ -2106,11 +2127,12 @@ pub fn take_windows_owning<'a>(
         },
         Takes {
             allowed,
+            rule: growth.rule,
             windows,
             first: false,
             need,
         },
-        Some(growth.into()),
+        Some(growth),
         (owner, crate::app_timing::now()),
     )
 }
@@ -2144,7 +2166,7 @@ fn take_in(
         // The lane lost its checkouts (builds removes an idle one), so the
         // build adds one as a waiting build does, on any host with the disk.
         lacks = growth.fall_back(
-            crate::lane_size::grow_empty(at, growth.target_kib, now)?,
+            crate::lane_size::grow_empty(at, &growth.rule, growth.target_kib, now)?,
             crate::lane_size::Cleaning::May,
         )?;
     }
@@ -2192,7 +2214,7 @@ fn take_in(
     QUEUED.store(true, Ordering::SeqCst);
     let queue = Queue::of(places, repo, lane);
     let waiting = Moment::now();
-    let mut hosts = Hosts::new(at);
+    let mut hosts = Hosts::new(at, takes.rule);
     let (ticket, lock, checkout) = acquire(at, &takes, grows, owner, &mut hosts)?;
     let held = Held {
         guard: std::sync::Mutex::new(checkout_guard(places, repo, &checkout)?),

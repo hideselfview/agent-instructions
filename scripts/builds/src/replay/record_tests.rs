@@ -155,7 +155,7 @@ fn a_job_books_the_rules_percentile_of_the_runs_measured_before_it_asked() {
     let cores_at = |percentile: usize| {
         let rule = Rule {
             booking_percentile: percentile,
-            ..Rule::LIVE
+            ..Rule::BASE
         };
         let (jobs, unlisted) = jobs(&record, rule, &cores()).unwrap();
         assert_eq!(unlisted, 0);
@@ -193,7 +193,7 @@ fn a_job_without_a_grant_had_the_tools_todays_rule_gives_on_its_host() {
     let tools_then = |host_cores: u32| {
         let (jobs, _) = jobs(
             &record,
-            Rule::LIVE,
+            Rule::BASE,
             &HashMap::from([(crate::host::LOCAL.to_string(), host_cores)]),
         )
         .unwrap();
@@ -264,7 +264,7 @@ fn under_memfit_the_first_step_of_a_build_may_go_to_any_host_and_the_others_foll
     let cores = HashMap::from([(crate::host::LOCAL.to_string(), 14), ("m1".to_string(), 10)]);
     let rule = Rule {
         placement: crate::reservations::Placement::MostMemoryLeft,
-        ..Rule::LIVE
+        ..Rule::BASE
     };
     let (jobs, _) = jobs(&record, rule, &cores).unwrap();
     assert_eq!(jobs[0].hosts, ["m1", crate::host::LOCAL]);
@@ -272,7 +272,7 @@ fn under_memfit_the_first_step_of_a_build_may_go_to_any_host_and_the_others_foll
     assert!(matches!(jobs[1].build, sim::BuildPart::Follows(0)));
     assert!(matches!(&jobs[2].build, sim::BuildPart::First(steps) if steps.len() == 1));
     // Under today's rule, each step stays on its recorded host.
-    let (jobs, _) = super::jobs(&record, Rule::LIVE, &cores).unwrap();
+    let (jobs, _) = super::jobs(&record, Rule::BASE, &cores).unwrap();
     assert_eq!(jobs[0].hosts, ["m1"]);
     assert!(matches!(jobs[1].build, sim::BuildPart::Alone));
 }
@@ -288,7 +288,7 @@ fn under_apps_local_every_app_step_runs_on_this_mac_and_a_cargo_run_keeps_its_ho
     let cores = HashMap::from([(crate::host::LOCAL.to_string(), 14), ("m1".to_string(), 10)]);
     let rule = Rule {
         apps_on_this_mac: true,
-        ..Rule::LIVE
+        ..Rule::BASE
     };
     let (jobs, _) = jobs(&record, rule, &cores).unwrap();
     assert_eq!(jobs[0].hosts, [crate::host::LOCAL]);

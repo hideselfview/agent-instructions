@@ -343,7 +343,20 @@ pub fn run(hosts: &[Host], jobs: &[Job], rule: Rule) -> Result<Replay> {
         followers: HashMap::new(),
         line: Vec::new(),
         holding: Vec::new(),
-        devices: HashMap::new(),
+        devices: hosts
+            .iter()
+            .filter(|host| host.memory.keeps_simulators)
+            .map(|host| {
+                let devices = (1..=rule.devices_booted)
+                    .map(|number| Device {
+                        name: crate::simulator::device_name(number),
+                        booted: true,
+                        idle_since: None,
+                    })
+                    .collect();
+                (host.capacity.host.clone(), devices)
+            })
+            .collect(),
         warm: HashMap::new(),
         gradle: HashSet::new(),
         joined: 0,
@@ -617,7 +630,7 @@ impl Sim<'_> {
                         capacity,
                         &ledger,
                         memory,
-                        (self.devices_now(host), 0),
+                        (self.devices_now(host), 0, 0),
                         self.rule,
                     )
                 })

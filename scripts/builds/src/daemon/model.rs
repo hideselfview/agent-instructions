@@ -827,16 +827,23 @@ impl Model {
             // the dashboard shows why. When the hosts or the builds cannot be
             // read, no host stops anything, and the dashboard shows that error
             // for every host.
-            let warm_stop_errors = match crate::host::all(&self.places)
-                .and_then(|hosts| Ok((hosts, crate::lane_demand::read(&self.places)?)))
-            {
-                Ok((hosts, demand)) => {
+            let warm_stop_errors = match crate::host::all(&self.places).and_then(|hosts| {
+                Ok((
+                    hosts,
+                    crate::lane_demand::read(&self.places)?,
+                    crate::reservations::Rule::live(&self.places)?,
+                ))
+            }) {
+                Ok((hosts, demand, rule)) => {
                     let mut errors = Vec::new();
                     for host in hosts {
                         let wanted = demand.get(&host.name).copied().unwrap_or_default();
-                        if let Err(error) =
-                            crate::simulator_lock::stop_unused(&self.places, &ssh, &host, wanted)
-                        {
+                        if let Err(error) = crate::simulator_lock::stop_unused(
+                            &self.places,
+                            &ssh,
+                            &host,
+                            (wanted, &rule),
+                        ) {
                             errors.push((host.name, error.text()));
                         }
                     }

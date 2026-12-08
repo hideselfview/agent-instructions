@@ -196,6 +196,12 @@ impl Places {
         self.lists.with_file_name("install")
     }
 
+    /// The file whose first line names the rule live builds runs under
+    /// (reservations.rs `Rule::live`), beside the stores' folder.
+    pub fn live_rule_file(&self) -> PathBuf {
+        self.lists.with_file_name("live-rule")
+    }
+
     pub fn trash(&self) -> PathBuf {
         self.root.join(".trash")
     }

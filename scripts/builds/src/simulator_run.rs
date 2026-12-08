@@ -62,6 +62,7 @@ pub fn cmd_simulator(
             worktree: None,
             shows_windows_alone: None,
             memory_of: &|_| crate::reservations::HostMemory::of(places, &ssh, &local),
+            rule: crate::reservations::Rule::live(places)?,
             stopper: &|_| crate::job_signal::Over::on(places, &ssh, &local),
             shut_down: &|shut| crate::simulator_lock::shut_down_idle(places, &ssh, &local, shut),
         },
@@ -94,6 +95,12 @@ pub fn cmd_simulator(
     let mut start = Command::new(command);
     start.args(rest).env(crate::simulator::VARIABLE, &udid);
     let ran = run_in_group(start, command);
+    if let Err(error) = crate::simulator::terminate_apps(&mut run, &device, &udid) {
+        note(format!(
+            "could not end the apps in the simulator device {device}: {}",
+            error.text()
+        ));
+    }
     refuse_when_stopped(&format!("ran {command}"))?;
     match ran? {
         Ran::Finished => Ok(()),

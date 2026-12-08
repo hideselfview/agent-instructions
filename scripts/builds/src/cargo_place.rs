@@ -814,6 +814,9 @@ pub struct Placing<'a> {
     pub worktree: Option<&'a str>,
     /// The cores the command books.
     pub booking: &'a reservations::Booking,
+    /// The live rule the command read when it started, by which it booked
+    /// and is admitted.
+    pub rule: reservations::Rule,
 }
 
 /// Chooses where the command, run by this process, runs, and reserves its
@@ -866,6 +869,7 @@ pub fn choose(
                 crate::bookings::by_hand(reservations::Job::Cargo),
             ),
             reservations::Things::default(),
+            placing.rule,
         ),
         (
             preferred,
@@ -898,10 +902,11 @@ pub fn reserve_among(
     ssh: &Ssh,
     hosts: &[(Host, u32)],
     (standing, what, worktree): (reservations::Standing, &str, Option<&str>),
-    (booking, (job, memory), things): (
+    (booking, (job, memory), things, rule): (
         &reservations::Booking,
         (reservations::Job, u64),
         reservations::Things,
+        reservations::Rule,
     ),
     (preferred, shows_windows_alone): (Option<&str>, Option<reservations::ShowsWindowsAlone>),
     say: &dyn Fn(String),
@@ -943,6 +948,7 @@ pub fn reserve_among(
             worktree,
             shows_windows_alone,
             memory_of: &|name| reservations::HostMemory::of(places, ssh, asked_host(name)),
+            rule,
             stopper: &|name| crate::job_signal::Over::on(places, ssh, asked_host(name)),
             shut_down: &|shut| {
                 crate::simulator_lock::shut_down_idle(places, ssh, asked_host(&shut.host), shut)

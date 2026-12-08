@@ -32,7 +32,7 @@ use std::path::PathBuf;
 
 use crate::fail::Result;
 use crate::places::Places;
-use crate::reservations::{Job, Rule};
+use crate::reservations::Job;
 
 const MIB: u64 = 1 << 20;
 
@@ -168,7 +168,7 @@ pub struct Busy {
 
 /// The cores the steps of <repo> that did <work> kept busy in their latest
 /// measured runs (`Busy`). None when no such step has a measured run.
-pub fn busy(places: &Places, repo: &str, work: &str) -> Result<Option<Busy>> {
+pub fn busy(places: &Places, repo: &str, work: &str, percentile: usize) -> Result<Option<Busy>> {
     let kept = latest(
         &stores(places)?,
         &format!(
@@ -183,14 +183,19 @@ pub fn busy(places: &Places, repo: &str, work: &str) -> Result<Option<Busy>> {
         &[&repo, &work],
         busy_row,
     )?;
-    Ok(Busy::of(work, kept, Rule::LIVE.booking_percentile))
+    Ok(Busy::of(work, kept, percentile))
 }
 
 /// The cores the `builds cargo` runs of <repo> of kind <kind> (`cargo test`,
 /// the kind of their `cores` line) kept busy in their latest measured runs
 /// (`Busy`), each over the time cargo ran on its host
 /// (cargo_run_usage.sql). None when no such run has a measured use.
-pub fn cargo_busy(places: &Places, repo: &str, kind: &str) -> Result<Option<Busy>> {
+pub fn cargo_busy(
+    places: &Places,
+    repo: &str,
+    kind: &str,
+    percentile: usize,
+) -> Result<Option<Busy>> {
     let kept = latest(
         &stores(places)?,
         &format!(
@@ -203,7 +208,7 @@ pub fn cargo_busy(places: &Places, repo: &str, kind: &str) -> Result<Option<Busy
         &[&repo, &kind],
         busy_row,
     )?;
-    Ok(Busy::of(kind, kept, Rule::LIVE.booking_percentile))
+    Ok(Busy::of(kind, kept, percentile))
 }
 
 /// What the latest measured `builds run` jobs of one name used
@@ -218,7 +223,7 @@ pub struct RunUse {
 
 /// What the latest `RECENT` measured `builds run` jobs named <name> used.
 /// None when no such job has a measured use.
-pub fn run_use(places: &Places, name: &str) -> Result<Option<RunUse>> {
+pub fn run_use(places: &Places, name: &str, percentile: usize) -> Result<Option<RunUse>> {
     let kept = latest(
         &stores(places)?,
         &format!(
@@ -240,7 +245,7 @@ pub fn run_use(places: &Places, name: &str) -> Result<Option<RunUse>> {
     )?;
     let peak_bytes = kept.iter().map(|(_, peak)| *peak).max();
     let cores = kept.into_iter().map(|(cores, _)| cores).collect();
-    Ok(Busy::of(name, cores, Rule::LIVE.booking_percentile)
+    Ok(Busy::of(name, cores, percentile)
         .zip(peak_bytes)
         .map(|(busy, peak_bytes)| RunUse { busy, peak_bytes }))
 }

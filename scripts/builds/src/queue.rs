@@ -409,23 +409,48 @@ impl Queue {
     }
 
     /// How many app checkouts the lane has, those an agent owns included.
-    pub fn lane_size(&self) -> Result<usize> {
-        Ok(self.entries()?.len())
+    /// Only the checkouts <allowed> allows count.
+    pub fn lane_size(&self, allowed: &Where) -> Result<usize> {
+        Ok(self
+            .entries()?
+            .iter()
+            .filter(|entry| allowed.allows(entry))
+            .count())
     }
 
     /// How many app checkouts the lane's pool has.
     pub fn pool_size(&self) -> Result<usize> {
-        Ok(self.locks()?.entries.len())
+        self.pool_size_where(&Where::Anywhere)
+    }
+
+    /// `pool_size`, of the checkouts <allowed> allows.
+    pub fn pool_size_where(&self, allowed: &Where) -> Result<usize> {
+        Ok(self
+            .locks()?
+            .entries
+            .iter()
+            .filter(|entry| allowed.allows(entry))
+            .count())
     }
 
     /// How many of the tickets in line ask the pool for a checkout: all but
-    /// those whose builds hold a checkout an agent owns.
-    pub fn pool_tickets(&self) -> Result<usize> {
-        let owned_holders = self.locks()?.owned_holders;
+    /// those whose builds hold a checkout an agent owns, or one <allowed>
+    /// does not allow (a build counts against the checkouts it may take).
+    pub fn pool_tickets(&self, allowed: &Where) -> Result<usize> {
+        let locks = self.locks()?;
+        let outside: Vec<i32> = locks
+            .held
+            .iter()
+            .filter(|(entry, _)| !allowed.allows(entry))
+            .filter_map(|(_, pid)| *pid)
+            .collect();
         Ok(self
             .order()?
             .iter()
-            .filter(|name| !pid_of(name).is_some_and(|pid| owned_holders.contains(&pid)))
+            .filter(|name| {
+                !pid_of(name)
+                    .is_some_and(|pid| locks.owned_holders.contains(&pid) || outside.contains(&pid))
+            })
             .count())
     }
 

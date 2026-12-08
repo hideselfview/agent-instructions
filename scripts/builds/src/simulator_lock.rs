@@ -156,15 +156,20 @@ pub fn stop_unused(
     places: &Places,
     ssh: &crate::host::Ssh,
     host: &crate::host::Host,
-    demand: crate::lane_demand::Demand,
+    (demand, rule): (crate::lane_demand::Demand, &crate::reservations::Rule),
 ) -> Result<()> {
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
     };
+    let kept = if stops_idle_devices(&host.name) {
+        0
+    } else {
+        rule.devices_booted
+    };
     let devices = stop_unused_devices(
         places,
         &host.name,
-        demand.devices,
+        (demand.devices, kept),
         stops_idle_devices(&host.name),
         &mut run,
     );
@@ -178,9 +183,10 @@ pub fn stop_unused(
 
 /// Whether the stop shuts down the idle devices of <host>: every host's but
 /// this Mac's. This Mac keeps its devices booted, and shuts one down only for
-/// a waiting job's memory (reservations.rs `HostNow::devices_to_shut_down`),
-/// so no count or idle rule decides there; the round still reads its devices
-/// and logs each change.
+/// a waiting job's memory when the rule says so (reservations.rs
+/// `HostNow::devices_to_shut_down`), so no count or idle rule decides there;
+/// the round still reads its devices, logs each change, and boots the first
+/// `Rule::devices_booted` of them it finds shut down (`boot_shut_down`).
 pub fn stops_idle_devices(host: &str) -> bool {
     host != crate::host::LOCAL
 }
@@ -228,6 +234,58 @@ fn stop_unused_daemons(
     }
 }
 
+/// Boots the first <kept> devices of <host> among <devices> (`builds-1` on)
+/// that are shut down, as the round finds them (at the daemon's start, and
+/// whenever another process shuts one down), so this Mac keeps them booted. A
+/// device a run leases is left to that run, which boots it when it finds it
+/// shut down. With none shut down it holds nothing: each hold changes the
+/// ledger, which wakes every job that waits.
+fn boot_shut_down(
+    places: &Places,
+    host: &str,
+    (devices, kept): (&[crate::simulator::Device], usize),
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    log: &crate::simulator_log::Log,
+) -> Result<()> {
+    let shut: Vec<&crate::simulator::Device> = devices
+        .iter()
+        .filter(|device| {
+            !device.booted
+                && crate::simulator::device_number(&device.name)
+                    .is_some_and(|number| number <= kept)
+        })
+        .collect();
+    if shut.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = shut.iter().map(|device| device.name.clone()).collect();
+    let what = "the builds daemon's boot of shut down simulator devices";
+    let upkeep = crate::reservations::hold_free(places, host, what, &names, false)?;
+    let free: Vec<String> = upkeep
+        .hold
+        .devices()
+        .iter()
+        .map(|lease| lease.device())
+        .collect();
+    let mut failures = Vec::new();
+    for device in shut.iter().filter(|device| free.contains(&device.name)) {
+        if let Err(error) = crate::simulator::boot(
+            run,
+            log,
+            &device.name,
+            &device.udid,
+            "the rule keeps it booted, and the builds daemon found it shut down",
+        ) {
+            failures.push(error.text());
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        fail!("{}", failures.join("; "))
+    }
+}
+
 /// The simulator devices' part of `stop_unused`, where <wanted> builds will
 /// use a device on <host>. It reads the host's devices and logs each change
 /// whether or not <stopping> is set, and shuts devices down only when it is.
@@ -237,7 +295,7 @@ fn stop_unused_daemons(
 fn stop_unused_devices(
     places: &Places,
     host: &str,
-    wanted: usize,
+    (wanted, kept): (usize, usize),
     stopping: bool,
     mut run: &mut dyn FnMut(&str, &str) -> Result<String>,
 ) -> Result<()> {
@@ -251,7 +309,10 @@ fn stop_unused_devices(
                 .collect(),
             None => Vec::new(),
         };
-    if !stopping || builds_devices.iter().filter(|device| device.booted).count() <= wanted {
+    if !stopping {
+        return boot_shut_down(places, host, (&builds_devices, kept), &mut run, &log);
+    }
+    if builds_devices.iter().filter(|device| device.booted).count() <= wanted {
         return Ok(());
     }
     let names: Vec<String> = builds_devices

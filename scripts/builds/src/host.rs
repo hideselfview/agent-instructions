@@ -614,13 +614,14 @@ pub fn parse_probe(text: &str) -> Result<Probe> {
         .lines()
         .find_map(|line| line.strip_prefix("git_fails="))
         .map(|said| said.trim().to_string());
+    let platform = crate::host_platform::Platform::parse(text)?;
     Ok(Probe {
-        platform: crate::host_platform::Platform::parse(text)?,
+        memory: Memory::parse(text, platform.os)?,
+        platform,
         cores,
         load,
         cpu_used_percent,
         free_kib,
-        memory: Memory::parse(text)?,
         git_fails,
         nextest: crate::cargo_program::NEXTEST.parse_has(text),
         mutants: crate::cargo_program::MUTANTS.parse_has(text),

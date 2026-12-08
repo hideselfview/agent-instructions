@@ -77,7 +77,7 @@ fn a_stop_with_nothing_to_stop_holds_nothing() {
     let places = scratch.places();
     let mut ran = Vec::new();
     let mut run = host(false, &mut ran);
-    stop_unused_devices(&places, "m1", 1, true, &mut run).unwrap();
+    stop_unused_devices(&places, "m1", (1, 0), true, &mut run).unwrap();
     stop_unused_daemons(&places, "m1", &mut run).unwrap();
     drop(run);
     assert!(
@@ -90,13 +90,43 @@ fn a_stop_with_nothing_to_stop_holds_nothing() {
     );
 }
 
+/// This Mac keeps the first devices its rule names booted: the round boots a
+/// shut down one among them, shuts none down, and boots none past them.
+#[test]
+fn a_device_found_shut_down_among_the_kept_ones_boots_and_none_shuts_down() {
+    let scratch = crate::testing::Scratch::new("simulator-keep-booted");
+    let places = scratch.places();
+    let mut ran = Vec::new();
+    stop_unused_devices(&places, "local", (0, 2), false, &mut host(false, &mut ran)).unwrap();
+    assert!(
+        ran.iter().any(|script| script.contains("bootstatus 'A2'")),
+        "builds-2 is among the 2 kept: {ran:?}"
+    );
+    assert!(
+        !ran.iter().any(|script| script.contains("shutdown")),
+        "{ran:?}"
+    );
+    let mut ran = Vec::new();
+    stop_unused_devices(&places, "local", (0, 1), false, &mut host(false, &mut ran)).unwrap();
+    assert!(
+        !ran.iter().any(|script| script.contains("bootstatus")),
+        "builds-2 is past the 1 kept: {ran:?}"
+    );
+    let mut ran = Vec::new();
+    stop_unused_devices(&places, "local", (0, 3), false, &mut host(true, &mut ran)).unwrap();
+    assert!(
+        !ran.iter().any(|script| script.contains("bootstatus")),
+        "both devices are booted: {ran:?}"
+    );
+}
+
 /// A device booted past the ones builds will use is held and shut down.
 #[test]
 fn a_stop_holds_and_shuts_down_a_device_past_the_ones_builds_will_use() {
     let scratch = crate::testing::Scratch::new("simulator-stop-one");
     let places = scratch.places();
     let mut ran = Vec::new();
-    stop_unused_devices(&places, "m1", 1, true, &mut host(true, &mut ran)).unwrap();
+    stop_unused_devices(&places, "m1", (1, 0), true, &mut host(true, &mut ran)).unwrap();
     assert!(crate::reservations::dir_of(&places).exists());
     assert!(
         ran.iter()

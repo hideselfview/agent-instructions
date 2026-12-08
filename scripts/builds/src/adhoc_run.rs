@@ -48,10 +48,14 @@ pub struct Flags {
 /// The weight of the job named <name>: each of the flags' numbers, else what
 /// the latest measured runs of <name> used. Fails, naming what is missing,
 /// when a number has neither.
-pub fn weight(places: &Places, name: &str, flags: Flags) -> Result<Weight> {
+pub fn weight(
+    (places, rule): (&Places, &crate::reservations::Rule),
+    name: &str,
+    flags: Flags,
+) -> Result<Weight> {
     let measured = match (&flags.cores, flags.memory) {
         (Some(_), Some(_)) => None,
-        _ => crate::bookings::run_use(places, name)?,
+        _ => crate::bookings::run_use(places, name, rule.booking_percentile)?,
     };
     let booking = match (flags.cores, &measured) {
         (Some(booking), _) => booking,
@@ -107,7 +111,8 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &Args) -> Result<()> {
         cores: Booking::of_flag(args, false)?,
         memory: args.value("memory")?.map(memory_bytes).transpose()?,
     };
-    let weight = weight(&tool.places, &name, flags)?;
+    let rule = crate::reservations::Rule::live(&tool.places)?;
+    let weight = weight((&tool.places, &rule), &name, flags)?;
     let here = std::env::current_dir().context(|| "reading the working directory".to_string())?;
     let checkout = Checkout::at(&here)?;
     let what = format!("builds run {name}: {}", command.join(" "));
@@ -125,6 +130,7 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &Args) -> Result<()> {
                 what: &what,
                 standing,
                 weight: &weight,
+                rule,
                 here: &here,
                 checkout: checkout.as_ref(),
                 project: args.value("project")?,
@@ -151,6 +157,8 @@ struct Local<'a> {
     what: &'a str,
     standing: Standing,
     weight: &'a Weight,
+    /// The live rule the job read when it started.
+    rule: crate::reservations::Rule,
     here: &'a Path,
     checkout: Option<&'a Checkout>,
     project: Option<&'a str>,
@@ -161,7 +169,7 @@ struct Local<'a> {
 fn run_here(tool: &Tool, ssh: &Ssh, job: &Local) -> Result<()> {
     let say = |words: String| crate::output::note(words);
     let reservation = crate::reservations::reserve_here_as(
-        &tool.places,
+        (&tool.places, job.rule),
         ssh,
         (Job::Run, job.weight.memory),
         job.standing,

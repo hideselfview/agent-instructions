@@ -35,58 +35,18 @@ use crate::reservations::{Rule, WaitReason, Waited};
 use record::Recorded;
 use sim::{Host, Replay};
 
-/// The rule that <text> names: `live`, builds' rule today, or one or more of
-/// these changes to it joined with `+` (`p70+no-line`): `p<N>`, each job books
-/// the Nth percentile of its kind's measured runs, N from 50 to 90; `line`,
-/// a job keeps off a host that a job ahead of it waits for, and `no-line`,
-/// none does; `short`, a job whose tools take a core count starts on 2 or
-/// more of the free cores of a host, up to its booking, and `whole`, every
-/// job waits for all the cores it books; `share`, a job goes to the host with the largest
-/// share of its cores free; `memfit`, a job goes to the host where, after it
-/// books, the largest share of the host's bookable memory is left, the first
-/// step of an app build counting the largest booking of any of its steps and
-/// the build's later steps running where it ran, and `memfit-builds` does that
-/// for app builds alone; `apps-local`, every app build runs on this Mac alone;
-/// `cargo-m1`, a cargo run goes to a host other than this Mac whenever one has
-/// room for it, whichever host is warm, except the person's run, which goes
-/// where it starts at once as under live; `tracks-cpu`, a running job's
-/// reservation follows the cores it keeps busy.
-fn rule_named(text: &str) -> Result<Rule> {
+/// The rule that <text> names: `live`, the rule live builds runs under
+/// (`Rule::live`), or one or more changes to it joined with `+`
+/// (`p70+no-line`, `Rule::changed_by` lists them: a word sets one setting of
+/// the rule, so the name of a whole rule works as well), such as
+/// `before-2026-12-08`, the rule builds ran under before 2026-12-08.
+fn rule_named(places: &crate::places::Places, text: &str) -> Result<Rule> {
+    let live = Rule::live(places)?;
     if text == "live" {
-        return Ok(Rule::LIVE);
+        return Ok(live);
     }
-    let mut rule = Rule::LIVE;
-    let words: Vec<&str> = text.split('+').collect();
-    if words.contains(&"apps-local") && words.iter().any(|word| word.starts_with("memfit")) {
-        fail!(
-            "--rule: apps-local runs every app build on this Mac, and memfit places app builds on a host: they do not join"
-        );
-    }
-    for word in words {
-        match word {
-            "line" => rule.line_keeps_hosts = true,
-            "no-line" => rule.line_keeps_hosts = false,
-            "short" => rule.starts_short_from = Some(2),
-            "whole" => rule.starts_short_from = None,
-            "share" => rule.placement = crate::reservations::Placement::MostFreeShare,
-            "memfit-builds" => {
-                rule.placement = crate::reservations::Placement::BuildsMostMemoryLeft
-            }
-            "memfit" => rule.placement = crate::reservations::Placement::MostMemoryLeft,
-            "tracks-cpu" => rule.tracks_cpu = true,
-            "apps-local" => rule.apps_on_this_mac = true,
-            "cargo-m1" => rule.cargo_off_this_mac = true,
-            _ => match word.strip_prefix('p').map(str::parse::<usize>) {
-                Some(Ok(percentile)) if (50..=90).contains(&percentile) => {
-                    rule.booking_percentile = percentile;
-                }
-                _ => fail!(
-                    "--rule takes live, or changes to it joined with +: p50 to p90, line, no-line, short, whole, share, memfit, memfit-builds, tracks-cpu, apps-local, cargo-m1; not {word:?}"
-                ),
-            },
-        }
-    }
-    Ok(rule)
+    live.changed_by(text)
+        .map_err(|error| crate::fail::Fail::Message(format!("--rule: {}", error.text())))
 }
 
 /// The time a flag gives as local `YYYY-MM-DD HH:MM`, seconds since 1970.
@@ -114,7 +74,7 @@ pub fn cmd_replay(
     };
     let rules = words
         .into_iter()
-        .map(|word| Ok((word, rule_named(word)?)))
+        .map(|word| Ok((word, rule_named(places, word)?)))
         .collect::<Result<Vec<_>>>()?;
     let ssh = system.ssh(&places.root);
     let known = crate::host::all(places)?;
@@ -123,8 +83,11 @@ pub fn cmd_replay(
     let record = record::read(places, &copies.stores, (since, until), &names)?;
     let mut hosts = Vec::new();
     for host in &known {
-        let memory =
+        let mut memory =
             crate::reservations::HostMemory::of_stores(places, &ssh, host, &copies.stores)?;
+        // The pressure of now says nothing of the span replayed: no host
+        // holds a replayed job for it.
+        memory.measured.pressure = crate::host_memory::Pressure::Normal;
         let display = crate::cargo_place::display_of(places, &ssh, host)?;
         let devices = &memory.measured.devices;
         let idle_device = match devices.len() {
@@ -484,7 +447,7 @@ fn hosts_read(hosts: &[Host]) -> String {
         hosts
             .iter()
             .map(|host| format!(
-                "{} has {} cores and {} that builds can book, and an idle simulator device books {}",
+                "{} has {} cores and {} that builds can book, and an idle simulator device's processes use {} now",
                 host.capacity.host,
                 host.capacity.cores,
                 crate::text::human_bytes(host.memory.measured.bookable()),
