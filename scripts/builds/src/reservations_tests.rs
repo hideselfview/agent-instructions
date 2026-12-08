@@ -66,7 +66,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         worktree: None,
         shows_windows_alone: None,
         memory_of: &roomy,
-        rule: Rule::named(Rule::DEFAULT_NAME).unwrap(),
+        rule: Rule::named(&format!("{}+mem-100", Rule::DEFAULT_NAME)).unwrap(),
         stopper: &|_| Recording::standing_by(),
         shut_down: &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
     }
@@ -2761,6 +2761,26 @@ fn an_idle_device_books_the_share_the_rule_names() {
         now.booked(&[]),
         2 * (GB / 2),
         "two booted devices, 0.5 GB each"
+    );
+}
+
+/// `mem-50` books half of every memory booking: an idle device's, and the
+/// word's default of 100 percent books all of it.
+#[test]
+fn mem_books_the_share_of_every_memory_booking() {
+    let host = capacity("mac", 14);
+    let ledger = Ledger::default();
+    let mut now = now_of(&host, &ledger, 64, &[("builds-1", Some(11))]);
+    now.rule = Rule::named("idle-measured").unwrap();
+    assert_eq!(now.booked(&[]), 11 * GB);
+    now.rule = Rule::named("idle-measured+mem-50").unwrap();
+    assert_eq!(now.booked(&[]), 11 * GB / 2);
+    assert!(Rule::named("mem-0").is_err());
+    assert!(Rule::named("mem-101").is_err());
+    assert_eq!(Rule::named(Rule::DEFAULT_NAME).unwrap().memory_percent, 50);
+    assert_eq!(
+        Rule::named("before-2026-12-08").unwrap().memory_percent,
+        100
     );
 }
 

@@ -551,6 +551,10 @@ pub struct Rule {
     pub idle_device: IdleDevice,
     /// The most app checkouts each lane has on this Mac (`LaneCaps`).
     pub lane_checkouts: LaneCaps,
+    /// The share in percent of what a job's processes use, what a running or
+    /// idle device uses and what the Gradle daemons use that each books
+    /// (`memory_booking`).
+    pub memory_percent: u64,
 }
 
 /// The most app checkouts a lane has, those that agents own included
@@ -661,6 +665,7 @@ impl Rule {
         devices_booted: 0,
         shuts_idle_devices: true,
         idle_device: IdleDevice::Measured,
+        memory_percent: 100,
         // On 2026-11-16, the busiest day recorded (85 android and 101 mac
         // runs), 4 builds at once, waiting or building, covered 97% of the
         // minutes the mac lane had any and 90% of the android lane's.
@@ -675,8 +680,9 @@ impl Rule {
     /// The name of the rule live builds runs under when the file
     /// `Places::live_rule_file` does not exist: every app build on this Mac,
     /// a cargo run on m1 whenever it has room, the 3 devices booted and
-    /// never shut down, and an idle device booking 0.5 GB.
-    pub const DEFAULT_NAME: &'static str = "apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1";
+    /// never shut down, an idle device booking 0.5 GB, and every memory
+    /// booking halved.
+    pub const DEFAULT_NAME: &'static str = "apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1+mem-50";
 
     /// The rule that <name> names: `BASE` with each word of the name, joined
     /// with `+`, applied in order (`change`).
@@ -715,6 +721,7 @@ impl Rule {
     ///   `shut-for-memory`: an idle device never shuts down, or shuts down
     ///   for a waiting job's memory; `idle-<N>m` and `idle-measured`: a
     ///   booted idle device books N MiB, or what its processes use;
+    ///   `mem-<N>`: every memory booking is N percent of what it would be;
     ///   `checkouts-<platform>-N`: a lane of the platform (mac, ios, android
     ///   or web) has at most N app checkouts; `before-2026-12-08`: the settings
     ///   that the rule of 2026-12-08 changed, as `BASE` has them. `memfit` and `memfit-builds` place app builds on a host, so
@@ -754,6 +761,7 @@ impl Rule {
                 self.devices_booted = Rule::BASE.devices_booted;
                 self.shuts_idle_devices = Rule::BASE.shuts_idle_devices;
                 self.idle_device = Rule::BASE.idle_device;
+                self.memory_percent = Rule::BASE.memory_percent;
                 self.lane_checkouts = Rule::BASE.lane_checkouts;
             }
             _ => {
@@ -764,6 +772,12 @@ impl Rule {
                     .filter(|percentile| (50..=90).contains(percentile))
                 {
                     self.booking_percentile = percentile;
+                } else if let Some(percent) = word
+                    .strip_prefix("mem-")
+                    .and_then(number)
+                    .filter(|percent| (1..=100).contains(percent))
+                {
+                    self.memory_percent = percent as u64;
                 } else if let Some(count) = word.strip_prefix("devices-").and_then(number) {
                     self.devices_booted = count;
                 } else if let Some(mib) = word
@@ -782,12 +796,20 @@ impl Rule {
                 {
                 } else {
                     fail!(
-                        "a rule's name is words joined with +: p50 to p90, line, no-line, short, whole, share, memfit, memfit-builds, tracks-cpu, apps-local, apps-anywhere, cargo-m1, cargo-anywhere, devices-<N>, never-shut, shut-for-memory, idle-<N>m, idle-measured, checkouts-<mac|ios|android|web>-<N>, before-2026-12-08; not {word:?}"
+                        "a rule's name is words joined with +: p50 to p90, line, no-line, short, whole, share, memfit, memfit-builds, tracks-cpu, apps-local, apps-anywhere, cargo-m1, cargo-anywhere, devices-<N>, never-shut, shut-for-memory, idle-<N>m, idle-measured, mem-<1 to 100>, checkouts-<mac|ios|android|web>-<N>, before-2026-12-08; not {word:?}"
                     )
                 }
             }
         }
         Ok(())
+    }
+
+    /// The memory that a job, a device or the Gradle daemons book when their
+    /// processes use <used>: the share the rule books (`memory_percent`). Every
+    /// memory booking passes through here, so a replay of the rule books what
+    /// the live rule does.
+    pub(crate) fn memory_booking(&self, used: u64) -> u64 {
+        (u128::from(used) * u128::from(self.memory_percent) / 100) as u64
     }
 
     /// The fewest cores a job that asks for <need> and <asked> cores of a
@@ -2628,14 +2650,14 @@ impl<'a> HostNow<'a> {
             .collect();
         let users = loads.iter().filter(|load| load.gradle).count() as u64;
         let warm = &self.memory.warm;
-        loads.iter().map(|load| load.memory).sum::<u64>()
+        let own = loads.iter().map(|load| load.memory).sum::<u64>()
             + warm.device_running * running.len() as u64
-            + self.idle_memory(&running)
             + if users > 0 || self.memory.measured.gradle_running {
                 warm.gradle
             } else {
                 0
-            }
+            };
+        self.rule.memory_booking(own) + self.idle_memory(&running)
     }
 
     /// The memory that the devices no job runs in, all but <running>, book,
@@ -2658,10 +2680,10 @@ impl<'a> HostNow<'a> {
         self.idle_devices(running)
             .map(|(_, bytes)| bytes)
             .sum::<u64>()
-            + match self.rule.idle_device {
+            + self.rule.memory_booking(match self.rule.idle_device {
                 IdleDevice::Measured => self.unseen_memory,
                 IdleDevice::Fixed(bytes) => bytes * self.unseen_devices as u64,
-            }
+            })
     }
 
     /// The devices builds has seen that book memory and that no job runs in,
@@ -2682,6 +2704,7 @@ impl<'a> HostNow<'a> {
             IdleDevice::Measured => device.memory,
             IdleDevice::Fixed(bytes) => device.booted.then_some(bytes),
         }
+        .map(|used| self.rule.memory_booking(used))
     }
 
     /// The devices the reservations there run in.
@@ -4209,8 +4232,12 @@ fn reserve_stopping_within<C: Claim>(
                                 "{}: {} ahead in line, and no host has room for it and the things it uses ({}; it books {} of memory{})",
                                 ask.what,
                                 ahead,
-                                describe(&ledger, &now.iter().map(Shown::of).collect::<Vec<_>>()),
-                                crate::text::human_bytes(request.memory),
+                                describe(
+                                    &ledger,
+                                    rule,
+                                    &now.iter().map(Shown::of).collect::<Vec<_>>()
+                                ),
+                                crate::text::human_bytes(rule.memory_booking(request.memory)),
                                 things_words(request.things)
                             ));
                         }
@@ -4334,7 +4361,7 @@ fn hold_to_shut_down(
     let bookable = now.memory.measured.bookable();
     let why = format!(
         "the job waits for memory: it books {}, {} has {} of its {} of bookable memory unbooked, no waiting simulator step can run on {}, and {idle}",
-        crate::text::human_bytes(ask.request.memory),
+        crate::text::human_bytes(now.rule.memory_booking(ask.request.memory)),
         now.host.host,
         crate::text::human_bytes(bookable.saturating_sub(now.booked(&[]))),
         crate::text::human_bytes(bookable),
@@ -4600,7 +4627,7 @@ impl<'a> Shown<'a> {
                     .filter(|device| !device.booted && !running.contains(&device.name.as_str()))
                     .map(|device| device.name.clone())
                     .collect(),
-                unseen: now.unseen_memory,
+                unseen: now.rule.memory_booking(now.unseen_memory),
                 pressure: now.memory.measured.pressure,
             }),
         }
@@ -4614,7 +4641,7 @@ impl<'a> Shown<'a> {
 /// cores from `cores step test 4`, 2.0G, and builds-1; bae's mac-2, step
 /// macos-tests: 3 cores from 20 measured runs of step macos-tests, 2.0G;
 /// builds-2: idle, 11.3G)".
-fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
+fn describe(ledger: &Ledger, rule: Rule, shown: &[Shown]) -> String {
     let reserved = ledger.reserved_on();
     shown
         .iter()
@@ -4641,7 +4668,7 @@ fn describe(ledger: &Ledger, shown: &[Shown]) -> String {
                                 "{} from {}, {}",
                                 crate::text::counted(held.cores as usize, "core", "cores"),
                                 held.from,
-                                crate::text::human_bytes(memory)
+                                crate::text::human_bytes(rule.memory_booking(memory))
                             ),
                             Use::Upkeep => "no cores".to_string(),
                         },
@@ -4742,13 +4769,14 @@ pub fn lines(
         let mut line = match memory {
             Ok(memory) => describe(
                 &ledger,
+                rule,
                 &[Shown::of(&HostNow::of(
                     places, host, &ledger, memory, rule,
                 )?)],
             ),
             Err(error) => format!(
                 "{}, and its memory did not read: {}",
-                describe(&ledger, &[Shown { host, memory: None }],),
+                describe(&ledger, rule, &[Shown { host, memory: None }]),
                 error.text()
             ),
         };
