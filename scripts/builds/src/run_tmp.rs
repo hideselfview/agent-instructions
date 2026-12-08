@@ -279,6 +279,7 @@ impl crate::command::Command {
         use crate::command::*;
         match self {
             Cargo
+            | Run
             | Lake
             | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp

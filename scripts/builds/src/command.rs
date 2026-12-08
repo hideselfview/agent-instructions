@@ -131,6 +131,9 @@ declare! {
             "builds cargo update (-p <package>... | -w) [<args>...]",
             "builds cargo tree|metadata|locate-project|pkgid|verify-project [<args>...]",
         ];
+        Run => [["run"]], [
+            "builds run [--cores N] [--memory SIZE] [--host <name>] [--name NAME] -- <command> [<args>...]",
+        ];
         BuildApp => [["build-app"]], ["builds build-app <repo> <app> [<ref>]"];
         Lock => [["lock"]], ["builds lock <repo> --lane <app> <command> [<args>...]"];
         Programs => [["programs"]], [

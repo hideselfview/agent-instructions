@@ -44,6 +44,9 @@ pub fn by_hand(job: Job) -> u64 {
     match job {
         Job::Cargo => 4_200 * MIB,
         Job::Xcodebuild | Job::Gradle | Job::Simulator => 2_000 * MIB,
+        // A `builds run` job books what its caller or its measured runs say
+        // (`run_use`), never a size measured by hand.
+        Job::Run => unreachable!("no size measured by hand exists for a `builds run` job"),
         // It keeps the memory its reservation booked.
         Job::Resumes => 0,
     }
@@ -201,6 +204,45 @@ pub fn cargo_busy(places: &Places, repo: &str, kind: &str) -> Result<Option<Busy
         busy_row,
     )?;
     Ok(Busy::of(kind, kept, Rule::LIVE.booking_percentile))
+}
+
+/// What the latest measured `builds run` jobs of one name used
+/// (adhoc_run.rs, run_usage.sql).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunUse {
+    /// The cores they kept busy.
+    pub busy: Busy,
+    /// The most memory any of them had at once.
+    pub peak_bytes: u64,
+}
+
+/// What the latest `RECENT` measured `builds run` jobs named <name> used.
+/// None when no such job has a measured use.
+pub fn run_use(places: &Places, name: &str) -> Result<Option<RunUse>> {
+    let kept = latest(
+        &stores(places)?,
+        &format!(
+            "SELECT started_at, cpu_ms, wall_ms, peak_bytes
+             FROM builds_run_usage
+             WHERE name = ?1 AND wall_ms > 0
+             ORDER BY started_at DESC LIMIT {RECENT}"
+        ),
+        &[&name],
+        |row| {
+            Ok((
+                row.get(0)?,
+                (
+                    kept_busy(row.get(1)?, row.get(2)?),
+                    row.get::<_, i64>(3)? as u64,
+                ),
+            ))
+        },
+    )?;
+    let peak_bytes = kept.iter().map(|(_, peak)| *peak).max();
+    let cores = kept.into_iter().map(|(cores, _)| cores).collect();
+    Ok(Busy::of(name, cores, Rule::LIVE.booking_percentile)
+        .zip(peak_bytes)
+        .map(|(busy, peak_bytes)| RunUse { busy, peak_bytes }))
 }
 
 /// The time and the cores kept busy of a row that selects its time, its CPU

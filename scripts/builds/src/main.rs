@@ -11,6 +11,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod ack;
+mod adhoc_run;
 mod agent_command;
 mod agent_end;
 mod agent_launch;
@@ -218,6 +219,7 @@ mod roots;
 mod rules_on_edit;
 mod run_end;
 mod run_tmp;
+mod run_usage;
 mod rust_stable;
 mod rust_toolchain;
 mod rustc_wrapper;
@@ -680,6 +682,7 @@ fn run(
             crate::reservations::Booking::of_flag(args, args.switch("person"))?,
             changed,
         ),
+        Run => with_ssh(session, &|tool, ssh| adhoc_run::cmd_run(tool, ssh, args)),
         Lake => lake_run::cmd_lake(
             system,
             args.positional(),

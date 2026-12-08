@@ -216,6 +216,7 @@ impl crate::command::Command {
             | Discard
             | Main(main_sync::Sync)
             | Cargo
+            | Run
             | Lock
             | Simulator
             | Queue

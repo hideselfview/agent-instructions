@@ -117,6 +117,7 @@ impl crate::command::Command {
             AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | Land
             | Cargo
+            | Run
             | Review(
                 review::Run
                 | review::Copy

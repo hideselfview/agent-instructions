@@ -679,6 +679,7 @@ impl Args {
             | Discard
             | Main(main_sync::Sync)
             | Cargo
+            | Run
             | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp
             | Lock

@@ -328,6 +328,7 @@ impl crate::command::Command {
             )
             | Checks(checks::Run)
             | Item(item::Take)
+            | Run
             | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
             | Host(
                 host::Add

@@ -1321,38 +1321,18 @@ pub fn reserve_here(
     booking: &crate::reservations::Booking,
     say: &dyn Fn(String),
 ) -> Result<crate::reservations::Reservation> {
-    let local = crate::host::Host::local();
-    let hosts = [crate::reservations::Capacity {
-        host: local.name.clone(),
-        cores: local.cores,
-    }];
-    match crate::reservations::reserve(
+    crate::reservations::reserve_here_as(
         places,
-        &crate::reservations::Ask {
-            request: crate::reservations::Request {
-                job: crate::reservations::Job::Cargo,
-                booking,
-                busy_at_most: None,
-                memory: crate::bookings::by_hand(crate::reservations::Job::Cargo),
-                things: crate::reservations::Things::default(),
-                standing,
-                hosts: &hosts,
-                preferred: None,
-                steps: &[],
-            },
-            what,
-            worktree,
-            shows_windows_alone: None,
-            memory_of: &|_| crate::reservations::HostMemory::of(places, ssh, &local),
-            stopper: &|_| crate::job_signal::Over::on(places, ssh, &local),
-            shut_down: &|shut| crate::simulator_lock::shut_down_idle(places, ssh, &local, shut),
-        },
+        ssh,
+        (
+            crate::reservations::Job::Cargo,
+            crate::bookings::by_hand(crate::reservations::Job::Cargo),
+        ),
+        standing,
+        (what, worktree),
+        booking,
         say,
-        &crate::lock::takeover_stopped,
-    )? {
-        Some(held) => Ok(held),
-        None => fail!("stopped while waiting for cores"),
-    }
+    )
 }
 
 /// What cargo gets from the checkout's role and from the caller's

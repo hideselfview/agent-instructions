@@ -307,6 +307,12 @@ WHAT AN IMPLEMENTING AGENT DOES
      picture <url>` and reads the picture at the path the command prints
      (`builds help`, WEB PICTURES). No agent starts headless Chrome, or
      another browser, outside builds.
+     Any other command that you expect to use more than one core or more
+     than 1 GB of memory for more than a minute, such as a solver or a script
+     that processes many files, runs through `builds run`, which books its
+     cores and memory like any job's and waits for a host with room (`builds
+     help`, RUNNING OTHER HEAVY COMMANDS). Cargo runs and app builds book
+     themselves.
   6. Before every commit, including fix commits, reread the text it adds or
      moves as ~/.claude/CLAUDE.md says (Talking with the user, "Write plain,
      literal, active sentences"). No review that an agent runs or that a

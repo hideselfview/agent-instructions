@@ -74,8 +74,8 @@ Every command takes --project P. In a repo that two projects hold
 (agent-instructions is in bae and builds), an agent's command from a checkout
 whose claim names neither project needs --project, except `host`, `health`
 and `prune`. For `lock`, --project goes before the command it runs, and for
-`remote run`, before `--`. Every word after `cargo` and `lake` belongs to the
-tool.
+`remote run` and `run`, before `--`. Every word after `cargo` and `lake`
+belongs to the tool.
 
 A Claude Code agent passes --agent ID to every builds command (before any
 `--`), or sets BUILDS_AGENT=ID in front of a script that runs builds; its
@@ -592,6 +592,41 @@ the command.
       workspace's own packages.
   {cargo #3}
       Runs that read on this Mac with --locked.
+
+
+RUNNING OTHER HEAVY COMMANDS
+
+Run every command that you expect to use more than one core or more than 1 GB
+of memory for more than a minute through `builds run`, except a cargo run
+and an app build, which builds books already: a solver, a script that
+processes many files, a program that measures something. builds books the
+command's cores and memory in the ledger as for any job (CORES), waits until a
+host has room, runs the command under the nice value every job runs under,
+and records what it used. A command outside the ledger uses cores that the
+booked jobs count as free.
+
+  {run}
+      Books the job, runs the command in the folder it was given with its
+      output and exit status passed through, and frees the booking when the
+      command ends or a stop signal reaches builds.
+
+--cores N books 1, 2 or 4 cores and --memory SIZE books that much memory
+(512M, 2G). With neither flag, the job books what the latest 20 measured
+runs of its name used: the cores that 4 of every 5 of them kept busy at most,
+and the most memory any had. The name is the command's program name, or
+--name NAME, which lets different commands of one program keep their own
+figures. A name with no measured run has nothing to book by, so builds
+refuses the job and says which flag to pass. A command that exits with status
+0 records its CPU time, its time and the most memory its processes had at
+once, in the store of the project its folder is in (--project P goes before
+`--`); a command that fails or is stopped records nothing.
+
+With no --host, or --host local, the command runs on this Mac. With --host
+<name> for another host, builds books the cores and memory there and runs the
+command as `builds remote run --working` does: in that host's copy of the repo
+whose top folder is the current folder, on a commit of the folder's files.
+The command and the files it reads must be in the repo, and nothing is
+recorded for a run there.
 
 
 APP BUILDS

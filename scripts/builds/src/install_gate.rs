@@ -1235,6 +1235,7 @@ impl crate::command::Command {
         matches!(
             self,
             Cargo
+                | Run
                 | Lake
                 | Lock
                 | Pause
@@ -1296,6 +1297,7 @@ impl crate::command::Command {
             | Discard
             | Main(main_sync::Sync)
             | Cargo
+            | Run
             | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp
             | Lock

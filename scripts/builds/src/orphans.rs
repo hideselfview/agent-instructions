@@ -257,6 +257,7 @@ impl crate::command::Command {
         use crate::command::*;
         match self {
             Cargo
+            | Run
             | Remote(remote::Run | remote::Step)
             | Checks(checks::Run)
             | Web(web::Picture)

@@ -246,6 +246,9 @@ const SAY_EVERY_SECONDS: i64 = 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Job {
     Cargo,
+    /// Any other command an agent runs through `builds run` (adhoc_run.rs):
+    /// it books the cores and memory its caller or its measured runs give.
+    Run,
     Xcodebuild,
     Gradle,
     Simulator,
@@ -272,9 +275,11 @@ impl Job {
     /// `-j`, xcodebuild's `-jobs` and Gradle's `--max-workers`, so that the
     /// job runs on fewer cores more slowly. A step in the simulator runs as
     /// its app under test and its device run, whatever its cores, and a job
-    /// that takes its cores back has tools that got their count already.
+    /// that takes its cores back has tools that got their count already. A
+    /// `builds run` command is any program, which may ignore `BUILDS_CORES`
+    /// and keep every thread busy, so the job needs all the cores it books.
     pub fn takes_core_count(self) -> bool {
-        !matches!(self, Job::Simulator | Job::Resumes)
+        !matches!(self, Job::Simulator | Job::Resumes | Job::Run)
     }
 
     /// The job of the largest step of an app build in <lane>: Gradle for the
@@ -290,6 +295,7 @@ impl Job {
     fn word(self) -> &'static str {
         match self {
             Job::Cargo => "cargo",
+            Job::Run => "run",
             Job::Xcodebuild => "xcodebuild",
             Job::Gradle => "gradle",
             Job::Simulator => "simulator",
@@ -300,6 +306,7 @@ impl Job {
     fn parse(word: &str) -> Option<Job> {
         [
             Job::Cargo,
+            Job::Run,
             Job::Xcodebuild,
             Job::Gradle,
             Job::Simulator,
@@ -973,6 +980,52 @@ impl WaitClock {
             .into_iter()
             .map(|((host, reason), ms)| Waited { host, reason, ms })
             .collect()
+    }
+}
+
+/// Reserves on this Mac the cores of <booking> and the <memory> of a job of
+/// kind <job>, waiting in line while it has too few cores unreserved or too
+/// little memory unbooked.
+pub fn reserve_here_as(
+    places: &Places,
+    ssh: &crate::host::Ssh,
+    (job, memory): (Job, u64),
+    standing: Standing,
+    (what, worktree): (&str, Option<&str>),
+    booking: &Booking,
+    say: &dyn Fn(String),
+) -> Result<Reservation> {
+    let local = crate::host::Host::local();
+    let hosts = [Capacity {
+        host: local.name.clone(),
+        cores: local.cores,
+    }];
+    match reserve(
+        places,
+        &Ask {
+            request: Request {
+                job,
+                booking,
+                busy_at_most: None,
+                memory,
+                things: Things::default(),
+                standing,
+                hosts: &hosts,
+                preferred: None,
+                steps: &[],
+            },
+            what,
+            worktree,
+            shows_windows_alone: None,
+            memory_of: &|_| HostMemory::of(places, ssh, &local),
+            stopper: &|_| crate::job_signal::Over::on(places, ssh, &local),
+            shut_down: &|shut| crate::simulator_lock::shut_down_idle(places, ssh, &local, shut),
+        },
+        say,
+        &crate::lock::takeover_stopped,
+    )? {
+        Some(held) => Ok(held),
+        None => fail!("stopped while waiting for cores"),
     }
 }
 

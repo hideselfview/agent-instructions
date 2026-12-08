@@ -57,9 +57,9 @@ The spec uses these words:
 
 - A hook on the Bash tool refuses a recursive file search whose starting folder
   is the whole disk or a whole top folder, because such a search walks every
-  file for minutes and loads the Mac beyond what builds booked: agents' shell
-  commands take no booking. The refusal tells the agent to search the folder
-  that holds what it looks for.
+  file for minutes and loads the Mac's disk, which no booking of cores and
+  memory limits. The refusal tells the agent to search the folder that holds
+  what it looks for.
 - The searches are `find`, `bfs`, `fd`, `mdfind -onlyin`, `grep -r` and `-R`,
   `rg` and `ls -R`. The refused folders are `/`, the home folder (`~`, `$HOME`
   or `/Users/<name>`), `/Users`, `/Volumes`, a volume's root
@@ -285,52 +285,52 @@ The spec uses these words:
   for it, and the test programs, over the time cargo ran there. A step whose
   work has no measured run, a cargo run whose kind has none or whose caller
   passes `--cores N`, and each `builds remote run` job book 1, 2 or 4 cores (the
-  person's own job, below, books other numbers). The repo's `.app-build` lists
-  the number for each kind of job (`cores` lines), or the agent passes
-  `--cores N` for a job the repo does not list; builds refuses a job with
-  neither and books no default. A job's tools run with the cores it got,
-  whatever gave its booking: cargo's jobs, whose jobserver also limits the code
-  generation threads of each rustc that cargo or the job's sccache client
-  starts, the test threads, and `BUILDS_CORES` for a step's commands. builds
-  sets no limit on the job's other threads: the code generation threads of each
-  rustc that sccache's server runs for it, an app under test and a simulator
-  device. A measured booking counts what those threads kept busy; a booking from
-  a line or a flag does not. The person allows crowding to make jobs' CPU work
-  take at most 15% longer than it would on a host of their own, which
-  `builds replay` measures for each host (below). A cargo run that a step
-  started runs inside the step's booking, and fails when it finds that booking
-  without `BUILDS_CORES`. Each program that a cargo run starts before cargo,
-  such as the build of a repo's tool that the host lacks, runs inside the run's
-  booking and gets `BUILDS_CORES`, so a cargo run that the program starts books
-  nothing more. A build of a repo's tool that `builds tool` or `builds setup`
-  starts reserves the cores that a `builds cargo build` in the checkout that
-  declares the tool would book, and gives them to the build's program in the
-  same way, so a cargo run that the program starts in any folder, such as
-  fetched sources outside every checkout, books nothing more. A run inherits
-  only from the reservation of a job that started it, never from the hold a
-  process takes for its own upkeep: a build the person starts from the dashboard
-  reserves its own cores while the dashboard holds its stop of unused simulator
-  devices. The person's own build (`builds build-app`, which the dashboard's
-  Build item runs) of each app runs as the step of `.app-build` whose command is
-  the build's: it reserves that step's cores and memory as the person's own job
-  (it starts at once, as a `--person` run does) and passes the cores to its
-  command in `BUILDS_CORES`, so its compiles run within them; builds refuses a
-  build that no step names. A cargo run books its cores only once it can
-  compile: it first takes a lock on its checkout's build folder, which it keeps
-  until cargo reports it has compiled, so a run that waits for another run's
-  compile in the same folder books no cores while it waits. `builds host list`
-  shows each booking's number and the line, flag or measured runs that gave it.
-  A job starts once its host has the memory it books unbooked and enough of its
-  cores free. A job whose tools take a core count, a cargo run or a step that
-  runs xcodebuild or Gradle, needs 2 free cores, or all the cores it books when
-  it books fewer, and takes the free cores up to its booking. A step in the
-  simulator needs all the cores it books free, or all the cores of a host that
-  has fewer. No host keeps a job waiting that its free cores and unbooked memory
-  cover, even when a job ahead of it in line waits for that host, unless that
-  job has room there too: jobs that fit start in line order. A job ahead that
-  waits for a thing another job holds there, such as the windows, keeps the
-  later job off only when the later job uses that thing too, so the jobs that
-  want the windows take them in the order they began to wait.
+  person's own job, below, books other numbers). A `builds run` job books the
+  cores below. The repo's `.app-build` lists the number for each kind of job
+  (`cores` lines), or the agent passes `--cores N` for a job the repo does not
+  list; builds refuses a job with neither and books no default. A job's tools
+  run with the cores it got, whatever gave its booking: cargo's jobs, whose
+  jobserver also limits the code generation threads of each rustc that cargo or
+  the job's sccache client starts, the test threads, and `BUILDS_CORES` for a
+  step's commands. builds sets no limit on the job's other threads: the code
+  generation threads of each rustc that sccache's server runs for it, an app
+  under test and a simulator device. A measured booking counts what those
+  threads kept busy; a booking from a line or a flag does not. The person allows
+  crowding to make jobs' CPU work take at most 15% longer than it would on a
+  host of their own, which `builds replay` measures for each host (below). A
+  cargo run that a step started runs inside the step's booking, and fails when
+  it finds that booking without `BUILDS_CORES`. Each program that a cargo run
+  starts before cargo, such as the build of a repo's tool that the host lacks,
+  runs inside the run's booking and gets `BUILDS_CORES`, so a cargo run that the
+  program starts books nothing more. A build of a repo's tool that `builds tool`
+  or `builds setup` starts reserves the cores that a `builds cargo build` in the
+  checkout that declares the tool would book, and gives them to the build's
+  program in the same way, so a cargo run that the program starts in any folder,
+  such as fetched sources outside every checkout, books nothing more. A run
+  inherits only from the reservation of a job that started it, never from the
+  hold a process takes for its own upkeep: a build the person starts from the
+  dashboard reserves its own cores while the dashboard holds its stop of unused
+  simulator devices. The person's own build (`builds build-app`, which the
+  dashboard's Build item runs) of each app runs as the step of `.app-build`
+  whose command is the build's: it reserves that step's cores and memory as the
+  person's own job (it starts at once, as a `--person` run does) and passes the
+  cores to its command in `BUILDS_CORES`, so its compiles run within them;
+  builds refuses a build that no step names. A cargo run books its cores only
+  once it can compile: it first takes a lock on its checkout's build folder,
+  which it keeps until cargo reports it has compiled, so a run that waits for
+  another run's compile in the same folder books no cores while it waits.
+  `builds host list` shows each booking's number and the line, flag or measured
+  runs that gave it. A job starts once its host has the memory it books unbooked
+  and enough of its cores free. A job whose tools take a core count, a cargo run
+  or a step that runs xcodebuild or Gradle, needs 2 free cores, or all the cores
+  it books when it books fewer, and takes the free cores up to its booking. A
+  step in the simulator needs all the cores it books free, or all the cores of a
+  host that has fewer. No host keeps a job waiting that its free cores and
+  unbooked memory cover, even when a job ahead of it in line waits for that
+  host, unless that job has room there too: jobs that fit start in line order. A
+  job ahead that waits for a thing another job holds there, such as the windows,
+  keeps the later job off only when the later job uses that thing too, so the
+  jobs that want the windows take them in the order they began to wait.
 - For each cargo run and each step of an app build that books its own cores,
   builds records when the job asked for its cores and when it got them, the
   cores its tools ran with, the CPU time its processes used in each interval of
@@ -369,6 +369,36 @@ The spec uses these words:
   hold the units of each run in `builds_cargo_runs`, and
   `app_build_step_swift_file` holds the files of each step in `app_build_steps`,
   both by `run_id` (and a step's `position`).
+- `builds run [--cores N] [--memory SIZE] [--host <name>] [--name NAME] -- <command>...`
+  runs any command that is not a cargo run or an app build as a job in the
+  ledger, so that no heavy work runs outside admission. Agents run through it
+  each command they expect to use more than one core or more than 1 GB of memory
+  for more than a minute (`builds help workflow`, WHAT AN IMPLEMENTING AGENT
+  DOES, step 5).
+  - The job books cores and memory like every job: it waits in line until a host
+    has room, and its booking ends when the command ends or a stop signal
+    reaches builds, which passes the signal to the command's process group. The
+    command runs under `nice` as every job of an agent does, with the job's
+    variables, and its output and exit status pass through.
+  - `--cores N` books 1, 2 or 4 cores and `--memory SIZE` books that much memory
+    (`512M`, `2G`). A figure the flags do not give is the figure of the job's
+    name: the cores that 4 of every 5 of the last 20 measured runs of that name
+    kept busy at most, and the most memory any of them had. The name is
+    `--name`, else the command's program name. A job that lacks a figure from
+    both is refused before it books anything, and the refusal names the flag to
+    pass: builds books no default for it, and `.app-build` lists no `cores` line
+    for it.
+  - With no `--host`, or `--host local`, the command runs on this Mac in the
+    folder it was given. A command that exits with status 0 records its CPU time
+    over its time and the most memory its processes had at once, under its name,
+    in the store of the project its folder's repo is in; a command that fails or
+    is stopped records nothing, and a folder in no project's repo records
+    nothing. With `--host <name>` for another host, builds books the job there
+    and runs the command as `builds remote run --working` runs it, in that
+    host's copy of the repo whose top folder is the current folder, on a commit
+    of that folder's files, and records nothing. builds never places a
+    `builds run` job on another host unless `--host` names it, since it cannot
+    tell which files and programs the command needs there.
 - `builds replay` runs the jobs that every project's store recorded over a span
   of local time through builds' own admission code, on simulated hosts, under
   today's rule or each other rule that it names, all on one reading of the
@@ -485,7 +515,8 @@ The spec uses these words:
   booked covers the job's booking. A step of an app build books the most its own
   processes used in the last 20 measured runs of steps that did its work, less
   its simulator device and the Gradle daemons, and a job with no record, such as
-  a cargo run, books a size measured by hand. A device a job runs in books the
+  a cargo run, books a size measured by hand. A `builds run` job books the
+  memory below, never a size measured by hand. A device a job runs in books the
   most a device used on that host while a step ran, and the Gradle and Kotlin
   daemons book the most they used together, once while one of them runs or a job
   uses them. A device no job runs in books what its processes use at the moment

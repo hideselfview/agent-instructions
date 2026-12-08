@@ -1407,6 +1407,32 @@ pub fn pick_host(
     (what, worktree): (&str, Option<&str>),
     booking: &crate::reservations::Booking,
 ) -> Result<Picked> {
+    pick_host_for(
+        places,
+        ssh,
+        floor_kib,
+        named,
+        standing,
+        (what, worktree),
+        (
+            booking,
+            crate::reservations::Job::Cargo,
+            crate::bookings::by_hand(crate::reservations::Job::Cargo),
+        ),
+    )
+}
+
+/// `pick_host` for a job of kind <job> that books <memory>, with <booking>'s
+/// cores (`builds run` books its own, adhoc_run.rs).
+pub fn pick_host_for(
+    places: &Places,
+    ssh: &Ssh,
+    floor_kib: u64,
+    named: Option<&str>,
+    standing: crate::reservations::Standing,
+    (what, worktree): (&str, Option<&str>),
+    (booking, job, memory): (&crate::reservations::Booking, crate::reservations::Job, u64),
+) -> Result<Picked> {
     let hosts = host::all(places)?;
     let mut skipped = Vec::new();
     let mut candidates: Vec<(Host, host::Probe)> = Vec::new();
@@ -1465,6 +1491,7 @@ pub fn pick_host(
         (standing, what, worktree),
         (
             booking,
+            (job, memory),
             crate::reservations::Things {
                 window,
                 ..Default::default()

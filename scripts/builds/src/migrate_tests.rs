@@ -424,3 +424,22 @@ fn a_store_from_before_compile_reasons_gains_its_tables() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store of the schema before builds recorded what each `builds run` job
+/// used gains the table and equals a fresh schema.
+#[test]
+fn a_store_from_before_run_usage_gains_its_table() {
+    let scratch = Scratch::new("move-run-usage");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_run_usage(),
+        BEFORE_RUN_USAGE_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

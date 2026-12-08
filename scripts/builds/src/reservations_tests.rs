@@ -2611,3 +2611,49 @@ fn a_persons_job_takes_back_only_the_cores_its_suspended_jobs_do_not_hold() {
             .is_empty()
     );
 }
+
+/// A `builds run` job books the cores and the memory it asks for, waits
+/// while its host lacks either and shows in the ledger under the kind that
+/// the ledger reads back, and its booking ends when it is dropped.
+#[test]
+fn a_run_job_books_its_cores_and_memory_waits_for_room_and_frees_them_when_dropped() {
+    let scratch = Scratch::new("run-job");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let two = Booking::flagged(2).unwrap();
+    let mut first = ask(Job::Run, &hosts, None);
+    first.request.booking = &two;
+    first.request.memory = 6 * GB;
+    first.memory_of = &tight;
+    let held = take_at_once(&places, &first);
+    assert_eq!((held.host.as_str(), held.cores()), ("mac", 2));
+    let ledger = read(&places).unwrap();
+    assert_eq!(ledger.reserved_on()["mac"], 2);
+    assert_eq!(ledger.reserved[0].uses, Use::Run { memory: 6 * GB });
+    // The host books 10 GB, so a second job of 6 GB waits, holding nothing.
+    let (got, received) = channel();
+    let waiter = start_waiter_with(
+        &places,
+        &hosts,
+        (Job::Run, Priority::Normal, 6 * GB),
+        "second",
+        &got,
+    );
+    let ledger = read(&places).unwrap();
+    assert_eq!((ledger.waiting.len(), ledger.reserved.len()), (1, 1));
+    assert_eq!(ledger.waiting[0].job, Job::Run);
+    drop(held);
+    assert_eq!(received.recv(), Ok("second"));
+    let second = waiter.join().unwrap();
+    assert_eq!(read(&places).unwrap().reserved.len(), 1);
+    drop(second);
+    assert!(read(&places).unwrap().reserved.is_empty());
+}
+
+/// A `builds run` command may ignore the core count it is given, so its job
+/// starts only when every core it books is unreserved.
+#[test]
+fn a_run_job_needs_all_the_cores_it_books() {
+    assert!(!Job::Run.takes_core_count());
+    assert!(Job::Cargo.takes_core_count());
+}

@@ -859,7 +859,14 @@ pub fn choose(
         ssh,
         &hosts,
         (placing.standing, placing.what, placing.worktree),
-        (placing.booking, reservations::Things::default()),
+        (
+            placing.booking,
+            (
+                reservations::Job::Cargo,
+                crate::bookings::by_hand(reservations::Job::Cargo),
+            ),
+            reservations::Things::default(),
+        ),
         (
             preferred,
             alone
@@ -891,7 +898,11 @@ pub fn reserve_among(
     ssh: &Ssh,
     hosts: &[(Host, u32)],
     (standing, what, worktree): (reservations::Standing, &str, Option<&str>),
-    (booking, things): (&reservations::Booking, reservations::Things),
+    (booking, (job, memory), things): (
+        &reservations::Booking,
+        (reservations::Job, u64),
+        reservations::Things,
+    ),
     (preferred, shows_windows_alone): (Option<&str>, Option<reservations::ShowsWindowsAlone>),
     say: &dyn Fn(String),
 ) -> Result<reservations::Reservation> {
@@ -918,10 +929,10 @@ pub fn reserve_among(
         places,
         &reservations::Ask {
             request: reservations::Request {
-                job: reservations::Job::Cargo,
+                job,
                 booking,
                 busy_at_most: None,
-                memory: crate::bookings::by_hand(reservations::Job::Cargo),
+                memory,
                 things,
                 standing,
                 hosts: &capacities,

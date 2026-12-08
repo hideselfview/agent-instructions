@@ -137,6 +137,17 @@ pub struct StepId {
 }
 
 impl StepId {
+    /// A job that runs no step in a checkout (`builds run`): its processes
+    /// are those that carry <reservation>.
+    pub fn of_job(reservation: String) -> StepId {
+        StepId {
+            // SAFETY: getuid reads this process's user and cannot fail.
+            uid: unsafe { libc::getuid() },
+            reservation,
+            checkout: Vec::new(),
+        }
+    }
+
     /// The step with <reservation> in <checkout>, run by this user. Fails
     /// when the checkout's links do not resolve.
     pub fn new(reservation: String, checkout: &Path) -> Result<StepId> {
