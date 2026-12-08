@@ -220,6 +220,7 @@ mod rustc_wrapper;
 mod sccache;
 mod sccache_history;
 mod sccache_readings;
+mod scratch_board;
 mod service_manager;
 mod setup;
 mod shells;

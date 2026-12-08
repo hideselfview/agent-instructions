@@ -5,7 +5,7 @@
 //! design folders changes, so a design round needs no commit.
 //!
 //! A scratch board is a board that no commit holds:
-//! `design/mocks/scratch.<name>.dc.html` (`SCRATCH_PREFIX`), which each
+//! `design/mocks/scratch.<name>.dc.html` (scratch_board.rs), which each
 //! design repo's .gitignore leaves out, so git, and with it health, release and
 //! land, never counts it as work. A design session draws versions of a board
 //! on one, side by side, shows the person its scratch view, and commits only
@@ -57,7 +57,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
-use boards::{BOARD_SUFFIX, MOCKS, Source, board_name, board_path};
+use boards::{MOCKS, Source, board_name, board_path};
 use serde_json::{Value, json};
 
 use super::fsevents::{Event, Stream, flags};
@@ -79,10 +79,6 @@ const WORKTREES: &str = "{worktrees}";
 /// The SharedWorker that opens the project's one events stream for every
 /// scratch view of it in the browser.
 const SCRATCH_HUB: &str = include_str!("scratch_hub.js");
-/// How a scratch board's name starts: its path is
-/// `design/mocks/scratch.<name>.dc.html`, the pattern that each design repo's
-/// .gitignore holds.
-const SCRATCH_PREFIX: &str = "scratch.";
 /// How long FSEvents holds changes back to report them as one batch, in
 /// seconds: a save that writes several files redraws the board once.
 const LATENCY: f64 = 0.1;
@@ -214,18 +210,13 @@ fn source(worktree: &Worktree, side: Side) -> Source<'_> {
     }
 }
 
-/// Is the board named <name> a scratch board?
-pub fn is_scratch(name: &str) -> bool {
-    name.starts_with(SCRATCH_PREFIX)
-}
-
 /// The frame of board <board> as <from> draws it: the size canvas.json gives
 /// it (`w` and `h`), or for a scratch board, which is on no canvas, `fit`:
 /// the page sizes the frame to what the board draws. None when the board is
 /// no file there.
 fn frame(from: &Source, board: &str) -> Result<Option<Value>> {
     let name = board_name(board)?;
-    if !is_scratch(&name) {
+    if !crate::scratch_board::is_scratch(&name) {
         return Ok(board_size(from, board)?.map(|(w, h)| json!({ "w": w, "h": h })));
     }
     from.check()?;
@@ -382,38 +373,6 @@ fn canonical(path: &Path) -> Result<PathBuf> {
     std::fs::canonicalize(path).context(|| format!("reading {}", path.display()))
 }
 
-/// A file in a worktree's design/mocks whose name says it is a scratch
-/// board (`scratch.*.dc.html`): its file name, and the board's name, or why
-/// the file's name names no board.
-pub struct ScratchFile {
-    pub file: String,
-    pub board: Result<String>,
-}
-
-/// The scratch board files in the worktree whose top is <top>, in file name
-/// order.
-pub fn scratch_files_in(top: &Path) -> Result<Vec<ScratchFile>> {
-    let mocks = top.join(MOCKS);
-    let entries = match std::fs::read_dir(&mocks) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => fail!("listing {}: {error}", mocks.display()),
-    };
-    let mut files = Vec::new();
-    for entry in entries {
-        let entry = entry.context(|| format!("listing {}", mocks.display()))?;
-        let file = entry.file_name().to_string_lossy().into_owned();
-        if let Some(name) = file.strip_suffix(BOARD_SUFFIX)
-            && is_scratch(name)
-        {
-            let board = board_name(name).map_err(Into::into);
-            files.push(ScratchFile { file, board });
-        }
-    }
-    files.sort_by(|a, b| a.file.cmp(&b.file));
-    Ok(files)
-}
-
 /// The scratch boards a page lists, or why they can't be listed.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
@@ -447,7 +406,7 @@ pub enum ScratchBoard {
 fn list_of(project: &str, worktrees: &[(String, PathBuf)]) -> Result<Vec<ScratchBoard>> {
     let mut list = Vec::new();
     for (name, top) in worktrees {
-        for file in scratch_files_in(top)? {
+        for file in crate::scratch_board::files_in(top)? {
             list.push(match file.board {
                 Ok(board) => ScratchBoard::Named {
                     worktree: name.clone(),

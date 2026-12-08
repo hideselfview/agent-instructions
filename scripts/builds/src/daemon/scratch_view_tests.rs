@@ -225,7 +225,11 @@ fn the_scratch_list_names_each_scratch_board_of_each_worktree_of_the_repo() {
     assert!(error.contains("\"scratch.x y\" is no board"), "{list:?}");
     assert_eq!(list[3], entry("side-1", "scratch.rows"));
     // A worktree with no design/mocks has no scratch boards.
-    assert!(scratch_files_in(&scratch.dir).unwrap().is_empty());
+    assert!(
+        crate::scratch_board::files_in(&scratch.dir)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
