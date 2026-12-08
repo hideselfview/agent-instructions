@@ -2710,7 +2710,7 @@ impl<'a> HostNow<'a> {
     /// Whether the memory of <request>'s job, which runs in <devices>, fits
     /// there (`memory_fits`).
     pub(crate) fn memory_fits_with(&self, request: &Request, devices: &[String]) -> bool {
-        self.pressure_normal()
+        (request.job == Job::Resumes || self.pressure_normal())
             && self.memory_fits(Load {
                 memory: request.memory,
                 devices,

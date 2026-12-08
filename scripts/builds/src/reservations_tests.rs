@@ -2446,6 +2446,32 @@ fn lend_here(places: &Places) -> Lent {
     .expect("the test process holds a reservation")
 }
 
+/// A job that takes back its cores gets them under critical memory pressure,
+/// where no new job starts.
+#[test]
+fn a_take_back_gets_its_cores_under_critical_memory_pressure() {
+    let scratch = Scratch::new("cores-take-back-pressure");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 4)];
+    let _lender = take(&places, &ask(Job::Cargo, &hosts, None));
+    let lent = lend_here(&places);
+    let critical = |_: &str| -> Result<HostMemory> {
+        let mut memory = host_memory(64);
+        memory.measured.pressure = crate::host_memory::Pressure::Critical;
+        Ok(memory)
+    };
+    lent.take_back_on(
+        (&places, crate::testing::live_rule(&places)),
+        &|said| panic!("{said}"),
+        capacity("mac", 4),
+        &critical,
+        &|_| Recording::standing_by(),
+        &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
+    )
+    .unwrap();
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 4);
+}
+
 /// A job that gives its cores back holds none of them, so another job runs
 /// on them, and its process that takes them back waits in line until they
 /// are free again, then holds them as before.

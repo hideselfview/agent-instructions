@@ -429,7 +429,7 @@ The spec uses these words:
   that exact accounting of an idle device's memory is not the point: an idle
   device books 0.5 GB, and memory must never get badly overcommitted, so no job
   starts on a host whose memory pressure is not normal, until it is normal
-  again, except a job that takes back its own cores.
+  again, except the person's own job and a job that takes back its own cores.
 - `builds replay` runs the jobs that every project's store recorded over a span
   of local time through builds' own admission code, on simulated hosts, under
   the live rule or each other rule that it names, all on one reading of the
@@ -514,8 +514,9 @@ The spec uses these words:
   live rule, or what its processes use now under `idle-measured`. When a step
   that ran in a device ends, builds ends the apps that run in the device
   (`simctl terminate` of each), so an idle device holds only the simulator's own
-  processes. A host's memory pressure that is not normal keeps every job but one
-  that takes back its own cores off the host until it is normal.
+  processes. A host's memory pressure that is not normal keeps every job but the
+  person's and one that takes back its own cores off the host until it is
+  normal.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. A
   step in the simulator of an app checkout on a host that keeps none runs on
@@ -568,10 +569,11 @@ The spec uses these words:
   its memory less what macOS and the person's own apps use at the moment builds
   looks for room. A host where no job holds cores, and the person's own job,
   start whatever the memory, but no job starts on a host whose memory pressure
-  is not normal, except a job that takes back its own cores. `builds host list`
-  shows each host's booked and bookable memory, each holder's cores, memory and
-  things, each device no job runs in with what it books, each device that is
-  shut down, and the host's memory pressure when it is not normal.
+  is not normal, except the person's own job and a job that takes back its own
+  cores. `builds host list` shows each host's booked and bookable memory, each
+  holder's cores, memory and things, each device no job runs in with what it
+  books, each device that is shut down, and the host's memory pressure when it
+  is not normal.
 - Every job that builds runs for an agent (a cargo run, an app build step and
   the processes of the simulator devices it uses) runs 5 nice values below the
   process that started it, on this Mac and on a host, so the control processes

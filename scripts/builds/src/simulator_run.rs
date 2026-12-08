@@ -96,6 +96,11 @@ pub fn cmd_simulator(
     start.args(rest).env(crate::simulator::VARIABLE, &udid);
     let ran = run_in_group(start, command);
     let ended = crate::simulator::terminate_apps(&mut run, &device, &udid);
+    if let Err(error) = &ended {
+        note(format!(
+            "could not end the apps in the simulator device {device}: {error}"
+        ));
+    }
     refuse_when_stopped(&format!("ran {command}"))?;
     match ran? {
         Ran::Finished => ended.context(|| {
