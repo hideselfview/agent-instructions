@@ -83,11 +83,15 @@ fn a_booking_books_the_most_one_of_the_last_builds_grew_the_folder() {
     let mut booking = Booking {
         left_kib: 0,
         emptied: false,
-        growths_kib: vec![50],
+        growths_kib: vec![Some(50)],
     };
-    for _ in 0..GROWTHS_KEPT - 1 {
+    for _ in 0..GROWTHS_KEPT - 2 {
         booking.measured(booking.left_kib + 5);
     }
+    // A refill of an emptied folder books no growth, and counts as a build.
+    booking.emptied = true;
+    booking.measured(booking.left_kib + 80);
+    booking.emptied = false;
     assert_eq!(booking.grows_kib(), 50);
     booking.measured(booking.left_kib + 5);
     assert_eq!(booking.grows_kib(), 5, "{booking:?}");
@@ -113,7 +117,7 @@ fn a_first_measure_and_the_refill_of_an_emptied_folder_book_no_growth() {
         let bookings: Bookings = crate::readings_file::read_value(&root.join(RECORD)).unwrap();
         bookings["bae-macos/bae/.build"].clone()
     };
-    assert_eq!(record().growths_kib, Vec::<u64>::new());
+    assert_eq!(record().growths_kib, Vec::<Option<u64>>::new());
 
     // A build grew it past its cap: the folder goes whole.
     crate::testing::fill(&folder.join("runApp/more"), 1536);
@@ -128,5 +132,7 @@ fn a_first_measure_and_the_refill_of_an_emptied_folder_book_no_growth() {
     // and the growth of the build that passed the cap fit.
     crate::testing::fill(&folder.join("runApp/app"), 400);
     assert!(make_room_in(&root, &folders).unwrap().is_empty());
-    assert_eq!(record().growths_kib, emptied.growths_kib);
+    let refilled = record().growths_kib;
+    assert_eq!(refilled[..refilled.len() - 1], emptied.growths_kib[..]);
+    assert_eq!(refilled.last(), Some(&None));
 }

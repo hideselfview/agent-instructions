@@ -41,26 +41,31 @@ pub struct Booking {
     /// Whether that room-making deleted the folder whole.
     pub emptied: bool,
     /// What each of the last builds grew the folder, oldest first, at most
-    /// `GROWTHS_KEPT`.
-    pub growths_kib: Vec<u64>,
+    /// `GROWTHS_KEPT`: None for a build that refilled an emptied folder,
+    /// whose growth is not booked.
+    pub growths_kib: Vec<Option<u64>>,
 }
 
 impl Booking {
     /// The most one of the last builds grew the folder: what the next build
     /// books.
     pub fn grows_kib(&self) -> u64 {
-        self.growths_kib.iter().copied().max().unwrap_or(0)
+        self.growths_kib
+            .iter()
+            .flatten()
+            .copied()
+            .max()
+            .unwrap_or(0)
     }
 
     /// Records the folder's size <size> at the start of a room-making: the
-    /// growth of the build since the last one, unless that build refilled
-    /// an emptied folder.
+    /// growth of the build since the last one, or no growth when that build
+    /// refilled an emptied folder. Either counts as one of the last builds.
     fn measured(&mut self, size: u64) {
-        if !self.emptied {
-            self.growths_kib.push(size.saturating_sub(self.left_kib));
-            let over = self.growths_kib.len().saturating_sub(GROWTHS_KEPT);
-            self.growths_kib.drain(..over);
-        }
+        self.growths_kib
+            .push((!self.emptied).then(|| size.saturating_sub(self.left_kib)));
+        let over = self.growths_kib.len().saturating_sub(GROWTHS_KEPT);
+        self.growths_kib.drain(..over);
     }
 }
 
