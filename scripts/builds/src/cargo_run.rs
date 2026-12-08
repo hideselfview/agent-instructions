@@ -278,19 +278,22 @@ pub fn cmd_cargo(
     flagged: Option<crate::reservations::Booking>,
     changed: &Changed,
 ) -> Result<()> {
-    let here = std::env::current_dir().context(|| "reading the working directory".to_string())?;
-    let patched = with_inherited_patches(args, &here, &|name: &str| std::env::var_os(name))?;
+    let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
+    let checkout = Checkout::at_keeping_env(&dir)?;
+    let patched = with_inherited_patches(args, checkout.as_ref(), &|name: &str| {
+        std::env::var_os(name)
+    })?;
     let args = patched.as_deref().unwrap_or(args);
     let (subcommand, tool): (&[String], cargo_place::CargoTool) = match args
         .first()
         .map(String::as_str)
     {
         Some("update") => {
-            ensure_toolchain_here(system)?;
+            ensure_toolchain_here(system, checkout.as_ref(), &dir)?;
             return crate::cargo_update::run(args);
         }
         Some(read) if crate::cargo_read::SUBCOMMANDS.contains(&read) => {
-            ensure_toolchain_here(system)?;
+            ensure_toolchain_here(system, checkout.as_ref(), &dir)?;
             return crate::cargo_read::run(args);
         }
         Some(
@@ -316,9 +319,7 @@ pub fn cmd_cargo(
         .transpose()?;
     let began = Moment::now();
     let started_at = crate::app_timing::now();
-    let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
     let places = Places::from_env()?;
-    let checkout = Checkout::at_keeping_env(&dir)?;
     if let Some(checkout) = &checkout {
         changed.add(checkout.build_root(&places));
     }
@@ -851,13 +852,17 @@ pub fn in_hook(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> bool {
     env(HOOK_CHECK_VARIABLE).is_some_and(|value| !value.is_empty())
 }
 
-/// Installs, for a subcommand that runs on this Mac as given, the toolchain
-/// the checkout it runs in pins, when this Mac lacks it.
-fn ensure_toolchain_here(system: &crate::system::System) -> Result<()> {
-    let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
-    match Checkout::at_keeping_env(&dir)? {
+/// Installs, for a subcommand that runs on this Mac as given in <dir>, the
+/// toolchain that <checkout>, the checkout <dir> is in, pins, when this Mac
+/// lacks it.
+fn ensure_toolchain_here(
+    system: &crate::system::System,
+    checkout: Option<&Checkout>,
+    dir: &Path,
+) -> Result<()> {
+    match checkout {
         Some(checkout) => {
-            crate::rust_toolchain::ensure_in(&Places::from_env()?, system, &checkout.top, &dir)
+            crate::rust_toolchain::ensure_in(&Places::from_env()?, system, &checkout.top, dir)
         }
         None => Ok(()),
     }
@@ -899,12 +904,12 @@ fn prepare_here(
     Ok(())
 }
 
-/// <args> with the patches that the run which started this one gave the
-/// checkout of the working directory (cargo_patches.rs); None when no run
-/// gave any, or it gave them for another checkout than <dir>'s.
+/// <args> with the patches that the run which started this one gave
+/// <checkout>, the checkout of the working directory (cargo_patches.rs);
+/// None when no run gave any, or it gave them for another checkout.
 fn with_inherited_patches(
     args: &[String],
-    dir: &Path,
+    checkout: Option<&Checkout>,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Result<Option<Vec<String>>> {
     let Some(value) = env(crate::cargo_patches::VARIABLE) else {
@@ -916,7 +921,7 @@ fn with_inherited_patches(
             crate::cargo_patches::VARIABLE
         );
     };
-    let Some(checkout) = Checkout::at_keeping_env(dir)? else {
+    let Some(checkout) = checkout else {
         return Ok(None);
     };
     let patches = crate::cargo_patches::inherited(value, &checkout.top);
@@ -2002,9 +2007,10 @@ mod tests {
             .unwrap()
             .unwrap();
         let given = |asked: &str| (asked == name).then(|| value.clone().into());
+        let at = |dir: &Path| Checkout::at(dir).unwrap();
         let build = ["build".to_string(), "-p".to_string(), "x".to_string()];
         assert_eq!(
-            with_inherited_patches(&build, &bae, &given).unwrap(),
+            with_inherited_patches(&build, at(&bae).as_ref(), &given).unwrap(),
             Some(vec![
                 "build".to_string(),
                 "-p".to_string(),
@@ -2014,18 +2020,18 @@ mod tests {
             ])
         );
         assert_eq!(
-            with_inherited_patches(&build, &coven, &given).unwrap(),
+            with_inherited_patches(&build, at(&coven).as_ref(), &given).unwrap(),
             None,
             "another checkout builds against another lock"
         );
         let outside = scratch.dir.join("fetched");
         std::fs::create_dir_all(&outside).unwrap();
         assert_eq!(
-            with_inherited_patches(&build, &outside, &given).unwrap(),
+            with_inherited_patches(&build, at(&outside).as_ref(), &given).unwrap(),
             None
         );
         assert_eq!(
-            with_inherited_patches(&build, &bae, &|_| None).unwrap(),
+            with_inherited_patches(&build, at(&bae).as_ref(), &|_| None).unwrap(),
             None
         );
     }
