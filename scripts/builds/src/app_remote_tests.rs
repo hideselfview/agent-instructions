@@ -667,6 +667,7 @@ fn a_step_on_a_host_brings_back_its_cargo_rows() {
         },
         crates: vec!["demo".to_string()],
         outcome: crate::cargo_run_outcome::Outcome::passed(),
+        units: None,
     };
     std::fs::write(
         there.join("builds"),

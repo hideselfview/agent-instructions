@@ -20,6 +20,7 @@ fn step(name: &str, kind: StepKind, at: i64, wall_ms: u64, result: StepResult) -
         result,
         shots: None,
         usage: None,
+        swift: Vec::new(),
     }
 }
 
@@ -938,4 +939,39 @@ fn merge_base_shots_of_a_run_that_checked_out_its_commit_are_none_the_branch_ran
         shots_ran(&conn, "bae", Lane::MAC, "branch", &[], NOW, &path).unwrap(),
         ["mac.storage."]
     );
+}
+
+/// The record keeps each file of each target under the step that compiled it,
+/// reads them back as they went in, and a step that compiled none has none.
+#[test]
+fn a_run_keeps_the_swift_files_each_step_compiled() {
+    let scratch = Scratch::new("timing-swift");
+    let path = store(&scratch);
+    let mut compiling = step(
+        "macos-tests",
+        StepKind::Step,
+        NOW,
+        5_000,
+        StepResult::Passed,
+    );
+    compiling.swift = vec![
+        crate::app_build_step_swift::TargetFiles {
+            target: "BaeKit".into(),
+            files: vec!["/w/BaeKit/A.swift".into(), "/w/BaeKit/B.swift".into()],
+        },
+        crate::app_build_step_swift::TargetFiles {
+            target: "bae".into(),
+            files: vec!["/w/bae/App.swift".into()],
+        },
+    ];
+    let idle = step(
+        "macos-shots",
+        StepKind::Step,
+        NOW + 5,
+        1_000,
+        StepResult::Passed,
+    );
+    let built = run(NOW, Lane::MAC, 0, RunEnd::Passed, vec![compiling, idle]);
+    record(&path, &built).unwrap();
+    assert_eq!(crate::app_timing::read_named_run(&path).unwrap(), built);
 }

@@ -258,6 +258,7 @@ fn a_host_gets_the_runner_variable_and_builds_the_runner_itself() {
             "BUILDS_CARGO_LEAN=RUNNER=proofs:narrowingRunner",
             "BUILDS_CORES=4",
             "BUILDS_CARGO_MEASURE=1",
+            "BUILDS_CARGO_UNITS=1",
             "builds",
             "cargo",
             "test"

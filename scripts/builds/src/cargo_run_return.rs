@@ -27,6 +27,9 @@ pub struct Returned {
     /// The crates the run named (cargo_run_crate.rs).
     pub crates: Vec<String>,
     pub outcome: Outcome,
+    /// What cargo's verbose output said of its units, when builds read it
+    /// (cargo_run_unit.rs).
+    pub units: Option<crate::cargo_run_unit::Units>,
 }
 
 /// Adds <row> to <file> as one line, which is written whole: a step's cargo
@@ -61,7 +64,13 @@ pub fn record(path: &Path, host: &str, rows: Vec<Returned>) -> Result<()> {
             host: host.to_string(),
             ..row.run
         };
-        record_run(path, &run, &row.crates, &row.outcome, None)?;
+        record_run(
+            path,
+            &run,
+            &row.crates,
+            &row.outcome,
+            (None, row.units.as_ref()),
+        )?;
     }
     Ok(())
 }

@@ -166,14 +166,19 @@ pub struct CargoRun {
 }
 
 /// Writes <run>, which named <crates>, ended as <outcome> says and ran on
-/// <tree> (None when git could not read the worktree), to the database at
-/// <path>, and creates the database with its schema if it does not exist.
+/// the tree and had the units that <read> gives (the tree None when git could
+/// not read the worktree, the units None when builds read no verbose output),
+/// to the database at <path>, and creates the database with its schema if it
+/// does not exist.
 pub fn record_run(
     path: &Path,
     run: &CargoRun,
     crates: &[String],
     outcome: &crate::cargo_run_outcome::Outcome,
-    tree: Option<&crate::tree_state::TreeState>,
+    (tree, units): (
+        Option<&crate::tree_state::TreeState>,
+        Option<&crate::cargo_run_unit::Units>,
+    ),
 ) -> Result<()> {
     let mut conn = crate::db::open(path, crate::db::Make::Allowed)?;
     let what = || format!("writing {}", path.display());
@@ -207,6 +212,9 @@ pub fn record_run(
     }
     if let Some(tree) = tree {
         crate::cargo_run_commit::record(&tx, id, Path::new(&run.worktree), tree)?;
+    }
+    if let Some(units) = units {
+        crate::cargo_run_unit::record(&tx, id, units)?;
     }
     tx.commit().context(what)
 }
@@ -543,6 +551,13 @@ pub fn cmd_cargo(
     if let (Cores::Inherited(_), Some(used)) = (&own, &exited.used) {
         crate::output::answer_line_on_stderr(used.line());
     }
+    // So does it tell what cargo's output said of the units it compiled.
+    if let (Cores::Inherited(_), Some(units)) = (&own, &exited.units)
+        && cargo_place::text_variable(&env, crate::cargo_run_unit::ASK_VARIABLE)?.as_deref()
+            == Some("1")
+    {
+        crate::output::answer_line_on_stderr(units.line());
+    }
     let tree = tree.and_then(|read| match read.join().expect("the read does not panic") {
         Ok(tree) => Some(tree),
         Err(error) => {
@@ -591,6 +606,7 @@ pub fn cmd_cargo(
                         run,
                         crates,
                         outcome,
+                        units: exited.units,
                     },
                 ),
                 None => record_finished(
@@ -600,7 +616,7 @@ pub fn cmd_cargo(
                     &run,
                     &crates,
                     &outcome,
-                    tree.as_ref(),
+                    (tree.as_ref(), exited.units.as_ref()),
                 ),
             }
         });
@@ -811,12 +827,15 @@ fn record_finished(
     run: &CargoRun,
     crates: &[String],
     outcome: &crate::cargo_run_outcome::Outcome,
-    tree: Option<&crate::tree_state::TreeState>,
+    read: (
+        Option<&crate::tree_state::TreeState>,
+        Option<&crate::cargo_run_unit::Units>,
+    ),
 ) -> Result<()> {
     let Some(database) = crate::lists::store::database_of(places, checkout, project)? else {
         return Ok(());
     };
-    record_run(&database, run, crates, outcome, tree)
+    record_run(&database, run, crates, outcome, read)
 }
 
 /// How cargo ended: its exit status (or the recorder's, `run_here`), and how
@@ -826,6 +845,9 @@ pub struct Exited {
     pub lock_wait: Option<Duration>,
     /// What cargo used on its host, when a meter measured it.
     pub used: Option<crate::cargo_run_usage::Used>,
+    /// What cargo's verbose output said of its units, when builds read it
+    /// (cargo_run_unit.rs).
+    pub units: Option<crate::cargo_run_unit::Units>,
 }
 
 /// Does <env> belong to a run that a pre-commit hook check started
@@ -1061,9 +1083,15 @@ fn run_here(
         .transpose()?;
     // SAFETY: isatty(2) reads nothing but the descriptor's kind.
     let relayed = unsafe { libc::isatty(libc::STDERR_FILENO) } == 0;
+    let verbosity =
+        crate::cargo_run_unit::Verbosity::of(subcommand, &args[subcommand.len()..], relayed);
+    if verbosity != crate::cargo_run_unit::Verbosity::Unread {
+        watch.reading_units();
+    }
     let mut child = cargo_place::for_cargo(&mut Command::new("cargo"))
         .args(subcommand)
         .args(format.added())
+        .args(verbosity.added())
         .args(&setup.config)
         .args(locked_flag(args))
         .args(&setup.linker)
@@ -1081,7 +1109,8 @@ fn run_here(
     let relay = child.stderr.take().map(|stderr| {
         crate::lock_wait::relay(
             stderr,
-            crate::cargo_run_outcome::Tee::new(crate::output::child_stderr(), watch.clone()),
+            crate::cargo_run_outcome::Tee::new(crate::output::child_stderr(), watch.clone())
+                .of_stderr(verbosity),
         )
     });
     let stdout = child.stdout.take().expect("piped above");
@@ -1125,6 +1154,7 @@ fn run_here(
         code,
         lock_wait,
         used,
+        units: crate::cargo_run_unit::read_from(watch, None),
     })
 }
 
@@ -1466,6 +1496,7 @@ fn run_mutants_here(
         },
         lock_wait: None,
         used: finished(metered),
+        units: None,
     })
 }
 
@@ -1708,7 +1739,7 @@ mod tests {
             &run,
             &["builds".to_string(), "boards".to_string()],
             &crate::cargo_run_outcome::Outcome::passed(),
-            None,
+            (None, None),
         )
         .unwrap();
         let conn = crate::db::open_reader(&path).unwrap().unwrap();
@@ -1828,7 +1859,7 @@ mod tests {
             &run,
             &[],
             &crate::cargo_run_outcome::Outcome::passed(),
-            None,
+            (None, None),
         )
         .unwrap();
         let measured = booked("test", None);
@@ -1896,7 +1927,7 @@ mod tests {
             &run("/d/bae", 100, "clippy", "local"),
             &[],
             &crate::cargo_run_outcome::Outcome::passed(),
-            None,
+            (None, None),
         )
         .unwrap();
         record_run(
@@ -1904,7 +1935,7 @@ mod tests {
             &run("/d/bae", 200, "clippy", "m1"),
             &[],
             &crate::cargo_run_outcome::Outcome::passed(),
-            None,
+            (None, None),
         )
         .unwrap();
         record_run(
@@ -1912,7 +1943,7 @@ mod tests {
             &run("/d/bae", 300, "test", "local"),
             &[],
             &crate::cargo_run_outcome::Outcome::passed(),
-            None,
+            (None, None),
         )
         .unwrap();
         record_run(
@@ -1920,7 +1951,7 @@ mod tests {
             &run("/d/other", 400, "clippy", "local"),
             &[],
             &crate::cargo_run_outcome::Outcome::passed(),
-            None,
+            (None, None),
         )
         .unwrap();
         let conn = crate::db::open_reader(&path).unwrap().unwrap();

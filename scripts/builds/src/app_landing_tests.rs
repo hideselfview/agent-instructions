@@ -507,6 +507,7 @@ impl ShotsLanding {
                     result,
                     shots: None,
                     usage: None,
+                    swift: Vec::new(),
                 })
                 .collect(),
             base: None,
@@ -900,6 +901,7 @@ fn a_landing_is_judged_over_its_own_commits() {
             result: StepResult::Passed,
             shots: None,
             usage: None,
+            swift: Vec::new(),
         }],
         base: None,
     };
@@ -1086,6 +1088,7 @@ fn a_rebase_that_keeps_every_patch_keeps_the_branchs_app_build() {
             result: StepResult::Passed,
             shots: None,
             usage: None,
+            swift: Vec::new(),
         }],
         base: None,
     };
@@ -1238,6 +1241,7 @@ fn land_refuses_a_branch_whose_builds_skipped_the_classes_its_paths_need() {
             result: StepResult::Passed,
             shots: None,
             usage: None,
+            swift: Vec::new(),
         };
         let run = crate::app_timing::RunRecord {
             purpose: crate::app_build_purpose::Purpose::Check,

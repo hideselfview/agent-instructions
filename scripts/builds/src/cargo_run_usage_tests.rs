@@ -80,7 +80,7 @@ fn a_run_with_a_use_records_it_and_a_run_without_records_none() {
         },
     });
     for run in [&measured, &run_of(200)] {
-        record_run(&path, run, &[], &Outcome::passed(), None).unwrap();
+        record_run(&path, run, &[], &Outcome::passed(), (None, None)).unwrap();
     }
     let conn = crate::db::open_reader(&path).unwrap().unwrap();
     let rows: Vec<(i64, String, String, i64, i64)> = conn

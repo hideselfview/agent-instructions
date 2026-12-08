@@ -17,6 +17,7 @@ fn step(name: &str, result: StepResult) -> StepRecord {
         result,
         shots: None,
         usage: None,
+        swift: Vec::new(),
     }
 }
 

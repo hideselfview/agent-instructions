@@ -48,6 +48,10 @@ struct Read {
     /// The figures a host's `builds cargo` printed of what cargo used there
     /// (cargo_run_usage.rs).
     used: Option<std::result::Result<crate::cargo_run_usage::Used, String>>,
+    /// Reads the units from cargo's stderr (`Watch::reading_units`).
+    units: Option<crate::cargo_run_unit::Reader>,
+    /// The units a host's `builds cargo` printed it had read.
+    hosted_units: Option<std::result::Result<crate::cargo_run_unit::Units, String>>,
 }
 
 /// Reads cargo's output line by line, from every stream builds passes
@@ -73,7 +77,7 @@ pub fn failed_test(line: &str) -> Option<&str> {
 /// <text> without the terminal's color codes (`ESC [ ... m` and the other
 /// control sequences of that form) that `json-diagnostic-rendered-ansi` puts
 /// in a rendered diagnostic.
-fn without_colors(text: &str) -> String {
+pub fn without_colors(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -113,6 +117,10 @@ impl Watch {
         let mut read = self.0.lock().expect("no panic holding it");
         if let Some(used) = crate::cargo_run_usage::Used::in_line(text) {
             read.used = Some(used);
+            return;
+        }
+        if let Some(hosted) = crate::cargo_run_unit::Units::in_line(text) {
+            read.hosted_units = Some(hosted);
             return;
         }
         if compiled(text)
@@ -172,6 +180,35 @@ impl Watch {
         self.0.lock().expect("no panic holding it").used.clone()
     }
 
+    /// Starts reading the units of the run from the lines of cargo's stderr
+    /// that `Tee::of_stderr` gives `unit_line`.
+    pub fn reading_units(&self) {
+        self.0.lock().expect("no panic holding it").units =
+            Some(crate::cargo_run_unit::Reader::default());
+    }
+
+    /// Reads one line of cargo's stderr for the units, when the watch
+    /// `reading_units`.
+    fn unit_line(&self, bytes: &[u8]) {
+        let text = String::from_utf8_lossy(bytes);
+        let text = text.trim_end_matches(['\n', '\r']);
+        if let Some(units) = self.0.lock().expect("no panic holding it").units.as_mut() {
+            units.line(text);
+        }
+    }
+
+    /// What the run's verbose output said of its units: what the watch read
+    /// when it `reading_units`, or what a host's `builds cargo` printed; None
+    /// when neither, and an error when a host's units did not read.
+    pub fn units(&self) -> Option<std::result::Result<crate::cargo_run_unit::Units, String>> {
+        let read = self.0.lock().expect("no panic holding it");
+        match (&read.hosted_units, &read.units) {
+            (Some(hosted), _) => Some(hosted.clone()),
+            (None, Some(units)) => Some(Ok(units.units())),
+            (None, None) => None,
+        }
+    }
+
     /// How the run ended, given cargo's exit <code>.
     pub fn outcome(&self, code: i32) -> Outcome {
         let read = self.0.lock().expect("no panic holding it");
@@ -192,6 +229,9 @@ pub struct Tee<W: Write> {
     inner: W,
     watch: Watch,
     partial: Vec<u8>,
+    /// How the stream's lines tell the units of the run
+    /// (`Tee::of_stderr`).
+    verbosity: crate::cargo_run_unit::Verbosity,
 }
 
 impl<W: Write> Tee<W> {
@@ -200,7 +240,16 @@ impl<W: Write> Tee<W> {
             inner,
             watch,
             partial: Vec::new(),
+            verbosity: crate::cargo_run_unit::Verbosity::Unread,
         }
+    }
+
+    /// This writer, for cargo's stderr in a run of <verbosity>: it gives the
+    /// watch each line to read the units from, and, when builds added `-v`,
+    /// keeps the lines that `-v` adds off <inner>.
+    pub fn of_stderr(mut self, verbosity: crate::cargo_run_unit::Verbosity) -> Tee<W> {
+        self.verbosity = verbosity;
+        self
     }
 }
 
@@ -249,6 +298,9 @@ impl<W: Write> Tee<W> {
         for byte in buf {
             self.partial.push(*byte);
             if *byte == b'\n' {
+                if self.verbosity != crate::cargo_run_unit::Verbosity::Unread {
+                    self.watch.unit_line(&self.partial);
+                }
                 self.watch.line(&self.partial);
                 self.partial.clear();
             }
@@ -259,8 +311,18 @@ impl<W: Write> Tee<W> {
 impl<W: Write> Write for Tee<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         // The figures of what cargo used are for builds, not for the caller.
-        if buf.starts_with(crate::cargo_run_usage::MARKER.as_bytes()) {
+        // So are the units a host read.
+        if buf.starts_with(crate::cargo_run_usage::MARKER.as_bytes())
+            || buf.starts_with(crate::cargo_run_unit::MARKER.as_bytes())
+        {
             self.watch_bytes(buf);
+            return Ok(buf.len());
+        }
+        // So are the lines that builds' own `-v` added.
+        if self.verbosity == crate::cargo_run_unit::Verbosity::Added
+            && crate::cargo_run_unit::added_by_verbose(buf)
+        {
+            self.watch.unit_line(buf);
             return Ok(buf.len());
         }
         let written = self.inner.write(buf)?;

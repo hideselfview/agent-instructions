@@ -130,6 +130,7 @@ fn a_run_read_back_holds_what_each_step_used() {
         result: StepResult::Passed,
         shots: None,
         usage,
+        swift: Vec::new(),
     };
     let local = StepUsage {
         cpu: None,

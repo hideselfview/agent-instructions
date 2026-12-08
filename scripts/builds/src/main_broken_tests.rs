@@ -47,6 +47,7 @@ fn record(scratch: &Scratch, at: i64, lane: Lane, commit: &str, error: Option<&s
         },
         shots: None,
         usage: None,
+        swift: Vec::new(),
     };
     let run = RunRecord {
         purpose: crate::app_build_purpose::Purpose::Check,

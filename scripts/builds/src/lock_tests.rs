@@ -1452,6 +1452,7 @@ fn a_step_with_measured_runs_books_what_they_kept_busy() {
             result: crate::app_timing::StepResult::Passed,
             shots: None,
             usage: Some(usage),
+            swift: Vec::new(),
         }],
         base: None,
     };

@@ -446,6 +446,7 @@ fn a_recorded_app_build_run_reaches_the_feeds_hooks_and_health() {
             result: StepResult::Passed,
             shots: None,
             usage: None,
+            swift: Vec::new(),
         }],
         base: None,
     };

@@ -2053,6 +2053,7 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
             result,
             shots: None,
             usage: None,
+            swift: Vec::new(),
         };
         let run = RunRecord {
             purpose: crate::app_build_purpose::Purpose::Check,

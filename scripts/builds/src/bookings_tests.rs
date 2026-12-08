@@ -42,6 +42,7 @@ fn record(places: &Places, project: &str, started_at: i64, steps: Vec<(&str, Ste
                 result: StepResult::Passed,
                 shots: None,
                 usage: Some(usage),
+                swift: Vec::new(),
             })
             .collect(),
         base: None,
@@ -216,7 +217,7 @@ fn a_cargo_runs_busy_cores_come_from_the_measured_runs_of_its_kind_and_repo() {
             &run,
             &[],
             &crate::cargo_run_outcome::Outcome::passed(),
-            None,
+            (None, None),
         )
         .unwrap();
     };

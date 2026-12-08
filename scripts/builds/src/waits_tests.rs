@@ -123,7 +123,7 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
         &cargo("clippy", 40_000, Some((1_000, 0))),
         &[],
         &crate::cargo_run_outcome::Outcome::passed(),
-        None,
+        (None, None),
     )
     .unwrap();
     record_run(
@@ -131,7 +131,7 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
         &cargo("nextest run", 90_000, None),
         &[],
         &crate::cargo_run_outcome::Outcome::passed(),
-        None,
+        (None, None),
     )
     .unwrap();
     record_run(
@@ -139,7 +139,7 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
         &cargo("test", 30_000, None),
         &[],
         &crate::cargo_run_outcome::Outcome::passed(),
-        None,
+        (None, None),
     )
     .unwrap();
     record_run(
@@ -147,7 +147,7 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
         &cargo("clippy", 20_000, None),
         &[],
         &crate::cargo_run_outcome::Outcome::passed(),
-        None,
+        (None, None),
     )
     .unwrap();
     let step = |name: &str, wall_ms: u64| crate::app_timing::StepRecord {
@@ -161,6 +161,7 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
         result: crate::app_timing::StepResult::Passed,
         shots: None,
         usage: None,
+        swift: Vec::new(),
     };
     crate::app_timing::record(
         &path,

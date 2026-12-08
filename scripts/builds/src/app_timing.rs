@@ -149,6 +149,9 @@ pub struct StepRecord {
     /// tools ran with (app_build_step_reservation.rs); None for a step builds
     /// recorded before it kept them.
     pub granted: Option<crate::reservations::Granted>,
+    /// The Swift files xcodebuild compiled in the step, for each target
+    /// (app_build_step_swift.rs); empty for a step that compiled none.
+    pub swift: Vec<crate::app_build_step_swift::TargetFiles>,
 }
 
 /// One lane's run, as `record` writes it.
@@ -239,6 +242,7 @@ impl Timer {
             work: work.to_string(),
             shots: None,
             usage: None,
+            swift: Vec::new(),
         }
     }
 }
@@ -419,6 +423,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     crate::app_build_step_usage::record(&tx, id, &run.steps)?;
     crate::app_build_step_reservation::record(&tx, id, &run.steps)?;
     crate::app_build_step_work::record(&tx, id, &run.steps)?;
+    crate::app_build_step_swift::record(&tx, id, &run.steps)?;
     if let Some(base) = &run.base {
         crate::app_build_bases::record(&tx, id, base)?;
     }
@@ -525,6 +530,7 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
     let mut measured = crate::app_build_step_usage::read(&conn, id)?;
     let mut did = crate::app_build_step_work::read(&conn, id)?;
     let mut granted = crate::app_build_step_reservation::read(&conn, id)?;
+    let mut compiled = crate::app_build_step_swift::read(&conn, id)?;
     let steps: Vec<StepRow> = conn
         .prepare(
             "SELECT name, kind, started_at, wall_ms, at_merge_base, result FROM app_build_steps
@@ -578,6 +584,7 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
             work,
             shots: used.remove(&(position as u32)),
             usage: measured.remove(&(position as u32)),
+            swift: compiled.remove(&(position as u32)).unwrap_or_default(),
         });
     }
     Ok(run)

@@ -79,8 +79,15 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
             }),
         ),
     );
-    record_run(&path, &booked, &[], &Outcome::passed(), None).unwrap();
-    record_run(&path, &run(10, (None, None)), &[], &Outcome::passed(), None).unwrap();
+    record_run(&path, &booked, &[], &Outcome::passed(), (None, None)).unwrap();
+    record_run(
+        &path,
+        &run(10, (None, None)),
+        &[],
+        &Outcome::passed(),
+        (None, None),
+    )
+    .unwrap();
     let conn = crate::db::open_reader(&path).unwrap().unwrap();
     let grants: Vec<(i64, Granted)> = conn
         .prepare("SELECT run_id, asked_ms, granted_ms, tools, waits_kept FROM builds_cargo_run_reservation")

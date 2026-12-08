@@ -405,3 +405,22 @@ fn a_store_from_before_cargo_run_memory_gains_its_table() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store of the schema before builds recorded why each build compiled
+/// gains the tables and equals a fresh schema.
+#[test]
+fn a_store_from_before_compile_reasons_gains_its_tables() {
+    let scratch = Scratch::new("move-compile-reasons");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_compile_reasons(),
+        BEFORE_COMPILE_REASONS_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

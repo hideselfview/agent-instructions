@@ -630,13 +630,15 @@ pub fn of_run(command: &mut std::process::Command, run: &[(&str, String)]) {
 
 /// Removes from <command> the variables that ask something of the one `builds
 /// cargo` run they were set for: `BEFORE_VARIABLE`, the Lean runner's
-/// variable and `MEASURE_VARIABLE`. A `builds cargo` asked to measure prints
-/// figures that the run on the other machine reads as its own.
+/// variable, `MEASURE_VARIABLE` and `ASK_VARIABLE`. A `builds cargo` asked to
+/// measure prints figures that the run on the other machine reads as its own,
+/// and one asked for its units prints those.
 fn without_requests(command: &mut std::process::Command) -> &mut std::process::Command {
     command
         .env_remove(BEFORE_VARIABLE)
         .env_remove(crate::lake_run::RUNNER_VARIABLE)
         .env_remove(crate::cargo_run_usage::MEASURE_VARIABLE)
+        .env_remove(crate::cargo_run_unit::ASK_VARIABLE)
 }
 
 /// Removes from <command>, which runs cargo, what builds alone reads of its
@@ -655,7 +657,8 @@ pub fn for_cargo(command: &mut std::process::Command) -> &mut std::process::Comm
 /// The words a host runs for <args>: `builds cargo` with the forwarded
 /// environment, the variables of the run's <reservation> (its cores and the
 /// mark of its processes, job_signal.rs), `MEASURE_VARIABLE`, which asks it
-/// for what cargo used, and `BUILDS_CARGO_HOST=local`, so
+/// for what cargo used, `ASK_VARIABLE`, which asks it for the units cargo
+/// compiled, and `BUILDS_CARGO_HOST=local`, so
 /// the host's own `builds` runs it there, in the folder of the host's
 /// worktree that matches <dir>, the caller's working directory in
 /// <checkout>: cargo picks the package of the folder it runs in, so a command
@@ -708,6 +711,7 @@ pub fn host_command(
             .map(|(name, value)| format!("{name}={value}")),
     );
     forwarded.push(format!("{}=1", crate::cargo_run_usage::MEASURE_VARIABLE));
+    forwarded.push(format!("{}=1", crate::cargo_run_unit::ASK_VARIABLE));
     job_words("cargo", &lines, forwarded, args.words(), checkout, dir, env)
 }
 
@@ -1243,6 +1247,7 @@ pub fn finish(
         code,
         lock_wait: Some(lock_wait),
         used,
+        units: crate::cargo_run_unit::read_from(watch, Some(&host)),
     })
 }
 

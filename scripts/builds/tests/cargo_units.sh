@@ -249,4 +249,19 @@ units git-checkouts "$home" 0 "$scratch/Cargo.lock" > /dev/null 2>&1
 [ "$(checkouts)" = "$(printf '%s\n' checkouts/coven-f7c984c541c70e3c/04561fe db/coven-f7c984c541c70e3c)" ] \
     || fail "pruning git checkouts left $(checkouts)"
 
+# builds cargo runs a build verbose to read why each unit compiled, and shows
+# the caller what cargo prints without -v: a changed unit's `Compiling` line,
+# and neither a `Dirty` or `Fresh` line nor the compiler's command line.
+cd "$ws"
+echo "pub const CHANGED: u32 = 1;" >> dep/src/lib.rs
+printed="$("$builds" cargo --cores 1 build -p dep 2>&1 > /dev/null)"
+grep -q 'Compiling dep v' <<< "$printed" || fail "a build of a changed unit printed no Compiling line: $printed"
+if grep -Eq '(Dirty|Fresh) |Running `' <<< "$printed"; then
+    fail "builds cargo showed the caller the lines its own -v added: $printed"
+fi
+# A caller that names -v gets them.
+echo "pub const CHANGED_AGAIN: u32 = 2;" >> dep/src/lib.rs
+printed="$("$builds" cargo --cores 1 build -v -p dep 2>&1 > /dev/null)"
+grep -Eq 'Dirty dep v.*: ' <<< "$printed" || fail "a caller's -v showed no Dirty line: $printed"
+
 echo "ok"

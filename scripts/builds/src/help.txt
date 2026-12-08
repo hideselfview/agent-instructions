@@ -621,6 +621,17 @@ change to the shots program against. An app build runs the installed shots
 program, so --all-shots never checks a change to the shots program on a
 branch.
 
+builds records why each build compiled, so the store answers "what made this
+build compile" with no rerun. A `builds cargo` run of build, check, clippy,
+doc, rustc, rustdoc, test or bench runs cargo with -v (unless the caller named
+-v, --verbose or --quiet, or stderr is a terminal) and keeps cargo's reason for
+each unit it called dirty (`Dirty <unit>: <reason>`), and how many it called
+fresh; the caller sees only what cargo prints without -v. For each step, builds
+keeps the Swift files xcodebuild compiled in each target. Read them in the
+project's builds.sqlite: builds_cargo_run_unit and builds_cargo_run_fresh by
+run_id of builds_cargo_runs, and app_build_step_swift_file by run_id and
+position of app_build_steps.
+
 App builds take 10-20 GB per platform per checkout, so a repo keeps them built
 only in main and in its app checkouts: worktrees, here or on another host,
 that builds hands to no agent, one or more per lane. A lane (mac, ios,

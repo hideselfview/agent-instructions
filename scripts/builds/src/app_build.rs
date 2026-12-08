@@ -1470,17 +1470,20 @@ fn run_steps_with(
         let reused = ReusedRead::default();
         let times = crate::test_times::TestTimes::default();
         let usage = crate::app_build_step_usage::UsageRead::default();
-        let (failures, pictures, timed, measured) = (
+        let swift = crate::app_build_step_swift::Read::default();
+        let (failures, pictures, timed, measured, compiled) = (
             read.each_line(),
             reused.each_line(),
             times.each_line(),
             usage.each_line(),
+            swift.each_line(),
         );
         let each: lock::EachLine = Arc::new(move |text: &str| {
             failures(text);
             pictures(text);
             timed(text);
             measured(text);
+            compiled(text);
         });
         // A test that began and has not ended within its limit stops the
         // step while it still prints, which the quiet limit never does. Every
@@ -1548,6 +1551,7 @@ fn run_steps_with(
         };
         let mut record = timer.finish(&step.name, kind, &step.work, result);
         record.granted = Some(crate::reservations::Given::of(&reservation)?.into());
+        record.swift = swift.compiled();
         record.usage = step_usage(
             &step.name,
             &usage,

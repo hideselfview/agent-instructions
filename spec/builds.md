@@ -348,6 +348,27 @@ The spec uses these words:
   physical memory (footprint) that its processes on the host that ran it had at
   once, cargo, rustc and the test programs included; no replay and no booking
   reads it.
+- builds records why each build compiled. For each `builds cargo` run of
+  `build`, `check`, `clippy`, `doc`, `rustc`, `rustdoc`, `test` or `bench` whose
+  stderr passes through builds (a run whose stderr is a terminal prints its
+  own), builds runs cargo with `-v`, unless the caller named `-v`, `--verbose`
+  or `--quiet`, and reads the `Dirty <unit>: <reason>`, `Fresh <unit>` and
+  `Compiling <unit>` lines. It keeps one row for each unit that cargo called
+  dirty or compiled, in the order cargo printed them, with cargo's reason (a
+  unit that cargo compiled after no `Dirty` line, which no earlier build left a
+  fingerprint of, has no reason), and how many units cargo called fresh. A
+  caller that named no `-v` sees what cargo prints without it: builds keeps the
+  `Dirty` and `Fresh` lines and the `Running` lines of the compiler and of build
+  scripts out of the output. A run on a host reads the lines there and passes
+  the units to the run on this Mac, and a run in a step on a host passes them to
+  the build that runs the step. For each step of an app build, builds also
+  records the Swift files that xcodebuild compiled in each target, read from the
+  `SwiftCompile` lines of the step's output, each file once however many
+  architectures compiled it. The project's store answers "what made this build
+  compile" with no rerun: `builds_cargo_run_unit` and `builds_cargo_run_fresh`
+  hold the units of each run in `builds_cargo_runs`, and
+  `app_build_step_swift_file` holds the files of each step in `app_build_steps`,
+  both by `run_id` (and a step's `position`).
 - `builds replay` runs the jobs that every project's store recorded over a span
   of local time through builds' own admission code, on simulated hosts, under
   today's rule or each other rule that it names, all on one reading of the

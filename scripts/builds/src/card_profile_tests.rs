@@ -61,11 +61,14 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
         &cargo(T0 + 100, 40_000, None),
         &["builds".into()],
         &crate::cargo_run_outcome::Outcome::passed(),
-        Some(&crate::tree_state::TreeState {
-            head: sha('b'),
-            branch: Some("work".into()),
-            changes: Some("0123456789abcdef".into()),
-        }),
+        (
+            Some(&crate::tree_state::TreeState {
+                head: sha('b'),
+                branch: Some("work".into()),
+                changes: Some("0123456789abcdef".into()),
+            }),
+            None,
+        ),
     )
     .unwrap();
     // A hook run of 30s, 10s of it a cargo run of its own.
@@ -74,7 +77,7 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
         &cargo(T0 + 200, 10_000, Some((T0 + 200, 0))),
         &[],
         &crate::cargo_run_outcome::Outcome::passed(),
-        None,
+        (None, None),
     )
     .unwrap();
     crate::hook_stats::record(
@@ -277,6 +280,7 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
                 result: crate::app_timing::StepResult::Passed,
                 shots: None,
                 usage: None,
+                swift: Vec::new(),
             }],
             base: None,
         },
@@ -489,11 +493,14 @@ fn a_failed_cargo_run_that_a_later_run_passed_after_a_fix_shows_as_fixed() {
             failed: vec!["a::one".into()],
             excerpt: Some("thread 'a::one' panicked at src/a.rs:3:5:".into()),
         },
-        Some(&crate::tree_state::TreeState {
-            head: sha('b'),
-            branch: Some("work".into()),
-            changes: Some("fedcba9876543210".into()),
-        }),
+        (
+            Some(&crate::tree_state::TreeState {
+                head: sha('b'),
+                branch: Some("work".into()),
+                changes: Some("fedcba9876543210".into()),
+            }),
+            None,
+        ),
     )
     .unwrap();
     let lists = store.load().unwrap();
@@ -616,6 +623,7 @@ fn a_failed_shots_step_names_its_shots_in_the_cards_failures_and_totals() {
                 }),
                 shots: None,
                 usage: None,
+                swift: Vec::new(),
             }],
             base: None,
         },

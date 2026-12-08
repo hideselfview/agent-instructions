@@ -74,6 +74,7 @@ fn step(name: &str, kind: StepKind, shots: Option<ShotsUse>) -> StepRecord {
         result: StepResult::Passed,
         shots,
         usage: None,
+        swift: Vec::new(),
     }
 }
 

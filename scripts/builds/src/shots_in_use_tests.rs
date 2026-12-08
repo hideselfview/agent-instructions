@@ -69,6 +69,7 @@ fn build(branch: &str, commit: &str, prefix: &str) -> RunRecord {
             result: StepResult::Passed,
             shots: None,
             usage: None,
+            swift: Vec::new(),
         }],
         base: None,
     }
