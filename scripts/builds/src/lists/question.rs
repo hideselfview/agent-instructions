@@ -592,8 +592,8 @@ mod tests;
 
 /// Closes the open your-step question titled <title> on <store>'s stack as
 /// done, shown by what <shown> says, when it is open; <words> names the
-/// write in the log. A store with no such question is read and not written,
-/// so that a reading of every host on every sample takes no write lock.
+/// write in the log. Its callers call it for a question their reading of the
+/// lists found open.
 pub fn close_your_step(
     store: &store::Store,
     title: &str,
@@ -601,12 +601,6 @@ pub fn close_your_step(
     shown: &dyn Fn() -> String,
     stamp: &Stamp,
 ) -> Result<()> {
-    if store::read(&*store.open_existing()?)?
-        .open_your_step(title)
-        .is_none()
-    {
-        return Ok(());
-    }
     store.write(stamp, words, |db| {
         if let Some(id) = store::read(db)?.open_your_step(title) {
             record::close(db, id, crate::lists::How::Done(shown()), stamp)?;
