@@ -25,6 +25,8 @@ CASES = [
     (False, 'git log --oneline | while read -r sha msg; do echo $sha; done'),
     (True, "tail -n +1 -F out.txt 2>/dev/null | grep -m1 'run2'"),
     (True, 'tail -f log | grep -q done'),
+    (True, 'tail -f log 2>&1 | grep -q done'),
+    (False, 'tail -5 log 2>&1 | grep x'),
     (True, 'tail --follow=name log | head -1'),
     (False, 'tail -5 log | grep x'),
     (False, 'tail -f log'),
