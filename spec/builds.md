@@ -159,6 +159,11 @@ The spec uses these words:
   condition. A condition names the agent, the coordinator or CI as the one who
   ends it, never the person: work that waits on the person waits on a your-step
   question.
+- An item waits only on the items whose output it uses (code, a schema, a bridge
+  shape, or a decision it reads), never on a running item because both change
+  the same files. The agent that lands second rebases on origin/main and
+  resolves the conflicts, moves and renames included, as routine work; a rebase
+  that resolves conflicts needs a new review only for the lines it changed.
 - `builds next` lists the ready items in dispatch order: items placed first,
   then the items others wait on, most first, then by area and age.
 - `builds item take` refuses a brief that copies three lines in a row of a

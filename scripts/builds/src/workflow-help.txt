@@ -58,9 +58,10 @@ A design session draws the boards (pictures of screens, kept in the repo) that
 the apps are built to match: new screens, new layouts, and anything that needs
 a new component or a change to the design system. It takes its items from
 `builds next --for design-session`, from the top, in the order the coordinator
-takes its own, and runs every ready item whose boards and files no running
-item changes at the same time, one agent per item or batch, as the coordinator
-does (DISPATCH). The coordinator never takes or dispatches a design session's
+takes its own, and runs every ready item at the same time, even when the
+items change the same boards and files, one agent per item or batch, as the
+coordinator does (DISPATCH). The branch that lands second rebases and resolves
+the conflicts (LANDING). The coordinator never takes or dispatches a design session's
 item, and app work that needs a board the design session draws waits until the
 board lands. When it starts, the design session runs `builds design listen
 --project P` for each project it draws for, so that the dashboard can pass the
@@ -197,7 +198,10 @@ PLAN, BRIEF, EXECUTE
     - A layer holds items that use nothing another item of the same layer
       builds. Its items run at the same time, and each one waits on exactly
       the items of earlier layers whose output it uses (`builds item wait`),
-      and on no other item.
+      and on no other item. An item uses another's output only when it needs
+      code, a schema, a bridge shape or a decision that the other item
+      produces, and it never waits on a running item because both change the
+      same files.
     - The bottom layer holds the items that build what the others use, such
       as one item per domain that writes that domain's fragments, or an item
       that builds a shared component.
@@ -212,8 +216,9 @@ PLAN, BRIEF, EXECUTE
       come first, and each screen item waits on the domains it reads.
     - An item compiles and passes its tests only on top of what it uses, once
       that work has landed. Code that several items use belongs to the one
-      item that builds it. The layers run the most items at once, and no two
-      running items change the same files.
+      item that builds it. The layers run the most items at once, even when
+      they change the same files: the branch that lands second rebases on
+      origin/main and resolves the conflicts (LANDING).
   - Brief: each queued item gets a brief that states the goal, the shape, the
     facts gathered so far (measurements, logs, leads), what must hold, and the
     checks.
@@ -623,6 +628,11 @@ the worktree.
     command it prints.
   - When a landing fails its checks or its cherry-pick, the branch's agent
     fixes the branch in a new commit, reviews the fix and lands again.
+  - `builds land` refuses a branch that origin/main has moved past when its
+    rebase conflicts, and the branch's agent resolves the conflicts. Resolving
+    a rebase's conflicts, moves and renames included, is the agent's routine
+    work, and a rebase that resolves conflicts needs a new review only for the
+    lines the resolution changed (REVIEW).
   - A branch that edits a board (a file under design/mocks or design/system)
     lands only when an app build of the branch passed the shots of each board
     it edits, in each lane that has them. A board edit with no shots of its
