@@ -641,6 +641,13 @@ The spec uses these words:
   person's keyboard, mouse or trackpad, so that nothing the person does at the
   Mac changes a scene. A scene's window is key and takes the keyboard while the
   app is not active.
+- The Mac shots host draws every scene in a panel that becomes key without
+  making the app active, so AppKit draws each control as the app's key window
+  shows it in use, such as a focused field's selection in the accent colour. A
+  scene shown in its window gets a titled panel on the shot display, which the
+  window server captures with its title bar and toolbar. A component scene, and
+  any other scene with no window, gets a borderless panel past the edge of every
+  display, and the host draws the scene's view alone into a picture.
 - A Mac shot shows a system sheet that hangs from a panel over the scene's
   window, such as an app's modal layer, with its shadow, as it shows a sheet on
   the window itself. The top sheet takes the keyboard.

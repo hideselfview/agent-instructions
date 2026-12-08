@@ -6,10 +6,10 @@ import SwiftUI
 /// window dressed by the app's look, laid out, settled, then captured at
 /// a fixed pixel scale regardless of the host machine's display: a scene's
 /// view alone from a window past the edge of every display into a manually
-/// sized bitmap, without the app ever taking the focus; a scene shown in its
-/// window through the window server, which draws the toolbar's glass, from a
-/// non-activating window made key on the `ShotDisplay`, without the app
-/// taking the focus; an alert it shows is a non-activating panel too.
+/// sized bitmap; a scene shown in its window through the window server,
+/// which draws the toolbar's glass, from a window on the `ShotDisplay`. Each
+/// window is a non-activating panel made key without the app taking the
+/// focus; an alert a scene shows is a non-activating panel too.
 @MainActor
 enum ShotRenderer {
     /// Backing-store scale for every capture. Fixed rather than read from the
@@ -91,11 +91,7 @@ enum ShotRenderer {
             show(window, inactive: windowScene.inactive)
         }
         else {
-            // The renderer makes the window key without activating the app.
-            // The window sits past every display, and a focused field draws
-            // its ring only in a key window.
             window.orderFront(nil)
-            window.makeKey()
         }
 
         try await settle(
@@ -169,6 +165,11 @@ enum ShotRenderer {
             )
         }
         else {
+            // An AppKit control draws its key look, such as a focused field's
+            // ring and its selection in the accent colour, only in a key
+            // window.
+            try await becomeKey(window, dressing: dressing, scene: scene)
+            logFocus(of: window, scene: scene)
             ShotCaret.hide(in: [window])
             pixels = try png(of: host, size: host.bounds.size, scene: scene)
         }
@@ -239,20 +240,16 @@ enum ShotRenderer {
             }
             return (window, frame)
         }
-        // Drawn as in the key window of the active app, as the app is
-        // seen in use, without making it either: a window of an app that
-        // is not active is never key, and draws its controls inactive.
-        let host = NSHostingView(
-            rootView: rootView.environment(\.controlActiveState, .key)
-        )
+        let host = NSHostingView(rootView: rootView)
         host.frame = bounds
-        // The borderless window sits past the edge of every display.
-        let window = ShotWindow(
+        // The borderless panel sits past the edge of every display.
+        let window = ShotPanel(
             contentRect: NSRect(origin: offscreenOrigin, size: size),
-            styleMask: [.borderless],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
+        window.hidesOnDeactivate = false
         // Ordering a window in plays its zoom-in on a thread of its own,
         // paced by the display it is on; past every display there is
         // none, and the animation would never end.
@@ -420,29 +417,18 @@ private struct WindowScene {
     }
 }
 
-private final class ShotWindow: NSWindow {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-
-    /// The window keeps the size the scene gives it. AppKit fits a window to
-    /// a display as it sizes it and orders it in, and can fit it to the Mac's
-    /// own display rather than the shot display the window is on; `place`
-    /// refuses a window that does not fit the shot display instead.
-    override func constrainFrameRect(
-        _ frameRect: NSRect,
-        to screen: NSScreen?
-    ) -> NSRect { frameRect }
-}
-
-/// The window of a scene shown in its window. A panel that does not activate
-/// the app is key, and draws its title bar and toolbar as active,
-/// while another app holds the focus: a window of an app that is not active
-/// is never key.
+/// The window of every scene. A panel that does not activate the app is key,
+/// and draws its controls, title bar and toolbar as active, while another app
+/// holds the focus: a window of an app that is not active is never key. A
+/// borderless panel is never key unless it says it can be.
 private final class ShotPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
-    /// The panel keeps the size the scene gives it, as `ShotWindow` does.
+    /// The panel keeps the size the scene gives it. AppKit fits a window to
+    /// a display as it sizes it and orders it in, and can fit it to the Mac's
+    /// own display rather than the shot display the window is on; `place`
+    /// refuses a window that does not fit the shot display instead.
     override func constrainFrameRect(
         _ frameRect: NSRect,
         to screen: NSScreen?

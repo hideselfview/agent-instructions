@@ -112,10 +112,10 @@ extension ShotRenderer {
 
     /// Wait for the window, its top sheet or alert, or the sheet of that
     /// alert or layer, to be key, asking for that again whenever it loses
-    /// it: the window server draws a title bar and toolbar as inactive
-    /// otherwise, which the app never shows in use. The window and the
-    /// alert panels over it are non-activating panels, key while another app
-    /// holds the focus.
+    /// it: AppKit and the window server draw controls, a title bar and a
+    /// toolbar as inactive otherwise, which the app never shows in use. The
+    /// window and the alert panels over it are non-activating panels, key
+    /// while another app holds the focus.
     /// Fails, naming the front app, when the window never becomes key.
     static func becomeKey(
         _ window: NSWindow,
