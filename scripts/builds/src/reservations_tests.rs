@@ -421,7 +421,7 @@ fn the_lines_say_each_hosts_reserved_and_total_cores_and_who_waits() {
     assert_eq!(
         lines(&places, &hosts[..1], &memory_of).unwrap(),
         [
-            "mac has 4 of 8 cores reserved and 1.0G of its 64.0G of bookable memory booked (a test: 4 cores from `--cores 4`, 1.0G)"
+            "mac has 4 of 8 cores reserved and 512M of its 64.0G of bookable memory booked (a test: 4 cores from `--cores 4`, 512M)"
         ]
     );
     drop(held);
