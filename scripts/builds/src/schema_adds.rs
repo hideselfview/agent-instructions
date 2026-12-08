@@ -63,6 +63,11 @@ fn tables(conn: &Connection) -> Result<BTreeMap<String, Table>> {
         if kind != "table" {
             continue;
         }
+        // schema_rows gives an empty text for a definition SQLite lacks, which
+        // a table, a view and a trigger always have.
+        if sql.is_empty() {
+            crate::fail!("the table {name} has no CREATE text in sqlite_schema");
+        }
         let table = Table {
             columns: columns(conn, &name)?,
             indexes: indexes(conn, &name)?,
@@ -211,11 +216,16 @@ fn is_word(byte: u8) -> bool {
 
 /// The views and triggers of <conn>, by name, with the shape of their SQL.
 fn programs(conn: &Connection) -> Result<BTreeMap<String, String>> {
-    Ok(crate::db::schema_rows(conn)?
-        .into_iter()
-        .filter(|(kind, _, _)| kind == "view" || kind == "trigger")
-        .map(|(_, name, sql)| (name, sql))
-        .collect())
+    let mut found = BTreeMap::new();
+    for (kind, name, sql) in crate::db::schema_rows(conn)? {
+        if kind == "view" || kind == "trigger" {
+            if sql.is_empty() {
+                crate::fail!("the {kind} {name} has no CREATE text in sqlite_schema");
+            }
+            found.insert(name, sql);
+        }
+    }
+    Ok(found)
 }
 
 /// The indexes that `CREATE INDEX` made in <conn>, by name, with the shape of

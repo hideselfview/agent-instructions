@@ -335,31 +335,3 @@ fn a_store_of_another_schema_that_lacks_an_index_is_refused() {
         "{refused}"
     );
 }
-
-/// A store that an earlier program made after an install that only adds
-/// moved the others lacks only what this program's schema adds: this program
-/// moves it when it opens it.
-fn store_that_lacks_a_table(scratch: &Scratch) -> std::path::PathBuf {
-    let path = scratch.dir.join(DATABASE);
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(&schema_before_run_usage()).unwrap();
-    conn.pragma_update(None, "user_version", crate::migrate::BEFORE_RUN_USAGE_STAMP)
-        .unwrap();
-    path
-}
-
-#[test]
-fn a_writer_moves_a_store_that_lacks_only_additions() {
-    let scratch = Scratch::new("db-moves-write");
-    let path = store_that_lacks_a_table(&scratch);
-    drop(open(&path, Make::Never).unwrap());
-    assert_eq!(stamp_at(&path).unwrap(), stamp());
-}
-
-#[test]
-fn a_reader_moves_a_store_that_lacks_only_additions() {
-    let scratch = Scratch::new("db-moves-read");
-    let path = store_that_lacks_a_table(&scratch);
-    assert!(open_reader(&path).unwrap().is_some());
-    assert_eq!(stamp_at(&path).unwrap(), stamp());
-}

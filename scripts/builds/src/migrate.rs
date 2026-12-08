@@ -170,9 +170,16 @@ pub fn stores_move(places: &Places) -> Result<StoresMove> {
     })
 }
 
-/// Whether `move_store` knows how to move a store that carries <stamp>.
-pub fn moves_stamp(stamp: i64) -> bool {
-    STAMPS.contains(&stamp)
+/// Makes the store file of each project folder that has none, with today's
+/// schema, so that no earlier program makes it with its own schema after an
+/// install that only adds to the schemas moved the other stores.
+pub fn make_absent_stores(places: &Places) -> Result<()> {
+    for store in crate::lists::store::database_paths(places)? {
+        if !store.is_file() {
+            drop(db::open(&store, db::Make::Allowed)?);
+        }
+    }
+    Ok(())
 }
 
 /// Moves the store at <path> to today's schema, as `migrate_stores` moves

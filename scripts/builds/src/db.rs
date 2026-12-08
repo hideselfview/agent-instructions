@@ -615,22 +615,6 @@ pub fn stamp_at(path: &Path) -> Result<i64> {
     stamp_of(&connect_read_only(path)?, path)
 }
 
-/// The stamp of <conn>, the store at <path>, after moving it to this
-/// schema when it carries a stamp that `migrate::move_store` knows and its
-/// schema only lacks what this program's adds: an earlier program that ran
-/// past an install that only added made such a store, and the move is one
-/// transaction that does nothing when another process moved the store first.
-fn stamp_after_move(conn: &Connection, found: i64, path: &Path) -> Result<i64> {
-    if found == stamp()
-        || !crate::migrate::moves_stamp(found)
-        || !crate::schema_adds::only_adds(conn, &memory())?
-    {
-        return Ok(found);
-    }
-    crate::migrate::move_store(path)?;
-    stamp_of(conn, path)
-}
-
 /// Refuses a stamp that is not this schema's, naming both, unless the schema
 /// of <conn>, the store at <path>, only adds to this program's: an install
 /// moved the store to a later program's schema in a way that leaves what this
@@ -741,7 +725,7 @@ fn open_connection(path: &Path, make: Make) -> Result<Connection> {
         tx.commit().context(what)?;
         return Ok(conn);
     }
-    require_stamp(&conn, stamp_after_move(&conn, found, path)?, path)?;
+    require_stamp(&conn, found, path)?;
     Ok(conn)
 }
 
@@ -846,7 +830,7 @@ fn open_read_only(path: &Path) -> Result<Option<Connection>> {
     if found == 0 {
         return Ok(None);
     }
-    require_stamp(&conn, stamp_after_move(&conn, found, path)?, path)?;
+    require_stamp(&conn, found, path)?;
     Ok(Some(conn))
 }
 
