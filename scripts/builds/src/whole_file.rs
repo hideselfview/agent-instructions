@@ -85,3 +85,16 @@ fn metadata_of(
         Err(error) => fail!("reading {}: {error}", path.display()),
     }
 }
+
+/// What <read> returns for <path>; None when <path> is gone, any other
+/// failure to the caller.
+pub fn read_if_present<T>(
+    path: &Path,
+    read: impl Fn(&Path) -> std::io::Result<T>,
+) -> Result<Option<T>> {
+    match read(path) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context(|| format!("reading {}", path.display())),
+    }
+}

@@ -498,34 +498,50 @@ fn replace_program(
 /// earlier builds is left: it records itself, starts its waiter and returns
 /// (install_pending.rs). The waiter is this command with <after_app_builds>:
 /// it waits for the app builds, then installs, and records why it failed
-/// when it fails, since no caller waits for it.
+/// when it fails before its program is on PATH, since no caller waits for it.
 pub fn cmd_install(tool: &Tool, after_app_builds: bool) -> Result<()> {
     let places = &tool.places;
     if !after_app_builds {
-        return install(tool, None);
+        let replaced = replace(tool, None)?;
+        return finish(tool, replaced);
     }
+    let _folder = crate::install_pending::adopt_folder_hold()?;
     let _waiter = crate::install_pending::take_waiter(places)?;
-    let installed = crate::install_gate::wait_for_app_builds(
+    let replaced = crate::install_gate::wait_for_app_builds(
         places,
         &crate::install_gate::wake_app_build,
         &mut |line| note(line),
     )
-    .and_then(|ended| install(tool, Some(ended)));
-    if let Err(error) = &installed {
-        crate::install_pending::record_failure(places, &error.to_string())?;
-    }
-    installed
+    .and_then(|ended| replace(tool, Some(ended)));
+    let replaced = match replaced {
+        Ok(replaced) => replaced,
+        Err(error) => {
+            let recorded = crate::install_pending::record_failure(places, &error.to_string());
+            return crate::fail::with_cleanup(Err(error), recorded);
+        }
+    };
+    finish(tool, replaced)
 }
 
-/// Installs this program, or records it as pending and starts its waiter
-/// when it moves a store or the state with no <app_builds> (`replace_program`).
-fn install(tool: &Tool, app_builds: Option<crate::install_gate::AppBuildsEnded>) -> Result<()> {
+/// Puts this program on PATH, or finds it pending when it moves a store or
+/// the state with no <app_builds> (`replace_program`).
+fn replace(
+    tool: &Tool,
+    app_builds: Option<crate::install_gate::AppBuildsEnded>,
+) -> Result<Replaced> {
     let places = &tool.places;
-    let replaced = replace_program(
+    replace_program(
         places,
         (|| put_on_path(places, &tool.program), app_builds),
         &mut |line| note(line),
-    )?;
+    )
+}
+
+/// The rest of the install once `replace` returned <replaced>: what an
+/// install does with its program on PATH, or the record and the waiter of
+/// a pending install.
+fn finish(tool: &Tool, replaced: Replaced) -> Result<()> {
+    let places = &tool.places;
     match replaced {
         Replaced::Put => install_the_rest(tool)?,
         Replaced::Pending(installing) => {
@@ -985,6 +1001,16 @@ mod tests {
             crate::install_pending::pending(&places).unwrap().as_deref(),
             Some("later")
         );
+    }
+
+    /// A record of a pending install that names no version is damaged, and
+    /// reading it fails rather than finding no install pending.
+    #[test]
+    fn a_pending_install_record_that_names_no_version_fails() {
+        let (_scratch, places) = places_with_current_stores("install-pending-empty");
+        std::fs::write(places.install_dir().join("pending-install"), "\n").unwrap();
+        let said = crate::install_pending::pending(&places).unwrap_err().text();
+        assert!(said.ends_with("pending-install names no version"), "{said}");
     }
 
     /// When the stored state keeps its format, install waits for no running

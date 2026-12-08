@@ -1,9 +1,9 @@
-//! An install that changes the format of the stored state
-//! (install_gate.rs `FORMAT`), pending until no app build of the earlier
-//! builds runs or waits.
+//! An install that moves a store to another schema (migrate.rs) or changes
+//! the format of the stored state (install_gate.rs `FORMAT`), pending until
+//! no app build of the earlier builds runs or waits.
 //!
-//! `builds install` of a program whose format differs from the state's moves
-//! nothing and returns at once: every command goes on with the earlier
+//! `builds install` of a program whose schemas or format differ from the
+//! stored ones moves nothing and returns at once: every command goes on with the earlier
 //! builds on PATH, and every app build that started on it, running or
 //! queued, ends on it. The install copies its program into its version's
 //! folder (programs.rs), records the version in the install folder's
@@ -21,7 +21,7 @@
 //! record: when it names this version, the waiter runs the install, which
 //! clears the record; otherwise it ends, since the record names a later
 //! install, whose waiter waits for the lock, or none, when an install that
-//! kept the format put its own program on PATH meanwhile. Every install that
+//! kept the schemas and format put its own program on PATH meanwhile. Every install that
 //! puts a program on PATH clears the record.
 
 use std::path::PathBuf;
@@ -45,10 +45,34 @@ pub fn log_file(places: &Places) -> PathBuf {
 /// The version the record names, None when no install is pending.
 pub fn pending(places: &Places) -> Result<Option<String>> {
     let path = record_file(places);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(Some(text.trim().to_string()).filter(|version| !version.is_empty())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => crate::fail!("reading {}: {error}", path.display()),
+    match read_text(&path)? {
+        Some(version) if version.is_empty() => {
+            crate::fail!("{} names no version", path.display())
+        }
+        read => Ok(read),
+    }
+}
+
+/// The trimmed text of <path>, None when it does not exist.
+fn read_text(path: &std::path::Path) -> Result<Option<String>> {
+    let read = crate::whole_file::read_if_present(path, |path| std::fs::read_to_string(path))?;
+    Ok(read.map(|text| text.trim().to_string()))
+}
+
+/// The variable that names the descriptor of the waiter's hold of its
+/// version's folder (`start_waiter`).
+const FOLDER_HOLD: &str = "BUILDS_PENDING_INSTALL_FOLDER_HOLD";
+
+/// The waiter's hold of its version's folder, which `start_waiter` passed
+/// on, set to close on exec so that no process the waiter starts, such as a
+/// dashboard that the install restarts, keeps the folder.
+pub fn adopt_folder_hold() -> Result<std::fs::File> {
+    let Some(value) = std::env::var_os(FOLDER_HOLD) else {
+        crate::fail!("{FOLDER_HOLD} is unset: only `builds install` starts its waiter");
+    };
+    match value.to_str().and_then(|text| text.parse().ok()) {
+        Some(fd) => crate::flock::adopt(fd),
+        None => crate::fail!("{FOLDER_HOLD} names no descriptor: {value:?}"),
     }
 }
 
@@ -79,12 +103,7 @@ pub fn record_failure(places: &Places, why: &str) -> Result<()> {
 /// Why the last waiter failed, when no install has put its program on PATH
 /// since.
 pub fn failure(places: &Places) -> Result<Option<String>> {
-    let path = failure_file(places);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(Some(text.trim().to_string())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => crate::fail!("reading {}: {error}", path.display()),
-    }
+    read_text(&failure_file(places))
 }
 
 /// The waiter's hold of the waiter lock, waiting while another waiter holds
@@ -110,12 +129,10 @@ pub fn waiter(places: &Places) -> Result<Option<i32>> {
     if !crate::flock::is_held(&path)? {
         return Ok(None);
     }
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => crate::fail!("reading {}: {error}", path.display()),
+    let Some(text) = read_text(&path)? else {
+        return Ok(None);
     };
-    match text.trim().parse() {
+    match text.parse() {
         Ok(pid) => Ok(Some(pid)),
         Err(_) => crate::fail!("{} holds {text:?}, not a process", path.display()),
     }
@@ -124,7 +141,8 @@ pub fn waiter(places: &Places) -> Result<Option<i32>> {
 /// Starts the waiter of <version>, the pending install, in a process group
 /// of its own with no input, writing to `log_file`. The waiter holds the
 /// version's folder for its life through <folder_hold>, the descriptor of a
-/// shared lock on the folder's `.in-use`, which it inherits.
+/// shared lock on the folder's `.in-use`, which it inherits and adopts
+/// (`adopt_folder_hold`).
 pub fn start_waiter(places: &Places, version: &str, folder_hold: std::fs::File) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let program = crate::programs::folder(&places.home, version).join("builds");
@@ -137,13 +155,11 @@ pub fn start_waiter(places: &Places, version: &str, folder_hold: std::fs::File) 
     let err = out
         .try_clone()
         .context(|| format!("opening {}", log.display()))?;
-    {
-        use std::os::fd::AsRawFd;
-        crate::flock::inherit(folder_hold.as_raw_fd())
-            .context(|| format!("keeping the hold of {} open", program.display()))?;
-    }
+    // `Pinned::for_exec` made the descriptor stay open across exec.
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&folder_hold);
     std::process::Command::new(&program)
         .args(["install", "--after-app-builds"])
+        .env(FOLDER_HOLD, fd.to_string())
         .env_remove(crate::install_gate::VARIABLE)
         .env_remove(crate::install_gate::STATE_VARIABLE)
         .stdin(std::process::Stdio::null())
@@ -153,7 +169,7 @@ pub fn start_waiter(places: &Places, version: &str, folder_hold: std::fs::File) 
         .spawn()
         .context(|| format!("starting {} install --after-app-builds", program.display()))?;
     crate::output::note(format!(
-        "builds install of version {version} moves the stored state to its format once no app build of the earlier builds runs or waits; until then every command runs the earlier builds, and a new app build waits for the move. {} says how the wait goes",
+        "builds install of version {version} moves the stores and the stored state to its schemas and format once no app build of the earlier builds runs or waits; until then every command runs the earlier builds, and a new app build waits for the move. {} says how the wait goes",
         log.display()
     ));
     Ok(())

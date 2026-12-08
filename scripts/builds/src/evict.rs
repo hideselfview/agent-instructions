@@ -311,19 +311,6 @@ fn replace_from(
     Ok(true)
 }
 
-/// What <read> returns for <path>; None when <path> is gone, any other
-/// failure to the caller.
-fn read_if_present<T>(
-    path: &Path,
-    read: impl Fn(&Path) -> std::io::Result<T>,
-) -> Result<Option<T>> {
-    match read(path) {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).context(|| format!("reading {}", path.display())),
-    }
-}
-
 /// The first file of <replacement> whose live counterpart under <live> holds
 /// other bytes or another link target.
 fn changed_since_copy(live: &Path, replacement: &Path) -> Result<Option<PathBuf>> {
@@ -343,12 +330,16 @@ fn changed_since_copy(live: &Path, replacement: &Path) -> Result<Option<PathBuf>
                 changed_since_copy(&original, &copy)?
             }
         } else if kind.is_symlink() {
-            (read_if_present(&copy, |path: &Path| std::fs::read_link(path))?
-                != read_if_present(&original, |path: &Path| std::fs::read_link(path))?)
+            (crate::whole_file::read_if_present(&copy, |path: &Path| std::fs::read_link(path))?
+                != crate::whole_file::read_if_present(&original, |path: &Path| {
+                    std::fs::read_link(path)
+                })?)
             .then_some(original)
         } else {
-            (read_if_present(&copy, |path: &Path| std::fs::read(path))?
-                != read_if_present(&original, |path: &Path| std::fs::read(path))?)
+            (crate::whole_file::read_if_present(&copy, |path: &Path| std::fs::read(path))?
+                != crate::whole_file::read_if_present(&original, |path: &Path| {
+                    std::fs::read(path)
+                })?)
             .then_some(original)
         };
         if changed.is_some() {
