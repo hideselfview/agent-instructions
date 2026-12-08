@@ -732,10 +732,6 @@ pub enum MissCause {
     BoardChanged,
     /// No run of the merge base on the lane.
     NoneSaved,
-    /// The step is from a build that kept no cause. Only the readers of
-    /// stored runs make it, and only tests read runs back.
-    #[cfg_attr(not(test), expect(dead_code))]
-    Unrecorded,
 }
 
 impl MissCause {
@@ -746,7 +742,6 @@ impl MissCause {
             MissCause::EnvironmentChanged => "environment",
             MissCause::BoardChanged => "board",
             MissCause::NoneSaved => "none",
-            MissCause::Unrecorded => "unrecorded",
         }
     }
 
@@ -757,7 +752,6 @@ impl MissCause {
             "environment" => MissCause::EnvironmentChanged,
             "board" => MissCause::BoardChanged,
             "none" => MissCause::NoneSaved,
-            "unrecorded" => MissCause::Unrecorded,
             other => fail!("a shots step's base run miss is {other:?}"),
         })
     }
