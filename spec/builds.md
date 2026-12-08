@@ -613,6 +613,9 @@ The spec uses these words:
 - A Mac shot shows a system sheet that hangs from a panel over the scene's
   window, such as an app's modal layer, with its shadow, as it shows a sheet on
   the window itself. The top sheet takes the keyboard.
+- A Mac shot shows a macOS system alert as the screen shows it. macOS draws the
+  alert in a glass window of its own, and the Mac shots host captures that
+  window with the scene's.
 - No agent draws a board or takes a shot itself: it asks builds for the picture
   with `builds shots picture`. builds gives the picture from any cached run of
   the commit that took the scene, and runs an app build only when none did.
