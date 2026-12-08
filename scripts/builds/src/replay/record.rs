@@ -716,7 +716,11 @@ pub fn jobs(
             booking,
             memory,
             things: job.things,
-            hosts: job.hosts.clone(),
+            hosts: if rule.apps_on_this_mac && matches!(job.agent, Agent::Build { .. }) {
+                vec![crate::host::LOCAL.to_string()]
+            } else {
+                job.hosts.clone()
+            },
             warm: job.warm.clone(),
             arrival,
             before_ms: job.before_ms,

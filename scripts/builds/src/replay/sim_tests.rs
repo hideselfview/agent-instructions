@@ -323,6 +323,39 @@ fn a_simulator_step_counts_against_a_host_only_where_the_host_keeps_simulators()
     assert_eq!(replay.jobs[0].host, "m1");
 }
 
+/// A cargo run goes under `cargo-m1` to the other host whenever it has room,
+/// though this Mac is warm for the run and has more cores free, and to this
+/// Mac when the other host lacks the cores.
+#[test]
+fn a_cargo_run_goes_to_the_other_host_whenever_it_has_room_under_cargo_m1() {
+    let hosts = [host("local", 14, 28 * GB), host("m1", 10, 12 * GB)];
+    let mut run_of = job(2, Arrival::At(0), (2.0, 10_000.0));
+    run_of.hosts = vec!["m1".to_string(), "local".to_string()];
+    run_of.warm = Some("worktree test".to_string());
+    let mut before = run_of.clone();
+    before.hosts = vec!["local".to_string()];
+    before.arrival = Arrival::At(0);
+    run_of.arrival = Arrival::After { job: 0, gap_ms: 0 };
+    let off = Rule {
+        cargo_off_this_mac: true,
+        ..Rule::LIVE
+    };
+    // The first run is warm on this Mac; the second goes where it prefers
+    // under live, and to m1 under cargo-m1.
+    let replay = run(&hosts, &[before.clone(), run_of.clone()], Rule::LIVE).unwrap();
+    assert_eq!(replay.jobs[1].host, "local");
+    let replay = run(&hosts, &[before.clone(), run_of.clone()], off).unwrap();
+    assert_eq!(replay.jobs[1].host, "m1");
+    // With m1's cores all reserved, the run waits for them on m1 no longer
+    // than it takes to go to this Mac: it goes to this Mac.
+    let mut holder = job(10, Arrival::At(0), (2.0, 100_000.0));
+    holder.hosts = vec!["m1".to_string()];
+    let mut run_two = run_of;
+    run_two.arrival = Arrival::At(1_000);
+    let replay = run(&hosts, &[holder, run_two], off).unwrap();
+    assert_eq!(replay.jobs[1].host, "local");
+}
+
 #[test]
 fn a_job_waits_for_memory_while_another_job_holds_cores() {
     let mut jobs = [

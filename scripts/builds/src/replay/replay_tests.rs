@@ -11,6 +11,8 @@ fn a_rule_is_the_rule_its_words_name() {
             starts_short_from: None,
             placement: crate::reservations::Placement::MostFreeShare,
             tracks_cpu: true,
+            apps_on_this_mac: false,
+            cargo_off_this_mac: false,
         }
     );
 }
@@ -108,4 +110,12 @@ fn memfit_joins_the_other_changes_with_a_plus() {
     assert!(rule.line_keeps_hosts);
     let rule = rule_named("memfit-builds").unwrap();
     assert_eq!(rule.placement, Placement::BuildsMostMemoryLeft);
+}
+
+#[test]
+fn the_split_rules_join_with_a_plus() {
+    let rule = rule_named("apps-local+cargo-m1").unwrap();
+    assert!(rule.apps_on_this_mac && rule.cargo_off_this_mac);
+    let rule = rule_named("cargo-m1").unwrap();
+    assert!(!rule.apps_on_this_mac && rule.cargo_off_this_mac);
 }

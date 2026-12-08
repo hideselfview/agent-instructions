@@ -1695,7 +1695,9 @@ simulated hosts, and prints for each host what the record shows beside what the
 replay gives: the share of its cores in use while work waited for it, the time
 its jobs waited, the time jobs waited for it by reason (cores, memory, windows,
 gradle, device, line, lock or paused, as builds records each wait), how much
-longer crowding made their CPU work take, and when its last job ended. builds
+longer crowding made their CPU work take, how many idle simulator devices
+the line shut down there for a waiting job's memory, the longest wait of a job
+it ran, and when its last job ended. builds
 reads each host's cores and memory now. A replay reads copies of the stores,
 which it moves to its own schema and deletes when it ends, and takes no use of
 the install, so it writes none of the install's files and changes nothing that
@@ -1716,11 +1718,18 @@ record.
       step, whose host the build's later steps keep (a replay places the
       build, where a live build runs on the Mac where its first step
       starts); memfit-builds does that for app builds alone and sends a
-      cargo run as live does; tracks-cpu sets a running job's reservation to the cores it
+      cargo run as live does; apps-local runs every app build on this Mac
+      alone; cargo-m1 sends a cargo run to a host other than this Mac
+      whenever one has the cores it starts with and the memory it books,
+      whichever host is warm, and to this Mac only when none has;
+      tracks-cpu sets a running job's reservation to the cores it
       keeps busy, as its CPU changes. So p90+line+whole is builds' rule
       before 2026-12-07. Every rule replays on the same reading of the hosts, and a
-      table of each rule's waits, longest wait, CPU use while work waited,
-      slowdown and last end ends the output.
+      table of each rule's waits, longest wait, and for each host its longest wait,
+      simulator shutdowns, CPU use while work waited, slowdown and last end ends
+      the output. A build's first step asks the recorded gap after the last step
+      of the build that ran before it in its app checkout, since a checkout
+      takes one build at a time.
 
 
 LANDING AND REVIEW

@@ -270,3 +270,21 @@ fn under_memfit_the_first_step_of_a_build_may_go_to_any_host_and_the_others_foll
     assert_eq!(jobs[0].hosts, ["m1"]);
     assert!(matches!(jobs[1].build, sim::BuildPart::Alone));
 }
+
+#[test]
+fn under_apps_local_every_app_step_runs_on_this_mac_and_a_cargo_run_keeps_its_hosts() {
+    let mut cargo = recorded("side-1", 0, 10_000);
+    cargo.hosts = vec!["m1".to_string(), crate::host::LOCAL.to_string()];
+    let record = Record {
+        jobs: vec![step_of(1, 0), cargo],
+        ..Record::default()
+    };
+    let cores = HashMap::from([(crate::host::LOCAL.to_string(), 14), ("m1".to_string(), 10)]);
+    let rule = Rule {
+        apps_on_this_mac: true,
+        ..Rule::LIVE
+    };
+    let (jobs, _) = jobs(&record, rule, &cores).unwrap();
+    assert_eq!(jobs[0].hosts, [crate::host::LOCAL]);
+    assert_eq!(jobs[1].hosts, ["m1", crate::host::LOCAL]);
+}

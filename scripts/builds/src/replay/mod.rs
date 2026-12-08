@@ -46,7 +46,9 @@ use sim::{Host, Replay};
 /// books, the largest share of the host's bookable memory is left, the first
 /// step of an app build counting the largest booking of any of its steps and
 /// the build's later steps running where it ran, and `memfit-builds` does that
-/// for app builds alone; `tracks-cpu`, a running job's reservation follows
+/// for app builds alone; `apps-local`, every app build runs on this Mac alone;
+/// `cargo-m1`, a cargo run goes to a host other than this Mac whenever one has
+/// room for it, whichever host is warm; `tracks-cpu`, a running job's reservation follows
 /// the cores it keeps busy.
 fn rule_named(text: &str) -> Result<Rule> {
     if text == "live" {
@@ -65,12 +67,14 @@ fn rule_named(text: &str) -> Result<Rule> {
             }
             "memfit" => rule.placement = crate::reservations::Placement::MostMemoryLeft,
             "tracks-cpu" => rule.tracks_cpu = true,
+            "apps-local" => rule.apps_on_this_mac = true,
+            "cargo-m1" => rule.cargo_off_this_mac = true,
             _ => match word.strip_prefix('p').map(str::parse::<usize>) {
                 Some(Ok(percentile)) if (50..=90).contains(&percentile) => {
                     rule.booking_percentile = percentile;
                 }
                 _ => fail!(
-                    "--rule takes live, or changes to it joined with +: p50 to p90, line, no-line, short, whole, share, memfit, memfit-builds, tracks-cpu; not {word:?}"
+                    "--rule takes live, or changes to it joined with +: p50 to p90, line, no-line, short, whole, share, memfit, memfit-builds, tracks-cpu, apps-local, cargo-m1; not {word:?}"
                 ),
             },
         }
@@ -241,6 +245,11 @@ struct HostFigures {
     slowdown: Option<f64>,
     last_end_ms: Option<i64>,
     record_last_end_ms: Option<i64>,
+    /// The longest wait of a job that ran on the host in the replay.
+    longest_wait_ms: i64,
+    /// How many idle simulator devices the line shut down there for a
+    /// waiting job's memory.
+    shutdowns: u32,
     /// How far the replay's CPU use in each quarter hour is from the
     /// record's, on average, in points of percent, and over how many
     /// quarters.
@@ -353,6 +362,8 @@ fn figures(record: &record::Record, host: &Host, replay: &Replay) -> HostFigures
         ),
         slowdown: (alone > 0.0).then(|| busy / alone),
         last_end_ms: here.iter().map(|ran| ran.ended_ms).max(),
+        longest_wait_ms: here.iter().map(|ran| ran.waited_ms()).max().unwrap_or(0),
+        shutdowns: run.shutdowns,
         record_last_end_ms: was_here.iter().map(|(job, _)| job.ended_ms).max(),
         quarter_error: (!errors.is_empty()).then(|| {
             (
@@ -399,6 +410,8 @@ fn summary_row(
     ];
     for host in hosts {
         let figures = figures(record, host, replay);
+        row.push(hours(figures.longest_wait_ms as f64));
+        row.push(figures.shutdowns.to_string());
         row.push(
             figures
                 .waited_cpu
@@ -426,6 +439,8 @@ fn summary(hosts: &[Host], rows: &[Vec<String>]) -> String {
     ];
     for host in hosts {
         let name = &host.capacity.host;
+        head.push(format!("{name} longest wait"));
+        head.push(format!("{name} simulator shutdowns"));
         head.push(format!("{name} CPU while waited"));
         head.push(format!("{name} slowdown"));
         head.push(format!("{name} last end"));
@@ -489,6 +504,14 @@ fn report(
         lines.push(format!(
             "  waits of the jobs it ran: {}",
             hours(figures.waits_ms)
+        ));
+        lines.push(format!(
+            "  the longest wait of a job it ran: {}",
+            hours(figures.longest_wait_ms as f64)
+        ));
+        lines.push(format!(
+            "  idle simulator devices shut down there for a waiting job's memory: {}",
+            figures.shutdowns
         ));
         lines.push(format!(
             "  waits for it by reason: {}",

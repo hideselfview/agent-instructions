@@ -517,6 +517,13 @@ pub struct Rule {
     /// keep busy, interval by interval, instead of keeping its booking: a
     /// replay alone runs it (replay/sim.rs).
     pub tracks_cpu: bool,
+    /// Whether every app build runs on this Mac alone: a replay alone tries
+    /// it (replay/record.rs `jobs`).
+    pub apps_on_this_mac: bool,
+    /// Whether a cargo run goes to a host other than this Mac whenever one
+    /// has room for it, whichever host is warm, and to this Mac only when no
+    /// other has (`place`).
+    pub cargo_off_this_mac: bool,
 }
 
 /// Which of the hosts with room for a job, past its preferred one, it goes
@@ -558,6 +565,8 @@ impl Rule {
         booking_percentile: 80,
         placement: Placement::MostFreeCores,
         tracks_cpu: false,
+        apps_on_this_mac: false,
+        cargo_off_this_mac: false,
     };
 
     /// The fewest cores a job that asks for <need> and <asked> cores of a
@@ -3054,10 +3063,18 @@ fn place<T: Taker>(
             && now.free >= now.host.request(request.cores())
     };
     // A stable sort keeps the order of the hosts on a tie.
+    let off = |now: &HostNow| {
+        now.rule.cargo_off_this_mac
+            && request.job == Job::Cargo
+            && now.host.host == crate::host::LOCAL
+    };
     fitting.sort_by_key(|now| {
         (
             left_free == Some(now.host.host.as_str()),
-            !whole(now),
+            off(now),
+            // A cargo run that goes off this Mac goes there whichever host
+            // is warm.
+            !whole(now) && !now.rule.cargo_off_this_mac,
             std::cmp::Reverse(now.room(request)),
         )
     });

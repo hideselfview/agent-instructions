@@ -184,6 +184,9 @@ pub struct HostRun {
     /// The cores in use summed over the ticks while a job waited for the
     /// host, and how many ticks that was.
     pub while_waited: (f64, u32),
+    /// How many times the line shut down an idle simulator device there for
+    /// a waiting job's memory.
+    pub shutdowns: u32,
 }
 
 /// What a replay gives: each job's run, in the order of the jobs, and each
@@ -729,6 +732,10 @@ impl Sim<'_> {
             .find(|known| known.name == device)
         {
             found.booted = false;
+            self.host_runs
+                .get_mut(host)
+                .expect("every host has its run")
+                .shutdowns += 1;
         }
     }
 
