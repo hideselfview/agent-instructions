@@ -453,6 +453,9 @@ pub fn wedged(host: &str, rows: &[Row], event_id: u64, sampling: &Sampling) -> O
 pub struct HostBusy {
     pub host: String,
     pub read: HostRead,
+    /// The lines ssh printed when the host refused a session on a shared
+    /// connection (ssh_sessions.rs), which no other line of the read shows.
+    pub ssh_refused: Option<String>,
 }
 
 /// The outcome of listing and placing a host's busy processes.
@@ -467,9 +470,6 @@ pub struct ProcessActivity {
     pub busy: Vec<Busy>,
     /// A lookup diagnostic beside usable activity.
     pub placement_diagnostic: Option<String>,
-    /// The lines ssh printed when a host refused a session on a shared
-    /// connection (ssh_sessions.rs), which are no part of the diagnostic.
-    pub ssh_refused: Option<String>,
     /// Set on this Mac only, the one host whose fseventsd health can ask.
     pub wedged: Option<Wedged>,
 }
@@ -516,16 +516,15 @@ fn live_starts(ssh: &Ssh, host: &Host) -> Result<HashMap<i32, i64>, String> {
         .collect())
 }
 
-/// What lsof on a host found: the working folders, any diagnostic beside those
-/// rows, and the lines ssh printed when the host refused a session.
-struct Folders {
-    folders: HashMap<i32, String>,
-    diagnostic: Option<String>,
-    ssh_refused: Option<String>,
-}
-
 /// The working folders found by lsof and any diagnostic beside those rows.
-fn folders_on(ssh: &Ssh, host: &Host, pids: &[i32]) -> Result<Folders, String> {
+/// The lines ssh printed when the host refused a session go to <ssh_refused>
+/// and out of the diagnostic and the failure text.
+fn folders_on(
+    ssh: &Ssh,
+    host: &Host,
+    pids: &[i32],
+    ssh_refused: &mut Option<String>,
+) -> Result<(HashMap<i32, String>, Option<String>), String> {
     let list: Vec<String> = pids.iter().map(|pid| pid.to_string()).collect();
     let what = format!("lsof on {}", crate::host::place(&host.name));
     let output = command_output(
@@ -544,25 +543,19 @@ fn folders_on(ssh: &Ssh, host: &Host, pids: &[i32]) -> Result<Folders, String> {
     let (refused, rest): (Vec<&str>, Vec<&str>) = stderr
         .lines()
         .partition(|line| line.contains(crate::ssh_sessions::REFUSED));
+    *ssh_refused = (!refused.is_empty()).then(|| refused.join("; "));
     let rest = rest.join("\n");
-    let diagnostic = (!rest.trim().is_empty()).then(|| format!("{what} wrote: {}", rest.trim()));
+    let rest = rest.trim();
+    let diagnostic = (!rest.is_empty()).then(|| format!("{what} wrote: {rest}"));
     if output.status.success()
         || (output.status.code() == Some(1) && (diagnostic.is_none() || !folders.is_empty()))
     {
-        return Ok(Folders {
-            folders,
-            diagnostic,
-            ssh_refused: (!refused.is_empty()).then(|| refused.join("; ")),
-        });
+        return Ok((folders, diagnostic));
     }
     Err(format!(
         "{what} failed ({}){}",
         output.status,
-        if stderr.is_empty() {
-            String::new()
-        } else {
-            format!(". {what} wrote: {stderr}")
-        }
+        diagnostic.map_or_else(String::new, |said| format!(". {said}"))
     ))
 }
 
@@ -595,11 +588,12 @@ pub fn read(
     scan: &Result<crate::host_scan::Scan, String>,
     dashboard: Option<i32>,
 ) -> HostBusy {
+    let mut ssh_refused = None;
     let read = match scan {
         Err(error) => HostRead::ScanFailed(error.clone()),
         Ok(scan) => {
             let sampling = Sampling::new(host, now_seconds());
-            match read_activity(ssh, host, scan, &sampling, dashboard) {
+            match read_activity(ssh, host, scan, &sampling, dashboard, &mut ssh_refused) {
                 Ok(activity) => HostRead::Activity(activity),
                 Err(error) => HostRead::PlacementFailed(error),
             }
@@ -608,6 +602,7 @@ pub fn read(
     HostBusy {
         host: host.name.clone(),
         read,
+        ssh_refused,
     }
 }
 
@@ -624,22 +619,17 @@ fn read_activity(
     scan: &crate::host_scan::Scan,
     sampling: &Sampling,
     dashboard: Option<i32>,
+    ssh_refused: &mut Option<String>,
 ) -> Result<ProcessActivity, String> {
     let mut rows = Cow::Borrowed(scan.rows.as_slice());
     let pids = pids_to_place(&rows, scan.uid);
     let mut placement_diagnostic = None;
-    let mut ssh_refused = None;
     let cwds = if pids.is_empty() {
         HashMap::new()
     } else {
         match &host.target {
             Some(_) => {
-                let Folders {
-                    folders: cwds,
-                    diagnostic,
-                    ssh_refused: refused,
-                } = folders_on(ssh, host, &pids)?;
-                ssh_refused = refused;
+                let (cwds, diagnostic) = folders_on(ssh, host, &pids, ssh_refused)?;
                 let unplaced: HashSet<_> = pids
                     .iter()
                     .copied()
@@ -714,7 +704,6 @@ fn read_activity(
     Ok(ProcessActivity {
         busy: judge(&host.name, &rows, &cwds, sampling, dashboard),
         placement_diagnostic,
-        ssh_refused,
         wedged,
     })
 }
@@ -726,11 +715,7 @@ pub fn findings(hosts: &[HostBusy]) -> Vec<Finding> {
     let same =
         |advice: Advice, identity: String| Finding::identified(FindingKind::Busy, advice, identity);
     for host in hosts {
-        if let Ok(ProcessActivity {
-            ssh_refused: Some(said),
-            ..
-        }) = host.activity()
-        {
+        if let Some(said) = &host.ssh_refused {
             out.push(Finding::new(
                 FindingKind::Ssh,
                 Advice::said(format!(

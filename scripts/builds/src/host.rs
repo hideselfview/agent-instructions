@@ -183,7 +183,7 @@ impl Ssh {
     /// process asks again; this Ssh asks once.
     fn session_limit(&self, target: &str) -> Result<usize> {
         use crate::ssh_sessions::{DEFAULT_LIMIT, parse_limit, record_limit, recorded_limit};
-        if let Some(limit) = recorded_limit(&self.masters, target) {
+        if let Some(limit) = recorded_limit(&self.masters, target)? {
             return Ok(limit);
         }
         let mut unanswering = self.unanswering.lock().expect("the list does not panic");

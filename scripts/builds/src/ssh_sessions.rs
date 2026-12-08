@@ -181,13 +181,23 @@ fn limit_file(folder: &Path, target: &str) -> PathBuf {
     folder.join(format!("{}.max-sessions", key(target)))
 }
 
-/// The limit recorded for the host at <target>, if builds read one.
-pub fn recorded_limit(folder: &Path, target: &str) -> Option<usize> {
-    std::fs::read_to_string(limit_file(folder, target))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
+/// The limit recorded for the host at <target>: None when builds recorded
+/// none, and a failure when the record cannot be read or is no number.
+pub fn recorded_limit(folder: &Path, target: &str) -> Result<Option<usize>> {
+    let file = limit_file(folder, target);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => crate::fail!("reading {}: {error}", file.display()),
+    };
+    match text.trim().parse() {
+        Ok(limit) => Ok(Some(limit)),
+        Err(_) => crate::fail!(
+            "{} holds {:?}, which is no number",
+            file.display(),
+            text.trim()
+        ),
+    }
 }
 
 /// Records <limit> for the host at <target>, whole.

@@ -3822,6 +3822,7 @@ mod tests {
             said: "git failed".to_string(),
         };
         let busy = vec![crate::stuck::HostBusy {
+            ssh_refused: None,
             host: "m1".to_string(),
             read: crate::stuck::HostRead::ScanFailed("ssh failed".to_string()),
         }];
@@ -3872,6 +3873,7 @@ mod tests {
             }),
         ));
         let busy = [crate::stuck::HostBusy {
+            ssh_refused: None,
             host: "m1".into(),
             read: crate::stuck::HostRead::PlacementFailed(
                 "process lifetimes on m1: Permission denied".into(),

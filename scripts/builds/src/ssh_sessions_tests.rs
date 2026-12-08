@@ -55,16 +55,18 @@ fn the_holder_keeps_its_slot_while_ssh_runs_and_gives_ssh_s_exit_code() {
     unsafe { std::env::set_var(SLOT_FD, fd.to_string()) };
     let started = scratch.dir.join("started");
     let go = scratch.dir.join("go");
-    let script = format!("touch {started:?}; while [ ! -e {go:?} ]; do sleep 0.01; done; exit 7");
+    for fifo in [&started, &go] {
+        assert!(Command::new("mkfifo").arg(fifo).status().unwrap().success());
+    }
+    let script = format!("echo > {started:?}; read line < {go:?}; exit 7");
     let holder =
         std::thread::spawn(move || run_holding(OsStr::new("sh"), &["-c".into(), script.into()]));
     std::mem::forget(slot);
-    // ssh's stand-in runs now; its slot stays taken until it exits.
-    while !started.exists() {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    // Opening the fifo for reading ends when the stand-in has started. Its
+    // slot stays taken until it exits.
+    std::fs::read(&started).unwrap();
     assert_eq!(claim(&scratch.dir, "u@m1", 3).unwrap().master, 1);
-    std::fs::write(&go, "").unwrap();
+    std::fs::write(&go, "\n").unwrap();
     assert_eq!(holder.join().unwrap().unwrap(), 7);
     assert_eq!(claim(&scratch.dir, "u@m1", 3).unwrap().master, 0);
 }
@@ -72,8 +74,10 @@ fn the_holder_keeps_its_slot_while_ssh_runs_and_gives_ssh_s_exit_code() {
 #[test]
 fn the_limit_read_from_a_host_is_recorded_whole() {
     let scratch = Scratch::new("ssh-sessions-limit");
-    assert_eq!(recorded_limit(&scratch.dir, "u@m1"), None);
+    assert_eq!(recorded_limit(&scratch.dir, "u@m1").unwrap(), None);
     record_limit(&scratch.dir, "u@m1", 6).unwrap();
-    assert_eq!(recorded_limit(&scratch.dir, "u@m1"), Some(6));
-    assert_eq!(recorded_limit(&scratch.dir, "u@m2"), None);
+    assert_eq!(recorded_limit(&scratch.dir, "u@m1").unwrap(), Some(6));
+    assert_eq!(recorded_limit(&scratch.dir, "u@m2").unwrap(), None);
+    std::fs::write(limit_file(&scratch.dir, "u@m3"), "many\n").unwrap();
+    assert!(recorded_limit(&scratch.dir, "u@m3").is_err());
 }
