@@ -44,6 +44,19 @@ pub struct Scan {
     /// What the host's display reading says (host_display.rs): None on a
     /// host that is no Mac, and Err when the host's answer cannot be read.
     pub display: std::result::Result<Option<crate::host_display::Display>, String>,
+    /// What this Mac's scan read of each process of its user beside what
+    /// `ps` prints, by pid; empty for another host's scan.
+    pub here: BTreeMap<i32, Here>,
+}
+
+/// What a scan of this Mac read of one of its user's processes.
+#[derive(Clone, Debug, Default)]
+pub struct Here {
+    /// Its working folder, when it could be read.
+    pub cwd: Option<std::path::PathBuf>,
+    /// Whether its environment names an agent (shells.rs
+    /// `agent_in_environment`).
+    pub agent: bool,
 }
 
 /// A host's sccache server and what it says about its compiles.
@@ -338,6 +351,7 @@ fn read_scan(text: &str, readings: &[Reading]) -> std::result::Result<ScriptRead
         jobs,
         sccache,
         display: crate::host_display::parse(head),
+        here: BTreeMap::new(),
     };
     Ok(ScriptRead { scan, cpu, ended })
 }
@@ -355,7 +369,28 @@ pub fn read(ssh: &Ssh, host: &Host, places: &Places) -> std::result::Result<Scan
         &script(host, &places.root),
         &format!("reading {}", place(&host.name)),
     )?;
-    let ScriptRead { scan, cpu, ended } = read_scan(&text, &readings)?;
+    let ScriptRead {
+        mut scan,
+        cpu,
+        ended,
+    } = read_scan(&text, &readings)?;
+    // Read once a scan, for each reading of health that judges it.
+    if host.target.is_none() {
+        scan.here = scan
+            .rows
+            .iter()
+            .filter(|row| row.uid == scan.uid && !row.zombie)
+            .map(|row| {
+                let here = Here {
+                    cwd: crate::procs::cwd(row.pid),
+                    agent: crate::procs::environment(row.pid)
+                        .and_then(|environment| crate::shells::agent_in_environment(&environment))
+                        .is_some(),
+                };
+                (row.pid, here)
+            })
+            .collect();
+    }
     if process_readings::record(&mut readings, cpu) {
         process_readings::write(home, &host.name, &readings).map_err(|fault| fault.text())?;
     }

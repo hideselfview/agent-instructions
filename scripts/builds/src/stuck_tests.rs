@@ -535,6 +535,7 @@ esac"#,
         jobs: vec![],
         sccache: Ok(None),
         display: Ok(None),
+        here: Default::default(),
     });
 
     let answer = read(&ssh, &host, &scan, None);

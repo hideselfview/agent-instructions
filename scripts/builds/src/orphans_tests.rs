@@ -18,6 +18,7 @@ fn scan(ps: &str, jobs: Vec<JobRun>) -> std::result::Result<Scan, String> {
         jobs,
         sccache: Ok(None),
         display: Ok(None),
+        here: Default::default(),
     })
 }
 

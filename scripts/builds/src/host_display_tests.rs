@@ -82,6 +82,7 @@ fn scan(display: std::result::Result<Option<Display>, String>) -> Scan {
         jobs: Vec::new(),
         sccache: Ok(None),
         display,
+        here: Default::default(),
     }
 }
 

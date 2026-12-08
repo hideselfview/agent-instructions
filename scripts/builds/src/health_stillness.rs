@@ -756,10 +756,11 @@ fn process_work(
                 }
                 let explicit =
                     command_kind(row).is_some() || crate::shells::is_agent_command(&row.command);
-                let checkout = crate::procs::cwd(row.pid).and_then(|cwd| {
+                let here = scan.here.get(&row.pid);
+                let checkout = here.and_then(|here| here.cwd.as_ref()).and_then(|cwd| {
                     crate::procs::deepest_containing(
                         health.worktrees.iter().map(|tree| Path::new(&tree.path)),
-                        &cwd,
+                        cwd,
                     )
                     .map(|at| &health.worktrees[at])
                 });
@@ -769,12 +770,7 @@ fn process_work(
                         .or_default()
                         .push(key(row.pid));
                 }
-                if explicit
-                    || checkout.is_some()
-                    || crate::procs::environment(row.pid)
-                        .and_then(|environment| crate::shells::agent_in_environment(&environment))
-                        .is_some()
-                {
+                if explicit || checkout.is_some() || here.is_some_and(|here| here.agent) {
                     roots.insert(row.pid);
                 }
             }
@@ -1488,6 +1484,31 @@ mod tests {
         scan.active.insert(moving, tool.now);
         let health = crate::health::health(&tool).unwrap();
         still_after(&tool, health, scan, install)
+    }
+
+    /// A process of this Mac counts as an agent's work when the scan read
+    /// an agent in its environment, and as nobody's when it did not.
+    #[test]
+    fn a_process_whose_scan_read_an_agent_in_its_environment_is_work() {
+        let scratch = Scratch::new("health-agent-environment");
+        let mut tool = scratch.tool(0);
+        tool.now = 10_000;
+        let head = "uid=501\nnow=10000\ncpu_idle=90\nps_follows=1\n";
+        let ps = "999930 1 501 0 0:00 40:00 S sleep 900\n";
+        let scan = || crate::host_scan::parse(&format!("{head}{ps}"), &[]).unwrap();
+        let health = || crate::health::health(&tool).unwrap();
+        let unread = still_after(&tool, health(), scan(), InstallRead::Idle);
+        assert!(!mentions(&unread, "process 999930"), "{unread:?}");
+        let mut read = scan();
+        read.here.insert(
+            999930,
+            crate::host_scan::Here {
+                cwd: None,
+                agent: true,
+            },
+        );
+        let found = still_after(&tool, health(), read, InstallRead::Idle);
+        assert!(mentions(&found, "process 999930"), "{found:?}");
     }
 
     /// A pipe reader waits on the command that writes to it, so a `tail`

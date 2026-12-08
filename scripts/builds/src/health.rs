@@ -3858,6 +3858,7 @@ mod tests {
                 jobs: Vec::new(),
                 sccache: Ok(None),
                 display: Ok(None),
+                here: Default::default(),
             }),
         ));
         let busy = [crate::stuck::HostBusy {
