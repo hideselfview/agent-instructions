@@ -479,9 +479,8 @@ pub struct Held {
 impl Held {
     /// Makes room in the checkout's build folders for this build, by the
     /// caps of the `.build-dirs` of the commit the checkout now holds
-    /// (units/room.rs): on this Mac under this build's guard, taken
-    /// exclusively for the room-making and shared again after it, and on a
-    /// host with `builds units room` there. A checkout here with no build
+    /// (units/room.rs): on this Mac under this build's shared hold on its
+    /// guard, and on a host with `builds units room` there. A checkout here with no build
     /// root has no folders to make room in; once one of the build's steps
     /// made the root, the build takes its guard here.
     pub fn make_room(&self) -> Result<()> {
@@ -517,11 +516,10 @@ impl Held {
                     *guard = checkout_guard(&self.places, &self.repo, &self.checkout)?;
                 }
                 match &*guard {
-                    Some(guard) => crate::units::room::make_room_holding(
+                    Some(_) => crate::units::room::make_room_holding(
                         &self.places,
                         &self.repo,
                         &self.checkout,
-                        guard,
                     )?,
                     None => Vec::new(),
                 }
@@ -945,7 +943,7 @@ fn checkout_guard(places: &Places, repo: &str, checkout: &str) -> Result<Option<
     if crate::app_remote::split(checkout).is_some() {
         return Ok(None);
     }
-    crate::units::hold_guard_of(places, repo, checkout, libc::LOCK_SH)
+    crate::units::hold_guard_of(places, repo, checkout)
 }
 
 /// What each host answered to one question, asked once for each when a build

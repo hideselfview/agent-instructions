@@ -205,8 +205,10 @@ fn names_of(dir: &Path, entries: std::fs::ReadDir) -> Result<Vec<String>> {
 /// whole use of its folder: `cargo test` releases it once it has compiled,
 /// then runs each test binary and rustdoc on the doctests, which reads the
 /// rlibs; and the recorder may still be reading cargo's report after cargo
-/// let go. Deleting build copies, or a whole folder, takes it exclusively
-/// without waiting, beside cargo's.
+/// let go. A prune, the floor or a relief deletes build copies, or a whole
+/// folder, only once it takes it exclusively without waiting, beside
+/// cargo's; room-making deletes them under the shared hold of the build
+/// that holds the checkout (units/room.rs).
 pub const GUARD: &str = ".builds-cargo.lock";
 
 /// Takes <checkout>'s guard shared, waiting while a deletion holds it, and
@@ -217,26 +219,24 @@ pub fn hold_guard(
     checkout: Option<&crate::checkout::Checkout>,
 ) -> Result<Option<File>> {
     match checkout {
-        Some(checkout) => hold_guard_of(places, &checkout.repo(), &checkout.name(), libc::LOCK_SH),
+        Some(checkout) => hold_guard_of(places, &checkout.repo(), &checkout.name()),
         None => Ok(None),
     }
 }
 
 /// `hold_guard` for the checkout <name> of <repo>, which a caller that has no
-/// `Checkout` names (a build holding an app checkout), taken <how> (shared,
-/// or exclusive for room-making, units/room.rs); None when the checkout has
-/// no build root.
+/// `Checkout` names (a build holding an app checkout); None when the
+/// checkout has no build root.
 pub fn hold_guard_of(
     places: &crate::places::Places,
     repo: &str,
     name: &str,
-    how: libc::c_int,
 ) -> Result<Option<File>> {
     let root = places.checkout_root(repo, name);
     if !root.is_dir() {
         return Ok(None);
     }
-    crate::flock::lock_creating(&root.join(GUARD), how).map(Some)
+    crate::flock::lock_creating(&root.join(GUARD), libc::LOCK_SH).map(Some)
 }
 
 /// The guard of the checkout <path> is in: the nearest <GUARD> at <path> or

@@ -136,3 +136,48 @@ fn a_first_measure_and_the_refill_of_an_emptied_folder_book_no_growth() {
     assert_eq!(refilled[..refilled.len() - 1], emptied.growths_kib[..]);
     assert_eq!(refilled.last(), Some(&None));
 }
+
+/// `builds units room` on a host makes room while the build's
+/// `builds __hold-guard` there holds the checkout's guard shared, and
+/// returns: the room step runs under the build's hold and never waits on it.
+#[test]
+fn the_room_step_on_a_host_makes_room_under_the_builds_hold_of_its_guard() {
+    let scratch = crate::testing::Scratch::new("room-host");
+    let places = scratch.places();
+    let main = scratch.dir.join("demo");
+    crate::testing::repo(&main, "target 1M\n");
+    let top = scratch.dir.join("demo-worktrees/app-1");
+    let top_arg = top.display().to_string();
+    crate::testing::git(&main, &["worktree", "add", "-q", "--detach", &top_arg]);
+    std::fs::create_dir_all(places.root.join("demo")).unwrap();
+    std::fs::write(
+        places.app_checkouts_file("demo", crate::lane::Lane::MAC),
+        "app-1\n",
+    )
+    .unwrap();
+    let root = places.root.join("demo").join("app-1");
+    std::fs::create_dir_all(&root).unwrap();
+    crate::checkout::Root::mark(&root, &top).unwrap();
+    let old = root.join("target/debug/build/dep/aaaaaaaaaaaaaaaa");
+    crate::testing::fill(&old.join("out/lib.a"), 2048);
+    crate::testing::fill(&old.join("fingerprint/lib-dep"), 1);
+    let builds_hold = super::super::hold_guard_of(&places, "demo", "app-1")
+        .unwrap()
+        .unwrap();
+    let (done, finished) = std::sync::mpsc::channel();
+    let room_places = places.clone();
+    std::thread::spawn(move || {
+        let args = crate::args::Args::of(
+            crate::command::Command::Units(crate::command::units::Room),
+            &["demo".to_string(), "app-1".to_string()],
+        )
+        .unwrap();
+        let _ = done.send(cmd_room(&room_places, &args).map_err(|error| error.to_string()));
+    });
+    finished
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the room step waited on the build's own hold of the guard")
+        .unwrap();
+    assert!(!old.exists(), "the copy passed the cap");
+    drop(builds_hold);
+}

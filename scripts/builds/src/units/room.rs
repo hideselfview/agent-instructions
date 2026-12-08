@@ -125,8 +125,9 @@ pub enum Made {
 
 /// Makes room in <folder> for one build, by <booking>, the folder's record
 /// (None for a folder with none yet, whose growth is not known), and says
-/// what it did. Returns the record brought up to date. The caller holds the
-/// checkout's guard exclusively, so no build uses the folder meanwhile.
+/// what it did. Returns the record brought up to date. The caller's build
+/// holds the checkout's lock and its guard, so no other build and no
+/// deletion uses the folder meanwhile.
 pub fn make_room(folder: &Folder, booking: Option<Booking>) -> Result<(Made, String, Booking)> {
     let measure = |path: &Path| -> Result<u64> {
         Ok(crate::usage::measure_many(&[path.to_path_buf()])?[0].kib)
@@ -244,28 +245,27 @@ pub fn folders_of(places: &crate::places::Places, root: &Path) -> Result<Vec<Fol
 }
 
 /// Makes room in the build folders of <repo>'s app checkout <name> on this
-/// Mac or host for the build that holds the checkout's lock and <guard>, its
-/// shared hold on the checkout's guard: takes the guard exclusively for the
-/// room-making, waiting for any deletion that holds it, and shared again
-/// after. Returns what room-making said.
+/// Mac or host for the build that holds the checkout's lock and its guard
+/// shared. Returns what room-making said. The build's hold is all the
+/// room-making needs: the checkout's lock keeps every other build out of its
+/// folders, and a deletion (a prune, the floor, a relief) takes the guard
+/// only when nothing holds it. Room-making never takes the guard
+/// exclusively, since on a host the build holds it from another process
+/// (host_guard.rs) that waits on this one.
 pub fn make_room_holding(
     places: &crate::places::Places,
     repo: &str,
     name: &str,
-    guard: &std::fs::File,
 ) -> Result<Vec<String>> {
     let root = places.checkout_root(repo, name);
-    let guard_path = root.join(super::GUARD);
-    crate::flock::lock(guard, libc::LOCK_EX, &guard_path)?;
-    let said = make_room_in(&root, &folders_of(places, &root)?)?;
-    crate::flock::lock(guard, libc::LOCK_SH, &guard_path)?;
-    Ok(said)
+    make_room_in(&root, &folders_of(places, &root)?)
 }
 
 /// `builds units room <repo> <checkout>`: `make_room_holding` on this host
-/// for a build on this Mac that holds the checkout's lock and has checked
-/// out the commit it builds there, printing what it said; nothing for a
-/// checkout with no build root.
+/// for a build on this Mac that holds the checkout's lock, holds its guard
+/// here with `builds __hold-guard`, and has checked out the commit it builds
+/// there, printing what it said; nothing for a checkout with no build root.
+/// Takes the guard shared too, which waits only for a deletion.
 pub fn cmd_room(places: &crate::places::Places, args: &crate::args::Args) -> Result<()> {
     let [repo, name] = args.positional() else {
         crate::fail!(
@@ -273,10 +273,10 @@ pub fn cmd_room(places: &crate::places::Places, args: &crate::args::Args) -> Res
             crate::command::Command::Units(crate::command::units::Room).usage_text()
         );
     };
-    let Some(guard) = super::hold_guard_of(places, repo, name, libc::LOCK_SH)? else {
+    let Some(_guard) = super::hold_guard_of(places, repo, name)? else {
         return Ok(());
     };
-    for line in make_room_holding(places, repo, name, &guard)? {
+    for line in make_room_holding(places, repo, name)? {
         crate::output::note(line);
     }
     Ok(())
