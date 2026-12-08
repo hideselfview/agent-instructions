@@ -503,38 +503,58 @@ impl HostBusy {
     }
 }
 
+/// What a script printed on a host: its exit status, its output, and its
+/// stderr without the lines ssh printed when the host refused a session.
+struct Ran {
+    status: std::process::ExitStatus,
+    stdout: String,
+    stderr: String,
+}
+
+/// Runs <script> on <host> and reads what it printed. The lines ssh printed
+/// when the host refused a session go to <ssh_refused>, which keeps the first
+/// such lines it gets.
+fn run_on(
+    ssh: &Ssh,
+    host: &Host,
+    script: &str,
+    what: &str,
+    ssh_refused: &mut Option<String>,
+) -> Result<Ran, String> {
+    let output = command_output(
+        command_at(ssh, host, script, crate::host::Terminal::None)
+            .map_err(crate::fail::Fail::text)?,
+        what,
+    )?;
+    let (refused, stderr) =
+        crate::ssh_sessions::split_refused(&String::from_utf8_lossy(&output.stderr));
+    *ssh_refused = ssh_refused.take().or(refused);
+    Ok(Ran {
+        status: output.status,
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: stderr.trim().to_string(),
+    })
+}
+
 /// The start time of each process that still runs, by the host's clock.
-/// The lines ssh printed when the host refused a session go to <ssh_refused>
-/// and out of the failure text.
 fn live_starts(
     ssh: &Ssh,
     host: &Host,
     ssh_refused: &mut Option<String>,
 ) -> Result<HashMap<i32, i64>, String> {
     let what = format!("process lifetimes on {}", crate::host::place(&host.name));
-    let output = command_output(
-        command_at(
-            ssh,
-            host,
-            &crate::host_scan::timed_ps_script(),
-            crate::host::Terminal::None,
-        )
-        .map_err(crate::fail::Fail::text)?,
+    let ran = run_on(
+        ssh,
+        host,
+        &crate::host_scan::timed_ps_script(),
         &what,
+        ssh_refused,
     )?;
-    let (refused, rest) =
-        crate::ssh_sessions::split_refused(&String::from_utf8_lossy(&output.stderr));
-    *ssh_refused = ssh_refused.take().or(refused);
-    if !output.status.success() {
-        return Err(format!(
-            "{what} failed ({}): {}",
-            output.status,
-            rest.trim()
-        ));
+    if !ran.status.success() {
+        return Err(format!("{what} failed ({}): {}", ran.status, ran.stderr));
     }
-    let listing = String::from_utf8_lossy(&output.stdout);
     let (_, at, rows) =
-        crate::host_scan::timed_rows(&listing).map_err(|error| format!("{what}: {error}"))?;
+        crate::host_scan::timed_rows(&ran.stdout).map_err(|error| format!("{what}: {error}"))?;
     Ok(rows
         .into_iter()
         .filter(|row| !row.zombie)
@@ -553,31 +573,18 @@ fn folders_on(
 ) -> Result<(HashMap<i32, String>, Option<String>), String> {
     let list: Vec<String> = pids.iter().map(|pid| pid.to_string()).collect();
     let what = format!("lsof on {}", crate::host::place(&host.name));
-    let output = command_output(
-        command_at(
-            ssh,
-            host,
-            &format!("lsof -a -d cwd -Fpn -p {}", list.join(",")),
-            crate::host::Terminal::None,
-        )
-        .map_err(crate::fail::Fail::text)?,
-        &what,
-    )?;
-    let folders = parse_lsof(&String::from_utf8_lossy(&output.stdout));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stderr = stderr.trim();
-    let (refused, rest) = crate::ssh_sessions::split_refused(stderr);
-    *ssh_refused = refused.or(ssh_refused.take());
-    let rest = rest.trim();
-    let diagnostic = (!rest.is_empty()).then(|| format!("{what} wrote: {rest}"));
-    if output.status.success()
-        || (output.status.code() == Some(1) && (diagnostic.is_none() || !folders.is_empty()))
+    let script = format!("lsof -a -d cwd -Fpn -p {}", list.join(","));
+    let ran = run_on(ssh, host, &script, &what, ssh_refused)?;
+    let folders = parse_lsof(&ran.stdout);
+    let diagnostic = (!ran.stderr.is_empty()).then(|| format!("{what} wrote: {}", ran.stderr));
+    if ran.status.success()
+        || (ran.status.code() == Some(1) && (diagnostic.is_none() || !folders.is_empty()))
     {
         return Ok((folders, diagnostic));
     }
     Err(format!(
         "{what} failed ({}){}",
-        output.status,
+        ran.status,
         diagnostic.map_or_else(String::new, |said| format!(". {said}"))
     ))
 }
