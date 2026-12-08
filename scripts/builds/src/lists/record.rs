@@ -344,17 +344,31 @@ fn insert_closing(db: &Connection, id: Id, kind: Kind, how: &How, stamp: &Stamp)
 
 /// How <id> left its list and who closed it when, or None when it is open.
 fn closing_of(db: &Connection, id: Id) -> Result<Option<(How, Stamp)>> {
-    Ok(read_closings(db)?.remove(&id))
+    Ok(closings_where(db, Some(id))?.remove(&id))
 }
 
 /// Every closing, by the id of the record it closed.
 pub fn read_closings(db: &Connection) -> Result<BTreeMap<Id, (How, Stamp)>> {
+    closings_where(db, None)
+}
+
+/// The closing of record <only>, or every closing when None, by the id of
+/// the record it closed.
+fn closings_where(db: &Connection, only: Option<Id>) -> Result<BTreeMap<Id, (How, Stamp)>> {
+    let filter = if only.is_some() {
+        "WHERE record_id = ?1"
+    } else {
+        ""
+    };
+    let bound: Vec<Id> = only.into_iter().collect();
     let mut commits: BTreeMap<Id, Vec<String>> = BTreeMap::new();
     let mut statement = db
-        .prepare("SELECT record_id, sha FROM closing_commit ORDER BY record_id, position")
+        .prepare(&format!(
+            "SELECT record_id, sha FROM closing_commit {filter} ORDER BY record_id, position"
+        ))
         .sql()?;
     for row in statement
-        .query_map([], |row| {
+        .query_map(rusqlite::params_from_iter(&bound), |row| {
             Ok((row.get::<_, Id>(0)?, row.get::<_, String>(1)?))
         })
         .sql()?
@@ -363,10 +377,10 @@ pub fn read_closings(db: &Connection) -> Result<BTreeMap<Id, (How, Stamp)>> {
         commits.entry(id).or_default().push(sha);
     }
     let mut statement = db
-        .prepare("SELECT record_id, how, at, by, decision_id, question_id, reason FROM closing ORDER BY record_id")
+        .prepare(&format!("SELECT record_id, how, at, by, decision_id, question_id, reason FROM closing {filter} ORDER BY record_id"))
         .sql()?;
     let rows = statement
-        .query_map([], |row| {
+        .query_map(rusqlite::params_from_iter(&bound), |row| {
             Ok((
                 row.get::<_, Id>(0)?,
                 row.get::<_, String>(1)?,
