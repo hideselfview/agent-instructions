@@ -162,13 +162,17 @@ fn is_booked(checkout: &AppCheckout) -> bool {
 /// steps finished in it, which filled its build folders: the host's free
 /// disk counts it from then on, and its size stands for the lane's
 /// (`grown_kib`). Rewrites the checkout's line in the lane's set under the
-/// lane's queue guard; a checkout that books nothing, or that left the set,
-/// changes nothing.
+/// lane's queue guard; a checkout that books nothing changes nothing. The
+/// caller holds the checkout's lock, which keeps it in the set
+/// (`lock_checkout`), so a checkout missing from the set fails.
 pub fn end_booking(places: &Places, repo: &str, lane: Lane, entry: &str) -> Result<()> {
     let _guard = Queue::of(places, repo, lane).guard()?;
     let mut set = places.app_checkouts_recorded(repo, lane)?;
     let Some(checkout) = set.iter_mut().find(|checkout| checkout.entry() == entry) else {
-        return Ok(());
+        fail!(
+            "{entry} left {repo}'s {} app checkouts while a build held its lock",
+            lane.word()
+        );
     };
     let AddedBy::Builds { booked, .. } = &mut checkout.added_by else {
         return Ok(());
@@ -178,6 +182,51 @@ pub fn end_booking(places: &Places, repo: &str, lane: Lane, entry: &str) -> Resu
     }
     *booked = false;
     places.write_app_checkouts(repo, lane, &set)
+}
+
+/// What follows a checkout's name in the name of the file that recorded its
+/// booking in format 9 of the stored state, beside its lock, before the
+/// booking became a word of its line in the lane's set.
+const FORMAT_9_BOOKED_SUFFIX: &str = ".booked";
+
+/// Moves each booking that format 9 of the stored state kept in a file beside
+/// a checkout's lock (`FORMAT_9_BOOKED_SUFFIX`) into the checkout's line in
+/// its lane's set, and deletes the file. Install runs this when it moves the
+/// state from format 9, with every use of the state ended
+/// (install_gate.rs). A file whose checkout left the set, or whose line no
+/// longer says builds added it, books nothing and goes too. A volume that is
+/// not mounted holds no set.
+pub fn move_format_9_bookings(places: &Places) -> Result<()> {
+    if !places.root.is_dir() {
+        return Ok(());
+    }
+    for repo in places.repo_folder_names()? {
+        for lane in crate::repo_lanes::with_files(places, &repo)? {
+            let dir = places.app_locks_dir(&repo, lane);
+            let mut booked = Vec::new();
+            for (name, file) in crate::capped_store::entries_in(&dir)? {
+                if let Some(entry) = name.strip_suffix(FORMAT_9_BOOKED_SUFFIX) {
+                    booked.push((entry.to_string(), file));
+                }
+            }
+            if booked.is_empty() {
+                continue;
+            }
+            let mut set = places.app_checkouts_recorded(&repo, lane)?;
+            for checkout in &mut set {
+                if booked.iter().any(|(entry, _)| entry == checkout.entry())
+                    && let AddedBy::Builds { booked, .. } = &mut checkout.added_by
+                {
+                    *booked = true;
+                }
+            }
+            places.write_app_checkouts(&repo, lane, &set)?;
+            for (_, file) in booked {
+                crate::whole_file::remove_if_present(&file)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The disk a grown checkout of <repo>'s <lane> takes: the most that one of

@@ -1220,3 +1220,104 @@ fn a_checkout_and_its_booking_are_recorded_in_one_write() {
     assert_eq!(world.entries(), ["m1:app-1", "m1:builds-android-1"]);
     assert_eq!(booked_on(places, "m1").unwrap().checkouts, 1);
 }
+
+/// This Mac's addition hands the booking to the add that records the
+/// checkout, in the line it writes: an add that fails records neither, and
+/// one that writes the line books the checkout.
+#[test]
+fn this_macs_checkout_and_its_booking_are_recorded_in_one_write() {
+    let world = World::new("size-here-one-write", "m1:app-1\n");
+    grew(&world.places, Lane::ANDROID, "m1:app-1");
+    let _busy = world.reserve("m1", 10);
+    let probe = || this_mac(14, 6.0, 900_000_000);
+    let make_room = |_| Ok(());
+    let writes = |added_by| {
+        let entry = "builds-android-1".to_string();
+        let mut set = world.set();
+        set.push(AppCheckout::new(&entry, added_by).unwrap());
+        world
+            .places
+            .write_app_checkouts("demo", Lane::ANDROID, &set)
+            .unwrap();
+        Ok(entry)
+    };
+    let fails = |_| {
+        Err(crate::fail::Fail::Message(
+            "the set cannot be written".to_string(),
+        ))
+    };
+    let failing = Here {
+        probe: &probe,
+        make_room: &make_room,
+        add: &fails,
+    };
+    let writing = Here {
+        probe: &probe,
+        make_room: &make_room,
+        add: &writes,
+    };
+    let grow_with = |here: &Here| {
+        grow_here(
+            world.at(Lane::ANDROID),
+            0,
+            NOW,
+            "1 build waited for the android lane's 1 checkout",
+            (Room::Required, Cleaning::Not),
+            here,
+        )
+    };
+    let failed = grow_with(&failing);
+    assert!(failed.is_err(), "{failed:?}");
+    assert_eq!(world.entries(), ["m1:app-1"]);
+    assert_eq!(
+        booked_on(&world.places, host::LOCAL).unwrap(),
+        Booked::default()
+    );
+    assert_eq!(grow_with(&writing).unwrap(), None);
+    assert_eq!(world.entries(), ["m1:app-1", "builds-android-1"]);
+    assert_eq!(booked_on(&world.places, host::LOCAL).unwrap().checkouts, 1);
+}
+
+#[test]
+fn a_build_that_ends_the_booking_of_a_checkout_outside_the_set_fails() {
+    let world = World::new("size-end-booking-gone", "m1:app-1\n");
+    let said = end_booking(&world.places, "demo", Lane::ANDROID, "m1:app-9")
+        .unwrap_err()
+        .text();
+    assert!(
+        said.contains("m1:app-9 left demo's android app checkouts"),
+        "{said}"
+    );
+    end_booking(&world.places, "demo", Lane::ANDROID, "m1:app-1").unwrap();
+}
+
+/// Install moves format 9's booking files into the checkouts' lines and
+/// deletes them, so no lock folder keeps one.
+#[test]
+fn install_moves_format_9_booking_files_into_the_set() {
+    let world = World::new(
+        "size-format-9",
+        "m1:app-1\nm1:builds-android-1 builds 1800000000 1 build waited\n",
+    );
+    let places = &world.places;
+    let dir = places.app_locks_dir("demo", Lane::ANDROID);
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in ["m1:builds-android-1", "m1:app-1", "m1:gone-1"] {
+        std::fs::write(dir.join(format!("{entry}.booked")), "1800000000").unwrap();
+    }
+    move_format_9_bookings(places).unwrap();
+    let lines: Vec<String> = world.set().iter().map(AppCheckout::line).collect();
+    assert_eq!(
+        lines,
+        [
+            "m1:app-1",
+            "m1:builds-android-1 builds-booked 1800000000 1 build waited"
+        ]
+    );
+    let left: Vec<String> = crate::capped_store::entries_in(&dir)
+        .unwrap()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
