@@ -1030,8 +1030,7 @@ fn a_build_of_an_emptied_lane_takes_the_checkout_builds_adds_for_it() {
 
 const GIB: u64 = 1024 * 1024;
 
-/// Records that a build let <repo>'s <lane> checkout <entry> go, so the
-/// checkout has grown.
+/// Records that a build let demo's <lane> checkout <entry> go an hour ago.
 fn let_go(places: &Places, lane: Lane, entry: &str) {
     std::fs::create_dir_all(places.app_locks_dir("demo", lane)).unwrap();
     std::fs::write(
@@ -1039,6 +1038,13 @@ fn let_go(places: &Places, lane: Lane, entry: &str) {
         hours_ago(1).to_string(),
     )
     .unwrap();
+}
+
+/// Records that a build's build steps finished in demo's <lane> checkout
+/// <entry> and let it go, so the checkout has grown.
+fn grew(places: &Places, lane: Lane, entry: &str) {
+    let_go(places, lane, entry);
+    record_grown(places, "demo", lane, entry).unwrap();
 }
 
 /// Records that the build folders of demo's checkout <name> on this Mac take
@@ -1067,10 +1073,12 @@ fn a_lanes_grown_size_is_the_most_a_grown_checkout_here_took() {
     for (name, gib) in [("app-1", 17), ("app-2", 19), ("app-3", 30)] {
         measured(places, name, gib * GIB);
     }
-    // app-3 has not grown, and m1's checkout has no measure here.
+    // app-3 has not grown, though a build that failed before its build
+    // steps finished let it go, and m1's checkout has no measure here.
     for entry in ["app-1", "app-2", "m1:app-4"] {
-        let_go(places, Lane::ANDROID, entry);
+        grew(places, Lane::ANDROID, entry);
     }
+    let_go(places, Lane::ANDROID, "app-3");
     assert_eq!(grown_kib(places, "demo", Lane::ANDROID).unwrap(), 19 * GIB);
     assert_eq!(
         booked_on(places, host::LOCAL).unwrap(),
@@ -1095,7 +1103,7 @@ fn three_lanes_that_add_at_once_add_one_checkout_when_the_disk_covers_one() {
         // Each lane has one grown checkout here, measured at 20 GiB, and two
         // builds in line for it.
         std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
-        let_go(places, lane, "app-1");
+        grew(places, lane, "app-1");
         let dir = places.root.join("demo").join(lane.queue_dir_name());
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("order"), "1-1\n2-1\n").unwrap();
@@ -1137,7 +1145,7 @@ fn three_lanes_that_add_at_once_add_one_checkout_when_the_disk_covers_one() {
     for (lane, grew) in lanes.into_iter().zip(&grown) {
         if let Grew::NoHost { lacks, .. } = grew {
             let lack = format!(
-                "m1 has 75.0G free, of which 20.0G is booked for 1 checkout that no build has finished in yet, and a {} lane checkout that grows to about 20.0G would take it under the target of 50.0G",
+                "m1 has 75.0G free, of which 20.0G is booked for 1 checkout that has not grown yet, and a {} lane checkout that grows to about 20.0G would take it under the target of 50.0G",
                 lane.word()
             );
             assert_eq!(lacks, &[lack]);
@@ -1152,7 +1160,7 @@ fn three_lanes_that_add_at_once_add_one_checkout_when_the_disk_covers_one() {
 fn a_checkout_added_at_one_reading_stays_at_the_next_once_it_has_grown() {
     let world = World::new("size-added-stays", "m1:app-1\n");
     let places = &world.places;
-    let_go(places, Lane::ANDROID, "m1:app-1");
+    grew(places, Lane::ANDROID, "m1:app-1");
     let dir = places.root.join("demo/app-android.queue");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("order"), "1-1\n2-1\n").unwrap();
@@ -1161,8 +1169,8 @@ fn a_checkout_added_at_one_reading_stays_at_the_next_once_it_has_grown() {
     world.host_has(10, 2.0, target + grows + GIB);
     assert!(grow(world.at(Lane::ANDROID), target, NOW).unwrap());
     assert_eq!(world.entries(), ["m1:app-1", "m1:builds-android-1"]);
-    // Its first build filled it and let it go.
-    let_go(places, Lane::ANDROID, "m1:builds-android-1");
+    // Its first build's build steps filled it, and the build let it go.
+    grew(places, Lane::ANDROID, "m1:builds-android-1");
     world.host_has(10, 2.0, target + GIB);
     let host = crate::host::read_remote(places).unwrap().remove(0);
     let lines = relieve_host(places, &world.ssh, &host, (target, NOW), Run::Real).unwrap();

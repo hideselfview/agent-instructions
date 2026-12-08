@@ -150,11 +150,23 @@ pub fn checkout_kib(lane: Lane) -> u64 {
     }
 }
 
-/// Whether a build has let <repo>'s <lane> checkout <entry> go (lock.rs
-/// `Held`'s drop records when): a checkout no build has let go of has not
-/// grown yet, since its first build fills it.
+/// Whether a build's build steps finished in <repo>'s <lane> checkout
+/// <entry> (`record_grown`), which filled its build folders. A build that
+/// failed before then leaves the checkout to grow in a later build.
 fn has_grown(places: &Places, repo: &str, lane: Lane, entry: &str) -> bool {
-    places.app_lock_ended_file(repo, lane, entry).exists()
+    places.app_lock_grown_file(repo, lane, entry).exists()
+}
+
+/// Records that a build's build steps finished in <repo>'s <lane> checkout
+/// <entry>, so it books no more disk (`booked_on`) and its size stands for
+/// the lane's (`grown_kib`). The record goes with the checkout's other lock
+/// records when builds removes it (`write_out`).
+pub fn record_grown(places: &Places, repo: &str, lane: Lane, entry: &str) -> Result<()> {
+    let file = places.app_lock_grown_file(repo, lane, entry);
+    if file.exists() {
+        return Ok(());
+    }
+    crate::whole_file::write(&file, crate::app_timing::now().to_string())
 }
 
 /// The disk a grown checkout of <repo>'s <lane> takes: the most that one of
@@ -188,10 +200,11 @@ pub struct Booked {
 }
 
 /// What <host_name>'s app checkouts that have not grown yet book: each
-/// checkout there of every repo's lanes that no build has let go of
-/// (`has_grown`) books its lane's grown size (`grown_kib`), which its first
-/// build fills. The host's free disk already counts what that build wrote so
-/// far, so the booking is the most the checkout can still take.
+/// checkout there of every repo's lanes in which no build's build steps have
+/// finished (`has_grown`) books its lane's grown size (`grown_kib`), which
+/// such a build fills. The host's free disk already counts what the
+/// checkout's builds wrote so far, so the booking is the most the checkout
+/// can still take.
 pub fn booked_on(places: &Places, host_name: &str) -> Result<Booked> {
     let mut booked = Booked::default();
     for repo in places.repo_folder_names()? {
@@ -228,6 +241,22 @@ pub struct DiskRoom {
 }
 
 impl DiskRoom {
+    /// <host_name>'s room, with <free_kib> free, for one more checkout of
+    /// <repo>'s <lane>, read from its bookings and the lane's grown size now.
+    pub fn read(
+        places: &Places,
+        (repo, lane): (&str, Lane),
+        host_name: &str,
+        (free_kib, target_kib): (u64, u64),
+    ) -> Result<DiskRoom> {
+        Ok(DiskRoom {
+            free_kib,
+            booked: booked_on(places, host_name)?,
+            grows_kib: grown_kib(places, repo, lane)?,
+            target_kib,
+        })
+    }
+
     /// The free disk the host needs for the checkout.
     pub fn needed_kib(&self) -> u64 {
         self.target_kib + self.booked.kib + self.grows_kib
@@ -246,37 +275,35 @@ impl DiskRoom {
             return format!("{} free", human(self.free_kib));
         }
         format!(
-            "{} free, of which {} {} booked for {} that no build has finished in yet",
+            "{} free, of which {} {} booked for {} that {} not grown yet",
             human(self.free_kib),
             human(kib),
             if checkouts == 1 { "is" } else { "are" },
-            crate::text::counted(checkouts, "checkout", "checkouts")
+            crate::text::counted(checkouts, "checkout", "checkouts"),
+            if checkouts == 1 { "has" } else { "have" }
         )
     }
 
-    /// Why <host> takes no checkout of <lane>; None when it has the room.
-    fn lack(&self, host: &str, lane: Lane) -> Option<String> {
-        if self.left_kib().is_some() {
-            return None;
+    /// Whether <host> has the room for a checkout of <lane>: what the
+    /// checkout's record says of the disk when it has, and why it takes no
+    /// checkout when it has not.
+    fn judge(&self, host: &str, lane: Lane) -> std::result::Result<String, String> {
+        match self.left_kib() {
+            Some(left) => Ok(format!(
+                "{}, which leaves {} above the target of {} once this checkout grows to about {}",
+                self.free_said(),
+                human(left),
+                human(self.target_kib),
+                human(self.grows_kib)
+            )),
+            None => Err(format!(
+                "{host} has {}, and a {} lane checkout that grows to about {} would take it under the target of {}",
+                self.free_said(),
+                lane.word(),
+                human(self.grows_kib),
+                human(self.target_kib)
+            )),
         }
-        Some(format!(
-            "{host} has {}, and a {} lane checkout that grows to about {} would take it under the target of {}",
-            self.free_said(),
-            lane.word(),
-            human(self.grows_kib),
-            human(self.target_kib)
-        ))
-    }
-
-    /// What the record of an added checkout says of the disk.
-    fn said(&self) -> String {
-        format!(
-            "{}, which leaves {} above the target of {} once this checkout grows to about {}",
-            self.free_said(),
-            human(self.left_kib().unwrap_or(0)),
-            human(self.target_kib),
-            human(self.grows_kib)
-        )
     }
 }
 
@@ -516,25 +543,24 @@ fn add_on_host(
             host.name
         )));
     }
-    let disk = DiskRoom {
-        free_kib: probe.free_kib,
-        booked: booked_on(places, &host.name)?,
-        grows_kib: grown_kib(places, repo, lane)?,
-        target_kib,
+    let disk = DiskRoom::read(
+        places,
+        (repo, lane),
+        &host.name,
+        (probe.free_kib, target_kib),
+    )?;
+    let disk_said = match disk.judge(&host.name, lane) {
+        Ok(said) => said,
+        Err(lack) => return Ok(Err(lack)),
     };
-    if let Some(lack) = disk.lack(&host.name, lane) {
-        return Ok(Err(lack));
-    }
     let taken: Vec<String> = places.app_checkout_entries(repo)?;
     let entry = (1..)
         .map(|n| entry_of(&host.name, &builds_name(lane, n)))
         .find(|entry| !taken.contains(entry))
         .expect("some number names no checkout");
     let why = format!(
-        "{reason}, and host {} had {unreserved} of {} cores unreserved and {}",
-        host.name,
-        probe.cores,
-        disk.said()
+        "{reason}, and host {} had {unreserved} of {} cores unreserved and {disk_said}",
+        host.name, probe.cores,
     );
     let added_by = AddedBy::Builds {
         at: now,
@@ -670,13 +696,6 @@ pub fn grow_here(
         let (fits, lacks) = fitting(at, target_kib, &probes, room)?;
         // Short of disk and nothing else: the host fits when its disk is
         // taken as free.
-        let needed_kib = DiskRoom {
-            free_kib: 0,
-            booked: booked_on(places, &local.name)?,
-            grows_kib: grown_kib(places, repo, lane)?,
-            target_kib,
-        }
-        .needed_kib();
         let short_of_disk = match &probe {
             Ok(read) => {
                 let roomy = [(
@@ -686,11 +705,21 @@ pub fn grow_here(
                         ..read.clone()
                     }),
                 )];
-                !fitting(at, 0, &roomy, room)?.0.is_empty() && read.free_kib < needed_kib
+                let disk = DiskRoom::read(
+                    places,
+                    (repo, lane),
+                    &local.name,
+                    (read.free_kib, target_kib),
+                )?;
+                (!fitting(at, 0, &roomy, room)?.0.is_empty() && disk.left_kib().is_none())
+                    .then(|| disk.needed_kib())
             }
-            Err(_) => false,
+            Err(_) => None,
         };
-        if short_of_disk && !made_room && cleaning == Cleaning::May {
+        if let Some(needed_kib) = short_of_disk
+            && !made_room
+            && cleaning == Cleaning::May
+        {
             made_room = true;
             (here.make_room)(needed_kib)?;
             probe = (here.probe)();
@@ -708,19 +737,19 @@ pub fn grow_here(
     if let Some(lack) = local_cap_lack(places, repo, lane)? {
         return Ok(Some(vec![lack]));
     }
-    let disk = DiskRoom {
-        free_kib: probe.free_kib,
-        booked: booked_on(places, &local.name)?,
-        grows_kib: grown_kib(places, repo, lane)?,
-        target_kib,
+    let disk = DiskRoom::read(
+        places,
+        (repo, lane),
+        &local.name,
+        (probe.free_kib, target_kib),
+    )?;
+    let disk_said = match disk.judge("this Mac", lane) {
+        Ok(said) => said,
+        Err(lack) => return Ok(Some(vec![lack])),
     };
-    if let Some(lack) = disk.lack("this Mac", lane) {
-        return Ok(Some(vec![lack]));
-    }
     let why = format!(
-        "{reason}, and this Mac had {unreserved} of {} cores unreserved and {} while no host could take one",
+        "{reason}, and this Mac had {unreserved} of {} cores unreserved and {disk_said} while no host could take one",
         probe.cores,
-        disk.said()
     );
     let entry = (here.add)(AddedBy::Builds {
         at: now,
@@ -840,7 +869,7 @@ fn fitting_hosts(
                 probe.cores,
                 lane.word()
             ));
-        } else if let Some(lack) = disk.lack(&host.name, lane) {
+        } else if let Err(lack) = disk.judge(&host.name, lane) {
             lacks.push(lack);
         } else {
             fits.push(Fit {
@@ -962,7 +991,7 @@ pub fn require_in_set(places: &Places, repo: &str, lane: Lane, entry: &str) -> R
 
 /// Takes the checkout that <lock> locks out of <repo>'s <lane> set, under the
 /// lane's queue guard, and deletes its lock file and the records beside it
-/// (its last holder's run and when that holder let it go). With <removal>,
+/// (its last holder's run, when that holder let it go, and that it grew). With <removal>,
 /// builds removed the checkout, which it added on a host: the lane's removal
 /// record gets the line, and the folder here that holds the checkout's copied
 /// results goes too. Then it tells the builds in the lane's queue to read the
@@ -1029,6 +1058,7 @@ fn write_out(
         places.app_lock_file(repo, lane, entry),
         places.app_lock_run_file(repo, lane, entry),
         places.app_lock_ended_file(repo, lane, entry),
+        places.app_lock_grown_file(repo, lane, entry),
     ] {
         match std::fs::remove_file(&file) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {

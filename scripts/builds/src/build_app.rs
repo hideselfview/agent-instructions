@@ -365,6 +365,7 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         lock::refuse_when_stopped(&format!("built {commit}'s {} app", platform.word()))?;
         match ran? {
             Within::Ran(lock::Ran::Finished) => {
+                crate::lane_size::record_grown(places, repo, platform.lane(), &held.checkout)?;
                 if platform.install != Install::CopiedApp {
                     drop(site);
                     held.release();

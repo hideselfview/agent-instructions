@@ -91,10 +91,14 @@ const RUN_SUFFIX: &str = ".run";
 /// holder let it go, in a lane's locks folder.
 const ENDED_SUFFIX: &str = ".ended";
 
+/// What follows a checkout's name in the name of the record that a build's
+/// build steps finished in it, in a lane's locks folder.
+const GROWN_SUFFIX: &str = ".grown";
+
 /// Whether <name>, an entry of a lane's locks folder, is a checkout's lock
 /// file, and not a record beside one.
 pub fn is_app_lock_file_name(name: &str) -> bool {
-    !name.ends_with(RUN_SUFFIX) && !name.ends_with(ENDED_SUFFIX)
+    !name.ends_with(RUN_SUFFIX) && !name.ends_with(ENDED_SUFFIX) && !name.ends_with(GROWN_SUFFIX)
 }
 
 #[derive(Clone, Debug)]
@@ -352,6 +356,13 @@ impl Places {
     pub fn app_lock_ended_file(&self, repo: &str, lane: Lane, checkout: &str) -> PathBuf {
         self.app_locks_dir(repo, lane)
             .join(format!("{checkout}{ENDED_SUFFIX}"))
+    }
+
+    /// The record that a build's build steps finished in <checkout>, which
+    /// filled its build folders (app_build.rs; lane_size.rs `has_grown`).
+    pub fn app_lock_grown_file(&self, repo: &str, lane: Lane, checkout: &str) -> PathBuf {
+        self.app_locks_dir(repo, lane)
+            .join(format!("{checkout}{GROWN_SUFFIX}"))
     }
 
     /// What <repo>'s app checkout <checkout> last built (app_build.rs `Built`).
