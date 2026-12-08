@@ -7,6 +7,8 @@ enum ShotError: Error, CustomStringConvertible {
     case bitmapAllocationFailed(String)
     case pngEncodingFailed(String)
     case windowNotShared(String)
+    /// The window server gives no frame for the scene's window.
+    case windowNotListed(String)
     /// The window server shows no window for the scene: its frame there, and
     /// what the window server and the displays held then.
     case windowNotDrawn(String, CGRect, ShotWindowState)
@@ -46,6 +48,8 @@ enum ShotError: Error, CustomStringConvertible {
             "failed to PNG-encode scene \(id)"
         case .windowNotShared(let id):
             "the window server shares no window for scene \(id)"
+        case .windowNotListed(let id):
+            "the window server gives no frame for scene \(id)'s window"
         case .windowNotDrawn(let id, let frame, let state):
             "the window server shows scene \(id)'s window with frame "
                 + "\(frame), off the screen or empty. \(state.description)"

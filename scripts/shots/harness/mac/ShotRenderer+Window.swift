@@ -305,7 +305,7 @@ extension ShotRenderer {
         // window, which `shownOnScreen` waited for, so a missing frame is a
         // failure.
         guard let shownAt = serverFrame(of: windowID) else {
-            throw WindowNotDrawn(sceneId: sceneId, frame: .zero)
+            throw ShotError.windowNotListed(sceneId)
         }
         let content = try await SCShareableContent.currentProcess
         let over = sheets + overlays
