@@ -56,9 +56,8 @@ fn a_folder_over_its_cap_loses_its_least_used_copies_until_a_build_fits() {
         left_kib: 9 * MIB,
         emptied: false,
         growths_kib: Vec::new(),
-        started: Vec::new(),
     };
-    let (said, booking) = make_room(&place, Some(booking), 5_000, Counts::Build).unwrap();
+    let (said, booking) = make_room(&place, Some(booking), None).unwrap();
     let grows = booking.grows_kib();
     assert!((4 * MIB..5 * MIB).contains(&grows), "{booking:?}");
     assert!(said.starts_with("deleted 2 build copies"), "{said}");
@@ -71,7 +70,7 @@ fn a_folder_over_its_cap_loses_its_least_used_copies_until_a_build_fits() {
     );
 
     // Nothing grew it since: the folder and its booking fit.
-    let (said, booking) = make_room(&place, Some(booking), 5_100, Counts::Build).unwrap();
+    let (said, booking) = make_room(&place, Some(booking), None).unwrap();
     assert_eq!(said, "");
     assert!(newer.exists());
     assert_eq!(booking.growths_kib.len(), 2, "{booking:?}");
@@ -83,42 +82,50 @@ fn a_folder_over_its_cap_loses_its_least_used_copies_until_a_build_fits() {
 #[test]
 fn copies_none_of_the_last_builds_used_go_though_the_folder_fits() {
     let scratch = crate::testing::Scratch::new("room-unread");
-    let folder = scratch.dir.join("target");
+    let root = scratch.dir.join("root");
+    let folder = root.join("target");
     let profile = folder.join("debug");
     let superseded = unit(&profile, "dep", 'a', 1, 100);
     let read_by_the_oldest = unit(&profile, "dep", 'b', 1, 1_000);
     let read_lately = unit(&profile, "dep", 'c', 1, 2_500);
-    let place = Folder {
+    let folders = [Folder {
         key: "target".to_string(),
         path: folder.clone(),
         cap_kib: 100 * MIB,
-    };
-    let record = |builds: usize| Booking {
-        left_kib: 3 * MIB,
-        emptied: false,
-        growths_kib: vec![Some(0); builds],
-        // The oldest of the last 10 builds began at 1000.
-        started: (0..builds as i64).map(|n| 1_000 + n * 100).collect(),
-    };
-    // Nine builds on record, and this one is the tenth.
-    let (said, booking) =
-        make_room(&place, Some(record(GROWTHS_KEPT - 1)), 1_900, Counts::Build).unwrap();
-    assert!(said.contains("deleted 1 build copy"), "{said}");
-    assert!(said.contains("none of its last 10 builds used"), "{said}");
+    }];
+    // Nine builds began at 1000, 1100 and so on; with a build that makes room
+    // again, each is counted once.
+    for n in 0..GROWTHS_KEPT as i64 - 1 {
+        let now = 1_000 + n * 100;
+        assert!(
+            make_room_in(&root, &folders, now, Counts::Build)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            make_room_in(&root, &folders, now + 1, Counts::SameBuild)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert!(
+        superseded.exists(),
+        "nothing is judged unread before ten builds"
+    );
+
+    // The tenth build: the oldest of the last ten began at 1000.
+    let said = make_room_in(&root, &folders, 1_900, Counts::Build).unwrap();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("deleted 1 build copy"), "{said:?}");
+    assert!(
+        said[0].contains("none of its last 10 builds used"),
+        "{said:?}"
+    );
     assert!(!superseded.exists());
     assert!(read_by_the_oldest.exists() && read_lately.exists());
-    assert_eq!(booking.started.len(), GROWTHS_KEPT);
-
-    // With fewer than ten builds on record, nothing is judged unread.
-    let (said, _) = make_room(&place, Some(record(3)), 1_900, Counts::Build).unwrap();
-    assert!(said.is_empty(), "{said}");
-    assert!(read_by_the_oldest.exists());
-
-    // A second room-making of the same build is not another build: the
-    // record keeps its ten starts, so the oldest still bounds what counts.
-    let (_, booking) = make_room(&place, Some(booking), 1_950, Counts::SameBuild).unwrap();
-    assert_eq!(booking.started.len(), GROWTHS_KEPT);
-    assert_eq!(booking.started.last(), Some(&1_900));
+    let starts: Vec<i64> = crate::readings_file::read_value(&root.join(BUILDS)).unwrap();
+    assert_eq!(starts.len(), GROWTHS_KEPT);
+    assert_eq!(starts.last(), Some(&1_900));
 }
 
 /// A booking keeps the growths of the last `GROWTHS_KEPT` builds, so an old
@@ -129,17 +136,16 @@ fn a_booking_books_the_most_one_of_the_last_builds_grew_the_folder() {
         left_kib: 0,
         emptied: false,
         growths_kib: vec![Some(50)],
-        started: Vec::new(),
     };
     for _ in 0..GROWTHS_KEPT - 2 {
-        booking.measured(booking.left_kib + 5, 0, Counts::Build);
+        booking.measured(booking.left_kib + 5);
     }
     // A refill of an emptied folder books no growth, and counts as a build.
     booking.emptied = true;
-    booking.measured(booking.left_kib + 80, 0, Counts::Build);
+    booking.measured(booking.left_kib + 80);
     booking.emptied = false;
     assert_eq!(booking.grows_kib(), 50);
-    booking.measured(booking.left_kib + 5, 0, Counts::Build);
+    booking.measured(booking.left_kib + 5);
     assert_eq!(booking.grows_kib(), 5, "{booking:?}");
 }
 

@@ -32,6 +32,14 @@
 //! in the last day (`lane_size::WARM_SECONDS`) and otherwise warns, so the
 //! person frees disk or the lanes shrink: a larger target would only delete
 //! more sooner.
+//!
+//! The caps and the target are set together: before a build, a folder gets
+//! room for the most one of its last 10 builds grew it (units/room.rs), so a
+//! cap below the folder's steady size plus that growth deletes the copies the
+//! next build reuses, and the build compiles them again (the Android bridge's
+//! 6.4 GiB growth against a 10 GiB cap and a 9.9 GiB folder recompiled all 454
+//! crates; 17 GiB compiles none). The checkout sizes above hold only while
+//! each cap is at least that sum.
 
 use std::path::{Path, PathBuf};
 

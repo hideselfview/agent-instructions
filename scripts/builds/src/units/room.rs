@@ -29,11 +29,32 @@ use crate::text::human;
 
 /// The file in a checkout's build root that holds the bookings of its build
 /// folders.
-pub const RECORD: &str = ".builds-room-2.json";
+pub const RECORD: &str = ".builds-room.json";
+
+/// The file in a checkout's build root that holds when each of its last
+/// builds began (`count_build`).
+pub const BUILDS: &str = ".builds-builds.json";
 
 /// How many of the last builds' growths a booking keeps: the most of them is
 /// what it books, so a growth older than these stops counting.
 pub const GROWTHS_KEPT: usize = 10;
+
+/// Records in <root>'s `BUILDS` the start <now> of a build, when <counts> says
+/// this room-making starts one, and returns the time before which no copy was
+/// used by any of the last `GROWTHS_KEPT` builds: the start of the oldest of
+/// them, once the record holds all of them. A copy last used before it was
+/// read by none of them.
+pub fn count_build(root: &Path, now: i64, counts: Counts) -> Result<Option<i64>> {
+    let file = root.join(BUILDS);
+    let mut starts: Vec<i64> = crate::readings_file::read_value(&file)?;
+    if counts == Counts::Build {
+        starts.push(now);
+        let over = starts.len().saturating_sub(GROWTHS_KEPT);
+        starts.drain(..over);
+        crate::readings_file::write_value(&file, &starts)?;
+    }
+    Ok((starts.len() >= GROWTHS_KEPT).then(|| starts[0]))
+}
 
 /// Whether a room-making starts a build that the record counts, or is
 /// another one of a build already counted.
@@ -54,20 +75,9 @@ pub struct Booking {
     /// `GROWTHS_KEPT`: None for a build that refilled an emptied folder,
     /// whose growth is not booked.
     pub growths_kib: Vec<Option<u64>>,
-    /// When each of the last builds began its room-making, oldest first, at
-    /// most `GROWTHS_KEPT`.
-    pub started: Vec<i64>,
 }
 
 impl Booking {
-    /// The time before which no copy was used by every one of the last
-    /// `GROWTHS_KEPT` builds' reads: the start of the oldest of those builds,
-    /// once the record has all of them. A copy last used before it was read
-    /// by none of them.
-    fn unread_before(&self) -> Option<i64> {
-        (self.started.len() >= GROWTHS_KEPT).then(|| self.started[0])
-    }
-
     /// The most one of the last builds grew the folder: what the next build
     /// books.
     pub fn grows_kib(&self) -> u64 {
@@ -82,12 +92,7 @@ impl Booking {
     /// Records the folder's size <size> at the start of a room-making: the
     /// growth of the build since the last one, or no growth when that build
     /// refilled an emptied folder. Either counts as one of the last builds.
-    fn measured(&mut self, size: u64, now: i64, counts: Counts) {
-        if counts == Counts::Build {
-            self.started.push(now);
-            let over = self.started.len().saturating_sub(GROWTHS_KEPT);
-            self.started.drain(..over);
-        }
+    fn measured(&mut self, size: u64) {
         self.growths_kib
             .push((!self.emptied).then(|| size.saturating_sub(self.left_kib)));
         let over = self.growths_kib.len().saturating_sub(GROWTHS_KEPT);
@@ -181,17 +186,14 @@ fn deleted_copies(count: usize, kib: u64, folder: &Path) -> String {
 
 /// Makes room in <folder> for one build, by <booking>, the folder's record
 /// (None for a folder with none yet, whose growth is not known), and says
-/// what it did, nothing when it deleted nothing. <counts> says whether this
-/// room-making starts a build the record counts: a build that makes room
-/// again under the same hold (it checks out the merge base) does not.
-/// Returns the record brought up to date. The caller's build holds the
+/// what it did, nothing when it deleted nothing. It first deletes the copies
+/// last used before <unread_before> (`count_build`), if any. Returns the record brought up to date. The caller's build holds the
 /// checkout's lock and its guard, so no other build and no deletion uses the
 /// folder meanwhile.
 pub fn make_room(
     folder: &Folder,
     booking: Option<Booking>,
-    now: i64,
-    counts: Counts,
+    unread_before: Option<i64>,
 ) -> Result<(String, Booking)> {
     let measure = |path: &Path| -> Result<u64> {
         Ok(crate::usage::measure_many(&[path.to_path_buf()])?[0].kib)
@@ -199,21 +201,20 @@ pub fn make_room(
     let size = measure(&folder.path)?;
     let mut booking = match booking {
         Some(mut booking) => {
-            booking.measured(size, now, counts);
+            booking.measured(size);
             booking
         }
         None => Booking {
             left_kib: size,
             emptied: false,
             growths_kib: Vec::new(),
-            started: vec![now],
         },
     };
     // The copies none of the last builds in this checkout used are ones no
     // later build reads: a dependency bump or a branch switch superseded
     // them, or the folder's steps no longer run. They go whether or not the
     // folder is over its cap.
-    let (unread, unread_kib) = match booking.unread_before() {
+    let (unread, unread_kib) = match unread_before {
         Some(before) => delete_copies(&folder.path, |copy, _| copy.used < before)?,
         None => (0, 0),
     };
@@ -275,6 +276,7 @@ pub fn make_room_in(
     now: i64,
     counts: Counts,
 ) -> Result<Vec<String>> {
+    let unread_before = count_build(root, now, counts)?;
     let file = root.join(RECORD);
     let mut bookings: Bookings = crate::readings_file::read_value(&file)?;
     let mut said = Vec::new();
@@ -282,7 +284,7 @@ pub fn make_room_in(
         if !folder.path.is_dir() {
             continue;
         }
-        let (line, booking) = make_room(folder, bookings.remove(&folder.key), now, counts)?;
+        let (line, booking) = make_room(folder, bookings.remove(&folder.key), unread_before)?;
         bookings.insert(folder.key.clone(), booking);
         if !line.is_empty() {
             said.push(line);
