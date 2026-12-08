@@ -194,12 +194,11 @@ const FORMAT_9_BOOKED_SUFFIX: &str = ".booked";
 /// its lane's set, and deletes the file. Install runs this when it moves the
 /// state from format 9, with every use of the state ended
 /// (install_gate.rs). A file whose checkout left the set, or whose line no
-/// longer says builds added it, books nothing and goes too. A volume that is
-/// not mounted holds no set.
+/// longer says builds added it, books nothing and goes too. Fails when the
+/// build volume is not mounted, before install stamps the new format, since
+/// the volume's files would then never move.
 pub fn move_format_9_bookings(places: &Places) -> Result<()> {
-    if !places.root.is_dir() {
-        return Ok(());
-    }
+    places.require_volume()?;
     for repo in places.repo_folder_names()? {
         for lane in crate::repo_lanes::with_files(places, &repo)? {
             let dir = places.app_locks_dir(&repo, lane);

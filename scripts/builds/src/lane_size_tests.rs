@@ -1320,4 +1320,8 @@ fn install_moves_format_9_booking_files_into_the_set() {
         .map(|(name, _)| name)
         .collect();
     assert!(left.is_empty(), "{left:?}");
+    let mut unmounted = places.clone();
+    unmounted.root = world.scratch.dir.join("no-volume");
+    let said = move_format_9_bookings(&unmounted).unwrap_err().text();
+    assert!(said.contains("is not mounted"), "{said}");
 }
