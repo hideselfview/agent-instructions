@@ -697,11 +697,11 @@ pub fn wait_until_ready_or_leave(
                 && let Some(words) = leave().map_err(Fail::Message)?
             {
                 announce(&words);
-                return Ok(ControlFlow::Break(true));
+                return Ok(ControlFlow::Break(Outcome::Leaves));
             }
             watch(&reasons)?;
             Ok(if reasons.is_empty() {
-                ControlFlow::Break(false)
+                ControlFlow::Break(Outcome::Shows)
             } else {
                 ControlFlow::Continue(reasons)
             })
@@ -720,7 +720,7 @@ pub fn wait_until_ready_or_leave(
                 since: hold.since,
             }))
         },
-        &|leaves| (!leaves).then(|| format!("{} shows windows again", place(name))),
+        &|ended| (*ended == Outcome::Shows).then(|| format!("{} shows windows again", place(name))),
         &|| match wait() {
             Err(Fail::Exit(WAITER_KILLED)) => {
                 announce(&format!(
@@ -732,11 +732,7 @@ pub fn wait_until_ready_or_leave(
             ended => ended,
         },
     )?;
-    Ok(match ended {
-        None => Outcome::Stopped,
-        Some(false) => Outcome::Shows,
-        Some(true) => Outcome::Leaves,
-    })
+    Ok(ended.unwrap_or(Outcome::Stopped))
 }
 
 /// `wait_until_ready_or_leave` with <host>'s own display: holds a step while
