@@ -644,9 +644,11 @@ The spec uses these words:
 - The Mac shots host draws every scene in a panel that becomes key without
   making the app active, so AppKit draws each control as the app's key window
   shows it in use, such as a focused field's selection in the accent colour. A
-  scene shown in its window gets a titled panel on the shot display, which the
-  window server captures with its title bar and toolbar. A component scene, and
-  any other scene with no window, gets a borderless panel past the edge of every
+  scene drawn as an inactive window gets a panel that the host leaves neither
+  key nor main, as macOS draws a window behind another app's window. A scene
+  shown in its window gets a titled panel on the shot display, which the window
+  server captures with its title bar and toolbar. A component scene, and any
+  other scene with no window, gets a borderless panel past the edge of every
   display, and the host draws the scene's view alone into a picture.
 - A Mac shot shows a system sheet that hangs from a panel over the scene's
   window, such as an app's modal layer, with its shadow, as it shows a sheet on
