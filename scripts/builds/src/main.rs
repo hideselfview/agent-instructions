@@ -162,6 +162,7 @@ mod install_hook;
 mod install_pending;
 mod job_claim;
 mod job_signal;
+mod job_wait;
 mod kept;
 #[cfg(target_os = "macos")]
 mod kqueue;

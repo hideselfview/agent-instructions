@@ -33,7 +33,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::flock::wait_for;
 use crate::host::sh_quote;
 use crate::output::note;
 use crate::places::Places;
@@ -273,7 +272,8 @@ fn preparing_saying(
     let channel = &toolchain.channel;
     let lock = match places.preparing.as_deref() == Some(channel.as_str()) {
         true => None,
-        false => Some(wait_for(
+        false => Some(crate::job_wait::wait_for(
+            places,
             &folder(places)?.join(format!("{channel}.prepare.lock")),
             libc::LOCK_EX,
             &format!("adds to Rust toolchain {channel}"),
@@ -310,13 +310,13 @@ fn ensure_saying(
     let seen = last_attempt(&record)?.map(|attempt| attempt.id);
     let installs = format!("installs Rust toolchain {channel}");
     {
-        let _no_install = wait_for(&lock, libc::LOCK_SH, &installs, say)?;
+        let _no_install = crate::job_wait::wait_for(places, &lock, libc::LOCK_SH, &installs, say)?;
         if lacking(system, toolchain)?.is_none() {
             return Ok(());
         }
     }
     let preparing = preparing_saying(places, Some(toolchain), say)?;
-    let installing = wait_for(&lock, libc::LOCK_EX, &installs, say)?;
+    let installing = crate::job_wait::wait_for(places, &lock, libc::LOCK_EX, &installs, say)?;
     if let Some(attempt) = last_attempt(&record)?
         && Some(&attempt.id) != seen.as_ref()
         && attempt.request == *toolchain

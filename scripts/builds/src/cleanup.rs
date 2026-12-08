@@ -313,7 +313,8 @@ pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     } else {
         let dir = tool.places.daemon_dir();
         std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
-        let lock = crate::flock::wait_for(
+        let lock = crate::job_wait::wait_for(
+            &tool.places,
             &tool.places.cleanup_lock(),
             libc::LOCK_EX,
             "cleans the build volume",

@@ -1,0 +1,48 @@
+//! How a job's process waits for a lock that another builds job holds, such
+//! as the prepare lock of a Rust toolchain: the job gives its cores back
+//! while the process waits (reservations.rs `lend`), so that other jobs run
+//! on them, and takes them back before the process goes on
+//! (`Lent::take_back`). A process in no job's reservation waits as it is.
+
+use std::fs::File;
+use std::path::Path;
+
+use crate::fail::Result;
+use crate::places::Places;
+
+/// Takes <how> (`LOCK_SH` or `LOCK_EX`) on the lock at <path>, as
+/// `flock::wait_for` does, telling <say> that builds waits while another
+/// builds job <what>. While it waits, the job this process runs in holds none
+/// of its cores, and it has them again when this returns the lock.
+pub fn wait_for(
+    places: &Places,
+    path: &Path,
+    how: libc::c_int,
+    what: &str,
+    say: &dyn Fn(String),
+) -> Result<File> {
+    if let Some(lock) = crate::flock::try_lock_creating(path, how)? {
+        return Ok(lock);
+    }
+    let lent = crate::reservations::lend(
+        places,
+        &crate::procs::Processes::read()?,
+        std::process::id() as i32,
+    )?;
+    if let Some(lent) = &lent {
+        say(format!(
+            "{} gives its {} back while it waits",
+            lent.what(),
+            crate::text::counted(lent.cores() as usize, "core", "cores")
+        ));
+    }
+    let lock = crate::flock::wait_for(path, how, what, say)?;
+    if let Some(lent) = lent {
+        lent.take_back(places, say)?;
+    }
+    Ok(lock)
+}
+
+#[cfg(test)]
+#[path = "job_wait_tests.rs"]
+mod tests;

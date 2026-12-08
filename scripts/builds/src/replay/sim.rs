@@ -448,7 +448,10 @@ impl Sim<'_> {
                         worktree: None,
                         from: job.booking.from.clone(),
                         priority: job.priority,
+                        // A replayed job waits its turn (`Standing::waits`).
+                        person: false,
                         started: nanos(holding.started_ms),
+                        lent: Vec::new(),
                         suspension: None,
                     }
                 })

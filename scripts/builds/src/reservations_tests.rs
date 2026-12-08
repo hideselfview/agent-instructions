@@ -538,7 +538,9 @@ fn held(cores: u32, memory: u64, devices: &[&str], gradle: bool) -> Held {
         worktree: None,
         from: String::new(),
         priority: Priority::Normal,
+        person: false,
         started: 100,
+        lent: Vec::new(),
         suspension: None,
     }
 }
@@ -1485,8 +1487,10 @@ fn a_person_job_fails_when_a_suspended_job_does_not_stop() {
         &places,
         &asked,
         &|_| {},
-        &|| false,
-        std::time::Duration::from_millis(300),
+        (&|| false, std::time::Duration::from_millis(300)),
+        New {
+            joined: crate::job_claim::now_nanos(),
+        },
     )
     .unwrap_err()
     .text();
@@ -2226,4 +2230,117 @@ fn a_job_whose_tools_take_a_core_count_starts_on_two_free_cores() {
     let short = take_at_once(&places, &ask(Job::Cargo, &hosts, None));
     assert_eq!(short.cores(), 2);
     assert_eq!(short.variables()[0], (VARIABLE, "2".to_string()));
+}
+
+/// `Lent::take_back_on` mac, with <cores> cores and room for the memory of
+/// every job, telling <say> that it waits.
+fn take_back_on_mac(lent: Lent, places: &Places, cores: u32, say: &dyn Fn(String)) -> Result<()> {
+    lent.take_back_on(
+        places,
+        say,
+        capacity("mac", cores),
+        &roomy,
+        &|_| Recording::standing_by(),
+        &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
+    )
+}
+
+/// The cores of the job this test process holds, given back as it would give
+/// them back while it waits for another job.
+fn lend_here(places: &Places) -> Lent {
+    lend(
+        places,
+        &crate::procs::Processes::read().unwrap(),
+        std::process::id() as i32,
+    )
+    .unwrap()
+    .expect("the test process holds a reservation")
+}
+
+/// A job that gives its cores back holds none of them, so another job runs
+/// on them, and its process that takes them back waits in line until they
+/// are free again, then holds them as before.
+#[test]
+fn a_job_that_gives_its_cores_back_holds_none_until_it_takes_them_back() {
+    let scratch = Scratch::new("cores-lent");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 4)];
+    let lender = take(&places, &ask(Job::Cargo, &hosts, None));
+    let lent = lend_here(&places);
+    let ledger = read(&places).unwrap();
+    assert_eq!(ledger.reserved[0].lent, [std::process::id() as i32]);
+    assert_eq!(ledger.reserved_on()["mac"], 0);
+    let other = take_at_once(&places, &ask(Job::Cargo, &hosts, None));
+    assert_eq!(other.cores(), 4);
+    let (said, heard) = channel::<String>();
+    let taking = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            take_back_on_mac(lent, &places, 4, &|words| {
+                said.send(words).ok();
+            })
+        })
+    };
+    let words = heard.recv().expect("the take-back says it waits");
+    assert!(words.contains("no host has room"), "{words}");
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 4);
+    drop(other);
+    taking.join().unwrap().unwrap();
+    let ledger = read(&places).unwrap();
+    assert_eq!(ledger.reserved.len(), 1);
+    assert!(ledger.reserved[0].lent.is_empty());
+    assert_eq!(ledger.reserved_on()["mac"], 4);
+    assert_eq!(
+        lender.cores(),
+        4,
+        "the job's tools run with the cores it got"
+    );
+}
+
+/// A process that gave its job's cores back and ended without taking them
+/// back gives them back no longer: the job's processes that run use them.
+#[test]
+fn cores_given_back_by_a_process_that_ended_count_as_the_jobs_again() {
+    let scratch = Scratch::new("cores-lent-ended");
+    let places = scratch.places();
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let ended = child.id() as i32;
+    child.wait().unwrap();
+    let _job = Reservation::in_ledger_for_test(&places, "mac", 4);
+    let path = std::fs::read_dir(dir_of(&places))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| crate::checkout::file_name(path).starts_with("reserved."))
+        .unwrap();
+    let mut held = read(&places).unwrap().reserved.remove(0);
+    held.lent = vec![ended];
+    std::fs::write(&path, held.record()).unwrap();
+    let ledger = read(&places).unwrap();
+    assert!(ledger.reserved[0].lent.is_empty());
+    assert_eq!(ledger.reserved_on()["mac"], 4);
+    held.lent = vec![std::process::id() as i32];
+    std::fs::write(&path, held.record()).unwrap();
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 0);
+}
+
+/// A process takes its job's cores back at once when another process of the
+/// job took them back already, and when builds is paused, since the job
+/// runs already.
+#[test]
+fn a_take_back_needs_no_room_once_the_job_has_its_cores_and_passes_a_pause() {
+    let scratch = Scratch::new("cores-lent-twice");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 4)];
+    let _lender = take(&places, &ask(Job::Cargo, &hosts, None));
+    let first = lend_here(&places);
+    let second = lend_here(&places);
+    assert_eq!(
+        read(&places).unwrap().reserved[0].lent,
+        [std::process::id() as i32]
+    );
+    crate::pause::set(&places, "grid-coordinator", "fix builds", 1_000).unwrap();
+    take_back_on_mac(first, &places, 4, &|said| panic!("{said}")).unwrap();
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 4);
+    take_back_on_mac(second, &places, 4, &|said| panic!("{said}")).unwrap();
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 4);
 }

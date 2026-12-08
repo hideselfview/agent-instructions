@@ -122,8 +122,10 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// before it moves them. Format 10 records a checkout's disk booking in its
 /// line of the lane's set (lane_size.rs `move_format_9_bookings`), and format
 /// 11 gives each record of the core ledger no count of its tools' cores
-/// apart from its cores.
-pub const FORMAT: u32 = 11;
+/// apart from its cores, and format 12 adds to each reservation whether its
+/// job runs the person's way and which of its job's processes gave its cores
+/// back while they wait for another job (reservations.rs `lend`).
+pub const FORMAT: u32 = 12;
 
 /// Runs the program at this program's path with this process's arguments in
 /// its place; returns only when it cannot, with the error that says why.

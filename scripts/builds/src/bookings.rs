@@ -44,6 +44,8 @@ pub fn by_hand(job: Job) -> u64 {
     match job {
         Job::Cargo => 4_200 * MIB,
         Job::Xcodebuild | Job::Gradle | Job::Simulator => 2_000 * MIB,
+        // It keeps the memory its reservation booked.
+        Job::Resumes => 0,
     }
 }
 

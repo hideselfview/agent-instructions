@@ -31,7 +31,9 @@ fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
         worktree: Some("/d/side-25".into()),
         from: "`--cores 2`".into(),
         priority: crate::reservations::Priority::Normal,
+        person: false,
         started: 100,
+        lent: Vec::new(),
         suspension: None,
     };
     std::fs::write(dir.join(format!("reserved.{}", held.id)), held.record()).unwrap();

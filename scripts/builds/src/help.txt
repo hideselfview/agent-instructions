@@ -1161,6 +1161,15 @@ A `builds cargo` run takes a lock on its checkout's build folder before it
 books cores, and keeps the lock until cargo reports it has compiled, so a run
 that waits for another run's compile in the same folder books no cores while it
 waits and says so.
+A job gives its cores back while one of its processes on this Mac waits for a
+lock that another builds job holds (a Rust toolchain's lock while a job runs a
+checkout's prepare programs or builds a repo's tool, a toolchain's install, or
+the cleanup of the build volume), so other jobs start on them,
+and the process says so. Once the process has the lock, it takes the cores
+back before it goes on: when they are not free, it waits in line for all of
+them, ahead of each job that asked for cores after the job started, through a
+pause, and a person's job suspends other jobs for them as at its start. `builds
+host list` shows such a job's cores as given back.
 builds keeps one record on this Mac for each host, of its cores, its memory,
 each of its simulator devices by name, its Gradle daemons and its windows, and
 of who holds each. A job asks the record once for everything it needs: its cores,
@@ -1169,7 +1178,7 @@ shots step whatever the number of its scenes, the Gradle daemons for a step
 of the android lane, the windows for a step that opens them, and the windows
 alone for `builds remote run` on a Mac). It gets all of them at once on one
 host, or waits holding none of them, and holds them until its last process
-exits. A job takes a booted device that no job holds first, then another
+exits, but for its cores while it waits for another builds job. A job takes a booted device that no job holds first, then another
 device builds knows, then a new one (`builds-1`, `builds-2` and on): the
 memory that devices book, not a count, limits how many run on a host.
 A step in the simulator of an app checkout on a host that keeps no simulator

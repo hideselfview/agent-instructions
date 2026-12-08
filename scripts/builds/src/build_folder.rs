@@ -33,6 +33,8 @@ pub fn before<T>(
 
 fn take(root: &Path, say: &dyn Fn(String)) -> Result<File> {
     std::fs::create_dir_all(root).context(|| format!("making {}", root.display()))?;
+    // Only a run that books its own cores waits here, before it books them,
+    // so it has none to give back while it waits (job_wait.rs).
     crate::flock::wait_for(
         &root.join(LOCK),
         libc::LOCK_EX,
