@@ -622,16 +622,13 @@ pub fn stamp_at(path: &Path) -> Result<i64> {
 static INSTALLED_PROGRAM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// Learns, at the start of the process, whether the running program is the
-/// one at `~/.local/bin/builds` of the home that HOME names. Fails when HOME
-/// is unset, when the program cannot find its own path, or when the installed
-/// one exists and cannot be read; an absent one means it is not.
-pub fn learn_installed_program() -> Result<()> {
-    let Some(home) = std::env::var_os("HOME") else {
-        fail!("HOME is not set")
-    };
+/// one at `~/.local/bin/builds` under <home>. Fails when the program cannot
+/// find its own path, or when the installed one exists and cannot be read; an
+/// absent one means it is not.
+pub fn learn_installed_program(home: &Path) -> Result<()> {
     let me = crate::this_program()?;
     let me = std::fs::canonicalize(&me).context(|| format!("resolving {}", me.display()))?;
-    let installed = crate::links::path(Path::new(&home), "builds");
+    let installed = crate::links::path(home, "builds");
     let is_installed = match std::fs::canonicalize(&installed) {
         Ok(installed) => me == installed,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,

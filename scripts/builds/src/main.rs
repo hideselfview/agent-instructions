@@ -385,7 +385,9 @@ fn run_program() -> ExitCode {
         Ok(system) => system,
         Err(fail) => return exit_code_after(command_of(&args), fail),
     };
-    if let Err(fail) = db::learn_installed_program() {
+    if let Err(fail) =
+        Places::from_env().and_then(|places| db::learn_installed_program(&places.home))
+    {
         return exit_code_after(command_of(&args), fail);
     }
     run_command(&args, session, &system)
