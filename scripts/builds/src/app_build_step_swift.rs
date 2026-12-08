@@ -52,9 +52,7 @@ fn words(text: &str) -> Vec<String> {
 /// The target and the Swift files a line of xcodebuild's output says it
 /// compiled; None for any other line, and for one that names no file.
 fn compiled_in(line: &str) -> Option<(String, Vec<String>)> {
-    let body = line
-        .strip_prefix("SwiftCompile ")
-        .or_else(|| line.strip_prefix("CompileSwift "))?;
+    let body = line.strip_prefix("SwiftCompile ")?;
     let (body, target) = body.rsplit_once(" (in target '")?;
     let target = target.split_once('\'')?.0;
     let files: Vec<String> = words(body)

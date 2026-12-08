@@ -52,18 +52,14 @@ pub struct Units {
 impl Units {
     /// The line a host prints.
     pub fn line(&self) -> String {
-        let json = serde_json::to_string(self).expect("the units serialize");
-        format!("{MARKER}{json}")
+        crate::text::marked_line(MARKER, self)
     }
 
     /// The units <line> carries, None for a line without `MARKER`, and an
     /// error for one whose units do not read.
     pub fn in_line(line: &str) -> Option<std::result::Result<Units, String>> {
         let json = line.strip_prefix(MARKER)?;
-        Some(
-            serde_json::from_str(json)
-                .map_err(|error| format!("the run's units do not read ({error}): {line}")),
-        )
+        Some(crate::text::read_marked(json, line, "the run's units"))
     }
 }
 
@@ -74,6 +70,8 @@ pub struct Reader {
     /// The units a `Dirty` line named, so a `Compiling` line of the same unit
     /// adds none.
     dirty: HashSet<String>,
+    /// The `Dirty` lines that name no unit and reason.
+    unread: Vec<String>,
 }
 
 impl Reader {
@@ -82,12 +80,15 @@ impl Reader {
         let plain = crate::cargo_run_outcome::without_colors(text);
         let line = plain.trim();
         if let Some(rest) = line.strip_prefix("Dirty ") {
-            if let Some((unit, reason)) = rest.split_once(": ") {
-                self.dirty.insert(unit.to_string());
-                self.units.compiled.push(Compiled {
-                    unit: unit.to_string(),
-                    reason: Some(reason.trim().to_string()).filter(|reason| !reason.is_empty()),
-                });
+            match rest.split_once(": ") {
+                Some((unit, reason)) if !reason.trim().is_empty() => {
+                    self.dirty.insert(unit.to_string());
+                    self.units.compiled.push(Compiled {
+                        unit: unit.to_string(),
+                        reason: Some(reason.trim().to_string()),
+                    });
+                }
+                _ => self.unread.push(line.to_string()),
             }
         } else if line.starts_with("Fresh ") {
             self.units.fresh += 1;
@@ -102,9 +103,18 @@ impl Reader {
         }
     }
 
-    /// What the reader has read.
-    pub fn units(&self) -> Units {
-        self.units.clone()
+    /// What the reader has read; an error that says each `Dirty` line it
+    /// could not read, since the record would give a unit that cargo called
+    /// dirty no reason.
+    pub fn units(&self) -> std::result::Result<Units, String> {
+        if self.unread.is_empty() {
+            Ok(self.units.clone())
+        } else {
+            Err(format!(
+                "cargo's Dirty lines name no unit and reason: {}",
+                self.unread.join("; ")
+            ))
+        }
     }
 }
 
@@ -176,11 +186,16 @@ impl Verbosity {
     }
 }
 
-/// The units <watch> read of a run's output, or that a host's `builds cargo`
-/// printed (on <host>, when the run ran on one); None when builds read none.
-/// A host's units that do not read are said, and the run has none.
+/// The units a run had: those that a host's `builds cargo` printed when the
+/// run ran on <host>, and those <watch> read of the run's own output when it
+/// ran here; None when builds read none. Units that do not read are said, and
+/// the run has none.
 pub fn read_from(watch: &crate::cargo_run_outcome::Watch, host: Option<&str>) -> Option<Units> {
-    match watch.units()? {
+    let read = match host {
+        Some(_) => watch.hosted_units(),
+        None => watch.local_units(),
+    };
+    match read? {
         Ok(units) => Some(units),
         Err(why) => {
             let on = host

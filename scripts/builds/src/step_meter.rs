@@ -113,18 +113,14 @@ pub struct Measured {
 impl Measured {
     /// The line the hold prints.
     pub fn line(&self) -> String {
-        let json = serde_json::to_string(self).expect("the figures serialize");
-        format!("{MARKER}{json}")
+        crate::text::marked_line(MARKER, self)
     }
 
     /// The figures <line> carries, None for a line without `MARKER`, and an
     /// error for one whose figures do not read.
     pub fn in_line(line: &str) -> Option<std::result::Result<Measured, String>> {
         let (_, json) = line.split_once(MARKER)?;
-        Some(
-            serde_json::from_str(json)
-                .map_err(|error| format!("the step's figures do not read ({error}): {line}")),
-        )
+        Some(crate::text::read_marked(json, line, "the step's figures"))
     }
 }
 

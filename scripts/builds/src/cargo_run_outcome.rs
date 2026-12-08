@@ -197,16 +197,25 @@ impl Watch {
         }
     }
 
-    /// What the run's verbose output said of its units: what the watch read
-    /// when it `reading_units`, or what a host's `builds cargo` printed; None
-    /// when neither, and an error when a host's units did not read.
-    pub fn units(&self) -> Option<std::result::Result<crate::cargo_run_unit::Units, String>> {
+    /// What the watch read of the run's own verbose output, when it
+    /// `reading_units`; an error when a line did not read.
+    pub fn local_units(&self) -> Option<std::result::Result<crate::cargo_run_unit::Units, String>> {
         let read = self.0.lock().expect("no panic holding it");
-        match (&read.hosted_units, &read.units) {
-            (Some(hosted), _) => Some(hosted.clone()),
-            (None, Some(units)) => Some(Ok(units.units())),
-            (None, None) => None,
-        }
+        read.units
+            .as_ref()
+            .map(crate::cargo_run_unit::Reader::units)
+    }
+
+    /// What a host's `builds cargo` printed of its units; None when it
+    /// printed none, and an error when they did not read.
+    pub fn hosted_units(
+        &self,
+    ) -> Option<std::result::Result<crate::cargo_run_unit::Units, String>> {
+        self.0
+            .lock()
+            .expect("no panic holding it")
+            .hosted_units
+            .clone()
     }
 
     /// How the run ended, given cargo's exit <code>.

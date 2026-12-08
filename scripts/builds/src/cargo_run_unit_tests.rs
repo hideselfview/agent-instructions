@@ -23,7 +23,7 @@ fn read(text: &str) -> Units {
     for line in text.lines() {
         reader.line(line);
     }
-    reader.units()
+    reader.units().unwrap()
 }
 
 #[test]
@@ -83,25 +83,81 @@ fn a_hosts_line_carries_the_units_and_other_lines_carry_none() {
     ));
 }
 
+fn adds(line: &str) -> bool {
+    added_by_verbose(line.as_bytes())
+}
+
 #[test]
-fn the_lines_that_dash_v_adds_are_the_unit_lines_and_the_compilers_commands() {
-    for added in [
-        "       Fresh serde v1.0.0\n",
-        "       Dirty p v0.1.0 (/w/p): the file `src/main.rs` has changed\n",
-        "     Running `sccache /t/rustc --crate-name p --edition=2021 src/main.rs`\n",
-        "     Running `/w/target/debug/build/p-1a/build-script-build`\n",
+fn a_fresh_line_is_added_by_dash_v() {
+    assert!(adds("       Fresh serde v1.0.0\n"));
+}
+
+#[test]
+fn a_dirty_line_is_added_by_dash_v() {
+    assert!(adds(
+        "       Dirty p v0.1.0 (/w/p): the file `src/main.rs` has changed\n"
+    ));
+}
+
+#[test]
+fn the_compilers_command_line_is_added_by_dash_v() {
+    assert!(adds(
+        "     Running `sccache /t/rustc --crate-name p --edition=2021 src/main.rs`\n"
+    ));
+}
+
+#[test]
+fn a_build_scripts_program_is_added_by_dash_v() {
+    assert!(adds(
+        "     Running `/w/target/debug/build/p-1a/build-script-build`\n"
+    ));
+}
+
+// cargo prints the next lines with or without `-v`, or in place of its own
+// line, and the caller needs them.
+#[test]
+fn a_compiling_line_is_not_added_by_dash_v() {
+    assert!(!adds("   Compiling p v0.1.0 (/w/p)\n"));
+}
+
+#[test]
+fn a_test_programs_running_line_is_not_added_by_dash_v() {
+    assert!(!adds("     Running `/w/target/debug/deps/p-167253`\n"));
+}
+
+#[test]
+fn the_running_line_of_unittests_is_not_added_by_dash_v() {
+    assert!(!adds(
+        "     Running unittests src/main.rs (target/debug/deps/p-167253)\n"
+    ));
+}
+
+#[test]
+fn a_finished_line_is_not_added_by_dash_v() {
+    assert!(!adds(
+        "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.16s\n"
+    ));
+}
+
+#[test]
+fn a_warning_is_not_added_by_dash_v() {
+    assert!(!adds("warning: unused variable: `x`\n"));
+}
+
+/// A `Dirty` line the reader cannot split into a unit and a reason is an
+/// error of the run, not a unit that has no reason.
+#[test]
+fn a_dirty_line_without_a_reason_is_an_error_not_a_unit_with_none() {
+    for text in [
+        "Dirty p v0.1.0 (/w/p)\nCompiling p v0.1.0 (/w/p)\n",
+        "Dirty p v0.1.0 (/w/p): \nCompiling p v0.1.0 (/w/p)\n",
     ] {
-        assert!(added_by_verbose(added.as_bytes()), "{added}");
-    }
-    // cargo prints these with or without `-v`, or in place of its own line.
-    for kept in [
-        "   Compiling p v0.1.0 (/w/p)\n",
-        "     Running `/w/target/debug/deps/p-167253`\n",
-        "     Running unittests src/main.rs (target/debug/deps/p-167253)\n",
-        "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.16s\n",
-        "warning: unused variable: `x`\n",
-    ] {
-        assert!(!added_by_verbose(kept.as_bytes()), "{kept}");
+        let mut reader = Reader::default();
+        for line in text.lines() {
+            reader.line(line);
+        }
+        let said = reader.units().unwrap_err();
+        assert!(said.contains("Dirty p v0.1.0 (/w/p)"), "{said}");
     }
 }
 
@@ -150,7 +206,7 @@ fn a_run_that_added_dash_v_reads_the_units_and_the_caller_sees_no_added_line() {
         String::from_utf8(printed).unwrap(),
         "   Compiling p v0.1.0 (/w/p)\n   Compiling q v0.2.0 (/w/q)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.16s\nerror: could not compile `q`\n"
     );
-    assert_eq!(watch.units(), Some(Ok(read(SAMPLE))));
+    assert_eq!(watch.local_units(), Some(Ok(read(SAMPLE))));
     let outcome = watch.outcome(101);
     assert_eq!(
         outcome.excerpt.as_deref(),
@@ -171,7 +227,7 @@ fn a_caller_who_named_dash_v_sees_every_line_and_builds_reads_the_units() {
         }
     }
     assert_eq!(String::from_utf8(printed).unwrap(), SAMPLE);
-    assert_eq!(watch.units(), Some(Ok(read(SAMPLE))));
+    assert_eq!(watch.local_units(), Some(Ok(read(SAMPLE))));
 }
 
 /// A test program's own output on stdout is no cargo line.
@@ -182,7 +238,7 @@ fn a_line_on_a_stream_that_is_not_cargos_stderr_tells_no_unit() {
     let mut tee = Tee::new(Vec::new(), watch.clone());
     tee.write_all(b"   Compiling not-cargo v1.0.0\n").unwrap();
     drop(tee);
-    assert_eq!(watch.units(), Some(Ok(Units::default())));
+    assert_eq!(watch.local_units(), Some(Ok(Units::default())));
 }
 
 /// A host's units reach the watch, which gives them to the run here, and the
@@ -202,8 +258,10 @@ fn a_hosts_units_reach_the_watch_and_not_the_caller() {
         String::from_utf8(printed).unwrap(),
         "   Compiling p v0.1.0\n"
     );
-    assert_eq!(watch.units(), Some(Ok(units)));
-    assert_eq!(Watch::default().units(), None);
+    assert_eq!(watch.hosted_units(), Some(Ok(units)));
+    // The run here took none of its own: a host's line is no local unit.
+    assert_eq!(watch.local_units(), None);
+    assert_eq!(Watch::default().hosted_units(), None);
 }
 
 fn run_of(started_at: i64) -> CargoRun {

@@ -319,6 +319,22 @@ pub const fn fnv1a_add(hash: u32, byte: u8) -> u32 {
     (hash ^ byte as u32).wrapping_mul(0x0100_0193)
 }
 
+/// The line a host prints for <value>: <marker>, then its JSON.
+pub fn marked_line<T: serde::Serialize>(marker: &str, value: &T) -> String {
+    let json = serde_json::to_string(value).expect("the value serializes");
+    format!("{marker}{json}")
+}
+
+/// The value that <json>, the text after a marker in <line>, holds; the error
+/// says that <what> do not read.
+pub fn read_marked<T: serde::de::DeserializeOwned>(
+    json: &str,
+    line: &str,
+    what: &str,
+) -> std::result::Result<T, String> {
+    serde_json::from_str(json).map_err(|error| format!("{what} do not read ({error}): {line}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

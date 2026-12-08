@@ -14,7 +14,7 @@ SwiftCompile normal arm64 /w/Sources/Lib/C.swift (in target 'Lib' from project '
 SwiftCompile normal x86_64 Compiling\\ C.swift /w/Sources/Lib/C.swift (in target 'Lib' from project 'Lib')
 SwiftCompile normal x86_64 /w/Sources/Lib/C.swift (in target 'Lib' from project 'Lib')
 SwiftCompile normal arm64 /w/Sources/Lib/A\\ File.swift (in target 'Lib' from project 'Lib')
-CompileSwift normal arm64 /w/bae/Views.swift (in target 'bae' from project 'bae')
+SwiftCompile normal arm64 /w/bae/Views.swift (in target 'bae' from project 'bae')
 Ld /w/dd/Lib.o normal arm64 (in target 'Lib' from project 'Lib')
     cd /w/.swiftpm/xcode
 ";
