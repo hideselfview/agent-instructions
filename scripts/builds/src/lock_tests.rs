@@ -181,6 +181,36 @@ fn a_build_makes_room_by_the_caps_of_the_commit_it_builds_and_holds_its_build_gu
     ));
 }
 
+/// A build that took a checkout with no build root makes room once a step
+/// of it made the root, and holds the checkout's build guard from then on.
+#[test]
+fn a_build_makes_room_in_a_build_root_one_of_its_steps_made() {
+    let scratch = Scratch::new("lock-guard-late");
+    let places = places(&scratch);
+    let lane = Lane::MAC;
+    let main = scratch.dir.join("demo");
+    crate::testing::repo(&main, "target 1M\n");
+    let top = scratch.dir.join("demo-worktrees/app-1");
+    let top_arg = top.display().to_string();
+    crate::testing::git(&main, &["worktree", "add", "-q", "--detach", &top_arg]);
+    std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
+    let held = take(&places, &crate::testing::no_ssh(), "demo", lane).unwrap();
+    held.make_room().unwrap();
+    let root = places.root.join("demo").join("app-1");
+    std::fs::create_dir_all(&root).unwrap();
+    crate::checkout::Root::mark(&root, &top).unwrap();
+    let old = root.join("target/debug/build/dep/aaaaaaaaaaaaaaaa");
+    crate::testing::fill(&old.join("out/lib.a"), 2048);
+    crate::testing::fill(&old.join("fingerprint/lib-dep"), 1);
+    held.make_room().unwrap();
+    assert!(!old.exists(), "the copy passed the cap");
+    assert!(matches!(
+        crate::units::lock_guard_creating(&root.join("target")).unwrap(),
+        crate::units::Guard::Busy
+    ));
+    held.release();
+}
+
 #[test]
 fn an_android_step_can_leave_a_daemon_without_holding_the_checkout() {
     use std::io::Read;

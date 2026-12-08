@@ -262,6 +262,8 @@ pub fn cmd_lock(
     end_on_stop_signals();
     let mut held = take(places, &system.ssh(&places.root), repo, lane)?;
     loop {
+        // The command builds the commit the checkout holds.
+        held.make_room()?;
         let mut start = Command::new(command);
         start.args(rest).env("BUILDS_APP_CHECKOUT", &held.checkout);
         held.checkout_lock().pass_to(&mut start);
@@ -439,8 +441,9 @@ pub struct Held {
     /// The shared hold on the checkout's build guard (`checkout_guard`),
     /// declared first so it drops first: no deletion of the checkout's build
     /// files may start while the build still uses the checkout, and none is
-    /// held up once it ends.
-    _guard: Option<File>,
+    /// held up once it ends. None while the checkout here has no build root;
+    /// `make_room` takes it once a step of the build made the root.
+    guard: std::sync::Mutex<Option<File>>,
     /// Declared before the ticket, so it drops first: a waiter that gets the
     /// ticket must find the checkout free.
     lock: File,
@@ -479,7 +482,8 @@ impl Held {
     /// (units/room.rs): on this Mac under this build's guard, taken
     /// exclusively for the room-making and shared again after it, and on a
     /// host with `builds units room` there. A checkout here with no build
-    /// root has no folders to make room in.
+    /// root has no folders to make room in; once one of the build's steps
+    /// made the root, the build takes its guard here.
     pub fn make_room(&self) -> Result<()> {
         let said = match crate::app_remote::split(&self.checkout) {
             Some((host, name)) => {
@@ -504,15 +508,24 @@ impl Held {
                     ),
                 }
             }
-            None => match &self._guard {
-                Some(guard) => crate::units::room::make_room_holding(
-                    &self.places,
-                    &self.repo,
-                    &self.checkout,
-                    guard,
-                )?,
-                None => Vec::new(),
-            },
+            None => {
+                let mut guard = self
+                    .guard
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if guard.is_none() {
+                    *guard = checkout_guard(&self.places, &self.repo, &self.checkout)?;
+                }
+                match &*guard {
+                    Some(guard) => crate::units::room::make_room_holding(
+                        &self.places,
+                        &self.repo,
+                        &self.checkout,
+                        guard,
+                    )?,
+                    None => Vec::new(),
+                }
+            }
         };
         for line in said.iter().filter(|line| !line.is_empty()) {
             note(line.strip_prefix("builds: ").unwrap_or(line));
@@ -880,7 +893,7 @@ impl Held {
             (None, None) => unreachable!("a build with no place is in its agent's checkout"),
         };
         let held = Held {
-            _guard: checkout_guard(&places, &repo, &checkout)?,
+            guard: std::sync::Mutex::new(checkout_guard(&places, &repo, &checkout)?),
             lock,
             ticket,
             queue,
@@ -2165,7 +2178,7 @@ fn take_in(
     let mut hosts = Hosts::new(at);
     let (ticket, lock, checkout) = acquire(at, &takes, grows, owner, &mut hosts)?;
     let held = Held {
-        _guard: checkout_guard(places, repo, &checkout)?,
+        guard: std::sync::Mutex::new(checkout_guard(places, repo, &checkout)?),
         lock,
         ticket,
         queue,
