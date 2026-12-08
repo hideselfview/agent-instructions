@@ -857,7 +857,7 @@ fn a_hold_ends_when_another_host_can_run_the_step() {
         &|| Ok(Ran::Finished),
     )
     .unwrap();
-    assert_eq!(ended, Outcome::Leaves("going to m2".to_string()));
+    assert_eq!(ended, Outcome::Leaves);
     assert_eq!(watched.get(), 1, "only the reading the build stayed for");
     let recorded = recorded.into_inner();
     assert_eq!(recorded.len(), 2);

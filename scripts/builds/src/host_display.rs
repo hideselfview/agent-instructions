@@ -654,8 +654,9 @@ pub enum Outcome {
     /// The host shows windows.
     Shows,
     /// The build lets this host's checkout go: another host can run the
-    /// step, or an install waits for the build's lane. The words say why.
-    Leaves(String),
+    /// step, or an install waits for the build's lane. The hold announced
+    /// why.
+    Leaves,
     /// A takeover stopped the build.
     Stopped,
 }
@@ -696,11 +697,11 @@ pub fn wait_until_ready_or_leave(
                 && let Some(words) = leave().map_err(Fail::Message)?
             {
                 announce(&words);
-                return Ok(ControlFlow::Break(Some(words)));
+                return Ok(ControlFlow::Break(true));
             }
             watch(&reasons)?;
             Ok(if reasons.is_empty() {
-                ControlFlow::Break(None)
+                ControlFlow::Break(false)
             } else {
                 ControlFlow::Continue(reasons)
             })
@@ -719,10 +720,7 @@ pub fn wait_until_ready_or_leave(
                 since: hold.since,
             }))
         },
-        &|left| {
-            left.is_none()
-                .then(|| format!("{} shows windows again", place(name)))
-        },
+        &|leaves| (!leaves).then(|| format!("{} shows windows again", place(name))),
         &|| match wait() {
             Err(Fail::Exit(WAITER_KILLED)) => {
                 announce(&format!(
@@ -736,8 +734,8 @@ pub fn wait_until_ready_or_leave(
     )?;
     Ok(match ended {
         None => Outcome::Stopped,
-        Some(None) => Outcome::Shows,
-        Some(Some(words)) => Outcome::Leaves(words),
+        Some(false) => Outcome::Shows,
+        Some(true) => Outcome::Leaves,
     })
 }
 

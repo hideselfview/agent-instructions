@@ -605,12 +605,11 @@ fn a_window_step_leaves_a_host_that_cannot_show_windows_for_one_that_can() {
         "m1:mac-1\nm2:mac-2\n",
     )
     .unwrap();
-    match held.hold_display("shots").unwrap() {
-        crate::host_display::Outcome::Leaves(words) => {
-            assert!(words.contains("m1") && words.contains("m2"), "{words}")
-        }
-        other => panic!("the step stayed: {other:?}"),
-    }
+    assert_eq!(
+        held.hold_display("shots").unwrap(),
+        crate::host_display::Outcome::Leaves,
+        "the step left the host that cannot show windows"
+    );
     let moved = held.requeue(None).unwrap();
     assert_eq!(
         moved.checkout, "m2:mac-2",
@@ -819,10 +818,8 @@ fn an_install_that_changes_the_format_goes_on_while_a_build_waits_for_windows() 
         let (outcome, checkout) = step.join().unwrap();
         assert_eq!(
             outcome,
-            crate::host_display::Outcome::Leaves(
-                "builds install waits for the app build lanes to move the stored state, and this build waits for host m1 to show windows, so it lets m1:mac-1 go and waits for the install"
-                    .to_string()
-            )
+            crate::host_display::Outcome::Leaves,
+            "the lane let its checkout go for the install"
         );
         assert_eq!(checkout, "m1:mac-1", "the lane took a checkout again");
     });

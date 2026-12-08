@@ -1403,7 +1403,7 @@ fn run_steps_with(
             match held.hold_display(&step.name)? {
                 crate::host_display::Outcome::Shows => {}
                 crate::host_display::Outcome::Stopped => return Ok(Ended::Stopped),
-                crate::host_display::Outcome::Leaves(_) => return Ok(Ended::Left),
+                crate::host_display::Outcome::Leaves => return Ok(Ended::Left),
             }
         }
         let kind = kind_of(step);

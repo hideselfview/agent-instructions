@@ -556,7 +556,7 @@ impl Held {
             },
             &|holds| self.holds(step, holds),
         )?;
-        if matches!(outcome, crate::host_display::Outcome::Leaves(_)) {
+        if matches!(outcome, crate::host_display::Outcome::Leaves) {
             crate::host_dialog::release(&self.places, &held, crate::app_timing::now())?;
         }
         Ok(outcome)
