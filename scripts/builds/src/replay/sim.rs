@@ -120,11 +120,8 @@ pub enum BuildPart {
     First(Vec<reservations::Need>),
     /// A later step, which runs where the first step <first> ran, in the
     /// checkout that step took, but on this Mac when it runs in a simulator
-    /// device and that host is one of <no_simulators>, which keep none.
-    Follows {
-        first: usize,
-        no_simulators: Vec<String>,
-    },
+    /// device and that host keeps none.
+    Follows(usize),
 }
 
 /// A simulated host.
@@ -552,11 +549,10 @@ impl Sim<'_> {
     fn hosts_of(&self, index: usize) -> Vec<String> {
         let job = &self.jobs[index];
         match &job.build {
-            BuildPart::Follows {
-                first,
-                no_simulators,
-            } => match &self.ran[*first] {
-                Some(first) if job.things.simulator && no_simulators.contains(&first.host) => {
+            BuildPart::Follows(first) => match &self.ran[*first] {
+                Some(first)
+                    if job.things.simulator && !self.host(&first.host).memory.keeps_simulators =>
+                {
                     vec![crate::host::LOCAL.to_string()]
                 }
                 Some(first) => vec![first.host.clone()],
@@ -596,8 +592,12 @@ impl Sim<'_> {
                 // checkout yet.
                 continue;
             }
+            // The first step of a build in a simulator device takes a
+            // checkout on a host that keeps simulator devices.
+            let runs_in_device = job.things.simulator && matches!(job.build, BuildPart::First(_));
             let capacities: Vec<Capacity> = hosts
                 .iter()
+                .filter(|name| !runs_in_device || self.host(name).memory.keeps_simulators)
                 .map(|name| self.host(name).capacity.clone())
                 .collect();
             let now: Vec<HostNow> = capacities

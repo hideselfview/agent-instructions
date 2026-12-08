@@ -277,10 +277,7 @@ fn an_app_build_whose_largest_step_does_not_fit_on_m1_goes_to_this_mac() {
     let mut later = job(2, Arrival::After { job: 0, gap_ms: 0 }, (2.0, 10_000.0));
     later.memory = 14 * GB;
     later.hosts = vec!["m1".to_string()];
-    later.build = BuildPart::Follows {
-        first: 0,
-        no_simulators: Vec::new(),
-    };
+    later.build = BuildPart::Follows(0);
     let memfit = Rule {
         placement: reservations::Placement::MostMemoryLeft,
         ..Rule::LIVE
@@ -297,7 +294,7 @@ fn an_app_build_whose_largest_step_does_not_fit_on_m1_goes_to_this_mac() {
 }
 
 /// A step in a simulator device of a build on a host that keeps none runs on
-/// this Mac, so it counts against this Mac's memory, not that host's.
+/// this Mac, so memory fit leaves it out of that host's memory left.
 #[test]
 fn a_simulator_step_counts_against_a_host_only_where_the_host_keeps_simulators() {
     let mut local = host("local", 10, 28 * GB);

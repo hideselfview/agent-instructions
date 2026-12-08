@@ -218,10 +218,6 @@ fn step_of(run: i64, asked_ms: i64) -> Recorded {
 fn under_memfit_the_first_step_of_a_build_may_go_to_any_host_and_the_others_follow() {
     let record = Record {
         jobs: vec![step_of(1, 0), step_of(1, 20_000), step_of(2, 5_000)],
-        keeps: HashMap::from([
-            ("m1".to_string(), true),
-            (crate::host::LOCAL.to_string(), true),
-        ]),
         ..Record::default()
     };
     let cores = HashMap::from([(crate::host::LOCAL.to_string(), 14), ("m1".to_string(), 10)]);
@@ -232,10 +228,7 @@ fn under_memfit_the_first_step_of_a_build_may_go_to_any_host_and_the_others_foll
     let (jobs, _) = jobs(&record, rule, &cores).unwrap();
     assert_eq!(jobs[0].hosts, ["m1", crate::host::LOCAL]);
     assert!(matches!(&jobs[0].build, sim::BuildPart::First(steps) if steps.len() == 2));
-    assert!(matches!(
-        jobs[1].build,
-        sim::BuildPart::Follows { first: 0, .. }
-    ));
+    assert!(matches!(jobs[1].build, sim::BuildPart::Follows(0)));
     assert!(matches!(&jobs[2].build, sim::BuildPart::First(steps) if steps.len() == 1));
     // Under today's rule, each step stays on its recorded host.
     let (jobs, _) = super::jobs(&record, Rule::LIVE, &cores).unwrap();

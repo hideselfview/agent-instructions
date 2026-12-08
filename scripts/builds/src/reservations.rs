@@ -2282,18 +2282,17 @@ impl<'a> HostNow<'a> {
             Placement::MostFreeShare => i64::from(self.free * 1000 / self.host.cores.max(1)),
             Placement::BuildsMostMemoryLeft if request.steps.is_empty() => i64::from(self.free),
             Placement::MostMemoryLeft | Placement::BuildsMostMemoryLeft => {
-                if request.steps.is_empty() {
-                    return self.memory_left(&[request.need()]);
-                }
-                // A step in a simulator device runs on this Mac when the
-                // host keeps none, and books memory there.
-                let here: Vec<Need> = request
+                // The job's own need first, which any host counts, then the
+                // build's other steps. A step in a simulator device runs on
+                // this Mac when the host keeps none, and books memory there.
+                let own = request.need();
+                let others = request
                     .steps
                     .iter()
                     .copied()
-                    .filter(|need| !need.things.simulator || self.memory.keeps_simulators)
-                    .collect();
-                self.memory_left(&here)
+                    .filter(|need| !need.things.simulator || self.memory.keeps_simulators);
+                let needs: Vec<Need> = std::iter::once(own).chain(others).collect();
+                self.memory_left(&needs)
             }
         }
     }

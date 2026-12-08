@@ -354,15 +354,16 @@ The spec uses these words:
   the host with the largest share of its cores free; a job goes to the host
   where, after it books, the largest share of the host's bookable memory is left
   (`memfit`), where the first step of an app build counts the largest booking of
-  any of its steps and the build's later steps run on the host its first step
-  took, and `memfit-builds` does that for app builds alone; or a running job's
-  reservation follows the cores its processes keep busy, interval by interval.
-  The replay ends with a table of each rule's waits, the longest wait of one
-  job, each host's CPU use while work waited for it, slowdown and last end. A
-  replay changes no rule that builds runs. A replay reads copies of the stores,
-  which it moves to its own schema and deletes when it ends, and takes no use of
-  the install, so it writes none of the install's files, and a builds of another
-  schema or state format replays the live record.
+  any of its steps, less its steps in a simulator device on a host that keeps
+  none, which run on this Mac, and the build's later steps run on the host its
+  first step took, and `memfit-builds` does that for app builds alone; or a
+  running job's reservation follows the cores its processes keep busy, interval
+  by interval. The replay ends with a table of each rule's waits, the longest
+  wait of one job, each host's CPU use while work waited for it, slowdown and
+  last end. A replay changes no rule that builds runs. A replay reads copies of
+  the stores, which it moves to its own schema and deletes when it ends, and
+  takes no use of the install, so it writes none of the install's files, and a
+  builds of another schema or state format replays the live record.
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build

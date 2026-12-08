@@ -116,9 +116,6 @@ pub struct Record {
     /// The steps of the span whose meter printed no figures, which the
     /// replay leaves out.
     pub unmeasured_steps: usize,
-    /// Whether each host keeps simulator devices (host.rs
-    /// `keeps_simulators`).
-    pub keeps: HashMap<String, bool>,
 }
 
 /// The hosts a run of cargo's <subcommand> (`test`, `nextest run`) in
@@ -161,7 +158,6 @@ pub fn read(
         .iter()
         .map(|host| Ok((host.clone(), crate::host::keeps_simulators(places, host)?)))
         .collect::<Result<_>>()?;
-    record.keeps = keeps.clone();
     for (store, path) in stores.iter().enumerate() {
         let Some(db) = crate::db::open_reader(path)? else {
             continue;
@@ -735,8 +731,8 @@ pub fn jobs(
 
 /// Leaves the host of each app build to the rule: the build's first step may
 /// go to any host that can run it (this Mac alone when a step of the build is
-/// kept here, a host that keeps simulator devices when the first step runs in
-/// one), another host before this Mac, with what each of the build's steps
+/// kept here, and a host that keeps simulator devices when the first step runs
+/// in one, which the sim checks), another host before this Mac, with what each of the build's steps
 /// asks for, and each later step follows it, running in a simulator device on
 /// this Mac when its host keeps none. The build's steps are the jobs of its
 /// run, which the record lists in the order they asked.
@@ -747,14 +743,6 @@ fn place_builds(
 ) -> Result<()> {
     let mut named: Vec<&String> = cores.keys().collect();
     named.sort_by_key(|name| (name.as_str() == crate::host::LOCAL, name.as_str()));
-    let mut no_simulators = Vec::new();
-    for name in &named {
-        match record.keeps.get(name.as_str()) {
-            Some(true) => {}
-            Some(false) => no_simulators.push(name.to_string()),
-            None => crate::fail!("the replay does not know whether host {name} keeps simulators"),
-        }
-    }
     let mut builds: HashMap<&Agent, Vec<usize>> = HashMap::new();
     for (index, recorded) in record.jobs.iter().enumerate() {
         if matches!(recorded.agent, Agent::Build { .. }) {
@@ -764,17 +752,12 @@ fn place_builds(
     for steps in builds.values() {
         let at = steps[0];
         for &step in &steps[1..] {
-            jobs[step].build = sim::BuildPart::Follows {
-                first: at,
-                no_simulators: no_simulators.clone(),
-            };
+            jobs[step].build = sim::BuildPart::Follows(at);
         }
         let here = steps.iter().any(|&step| record.jobs[step].here);
-        let first_simulator = record.jobs[at].things.simulator;
         jobs[at].hosts = named
             .iter()
             .filter(|name| !here || name.as_str() == crate::host::LOCAL)
-            .filter(|name| !first_simulator || !no_simulators.contains(name))
             .map(|name| name.to_string())
             .collect();
         jobs[at].build = sim::BuildPart::First(
