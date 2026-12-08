@@ -147,6 +147,42 @@ fn the_step_tree_counts_once_as_its_processes_end() {
     );
 }
 
+/// A process that ends between two looks together with the parent that
+/// waited for it passes its time to that parent, which passes it on to the
+/// process that waited for the parent: it counts once, as cargo and the last
+/// compiler it waits for do at the end of a run.
+#[test]
+fn a_process_that_ends_with_its_parent_counts_once() {
+    let mut host = hold();
+    host.run(101, ROOT, "cargo", SINCE, 1.0, GB);
+    host.run(102, 101, "rustc", SINCE + 1, 20.0, GB);
+    let mut meter = Meter::new(watch(None, false));
+    meter.look(&host).unwrap();
+    assert_eq!(meter.measured().cpu_ms, 21_000);
+    host.end(102);
+    host.end(101);
+    host.reaped(ROOT, 21.5);
+    meter.look(&host).unwrap();
+    assert_eq!(meter.measured().cpu_ms, 21_500);
+}
+
+/// A process whose parent ends while it runs on under launchd, outside the
+/// counted processes, keeps the time the last look read: no parent waits
+/// for it.
+#[test]
+fn a_process_left_running_by_its_parent_keeps_its_time() {
+    let mut host = hold();
+    host.run(101, ROOT, "sh", SINCE, 1.0, GB);
+    host.run(102, 101, "daemon", SINCE + 1, 5.0, GB);
+    let mut meter = Meter::new(watch(None, false));
+    meter.look(&host).unwrap();
+    host.end(101);
+    host.reaped(ROOT, 1.0);
+    host.run(102, 1, "daemon", SINCE + 1, 6.0, GB);
+    meter.look(&host).unwrap();
+    assert_eq!(meter.measured().cpu_ms, 6_000);
+}
+
 /// The step's simulator device counts from the first look, with its memory
 /// then as its idle size; another device, and a process that launchd
 /// started for no step, count in nothing.

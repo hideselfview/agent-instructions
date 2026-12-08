@@ -21,8 +21,10 @@
 //! counts from the hold's first look at it, and one the step started counts
 //! whole. The kernel adds an ended process's CPU time to its parent's once
 //! the parent waits for it, so a process that ends under a parent the step
-//! counts passes its time to the parent; one that ends under any other
-//! parent, such as launchd, keeps what the last look read. The hold counts
+//! counts passes its time to the parent. A parent that ends between the same
+//! two looks passes that time on to its own parent, as cargo does with the
+//! compiler it waited for last. A process that ends under any other parent,
+//! such as launchd, keeps what the last look read. The hold counts
 //! its own CPU time and memory in neither figure, only what its children
 //! used.
 //!
@@ -494,9 +496,33 @@ impl Meter {
                 },
             );
         }
-        let parents: HashSet<i32> = now.keys().map(|(pid, _)| *pid).collect();
+        let present: HashSet<i32> = now.keys().map(|(pid, _)| *pid).collect();
+        let runs = |(pid, started): &Key| {
+            processes
+                .get(*pid)
+                .is_some_and(|process| process.started == *started)
+        };
+        let ended: HashMap<i32, i32> = self
+            .tracked
+            .iter()
+            .filter(|(key, _)| !now.contains_key(key) && !runs(key))
+            .map(|((pid, _), seen)| (*pid, seen.ppid))
+            .collect();
+        // An ended process's time reaches a process this look counts when its
+        // parent, or the parent of each ended parent in turn, still counts.
+        let passed_on = |mut parent: i32| loop {
+            if present.contains(&parent) {
+                return true;
+            }
+            match ended.get(&parent) {
+                Some(&up) => parent = up,
+                None => return false,
+            }
+        };
         for (key, gone) in &self.tracked {
-            if now.contains_key(key) || parents.contains(&gone.ppid) {
+            // A process that still runs outside the counted ones, such as one
+            // whose parent ended under launchd, passes its time to no one.
+            if now.contains_key(key) || (!runs(key) && passed_on(gone.ppid)) {
                 continue;
             }
             self.kept += gone.last - gone.base;
