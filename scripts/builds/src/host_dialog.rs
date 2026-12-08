@@ -184,6 +184,7 @@ fn ask_in(
     dialogs: &[WaitReason],
     builds: &[&HeldBuild],
     stamp: &Stamp,
+    names_every_build: bool,
 ) -> Result<()> {
     store.write(stamp, &format!("dialog on {host}"), |db| {
         let lists = store::read(db)?;
@@ -192,7 +193,9 @@ fn ask_in(
         let items = waiting_items(&lists, builds, existing);
         let id = match existing {
             Some(id) => {
-                question::edit(db, id, None, Some(details), None, None)?;
+                if names_every_build {
+                    question::edit(db, id, None, Some(details), None, None)?;
+                }
                 id
             }
             None => question::ask(
@@ -293,6 +296,15 @@ fn end_in(store: &Store, host: &str, stamp: &Stamp) -> Result<()> {
     )
 }
 
+/// The steps that a reading of the dialogs knows hosts hold for them.
+#[derive(Clone, Copy)]
+pub enum Held<'a> {
+    /// Every held step, as health shows them.
+    Every(&'a [HeldBuild]),
+    /// A build's own step, which its own process knows of.
+    Own(&'a HeldBuild),
+}
+
 /// Brings the stack and the person's notifications up to date with what
 /// <observed> shows of each host's dialogs, given the steps <held> that
 /// hosts hold, at <now>.
@@ -305,6 +317,10 @@ fn end_in(store: &Store, host: &str, stamp: &Stamp) -> Result<()> {
 /// - A host with no dialog: its question closes and its notification record
 ///   goes.
 ///
+/// A reading that knows only one build's own step (`Held::Own`) leaves the
+/// details of a question that is there as they are: they name every held
+/// build, which only a reading of every step knows.
+///
 /// A host that <observed> does not name stays as it is. <loaded> holds each
 /// store's lists as read after <held>: a store whose lists already say what
 /// the dialogs say is not written. Calls are safe to repeat and to run in two
@@ -313,10 +329,14 @@ pub fn reconcile(
     places: &Places,
     loaded: &[store::Loaded],
     observed: &[Observation],
-    held: &[HeldBuild],
+    held: Held,
     now: i64,
     notify: &dyn Fn(&Notice) -> Result<()>,
 ) -> Result<()> {
+    let (held, names_every_build) = match held {
+        Held::Every(every) => (every, true),
+        Held::Own(own) => (std::slice::from_ref(own), false),
+    };
     let stamp = Stamp {
         at: now,
         by: BY.to_string(),
@@ -354,10 +374,18 @@ pub fn reconcile(
             let said = existing
                 .and_then(|id| lists.question(id))
                 .is_some_and(|question| {
-                    question.details == details_for(&seen.host, &seen.dialogs, &builds)
+                    !names_every_build
+                        || question.details == details_for(&seen.host, &seen.dialogs, &builds)
                 });
             if !said || !waiting_items(lists, &builds, existing).is_empty() {
-                ask_in(&store, &seen.host, &seen.dialogs, &builds, &stamp)?;
+                ask_in(
+                    &store,
+                    &seen.host,
+                    &seen.dialogs,
+                    &builds,
+                    &stamp,
+                    names_every_build,
+                )?;
             }
         }
         let due = notified

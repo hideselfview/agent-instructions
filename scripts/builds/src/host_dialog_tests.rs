@@ -65,10 +65,17 @@ impl Demo {
     fn see(&self, observed: &[Observation], held: &[HeldBuild], at: i64) {
         let places = self.scratch.places();
         let loaded = crate::lists::store::load_all(&places).unwrap();
-        reconcile(&places, &loaded, observed, held, at, &|notice| {
-            self.notices.borrow_mut().push(notice.clone());
-            Ok(())
-        })
+        reconcile(
+            &places,
+            &loaded,
+            observed,
+            Held::Every(held),
+            at,
+            &|notice| {
+                self.notices.borrow_mut().push(notice.clone());
+                Ok(())
+            },
+        )
         .unwrap();
     }
 }
@@ -232,4 +239,36 @@ fn a_reading_that_changes_nothing_writes_nothing() {
     assert_ne!(ended, asked, "the dialog's end closes its question");
     demo.see(&shown(&lines(false)), &[], at + 6);
     assert_eq!(store.revision().unwrap(), ended, "no dialog wrote again");
+}
+
+/// A held build's own reading of a standing dialog leaves the question that
+/// a reading of every held step wrote as it is: it knows only its own step,
+/// and two such readings rewrote the question in turn.
+#[test]
+fn a_builds_own_reading_leaves_the_question_of_every_held_build() {
+    let (demo, store, _) = Demo::new("dialog-own-reading");
+    let other = HeldBuild {
+        checkout: "side-4".to_string(),
+        worktree: None,
+        ..build()
+    };
+    let every = [build(), other];
+    let at = NOON + 100;
+    demo.see(&shown(&lines(true)), &every, at);
+    let asked = store.revision().unwrap();
+    let details = store.load().unwrap().questions[0].details.clone();
+    assert!(details.contains("side-4"), "{details}");
+    let places = demo.scratch.places();
+    let loaded = crate::lists::store::load_all(&places).unwrap();
+    reconcile(
+        &places,
+        &loaded,
+        &shown(&lines(true)),
+        Held::Own(&every[0]),
+        at + 2,
+        &|_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(store.revision().unwrap(), asked, "the own reading wrote");
+    assert_eq!(store.load().unwrap().questions[0].details, details);
 }

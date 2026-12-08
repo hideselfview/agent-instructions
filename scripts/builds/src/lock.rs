@@ -491,7 +491,7 @@ impl Held {
                     &crate::lists::store::load_all(&self.places)
                         .map_err(crate::fail::Fail::Message)?,
                     &[crate::host_dialog::Observation::of(&host.name, reasons)],
-                    std::slice::from_ref(&held),
+                    crate::host_dialog::Held::Own(&held),
                     crate::app_timing::now(),
                     &|notice| crate::host_dialog::post(self.ssh.system(), notice),
                 )

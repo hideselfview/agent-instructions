@@ -1057,7 +1057,7 @@ impl Model {
                     &self.places,
                     &loaded,
                     &observed,
-                    &held,
+                    crate::host_dialog::Held::Every(&held),
                     now_seconds(),
                     &|notice| crate::host_dialog::post(&self.system, notice),
                 )
