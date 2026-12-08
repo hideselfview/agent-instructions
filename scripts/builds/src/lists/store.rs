@@ -704,15 +704,12 @@ pub fn lists_of<'a>(
     named: Option<&str>,
 ) -> std::result::Result<Option<&'a Lists>, String> {
     let loaded = loaded.as_deref().map_err(String::clone)?;
-    let failed = |project: &str, fault: &str| {
-        format!("the lists of project {project} fail their check: {fault}")
-    };
     if let Some(named) = named
-        && let Some(Loaded {
-            lists: Err(fault), ..
-        }) = loaded.iter().find(|one| one.project == named)
+        && loaded
+            .iter()
+            .any(|one| one.project == named && one.lists.is_err())
     {
-        return Err(failed(named, fault));
+        return project_lists(loaded, named).map(Some);
     }
     let holding = loaded
         .iter()
