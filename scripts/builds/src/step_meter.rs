@@ -5,11 +5,12 @@
 //! uses, before the step and at most while it runs.
 //!
 //! The hold reads every process once a second (`EVERY`). The step's processes
-//! are the hold's own tree, and the processes of this user that launchd
-//! started for the step, with everything below them: those whose environment
-//! carries the step's reservation (job_signal.rs), and those that run a
-//! program from the step's checkout, such as a Mac app under test and its
-//! test runner. The simulator device the step leases (`BUILDS_SIMULATOR`)
+//! are the hold's own tree, and the processes of this user that launchd or
+//! sccache's server started for the step, with everything below them: those
+//! whose environment carries the step's reservation (job_signal.rs), such as
+//! the compiles the server runs for the step's sccache clients, and those
+//! that run a program from the step's checkout, such as a Mac app under test
+//! and its test runner. The simulator device the step leases (`BUILDS_SIMULATOR`)
 //! is its `launchd_sim` and everything below it, the iOS app under test
 //! included; launchd starts it, so it is outside the step's tree. A step that
 //! uses Gradle (`GRADLE_VARIABLE`) uses the Gradle and Kotlin daemons of
@@ -406,8 +407,17 @@ impl Meter {
         // The roots of the step's own processes, of the device's and of the
         // Gradle daemons'.
         let mut roots: [Vec<i32>; 3] = [vec![self.watch.root], Vec::new(), Vec::new()];
+        // sccache's server, the sccache that launchd runs, starts the
+        // compiles that each job's sccache client asks of it, with the
+        // client's environment.
+        let compiled_for_a_client = |ppid: i32| {
+            processes
+                .get(ppid)
+                .is_some_and(|parent| parent.name == "sccache" && parent.ppid == 1)
+        };
         for process in &processes.list {
             let candidate = process.ppid == 1
+                || compiled_for_a_client(process.ppid)
                 || (self.watch.gradle && process.name == "java")
                 || process.name == "launchd_sim";
             if process.uid != self.watch.step.uid || process.pid == self.watch.root || !candidate {
