@@ -543,7 +543,7 @@ pub fn cmd_cargo(
                         &setup,
                         (&watch, measure),
                     )?;
-                    forget_unused_copies(&places, checkout.as_ref(), subcommand, tool, started);
+                    forget_unused_copies(&places, checkout.as_ref(), subcommand, started);
                     Ok(exited)
                 })?
         }
@@ -1135,6 +1135,7 @@ fn run_here(
         messages
             .as_mut()
             .map(|passed| passed as &mut dyn crate::units::record::Messages),
+        Some(&crate::units::runs::kind_key(subcommand)),
     );
     let status = child.wait().context(|| "waiting for cargo".to_string())?;
     let lock_wait = relay.map(|relay| relay.join().expect("the relay does not panic"));
@@ -1170,20 +1171,23 @@ fn forget_unused_copies(
     places: &Places,
     checkout: Option<&Checkout>,
     subcommand: &[String],
-    tool: cargo_place::CargoTool,
     started: i64,
 ) {
     let Some(checkout) = checkout else { return };
-    // A mutants run is read by no recorder, and an install builds in a target
-    // folder of its own.
-    if tool == cargo_place::CargoTool::Mutants || subcommand[0] == "install" {
+    // An install builds in a target folder of its own.
+    if subcommand[0] == "install" {
         return;
     }
     let done = checkout.app_lane(places).and_then(|lane| {
         if lane.is_some() {
             return Ok(None);
         }
-        crate::units::runs::after_run(places, checkout, &subcommand.join(" "), started)
+        crate::units::runs::after_run(
+            places,
+            checkout,
+            &crate::units::runs::kind_key(subcommand),
+            started,
+        )
     });
     match done {
         Ok(Some(said)) => crate::output::note(said),

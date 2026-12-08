@@ -127,6 +127,8 @@ pub struct Folder {
 pub(super) struct Copy {
     paths: Vec<PathBuf>,
     pub(super) used: i64,
+    /// When each kind of run last used it (`Unit::kind_uses`).
+    pub(super) kinds: Vec<(String, i64)>,
 }
 
 /// The build copies in <folder>'s profile folders, the one no build used for
@@ -145,6 +147,7 @@ fn copies_in(folder: &Path) -> Result<Vec<Copy>> {
             copies.push(Copy {
                 paths: unit.paths(),
                 used,
+                kinds: unit.kind_uses()?,
             });
         }
     }
@@ -163,26 +166,45 @@ enum Made {
     Whole,
 }
 
+/// Deletes <copy> and returns the KiB it took.
+fn delete_copy(copy: &Copy) -> Result<u64> {
+    let freed = crate::usage::measure_many(&copy.paths)?
+        .iter()
+        .map(|measured| measured.kib)
+        .sum::<u64>();
+    for path in &copy.paths {
+        super::remove(path)?;
+    }
+    Ok(freed)
+}
+
 /// Deletes <folder>'s build copies, the one no build used for longest first,
 /// while <more> says to go on, given the next copy and the KiB deleted so
 /// far. Returns how many it deleted and the KiB they took.
-pub(super) fn delete_copies(
-    folder: &Path,
-    mut more: impl FnMut(&Copy, u64) -> bool,
-) -> Result<(usize, u64)> {
+fn delete_copies(folder: &Path, mut more: impl FnMut(&Copy, u64) -> bool) -> Result<(usize, u64)> {
     let (mut count, mut freed) = (0, 0);
     for copy in copies_in(folder)? {
         if !more(&copy, freed) {
             break;
         }
-        freed += crate::usage::measure_many(&copy.paths)?
-            .iter()
-            .map(|measured| measured.kib)
-            .sum::<u64>();
-        for path in &copy.paths {
-            super::remove(path)?;
-        }
+        freed += delete_copy(&copy)?;
         count += 1;
+    }
+    Ok((count, freed))
+}
+
+/// Deletes each of <folder>'s build copies for which <matches> is true.
+/// Returns how many it deleted and the KiB they took.
+pub(super) fn delete_matching(
+    folder: &Path,
+    matches: impl Fn(&Copy) -> bool,
+) -> Result<(usize, u64)> {
+    let (mut count, mut freed) = (0, 0);
+    for copy in copies_in(folder)? {
+        if matches(&copy) {
+            freed += delete_copy(&copy)?;
+            count += 1;
+        }
     }
     Ok((count, freed))
 }
