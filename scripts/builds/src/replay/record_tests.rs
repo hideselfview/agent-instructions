@@ -17,7 +17,6 @@ pub(in crate::replay) fn recorded(agent: &str, asked_ms: i64, ended_ms: i64) -> 
         priority: Priority::Normal,
         things: Things::default(),
         hosts: vec![crate::host::LOCAL.to_string()],
-        checkout: None,
         here: false,
         warm: None,
         asked_ms,
@@ -63,8 +62,11 @@ fn the_first_step_of_a_build_asks_its_gap_after_the_last_step_of_the_build_befor
  {
     let step = |run: i64, asked_ms: i64, ended_ms: i64, checkout: &str| {
         let mut step = recorded("unused", asked_ms, ended_ms);
-        step.agent = Agent::Build { store: 0, run };
-        step.checkout = Some(format!("bae {checkout}"));
+        step.agent = Agent::Build {
+            store: 0,
+            run,
+            checkout: format!("bae {checkout}"),
+        };
         step
     };
     let jobs = [
@@ -242,7 +244,11 @@ fn a_run_in_the_main_checkout_stays_on_this_mac() {
 /// A step of the build <run> that asks at <asked_ms>, on `m1` in the record.
 fn step_of(run: i64, asked_ms: i64) -> Recorded {
     let mut step = recorded("unused", asked_ms, asked_ms + 10_000);
-    step.agent = Agent::Build { store: 0, run };
+    step.agent = Agent::Build {
+        store: 0,
+        run,
+        checkout: "bae builds-ios-1".to_string(),
+    };
     step.kind = Job::Xcodebuild;
     step.hosts = vec!["m1".to_string()];
     step.host = "m1".to_string();

@@ -522,7 +522,7 @@ pub struct Rule {
     pub apps_on_this_mac: bool,
     /// Whether a cargo run goes to a host other than this Mac whenever one
     /// has room for it, whichever host is warm, and to this Mac only when no
-    /// other has (`place`).
+    /// other has (`place`); a person's run goes where `bump` starts it.
     pub cargo_off_this_mac: bool,
 }
 

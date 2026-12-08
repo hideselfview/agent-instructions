@@ -119,3 +119,10 @@ fn the_split_rules_join_with_a_plus() {
     let rule = rule_named("cargo-m1").unwrap();
     assert!(!rule.apps_on_this_mac && rule.cargo_off_this_mac);
 }
+
+#[test]
+fn apps_local_does_not_join_with_a_rule_that_places_app_builds() {
+    let error = rule_named("memfit+apps-local").unwrap_err().text();
+    assert!(error.contains("do not join"), "{error}");
+    assert!(rule_named("memfit-builds+apps-local").is_err());
+}

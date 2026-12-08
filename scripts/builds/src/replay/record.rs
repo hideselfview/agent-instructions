@@ -44,7 +44,14 @@ use super::sim::{self, Arrival, Stretch};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Agent {
     Worktree(String),
-    Build { store: usize, run: i64 },
+    /// A step of the build <run> of <store>, which ran in the app checkout
+    /// <checkout> ("<repo> <checkout>"); a checkout takes one build at a
+    /// time (lock.rs).
+    Build {
+        store: usize,
+        run: i64,
+        checkout: String,
+    },
 }
 
 /// One recorded job.
@@ -63,9 +70,6 @@ pub struct Recorded {
     pub priority: Priority,
     pub things: Things,
     pub hosts: Vec<String>,
-    /// The app checkout a step ran in, as "<repo> <checkout>"; None for a
-    /// cargo run. One build at a time runs in a checkout (lock.rs).
-    pub checkout: Option<String>,
     /// Whether its repo's `.app-build` keeps the step on this Mac (a `here`
     /// line), which keeps its build's checkout off the other hosts.
     pub here: bool,
@@ -334,7 +338,6 @@ fn read_cargo(
             },
             things: Things::default(),
             hosts: cargo_hosts(&subcommand, &checkout, hosts)?,
-            checkout: None,
             here: false,
             warm: Some(format!("{worktree} {subcommand}")),
             asked_ms,
@@ -510,8 +513,11 @@ fn read_steps(
         ended_before = Some((run, ended_ms));
         record.jobs.push(Recorded {
             what: format!("{repo}'s {checkout}, step {name}"),
-            checkout: Some(format!("{repo} {checkout}")),
-            agent: Agent::Build { store, run },
+            agent: Agent::Build {
+                store,
+                run,
+                checkout: format!("{repo} {checkout}"),
+            },
             kind,
             repo,
             pool: work,
@@ -805,11 +811,13 @@ fn arrivals(jobs: &[Recorded]) -> Vec<Arrival> {
                 .filter(|&&other| other != index && jobs[other].ended_ms <= job.asked_ms)
                 .max_by_key(|&&other| jobs[other].ended_ms);
             let before = before.copied().or_else(|| {
-                let checkout = job.checkout.as_ref()?;
+                let Agent::Build { checkout, .. } = &job.agent else {
+                    return None;
+                };
                 jobs.iter()
                     .enumerate()
                     .filter(|(_, other)| {
-                        other.checkout.as_ref() == Some(checkout)
+                        matches!(&other.agent, Agent::Build { checkout: there, .. } if there == checkout)
                             && other.agent != job.agent
                             && other.ended_ms <= job.asked_ms
                     })

@@ -353,38 +353,43 @@ The spec uses these words:
   today's rule or each other rule that it names, all on one reading of the
   hosts, and prints for each host the share of its cores in use while work
   waited for it, the time its jobs waited, the time jobs waited for it by
-  reason, how much longer crowding made their CPU work take, and when its last
-  job ended, each beside what the record shows. The simulated hosts have each
-  host's cores, its memory as builds reads it now, and the work outside builds
-  that each host's CPU samples show. Each job asks for its cores when its record
-  says. The next step of an app build, and the next cargo run in an agent's
-  worktree, ask the recorded gap after the job before them ended, and the first
-  step of an app build asks it after the last step of the build before it in its
-  app checkout, which takes one build at a time. A job uses the CPU time its
-  record shows, and a job whose tools take a core count, such as cargo or
-  xcodebuild, keeps no more cores busy than its tools get. Every other rule
-  makes one or more of these changes to today's rule: each job books another
-  percentile of its measured runs, from the median to 9 of every 10; a job keeps
-  off a host that a job ahead of it waits for, unless that job waits there only
-  for a thing the later job does not use and keeps its room with the later job
-  running; every job waits for all the cores it books; a job goes to the host
-  with the largest share of its cores free; a job goes to the host where, after
-  it books, the largest share of the host's bookable memory is left (`memfit`),
-  where the first step of an app build counts the largest booking of any of its
-  steps, less its steps in a simulator device on a host that keeps none, which
-  run on this Mac, and the build's later steps run on the host its first step
-  took, and `memfit-builds` does that for app builds alone; every app build runs
-  on this Mac alone (`apps-local`); a cargo run goes to a host other than this
-  Mac whenever one has the cores it starts with and the memory it books,
-  whichever host is warm, and to this Mac only when none has (`cargo-m1`); or a
-  running job's reservation follows the cores its processes keep busy, interval
-  by interval. The replay ends with a table of each rule's waits, the longest
-  wait of one job, each host's longest wait, the idle simulator devices the line
-  shut down there for a waiting job's memory, its CPU use while work waited for
-  it, slowdown and last end. A replay changes no rule that builds runs. A replay
-  reads copies of the stores, which it moves to its own schema and deletes when
-  it ends, and takes no use of the install, so it writes none of the install's
-  files, and a builds of another schema or state format replays the live record.
+  reason, how much longer crowding made their CPU work take, the longest wait of
+  a job it ran, how many idle simulator devices the line shut down there for a
+  waiting job's memory, and when its last job ended, each beside what the record
+  shows where the record has it. The simulated hosts have each host's cores, its
+  memory as builds reads it now, and the work outside builds that each host's
+  CPU samples show. Each job asks for its cores when its record says. The next
+  step of an app build, and the next cargo run in an agent's worktree, ask the
+  recorded gap after the job before them ended, and the first step of an app
+  build asks it after the last step of the build before it in its app checkout,
+  which takes one build at a time. A job uses the CPU time its record shows, and
+  a job whose tools take a core count, such as cargo or xcodebuild, keeps no
+  more cores busy than its tools get. Every other rule makes one or more of
+  these changes to today's rule: each job books another percentile of its
+  measured runs, from the median to 9 of every 10; a job keeps off a host that a
+  job ahead of it waits for, unless that job waits there only for a thing the
+  later job does not use and keeps its room with the later job running; every
+  job waits for all the cores it books; a job goes to the host with the largest
+  share of its cores free; a job goes to the host where, after it books, the
+  largest share of the host's bookable memory is left (`memfit`), where the
+  first step of an app build counts the largest booking of any of its steps,
+  less its steps in a simulator device on a host that keeps none, which run on
+  this Mac, and the build's later steps run on the host its first step took, and
+  `memfit-builds` does that for app builds alone; every app build runs on this
+  Mac alone (`apps-local`); a cargo run goes to a host other than this Mac
+  whenever one has the cores it starts with and the memory it books, whichever
+  host is warm, and to this Mac only when none has, except the person's own run,
+  which goes where it starts at once as under today's rule (`cargo-m1`); a rule
+  joins with another by +, but `apps-local` does not join with `memfit` or
+  `memfit-builds`; or a running job's reservation follows the cores its
+  processes keep busy, interval by interval. The replay ends with a table of
+  each rule's waits, the longest wait of one job, each host's longest wait, the
+  idle simulator devices the line shut down there for a waiting job's memory,
+  its CPU use while work waited for it, slowdown and last end. A replay changes
+  no rule that builds runs. A replay reads copies of the stores, which it moves
+  to its own schema and deletes when it ends, and takes no use of the install,
+  so it writes none of the install's files, and a builds of another schema or
+  state format replays the live record.
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build

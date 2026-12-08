@@ -48,14 +48,21 @@ use sim::{Host, Replay};
 /// the build's later steps running where it ran, and `memfit-builds` does that
 /// for app builds alone; `apps-local`, every app build runs on this Mac alone;
 /// `cargo-m1`, a cargo run goes to a host other than this Mac whenever one has
-/// room for it, whichever host is warm; `tracks-cpu`, a running job's reservation follows
-/// the cores it keeps busy.
+/// room for it, whichever host is warm, except the person's run, which goes
+/// where it starts at once as under live; `tracks-cpu`, a running job's
+/// reservation follows the cores it keeps busy.
 fn rule_named(text: &str) -> Result<Rule> {
     if text == "live" {
         return Ok(Rule::LIVE);
     }
     let mut rule = Rule::LIVE;
-    for word in text.split('+') {
+    let words: Vec<&str> = text.split('+').collect();
+    if words.contains(&"apps-local") && words.iter().any(|word| word.starts_with("memfit")) {
+        fail!(
+            "--rule: apps-local runs every app build on this Mac, and memfit places app builds on a host: they do not join"
+        );
+    }
+    for word in words {
         match word {
             "line" => rule.line_keeps_hosts = true,
             "no-line" => rule.line_keeps_hosts = false,
@@ -246,7 +253,7 @@ struct HostFigures {
     last_end_ms: Option<i64>,
     record_last_end_ms: Option<i64>,
     /// The longest wait of a job that ran on the host in the replay.
-    longest_wait_ms: i64,
+    longest_wait_ms: Option<i64>,
     /// How many idle simulator devices the line shut down there for a
     /// waiting job's memory.
     shutdowns: u32,
@@ -362,7 +369,7 @@ fn figures(record: &record::Record, host: &Host, replay: &Replay) -> HostFigures
         ),
         slowdown: (alone > 0.0).then(|| busy / alone),
         last_end_ms: here.iter().map(|ran| ran.ended_ms).max(),
-        longest_wait_ms: here.iter().map(|ran| ran.waited_ms()).max().unwrap_or(0),
+        longest_wait_ms: here.iter().map(|ran| ran.waited_ms()).max(),
         shutdowns: run.shutdowns,
         record_last_end_ms: was_here.iter().map(|(job, _)| job.ended_ms).max(),
         quarter_error: (!errors.is_empty()).then(|| {
@@ -410,7 +417,11 @@ fn summary_row(
     ];
     for host in hosts {
         let figures = figures(record, host, replay);
-        row.push(hours(figures.longest_wait_ms as f64));
+        row.push(
+            figures
+                .longest_wait_ms
+                .map_or("-".to_string(), |ms| hours(ms as f64)),
+        );
         row.push(figures.shutdowns.to_string());
         row.push(
             figures
@@ -507,7 +518,9 @@ fn report(
         ));
         lines.push(format!(
             "  the longest wait of a job it ran: {}",
-            hours(figures.longest_wait_ms as f64)
+            figures
+                .longest_wait_ms
+                .map_or("no job".to_string(), |ms| hours(ms as f64))
         ));
         lines.push(format!(
             "  idle simulator devices shut down there for a waiting job's memory: {}",

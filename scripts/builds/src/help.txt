@@ -1721,7 +1721,9 @@ record.
       cargo run as live does; apps-local runs every app build on this Mac
       alone; cargo-m1 sends a cargo run to a host other than this Mac
       whenever one has the cores it starts with and the memory it books,
-      whichever host is warm, and to this Mac only when none has;
+      whichever host is warm, and to this Mac only when none has, except
+      the person's own run, which goes where it starts at once as under
+      live; apps-local does not join with memfit or memfit-builds;
       tracks-cpu sets a running job's reservation to the cores it
       keeps busy, as its CPU changes. So p90+line+whole is builds' rule
       before 2026-12-07. Every rule replays on the same reading of the hosts, and a
