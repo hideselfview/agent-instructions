@@ -93,11 +93,11 @@ pub fn read(worktree: &str, branch: &str) -> Result<DroppedWork> {
     let mut files = Vec::new();
     if let Some(checkout) = &live {
         add(crate::side_git::waiting_to_land(&checkout.top, "HEAD").map_err(unread)?);
-        files = crate::side_git::uncommitted_paths(&checkout.top)
-            .map_err(unread)?
-            .into_iter()
-            .collect();
-        files.extend(crate::unlanded::scratch_boards(&checkout.top)?);
+        // A scratch board that git does not ignore is also a file git
+        // lists, and the record holds each path once.
+        let mut paths = crate::side_git::uncommitted_paths(&checkout.top).map_err(unread)?;
+        paths.extend(crate::unlanded::scratch_boards(&checkout.top)?);
+        files = paths.into_iter().collect();
     }
     Ok(DroppedWork {
         repo,
@@ -363,7 +363,7 @@ pub fn discard(work: &DroppedWork) -> Result<()> {
         detach_at_main(&checkout.top)?;
         for board in crate::unlanded::scratch_boards(&checkout.top)? {
             if work.files.contains(&board) {
-                crate::discard::remove_file(&checkout.top.join(&board))?;
+                crate::whole_file::remove_if_present(&checkout.top.join(&board))?;
             }
         }
     }

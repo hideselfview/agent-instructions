@@ -1582,6 +1582,37 @@ fn drop_records_and_throws_away_a_running_items_work() {
     assert!(branches.trim().is_empty(), "the branch stayed: {branches}");
 }
 
+/// A scratch board that the repo does not ignore is a file git lists too:
+/// the drop records it once and throws it away.
+#[test]
+fn drop_records_a_scratch_board_git_lists_once() {
+    let demo = demo("item-drop-unignored-scratch");
+    let side = demo.add_side(1, "agent A", "work");
+    let side_arg = side.display().to_string();
+    let brief = demo.brief("b.md");
+    add(&demo, FIVE, &[]).unwrap();
+    item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
+    let board = "design/mocks/scratch.pick.dc.html";
+    std::fs::create_dir_all(side.join("design/mocks")).unwrap();
+    std::fs::write(side.join(board), "<x-dc></x-dc>").unwrap();
+
+    item(
+        &demo,
+        &["drop", "1", "--why", "the person does not want it"],
+    )
+    .unwrap();
+    let lists = open(&demo);
+    let Closed {
+        record: Record::Item(dropped),
+        ..
+    } = &lists.closed[0]
+    else {
+        panic!("{:?}", lists.closed);
+    };
+    assert_eq!(dropped.dropped[0].files, [board]);
+    assert!(!side.join(board).exists());
+}
+
 /// Dropping an item that keeps a worktree throws away the work in it the
 /// same way.
 #[test]
