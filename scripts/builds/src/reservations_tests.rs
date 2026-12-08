@@ -26,6 +26,7 @@ fn host_memory(bookable: u64) -> HostMemory {
             devices: Default::default(),
         },
         warm: crate::bookings::Warm::default(),
+        keeps_simulators: true,
     }
 }
 

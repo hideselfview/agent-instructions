@@ -2083,6 +2083,10 @@ pub fn unreserved(places: &Places, hosts: &[Capacity]) -> Result<Vec<(String, u3
 pub struct HostMemory {
     pub measured: Measured,
     pub warm: crate::bookings::Warm,
+    /// Whether the host keeps simulator devices (host.rs
+    /// `keeps_simulators`); a step in a device of a checkout on a host that
+    /// keeps none runs on this Mac.
+    pub keeps_simulators: bool,
 }
 
 impl HostMemory {
@@ -2106,6 +2110,7 @@ impl HostMemory {
         Ok(HostMemory {
             measured: crate::host_room::of(places, ssh, host)?,
             warm: crate::bookings::warm(stores, &host.name)?,
+            keeps_simulators: crate::host::keeps_simulators(places, &host.name)?,
         })
     }
 }
@@ -2277,13 +2282,18 @@ impl<'a> HostNow<'a> {
             Placement::MostFreeShare => i64::from(self.free * 1000 / self.host.cores.max(1)),
             Placement::BuildsMostMemoryLeft if request.steps.is_empty() => i64::from(self.free),
             Placement::MostMemoryLeft | Placement::BuildsMostMemoryLeft => {
-                let own = [request.need()];
-                let needs = if request.steps.is_empty() {
-                    &own[..]
-                } else {
-                    request.steps
-                };
-                self.memory_left(needs)
+                if request.steps.is_empty() {
+                    return self.memory_left(&[request.need()]);
+                }
+                // A step in a simulator device runs on this Mac when the
+                // host keeps none, and books memory there.
+                let here: Vec<Need> = request
+                    .steps
+                    .iter()
+                    .copied()
+                    .filter(|need| !need.things.simulator || self.memory.keeps_simulators)
+                    .collect();
+                self.memory_left(&here)
             }
         }
     }

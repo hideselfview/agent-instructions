@@ -21,6 +21,7 @@ fn host(name: &str, cores: u32, bookable: u64) -> Host {
                 device_running: 2 * GB,
                 gradle: 3 * GB,
             },
+            keeps_simulators: true,
         },
         idle_device: GB,
         background: vec![(0, 0.0)],
@@ -292,6 +293,36 @@ fn an_app_build_whose_largest_step_does_not_fit_on_m1_goes_to_this_mac() {
     later.hosts = vec!["local".to_string()];
     later.build = BuildPart::Alone;
     let replay = run(&hosts, &[first, later], Rule::LIVE).unwrap();
+    assert_eq!(replay.jobs[0].host, "m1");
+}
+
+/// A step in a simulator device of a build on a host that keeps none runs on
+/// this Mac, so it counts against this Mac's memory, not that host's.
+#[test]
+fn a_simulator_step_counts_against_a_host_only_where_the_host_keeps_simulators() {
+    let mut local = host("local", 10, 28 * GB);
+    local.memory.keeps_simulators = true;
+    let mut m1 = host("m1", 10, 28 * GB);
+    m1.memory.keeps_simulators = false;
+    let step = |memory, simulator| reservations::Need {
+        cores: 2,
+        takes_core_count: false,
+        memory,
+        things: Things {
+            simulator,
+            ..Things::default()
+        },
+    };
+    let mut first = job(2, Arrival::At(0), (2.0, 10_000.0));
+    first.memory = 2 * GB;
+    first.hosts = vec!["local".to_string(), "m1".to_string()];
+    first.build = BuildPart::First(vec![step(2 * GB, false), step(12 * GB, true)]);
+    let memfit = Rule {
+        placement: reservations::Placement::MostMemoryLeft,
+        ..Rule::LIVE
+    };
+    // Only local would book the simulator step, so m1 leaves more.
+    let replay = run(&[local, m1], &[first], memfit).unwrap();
     assert_eq!(replay.jobs[0].host, "m1");
 }
 

@@ -111,10 +111,9 @@ pub struct Job {
 
 /// A job's part in an app build whose host the rule places
 /// (`Placement::MostMemoryLeft`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub enum BuildPart {
     /// Not a step of such a build.
-    #[default]
     Alone,
     /// The first step, which picks the host of all the build's steps, with
     /// what each of the build's steps asks for.

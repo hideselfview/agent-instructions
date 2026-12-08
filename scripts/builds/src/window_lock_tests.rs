@@ -92,6 +92,7 @@ fn window(
                         devices: Default::default(),
                     },
                     warm: crate::bookings::Warm::default(),
+                    keeps_simulators: true,
                 })
             },
             stopper: &|_| crate::job_signal::Recording::standing_by(),
