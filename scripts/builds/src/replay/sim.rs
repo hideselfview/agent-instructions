@@ -558,6 +558,14 @@ impl Sim<'_> {
                 Some(first) => vec![first.host.clone()],
                 None => Vec::new(),
             },
+            // The first step of a build in a simulator device takes a
+            // checkout on a host that keeps simulator devices.
+            BuildPart::First(_) if job.things.simulator => job
+                .hosts
+                .iter()
+                .filter(|name| self.host(name).memory.keeps_simulators)
+                .cloned()
+                .collect(),
             _ => job.hosts.clone(),
         }
     }
@@ -592,12 +600,8 @@ impl Sim<'_> {
                 // checkout yet.
                 continue;
             }
-            // The first step of a build in a simulator device takes a
-            // checkout on a host that keeps simulator devices.
-            let runs_in_device = job.things.simulator && matches!(job.build, BuildPart::First(_));
             let capacities: Vec<Capacity> = hosts
                 .iter()
-                .filter(|name| !runs_in_device || self.host(name).memory.keeps_simulators)
                 .map(|name| self.host(name).capacity.clone())
                 .collect();
             let now: Vec<HostNow> = capacities
