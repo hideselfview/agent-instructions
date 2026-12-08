@@ -234,6 +234,12 @@ impl System {
         }
     }
 
+    /// Whether the programs are the Mac's own, so that builds can run its own
+    /// program in front of one of them.
+    pub fn runs_real_programs(&self) -> bool {
+        matches!(self, System::Real)
+    }
+
     /// How builds runs scripts on hosts with these programs.
     /// The sockets of the master connections to the hosts are in the
     /// `.builds-ssh` folder of <root>, the build root, which is short enough

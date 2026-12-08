@@ -8,16 +8,18 @@
 //! The count lives in lock files, because many builds processes share a host.
 //! A host has one file per session slot, `<key>.session-<n>` in the masters'
 //! folder; slot n belongs to master n / capacity. A command takes the lowest
-//! free slot with flock(2) and keeps the lock until its ssh process exits (the
-//! ssh process inherits the descriptor), so a crashed builds frees its slots.
-//! A master that a command's ssh started in the background holds that command's
-//! slot until the master ends, which keeps the count above the real number of
-//! sessions, never below.
+//! free slot with flock(2). The ssh process cannot keep the lock itself: ssh
+//! closes every descriptor it inherits. So a builds process of its own
+//! (`COMMAND`) holds the lock and runs ssh as its child, and the lock lasts
+//! until ssh exits, however the caller treats the command it started. A
+//! crashed holder frees its slot.
 
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::fail::{Context, Result};
 
@@ -74,6 +76,13 @@ fn key(target: &str) -> String {
         .collect()
 }
 
+/// The command line word that makes builds hold a session slot while it runs
+/// the ssh command that follows (`run_holding`).
+pub const COMMAND: &str = "__ssh-session";
+
+/// The environment variable that names the descriptor of the held slot.
+const SLOT_FD: &str = "BUILDS_SSH_SLOT_FD";
+
 /// A session slot on a master, held until the command that took it ends.
 pub struct Slot {
     pub master: usize,
@@ -81,18 +90,65 @@ pub struct Slot {
 }
 
 impl Slot {
-    /// Has <command>'s process keep the slot until it exits: the process
-    /// inherits the locked descriptor. This builds process drops its own copy
-    /// with <command>.
-    pub fn keep_for(self, command: &mut Command) {
+    /// <ssh>, run by a builds process that holds this slot until ssh exits:
+    /// `<builds> __ssh-session <program> <args>`. The new process inherits the
+    /// locked descriptor; this process drops its copy with the command.
+    pub fn hold_for(self, ssh: &Command) -> Result<Command> {
         use std::os::unix::process::CommandExt;
+        let builds =
+            std::env::current_exe().context(|| "finding the builds program".to_string())?;
+        let mut command = Command::new(builds);
+        command
+            .arg(COMMAND)
+            .arg(ssh.get_program())
+            .args(ssh.get_args())
+            .env(SLOT_FD, self.file.as_raw_fd().to_string());
         let file = self.file;
         // SAFETY: the closure makes only an fcntl call, which is safe between
         // fork and exec.
         unsafe {
             command.pre_exec(move || crate::flock::inherit(file.as_raw_fd()));
         }
+        Ok(command)
     }
+}
+
+/// The pid of the ssh process that `run_holding` waits for, for the handler
+/// that passes on a signal.
+static CHILD: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn pass_signal(signal: libc::c_int) {
+    let child = CHILD.load(Ordering::SeqCst);
+    if child > 0 {
+        unsafe { libc::kill(child, signal) };
+    }
+}
+
+/// Runs <program> with <args> and its standard streams, passes on the signals
+/// that end it, waits for it, and holds the slot that `SLOT_FD` names until it
+/// exits. Returns the exit code ssh gives: its own, or 128 and the signal that
+/// ended it.
+pub fn run_holding(program: &OsStr, args: &[OsString]) -> Result<i32> {
+    let fd = crate::flock::descriptor_named(SLOT_FD)?
+        .ok_or_else(|| crate::fail::Fail::Message(format!("{SLOT_FD} is not set")))?;
+    // Closes on exec, so the ssh process does not hold the lock.
+    let _slot = crate::flock::adopt(fd)?;
+    let mut child = Command::new(program)
+        .args(args)
+        .env_remove(SLOT_FD)
+        .spawn()
+        .context(|| format!("running {}", program.to_string_lossy()))?;
+    CHILD.store(child.id() as i32, Ordering::SeqCst);
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        unsafe { libc::signal(signal, pass_signal as extern "C" fn(libc::c_int) as usize) };
+    }
+    let status = child
+        .wait()
+        .context(|| format!("waiting for {}", program.to_string_lossy()))?;
+    Ok(status.code().unwrap_or_else(|| {
+        use std::os::unix::process::ExitStatusExt;
+        128 + status.signal().unwrap_or(0)
+    }))
 }
 
 /// The lowest free session slot of the host at <target>, whose slot files are
@@ -134,14 +190,9 @@ pub fn recorded_limit(folder: &Path, target: &str) -> Option<usize> {
         .ok()
 }
 
-/// Records <limit> for the host at <target>: written whole, then renamed into
-/// place, so no reader sees half of it.
+/// Records <limit> for the host at <target>, whole.
 pub fn record_limit(folder: &Path, target: &str, limit: usize) -> Result<()> {
-    let file = limit_file(folder, target);
-    let temporary = file.with_extension(format!("max-sessions-{}", std::process::id()));
-    std::fs::write(&temporary, format!("{limit}\n"))
-        .context(|| format!("writing {}", temporary.display()))?;
-    std::fs::rename(&temporary, &file).context(|| format!("writing {}", file.display()))
+    crate::whole_file::write(&limit_file(folder, target), format!("{limit}\n"))
 }
 
 #[cfg(test)]

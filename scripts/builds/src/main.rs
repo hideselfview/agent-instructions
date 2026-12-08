@@ -318,6 +318,14 @@ fn run_program() -> ExitCode {
             Err(error) => exit_code_after(awake::HOLD_COMMAND, error),
         };
     }
+    if let [word, program, ssh_args @ ..] = args.as_slice()
+        && word == ssh_sessions::COMMAND
+    {
+        return match ssh_sessions::run_holding(program, ssh_args) {
+            Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
+            Err(error) => exit_code_after(ssh_sessions::COMMAND, error),
+        };
+    }
     if let [word, action, id] = args.as_slice()
         && word == job_signal::COMMAND
     {

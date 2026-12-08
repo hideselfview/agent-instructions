@@ -78,13 +78,20 @@ pub struct Ssh {
     system: System,
     /// The folder of the master connections' sockets, one per host.
     masters: PathBuf,
+    /// The targets that did not answer when builds asked for their session
+    /// limit, which this Ssh does not ask again.
+    unanswering: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl Ssh {
     /// The way <system> runs scripts on hosts (`System::ssh`), with each
     /// host's master connection socket in <masters>.
     pub fn of(system: System, masters: PathBuf) -> Ssh {
-        Ssh { system, masters }
+        Ssh {
+            system,
+            masters,
+            unanswering: Default::default(),
+        }
     }
 
     /// The programs the scripts run.
@@ -136,25 +143,32 @@ impl Ssh {
     /// its own, not through the host's master (`REQUEST_LIMIT` says why).
     pub fn command(&self, target: &str, script: &str, terminal: Terminal) -> Result<Command> {
         let line = format!("sh -c {}", sh_quote(&self.system.script(script)));
-        let slot = if line.len() <= REQUEST_LIMIT {
+        // A stand-in system's programs run no builds process to hold a slot,
+        // so its commands share the first master uncounted.
+        let counted = line.len() <= REQUEST_LIMIT && self.system.runs_real_programs();
+        let slot = if counted {
             Some(self.claim_session(target)?)
         } else {
             None
         };
+        let master = match &slot {
+            Some(slot) => Some(slot.master),
+            None => (line.len() <= REQUEST_LIMIT).then_some(0),
+        };
         let mut command = self.system.command(Program::Ssh)?;
-        command.args(self.options(slot.as_ref().map(|slot| slot.master))?);
+        command.args(self.options(master)?);
         if terminal == Terminal::Person {
             command.arg("-t");
         }
         command.arg(target).arg(line);
-        if let Some(slot) = slot {
-            slot.keep_for(&mut command);
+        match slot {
+            Some(slot) => slot.hold_for(&command),
+            None => Ok(command),
         }
-        Ok(command)
     }
 
-    /// A session slot on the first master to <target> with room, which the
-    /// command that takes it holds until it ends (ssh_sessions.rs).
+    /// A session slot on the first master to <target> with room, which a
+    /// builds process holds while the command runs (ssh_sessions.rs).
     fn claim_session(&self, target: &str) -> Result<crate::ssh_sessions::Slot> {
         // Makes the masters' folder, which the slot files are in.
         self.options(None)?;
@@ -164,35 +178,39 @@ impl Ssh {
 
     /// How many sessions the host at <target> allows on one connection: the
     /// `MaxSessions` its `sshd -T` prints, read once and recorded, or the
-    /// default where that command is not allowed. A host that does not answer
-    /// has its default taken and nothing recorded, so the next process asks
-    /// again; this process asks once.
+    /// default, recorded too, where that command gives none. A host that does
+    /// not answer has its default taken and nothing recorded, so the next
+    /// process asks again; this Ssh asks once.
     fn session_limit(&self, target: &str) -> Result<usize> {
         use crate::ssh_sessions::{DEFAULT_LIMIT, parse_limit, record_limit, recorded_limit};
-        static UNREACHABLE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
         if let Some(limit) = recorded_limit(&self.masters, target) {
             return Ok(limit);
         }
-        let mut unreachable = UNREACHABLE.lock().expect("the list does not panic");
-        if unreachable.iter().any(|asked| asked == target) {
+        let mut unanswering = self.unanswering.lock().expect("the list does not panic");
+        if unanswering.iter().any(|asked| asked == target) {
             return Ok(DEFAULT_LIMIT);
         }
+        // The script ends with status 0 whatever sshd does, so ssh's status
+        // 255 means the host did not answer.
+        let script = "/usr/sbin/sshd -T 2>/dev/null; true";
         let mut command = self.system.command(Program::Ssh)?;
         command
             .args(self.options(None)?)
             .arg(target)
-            .arg(format!(
-                "sh -c {}",
-                sh_quote(&self.system.script("/usr/sbin/sshd -T 2>/dev/null"))
-            ))
+            .arg(format!("sh -c {}", sh_quote(&self.system.script(script))))
             .stdin(Stdio::null());
         let output = command_output(command, &format!("reading the sessions {target} allows"))
             .map_err(Fail::Message)?;
         if output.status.code() == Some(255) {
-            unreachable.push(target.to_string());
+            unanswering.push(target.to_string());
             return Ok(DEFAULT_LIMIT);
         }
-        let limit = parse_limit(&String::from_utf8_lossy(&output.stdout)).unwrap_or(DEFAULT_LIMIT);
+        let limit = parse_limit(&String::from_utf8_lossy(&output.stdout)).unwrap_or_else(|| {
+            crate::output::note(format!(
+                "sshd -T on {target} gave no limit of sessions, so builds takes {DEFAULT_LIMIT}"
+            ));
+            DEFAULT_LIMIT
+        });
         record_limit(&self.masters, target, limit)?;
         Ok(limit)
     }

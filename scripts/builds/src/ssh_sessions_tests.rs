@@ -44,21 +44,28 @@ fn the_ninth_session_of_a_host_goes_to_a_second_master_and_a_freed_slot_is_used_
 }
 
 #[test]
-fn a_command_keeps_its_slot_until_its_process_exits() {
+fn the_holder_keeps_its_slot_while_ssh_runs_and_gives_ssh_s_exit_code() {
+    use std::os::fd::AsRawFd;
     let scratch = Scratch::new("ssh-sessions-keep");
-    let mut sleeping = Command::new("sleep");
-    sleeping.arg("30");
-    claim(&scratch.dir, "u@m1", 3)
-        .unwrap()
-        .keep_for(&mut sleeping);
-    // This builds process dropped its copy with the command: the child alone
-    // holds the slot.
-    let mut child = sleeping.spawn().unwrap();
-    drop(sleeping);
-    // A limit of 3 leaves one session on a master, and it stays taken, so the next claim moves on.
+    let slot = claim(&scratch.dir, "u@m1", 3).unwrap();
+    // A limit of 3 leaves one session on a master: while the slot is held the
+    // next claim moves on to master 1.
+    let fd = slot.file.as_raw_fd();
+    // SAFETY: nextest runs each test in a process of its own.
+    unsafe { std::env::set_var(SLOT_FD, fd.to_string()) };
+    let started = scratch.dir.join("started");
+    let go = scratch.dir.join("go");
+    let script = format!("touch {started:?}; while [ ! -e {go:?} ]; do sleep 0.01; done; exit 7");
+    let holder =
+        std::thread::spawn(move || run_holding(OsStr::new("sh"), &["-c".into(), script.into()]));
+    std::mem::forget(slot);
+    // ssh's stand-in runs now; its slot stays taken until it exits.
+    while !started.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert_eq!(claim(&scratch.dir, "u@m1", 3).unwrap().master, 1);
-    child.kill().unwrap();
-    child.wait().unwrap();
+    std::fs::write(&go, "").unwrap();
+    assert_eq!(holder.join().unwrap().unwrap(), 7);
     assert_eq!(claim(&scratch.dir, "u@m1", 3).unwrap().master, 0);
 }
 
