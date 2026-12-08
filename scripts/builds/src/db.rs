@@ -615,6 +615,42 @@ pub fn stamp_at(path: &Path) -> Result<i64> {
     stamp_of(&connect_read_only(path)?, path)
 }
 
+/// Whether the running program is the installed builds, `~/.local/bin/builds`
+/// (install.rs): a worktree's debug build opens the live stores too, and must
+/// not move them to a schema that may never land.
+fn is_installed_program() -> bool {
+    let (Some(home), Ok(me)) = (std::env::var_os("HOME"), std::env::current_exe()) else {
+        return false;
+    };
+    let installed = crate::links::path(Path::new(&home), "builds");
+    match (std::fs::canonicalize(me), std::fs::canonicalize(installed)) {
+        (Ok(me), Ok(installed)) => me == installed,
+        _ => false,
+    }
+}
+
+/// The stamp of <conn>, the store at <path>, after the installed builds moved
+/// it to this schema (`move_store`) because it carries a stamp that move knows
+/// and its schema only lacks what this program's adds: an earlier program that
+/// ran past an install that only added made such a store, and the move is one
+/// transaction that does nothing when another process moved the store first.
+fn stamp_after_move(conn: &Connection, found: i64, path: &Path) -> Result<i64> {
+    moved_stamp(conn, found, path, is_installed_program())
+}
+
+/// `stamp_after_move`, told whether the running program is the installed one.
+fn moved_stamp(conn: &Connection, found: i64, path: &Path, installed: bool) -> Result<i64> {
+    if !installed
+        || found == stamp()
+        || !crate::migrate::moves_stamp(found)
+        || !crate::schema_adds::only_adds(conn, &memory())?
+    {
+        return Ok(found);
+    }
+    crate::migrate::move_store(path)?;
+    stamp_of(conn, path)
+}
+
 /// Refuses a stamp that is not this schema's, naming both, unless the schema
 /// of <conn>, the store at <path>, only adds to this program's: an install
 /// moved the store to a later program's schema in a way that leaves what this
@@ -725,7 +761,7 @@ fn open_connection(path: &Path, make: Make) -> Result<Connection> {
         tx.commit().context(what)?;
         return Ok(conn);
     }
-    require_stamp(&conn, found, path)?;
+    require_stamp(&conn, stamp_after_move(&conn, found, path)?, path)?;
     Ok(conn)
 }
 
@@ -830,7 +866,7 @@ fn open_read_only(path: &Path) -> Result<Option<Connection>> {
     if found == 0 {
         return Ok(None);
     }
-    require_stamp(&conn, found, path)?;
+    require_stamp(&conn, stamp_after_move(&conn, found, path)?, path)?;
     Ok(Some(conn))
 }
 

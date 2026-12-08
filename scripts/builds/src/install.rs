@@ -471,15 +471,14 @@ fn replace_program(
             // earlier builds reads and writes a moved store as it did (db.rs
             // `require_stamp`): no command, app build included, waits, and
             // each one goes on with the earlier builds. SQLite makes each
-            // store's move one transaction. A store file that does not exist
-            // yet is made now, since an earlier command that made it after
-            // the move would give it the earlier schema.
+            // store's move one transaction. A store that an earlier command
+            // makes after the move has the earlier schema, and this program
+            // moves it when it opens it (db.rs `stamp_after_move`).
             say(
                 "this builds' schema only adds to the stores' schemas and the stored state has its format, so install moves the stores now and waits for no builds command"
                     .to_string(),
             );
             crate::migrate::migrate_stores(places)?;
-            crate::migrate::make_absent_stores(places)?;
         } else {
             // A command that runs the installed program writes the schema
             // this program reads, so install waits for none.
@@ -1099,9 +1098,6 @@ mod tests {
         conn.pragma_update(None, "user_version", crate::migrate::BEFORE_RUN_USAGE_STAMP)
             .unwrap();
         drop(conn);
-        // A project folder whose store file does not exist yet.
-        let bare = places.lists.join("coven");
-        std::fs::create_dir_all(&bare).unwrap();
         let held = app_build(&places, 21);
         let (install, events) = installing(&places);
         assert_eq!(
@@ -1115,11 +1111,6 @@ mod tests {
         assert_eq!(next(&events), Event::Done("put"));
         install.join().unwrap();
         assert_eq!(crate::db::stamp_at(&path).unwrap(), crate::db::stamp());
-        assert_eq!(
-            crate::db::stamp_at(&bare.join(crate::db::DATABASE)).unwrap(),
-            crate::db::stamp(),
-            "the store that did not exist is made with this schema"
-        );
         assert!(places.install_dir().join("lanes/21").exists());
         drop(held);
     }

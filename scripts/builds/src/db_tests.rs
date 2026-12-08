@@ -335,3 +335,37 @@ fn a_store_of_another_schema_that_lacks_an_index_is_refused() {
         "{refused}"
     );
 }
+
+/// A store that an earlier program made after an install that only adds
+/// moved the others lacks only what this program's schema adds: this program
+/// moves it when it opens it.
+fn store_that_lacks_a_table(scratch: &Scratch) -> std::path::PathBuf {
+    let path = scratch.dir.join(DATABASE);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(&schema_before_run_usage()).unwrap();
+    conn.pragma_update(None, "user_version", crate::migrate::BEFORE_RUN_USAGE_STAMP)
+        .unwrap();
+    path
+}
+
+#[test]
+fn the_installed_program_moves_a_store_that_lacks_only_additions() {
+    let scratch = Scratch::new("db-moves");
+    let path = store_that_lacks_a_table(&scratch);
+    let conn = connect_read_only(&path).unwrap();
+    let found = stamp_of(&conn, &path).unwrap();
+    drop(conn);
+    let writer = Connection::open(&path).unwrap();
+    assert_eq!(moved_stamp(&writer, found, &path, true).unwrap(), stamp());
+    assert_eq!(stamp_at(&path).unwrap(), stamp());
+}
+
+#[test]
+fn another_build_leaves_a_store_that_lacks_only_additions_as_it_is() {
+    let scratch = Scratch::new("db-moves-not");
+    let path = store_that_lacks_a_table(&scratch);
+    let writer = Connection::open(&path).unwrap();
+    let found = stamp_of(&writer, &path).unwrap();
+    assert_eq!(moved_stamp(&writer, found, &path, false).unwrap(), found);
+    assert_eq!(stamp_at(&path).unwrap(), found);
+}
