@@ -299,9 +299,6 @@ fn main() -> ExitCode {
 }
 
 fn run_program() -> ExitCode {
-    if let Err(error) = db::learn_installed_program() {
-        return exit_code_after("builds", error);
-    }
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
     let args: Vec<std::ffi::OsString> = argv.collect();
@@ -388,6 +385,9 @@ fn run_program() -> ExitCode {
         Ok(system) => system,
         Err(fail) => return exit_code_after(command_of(&args), fail),
     };
+    if let Err(fail) = db::learn_installed_program() {
+        return exit_code_after(command_of(&args), fail);
+    }
     run_command(&args, session, &system)
 }
 
