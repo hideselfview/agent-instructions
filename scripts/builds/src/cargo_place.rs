@@ -117,10 +117,13 @@ fn runs_here_note(named: Option<&str>, why: &str) -> Option<String> {
 /// workspace's rustc wrapper, as coven's typed lints' driver does.
 /// BUILDS_CARGO_LEAN names a Lean package by its folder in the checkout, which
 /// the host's worktree holds too, and the host's `builds cargo` builds the
-/// runner there (lake_run.rs).
-const FORWARDED: [&str; 7] = [
+/// runner there (lake_run.rs). RUSTC_BOOTSTRAP lets a stable compiler
+/// build crates that use unstable features, as coven's typed lints' driver
+/// does to link the compiler's own crates.
+const FORWARDED: [&str; 8] = [
     "BUILDS_CARGO_LEAN",
     "CLIPPY_ARGS",
+    "RUSTC_BOOTSTRAP",
     "RUSTDOCFLAGS",
     "RUSTFLAGS",
     "RUST_BACKTRACE",

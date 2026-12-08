@@ -495,8 +495,8 @@ sends the checkout's HEAD plus its
 working tree (staged and unstaged edits, deletions and untracked files),
 prints the same output and exits with the same status. One line on stderr
 names the host, and one names each host it skipped and why. The host's cargo gets
-BUILDS_CARGO_LEAN, CLIPPY_ARGS, RUSTDOCFLAGS, RUSTFLAGS, RUST_BACKTRACE,
-RUST_LOG and RUST_TEST_THREADS from the caller's environment. A stop signal
+BUILDS_CARGO_LEAN, CLIPPY_ARGS, RUSTC_BOOTSTRAP, RUSTDOCFLAGS, RUSTFLAGS,
+RUST_BACKTRACE, RUST_LOG and RUST_TEST_THREADS from the caller's environment. A stop signal
 stops cargo on the host. A connection that fails mid-run fails the command,
 naming the host and any sleep either Mac recorded meanwhile; builds never runs
 the command again here. These stay on this Mac:
