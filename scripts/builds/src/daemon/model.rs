@@ -37,8 +37,9 @@ use crate::usage::Measure;
 /// Changes wait this long for more before they are read: agents write
 /// files in bursts.
 pub(super) const SETTLE: Duration = Duration::from_millis(300);
-/// How often the processes are read while a page watches.
-const SAMPLE_EVERY: Duration = Duration::from_secs(2);
+/// How often the processes are read while a page watches: as often as the
+/// hosts are asked, since a reading costs the dashboard most of its CPU.
+const SAMPLE_EVERY: Duration = HOSTS_EVERY;
 /// How often the processes are read while no page watches, for the commands
 /// that ask for health.
 const IDLE_SAMPLE_EVERY: Duration = Duration::from_secs(10);
@@ -50,7 +51,7 @@ const SCCACHE_EVERY: Duration = Duration::from_secs(30);
 /// How long a host's load samples are kept for the page's line, seconds.
 const HOST_LOAD_SECONDS: i64 = 600;
 /// Load samples kept for the page's line: ten minutes at SAMPLE_EVERY.
-const LOAD_KEPT: usize = 300;
+const LOAD_KEPT: usize = (600 / SAMPLE_EVERY.as_secs()) as usize;
 
 /// What needs reading again.
 #[derive(Default)]
