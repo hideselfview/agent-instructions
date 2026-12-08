@@ -533,8 +533,7 @@ pub fn cmd_cargo(
                         .with_runner(runner)
                         .with_reservation(&reservation, &env);
                     let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
-                    let started = crate::stuck::now_seconds();
-                    let exited = run_here(
+                    run_here(
                         &places,
                         checkout.as_ref(),
                         subcommand,
@@ -542,9 +541,7 @@ pub fn cmd_cargo(
                         args,
                         &setup,
                         (&watch, measure),
-                    )?;
-                    forget_unused_copies(&places, checkout.as_ref(), subcommand, started);
-                    Ok(exited)
+                    )
                 })?
         }
         (Some(job), _) => cargo_place::finish(job, &watch)?,
@@ -1081,6 +1078,7 @@ fn run_here(
 ) -> Result<Exited> {
     // Held until cargo has exited and the recorder has read its last line.
     let guard = crate::units::hold_guard(places, checkout)?;
+    let started = crate::stuck::now_seconds();
     let metered = measure
         .map(crate::cargo_run_usage::Metered::start)
         .transpose()?;
@@ -1140,6 +1138,11 @@ fn run_here(
     let status = child.wait().context(|| "waiting for cargo".to_string())?;
     let lock_wait = relay.map(|relay| relay.join().expect("the relay does not panic"));
     drop(guard);
+    // A run whose units were not all marked used leaves the copies as they
+    // are: a copy no kind marked is one no run used.
+    if matches!(recorded, Ok(0)) {
+        forget_unused_copies(places, checkout, subcommand, started);
+    }
     let used = finished(metered);
     // cargo and the recorder print their own failures.
     let recorded = match recorded {
