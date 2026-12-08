@@ -22,12 +22,12 @@ Dropbox, OneDrive or iCloud.
 
 bae's Rust code is a workspace of crates, and each crate is one of five kinds:
 domain, interface, composition root, shared crate or build tool. The crate table
-of spec/bae.md §11.1 names each crate's kind. Two crates contain code of two
-kinds: bae-cast contains the device protocols (shared) and the cast session's
-server (an interface), and bae-bridge contains the apps' exports (an interface)
-and the composition root's entry.
-`projects/bae-rules/modules-and-calls/interfaces-compose-domains.md` states what
-each kind may use, and reviews check code against it.
+of spec/bae.md §11.1 names each crate's kind. bae-bridge contains code of two
+kinds: the apps' exports (an interface) and the composition root's entry.
+bae-cast is an interface over bae-playback: its device protocols implement the
+channel and sink that playback defines, and its session server serves fetching
+receivers. `projects/bae-rules/modules-and-calls/interfaces-compose-domains.md`
+states what each kind may use, and reviews check code against it.
 
 - **Domain.** A domain is the only code that writes a set of the library's data,
   and its rules keep that data right
