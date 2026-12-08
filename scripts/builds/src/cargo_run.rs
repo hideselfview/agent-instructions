@@ -277,7 +277,7 @@ pub fn cmd_cargo(
     flagged: Option<crate::reservations::Booking>,
     changed: &Changed,
 ) -> Result<()> {
-    let (subcommand, flag, tool): (&[String], Option<&str>, cargo_place::CargoTool) = match args
+    let (subcommand, tool): (&[String], cargo_place::CargoTool) = match args
         .first()
         .map(String::as_str)
     {
@@ -292,30 +292,24 @@ pub fn cmd_cargo(
         Some(
             "build" | "check" | "clippy" | "doc" | "rustc" | "rustdoc" | "test" | "bench" | "run"
             | "install",
-        ) => (
-            &args[..1],
-            Some("--message-format"),
-            cargo_place::CargoTool::Cargo,
-        ),
+        ) => (&args[..1], cargo_place::CargoTool::Cargo),
         Some("nextest") => match args.get(1).map(String::as_str) {
-            Some("run" | "list" | "archive") => (
-                &args[..2],
-                Some("--cargo-message-format"),
-                cargo_place::CargoTool::Nextest,
-            ),
+            Some("run" | "list" | "archive") => (&args[..2], cargo_place::CargoTool::Nextest),
             other => fail!(
                 "cargo: cargo nextest {} builds nothing; run it without builds",
                 other.unwrap_or("")
             ),
         },
-        // cargo-mutants has no message format (cargo_mutants.rs).
-        Some("mutants") => (&args[..1], None, cargo_place::CargoTool::Mutants),
+        Some("mutants") => (&args[..1], cargo_place::CargoTool::Mutants),
         None => fail!("{}", crate::command::Command::Cargo.usage_text()),
         Some(other) => fail!(
             "cargo: builds cargo runs builds, updates, mutants runs and the subcommands that only read the workspace, and cargo {other} is none of them; run it without builds"
         ),
     };
-    let format = flag.map(|flag| MessageFormat::of(args, flag)).transpose()?;
+    let format = tool
+        .message_flag()
+        .map(|flag| MessageFormat::of(args, flag))
+        .transpose()?;
     let began = Moment::now();
     let started_at = crate::app_timing::now();
     let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
@@ -509,24 +503,23 @@ pub fn cmd_cargo(
     });
     reservation.wait_until_running()?;
     let variables = reservation.variables();
-    let exited = match job {
-        None if tool == cargo_place::CargoTool::Mutants => {
-            prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env, &variables)
-                .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
-                .and_then(|()| {
-                    let args = mutants_args(given, cores);
-                    let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
-                    run_mutants_here(
-                        &places,
-                        checkout.as_ref(),
-                        &args,
-                        &reservation,
-                        &env,
-                        measure,
-                    )
-                })?
-        }
-        None => {
+    let exited = match (job, &format) {
+        // Only cargo-mutants has no message format.
+        (None, None) => prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env, &variables)
+            .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
+            .and_then(|()| {
+                let args = mutants_args(given, cores);
+                let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
+                run_mutants_here(
+                    &places,
+                    checkout.as_ref(),
+                    &args,
+                    &reservation,
+                    &env,
+                    measure,
+                )
+            })?,
+        (None, Some(format)) => {
             // The reservation lasts until cargo has exited.
             prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env, &variables)
                 .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
@@ -543,16 +536,14 @@ pub fn cmd_cargo(
                         &places,
                         checkout.as_ref(),
                         subcommand,
-                        format
-                            .as_ref()
-                            .expect("every tool but cargo-mutants, which ran above, has one"),
+                        format,
                         args,
                         &setup,
                         (&watch, measure),
                     )
                 })?
         }
-        Some(job) => cargo_place::finish(job, &watch)?,
+        (Some(job), _) => cargo_place::finish(job, &watch)?,
     };
     // A host's `builds cargo` that a run here started tells that run what
     // cargo used.

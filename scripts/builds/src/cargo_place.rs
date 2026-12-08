@@ -514,6 +514,17 @@ impl CargoTool {
             CargoTool::Mutants => host::Runs::Mutants,
         }
     }
+
+    /// The argument that names the format of cargo's messages: cargo's own
+    /// for cargo, nextest's for the cargo it runs; None for cargo-mutants,
+    /// which has none (cargo_mutants.rs).
+    pub fn message_flag(self) -> Option<&'static str> {
+        match self {
+            CargoTool::Cargo => Some("--message-format"),
+            CargoTool::Nextest => Some("--cargo-message-format"),
+            CargoTool::Mutants => None,
+        }
+    }
 }
 
 /// <checkout>, when a build there may leave this Mac; else why it stays: a
