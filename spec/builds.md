@@ -728,9 +728,13 @@ The spec uses these words:
   person's keyboard, mouse or trackpad, so that nothing the person does at the
   Mac changes a scene. A scene's window is key and takes the keyboard while the
   app is not active.
-- The Mac shots host draws every scene in a panel that becomes key without
-  making the app active, so AppKit draws each control as the app's key window
-  shows it in use, such as a focused field's selection in the accent colour. A
+- The Mac shots host draws every scene in a panel that becomes main, and key
+  unless a sheet or alert over it takes the key, without making the app active,
+  so AppKit draws each control and the window's frame as the app's front window
+  shows them in use, such as a focused field's selection in the accent colour
+  and coloured window buttons. AppKit can take main or key from a window after
+  giving it, so the host takes the shot only once the display has drawn the
+  window main and its top window key, and asks for each again when it is lost. A
   scene drawn as an inactive window gets a panel that the host leaves neither
   key nor main, as macOS draws a window behind another app's window. A scene
   shown in its window gets a titled panel on the shot display, which the window

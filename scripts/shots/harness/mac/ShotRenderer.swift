@@ -152,13 +152,11 @@ enum ShotRenderer {
             // orders the window in, so the renderer waits for them before it
             // makes the top one key.
             let panels = try await shownPanels(of: dressing)
-            if !windowScene.inactive {
-                try await becomeKey(window, dressing: dressing, scene: scene)
-            }
             pixels = try await windowPNG(
                 of: window,
                 panels: panels,
                 dressing: dressing,
+                active: !windowScene.inactive,
                 on: windowScene.display,
                 scene: scene
             )

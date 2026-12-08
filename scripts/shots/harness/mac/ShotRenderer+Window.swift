@@ -117,44 +117,101 @@ extension ShotRenderer {
         )
     }
 
-    /// Wait for the window, its top alert or layer, or the last sheet hung
-    /// from that one, to be key, asking for that again whenever it loses
-    /// it: AppKit and the window server draw controls, a title bar and a
-    /// toolbar as inactive otherwise, which the app never shows in use. The
-    /// window and the alert panels over it are non-activating panels, key
-    /// while another app holds the focus.
-    /// Fails, naming the front app, when the window never becomes key.
+    /// Wait for the window to be main, and for it, its top alert or layer,
+    /// or the last sheet hung from that one, to be key, asking for each
+    /// again whenever it is lost: AppKit and the window server draw
+    /// controls, a title bar and a toolbar as inactive otherwise, which the
+    /// app never shows in use. The window and the alert panels over it are
+    /// non-activating panels, key while another app holds the focus.
+    /// Fails, naming the front app, when the window never becomes key and
+    /// main by `deadline`.
     static func becomeKey(
         _ window: NSWindow,
         dressing: any ShotDressing,
-        scene: ShotScene
+        scene: ShotScene,
+        by deadline: ContinuousClock.Instant? = nil
     ) async throws {
         let changes = [
             NSWindow.didBecomeKeyNotification,
             NSWindow.didResignKeyNotification,
+            NSWindow.didBecomeMainNotification,
+            NSWindow.didResignMainNotification,
             NSApplication.didBecomeActiveNotification,
             NSApplication.didResignActiveNotification,
         ]
         .map { Wait.Notice($0, of: nil) }
         do {
-            try await Wait.until(notices: changes) {
-                // An alert over the window holds the key, and the window draws
-                // as active under it: the buttons of an alert whose panel is
-                // not key draw as inactive. A panel with a sheet hands the key
-                // to its sheet, and a sheet with a sheet to that one.
-                let top = dressing.overlays.last?.panel ?? window
-                let keyed = top.hungSheets.last ?? top
-                if keyed.isKeyWindow { return true }
-                keyed.makeKeyAndOrderFront(nil)
+            try await Wait.until(notices: changes, by: deadline) {
+                if isInUse(window, dressing: dressing) { return true }
+                let keyed = keyHolder(of: window, dressing: dressing)
+                if !keyed.isKeyWindow { keyed.makeKeyAndOrderFront(nil) }
+                if !window.isMainWindow { window.makeMain() }
                 return false
             }
         }
         catch is Wait.TimedOut {
+            logFocus(of: window, scene: scene)
             throw ShotError.windowNotKey(scene.id, focus: .now())
         }
         // Draw the frame as active and hand it to the window server.
         window.displayIfNeeded()
         CATransaction.flush()
+    }
+
+    /// The window that holds the key while `window` is shown in use. An
+    /// alert over the window holds the key, and the window draws as active
+    /// under it: the buttons of an alert whose panel is not key draw as
+    /// inactive. A panel with a sheet hands the key to its sheet, and a sheet
+    /// with a sheet to that one.
+    private static func keyHolder(
+        of window: NSWindow,
+        dressing: any ShotDressing
+    ) -> NSWindow {
+        let top = dressing.overlays.last?.panel ?? window
+        return top.hungSheets.last ?? top
+    }
+
+    /// Whether `window` is main and its key holder is key, as the app's
+    /// front window is in use.
+    private static func isInUse(
+        _ window: NSWindow,
+        dressing: any ShotDressing
+    ) -> Bool {
+        keyHolder(of: window, dressing: dressing).isKeyWindow
+            && window.isMainWindow
+    }
+
+    /// Hides the carets of `shown` and, for a scene drawn `active`, makes
+    /// `window` main and its key holder key (`becomeKey`), and returns once
+    /// the display has drawn that with neither lost meanwhile: AppKit can
+    /// take main from the window after giving it, such as while the key moves
+    /// to a panel over it, and the window then draws its frame inactive.
+    static func drawFocus(
+        of window: NSWindow,
+        shown: [NSWindow],
+        dressing: any ShotDressing,
+        active: Bool,
+        scene: ShotScene
+    ) async throws {
+        guard let view = window.contentView else {
+            throw ShotError.noContentView(scene.id)
+        }
+        let end = HangGuard.end(by: nil)
+        while true {
+            if active {
+                try await becomeKey(
+                    window,
+                    dressing: dressing,
+                    scene: scene,
+                    by: end
+                )
+            }
+            try await hideCarets(in: shown, scene: scene)
+            // The window server shows what AppKit drew at the display's next
+            // frame, which the second frame follows.
+            try await Wait.frames(2, of: view, by: end)
+            if !active || isInUse(window, dressing: dressing) { return }
+        }
     }
 
     /// The panels the app puts over the window, once each is shown, as the
@@ -235,6 +292,7 @@ extension ShotRenderer {
         of window: NSWindow,
         panels: [NSPanel],
         dressing: any ShotDressing,
+        active: Bool,
         on display: ShotDisplay,
         scene: ShotScene
     ) async throws -> Data {
@@ -259,7 +317,13 @@ extension ShotRenderer {
         }
         do {
             try await shownOnScreen([window] + drawn + overlays, scene: scene)
-            try await hideCarets(in: shown, scene: scene)
+            try await drawFocus(
+                of: window,
+                shown: shown,
+                dressing: dressing,
+                active: active,
+                scene: scene
+            )
             logFocus(of: window, scene: scene)
             return try await windowPNG(
                 id(window),
