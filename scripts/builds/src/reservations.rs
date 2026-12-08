@@ -3277,6 +3277,9 @@ trait Claim {
     /// What the job has already in <ledger>, with no room of its own.
     fn had(&self, ledger: &Ledger) -> Option<Self::Got>;
 
+    /// The cores the job asks for in <ledger>, out of the <asked> ones.
+    fn asks(&self, ledger: &Ledger, asked: &Booking) -> Booking;
+
     /// Writes the job's record to the ledger's folder <dir>, whose lock the
     /// caller holds, once <ledger> has room for it: the reservation <id> of
     /// <cores> of <host> with the locks of its things (<holds>), after it
@@ -3313,6 +3316,10 @@ impl Claim for New {
 
     fn had(&self, _: &Ledger) -> Option<Reservation> {
         None
+    }
+
+    fn asks(&self, _: &Ledger, asked: &Booking) -> Booking {
+        asked.clone()
     }
 
     fn start(
@@ -3382,6 +3389,26 @@ impl Claim for Back {
         match ledger.reserved.iter().find(|held| held.id == self.id) {
             Some(held) if !held.lent.is_empty() => None,
             _ => Some(()),
+        }
+    }
+
+    /// The cores that the jobs this person's job suspended do not hold for
+    /// it, since they count theirs while it lends its own
+    /// (`Ledger::reserved_on`): all of them for a job that suspended none.
+    fn asks(&self, ledger: &Ledger, asked: &Booking) -> Booking {
+        let covered: u32 = ledger
+            .reserved
+            .iter()
+            .filter(|held| {
+                held.suspension
+                    .as_ref()
+                    .is_some_and(|suspension| suspension.by() == self.id)
+            })
+            .map(Held::reserves)
+            .sum();
+        Booking {
+            cores: asked.cores.saturating_sub(covered),
+            from: asked.from.clone(),
         }
     }
 
@@ -3508,6 +3535,11 @@ fn reserve_stopping_within<C: Claim>(
             if let Some(got) = claim.had(&ledger) {
                 return Ok(Some(got));
             }
+            let booking = claim.asks(&ledger, request.booking);
+            let request = &Request {
+                booking: &booking,
+                ..*request
+            };
             // The window job may have started since `host_left_free` read.
             let left_free = alone.filter(|host| !ledger.window_draws_waiting_for(host).is_empty());
             let mine = (request.standing.priority, joined, pid as i32, number);

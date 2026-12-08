@@ -2374,3 +2374,74 @@ fn a_record_with_a_damaged_person_flag_fails_the_read() {
         assert!(error.contains("is not a reservation"), "{error}");
     }
 }
+
+/// The reservation <id> of <places>' ledger, given back as a process of its
+/// job would give it back (`lend`), by this test process.
+fn lend_reservation(places: &Places, id: &str) -> Lent {
+    let (dir, lock) = open(places).unwrap();
+    let held = read_locked(&dir, &lock)
+        .unwrap()
+        .reserved
+        .into_iter()
+        .find(|held| held.id == id)
+        .unwrap();
+    let given = Held {
+        lent: vec![std::process::id() as i32],
+        ..held.clone()
+    };
+    std::fs::write(dir.join(format!("reserved.{id}")), given.record()).unwrap();
+    Lent { held }
+}
+
+/// A person's job that suspended a job for its cores and then gives them
+/// back frees only the cores the suspended job does not hold for it, and
+/// takes back only those: it suspends no other job for the cores its own
+/// suspended job holds.
+#[test]
+fn a_persons_job_takes_back_only_the_cores_its_suspended_jobs_do_not_hold() {
+    let scratch = Scratch::new("bump-lent");
+    let places = scratch.places();
+    std::fs::create_dir_all(places.install_dir()).unwrap();
+    crate::install_gate::stamp_this_format(&places).unwrap();
+    let hosts = [capacity("mac", 8)];
+    let rec = recorder();
+    let stopper = |_: &str| -> Arc<dyn crate::job_signal::Stopper> { rec.clone() };
+    let four = Booking::flagged(4).unwrap();
+    let job = |standing| {
+        take(
+            &places,
+            &with_recorder(ask(Job::Cargo, &hosts, None), &four, standing, &stopper),
+        )
+    };
+    let older = job(Standing::waits(Priority::Normal));
+    let _newer = job(Standing::waits(Priority::Normal));
+    let person = job(Standing::of(Priority::Normal, true));
+    let lent = lend_reservation(&places, &id_in(&person));
+    assert_eq!(read(&places).unwrap().reserved_on()["mac"], 8);
+    lent.take_back_on(
+        &places,
+        &|said| panic!("{said}"),
+        capacity("mac", 8),
+        &roomy,
+        &stopper,
+        &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
+    )
+    .unwrap();
+    let ledger = read(&places).unwrap();
+    assert_eq!(ledger.reserved_on()["mac"], 8);
+    let spared = ledger
+        .reserved
+        .iter()
+        .find(|held| held.id == id_in(&older))
+        .unwrap();
+    assert!(spared.suspension.is_none(), "{spared:?}");
+    assert!(
+        ledger
+            .reserved
+            .iter()
+            .find(|held| held.id == id_in(&person))
+            .unwrap()
+            .lent
+            .is_empty()
+    );
+}
