@@ -739,7 +739,9 @@ The spec uses these words:
   display, and the host draws the scene's view alone into a picture.
 - A Mac shot shows a system sheet that hangs from a panel over the scene's
   window, such as an app's modal layer, with its shadow, as it shows a sheet on
-  the window itself. The top sheet takes the keyboard.
+  the window itself. A Mac shot shows a sheet that hangs from another sheet the
+  same way, with its shadow over the sheet under it. The top sheet takes the
+  keyboard.
 - A Mac shot shows a macOS system alert as the screen shows it. macOS draws the
   alert in a glass window of its own, and the Mac shots host captures that
   window with the scene's.

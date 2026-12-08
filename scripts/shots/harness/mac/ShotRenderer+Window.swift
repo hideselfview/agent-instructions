@@ -110,8 +110,8 @@ extension ShotRenderer {
         )
     }
 
-    /// Wait for the window, its top sheet or alert, or the sheet of that
-    /// alert or layer, to be key, asking for that again whenever it loses
+    /// Wait for the window, its top alert or layer, or the last sheet hung
+    /// from that one, to be key, asking for that again whenever it loses
     /// it: AppKit and the window server draw controls, a title bar and a
     /// toolbar as inactive otherwise, which the app never shows in use. The
     /// window and the alert panels over it are non-activating panels, key
@@ -134,9 +134,9 @@ extension ShotRenderer {
                 // An alert over the window holds the key, and the window draws
                 // as active under it: the buttons of an alert whose panel is
                 // not key draw as inactive. A panel with a sheet hands the key
-                // to its sheet.
+                // to its sheet, and a sheet with a sheet to that one.
                 let top = dressing.overlays.last?.panel ?? window
-                let keyed = top.attachedSheet ?? top
+                let keyed = top.hungSheets.last ?? top
                 if keyed.isKeyWindow { return true }
                 keyed.makeKeyAndOrderFront(nil)
                 return false
@@ -232,23 +232,21 @@ extension ShotRenderer {
         scene: ShotScene
     ) async throws -> Data {
         let overlays = dressing.overlays.map(\.panel)
-        // The window's sheet lies under every overlay, and an overlay's sheet
-        // under the overlays above that one.
+        // Each sheet lies under the sheets hung from it and the overlays above
+        // the window or overlay it hangs from: the window's sheets under every
+        // overlay, an overlay's under the overlays above that one.
         let hung =
-            (window.attachedSheet.map { [($0, overlays)] } ?? [])
+            sheets(hungFrom: window, under: overlays)
             + overlays.enumerated()
-            .compactMap { index, panel in
-                panel.attachedSheet.map {
-                    ($0, Array(overlays.dropFirst(index + 1)))
-                }
+            .flatMap { index, panel in
+                sheets(
+                    hungFrom: panel,
+                    under: Array(overlays.dropFirst(index + 1))
+                )
             }
-        let sheets = hung.map(\.0)
+        let sheets = hung.map(\.sheet)
         let shown = [window] + sheets + overlays
-        // The window server shows a system alert's sheet only through its
-        // glass windows, which draw its face and its shadow.
-        let drawn = sheets.flatMap {
-            $0.glassWindows.isEmpty ? [$0] : $0.glassWindows
-        }
+        let drawn = sheets.flatMap(\.drawnWindows)
         func id(_ window: NSWindow) -> CGWindowID {
             CGWindowID(window.windowNumber)
         }
@@ -259,8 +257,15 @@ extension ShotRenderer {
                 id(window),
                 sheets: drawn.map(id),
                 shadows:
-                    hung.filter { $0.0.hasShadow && $0.0.glassWindows.isEmpty }
-                    .map { SheetShadow(sheet: id($0.0), under: $0.1.map(id)) },
+                    hung.filter {
+                        $0.sheet.hasShadow && $0.sheet.glassWindows.isEmpty
+                    }
+                    .map {
+                        SheetShadow(
+                            sheet: id($0.sheet),
+                            under: $0.under.map(id)
+                        )
+                    },
                 overlays: panels.map(id),
                 on: display.id,
                 sceneId: scene.id
@@ -276,6 +281,24 @@ extension ShotRenderer {
                 )
             )
         }
+    }
+
+    /// The sheets hung from `parent`, each sheet hung from the one before it,
+    /// each with the windows the window server draws over it: the sheets hung
+    /// after it, as they are drawn, and `overlays`.
+    private static func sheets(
+        hungFrom parent: NSWindow,
+        under overlays: [NSWindow]
+    ) -> [(sheet: NSWindow, under: [NSWindow])] {
+        let chain = parent.hungSheets
+        return chain.enumerated()
+            .map { index, sheet in
+                (
+                    sheet,
+                    chain.dropFirst(index + 1).flatMap(\.drawnWindows)
+                        + overlays
+                )
+            }
     }
 
     /// The window, its sheets, its overlays and theirs as the window server
@@ -378,6 +401,20 @@ private func serverFrame(of id: CGWindowID) -> CGRect? {
 }
 
 extension NSWindow {
+    /// The sheet hung from this window, the sheet hung from that one, and so
+    /// on, the top one last.
+    fileprivate var hungSheets: [NSWindow] {
+        guard let sheet = attachedSheet else { return [] }
+        return [sheet] + sheet.hungSheets
+    }
+
+    /// The windows the window server shows this one through: a system
+    /// alert's sheet only through its glass windows, which draw its face and
+    /// its shadow, and any other window itself.
+    fileprivate var drawnWindows: [NSWindow] {
+        glassWindows.isEmpty ? [self] : glassWindows
+    }
+
     /// The glass windows AppKit draws a system alert's sheet in. The window
     /// server lists the alert's own window as off the screen, and these as
     /// on it. Other windows have none.
