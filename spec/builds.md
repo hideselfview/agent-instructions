@@ -259,7 +259,10 @@ The spec uses these words:
   simulator needs all the cores it books free, or all the cores of a host that
   has fewer. No host keeps a job waiting that its free cores and unbooked memory
   cover, even when a job ahead of it in line waits for that host, unless that
-  job has room there too: jobs that fit start in line order.
+  job has room there too: jobs that fit start in line order. A job ahead that
+  waits for a thing another job holds there, such as the windows, keeps the
+  later job off only when the later job uses that thing too, so the jobs that
+  want the windows take them in the order they began to wait.
 - For each cargo run and each step of an app build that books its own cores,
   builds records when the job asked for its cores and when it got them, the
   cores its tools ran with, the CPU time its processes used in each interval of

@@ -2077,16 +2077,17 @@ impl<'a> HostNow<'a> {
     /// device no job runs in, and the waiter waits only for memory that such
     /// devices book (`waits_for_idle_memory`). Under a rule where the line
     /// keeps no host (`Rule::line_keeps_hosts`), a waiter keeps the job off
-    /// only while it has room there itself and none of its things is held,
-    /// so that the jobs that wake together start in line order, as a
-    /// replay's line starts them.
+    /// only while it has room there itself and waits for no held thing that
+    /// the job does not use, so that the jobs that wake together start in
+    /// line order, as a replay's line starts them, and a job that wants a
+    /// held thing, such as the windows, takes it after the waiters ahead of
+    /// it that want it.
     fn kept_by(&self, waiter: &Waiter, need: Need) -> bool {
         if !waiter.hosts.contains(&self.host.host) {
             return false;
         }
         if !self.rule.line_keeps_hosts {
-            return self.has_room(waiter.need())
-                && self.waits_for(waiter.things) == Things::default();
+            return self.has_room(waiter.need()) && !self.waits_for_a_thing_unused(waiter, need);
         }
         // The person's rule (decision 1219): "before shutting a simulator
         // down, we should also see if there's any work that could be run on
@@ -2098,11 +2099,7 @@ impl<'a> HostNow<'a> {
         {
             return false;
         }
-        let waits = self.waits_for(waiter.things);
-        let for_a_thing = (waits.window.is_some() && need.things.window.is_none())
-            || (waits.gradle && !need.things.gradle)
-            || (waits.simulator && !need.things.simulator);
-        if !for_a_thing {
+        if !self.waits_for_a_thing_unused(waiter, need) {
             return true;
         }
         let mut devices = self.devices_to_try();
@@ -2122,6 +2119,17 @@ impl<'a> HostNow<'a> {
             },
         ]) <= self.memory.measured.bookable();
         !(cores_kept && memory_kept)
+    }
+
+    /// Whether <waiter> waits there for a thing that a reservation holds
+    /// against it (`waits_for`) and that a job that asks for <need> does not
+    /// use, so that the job can take what it asks for without taking what
+    /// the waiter waits for.
+    fn waits_for_a_thing_unused(&self, waiter: &Waiter, need: Need) -> bool {
+        let waits = self.waits_for(waiter.things);
+        (waits.window.is_some() && need.things.window.is_none())
+            || (waits.gradle && !need.things.gradle)
+            || (waits.simulator && !need.things.simulator)
     }
 
     /// Whether the host keeps its idle devices booted and shuts one down
