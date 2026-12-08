@@ -2707,10 +2707,17 @@ impl<'a> HostNow<'a> {
         self.memory.measured.pressure == crate::host_memory::Pressure::Normal
     }
 
+    /// Whether the host's memory pressure lets a job start: it is normal, or
+    /// the job takes back cores it lent <takes_back>, whose processes run
+    /// already.
+    fn pressure_lets(&self, takes_back: bool) -> bool {
+        takes_back || self.pressure_normal()
+    }
+
     /// Whether the memory of <request>'s job, which runs in <devices>, fits
     /// there (`memory_fits`).
     pub(crate) fn memory_fits_with(&self, request: &Request, devices: &[String]) -> bool {
-        (request.job == Job::Resumes || self.pressure_normal())
+        self.pressure_lets(request.job == Job::Resumes)
             && self.memory_fits(Load {
                 memory: request.memory,
                 devices,
@@ -2723,7 +2730,7 @@ impl<'a> HostNow<'a> {
     /// unreserved (`least`) and the memory (`memory_fits`).
     fn fits(&self, need: Need, load: Load) -> bool {
         self.free >= self.least(need)
-            && (need.takes_back || self.pressure_normal())
+            && self.pressure_lets(need.takes_back)
             && self.memory_fits(load)
     }
 
