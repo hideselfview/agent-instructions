@@ -477,6 +477,24 @@ pub struct Need {
     pub things: Things,
 }
 
+impl Need {
+    /// What a job of <job> that books <booked> cores and <memory> and uses
+    /// <things> asks a host for, as a waiting job (`Job::asked_cores`).
+    pub fn of(job: Job, booked: u32, memory: u64, things: Things) -> Need {
+        Need::of_cores(job, job.asked_cores(false, booked), memory, things)
+    }
+
+    /// What a job of <job> that asks for <cores> asks a host for.
+    fn of_cores(job: Job, cores: u32, memory: u64, things: Things) -> Need {
+        Need {
+            cores,
+            takes_core_count: job.takes_core_count(),
+            memory,
+            things,
+        }
+    }
+}
+
 /// How the line admits jobs and what they book: builds' own rule
 /// (`Rule::LIVE`), or another that a replay tries against the recorded jobs
 /// (replay/mod.rs).
@@ -664,12 +682,7 @@ impl Request<'_> {
 
     /// What the job asks a host for.
     fn need(&self) -> Need {
-        Need {
-            cores: self.cores(),
-            takes_core_count: self.job.takes_core_count(),
-            memory: self.memory,
-            things: self.things,
-        }
+        Need::of_cores(self.job, self.cores(), self.memory, self.things)
     }
 }
 
@@ -1572,12 +1585,7 @@ impl Waiter {
 
     /// What it asks a host for.
     fn need(&self) -> Need {
-        Need {
-            cores: self.cores,
-            takes_core_count: self.job.takes_core_count(),
-            memory: self.memory,
-            things: self.things,
-        }
+        Need::of_cores(self.job, self.cores, self.memory, self.things)
     }
 }
 
@@ -2294,7 +2302,7 @@ impl<'a> HostNow<'a> {
                 self.booked(&[Load::of(*need, &device)])
             })
             .max()
-            .unwrap_or_else(|| self.booked(&[]));
+            .expect("a job's room is judged by at least its own need");
         let left = i128::from(bookable) - i128::from(most);
         (left * 1000 / i128::from(bookable.max(1))) as i64
     }

@@ -105,14 +105,27 @@ pub struct Job {
     /// Whether it leaves to window steps a host that alone can show their
     /// windows while one waits for it (reservations.rs `host_left_free`).
     pub leaves_window_host: bool,
-    /// What each step of its build asks for, for the first step of a build
-    /// that the rule places (`Placement::MostMemoryLeft`), which picks the
-    /// host for all of the build's steps; empty for any other job.
-    pub steps: Vec<reservations::Need>,
-    /// The first step of its build, for a later step of a build whose first
-    /// step the rule places: it runs on the host where that step ran, in the
-    /// checkout that step took.
-    pub follows: Option<usize>,
+    /// Its part in an app build whose host the rule places.
+    pub build: BuildPart,
+}
+
+/// A job's part in an app build whose host the rule places
+/// (`Placement::MostMemoryLeft`).
+#[derive(Clone, Debug, Default)]
+pub enum BuildPart {
+    /// Not a step of such a build.
+    #[default]
+    Alone,
+    /// The first step, which picks the host of all the build's steps, with
+    /// what each of the build's steps asks for.
+    First(Vec<reservations::Need>),
+    /// A later step, which runs where the first step <first> ran, in the
+    /// checkout that step took, but on this Mac when it runs in a simulator
+    /// device and that host is one of <no_simulators>, which keep none.
+    Follows {
+        first: usize,
+        no_simulators: Vec<String>,
+    },
 }
 
 /// A simulated host.
@@ -533,13 +546,24 @@ impl Sim<'_> {
     }
 
     /// The hosts the job of <index> may run on now: those it names, or for a
-    /// later step of a build, the host where the build's first step ran once
-    /// it has.
+    /// later step of a build, the host where the build's first step ran, which
+    /// is this Mac for a step in a simulator device when that host keeps none;
+    /// none until the first step has run, since the step has no checkout and
+    /// waits for no host.
     fn hosts_of(&self, index: usize) -> Vec<String> {
         let job = &self.jobs[index];
-        match job.follows.and_then(|first| self.ran[first].as_ref()) {
-            Some(first) => vec![first.host.clone()],
-            None => job.hosts.clone(),
+        match &job.build {
+            BuildPart::Follows {
+                first,
+                no_simulators,
+            } => match &self.ran[*first] {
+                Some(first) if job.things.simulator && no_simulators.contains(&first.host) => {
+                    vec![crate::host::LOCAL.to_string()]
+                }
+                Some(first) => vec![first.host.clone()],
+                None => Vec::new(),
+            },
+            _ => job.hosts.clone(),
         }
     }
 
@@ -567,13 +591,13 @@ impl Sim<'_> {
         for waiter in &ledger.waiting {
             let index = waiter.pid as usize;
             let job = &self.jobs[index];
-            if job.follows.is_some_and(|first| self.ran[first].is_none()) {
+            let hosts = self.hosts_of(index);
+            if hosts.is_empty() {
                 // The build's first step has not run, so the build has no
                 // checkout yet.
                 continue;
             }
-            let capacities: Vec<Capacity> = self
-                .hosts_of(index)
+            let capacities: Vec<Capacity> = hosts
                 .iter()
                 .map(|name| self.host(name).capacity.clone())
                 .collect();
@@ -602,7 +626,10 @@ impl Sim<'_> {
                 things: job.things,
                 hosts: &capacities,
                 preferred: preferred.map(String::as_str),
-                steps: &job.steps,
+                steps: match &job.build {
+                    BuildPart::First(steps) => steps,
+                    _ => &[],
+                },
             };
             let mine = (waiter.priority, waiter.joined, waiter.pid, waiter.number);
             let shows_windows_alone =

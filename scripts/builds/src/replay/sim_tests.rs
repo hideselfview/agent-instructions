@@ -52,8 +52,7 @@ fn job(cores: u32, arrival: Arrival, (rate, wall_ms): (f64, f64)) -> Job {
         }],
         tools_then: cores,
         leaves_window_host: false,
-        steps: Vec::new(),
-        follows: None,
+        build: BuildPart::Alone,
     }
 }
 
@@ -273,11 +272,14 @@ fn an_app_build_whose_largest_step_does_not_fit_on_m1_goes_to_this_mac() {
     let mut first = job(2, Arrival::At(0), (2.0, 10_000.0));
     first.memory = 2 * GB;
     first.hosts = vec!["m1".to_string(), "local".to_string()];
-    first.steps = vec![need(2 * GB), need(14 * GB)];
+    first.build = BuildPart::First(vec![need(2 * GB), need(14 * GB)]);
     let mut later = job(2, Arrival::After { job: 0, gap_ms: 0 }, (2.0, 10_000.0));
     later.memory = 14 * GB;
     later.hosts = vec!["m1".to_string()];
-    later.follows = Some(0);
+    later.build = BuildPart::Follows {
+        first: 0,
+        no_simulators: Vec::new(),
+    };
     let memfit = Rule {
         placement: reservations::Placement::MostMemoryLeft,
         ..Rule::LIVE
@@ -286,9 +288,9 @@ fn an_app_build_whose_largest_step_does_not_fit_on_m1_goes_to_this_mac() {
     assert_eq!(replay.jobs[0].host, "local");
     assert_eq!(replay.jobs[1].host, "local");
     // Judged by its first step alone, the build goes to m1, the first host.
-    first.steps = Vec::new();
+    first.build = BuildPart::Alone;
     later.hosts = vec!["local".to_string()];
-    later.follows = None;
+    later.build = BuildPart::Alone;
     let replay = run(&hosts, &[first, later], Rule::LIVE).unwrap();
     assert_eq!(replay.jobs[0].host, "m1");
 }

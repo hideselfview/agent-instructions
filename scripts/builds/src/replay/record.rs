@@ -724,67 +724,75 @@ pub fn jobs(
             // cargo_place.rs `choose` asks which host shows windows alone for
             // a run that may go to more than one host.
             leaves_window_host: job.kind == Job::Cargo && job.hosts.len() > 1,
-            steps: Vec::new(),
-            follows: None,
+            build: sim::BuildPart::Alone,
         });
     }
     if rule.placement.places_builds_by_memory() {
-        place_builds(record, cores, &mut jobs);
+        place_builds(record, cores, &mut jobs)?;
     }
     Ok((jobs, unlisted))
 }
 
 /// Leaves the host of each app build to the rule: the build's first step may
-/// go to any host that can run all its steps (this Mac alone when a step is
-/// kept here, a host that keeps simulator devices when a step runs in one),
-/// another host before this Mac, with what each of the build's steps asks
-/// for, and each later step follows it. The build's steps are the jobs of
-/// its run, which the record lists in the order they asked.
-fn place_builds(record: &Record, cores: &HashMap<String, u32>, jobs: &mut [sim::Job]) {
-    let mut first: HashMap<&Agent, usize> = HashMap::new();
-    for (index, recorded) in record.jobs.iter().enumerate() {
-        if matches!(recorded.agent, Agent::Build { .. }) {
-            first.entry(&recorded.agent).or_insert(index);
-        }
-    }
+/// go to any host that can run it (this Mac alone when a step of the build is
+/// kept here, a host that keeps simulator devices when the first step runs in
+/// one), another host before this Mac, with what each of the build's steps
+/// asks for, and each later step follows it, running in a simulator device on
+/// this Mac when its host keeps none. The build's steps are the jobs of its
+/// run, which the record lists in the order they asked.
+fn place_builds(
+    record: &Record,
+    cores: &HashMap<String, u32>,
+    jobs: &mut [sim::Job],
+) -> Result<()> {
     let mut named: Vec<&String> = cores.keys().collect();
     named.sort_by_key(|name| (name.as_str() == crate::host::LOCAL, name.as_str()));
-    for (index, recorded) in record.jobs.iter().enumerate() {
-        let Some(&at) = first.get(&recorded.agent) else {
-            continue;
-        };
-        let build: Vec<usize> = record
-            .jobs
-            .iter()
-            .enumerate()
-            .filter(|(_, other)| other.agent == recorded.agent)
-            .map(|(other, _)| other)
-            .collect();
-        if index != at {
-            jobs[index].follows = Some(at);
-            continue;
+    let mut no_simulators = Vec::new();
+    for name in &named {
+        match record.keeps.get(name.as_str()) {
+            Some(true) => {}
+            Some(false) => no_simulators.push(name.to_string()),
+            None => crate::fail!("the replay does not know whether host {name} keeps simulators"),
         }
-        let here = build.iter().any(|&step| record.jobs[step].here);
-        let simulator = build.iter().any(|&step| record.jobs[step].things.simulator);
+    }
+    let mut builds: HashMap<&Agent, Vec<usize>> = HashMap::new();
+    for (index, recorded) in record.jobs.iter().enumerate() {
+        if matches!(recorded.agent, Agent::Build { .. }) {
+            builds.entry(&recorded.agent).or_default().push(index);
+        }
+    }
+    for steps in builds.values() {
+        let at = steps[0];
+        for &step in &steps[1..] {
+            jobs[step].build = sim::BuildPart::Follows {
+                first: at,
+                no_simulators: no_simulators.clone(),
+            };
+        }
+        let here = steps.iter().any(|&step| record.jobs[step].here);
+        let first_simulator = record.jobs[at].things.simulator;
         jobs[at].hosts = named
             .iter()
             .filter(|name| !here || name.as_str() == crate::host::LOCAL)
-            .filter(|name| !simulator || record.keeps.get(name.as_str()) != Some(&false))
+            .filter(|name| !first_simulator || !no_simulators.contains(name))
             .map(|name| name.to_string())
             .collect();
-        jobs[at].steps = build
-            .iter()
-            .map(|&step| {
-                let job = &jobs[step];
-                crate::reservations::Need {
-                    cores: job.kind.asked_cores(false, job.booking.cores),
-                    takes_core_count: job.kind.takes_core_count(),
-                    memory: job.memory,
-                    things: job.things,
-                }
-            })
-            .collect();
+        jobs[at].build = sim::BuildPart::First(
+            steps
+                .iter()
+                .map(|&step| {
+                    let job = &jobs[step];
+                    crate::reservations::Need::of(
+                        job.kind,
+                        job.booking.cores,
+                        job.memory,
+                        job.things,
+                    )
+                })
+                .collect(),
+        );
     }
+    Ok(())
 }
 
 /// When each of <jobs> asks: a recorded gap after the job of its agent

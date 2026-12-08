@@ -231,11 +231,14 @@ fn under_memfit_the_first_step_of_a_build_may_go_to_any_host_and_the_others_foll
     };
     let (jobs, _) = jobs(&record, rule, &cores).unwrap();
     assert_eq!(jobs[0].hosts, ["m1", crate::host::LOCAL]);
-    assert_eq!(jobs[0].steps.len(), 2);
-    assert_eq!(jobs[1].follows, Some(0));
-    assert_eq!(jobs[2].steps.len(), 1);
+    assert!(matches!(&jobs[0].build, sim::BuildPart::First(steps) if steps.len() == 2));
+    assert!(matches!(
+        jobs[1].build,
+        sim::BuildPart::Follows { first: 0, .. }
+    ));
+    assert!(matches!(&jobs[2].build, sim::BuildPart::First(steps) if steps.len() == 1));
     // Under today's rule, each step stays on its recorded host.
     let (jobs, _) = super::jobs(&record, Rule::LIVE, &cores).unwrap();
     assert_eq!(jobs[0].hosts, ["m1"]);
-    assert_eq!(jobs[1].follows, None);
+    assert!(matches!(jobs[1].build, sim::BuildPart::Alone));
 }
