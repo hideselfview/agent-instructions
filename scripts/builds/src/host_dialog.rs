@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::fail;
 use crate::fail::Result;
 use crate::host::place;
 use crate::host_display::WaitReason;
@@ -168,6 +169,19 @@ fn waiting_items(lists: &Lists, builds: &[&HeldBuild], question: Option<Id>) -> 
         .collect()
 }
 
+/// <store>'s lists in <loaded>, or why they could not be read.
+fn lists_of<'a>(loaded: &'a [store::Loaded], store: &Store) -> Result<&'a Lists> {
+    match loaded.iter().find(|loaded| loaded.project == store.project) {
+        Some(store::Loaded {
+            lists: Ok(lists), ..
+        }) => Ok(lists),
+        Some(store::Loaded {
+            lists: Err(fault), ..
+        }) => fail!("reading project {}'s lists: {fault}", store.project),
+        None => fail!("the lists read have no project {}", store.project),
+    }
+}
+
 /// Puts the question for the dialog of <host> on <store>'s stack, and makes
 /// each item there that runs for one of <builds> wait on it; changes the
 /// details of the question that is there. The question blocks nothing when
@@ -270,9 +284,7 @@ pub fn release(places: &Places, build: &HeldBuild, now: i64) -> Result<()> {
 }
 
 /// Closes the question for the dialog of <host> on <store>'s stack, with
-/// the time the dialog ended, when it is open. A store with no such question
-/// is read and not written, so that a reading of every host on every sample
-/// takes no write lock.
+/// the time the dialog ended, when it is open.
 fn end_in(store: &Store, host: &str, stamp: &Stamp) -> Result<()> {
     question::close_your_step(
         store,
@@ -301,11 +313,13 @@ fn end_in(store: &Store, host: &str, stamp: &Stamp) -> Result<()> {
 /// - A host with no dialog: its question closes and its notification record
 ///   goes.
 ///
-/// A host that <observed> does not name stays as it is. Calls are safe to
-/// repeat and to run in two processes at once: each write finds the question
-/// by its title.
+/// A host that <observed> does not name stays as it is. <loaded> holds each
+/// store's lists as read after <held>: a store whose lists already say what
+/// the dialogs say is not written. Calls are safe to repeat and to run in two
+/// processes at once: each write finds the question by its title.
 pub fn reconcile(
     places: &Places,
+    loaded: &[store::Loaded],
     observed: &[Observation],
     held: &[HeldBuild],
     now: i64,
@@ -323,7 +337,12 @@ pub fn reconcile(
         let builds: Vec<&HeldBuild> = held.iter().filter(|b| b.host == seen.host).collect();
         if seen.dialogs.is_empty() {
             for store in &stores {
-                end_in(store, &seen.host, &stamp)?;
+                if lists_of(loaded, store)?
+                    .open_your_step(&question_title(&seen.host))
+                    .is_some()
+                {
+                    end_in(store, &seen.host, &stamp)?;
+                }
             }
             notified.retain(|n| n.host != seen.host);
             continue;
@@ -338,7 +357,16 @@ pub fn reconcile(
                 .map(|build| build.repo.as_str())
                 .collect::<Vec<_>>(),
         )? {
-            ask_in(&store, &seen.host, &seen.dialogs, &builds, &stamp)?;
+            let lists = lists_of(loaded, &store)?;
+            let existing = lists.open_your_step(&question_title(&seen.host));
+            let said = existing
+                .and_then(|id| lists.question(id))
+                .is_some_and(|question| {
+                    question.details == details_for(&seen.host, &seen.dialogs, &builds)
+                });
+            if !said || !waiting_items(lists, &builds, existing).is_empty() {
+                ask_in(&store, &seen.host, &seen.dialogs, &builds, &stamp)?;
+            }
         }
         let due = notified
             .iter()

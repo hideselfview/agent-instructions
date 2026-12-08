@@ -63,7 +63,9 @@ impl Demo {
     }
 
     fn see(&self, observed: &[Observation], held: &[HeldBuild], at: i64) {
-        reconcile(&self.scratch.places(), observed, held, at, &|notice| {
+        let places = self.scratch.places();
+        let loaded = crate::lists::store::load_all(&places).unwrap();
+        reconcile(&places, &loaded, observed, held, at, &|notice| {
             self.notices.borrow_mut().push(notice.clone());
             Ok(())
         })
@@ -208,4 +210,26 @@ fn a_build_that_leaves_the_host_stops_its_items_wait_on_the_dialog() {
         "the question no longer names the build that left: {}",
         question.details
     );
+}
+
+/// Readings that find the dialog as the stack already says, and readings of
+/// a host with no dialog and no question, write nothing to the store.
+#[test]
+fn a_reading_that_changes_nothing_writes_nothing() {
+    let (demo, store, _) = Demo::new("dialog-quiet");
+    let held = [build()];
+    let at = NOON + 100;
+    demo.see(&shown(&lines(true)), &held, at);
+    let asked = store.revision().unwrap();
+    demo.see(&shown(&lines(true)), &held, at + 2);
+    assert_eq!(
+        store.revision().unwrap(),
+        asked,
+        "the same dialog wrote again"
+    );
+    demo.see(&shown(&lines(false)), &[], at + 4);
+    let ended = store.revision().unwrap();
+    assert_ne!(ended, asked, "the dialog's end closes its question");
+    demo.see(&shown(&lines(false)), &[], at + 6);
+    assert_eq!(store.revision().unwrap(), ended, "no dialog wrote again");
 }

@@ -1047,14 +1047,21 @@ impl Model {
             .map(|scanned| crate::host_dialog::observations_of(&scanned.scans))
             .unwrap_or_default();
         let held = crate::host_dialog::held_in(health);
-        crate::host_dialog::reconcile(
-            &self.places,
-            &observed,
-            &held,
-            now_seconds(),
-            &|notice| crate::host_dialog::post(&self.system, notice),
-        )
-        .err()
+        // Read after the held steps, as `judge` reads them.
+        let (_, kept) = self.lists.current();
+        crate::lists::store::load_all_after(&self.places, &kept)
+            .map_err(crate::fail::Fail::Message)
+            .and_then(|loaded| {
+                crate::host_dialog::reconcile(
+                    &self.places,
+                    &loaded,
+                    &observed,
+                    &held,
+                    now_seconds(),
+                    &|notice| crate::host_dialog::post(&self.system, notice),
+                )
+            })
+            .err()
         .map(|error| {
             crate::health::Finding::new(
                 crate::health::FindingKind::Host,
