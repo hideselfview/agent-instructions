@@ -479,7 +479,10 @@ The spec uses these words:
   checkout starts at once from a clone of the lane's warmest checkout on its
   host that no build uses, or cold when every one is building.
 - Nobody edits in an app checkout. A build of a dirty app checkout fails, and so
-  does a build whose steps change a file of the commit it builds.
+  does a build whose steps change a file of the commit it builds. git never
+  counts a link that builds makes to a build folder or a tool as a change, at
+  any commit, so a build folder that main adds fails no build of an older
+  branch.
 - builds records, for each step of an app build, the host it ran on, its wall
   time, and the CPU time and the most physical memory (footprint) of every
   process the step starts, which it reads each second: the step's own processes,

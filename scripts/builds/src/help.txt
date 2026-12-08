@@ -268,11 +268,14 @@ lists in `.build-dirs` with its own cap.
 
   {setup}
       Links the checkout's build folders and recreates any that is missing,
-      then installs the Rust toolchain the checkout pins, runs its `prepare`
-      programs, installs the Lean toolchains its packages pin and puts each of
-      its tools in place. builds runs it when it hands out a worktree, and the
-      repo's scripts run it. Under the disk floor it asks the cleanup for room,
-      and under the hard floor it fails (DISK). --no-prepare leaves out the
+      and lists each link path of `.build-dirs` in the repo's shared
+      .git/info/exclude, so git ignores the link at every commit, even one
+      whose .gitignore predates the path. Then it installs the Rust
+      toolchain the checkout pins, runs its `prepare` programs, installs the
+      Lean toolchains its packages pin and puts each of its tools in place.
+      builds runs it when it hands out a worktree, and the repo's scripts run
+      it. Under the disk floor it asks the cleanup for room, and under the
+      hard floor it fails (DISK). --no-prepare leaves out the
       toolchains, the prepare programs and the tools.
 
 

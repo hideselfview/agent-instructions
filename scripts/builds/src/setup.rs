@@ -12,6 +12,14 @@
 //! <checkout>/<path>, so sccache keys and cargo fingerprints stay valid however
 //! often the folder behind the link is deleted and recreated. Two checkouts
 //! never share a folder, so their builds never wait on each other's locks.
+//!
+//! Each link is a file of the checkout's working tree that git must never see
+//! as new. The repo's .gitignore lists the paths its own .build-dirs names,
+//! but a checkout that main set up keeps main's links when it moves to an
+//! older commit, whose .gitignore lacks the paths main added since: every
+//! check of a clean tree would then refuse it. So setup lists each path it
+//! links, the build folders and the tools' links, in the repo's shared
+//! info/exclude, which git reads in every worktree at every commit.
 
 use std::path::{Path, PathBuf};
 
@@ -185,6 +193,76 @@ fn link_build_dirs(tool: &Tool, root: &Path, checkout: &Checkout) -> Result<()> 
     Ok(())
 }
 
+/// The gitignore pattern that matches exactly the checkout path <path>.
+fn exclude_pattern(path: &str) -> String {
+    let mut pattern = String::from("/");
+    for character in path.chars() {
+        if matches!(character, '\\' | '*' | '?' | '[' | '!' | '#' | ' ') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    pattern
+}
+
+/// Adds each link path <checkout>'s manifest declares to the repo's shared
+/// info/exclude, unless it is there already. Each missing line goes in with
+/// one appending write, so two setups at once lose no line; one may write a
+/// line twice, which git reads as once.
+fn exclude_links(checkout: &Checkout) -> Result<()> {
+    let mut paths: Vec<String> = build_dirs(&checkout.top)?
+        .into_iter()
+        .map(|entry| entry.path)
+        .collect();
+    paths.extend(
+        crate::manifest::built_tools(&checkout.top)?
+            .into_iter()
+            .map(|line| line.link),
+    );
+    let file = PathBuf::from(
+        crate::git::text(
+            &checkout.top,
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                "info/exclude",
+            ],
+        )?
+        .trim(),
+    );
+    let current = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => fail!("reading {}: {error}", file.display()),
+    };
+    let present: std::collections::BTreeSet<&str> = current.lines().collect();
+    let mut missing = String::new();
+    for path in paths {
+        let pattern = exclude_pattern(&path);
+        if !present.contains(pattern.as_str()) && !missing.lines().any(|line| line == pattern) {
+            missing.push_str(&pattern);
+            missing.push('\n');
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    if !current.is_empty() && !current.ends_with('\n') {
+        missing.insert(0, '\n');
+    }
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder).context(|| format!("creating {}", folder.display()))?;
+    }
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+        .and_then(|mut opened| opened.write_all(missing.as_bytes()))
+        .context(|| format!("adding the checkout's build links to {}", file.display()))
+}
+
 pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare) -> Result<()> {
     if !has_manifest(&checkout.top) {
         note(format!(
@@ -196,6 +274,7 @@ pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare)
     tool.places.require_volume()?;
     checkout.require_repo_name(&tool.places)?;
     let root = crate::roots::make(tool, checkout)?;
+    exclude_links(checkout)?;
     link_build_dirs(tool, &root, checkout)?;
     // Setup deletes nothing: the cleanup service does (cleanup.rs).
     crate::cleanup::require_room(tool)?;

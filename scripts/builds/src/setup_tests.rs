@@ -157,3 +157,54 @@ fn a_lane_checkout_takes_the_app_cap_only_on_the_folders_its_lane_builds_into() 
     );
     assert!(roots[1].1.join("xcode/blob").exists());
 }
+
+#[test]
+fn a_branch_from_before_a_build_folder_sees_its_link_as_ignored() {
+    let scratch = Scratch::new("setup-newer-folder");
+    let tool = scratch.tool(0);
+    let main = scratch.dir.join("demo");
+    repo(&main, "target 1M\n");
+    let old = crate::testing::git_out(&main, &["rev-parse", "HEAD"]);
+    std::fs::write(
+        main.join(".build-dirs"),
+        "target 1M\nnewer/out 1M\ntool lints tools/lints.sh tools/lints/built\n",
+    )
+    .unwrap();
+    std::fs::write(
+        main.join(".gitignore"),
+        "target\nnewer/out\ntools/lints/built\n",
+    )
+    .unwrap();
+    git(
+        &main,
+        &["commit", "-q", "-am", "Add a build folder and a tool"],
+    );
+    let side = scratch.dir.join("demo-worktrees/app-1");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &side.display().to_string(),
+        ],
+    );
+    let checkout = Checkout::find(&side.display().to_string()).unwrap();
+    setup_with(&tool, &crate::testing::no_ssh(), &checkout, Prepare::No).unwrap();
+    assert!(side.join("newer/out").is_symlink());
+    // The tool's link stands for one a build points later.
+    crate::built_tools::point(&side.join("tools/lints/built"), &side.join("newer")).unwrap();
+
+    git(&side, &["checkout", "-q", "--detach", &old]);
+    assert_eq!(
+        crate::testing::git_out(&side, &["status", "--porcelain", "-uall"]),
+        "",
+        "the older commit sees a link main's .build-dirs declares"
+    );
+    assert_eq!(
+        crate::testing::git_out(&main, &["status", "--porcelain", "-uall"]),
+        "",
+        "the main checkout sees the links of another checkout's setup"
+    );
+}
