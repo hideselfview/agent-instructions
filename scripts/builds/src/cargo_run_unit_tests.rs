@@ -144,21 +144,26 @@ fn a_warning_is_not_added_by_dash_v() {
     assert!(!adds("warning: unused variable: `x`\n"));
 }
 
+fn unread_error(text: &str) -> String {
+    let mut reader = Reader::default();
+    for line in text.lines() {
+        reader.line(line);
+    }
+    reader.units().unwrap_err()
+}
+
 /// A `Dirty` line the reader cannot split into a unit and a reason is an
 /// error of the run, not a unit that has no reason.
 #[test]
-fn a_dirty_line_without_a_reason_is_an_error_not_a_unit_with_none() {
-    for text in [
-        "Dirty p v0.1.0 (/w/p)\nCompiling p v0.1.0 (/w/p)\n",
-        "Dirty p v0.1.0 (/w/p): \nCompiling p v0.1.0 (/w/p)\n",
-    ] {
-        let mut reader = Reader::default();
-        for line in text.lines() {
-            reader.line(line);
-        }
-        let said = reader.units().unwrap_err();
-        assert!(said.contains("Dirty p v0.1.0 (/w/p)"), "{said}");
-    }
+fn a_dirty_line_without_a_colon_is_an_error_not_a_unit_with_none() {
+    let said = unread_error("Dirty p v0.1.0 (/w/p)\nCompiling p v0.1.0 (/w/p)\n");
+    assert!(said.contains("Dirty p v0.1.0 (/w/p)"), "{said}");
+}
+
+#[test]
+fn a_dirty_line_with_an_empty_reason_is_an_error_not_a_unit_with_none() {
+    let said = unread_error("Dirty p v0.1.0 (/w/p): \nCompiling p v0.1.0 (/w/p)\n");
+    assert!(said.contains("Dirty p v0.1.0 (/w/p)"), "{said}");
 }
 
 fn words(args: &[&str]) -> Vec<String> {
