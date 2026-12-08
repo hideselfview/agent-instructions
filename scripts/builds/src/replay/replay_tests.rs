@@ -76,13 +76,7 @@ fn a_replay_leaves_every_live_file_as_it_was() {
     let store = places.lists.join("demo");
     std::fs::create_dir_all(&store).unwrap();
     let at = crate::text::local_minute_epoch("2026-12-07 10:30").unwrap();
-    crate::db::open(&store.join(crate::db::DATABASE), crate::db::Make::Allowed)
-        .unwrap()
-        .execute(
-            "INSERT INTO host_cpu_sample (host, at, used_percent) VALUES ('local', ?1, 20)",
-            [at],
-        )
-        .unwrap();
+    crate::host_usage::record_cpu_in(&store.join(crate::db::DATABASE), at, "local", 20).unwrap();
     std::fs::create_dir_all(places.install_dir()).unwrap();
     crate::install_gate::stamp_this_format(&places).unwrap();
     let command = crate::command::Command::Replay;

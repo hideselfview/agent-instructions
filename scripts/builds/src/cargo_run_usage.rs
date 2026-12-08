@@ -111,12 +111,7 @@ pub fn record(tx: &Transaction, run: i64, usage: &RunUsage) -> Result<()> {
     if let Some(cpu) = &usage.used.cpu {
         crate::cargo_run_cpu::record(tx, run, cpu)?;
     }
-    tx.execute(
-        "INSERT INTO builds_cargo_run_memory (run_id, peak_bytes) VALUES (?1, ?2)",
-        params![run, crate::db::stored(usage.used.peak_bytes)?],
-    )
-    .sql()?;
-    Ok(())
+    crate::cargo_run_memory::record(tx, run, usage.used.peak_bytes)
 }
 
 #[cfg(test)]
