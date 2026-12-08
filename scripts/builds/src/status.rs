@@ -857,7 +857,7 @@ pub fn lanes_of(places: &Places, repo: &str) -> Result<Vec<LaneJson>> {
         let added_by_builds = recorded
             .iter()
             .filter_map(|checkout| match &checkout.added_by {
-                AddedBy::Builds { at, why } => Some(LaneChange {
+                AddedBy::Builds { at, why, .. } => Some(LaneChange {
                     checkout: checkout.entry().to_string(),
                     at: *at,
                     why: why.clone(),

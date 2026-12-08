@@ -239,8 +239,11 @@ pub enum AddedBy {
     Person,
     /// builds, at <at> (seconds since 1970), for a build that waited, for the
     /// reason <why> (lane_size.rs). builds removes the checkout once no build
-    /// has used it for a while.
-    Builds { at: i64, why: String },
+    /// has used it for a while. While <booked>, no build's build steps have
+    /// finished in it, and it books its lane's grown size on its host
+    /// (lane_size.rs `booked_on`): the line that adds the checkout books it,
+    /// so no checkout builds added is in a set unbooked.
+    Builds { at: i64, why: String, booked: bool },
 }
 
 /// Refuses <name> as the name of an app checkout's worktree: a side
@@ -279,8 +282,12 @@ pub struct AppCheckout {
 }
 
 /// The word between the entry and the time on a line of a checkout builds
-/// added.
+/// added that books nothing.
 const BY_BUILDS: &str = "builds";
+
+/// The word between the entry and the time on a line of a checkout builds
+/// added that still books its lane's grown size.
+const BOOKED_BY_BUILDS: &str = "builds-booked";
 
 impl AppCheckout {
     /// The checkout <entry>; fails when no app checkout takes its name.
@@ -311,13 +318,18 @@ impl AppCheckout {
         let entry = words.next().unwrap_or("");
         let added_by = match (words.next(), words.next(), words.next()) {
             (None, ..) => AddedBy::Person,
-            (Some(BY_BUILDS), Some(at), Some(why)) if !why.is_empty() => match at.parse() {
-                Ok(at) => AddedBy::Builds {
-                    at,
-                    why: why.to_string(),
-                },
-                Err(_) => fail!("{line:?} is not a line of a lane's app checkouts"),
-            },
+            (Some(word @ (BY_BUILDS | BOOKED_BY_BUILDS)), Some(at), Some(why))
+                if !why.is_empty() =>
+            {
+                match at.parse() {
+                    Ok(at) => AddedBy::Builds {
+                        at,
+                        why: why.to_string(),
+                        booked: word == BOOKED_BY_BUILDS,
+                    },
+                    Err(_) => fail!("{line:?} is not a line of a lane's app checkouts"),
+                }
+            }
             _ => fail!("{line:?} is not a line of a lane's app checkouts"),
         };
         if entry.is_empty() {
@@ -329,7 +341,10 @@ impl AppCheckout {
     pub fn line(&self) -> String {
         match &self.added_by {
             AddedBy::Person => self.entry.clone(),
-            AddedBy::Builds { at, why } => format!("{} {BY_BUILDS} {at} {why}", self.entry),
+            AddedBy::Builds { at, why, booked } => {
+                let word = if *booked { BOOKED_BY_BUILDS } else { BY_BUILDS };
+                format!("{} {word} {at} {why}", self.entry)
+            }
         }
     }
 }
@@ -443,13 +458,21 @@ mod tests {
             set[1].added_by,
             AddedBy::Builds {
                 at: 1763337600,
-                why: "2 builds waited".to_string()
+                why: "2 builds waited".to_string(),
+                booked: false
             }
         );
         assert_eq!(
             set[1].line(),
             "m1:builds-android-1 builds 1763337600 2 builds waited"
         );
+        let booked = "m1:builds-android-2 builds-booked 1763337600 1 build waited";
+        let checkout = AppCheckout::parse(booked).unwrap();
+        assert!(matches!(
+            checkout.added_by,
+            AddedBy::Builds { booked: true, .. }
+        ));
+        assert_eq!(checkout.line(), booked);
         assert!(AppCheckout::parse("app-1 someone").is_err());
         assert!(AppCheckout::parse("app-1 builds soon why").is_err());
         let removed = Removed::parse("1763337600 m1:builds-mac-1 no build for 61 minutes").unwrap();

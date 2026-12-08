@@ -91,15 +91,10 @@ const RUN_SUFFIX: &str = ".run";
 /// holder let it go, in a lane's locks folder.
 const ENDED_SUFFIX: &str = ".ended";
 
-/// What follows a checkout's name in the name of the record that builds
-/// added it and no build's build steps have finished in it yet, in a lane's
-/// locks folder.
-const BOOKED_SUFFIX: &str = ".booked";
-
 /// Whether <name>, an entry of a lane's locks folder, is a checkout's lock
 /// file, and not a record beside one.
 pub fn is_app_lock_file_name(name: &str) -> bool {
-    !name.ends_with(RUN_SUFFIX) && !name.ends_with(ENDED_SUFFIX) && !name.ends_with(BOOKED_SUFFIX)
+    !name.ends_with(RUN_SUFFIX) && !name.ends_with(ENDED_SUFFIX)
 }
 
 #[derive(Clone, Debug)]
@@ -357,14 +352,6 @@ impl Places {
     pub fn app_lock_ended_file(&self, repo: &str, lane: Lane, checkout: &str) -> PathBuf {
         self.app_locks_dir(repo, lane)
             .join(format!("{checkout}{ENDED_SUFFIX}"))
-    }
-
-    /// The record that builds added <checkout> and that no build's build
-    /// steps have finished in it yet, so it books its lane's grown size
-    /// (lane_size.rs `booked_on`).
-    pub fn app_lock_booked_file(&self, repo: &str, lane: Lane, checkout: &str) -> PathBuf {
-        self.app_locks_dir(repo, lane)
-            .join(format!("{checkout}{BOOKED_SUFFIX}"))
     }
 
     /// What <repo>'s app checkout <checkout> last built (app_build.rs `Built`).

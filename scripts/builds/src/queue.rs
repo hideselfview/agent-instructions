@@ -1229,7 +1229,7 @@ pub fn cmd_queue(places: &Places, args: &crate::args::Args) -> Result<()> {
                             ));
                         }
                     }
-                    if let AddedBy::Builds { at, why } = &recorded.added_by {
+                    if let AddedBy::Builds { at, why, .. } = &recorded.added_by {
                         crate::output::answer_line(format!(
                             "{} {checkout}: builds added it at {}: {why}",
                             lane.word(),

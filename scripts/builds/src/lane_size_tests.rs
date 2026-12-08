@@ -1063,7 +1063,10 @@ fn measured(places: &Places, name: &str, kib: u64) {
 
 #[test]
 fn a_lanes_grown_size_is_the_most_a_grown_checkout_here_took() {
-    let world = World::new("size-grown", "app-1\napp-2\napp-3\nm1:app-4\n");
+    let world = World::new(
+        "size-grown",
+        "app-1\napp-2\napp-3 builds-booked 1800000000 1 build waited\nm1:app-4\n",
+    );
     let places = &world.places;
     assert_eq!(
         grown_kib(places, "demo", Lane::ANDROID).unwrap(),
@@ -1079,7 +1082,6 @@ fn a_lanes_grown_size_is_the_most_a_grown_checkout_here_took() {
     for entry in ["app-1", "app-2", "m1:app-4"] {
         grew(places, Lane::ANDROID, entry);
     }
-    book(places, ("demo", Lane::ANDROID), "app-3", NOW).unwrap();
     let_go(places, Lane::ANDROID, "app-3");
     assert_eq!(grown_kib(places, "demo", Lane::ANDROID).unwrap(), 19 * GIB);
     assert_eq!(
@@ -1187,4 +1189,34 @@ fn a_checkout_added_at_one_reading_stays_at_the_next_once_it_has_grown() {
     let lines = relieve_host(places, &world.ssh, &host, (target, NOW), Run::Real).unwrap();
     assert!(lines.is_empty(), "{lines:?}");
     assert_eq!(world.entries(), ["m1:app-1", "m1:builds-android-1"]);
+}
+
+/// The addition's one write of the lane's set records the checkout and its
+/// booking: when that write fails, the set has neither, and a set that names
+/// the checkout books it.
+#[test]
+fn a_checkout_and_its_booking_are_recorded_in_one_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new("size-one-write", "m1:app-1\n");
+    let places = &world.places;
+    grew(places, Lane::ANDROID, "m1:app-1");
+    let dir = places.root.join("demo/app-android.queue");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("order"), "1-1\n2-1\n").unwrap();
+    // The queue's and the host's guards exist, and the repo's folder takes no
+    // new file, so the set's write fails.
+    Queue::of(places, "demo", Lane::ANDROID).guard().unwrap();
+    queue::guard_at(&places.app_host_guard_file("m1")).unwrap();
+    let folder = places.root.join("demo");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let failed = super::grow(world.at(Lane::ANDROID), 0, NOW);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let said = failed.expect_err("the set cannot be written").text();
+    assert!(said.contains("app-android-checkouts"), "{said}");
+    assert_eq!(world.entries(), ["m1:app-1"]);
+    assert_eq!(booked_on(places, "m1").unwrap(), Booked::default());
+
+    assert!(grow(world.at(Lane::ANDROID), 0, NOW).unwrap());
+    assert_eq!(world.entries(), ["m1:app-1", "m1:builds-android-1"]);
+    assert_eq!(booked_on(places, "m1").unwrap().checkouts, 1);
 }
